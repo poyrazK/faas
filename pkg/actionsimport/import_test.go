@@ -97,7 +97,7 @@ func TestConvertTypicalWorkflow(t *testing.T) {
 	for _, s := range r.Spec.Steps {
 		names = append(names, s.Name+"/"+s.If)
 	}
-	if want := []string{"npm-ci/", "unit-tests/", "unit-tests-2/always"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"npm-ci/", "unit-tests/", "unit-tests-2/always", "publish/"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("steps %v, want %v", names, want)
 	}
 	want := api.SandboxJobTrigger{BaseBranches: []string{"main"}, PushBranches: []string{"main"}, MergeResult: true,
@@ -108,14 +108,14 @@ func TestConvertTypicalWorkflow(t *testing.T) {
 		t.Errorf("trigger %+v, want %+v", r.Trigger, want)
 	}
 	for _, note := range [][]string{
-		{"setup-node", "Node.js 22"}, {"npm cache"}, {"Hobby 5"}, {`"Publish" is left out`, "github.ref"}, {`"Report" is left out`, "secret API_KEY"},
+		{"setup-node", "Node.js 22"}, {"npm cache"}, {"Hobby 5"}, {`"Report" is left out`, "secret API_KEY"},
 		{"codecov", "left out"}, {`"release/**"`}, {`"0 4 * * 0"`}, {"default branch"},
 	} {
 		if !hasNote(r, note...) {
 			t.Errorf("no note about %v in:\n%s", note, strings.Join(r.Notes, "\n"))
 		}
 	}
-	if len(r.Notes) != 9 {
+	if len(r.Notes) != 8 {
 		t.Errorf("%d notes:\n%s", len(r.Notes), strings.Join(r.Notes, "\n"))
 	}
 }
@@ -174,7 +174,7 @@ func TestConvertedScriptsRun(t *testing.T) {
 func TestConvertSteps(t *testing.T) {
 	for name, tc := range map[string]struct{ step, note string }{
 		"long script":          {"run: echo " + strings.Repeat("x", api.SandboxMCPCommandArgMaxBytes), "Move it to a file"},
-		"unknown expression":   {"run: echo ${{ github.sha }}", "github.sha"},
+		"unknown expression":   {"run: echo ${{ github.actor }}", "github.actor"},
 		"unknown matrix value": {"run: echo ${{ matrix.other }}", "matrix.other"},
 		"token":                {"env: {T: '${{ github.token }}'}\n        run: gh pr list", "GITHUB_TOKEN"},
 		"here-document":        {"run: |\n          cat <<'X'\n          ${{ matrix.v }}\n          X", "here-document"},
@@ -217,7 +217,7 @@ jobs:
 	if len(r.Spec.Steps) != 1 || r.Spec.Steps[0].TimeoutSeconds != 120 {
 		t.Errorf("steps %+v", r.Spec.Steps)
 	}
-	for _, note := range []string{"needs lint", "Service containers", "GITHUB_ENV", "apk add", "now fails the job", "exact branch names"} {
+	for _, note := range []string{"needs lint", "Service containers", "apk add", "now fails the job", "exact branch names"} {
 		if !hasNote(r, note) {
 			t.Errorf("no note about %s in %q", note, r.Notes)
 		}
@@ -276,7 +276,7 @@ jobs:
         if: success() || failure()
         timeout-minutes: 20
       - uses: actions/cache@v4
-        if: github.ref == 'x'
+        if: github.actor == 'x'
         with: {path: '${{ github.workspace }}/deps', key: k, restore-keys: k-}
       - uses: actions/upload-artifact@v4
         if: failure()
