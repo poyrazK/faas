@@ -68,7 +68,11 @@ func TestTaggedCallsStopWithTheirMission(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTagFixture(t, nil)
 			stopMissions(f.handler, &tc.stub, !tc.off)
-			got := f.call(tc.tags)
+			var tags []string
+			if tc.tags != "" {
+				tags = []string{tc.tags}
+			}
+			got := f.call(tags...)
 			if tc.want == "" {
 				if got.Code != http.StatusOK || len(f.headers) != 1 {
 					t.Fatalf("call = %d %s", got.Code, got.Body)
