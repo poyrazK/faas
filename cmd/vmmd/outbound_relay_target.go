@@ -19,9 +19,6 @@ import (
 // (pkg/pki "outboundd.faas"); the dial address is a host name or IP.
 const outboundRelayServerName = "outboundd.faas"
 
-// outboundRelayPreambleTimeout bounds the preamble write of a rehearsal call.
-const outboundRelayPreambleTimeout = 5 * time.Second
-
 // outboundRelayDialer opens one connection to an outboundd relay listener.
 type outboundRelayDialer func(context.Context) (net.Conn, error)
 
