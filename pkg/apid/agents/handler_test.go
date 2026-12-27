@@ -60,6 +60,22 @@ type fakeStore struct {
 	// target and declared are what a deploy asked to resolve.
 	target   agentstore.DeployTarget
 	declared []agentstore.DeployedAgent
+	// calls are the caller-tool calls, and answered what was posted.
+	calls    []agentstore.CallerCall
+	answered string
+}
+
+func (f *fakeStore) RunCallerCalls(context.Context, string, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) WaitingCallerCalls(context.Context, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) AnswerCallerCall(_ context.Context, _, _, id, content string, _ bool) (agentstore.CallerCall, error) {
+	f.answered = content
+	return agentstore.CallerCall{ID: id, Answered: true}, f.err
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {

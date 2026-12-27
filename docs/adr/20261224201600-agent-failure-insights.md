@@ -64,8 +64,7 @@ grouping failures is missing.
    Steps 2 and 3 are dark behind an internal capability `agent-insights`.
 2. Explanations: `/v1/agents/{agent}/failures/{group}/explanations` and
    `gregale agent failure explain`.
-3. Suggestions as a pull request or draft, with replay. Needs PR #9337. The draft pull request reuses
-   `pkg/environmentgitops/proposal`.
+3. Suggestions as a pull request or draft, with replay: ADR-20261227160000 §3.
 
 ## Rejected
 

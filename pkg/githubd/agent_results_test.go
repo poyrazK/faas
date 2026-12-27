@@ -278,7 +278,7 @@ func TestAgentPullRequest(t *testing.T) {
 	if err != nil || got.ID != 8 || len(repo.pulls) != 1 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if p := repo.pulls[0]; p["base"] != "feature" || p["head"] != "gregale/agent/fixer-1" || repo.refs["heads/gregale/agent/fixer-1"] != "commit-1" {
+	if p := repo.pulls[0]; p["draft"] != nil || p["base"] != "feature" || p["head"] != "gregale/agent/fixer-1" || repo.refs["heads/gregale/agent/fixer-1"] != "commit-1" {
 		t.Fatalf("pull request %v refs %v", p, repo.refs)
 	}
 	tree := repo.trees[0]
@@ -428,8 +428,8 @@ func TestAgentResultsNeedTheAccountsInstallation(t *testing.T) {
 func TestAgentPullRequestToANamedBranch(t *testing.T) {
 	repo, svc := agentResultsFixture(t)
 	target, pr := agentTarget(), agentPR()
-	target.Number, pr.Base = 0, "release"
-	if _, err := svc.OpenAgentPullRequest(t.Context(), target, pr); err != nil || repo.pulls[0]["base"] != "release" {
+	target.Number, pr.Base, pr.Draft = 0, "release", true
+	if _, err := svc.OpenAgentPullRequest(t.Context(), target, pr); err != nil || repo.pulls[0]["base"] != "release" || repo.pulls[0]["draft"] != true {
 		t.Fatalf("%v, pulls %v", err, repo.pulls)
 	}
 }

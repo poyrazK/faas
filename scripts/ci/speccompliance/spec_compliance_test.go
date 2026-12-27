@@ -797,6 +797,13 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
 	"GET /v1/agents/{agent}/failures":                                     true,
+	"GET /v1/agent-tool-calls":                                            true, // ADR-20261227160000
+	"GET /v1/agent-runs/{id}/tool-calls":                                  true,
+	"POST /v1/agent-runs/{id}/tool-calls/{call_id}":                       true,
+	"POST /v1/agents/{agent}/failures/{group}/fixes":                      true,
+	"GET /v1/agents/{agent}/fixes":                                        true,
+	"GET /v1/agents/{agent}/fixes/{id}":                                   true,
+	"POST /v1/agents/{agent}/fixes/{id}/apply":                            true,
 	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
 	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
 	"GET /v1/agents/{agent}/memories":                                     true,
