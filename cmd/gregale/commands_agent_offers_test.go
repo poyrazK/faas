@@ -126,6 +126,8 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"key-delete openai --tenant " + tenant, "DELETE /v1/account/platform-tenants/" + tenant + "/agent-model-keys/openai"},
 		{"list --tenant " + tenant, ""},
 		{"set sold --title Renamed", `PUT /v1/agent-offers/sold {"title":"Renamed","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}]}`},
+		{"set sold --files optional --chat", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}],"files":"optional","chat":true}`},
+		{"set sold --chat --chat-pricing conversation --chat-messages-max 20", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}],"chat":true,"chat_pricing":"conversation","chat_messages_max":20}`},
 		{"set sold --trial-runs 0 --connect none", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000}}`},
 		{"set sold --connect slack:chat:write,users:read --connect github:repo", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"slack","scopes":["chat:write","users:read"]},{"provider":"github","scopes":["repo"]}]}`},
 		{"set sold --connect github", ""},

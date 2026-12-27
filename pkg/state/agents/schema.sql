@@ -92,7 +92,8 @@ CREATE TABLE app_webhooks (
  account_id uuid NOT NULL,
  scope text NOT NULL DEFAULT 'app',
  enabled boolean NOT NULL DEFAULT true,
- event_filter text[] NOT NULL DEFAULT '{}'
+ event_filter text[] NOT NULL DEFAULT '{}',
+ platform_tenant_id uuid
 );
 CREATE TABLE app_webhook_deliveries (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -168,6 +169,7 @@ CREATE TABLE agent_versions (
  tests jsonb NOT NULL DEFAULT '[]',
  result_schema jsonb,
  rollout jsonb,
+ offer json,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -2447,7 +2449,8 @@ CREATE TABLE agent_offers (
  state text NOT NULL DEFAULT 'active',
  latest_revision integer NOT NULL DEFAULT 1,
  created_at timestamptz NOT NULL DEFAULT now(),
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ managed_version integer
 );
 CREATE TABLE agent_offer_revisions (
  agent_id uuid NOT NULL,
@@ -2465,6 +2468,10 @@ CREATE TABLE agent_offer_revisions (
  customer_start boolean NOT NULL DEFAULT false,
  trial_runs integer NOT NULL DEFAULT 0,
  connections json,
+ files text NOT NULL DEFAULT 'none',
+ chat boolean NOT NULL DEFAULT false,
+ chat_pricing text NOT NULL DEFAULT 'message',
+ chat_messages_max integer,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE platform_tenant_model_keys (
@@ -2480,7 +2487,8 @@ CREATE TABLE platform_tenant_model_keys (
 CREATE TABLE agent_run_charge_queue (
  run_id uuid PRIMARY KEY,
  max_millicents bigint NOT NULL,
- trial boolean NOT NULL DEFAULT false
+ trial boolean NOT NULL DEFAULT false,
+ conversation_id uuid
 );
 CREATE TABLE platform_tenant_rate_cards (
  platform_tenant_id uuid NOT NULL,
@@ -2520,6 +2528,7 @@ CREATE TABLE agent_run_charges (
  agent_id uuid NOT NULL,
  amount_millicents bigint NOT NULL,
  reason text NOT NULL,
+ conversation_id uuid,
  finished_at timestamptz NOT NULL
 );
 CREATE TABLE agent_run_charge_waivers (
@@ -2657,7 +2666,10 @@ CREATE TABLE agent_conversations (
  last_message_at timestamptz,
  expires_at timestamptz NOT NULL,
  deleted_at timestamptz,
- version_fixed boolean NOT NULL DEFAULT false
+ version_fixed boolean NOT NULL DEFAULT false,
+ customer_started boolean NOT NULL DEFAULT false,
+ customer_files_id uuid,
+ offer_revision integer
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2833,6 +2845,27 @@ CREATE TABLE sandbox_telemetry_outbox (
     CONSTRAINT sandbox_telemetry_outbox_chk CHECK (kind IN ('metric', 'event', 'start') AND jsonb_typeof(payload) = 'object')
 );
 -- ADR-20261222164500 amendment 8 (migration 20261226074231400).
+CREATE TABLE agent_customer_files (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ sha256 text NOT NULL,
+ bytes bigint NOT NULL,
+ files jsonb NOT NULL,
+ ready_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL,
+ UNIQUE (account_id, sha256)
+);
+CREATE TABLE agent_customer_limit_events (
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ limit_name text NOT NULL,
+ agent text NOT NULL DEFAULT '',
+ period_start date NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (tenant_id, limit_name, agent, period_start)
+);
 CREATE TABLE agent_customer_schedules (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
