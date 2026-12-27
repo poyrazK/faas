@@ -71,3 +71,7 @@
   - Raise the cache budget instead: the disk is shared with app layers,
     bases and instance drives, and duplicated layer copies would fill
     whatever budget is set.
+- **Amended 2026-12-27: share on a private clone.** The drive pass no longer
+  shares blocks of the cached drive in place. It shares them on a clone and
+  swaps the clone in, because FIDEDUPERANGE can show zeros to a concurrent
+  reader of the destination (ADR-956, amendment 2026-12-27).
