@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // modelRelay serves a relay in front of handler and returns its URL and a

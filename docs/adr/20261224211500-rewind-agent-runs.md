@@ -227,7 +227,9 @@ are open.
   `duration_ms` (ADR-20261222121500 amendment 2). Without it such calls are left out.
 
 `TestMetalAgentRunRewind` now also goes back to every step of a run with two subagents,
-for each preset.
+for each preset: all 21 pass (2026-12-27, the same host), with the files the subagents
+had written by then. Without subagents nothing changed: 83 ms for each call on 20,000
+files, median.
 
 ## Rejected
 
