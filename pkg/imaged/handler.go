@@ -1474,7 +1474,7 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 var errImageSecretDetected = errors.New("imaged: secret-shaped values detected in image layer")
 
 // errImageAbuseDetected fails a deploy whose image carries abuse tooling
-// matched by a blocking ADR-368 rule (miners, mass scanners, flood tools).
+// matched by a blocking ADR-368 rule (miners, mass scanners, flood tools, phishing kits).
 var errImageAbuseDetected = errors.New("imaged: abuse tooling detected in image")
 
 // handleAbuseFindings records ADR-368 abuse scan findings and fails the

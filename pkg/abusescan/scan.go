@@ -1,6 +1,6 @@
 // Package abusescan finds known abuse tooling in a built image before it
-// runs: cryptocurrency miners, mass port scanners, flood tools and proxy
-// or tunnel servers (ADR-368).
+// runs: cryptocurrency miners, mass port scanners, flood tools, proxy or
+// tunnel servers and phishing kits (ADR-368).
 //
 // It is a signature scan, not an antivirus. The rules match distinctive
 // strings that the real tools embed (option names, protocol methods, Go
@@ -31,10 +31,11 @@ import (
 type Category string
 
 const (
-	CategoryMiner   Category = "miner"
-	CategoryScanner Category = "scanner"
-	CategoryFlood   Category = "flood"
-	CategoryProxy   Category = "proxy"
+	CategoryMiner    Category = "miner"
+	CategoryScanner  Category = "scanner"
+	CategoryFlood    Category = "flood"
+	CategoryProxy    Category = "proxy"
+	CategoryPhishing Category = "phishing"
 )
 
 // Action is what a match does to the deploy.
@@ -111,6 +112,46 @@ var Rules = []Rule{
 			"github.com/shadowsocks/go-shadowsocks2", "github.com/shadowsocks/shadowsocks-rust"},
 		MinAny: 1,
 	},
+	{
+		// An evilginx phishlet, the config that names the sign-in page to
+		// copy. The evilginx binary embeds the same keys.
+		ID: "phishing-phishlet", Category: CategoryPhishing, Action: ActionBlock,
+		All: []string{"phish_sub", "orig_sub"}, Any: []string{"proxy_hosts", "sub_filters", "auth_tokens", "auth_urls"}, MinAny: 2,
+	},
+	{
+		// A reverse proxy in front of a real sign-in page. It swaps the
+		// provider's host for its own in every response, and drops the
+		// provider's content security policy so its own script can run.
+		ID: "phishing-login-relay", Category: CategoryPhishing, Action: ActionBlock,
+		All:    []string{"content-security-policy"},
+		Any:    hostRewrites("accounts.google.com", "login.microsoftonline.com", "login.live.com"),
+		MinAny: 1,
+	},
+	{
+		// A script injected into Google's sign-in page: it hooks the page's
+		// own Next buttons and sends the form and cookies away. Browser
+		// tests that sign in to Google use the same button ids, so two ways
+		// of collecting or sending data are required as well.
+		ID: "phishing-login-capture", Category: CategoryPhishing, Action: ActionBlock,
+		All: []string{"identifiernext", "passwordnext", "document.cookie"},
+		Any: []string{"sendbeacon", "keepalive", "localstorage", "xmlhttprequest.prototype"}, MinAny: 2,
+	},
+}
+
+// hostRewrites returns the string forms of code that replaces one of hosts
+// with another value: replace or replaceAll on a quoted host or URL, and a
+// global regular expression.
+func hostRewrites(hosts ...string) []string {
+	var out []string
+	for _, h := range hosts {
+		for _, fn := range []string{"replace(", "replaceall("} {
+			for _, quote := range []string{`"`, "'", "`"} {
+				out = append(out, fn+quote+h, fn+quote+"https://"+h)
+			}
+		}
+		out = append(out, "/"+h+"/g", strings.ReplaceAll(h, ".", `\.`)+"/g")
+	}
+	return out
 }
 
 const (
@@ -138,9 +179,14 @@ var skippedExtensions = map[string]bool{
 	".zip": true, ".gz": true, ".tgz": true, ".bz2": true, ".xz": true, ".zst": true, ".7z": true, ".jar": true,
 }
 
+// compiled splits the search in two so most files are read once and
+// searched for few patterns. Every file is searched for the first patterns:
+// the All patterns of each rule, or its Any patterns when it has no All.
+// The Any patterns of a rule are searched only in files where all of its
+// All patterns were found.
 type compiled struct {
-	patterns [][]byte
-	maxLen   int
+	first  [][]byte
+	maxLen int
 }
 
 var ruleSet = compile(Rules)
@@ -149,42 +195,68 @@ func compile(rules []Rule) compiled {
 	seen := map[string]bool{}
 	var c compiled
 	for _, r := range rules {
-		for _, p := range append(append([]string(nil), r.All...), r.Any...) {
+		first := r.All
+		if len(first) == 0 {
+			first = r.Any
+		}
+		for _, p := range first {
 			if !seen[p] {
 				seen[p] = true
-				c.patterns = append(c.patterns, []byte(p))
-				c.maxLen = max(c.maxLen, len(p))
+				c.first = append(c.first, []byte(p))
 			}
+		}
+		for _, p := range append(append([]string(nil), r.All...), r.Any...) {
+			c.maxLen = max(c.maxLen, len(p))
 		}
 	}
 	return c
 }
 
-// ScanBytes matches the rules against one file's contents.
-func ScanBytes(path string, data []byte) []Finding {
-	return evaluate(path, matchChunk(bytes.ToLower(data), map[string]bool{}))
+// secondPatterns returns the patterns left to search for in a file whose
+// first patterns are in found. Usually there are none.
+func secondPatterns(found map[string]bool) [][]byte {
+	var out [][]byte
+	for _, r := range Rules {
+		if len(r.All) == 0 || !hasAll(r, found) {
+			continue
+		}
+		for _, p := range r.Any {
+			out = append(out, []byte(p))
+		}
+	}
+	return out
 }
 
-func matchChunk(lower []byte, found map[string]bool) map[string]bool {
-	for _, p := range ruleSet.patterns {
+func hasAll(r Rule, found map[string]bool) bool {
+	for _, p := range r.All {
+		if !found[p] {
+			return false
+		}
+	}
+	return true
+}
+
+// ScanBytes matches the rules against one file's contents.
+func ScanBytes(path string, data []byte) []Finding {
+	lower := bytes.ToLower(data)
+	found := map[string]bool{}
+	matchChunk(lower, ruleSet.first, found)
+	matchChunk(lower, secondPatterns(found), found)
+	return evaluate(path, found)
+}
+
+func matchChunk(lower []byte, patterns [][]byte, found map[string]bool) {
+	for _, p := range patterns {
 		if !found[string(p)] && bytes.Contains(lower, p) {
 			found[string(p)] = true
 		}
 	}
-	return found
 }
 
 func evaluate(path string, found map[string]bool) []Finding {
 	var out []Finding
 	for _, r := range Rules {
-		matched := true
-		for _, p := range r.All {
-			if !found[p] {
-				matched = false
-				break
-			}
-		}
-		if !matched {
+		if !hasAll(r, found) {
 			continue
 		}
 		n := 0
@@ -251,8 +323,8 @@ func ScanTree(ctx context.Context, dir string) ([]Finding, Stats, error) {
 	return findings, stats, err
 }
 
-// scanFile reads p in chunks that overlap by the longest pattern, so a
-// match across a chunk boundary is still seen.
+// scanFile searches p for the first patterns and, when a rule needs more,
+// reads it again for the rest. The returned size counts the file once.
 func scanFile(p string) (map[string]bool, int64, error) {
 	f, err := os.Open(p) //nolint:gosec,forbidigo // p comes from WalkDir over the staged image root and is a regular file.
 	if err != nil {
@@ -260,20 +332,40 @@ func scanFile(p string) (map[string]bool, int64, error) {
 	}
 	defer func() { _ = f.Close() }()
 	found := map[string]bool{}
+	buf := make([]byte, chunkBytes+ruleSet.maxLen-1)
+	total, err := matchReader(f, buf, ruleSet.first, found)
+	if err != nil {
+		return nil, total, fmt.Errorf("read %q: %w", p, err)
+	}
+	second := secondPatterns(found)
+	if len(second) == 0 {
+		return found, total, nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, total, fmt.Errorf("rewind %q: %w", p, err)
+	}
+	if _, err := matchReader(f, buf, second, found); err != nil {
+		return nil, total, fmt.Errorf("read %q: %w", p, err)
+	}
+	return found, total, nil
+}
+
+// matchReader reads r in chunks that overlap by the longest pattern, so a
+// match across a chunk boundary is still seen.
+func matchReader(r io.Reader, buf []byte, patterns [][]byte, found map[string]bool) (int64, error) {
 	overlap := ruleSet.maxLen - 1
-	buf := make([]byte, chunkBytes+overlap)
 	carry := 0
 	var total int64
 	for {
-		n, err := io.ReadFull(f, buf[carry:])
+		n, err := io.ReadFull(r, buf[carry:])
 		total += int64(n)
 		window := buf[:carry+n]
-		matchChunk(bytes.ToLower(window), found)
+		matchChunk(bytes.ToLower(window), patterns, found)
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return found, total, nil
+			return total, nil
 		}
 		if err != nil {
-			return nil, total, fmt.Errorf("read %q: %w", p, err)
+			return total, err
 		}
 		carry = min(overlap, len(window))
 		copy(buf, window[len(window)-carry:])
