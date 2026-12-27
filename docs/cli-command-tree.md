@@ -305,8 +305,16 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents runs get` | `gregale agent run get` |
+| `gregale agents runs list` | `gregale agent run list` |
 | `gregale agents runs rewind` | `gregale agent run rewind` |
 | `gregale agents runs steps` | `gregale agent run steps` |
+| `gregale agents runs trace` | `gregale agent run trace` |
+| `gregale agents stats` | `gregale agent stats` |
+| `gregale agents telemetry create` | `gregale agent telemetry create` |
+| `gregale agents telemetry delete` | `gregale agent telemetry delete` |
+| `gregale agents telemetry list` | `gregale agent telemetry list` |
+| `gregale agents telemetry update` | `gregale agent telemetry update` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
 | `gregale agents validate` | `gregale agent validate` |
