@@ -214,6 +214,16 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents conversations delete` | `gregale agent conversation delete` |
+| `gregale agents conversations get` | `gregale agent conversation get` |
+| `gregale agents conversations list` | `gregale agent conversation list` |
+| `gregale agents conversations messages` | `gregale agent conversation message list` |
+| `gregale agents conversations send` | `gregale agent conversation send` |
+| `gregale agents conversations start` | `gregale agent conversation start` |
+| `gregale agents conversations stop` | `gregale agent conversation stop` |
+| `gregale agents conversations token-create` | `gregale agent conversation token create` |
+| `gregale agents conversations token-revoke` | `gregale agent conversation token revoke` |
+| `gregale agents conversations watch` | `gregale agent conversation watch` |
 | `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
 | `gregale agents directory list` | `gregale agent directory list` |
