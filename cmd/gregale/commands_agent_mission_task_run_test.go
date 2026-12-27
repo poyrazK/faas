@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,5 +138,24 @@ func TestMissionClaimTokenOfAnotherWorkerStays(t *testing.T) {
 	dropMissionClaim(runMission, 3, "mtask_b")
 	if _, err := loadMissionClaim(runMission, 3); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+// A plan or result file that is a symlink is refused, so the command cannot
+// be led to upload another file.
+func TestReadMissionFileRefusesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "plan.yaml"), filepath.Join(dir, "link.yaml")
+	if err := os.WriteFile(file, []byte("tasks: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := readMissionFile(file); err != nil || string(raw) != "tasks: []\n" {
+		t.Fatalf("regular file: %q %v", raw, err)
+	}
+	if _, err := readMissionFile(link); err == nil {
+		t.Fatal("a symlink was read")
 	}
 }

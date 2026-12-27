@@ -393,7 +393,7 @@ func missionTaskArgs(verb string, args []string) (mission string, number int, se
 func readMissionFile(path string) ([]byte, error) {
 	var in io.Reader = os.Stdin
 	if path != "-" {
-		file, err := os.Open(path) // #nosec G304 -- the operator names the file
+		file, err := openCustomerFile(path)
 		if err != nil {
 			return nil, err
 		}
