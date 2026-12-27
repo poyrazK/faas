@@ -55,7 +55,7 @@ func TestValidateSandboxTypedCredentials(t *testing.T) {
 		creds []api.SandboxCredential
 		want  string
 	}{
-		{typed(func(c *api.SandboxCredential) { c.Use = "paste" }), "use must be broker or type"},
+		{typed(func(c *api.SandboxCredential) { c.Use = "paste" }), "use must be broker, type, npm, model or forward"},
 		{typed(func(c *api.SandboxCredential) { c.Name = "Acme" }), ".name must be"},
 		{typed(func(c *api.SandboxCredential) { c.Env = "X" }), "takes no env"},
 		{typed(func(c *api.SandboxCredential) { c.Hosts = nil }), "1 to 10 sites"},
