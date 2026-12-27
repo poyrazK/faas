@@ -361,6 +361,9 @@ type Server struct {
 	// in cmd/vmmd; nil-safe so unit tests that don't care about
 	// CPU can pass nil to NewWithCPU.
 	cpuCache *cpustats.Cache
+	// sandboxDeadGuestKill ends the VM process of a session whose guest
+	// stopped answering (sandboxGuestMissed); off, vmmd only logs it.
+	sandboxDeadGuestKill bool
 	// sandboxStatsEvery is the session stats sampling interval;
 	// api.SandboxStatsSampleSec when zero. Tests shorten it.
 	sandboxStatsEvery time.Duration

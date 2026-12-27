@@ -15,6 +15,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -85,6 +86,36 @@ type sandboxStats struct {
 	diskNext         time.Time
 	// diskCalls is the end of the last call the newest disk reading saw.
 	diskCalls time.Time
+	// misses counts the disk readings in a row an awake guest did not
+	// answer, the first at missSince; dead is set once they pass
+	// SandboxGuestProbeMisses over SandboxGuestDeadSec.
+	misses    int
+	missSince time.Time
+	dead      bool
+}
+
+// guestAnswered ends a run of unanswered readings.
+func (st *sandboxStats) guestAnswered() {
+	st.mu.Lock()
+	st.misses, st.missSince, st.dead = 0, time.Time{}, false
+	st.mu.Unlock()
+}
+
+// guestMissed counts a reading an awake guest did not answer. It reports
+// dead once, when the run reaches SandboxGuestProbeMisses and has lasted
+// SandboxGuestDeadSec.
+func (st *sandboxStats) guestMissed(now time.Time) (misses int, since time.Time, dead bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.misses == 0 {
+		st.missSince = now
+	}
+	st.misses++
+	if st.dead || st.misses < api.SandboxGuestProbeMisses || now.Sub(st.missSince) < api.SandboxGuestDeadSec*time.Second {
+		return st.misses, st.missSince, false
+	}
+	st.dead = true
+	return st.misses, st.missSince, true
 }
 
 func newSandboxStats(vcpus, memLimitMB int, interval time.Duration) *sandboxStats {
@@ -343,8 +374,49 @@ func (s *Server) readDisk(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act
 	st.diskRead(now, lastCall)
 	ctx, cancel := context.WithTimeout(context.Background(), sandboxStatsDiskTimeout)
 	defer cancel()
-	if u, err := vmm.SandboxFsUsage(ctx, wake.Instance, wake.SandboxID); err == nil {
+	u, err := vmm.SandboxFsUsage(ctx, wake.Instance, wake.SandboxID)
+	var guestErr *sandboxproto.GuestError
+	switch {
+	case err == nil:
 		st.setDisk(u, now)
+		st.guestAnswered()
+	case errors.As(err, &guestErr):
+		// A guest-init from before fs_usage: it answered.
+		st.guestAnswered()
+	case !sandboxGuestAwake(vmm, wake.Instance):
+		// A freeze raced the dial: the guest was not asked.
+	default:
+		s.sandboxGuestMissed(vmm, wake, act, st, now, err)
+	}
+}
+
+// sandboxGuestKiller ends a session VM's process. *fcvm.Manager implements
+// it.
+type sandboxGuestKiller interface {
+	KillSandboxVM(instance string) bool
+}
+
+// sandboxGuestMissed counts a reading the awake guest did not answer. A
+// guest whose kernel panicked or halted can leave its VM process running:
+// the session then stays ready, every call answers "unavailable", and it
+// holds its account's concurrency and its node's memory until its lifetime
+// ends (seen on prod, 2026-12-26). Once the guest is taken for dead vmmd
+// logs it and, with WithSandboxDeadGuestKill, ends the VM process; the rest
+// is the path of a VM that exited on its own (SandboxVMEnded): the session
+// fails with vm_lost, and a persistent one with a volume pauses to resume
+// cold.
+func (s *Server) sandboxGuestMissed(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity, st *sandboxStats,
+	now time.Time, cause error) {
+	misses, since, dead := st.guestMissed(now)
+	if !dead || act.gone.Load() || act.closing.Load() {
+		return
+	}
+	killer, ok := vmm.(sandboxGuestKiller)
+	kill := s.sandboxDeadGuestKill && ok
+	s.log.Warn("sandbox: the guest stopped answering", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
+		"misses", misses, "since", since, "ends_vm", kill, "err", cause)
+	if kill && !killer.KillSandboxVM(wake.Instance) {
+		s.log.Warn("sandbox: the dead guest's VM process was not ended", "instance", wake.Instance, "sandbox_id", wake.SandboxID)
 	}
 }
 

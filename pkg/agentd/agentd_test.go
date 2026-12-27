@@ -247,7 +247,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
 		// ADR-20261226103000: OpenTelemetry destinations and their queue.
-		"20261227074234100_sandbox_telemetry_export.sql",
+		"20261227095648100_sandbox_telemetry_export.sql",
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 	} {

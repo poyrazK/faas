@@ -1233,6 +1233,8 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     schedule_error text NOT NULL DEFAULT '',
     matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
     workflow text NOT NULL DEFAULT '',
+    changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
+    merge_result boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1252,6 +1254,7 @@ CREATE TABLE sandbox_job_pull_request_runs (
     matrix text NOT NULL DEFAULT '',
     workflow text NOT NULL DEFAULT '',
     workflow_run_id uuid,
+    forced boolean NOT NULL DEFAULT false,
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
     reason text NOT NULL DEFAULT '',
