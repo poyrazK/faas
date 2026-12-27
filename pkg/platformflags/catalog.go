@@ -64,6 +64,10 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
+	// model call and runs go back to one (ADR-20261224211500). Off until every
+	// agentd, schedd, vmmd and agent guest runs a release that takes them.
+	AgentRunCheckpoints = "agent_run_checkpoints"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -373,6 +377,15 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224201500",
 		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunCheckpoints,
+		Label: "Rewind agent runs",
+		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with run checkpoints, and agentd has FAAS_AGENTD_RUN_CHECKPOINTS=1: otherwise no checkpoint is kept.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224211500",
+		Parent:    AgentRunWorkspaces,
 	},
 	{
 		Key:   AgentConversationTurns,

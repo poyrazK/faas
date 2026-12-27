@@ -1135,6 +1135,23 @@ type AgentRunChargeWaiver struct {
 	RunID pgtype.UUID
 }
 
+type AgentRunCheckpoint struct {
+	RunID       pgtype.UUID
+	Attempt     int32
+	Step        int32
+	AccountID   pgtype.UUID
+	Status      string
+	StorageKey  string
+	Sha256      string
+	SizeBytes   int64
+	HasSession  bool
+	ImageKey    pgtype.Text
+	ImageSha256 pgtype.Text
+	ImageBytes  pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
 type AgentRunContext struct {
 	RunID            pgtype.UUID
 	AccountID        pgtype.UUID
@@ -1150,6 +1167,7 @@ type AgentRunContinuation struct {
 	AccountID pgtype.UUID
 	FromRunID pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+	FromStep  pgtype.Int4
 }
 
 type AgentRunEvent struct {
@@ -1279,17 +1297,18 @@ type AgentRunUsage struct {
 }
 
 type AgentRunWorkspace struct {
-	RunID          pgtype.UUID
-	AccountID      pgtype.UUID
-	Status         string
-	Reason         pgtype.Text
-	StorageKey     pgtype.Text
-	Sha256         pgtype.Text
-	SizeBytes      pgtype.Int8
-	HasSession     bool
-	CreatedAt      pgtype.Timestamptz
-	ExpiresAt      pgtype.Timestamptz
-	ConversationID pgtype.UUID
+	RunID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Status             string
+	Reason             pgtype.Text
+	StorageKey         pgtype.Text
+	Sha256             pgtype.Text
+	SizeBytes          pgtype.Int8
+	HasSession         bool
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	CheckpointsStopped pgtype.Text
+	ConversationID     pgtype.UUID
 }
 
 type AgentSandboxSpend struct {
@@ -1344,6 +1363,7 @@ type AgentVersion struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	Memory                []byte
+	Checkpoints           bool
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
