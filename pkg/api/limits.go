@@ -14923,7 +14923,13 @@ const (
 	// AgentConversationStreamPollMillis is how often a stream looks for more
 	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
 	// does. A stream lasts AgentRunEventStreamMaxSec.
-	AgentConversationDraftMaxBytes        = 32 << 10
+	AgentConversationDraftMaxBytes = 32 << 10
+	// The agent's question to the user (amendment 5) has at most
+	// AgentConversationQuestionMaxBytes, and offers up to
+	// AgentConversationChoicesMax answers of AgentConversationChoiceMaxBytes.
+	AgentConversationQuestionMaxBytes     = 2000
+	AgentConversationChoicesMax           = 6
+	AgentConversationChoiceMaxBytes       = 200
 	AgentConversationStreamPollMillis     = 400
 	AgentConversationStreamIdlePollMillis = 2000
 	// A browser token (ADR-20261224213000 §10) lasts AgentConversationTokenTTLSec

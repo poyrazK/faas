@@ -381,6 +381,74 @@ func TestConversationTaintIsSticky(t *testing.T) {
 	}
 }
 
+// A turn that succeeded asks what its result names, else what it asked while
+// it ran; one that failed asks nothing. The next turn knows the question.
+func TestConversationQuestions(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	turn := func(state string, named *api.AgentConversationQuestion) *api.AgentConversationQuestion {
+		t.Helper()
+		claim := c.claim()
+		c.exec(`INSERT INTO agent_conversation_drafts (run_id, call_id, content, question) VALUES ($1, gen_random_uuid(), '', '{"text":"Asked?"}')`, claim.RunID)
+		if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: state, Reply: agents.Reply{Question: named}}); err != nil {
+			t.Fatal(err)
+		}
+		found, err := c.s.ConversationMessages(c.ctx, c.account, conv.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found[len(found)-1].Question
+	}
+	if q := turn(agents.StateFailed, nil); q != nil {
+		t.Errorf("a failed turn asks %+v", q)
+	}
+	c.send(conv.ID, "two")
+	if q := turn(agents.StateSucceeded, nil); q == nil || q.Text != "Asked?" {
+		t.Errorf("asked while it ran: %+v", q)
+	}
+	c.send(conv.ID, "three")
+	if q := turn(agents.StateSucceeded, &api.AgentConversationQuestion{Text: "Named?", Choices: []string{"Yes", "No"}}); q == nil || q.Text != "Named?" || len(q.Choices) != 2 {
+		t.Errorf("named by its result: %+v", q)
+	}
+	c.send(conv.ID, "four")
+	if p := *c.claim().Prompt; !strings.Contains(p, "Asked?") || !strings.Contains(p, `Named?\n- Yes\n- No`) {
+		t.Errorf("prompt %q", p)
+	}
+}
+
+// A turn that holds a call for its owner says so until it is decided.
+func TestConversationWaitsForApproval(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	claim := c.claim()
+	waits := func() string {
+		t.Helper()
+		live, err := c.s.FollowConversation(c.ctx, c.account, conv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.get(conv.ID); got.WaitsApproval != (live.PendingApprovals != "") {
+			t.Errorf("conversation waits %v, stream %q", got.WaitsApproval, live.PendingApprovals)
+		}
+		return live.PendingApprovals
+	}
+	if got := waits(); got != "" {
+		t.Errorf("waits for %q", got)
+	}
+	id := uuid.NewString()
+	c.exec(`INSERT INTO agent_run_approvals (id, run_id, account_id, tool, arguments_sha256, arguments_summary, expires_at)
+		VALUES ($1, $2, $3, 'web_fetch', repeat('ab', 32), '{}', now() + interval '5 minutes')`, id, claim.RunID, c.account)
+	if got := waits(); got != id {
+		t.Errorf("waits for %q, not %s", got, id)
+	}
+	if _, err := c.s.DecideRunApproval(c.ctx, c.account, claim.RunID, id, api.AgentRunApprovalDecisionApprove, "", "account"); err != nil {
+		t.Fatal(err)
+	}
+	if got := waits(); got != "" {
+		t.Errorf("a decided call waits: %q", got)
+	}
+}
+
 func TestConversationHistoryIsBounded(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("dropped")

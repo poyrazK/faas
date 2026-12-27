@@ -109,7 +109,7 @@ func TestConversationMessages(t *testing.T) {
 		{Seq: 2, Role: "user", ErrorCode: "agent_not_found"},
 		{Seq: 3, Role: "user", ErrorCode: "cancelled"},
 		{Seq: 4, Role: "user"},
-		{Seq: 5, Role: "assistant", RunID: runID, RunState: agentstore.StateTimedOut, ReplyTo: 1},
+		{Seq: 5, Role: "assistant", RunID: runID, RunState: agentstore.StateTimedOut, ReplyTo: 1, Question: &api.AgentConversationQuestion{Text: "Go on?"}},
 		{Seq: 6, Role: "user", RunID: runID, RunState: agentstore.StateRunning},
 	}}
 	rec := serve(conversationHandler(f, false).ListConversationMessages, api.PlanPro, http.MethodGet, "/v1/agent-conversations/x/messages?limit=5", "", path)
@@ -121,6 +121,9 @@ func TestConversationMessages(t *testing.T) {
 		if got := page.Items[i]; got.State != want || (got.Error != nil) != (want == "failed") {
 			t.Errorf("message %d: %+v", i+1, got)
 		}
+	}
+	if q := page.Items[4].Question; q == nil || q.Text != "Go on?" {
+		t.Errorf("question %+v", q)
 	}
 	if page.Items[4].Error.Code != agentstore.StateTimedOut || page.Items[1].Error.Message == "" {
 		t.Errorf("errors %+v %+v", page.Items[4].Error, page.Items[1].Error)
@@ -193,5 +196,44 @@ func TestStreamConversation(t *testing.T) {
 			t.Fatalf("no %s in order in\n%s", want, rec.Body)
 		}
 		last += i + 1
+	}
+}
+
+// adr: 20261224213000 amendment 5 — the owner's stream names the tool and
+// the calls that wait for approval; a page's says only what kind of work goes on.
+func TestStreamShowsWork(t *testing.T) {
+	working := agentstore.LiveConversation{RunID: runID, RunState: agentstore.StateRunning, CallID: "a", Activity: "mcp__gregale__gregale_browse"}
+	waiting, asking := working, working
+	waiting.PendingApprovals = "p1"
+	asking.CallID, asking.Activity = "b", "gregale_"+api.AgentCapabilityAskUser
+	stream := func(browser bool) string {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f := &followed{states: []agentstore.LiveConversation{working, waiting, waiting, asking, asking}, end: cancel}
+		h := chatHandler(&f.fakeConversations, &fakeTokens{})
+		h.Store = &fakeStore{approvals: []agentstore.Approval{
+			{ID: "p0", RunID: runID, Tool: "web_fetch", Decision: "approve", ExpiresAt: time.Now().Add(time.Hour)},
+			{ID: "p1", RunID: runID, Tool: "web_fetch", ExpiresAt: time.Now().Add(time.Hour)}}}
+		h.Conversations = f
+		h.StartStream = func(w http.ResponseWriter, _ *http.Request) (http.ResponseWriter, context.Context, context.CancelFunc) {
+			return w, ctx, func() {}
+		}
+		if browser {
+			return chat(h, (*agents.Handler).ChatStream, "gcv_live", "", "").Body.String()
+		}
+		return serve(h.StreamConversation, api.PlanPro, http.MethodGet, "/v1/agent-conversations/x/stream", "", map[string]string{"id": conversationID}).Body.String()
+	}
+	owner := stream(false)
+	for want, n := range map[string]int{`"tool":"mcp__gregale__gregale_browse","kind":"browsing"`: 1, `{"kind":""}`: 1, "event: approvals": 2, `"id":"p1"`: 1,
+		`"id":"p0"`: 0, `"items":[]`: 1, `"waiting_for":"approval"`: 1, "event: draft": 0} {
+		if got := strings.Count(owner, want); got != n {
+			t.Errorf("owner: %d of %s, want %d in\n%s", got, want, n, owner)
+		}
+	}
+	page := stream(true)
+	if strings.Contains(page, "approvals") || strings.Contains(page, "browse\"") || strings.Contains(page, runID) ||
+		!strings.Contains(page, `{"kind":"browsing"}`) || !strings.Contains(page, `"waiting_for":"approval"`) {
+		t.Errorf("page:\n%s", page)
 	}
 }

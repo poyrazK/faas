@@ -976,6 +976,8 @@ type AgentConversationDraft struct {
 	CallID    pgtype.UUID
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Activity  string
+	Question  []byte
 }
 
 // ADR-20261224213000: the messages of a conversation and the replies its runs saved.
@@ -990,6 +992,7 @@ type AgentConversationMessage struct {
 	RunID          pgtype.UUID
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+	Question       []byte
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.

@@ -9793,7 +9793,11 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
-    AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
+    AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued,
+  EXISTS (SELECT 1 FROM agent_run_approvals p LEFT JOIN agent_run_approval_decisions pd ON pd.approval_id=p.id
+    JOIN agent_runs pr ON pr.id=p.run_id
+    WHERE p.run_id=t.run_id AND pr.state='running' AND pr.cancel_requested_at IS NULL AND p.released_at IS NULL
+    AND pd.approval_id IS NULL AND p.expires_at > now())::boolean AS waits_approval
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
  LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
@@ -9807,7 +9811,11 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
-    AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
+    AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued,
+  EXISTS (SELECT 1 FROM agent_run_approvals p LEFT JOIN agent_run_approval_decisions pd ON pd.approval_id=p.id
+    JOIN agent_runs pr ON pr.id=p.run_id
+    WHERE p.run_id=t.run_id AND pr.state='running' AND pr.cancel_requested_at IS NULL AND p.released_at IS NULL
+    AND pd.approval_id IS NULL AND p.expires_at > now())::boolean AS waits_approval
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
  LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
@@ -9836,15 +9844,20 @@ SELECT seq FROM agent_conversation_messages
 
 -- name: InsertAgentConversationReply :execrows
 -- The reply of a conversation's run, once. A run outside a conversation, or
--- one whose reply is saved already, writes nothing.
+-- one whose reply is saved already, writes nothing. Only a turn that succeeded
+-- asks its question: the one its result names, else the one it asked with
+-- gregale_ask_user.
 WITH turn AS (
  SELECT u.conversation_id FROM agent_conversation_messages u WHERE u.run_id=sqlc.arg(run_id)::text::uuid AND u.role='user'
   AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages a WHERE a.run_id=u.run_id AND a.role='assistant')
 ), taken AS (
  UPDATE agent_conversations c SET next_seq=c.next_seq+1 FROM turn WHERE c.id=turn.conversation_id RETURNING c.id, c.next_seq-1 AS seq
 )
-INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, truncated, run_id)
-SELECT taken.id, taken.seq, 'assistant', sqlc.arg(content)::text, sqlc.arg(truncated)::boolean, sqlc.arg(run_id)::text::uuid FROM taken;
+INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, truncated, run_id, question)
+SELECT taken.id, taken.seq, 'assistant', sqlc.arg(content)::text, sqlc.arg(truncated)::boolean, sqlc.arg(run_id)::text::uuid,
+  (SELECT coalesce(sqlc.narg(question)::jsonb, (SELECT d.question FROM agent_conversation_drafts d WHERE d.run_id=r.id))
+    FROM agent_runs r WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state IN ('succeeded', 'delivering'))
+ FROM taken;
 
 -- name: NotifyAgentRunQueued :exec
 -- ADR-20261224213000 amendment 1: wakes agentd to claim a queued run at commit.
@@ -9896,11 +9909,16 @@ DELETE FROM agent_conversation_drafts WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: AgentConversationLive :one
 -- What a client following a conversation waits for: a new message, a turn
--- that changed state and the running turn's draft.
+-- that changed state, the running turn's draft and the calls it waits to have
+-- approved.
 SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS run_id, coalesce(t.state, '')::text AS run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued,
-  coalesce(d.call_id::text, '')::text AS call_id, coalesce(d.content, '')::text AS draft
+  coalesce(d.call_id::text, '')::text AS call_id, coalesce(d.content, '')::text AS draft, coalesce(d.activity, '')::text AS activity,
+  coalesce((SELECT string_agg(p.id::text, ',' ORDER BY p.created_at, p.id) FROM agent_run_approvals p LEFT JOIN agent_run_approval_decisions pd ON pd.approval_id=p.id
+    JOIN agent_runs pr ON pr.id=p.run_id
+    WHERE p.run_id=t.run_id AND pr.state='running' AND pr.cancel_requested_at IS NULL AND p.released_at IS NULL
+    AND pd.approval_id IS NULL AND p.expires_at > now()), '')::text AS pending_approvals
  FROM agent_conversations c
  LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
@@ -9912,7 +9930,7 @@ SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS
 -- reply_to is the message an assistant's reply answers.
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
   m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code,
-  coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to
+  coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question
  FROM agent_conversation_messages m
  LEFT JOIN agent_runs r ON r.id=m.run_id
  LEFT JOIN agent_conversation_messages u ON m.role='assistant' AND u.run_id=m.run_id AND u.role='user'
@@ -9955,7 +9973,7 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session
 -- name: AgentConversationHistory :many
 -- The turns that ran after a turn, newest first: each reply, then the
 -- message it answers.
-SELECT m.role, m.content, m.truncated
+SELECT m.role, m.content, m.truncated, m.question
  FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
  WHERE u.conversation_id=sqlc.arg(conversation_id)::text::uuid AND u.role='user' AND u.seq > sqlc.arg(after_seq)::bigint
  ORDER BY u.seq DESC, m.role LIMIT sqlc.arg(max_rows)::integer;

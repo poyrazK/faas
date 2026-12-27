@@ -200,6 +200,8 @@ type AgentConversationDraft struct {
 	CallID    pgtype.UUID
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Activity  string
+	Question  []byte
 }
 
 type AgentConversationMessage struct {
@@ -213,6 +215,7 @@ type AgentConversationMessage struct {
 	RunID          pgtype.UUID
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+	Question       []byte
 }
 
 type AgentConversationToken struct {

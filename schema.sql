@@ -41371,7 +41371,11 @@ CREATE TABLE public.agent_conversation_drafts (
     call_id uuid NOT NULL,
     content text NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT agent_conversation_drafts_content_check CHECK ((octet_length(content) <= 65536))
+    activity text DEFAULT ''::text NOT NULL,
+    question jsonb,
+    CONSTRAINT agent_conversation_drafts_activity_check CHECK ((octet_length(activity) <= 128)),
+    CONSTRAINT agent_conversation_drafts_content_check CHECK ((octet_length(content) <= 65536)),
+    CONSTRAINT agent_conversation_drafts_question_check CHECK (((question IS NULL) OR ((jsonb_typeof(question) = 'object'::text) AND (octet_length((question)::text) <= 32768))))
 );
 
 
@@ -41397,10 +41401,12 @@ CREATE TABLE public.agent_conversation_messages (
     run_id uuid,
     error_code text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    question jsonb,
     CONSTRAINT agent_conversation_messages_content_check CHECK ((octet_length(content) <= 65536)),
     CONSTRAINT agent_conversation_messages_dedupe_key_check CHECK (((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 200))),
     CONSTRAINT agent_conversation_messages_error_check CHECK (((error_code IS NULL) OR (run_id IS NULL))),
     CONSTRAINT agent_conversation_messages_error_code_check CHECK ((error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text)),
+    CONSTRAINT agent_conversation_messages_question_check CHECK (((question IS NULL) OR ((role = 'assistant'::text) AND (jsonb_typeof(question) = 'object'::text) AND (octet_length((question)::text) <= 32768)))),
     CONSTRAINT agent_conversation_messages_reply_check CHECK (((role = 'user'::text) OR ((run_id IS NOT NULL) AND (dedupe_key IS NULL) AND (error_code IS NULL)))),
     CONSTRAINT agent_conversation_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text]))),
     CONSTRAINT agent_conversation_messages_seq_check CHECK ((seq >= 1))

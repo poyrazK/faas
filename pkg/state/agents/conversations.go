@@ -47,6 +47,7 @@ type Conversation struct {
 	Untrusted     bool
 	Messages      int    // sent and saved so far
 	RunID         string // the running turn's run; empty when idle
+	WaitsApproval bool   // the running turn holds a call for a decision
 	Queued        int    // messages waiting for their turn
 	CreatedAt     time.Time
 	LastMessageAt time.Time // zero before the first message
@@ -70,6 +71,7 @@ type Message struct {
 	OutcomeCode    string
 	OutcomeMessage string
 	ReplyTo        int64 // the message a reply answers
+	Question       *api.AgentConversationQuestion
 	CreatedAt      time.Time
 }
 
@@ -77,6 +79,9 @@ type Message struct {
 type Reply struct {
 	Text      string
 	Truncated bool
+	// Question, when set, replaces the one the run asked with
+	// api.AgentCapabilityAskUser.
+	Question *api.AgentConversationQuestion
 }
 
 // NewConversation is a conversation to start, with its first message or
@@ -423,10 +428,11 @@ func historyLines(rows []sqlc.AgentConversationHistoryRow) string {
 	var lines []string
 	left := api.AgentConversationHistoryMaxBytes
 	for _, r := range rows {
-		if r.Content == "" {
+		content := withQuestion(r.Content, r.Question)
+		if content == "" {
 			continue
 		}
-		line, err := json.Marshal(map[string]string{"role": r.Role, "content": r.Content})
+		line, err := json.Marshal(map[string]string{"role": r.Role, "content": content})
 		if err != nil { // strings always encode
 			continue
 		}
@@ -437,6 +443,28 @@ func historyLines(rows []sqlc.AgentConversationHistoryRow) string {
 	}
 	slices.Reverse(lines)
 	return strings.Join(lines, "")
+}
+
+// withQuestion is a message as the agent gets it back: with what it asked.
+func withQuestion(content string, raw []byte) string {
+	q := questionFrom(raw)
+	if q == nil {
+		return content
+	}
+	content = strings.TrimSpace(content + "\n\n" + q.Text)
+	for _, choice := range q.Choices {
+		content += "\n- " + choice
+	}
+	return content
+}
+
+// questionFrom reads a stored question; nil when there is none.
+func questionFrom(raw []byte) *api.AgentConversationQuestion {
+	var q api.AgentConversationQuestion
+	if len(raw) == 0 || json.Unmarshal(raw, &q) != nil || q.Text == "" {
+		return nil
+	}
+	return &q
 }
 
 // Conversation reads an open conversation.
@@ -465,7 +493,7 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
 		ExpiresAt: row.ExpiresAt.Time, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
-		c.RunID = row.LastRunID
+		c.RunID, c.WaitsApproval = row.LastRunID, row.WaitsApproval
 	}
 	return c
 }
@@ -520,7 +548,8 @@ func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int
 	out := make([]Message, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Message{Seq: r.Seq, Role: r.Role, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
-			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time})
+			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time,
+			Question: questionFrom(r.Question)})
 	}
 	return out, nil
 }
@@ -575,8 +604,14 @@ func (s *Store) DeleteConversation(ctx context.Context, accountID, id string) er
 // that ends the run; the first call for a run wins, and a run outside a
 // conversation has none. Call it once the run's own row is updated.
 func (s *Store) saveReply(ctx context.Context, tx pgx.Tx, runID string, r Reply) error {
-	saved, err := s.q.InsertAgentConversationReply(ctx, tx, sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text,
-		Truncated: r.Truncated})
+	params := sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text, Truncated: r.Truncated}
+	if r.Question != nil {
+		var err error
+		if params.Question, err = json.Marshal(r.Question); err != nil {
+			return fmt.Errorf("encode conversation question: %w", err)
+		}
+	}
+	saved, err := s.q.InsertAgentConversationReply(ctx, tx, params)
 	if err != nil {
 		return fmt.Errorf("save conversation reply: %w", err)
 	}
@@ -601,6 +636,12 @@ type LiveConversation struct {
 	// far.
 	CallID string
 	Draft  string
+	// Activity is the tool that call asked for last, if it said nothing
+	// since.
+	Activity string
+	// PendingApprovals are the IDs of the calls that wait for a decision,
+	// oldest first and joined with commas.
+	PendingApprovals string
 }
 
 // Working reports whether a turn runs or waits.
@@ -620,7 +661,8 @@ func (s *Store) FollowConversation(ctx context.Context, accountID, id string) (L
 	if err != nil {
 		return LiveConversation{}, fmt.Errorf("follow conversation: %w", err)
 	}
-	return LiveConversation{LastSeq: row.LastSeq, RunID: row.RunID, RunState: row.RunState, Queued: int(row.Queued), CallID: row.CallID, Draft: row.Draft}, nil
+	return LiveConversation{LastSeq: row.LastSeq, RunID: row.RunID, RunState: row.RunState, Queued: int(row.Queued), CallID: row.CallID, Draft: row.Draft,
+		Activity: row.Activity, PendingApprovals: row.PendingApprovals}, nil
 }
 
 // AdvanceRunConversation starts the next turn of the conversation a run

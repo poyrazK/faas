@@ -236,6 +236,9 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 	if c.RunID != "" || c.Queued > 0 {
 		out.State = api.AgentConversationWorking
 	}
+	if c.WaitsApproval {
+		out.WaitingFor = api.AgentConversationWaitsApproval
+	}
 	if !c.LastMessageAt.IsZero() {
 		out.LastMessageAt = &c.LastMessageAt
 	}
@@ -247,7 +250,7 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 
 func messageJSON(m agentstore.Message) api.AgentConversationMessage {
 	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: messageState(m), Content: m.Content, Truncated: m.Truncated,
-		ReplyTo: m.ReplyTo, RunID: m.RunID, CreatedAt: m.CreatedAt}
+		ReplyTo: m.ReplyTo, RunID: m.RunID, Question: m.Question, CreatedAt: m.CreatedAt}
 	switch {
 	case m.ErrorCode != "" && m.ErrorCode != agentstore.StateCancelled:
 		out.Error = &api.AgentRunOutcome{Code: m.ErrorCode, Message: refusedMessages[m.ErrorCode]}

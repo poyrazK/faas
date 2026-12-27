@@ -257,6 +257,10 @@ type AgentVersionSpec struct {
 // remembers. No policy names it: a version with memory has it.
 const AgentCapabilitySearchMemory = "gregale_search_memory"
 
+// AgentCapabilityAskUser is the gateway's tool with which a conversation's
+// turn asks its user. No policy names it: only turns have it.
+const AgentCapabilityAskUser = "gregale_ask_user"
+
 // AgentMemory names the model that reads a succeeded run's recorded content
 // for facts to keep. Provider is a key of the version's integrations and may
 // be left out when there is one; the call runs on, and is billed to, that

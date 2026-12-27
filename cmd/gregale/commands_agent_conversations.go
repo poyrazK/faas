@@ -169,7 +169,7 @@ func startAgentConversation(ctx context.Context, client *Client, f *agentConvers
 		_, _ = fmt.Fprintf(osStderr, "Next: gregale agent conversation send %s \"...\"\n", terminalSafe(conv.ID))
 		return 0
 	}
-	reply, code := awaitAgentReply(ctx, client, conv.ID, 1)
+	reply, code := awaitAgentReply(ctx, client, conv.ID, 1, f.fs.Arg(1) != "-")
 	if reply != nil && jsonOutput {
 		if err := writeJSON(agentConversationStarted{Conversation: conv, Reply: reply}); err != nil {
 			return jsonOut(err)
@@ -198,7 +198,7 @@ func sendAgentConversation(ctx context.Context, client *Client, f *agentConversa
 	if sent.State == api.AgentMessageQueued && !jsonOutput {
 		_, _ = fmt.Fprintln(osStderr, "The agent is still working on an earlier message; this one waits.")
 	}
-	reply, code := awaitAgentReply(ctx, client, id, sent.Seq)
+	reply, code := awaitAgentReply(ctx, client, id, sent.Seq, f.fs.Arg(1) != "-")
 	if reply != nil && jsonOutput {
 		if err := writeJSON(reply); err != nil {
 			return jsonOut(err)
@@ -209,9 +209,12 @@ func sendAgentConversation(ctx context.Context, client *Client, f *agentConversa
 
 // awaitAgentReply follows the conversation until message seq is answered or
 // will not be. The reply is printed, live on a terminal, unless the output is
-// JSON. The message itself is returned when it ended without a reply.
-func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64) (*api.AgentConversationMessage, int) {
+// JSON. The message itself is returned when it ended without a reply. A call
+// that waits for approval is asked about when a person can answer on standard
+// input.
+func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64, canAsk bool) (*api.AgentConversationMessage, int) {
 	w := &agentReplyWaiter{seq: seq, print: agentReplyPrinter{w: osStdout, live: !jsonOutput && stdoutIsTTY()},
+		approvals: agentTurnApprovals{client: client, ask: canAsk && !jsonOutput && stdinIsTTY()},
 		lookup: func(ctx context.Context) (api.AgentConversationMessage, error) {
 			page, err := client.ListAgentConversationMessages(ctx, id, seq-1, 1)
 			if err == nil && len(page.Items) == 0 {
@@ -237,6 +240,9 @@ func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64) 
 	m := w.end
 	if !jsonOutput && m.Role == agentConversationAssistant {
 		w.print.reply(*m)
+		if m.Question != nil && w.print.live {
+			_, _ = fmt.Fprintf(osStderr, "Answer: gregale agent conversation send %s \"...\"\n", terminalSafe(id))
+		}
 	}
 	if m.State == api.AgentMessageDone {
 		return m, 0
@@ -263,11 +269,12 @@ func agentMessageEnd(m api.AgentConversationMessage) string {
 
 // agentReplyWaiter reads a conversation's events until message seq has ended.
 type agentReplyWaiter struct {
-	seq    int64
-	runID  string // the message's turn, once it has started
-	lookup func(context.Context) (api.AgentConversationMessage, error)
-	print  agentReplyPrinter
-	end    *api.AgentConversationMessage
+	seq       int64
+	runID     string // the message's turn, once it has started
+	lookup    func(context.Context) (api.AgentConversationMessage, error)
+	print     agentReplyPrinter
+	approvals agentTurnApprovals
+	end       *api.AgentConversationMessage
 }
 
 func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) (bool, error) {
@@ -286,6 +293,11 @@ func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) 
 		w.own(m)
 	case e.Draft != nil && w.runID != "" && e.Draft.RunID == w.runID:
 		w.print.draft(*e.Draft)
+	case e.Activity != nil && (e.Activity.RunID == "" || e.Activity.RunID == w.runID):
+		w.print.activity(*e.Activity)
+	case e.Approvals != nil && w.runID != "":
+		w.print.endLine()
+		w.approvals.show(ctx, w.runID, e.Approvals.Items)
 	}
 	return w.end != nil, nil
 }
@@ -304,6 +316,36 @@ type agentReplyPrinter struct {
 	w     io.Writer
 	live  bool
 	shown string
+	doing string // the line below the text: what the agent does
+}
+
+var agentActivityLabels = map[string]string{
+	api.AgentActivityReadingFiles: "Reading files", api.AgentActivityEditingFiles: "Editing files",
+	api.AgentActivityRunningCommands: "Running commands", api.AgentActivityBrowsing: "Browsing", api.AgentActivityPlanning: "Planning",
+}
+
+// activity shows what the agent does until something else is printed.
+func (p *agentReplyPrinter) activity(a api.AgentConversationActivity) {
+	if !p.live {
+		return
+	}
+	p.endLine()
+	if a.Kind == "" {
+		return
+	}
+	label := agentActivityLabels[a.Kind]
+	if label == "" {
+		label = "Using a tool"
+	}
+	p.doing = terminalSafe(terminalSafeLine(fmt.Sprintf("%s (%s)…", label, strings.TrimPrefix(a.Tool, "mcp__gregale__")), 70))
+	_, _ = io.WriteString(p.w, p.doing)
+}
+
+func (p *agentReplyPrinter) clearActivity() {
+	if p.doing != "" {
+		_, _ = io.WriteString(p.w, "\r\x1b[K")
+		p.doing = ""
+	}
 }
 
 func (p *agentReplyPrinter) draft(d api.AgentConversationDraft) {
@@ -326,11 +368,25 @@ func (p *agentReplyPrinter) reply(m api.AgentConversationMessage) {
 		p.show(content)
 	}
 	p.endLine()
+	if q := m.Question; q != nil {
+		if content != "" {
+			_, _ = fmt.Fprintln(p.w)
+		}
+		printConversationQuestion(p.w, "", *q)
+	}
+}
+
+func printConversationQuestion(w io.Writer, prefix string, q api.AgentConversationQuestion) {
+	_ = printTerminalSafeLines(w, prefix, q.Text)
+	for i, choice := range q.Choices {
+		_, _ = fmt.Fprintf(w, "%s  %d. %s\n", prefix, i+1, terminalSafe(choice))
+	}
 }
 
 // show writes text: what it adds when it goes on from what is shown, else all
 // of it on a new line.
 func (p *agentReplyPrinter) show(text string) {
+	p.clearActivity()
 	more, ok := strings.CutPrefix(text, p.shown)
 	if !ok {
 		p.endLine()
@@ -345,18 +401,94 @@ func (p *agentReplyPrinter) show(text string) {
 }
 
 func (p *agentReplyPrinter) endLine() {
+	p.clearActivity()
 	if p.shown != "" && !strings.HasSuffix(p.shown, "\n") {
 		_, _ = fmt.Fprintln(p.w)
 		p.shown += "\n"
 	}
 }
 
+// agentTurnApprovals shows each call of a turn that waits for approval once,
+// and asks for the decision when ask is set.
+type agentTurnApprovals struct {
+	client *Client
+	ask    bool
+	seen   map[string]bool
+}
+
+// show takes the calls that wait now. Those of another run are not shown when
+// runID is set.
+func (t *agentTurnApprovals) show(ctx context.Context, runID string, waiting []api.AgentRunApproval) {
+	for _, a := range waiting {
+		if t.seen[a.ID] || runID != "" && a.RunID != runID {
+			continue
+		}
+		if t.seen == nil {
+			t.seen = map[string]bool{}
+		}
+		t.seen[a.ID] = true
+		_, _ = fmt.Fprintf(osStderr, "The agent waits for your approval, until %s, to call %s with:\n", a.ExpiresAt.Local().Format(time.TimeOnly),
+			terminalSafe(terminalSafeLine(a.Tool, 200)))
+		_ = printTerminalSafeLines(osStderr, "  ", a.ArgumentsSummary)
+		if a.ArgumentsIncomplete {
+			PrintWarn(osStderr, "The call sends more than this shows. Deny it unless you know what the rest is.")
+		}
+		if !t.ask || !t.decide(ctx, a) {
+			ids := terminalSafe(a.RunID) + " " + terminalSafe(a.ID)
+			_, _ = fmt.Fprintf(osStderr, "  Approve: gregale agent run approve %s\n  Deny:    gregale agent run deny %s\n", ids, ids)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// decide asks for a decision and sends it. It returns false when the call
+// still waits.
+func (t *agentTurnApprovals) decide(ctx context.Context, a api.AgentRunApproval) bool {
+	_, _ = fmt.Fprint(osStderr, "Approve it? [y]es, [n]o, or Enter to decide later: ")
+	answer := make(chan string, 1)
+	go func() { // a read of a terminal cannot be stopped
+		line, _ := readConfirmationLine(osStdin)
+		answer <- strings.ToLower(strings.TrimSpace(line))
+	}()
+	decision := ""
+	select {
+	case <-ctx.Done():
+		_, _ = fmt.Fprintln(osStderr)
+		return false
+	case line := <-answer:
+		switch line {
+		case "y", "yes":
+			decision = api.AgentRunApprovalDecisionApprove
+		case "n", "no":
+			decision = api.AgentRunApprovalDecisionDeny
+		default:
+			return false
+		}
+	}
+	got, err := t.client.DecideAgentRunApproval(ctx, a.RunID, a.ID, api.DecideAgentRunApprovalRequest{Decision: decision})
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeAgentRunApprovalClosed {
+		_, _ = fmt.Fprintln(osStderr, "It was decided elsewhere, or it expired.")
+		return true
+	}
+	if err != nil {
+		_ = printErr("Could not "+decision+" the call", err)
+		return false
+	}
+	_, _ = fmt.Fprintf(osStderr, "The call is %s.\n", terminalSafe(got.State))
+	return true
+}
+
 // agentConversationEvent is one event of a conversation's stream; one field is
 // set.
 type agentConversationEvent struct {
-	Message *api.AgentConversationMessage `json:"message,omitempty"`
-	State   *api.AgentConversationStatus  `json:"state,omitempty"`
-	Draft   *api.AgentConversationDraft   `json:"draft,omitempty"`
+	Message   *api.AgentConversationMessage   `json:"message,omitempty"`
+	State     *api.AgentConversationStatus    `json:"state,omitempty"`
+	Draft     *api.AgentConversationDraft     `json:"draft,omitempty"`
+	Activity  *api.AgentConversationActivity  `json:"activity,omitempty"`
+	Approvals *api.AgentConversationApprovals `json:"approvals,omitempty"`
 }
 
 func parseAgentConversationEvent(e api.Event) (agentConversationEvent, error) {
@@ -369,6 +501,10 @@ func parseAgentConversationEvent(e api.Event) (agentConversationEvent, error) {
 		err = json.Unmarshal([]byte(e.Data), &out.State)
 	case "draft":
 		err = json.Unmarshal([]byte(e.Data), &out.Draft)
+	case "activity":
+		err = json.Unmarshal([]byte(e.Data), &out.Activity)
+	case "approvals":
+		err = json.Unmarshal([]byte(e.Data), &out.Approvals)
 	}
 	if err != nil {
 		return out, fmt.Errorf("read a %s event: %w", e.Event, err)
@@ -468,11 +604,12 @@ func watchAgentConversation(ctx context.Context, client *Client, f *agentConvers
 
 // agentConversationWatcher prints a conversation as it goes on.
 type agentConversationWatcher struct {
-	print   agentReplyPrinter
-	working bool
+	print     agentReplyPrinter
+	approvals agentTurnApprovals
+	working   bool
 }
 
-func (w *agentConversationWatcher) event(_ context.Context, e agentConversationEvent) (bool, error) {
+func (w *agentConversationWatcher) event(ctx context.Context, e agentConversationEvent) (bool, error) {
 	if jsonOutput {
 		if e == (agentConversationEvent{}) {
 			return false, nil
@@ -494,6 +631,11 @@ func (w *agentConversationWatcher) event(_ context.Context, e agentConversationE
 		w.working = e.State.State == api.AgentConversationWorking
 	case e.Draft != nil && w.working:
 		w.print.draft(*e.Draft)
+	case e.Activity != nil:
+		w.print.activity(*e.Activity)
+	case e.Approvals != nil:
+		w.print.endLine()
+		w.approvals.show(ctx, "", e.Approvals.Items)
 	}
 	return false, nil
 }
@@ -537,6 +679,9 @@ func showAgentConversation(c api.AgentConversation, err error, failed string) in
 	}
 	if c.RunID != "" {
 		_, _ = fmt.Fprintf(osStdout, "  Running turn %s\n", c.RunID)
+		if c.WaitingFor == api.AgentConversationWaitsApproval {
+			_, _ = fmt.Fprintf(osStdout, "  Waits for approval: gregale agent run approval list %s\n", c.RunID)
+		}
 	}
 	_, _ = fmt.Fprintf(osStdout, "  Created %s  expires %s\n", c.CreatedAt.UTC().Format(time.RFC3339), c.ExpiresAt.UTC().Format(time.RFC3339))
 	return 0
@@ -557,6 +702,9 @@ func listAgentConversationMessages(ctx context.Context, client *Client, f *agent
 	for _, m := range out.Items {
 		_, _ = fmt.Fprintf(osStdout, "%d  %s  %s  %s\n", m.Seq, m.Role, m.State, m.CreatedAt.UTC().Format(time.RFC3339))
 		_ = printTerminalSafeLines(osStdout, "    ", m.Content)
+		if m.Question != nil {
+			printConversationQuestion(osStdout, "    ", *m.Question)
+		}
 		if m.Error != nil {
 			_, _ = fmt.Fprintf(osStdout, "    %s\n", agentMessageEnd(m))
 		}

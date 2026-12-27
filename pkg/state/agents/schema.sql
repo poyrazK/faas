@@ -2548,7 +2548,9 @@ CREATE TABLE agent_conversation_drafts (
  run_id uuid PRIMARY KEY,
  call_id uuid NOT NULL,
  content text NOT NULL,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ activity text NOT NULL DEFAULT '',
+ question jsonb
 );
 CREATE TABLE agent_conversation_messages (
  conversation_id uuid NOT NULL,
@@ -2561,6 +2563,7 @@ CREATE TABLE agent_conversation_messages (
  run_id uuid,
  error_code text,
  created_at timestamptz NOT NULL DEFAULT now(),
+ question jsonb,
  PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (

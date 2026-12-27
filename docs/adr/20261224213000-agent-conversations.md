@@ -179,3 +179,27 @@ Two rules keep a kept workspace from ending a conversation:
 - The unlisted starter `agent-chat-node` is a chat page on a browser token. Its server
   starts the conversation as untrusted and keeps its ID in a cookie signed for the
   visitor, so it needs no database. Its client is one file without page code.
+
+## Amendment 5 (2026-12-27): approvals, activity and questions
+
+A turn looked the same whether the agent worked, waited for its owner or needed an answer.
+
+- **Activity.** The gateway already reads the model's stream for the draft (§11). It now
+  also keeps the name of the tool the model asked for last, which covers a harness's own
+  tools as well as the gateway's. Arguments are never kept there. The name is dropped when
+  the model says something, or when the next model call starts. The model writes the name,
+  so one that is not a plain tool name is shown as `tool`. The stream's `activity` event
+  adds a kind; a browser token gets the kind only.
+- **Approvals.** The owner's stream sends the calls that wait (ADR-20261027090016
+  amendment 2) as an `approvals` event, and the state says `waiting_for: approval`. They
+  are decided with the run's route. A browser token sees that the turn waits, not for
+  what, and can decide nothing: the visitor is the outsider the approval guards against.
+- **Questions.** `gregale_ask_user` is the gateway's own tool, listed only for a
+  conversation's turn; it is in no policy and spends no tool calls. It does not wait: it
+  saves the question and tells the agent to end its turn, and the user's next message is
+  the answer. A tool that waited would keep a VM and a run slot for an answer that may
+  come tomorrow, and would end with the run's timeout. The question is kept on the draft's
+  row and moves to the reply when the turn succeeds; the transcript includes it. A harness
+  without tools writes `question` in `result.json`, which wins. This is separate from
+  `gregale_ask_human` (ADR-20261214104700), which asks the agent's owner, not the user.
+

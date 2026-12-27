@@ -181,3 +181,56 @@ func TestAgentReplyPrinter(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261224213000 amendment 5 — a person at a terminal decides a waiting
+// call in the conversation, once; the question comes after the reply.
+func TestAgentConversationApprovalAndQuestion(t *testing.T) {
+	const approval = `{"items":[{"id":"p1","run_id":"r1","tool":"web_fetch","arguments_summary":"{\"url\":\"https://a.example\"}"}]}`
+	stream := sse("message", 1, `{"seq":1,"role":"user","state":"working","run_id":"r1"}`) +
+		sse("activity", 0, `{"run_id":"r1","tool":"mcp__gregale__web_fetch","kind":"browsing"}`) +
+		sse("approvals", 0, approval) + sse("approvals", 0, approval) + sse("approvals", 0, `{"items":[]}`) +
+		sse("message", 2, `{"seq":2,"role":"assistant","state":"done","content":"Hm.","reply_to":1,"question":{"text":"Which?","choices":["A","B"]}}`)
+	for name, tc := range map[string]struct {
+		input, body, says string
+		tty               bool
+	}{
+		"approved":       {tty: true, input: "y\n", body: `{"decision":"approve"}`, says: "The call is approved."},
+		"denied":         {tty: true, input: "no\n", body: `{"decision":"deny"}`, says: "The call is denied."},
+		"later":          {tty: true, input: "\n", says: "gregale agent run approve r1 p1"},
+		"not a terminal": {input: "y\n", says: "gregale agent run deny r1 p1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := "denied"
+			if strings.Contains(tc.body, "approve") {
+				state = "approved"
+			}
+			out, calls := conversationAPI(t, map[string][]string{
+				"POST " + conversationMessages:          {`{"seq":1,"role":"user","state":"working","run_id":"r1"}`},
+				"GET /v1/agent-conversations/c1/stream": {stream},
+				"POST /v1/agent-runs/r1/approvals/p1":   {`{"id":"p1","run_id":"r1","state":"` + state + `"}`},
+			})
+			var said bytes.Buffer
+			oldIn, oldTTY := osStdin, testOnlyTTY
+			osStdin, testOnlyTTY, osStderr = strings.NewReader(tc.input), &tc.tty, &said
+			t.Cleanup(func() { osStdin, testOnlyTTY = oldIn, oldTTY })
+			if code := cmdAgentConversations([]string{"send", "c1", "hi"}); code != 0 {
+				t.Fatalf("exit %d: %s", code, &said)
+			}
+			if !strings.Contains(said.String(), tc.says) || strings.Count(said.String(), "waits for your approval") != 1 || !strings.Contains(said.String(), "https://a.example") {
+				t.Errorf("said %s", &said)
+			}
+			decided := ""
+			for _, call := range *calls {
+				if body, ok := strings.CutPrefix(call, "POST /v1/agent-runs/r1/approvals/p1 "); ok {
+					decided += body
+				}
+			}
+			if decided != tc.body {
+				t.Errorf("decided %q, want %q", decided, tc.body)
+			}
+			if got := out.String(); !strings.HasSuffix(got, "Hm.\n\nWhich?\n  1. A\n  2. B\n") || strings.Contains(got, "Browsing (web_fetch)…") != tc.tty {
+				t.Errorf("printed %q", got)
+			}
+		})
+	}
+}
