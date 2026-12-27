@@ -101,14 +101,10 @@ func TestPgDeployAccountLockAdmitsJournal(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	store := state.NewPgStore(pool)
 	f := newReleaseStartFixture(t, store)
-	next, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: f.app.ID, Scope: "production", Kind: state.DeploymentKindImage,
-		ImageDigest: f.source.ImageDigest, TrafficPercentExplicit: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	next := f.deploy(t, "production", true)
 	holdJournalLocks(t, pool, f.acct.ID)
 	finishesUnderJournal(t, pool, "a deployment status change", func(ctx context.Context) error {
-		return store.UpdateDeploymentStatus(ctx, next.ID, state.DeployFailed, "stopped")
+		return store.UpdateDeploymentStatus(ctx, next.ID, state.DeploySuperseded, "")
 	})
 	idle := 120
 	finishesUnderJournal(t, pool, "an app update", func(ctx context.Context) error {
