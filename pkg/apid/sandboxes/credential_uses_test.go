@@ -91,10 +91,12 @@ func TestCredentialUsesRefusals(t *testing.T) {
 		"a forward by header":     {body: web(`{"use":"forward","hosts":["a.example.com"],"url":"https://b.example.com","value":"fwd_secret123","allow":[{"headers":{"X-A":"1"}}]}`)},
 		"a denied forward host": {body: web(`{"use":"forward","hosts":["a.example.com"],"url":"https://b.example.com","value":"fwd_secret123"}`),
 			set: func(f *fixture) { f.store.egress = agentstore.SandboxEgressPolicy{Deny: []string{"b.example.com"}} }},
-		"an empty rule":   {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{}]}`)},
-		"a dotted path":   {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a/../b"]}]}`)},
-		"a part wildcard": {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a*"]}]}`)},
-		"a stray url":     {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","url":"https://b.example.com"}`)},
+		"an empty rule":        {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{}]}`)},
+		"a dotted path":        {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a/../b"]}]}`)},
+		"a part wildcard":      {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a*"]}]}`)},
+		"rules with a value":   {body: web(`{"use":"rules","hosts":["a.example.com"],"value":"value-0001","allow":[{"methods":["GET"]}]}`)},
+		"rules without a rule": {body: web(`{"use":"rules","hosts":["a.example.com"]}`)},
+		"a stray url":          {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","url":"https://b.example.com"}`)},
 	} {
 		f := credentialRulesFixture(t)
 		if tc.set != nil {
@@ -106,5 +108,83 @@ func TestCredentialUsesRefusals(t *testing.T) {
 		if len(f.store.sessions) != 0 {
 			t.Errorf("%s: a session was admitted", name)
 		}
+	}
+}
+
+// Rules alone need no secret: the session gets a CA for the host and the
+// proxy its rules, and nothing has a value or a placeholder to show.
+func TestCreateWithHostRules(t *testing.T) {
+	f := credentialRulesFixture(t)
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","network":{"mode":"web","allow":["pypi.org","api.github.com"]},
+	  "credentials":[{"use":"rules","hosts":["api.github.com"],"allow":[{"methods":["GET"]}]}]}`, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	if v := sb.Credentials; len(v) != 1 || v[0].Use != "rules" || v[0].Placeholder != "" || v[0].Source != "" || len(v[0].Allow) != 1 {
+		t.Fatalf("credentials = %+v", v)
+	}
+	_, sealed := openTestBlob(t, f.store.admitted.CredentialsSealed)
+	if c := sealed.Credentials; len(c) != 2 || c[0].Requires != api.SandboxRequestRulesFeature || c[1].Use != "rules" ||
+		c[1].Value != "" || len(c[1].ValueSealed) != 0 || sealed.CACertPEM == "" {
+		t.Fatalf("sealed = %+v", c)
+	}
+	if got := f.store.admitted.EgressAllow; !slices.Equal(got, []string{"pypi.org", "api.github.com"}) && !slices.Equal(got, []string{"api.github.com", "pypi.org"}) {
+		t.Errorf("allow = %v, want it unchanged", got)
+	}
+}
+
+// Rules narrow a session, so they never open their host: a rule on the
+// allow list would open every name below it too, which they do not guard.
+func TestHostRulesNeverWidenTheAllowList(t *testing.T) {
+	const rules = `{"use":"rules","hosts":["api.github.com"],"allow":[{"methods":["GET"]}]}`
+	for name, tc := range map[string]struct {
+		network, creds string
+		ok             bool
+	}{
+		"not on the list":        {`"allow":["pypi.org"]`, rules, false},
+		"only a name below":      {`"allow":["v1.api.github.com"]`, rules, false},
+		"another port":           {`"allow":["api.github.com:22"]`, rules, false},
+		"denied":                 {`"deny":["github.com"]`, rules, false},
+		"under a parent":         {`"allow":["github.com"]`, rules, true},
+		"no list":                {`"allow":[]`, rules, true},
+		"wildcard, one below":    {`"allow":["a.github.com"]`, `{"use":"rules","hosts":["*.github.com"],"allow":[{"methods":["GET"]}]}`, true},
+		"opened by a credential": {`"allow":["pypi.org"]`, rules + `,{"env":"T","hosts":["api.github.com"],"value":"secret-value"}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := credentialRulesFixture(t)
+			f.h.EgressPolicy, f.h.EgressAddressRules = true, true
+			var raw json.RawMessage
+			code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
+				`{"preset":"codex","network":{"mode":"web",`+tc.network+`},"credentials":[`+tc.creds+`]}`, "", &raw)
+			if ok := code == http.StatusCreated; ok != tc.ok {
+				t.Fatalf("create = %d %s", code, raw)
+			}
+			if !tc.ok && !strings.Contains(string(raw), "request rules could never apply") {
+				t.Errorf("refused for another reason: %s", raw)
+			}
+		})
+	}
+}
+
+// A new allow list that leaves a ruled host out closes it.
+func TestUpdateNetworkDoesNotReopenARuledHost(t *testing.T) {
+	f := credentialRulesFixture(t)
+	f.h.NetworkUpdate, f.h.EgressPolicy = true, true
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","network":{"mode":"web","allow":["pypi.org","api.github.com"]},
+	  "credentials":[{"use":"rules","hosts":["api.github.com"],"allow":[{"methods":["GET"]}]}]}`, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	f.setState(t, sb.ID, agentstore.SandboxQueued, false)
+	var got api.UpdateSandboxNetworkResponse
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["pypi.org"]}}`, &got); code != http.StatusOK || !slices.Equal(got.Network.Allow, []string{"pypi.org"}) {
+		t.Fatalf("narrow = %d %+v", code, got)
+	}
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["pypi.org","api.github.com"]}}`, &got); code != http.StatusOK {
+		t.Fatalf("widen = %d %+v", code, got)
+	}
+	// Dropping the rules alone asks nothing: the list is the caller's own.
+	if code := patchNetwork(t, f, sb.ID, `{"credentials":[]}`, &got); code != http.StatusOK || len(got.Credentials) != 0 {
+		t.Fatalf("drop the rules = %d %+v", code, got)
 	}
 }

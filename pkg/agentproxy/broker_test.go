@@ -168,7 +168,8 @@ func brokerHarnessWith(t *testing.T, tweak func(*Proxy), mutate ...func(*BrokerS
 		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_ = json.NewEncoder(w).Encode(map[string]any{"host": r.Host, "auth": r.Header.Get("Authorization"),
 			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto,
-			"path": r.URL.EscapedPath(), "fwd_auth": r.Header.Get(ForwardAuthorizationHeader), "fwd_host": r.Header.Get(ForwardHostHeader),
+			"path": r.URL.EscapedPath(), "fwd_sig": r.Header.Get(ForwardSignatureHeader), "fwd_id": r.Header.Get(ForwardIDHeader),
+			"fwd_time": r.Header.Get(ForwardTimestampHeader), "fwd_url": r.Header.Get(ForwardURLHeader), "fwd_auth": r.Header.Get("Gregale-Forward-Authorization"), "fwd_host": r.Header.Get(ForwardHostHeader),
 			"fwd_sandbox": r.Header.Get(ForwardSandboxHeader), "fwd_other": r.Header.Get("Gregale-Forward-Other"),
 			"fwd_underscore": strings.Join(slices.Concat(r.Header["Gregale_Forward_Sandbox_Id"], r.Header["Gregale_forward_sandbox_id"]), ",")})
 		// A trailer echoes it too, after the body.
@@ -526,6 +527,30 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 	spec := testBrokerSpec(t)
 	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}); !errors.Is(err, ErrBrokerIgnored) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The client and the gateway's own API agree on a set with the request rules
+// marker: the gateway does not count it as a credential.
+func TestClientRegistersRequestRules(t *testing.T) {
+	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
+	h := Handler(reg)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "10.78.8.1:40000"
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, vm := testBrokerSpec(t), netip.MustParseAddr("10.78.8.2")
+	hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}})(&spec)
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", &spec, netip.Addr{}); err != nil {
+		t.Fatalf("a session with request rules did not register: %v", err)
+	}
+	if got, ok := reg.Lookup(vm); !ok || got.Broker == nil || !got.Broker.Guards("api.example.com") {
+		t.Fatalf("registration = %+v, %v", got, ok)
 	}
 }
 

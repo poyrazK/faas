@@ -253,6 +253,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox egress policy", "sandbox-egress-policy"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
 	{"sandbox preview policy", "sandbox-preview-policy"},
+	// ADR-20261226103000: OpenTelemetry destinations for sandbox metrics and events.
+	{"sandbox telemetry", "sandbox-telemetry"},
 	// ADR-20261220090000 §2: the addresses static egress sessions leave from.
 	{"sandbox egress address", "sandbox-egress-addresses"},
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
@@ -567,6 +569,29 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission read", "agents missions read"},
 	{"agent mission cancel", "agents missions cancel"},
 	{"agent mission budget", "agents missions budget"},
+	{"agent mission start", "agents missions start"},
+	{"agent mission finish", "agents missions finish"},
+	{"agent mission participants", "agents missions participants"},
+	{"agent mission join", "agents missions join"},
+	{"agent mission invite", "agents missions invite"},
+	{"agent mission worker create", "agents missions worker create"},
+	{"agent mission revoke", "agents missions revoke"},
+	{"agent mission feed", "agents missions feed"},
+	{"agent mission task create", "agents missions task create"},
+	{"agent mission task list", "agents missions task list"},
+	{"agent mission task get", "agents missions task get"},
+	{"agent mission task claim", "agents missions task claim"},
+	{"agent mission task renew", "agents missions task renew"},
+	{"agent mission task comment", "agents missions task comment"},
+	{"agent mission task block", "agents missions task block"},
+	{"agent mission task answer", "agents missions task answer"},
+	{"agent mission task complete", "agents missions task complete"},
+	{"agent mission task fail", "agents missions task fail"},
+	{"agent mission task release", "agents missions task release"},
+	{"agent mission task reopen", "agents missions task reopen"},
+	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task redact", "agents missions task redact"},
+	{"agent mission task run", "agents missions task run"},
 	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000
 	{"agent conversation list", "agents conversations list"},
 	{"agent conversation get", "agents conversations get"},

@@ -43,12 +43,22 @@ func init() {
 }
 
 type desktopRunStartArgs struct {
-	SandboxID     string          `json:"sandbox_id" jsonschema:"Desktop session (gregale_create_sandbox preset desktop)"`
+	SandboxID     string          `json:"sandbox_id,omitempty" jsonschema:"Desktop session to work on (gregale_create_sandbox preset desktop). Without it the run opens a desktop on the web and closes it when it ends"`
 	Goal          string          `json:"goal" jsonschema:"What the run is to get done on the desktop, in words"`
 	IntegrationID string          `json:"integration_id" jsonschema:"One of the account's Anthropic or OpenAI AI gateway integrations; the model is called through it"`
 	Model         string          `json:"model" jsonschema:"A model that takes the computer toolset, such as claude-sonnet-5-5"`
 	Schema        json.RawMessage `json:"schema,omitempty" jsonschema:"The answer's JSON Schema (top level an object); a text answer without it"`
 	MaxSteps      int             `json:"max_steps,omitempty" jsonschema:"Model turns the run may take, 1-100 (default 40)"`
+	// The rest shape the desktop a run without sandbox_id opens.
+	Resolution         string                     `json:"resolution,omitempty" jsonschema:"Without sandbox_id: the screen, WIDTHxHEIGHT (default 1024x768)"`
+	DesktopProfile     string                     `json:"desktop_profile,omitempty" jsonschema:"Without sandbox_id: start from this saved desktop profile"`
+	DesktopProfileMode string                     `json:"desktop_profile_mode,omitempty" jsonschema:"read_write (default) or read_only"`
+	Credentials        []browserRunCredentialArgs `json:"credentials,omitempty" jsonschema:"Without sandbox_id: logins the run may type into web pages and never sees"`
+	Record             bool                       `json:"record,omitempty" jsonschema:"Without sandbox_id: record the session"`
+}
+
+func (a desktopRunStartArgs) shapesSession() bool {
+	return a.Resolution != "" || a.DesktopProfile != "" || a.DesktopProfileMode != "" || len(a.Credentials) > 0 || a.Record
 }
 
 type desktopRunRefArgs struct {
@@ -57,12 +67,13 @@ type desktopRunRefArgs struct {
 	Trace     bool   `json:"trace,omitempty" jsonschema:"Add the step trace: each model turn's note and actions"`
 }
 
-const desktopRunStartDescription = "Give a desktop sandbox session a goal and have Gregale run the computer-use loop for it: a model " +
+const desktopRunStartDescription = "Give a desktop a goal and have Gregale run the computer-use loop for it, on a session you name or on one it opens and closes itself: a model " +
 	"called through one of the account's Anthropic or OpenAI AI gateway integrations (its provider bills that account) sees the screen and uses " +
-	"the mouse and keyboard until the goal is done. Answers at once with the queued run; follow it with gregale_get_sandbox_desktop_run. " +
+	"the mouse and keyboard until the goal is done. Answers at once with the queued run; follow it with gregale_get_sandbox_desktop_run and the run's sandbox_id and id. " +
 	"For a sign-in, code, CAPTCHA or confirmation the run asks a person and waits (state waiting_for_person, up to 30 minutes). " +
 	"A session takes one run at a time, and other desktop actions are refused while it works. Use this instead of driving " +
-	"gregale_act_sandbox_desktop yourself when the task needs many steps."
+	"gregale_act_sandbox_desktop yourself when the task needs many steps. A desktop the run opens is deleted with its files when it ends: " +
+	"name a session when the goal leaves files you need."
 
 const desktopRunGetDescription = "Read a computer-use run, waiting up to 25 seconds for its state to change: queued, thinking, acting, " +
 	"waiting_for_person (help says what for and how to open the desktop), then succeeded (answer, or data matching the schema), " +
@@ -89,22 +100,55 @@ func registerSandboxDesktopRuns(s *mcp.Server, m *management) {
 		return
 	}
 	registerTool(s, m, desktopRunStartTool, desktopRunStartDescription, false, func(ctx context.Context, a desktopRunStartArgs) (any, error) {
-		if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
+		req, err := desktopRunRequest(a)
+		if err != nil {
 			return nil, err
 		}
-		req := api.SandboxDesktopRunRequest{Goal: a.Goal, IntegrationID: a.IntegrationID, Model: a.Model, Schema: a.Schema, MaxSteps: a.MaxSteps}
-		if problem := api.ValidateSandboxDesktopRunRequest(&req); problem != "" {
-			return nil, invalid("invalid_argument", problem)
+		if a.SandboxID == "" {
+			return m.client.StartSandboxDesktopOneCallRun(ctx, req)
 		}
-		return m.client.StartSandboxDesktopRun(ctx, a.SandboxID, req)
+		return m.client.StartSandboxDesktopRun(ctx, a.SandboxID, req.SandboxDesktopRunRequest)
 	})
-	registerTool(s, m, desktopRunCancelTool, "End an active computer-use run; the desktop session stays open.", false,
+	registerTool(s, m, desktopRunCancelTool, "End an active computer-use run. A session you opened stays open; one the run opened closes.", false,
 		func(ctx context.Context, a desktopRunRefArgs) (any, error) {
 			if err := validateDesktopRunRef(a); err != nil {
 				return nil, err
 			}
 			return m.client.CancelSandboxDesktopRun(ctx, a.SandboxID, a.RunID)
 		})
+}
+
+// desktopRunRequest checks a run on the session a names, or one that opens
+// its own when it names none.
+func desktopRunRequest(a desktopRunStartArgs) (api.SandboxDesktopOneCallRunRequest, error) {
+	req := api.SandboxDesktopOneCallRunRequest{SandboxDesktopRunRequest: api.SandboxDesktopRunRequest{Goal: a.Goal,
+		IntegrationID: a.IntegrationID, Model: a.Model, Schema: a.Schema, MaxSteps: a.MaxSteps}, Resolution: a.Resolution, Record: a.Record}
+	if a.SandboxID != "" {
+		if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
+			return req, err
+		}
+		if a.shapesSession() {
+			return req, invalid("invalid_argument", "resolution, desktop_profile, credentials and record shape a new desktop: leave out sandbox_id")
+		}
+		if problem := api.ValidateSandboxDesktopRunRequest(&req.SandboxDesktopRunRequest); problem != "" {
+			return req, invalid("invalid_argument", problem)
+		}
+		return req, nil
+	}
+	if a.DesktopProfile == "" && a.DesktopProfileMode != "" {
+		return req, invalid("invalid_argument", "desktop_profile_mode needs desktop_profile")
+	}
+	if a.DesktopProfile != "" {
+		req.DesktopProfile = &api.SandboxBrowserProfileRef{Name: a.DesktopProfile, Mode: a.DesktopProfileMode}
+	}
+	var err error
+	if req.Credentials, err = runCredentials(a.Credentials); err != nil {
+		return req, err
+	}
+	if problem := api.ValidateSandboxDesktopOneCallRun(&req); problem != "" {
+		return req, invalid("invalid_argument", problem)
+	}
+	return req, nil
 }
 
 func validateDesktopRunRef(a desktopRunRefArgs) error {

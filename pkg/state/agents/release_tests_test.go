@@ -21,8 +21,8 @@ func testedAgent(prompt string) agents.DeployedAgent {
 	d.Spec.Deliveries = []agents.Delivery{{Type: api.AgentDeliveryEmail}}
 	d.Spec.CapabilityPolicy = &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilitySandbox, Mode: api.AgentCapabilityAllow}}}
 	d.Spec.Tests = []api.AgentTest{{Name: "hint", Advisory: true}, {Name: "main", Inputs: json.RawMessage(`{"pr":7}`),
-		Checkout: &api.AgentCheckout{Repository: "acme/shop", Commit: "0123456789abcdef0123456789abcdef01234567"},
-		Expect:   []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`true`)}}}}
+		Checkout: &api.AgentCheckout{Repository: "acme/shop", Commit: "0123456789abcdef0123456789abcdef01234567"}, PullRequest: 12,
+		Expect: []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`true`)}}}}
 	return d
 }
 
@@ -104,6 +104,9 @@ func TestReleaseTests(t *testing.T) {
 	}
 	if run.Checkout == nil || run.Checkout.Repository != "acme/shop" || run.Checkout.Commit != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("the case's checkout is lost: %+v", run.Checkout)
+	}
+	if run.GitHub == nil || run.GitHub.Repository != "acme/shop" || run.GitHub.Number != 12 {
+		t.Fatalf("the case's pull request is lost: %+v", run.GitHub)
 	}
 	var deliveries, policy string
 	if err := pool.QueryRow(ctx, `SELECT v.deliveries::text, v.capability_policy->'tools'->0->>'mode' FROM agent_versions v

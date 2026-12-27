@@ -1,9 +1,12 @@
 package api
 
-// adr: 20261224200000 §3-§6 — credential request rules, and the npm, model
-// and forward uses of a sandbox credential.
+// adr: 20261224200000 §3-§6 — credential request rules, and the npm, model,
+// forward and rules uses of a sandbox credential.
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -24,7 +27,21 @@ const (
 	// SandboxCredentialUseForward sends chosen requests to the customer's
 	// own HTTPS service, with placeholders and never a value.
 	SandboxCredentialUseForward = "forward"
+	// SandboxCredentialUseRules holds no value: only the requests its rules
+	// allow reach its hosts, whichever credentials go with them.
+	SandboxCredentialUseRules = "rules"
 )
+
+// SandboxForwardSignature signs a forwarded request, so its service knows
+// Gregale sent it: v1= and the hex HMAC-SHA256, keyed with the forward's
+// value, of v1, the request ID, the timestamp (Unix seconds), the session,
+// the method and the URL the sandbox asked for, joined by newlines. The body
+// streams, so it is not signed; TLS to the service protects it.
+func SandboxForwardSignature(key, id, timestamp, sandboxID, method, requestURL string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	_, _ = mac.Write([]byte(strings.Join([]string{"v1", id, timestamp, sandboxID, method, requestURL}, "\n")))
+	return "v1=" + hex.EncodeToString(mac.Sum(nil))
+}
 
 // SandboxNPMRegistryHost is where an npm credential goes by default.
 const SandboxNPMRegistryHost = "registry.npmjs.org"
@@ -136,8 +153,12 @@ func ValidSandboxForwardURL(raw string) bool {
 // NeedsRequestRules reports whether c needs a node that knows request rules,
 // npm or forwarding.
 func (c SandboxCredential) NeedsRequestRules() bool {
-	return len(c.Allow) > 0 || c.Use == SandboxCredentialUseNPM || c.Use == SandboxCredentialUseModel || c.Use == SandboxCredentialUseForward
+	return len(c.Allow) > 0 || c.Use == SandboxCredentialUseNPM || c.Use == SandboxCredentialUseModel ||
+		c.Use == SandboxCredentialUseForward || c.Use == SandboxCredentialUseRules
 }
+
+// HasNoValue reports whether c is rules alone, with nothing to seal.
+func (c SandboxCredential) HasNoValue() bool { return c.Use == SandboxCredentialUseRules }
 
 // WithDefaults fills what a use implies: an npm credential's registry.
 func (c SandboxCredential) WithDefaults() SandboxCredential {
@@ -147,7 +168,7 @@ func (c SandboxCredential) WithDefaults() SandboxCredential {
 	return c
 }
 
-// validateSandboxSpecialCredential checks an npm, model or forward
+// validateSandboxSpecialCredential checks an npm, model, forward or rules
 // credential: the fields that belong to its use, and no others.
 func validateSandboxSpecialCredential(at string, c SandboxCredential) *Problem {
 	if c.Env != "" || c.Name != "" || c.TOTP || len(c.Headers) > 0 || len(c.Query) > 0 {
@@ -160,6 +181,13 @@ func validateSandboxSpecialCredential(at string, c SandboxCredential) *Problem {
 		return ErrValidation(at + ".integration goes with use model, which needs it")
 	}
 	switch c.Use {
+	case SandboxCredentialUseRules:
+		if len(c.Allow) == 0 {
+			return ErrValidation(at + ".allow: use rules needs the requests its hosts take; to close a host, use network.deny")
+		}
+		if c.Secret != nil || c.Value != "" {
+			return ErrValidation(at + ": use rules takes no secret or value; to narrow a credential, give that credential allow")
+		}
 	case SandboxCredentialUseNPM:
 		if len(c.Allow) > 0 {
 			return ErrValidation(at + ": use npm takes no allow; its token goes only with package reads")
