@@ -3588,6 +3588,7 @@
       "app_id",
       "created_at",
       "created_by_account_id",
+      "customer_owned",
       "data_change_filter",
       "delivery_format",
       "enabled",
@@ -26345,6 +26346,7 @@
       "keep_workspace",
       "memory",
       "model_integrations",
+      "offer",
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
@@ -26420,6 +26422,7 @@
       "agent_id",
       "created_at",
       "latest_revision",
+      "managed_version",
       "state",
       "updated_at"
     ],
@@ -26432,11 +26435,15 @@
       "agent_version",
       "ai_markup_basis_points",
       "charge_failed_runs",
+      "chat",
+      "chat_messages_max",
+      "chat_pricing",
       "compute_millicents_per_gb_hour",
       "connections",
       "created_at",
       "customer_start",
       "description",
+      "files",
       "input_schema",
       "model_key",
       "price_millicents",
@@ -26499,6 +26506,33 @@
       "tenant_id",
       "timezone",
       "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_files",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "expires_at",
+      "files",
+      "id",
+      "ready_at",
+      "sha256",
+      "tenant_id"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_limit_events",
+    "columns": [
+      "account_id",
+      "agent",
+      "created_at",
+      "limit_name",
+      "period_start",
+      "tenant_id"
     ],
     "kind": "account_identity"
   },
@@ -26575,6 +26609,7 @@
   {
     "table": "agent_run_charge_queue",
     "columns": [
+      "conversation_id",
       "max_millicents",
       "run_id",
       "trial"
@@ -26590,6 +26625,7 @@
       "amount_millicents",
       "capped",
       "compute_mb_ms",
+      "conversation_id",
       "created_at",
       "finished_at",
       "offer_revision",
@@ -27678,6 +27714,8 @@
       "checkout_installation_id",
       "checkout_repository",
       "created_at",
+      "customer_files_id",
+      "customer_started",
       "dedupe_key",
       "deleted_at",
       "expires_at",
@@ -27686,6 +27724,7 @@
       "inputs",
       "last_message_at",
       "next_seq",
+      "offer_revision",
       "tenant_id",
       "version_fixed"
     ],

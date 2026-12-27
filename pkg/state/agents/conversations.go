@@ -52,6 +52,20 @@ type Conversation struct {
 	LastMessageAt time.Time // zero before the first message
 	ExpiresAt     time.Time
 
+	// CustomerStarted: the tenant holds the conversation itself, and nobody
+	// else sends messages. CustomerFilesID is the upload it sent along.
+	CustomerStarted bool
+	CustomerFilesID string
+	// Title is what the agent's customers read, or its name.
+	Title string
+	// OfferRevision is the offer the conversation was opened under when that
+	// charges it once: its price and MessagesMax hold until it ends. It is 0
+	// when each message is charged.
+	OfferRevision int
+	MessagesMax   int
+	// MessagesSent are the user messages that got a run or still may.
+	MessagesSent int
+
 	lastRunID string
 	// versionFixed: neither the app's release nor a rollout chose the version.
 	versionFixed bool
@@ -73,6 +87,23 @@ type Message struct {
 	CreatedAt      time.Time
 }
 
+// State is the message's state as the API names it.
+func (m Message) State() string {
+	switch {
+	case m.ErrorCode == StateCancelled || m.RunState == StateCancelled:
+		return api.AgentMessageCancelled
+	case m.ErrorCode != "":
+		return api.AgentMessageFailed
+	case m.RunID == "":
+		return api.AgentMessageQueued
+	case m.RunState == StateSucceeded:
+		return api.AgentMessageDone
+	case Run{State: m.RunState}.Terminal():
+		return api.AgentMessageFailed
+	}
+	return api.AgentMessageWorking
+}
+
 // Reply is what a run's harness answered.
 type Reply struct {
 	Text      string
@@ -92,6 +123,8 @@ type NewConversation struct {
 	Untrusted bool
 	Message   *NewMessage
 	Limits    ConversationLimits
+	// Customer is set when the tenant opens the conversation itself.
+	Customer *CustomerChat
 }
 
 // NewMessage is a user message to add.
@@ -101,6 +134,8 @@ type NewMessage struct {
 	// TokenID is the browser token it was sent with. Such a message is
 	// untrusted, and counts against the token.
 	TokenID string
+	// TenantID is set when the tenant sends it to a conversation of its own.
+	TenantID string
 }
 
 // ConversationLimits are the plan's limits a conversation is checked against.
@@ -118,8 +153,10 @@ func ConversationPlanLimits(plan api.Plan) ConversationLimits {
 type ConversationFilter struct {
 	Agent    string
 	TenantID string
-	Before   *Conversation
-	Limit    int
+	// CustomerOnly keeps the conversations tenants hold themselves.
+	CustomerOnly bool
+	Before       *Conversation
+	Limit        int
 }
 
 // StartConversation opens a conversation, or returns the open one that
@@ -170,6 +207,11 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	if int(open) >= n.Limits.Open {
 		return "", &LimitError{Limit: "AgentConversationsPerAccount", Max: n.Limits.Open, Observed: int(open)}
 	}
+	if n.Customer != nil {
+		if err := s.checkCustomerChat(ctx, tx, n, agent); err != nil {
+			return "", err
+		}
+	}
 	version, fixed, err := s.conversationVersion(ctx, tx, n, agent)
 	if err != nil {
 		return "", err
@@ -181,6 +223,9 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	params := sqlc.InsertAgentConversationParams{AccountID: n.AccountID, AgentID: agent.ID, AgentVersion: int32(version.Version),
 		TenantID: optText(n.TenantID), DedupeKey: optText(n.DedupeKey), Inputs: inputs, InputUntrusted: n.Untrusted, VersionFixed: fixed,
 		RetentionDays: api.AgentConversationRetentionDays}
+	if n.Customer != nil {
+		params.CustomerStarted, params.CustomerFilesID = true, optText(n.Customer.FilesID)
+	}
 	if n.Checkout != nil {
 		checkout, err := s.resolveCheckout(ctx, tx, n.AccountID, *n.Checkout)
 		if err != nil {
@@ -188,6 +233,15 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 		}
 		params.CheckoutRepository, params.CheckoutCommit = optText(checkout.Repository), optText(checkout.Commit)
 		params.CheckoutInstallationID = optInt8(checkout.InstallationID)
+	}
+	if n.TenantID != "" {
+		offer, active, err := s.offer(ctx, tx, n.AccountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return "", err
+		}
+		if active && offer.ChatPricing == api.AgentChatPerConversation {
+			params.OfferRevision = optInt(offer.Revision)
+		}
 	}
 	id, err := s.q.InsertAgentConversation(ctx, tx, params)
 	if err != nil {
@@ -271,6 +325,12 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if err != nil {
 		return 0, false, err
 	}
+	if m.TenantID != "" && (!c.CustomerStarted || c.TenantID != m.TenantID) {
+		return 0, false, ErrConversationNotFound
+	}
+	if m.TenantID == "" && c.CustomerStarted {
+		return 0, false, ErrCustomerConversation
+	}
 	if m.DedupeKey != "" {
 		seq, err := s.q.FindDedupedAgentConversationMessage(ctx, tx, sqlc.FindDedupedAgentConversationMessageParams{
 			ConversationID: c.ID, DedupeKey: m.DedupeKey})
@@ -289,7 +349,7 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if c.RunID != "" {
 		pending++
 	}
-	if c.Messages+pending+2 > api.AgentConversationMessagesMax {
+	if c.Messages+pending+2 > api.AgentConversationMessagesMax || (c.OfferRevision != 0 && c.MessagesSent >= c.MessagesMax) {
 		return 0, false, ErrConversationFull
 	}
 	if m.TokenID != "" {
@@ -340,6 +400,9 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		Fanout: &api.AgentFanout{Count: 1},
 		// Only the first turn is a run the rollout gave the version.
 		versionFixed: c.versionFixed || c.lastRunID != ""}
+	if c.CustomerStarted {
+		a.Customer = &CustomerStart{FilesID: c.CustomerFilesID, Chat: true, LaterTurn: t.seq > 1}
+	}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).
 	if c.lastRunID != "" {
@@ -363,6 +426,11 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
+	if offer.Revision != 0 && c.OfferRevision != 0 {
+		if offer, err = s.conversationOffer(ctx, tx, c, accountID, offer, &a); err != nil {
+			return err
+		}
+	}
 	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version, offer)
 	if err != nil {
 		return err
@@ -375,6 +443,22 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		return fmt.Errorf("agents: message %d of conversation %s has started already", t.seq, c.ID)
 	}
 	return nil
+}
+
+// conversationOffer is the offer a conversation charged once was opened
+// under, and tells the admission what the conversation has paid. Whether
+// customers may still start the agent is for the current offer to say.
+func (s *Store) conversationOffer(ctx context.Context, tx pgx.Tx, c Conversation, accountID string, current Offer, a *Admission) (Offer, error) {
+	offer, _, err := s.offerAt(ctx, tx, accountID, c.AgentID, c.OfferRevision)
+	if err != nil {
+		return Offer{}, err
+	}
+	offer.CustomerStart, offer.Chat = current.CustomerStart, current.Chat
+	a.paidConversation = c.ID
+	if a.conversationPaid, err = s.q.AgentConversationPaid(ctx, tx, c.ID); err != nil {
+		return Offer{}, fmt.Errorf("read what the conversation paid: %w", err)
+	}
+	return offer, nil
 }
 
 // continueTurn makes a continue the newest turn whose workspace is kept. It
@@ -465,7 +549,8 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
-		ExpiresAt: row.ExpiresAt.Time, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
+		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
+		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID = row.LastRunID
 	}
@@ -474,7 +559,7 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 
 // Conversations lists open conversations, newest first.
 func (s *Store) Conversations(ctx context.Context, accountID string, f ConversationFilter) ([]Conversation, error) {
-	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), CustomerOnly: f.CustomerOnly, MaxRows: int32(f.Limit)}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Conversation{}, nil
 	}
@@ -687,6 +772,9 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 			if err == nil || queueFull(err) {
 				return nil
 			}
+			if err := s.recordCustomerLimit(ctx, tx, accountID, c.TenantID, c.AgentName, err); err != nil {
+				return err
+			}
 			code := refusalCode(err)
 			if code == "" {
 				return err
@@ -700,8 +788,16 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 	})
 }
 
+// queueFull reports a refusal that passes when other runs end.
 func queueFull(err error) bool {
 	var limit *LimitError
+	var customer *CustomerLimitError
+	if errors.Is(err, ErrCustomerDayFull) {
+		return false
+	}
+	if errors.Is(err, ErrCustomerShareFull) || errors.As(err, &customer) && customer.Limit == CustomerLimitAgentConcurrent {
+		return true
+	}
 	return errors.As(err, &limit) && limit.Limit == "AgentRunQueuedPerAccount"
 }
 
@@ -711,8 +807,23 @@ func refusalCode(err error) string {
 	var limit *LimitError
 	var key *CustomerKeyError
 	var spendCap *SpendCapError
+	var customer *CustomerLimitError
+	var connection *CustomerConnectionError
 	switch {
-	case errors.As(err, &limit):
+	case errors.As(err, &customer):
+		return "customer_limit_reached"
+	case errors.As(err, &connection):
+		return "connection_required"
+	case errors.Is(err, ErrTenantSpendHeld):
+		return "spend_held"
+	case errors.Is(err, ErrCustomerStartsPaused):
+		return "starts_paused"
+	case errors.Is(err, ErrCustomerFilesNotFound):
+		return "files_missing"
+	case errors.Is(err, ErrCustomerStartOff), errors.Is(err, ErrCustomerChatOff), errors.Is(err, ErrPlanExcludesAgent),
+		errors.Is(err, ErrCustomerFilesOff), errors.Is(err, ErrCustomerFilesRequired):
+		return "offer_unavailable"
+	case errors.As(err, &limit), errors.Is(err, ErrCustomerDayFull):
 		return "limit_reached"
 	case errors.As(err, &spendCap):
 		return "spend_cap_reached"

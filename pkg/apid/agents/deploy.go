@@ -29,6 +29,10 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 	if h == nil || h.Store == nil {
 		return nil, api.ErrCapacity("the agent store is unavailable on this control-plane host")
 	}
+	offers, prob := declaredOffers(m)
+	if prob != nil {
+		return nil, prob
+	}
 	declared := make([]agentstore.DeployedAgent, 0, len(m.Agents))
 	for i := range m.Agents {
 		agent, prob := h.deployedAgent(&m.Agents[i], acct.Plan)
@@ -42,9 +46,13 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob
 		}
+		if agent.Spec.Offer, prob = h.deployedOffer(ctx, acct, m.Agents[i].Name, offers); prob != nil {
+			prob.Detail = fmt.Sprintf("agents.%s.offer: %s", m.Agents[i].Name, prob.Detail)
+			return nil, prob
+		}
 		declared = append(declared, agent)
 	}
-	target.AccountID = acct.ID
+	target.AccountID, target.MaxOffers = acct.ID, api.AgentOffersPerAccount[acct.Plan.PlanIndex()]
 	pins, err := h.Store.ResolveDeployment(ctx, target, declared, api.AgentsPerAccount[acct.Plan.PlanIndex()])
 	if err != nil {
 		return nil, h.problem(acct, "agent.deploy", err)
@@ -54,6 +62,38 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 		return nil, h.problem(acct, "agent.deploy", err)
 	}
 	return raw, nil
+}
+
+// declaredOffers is how each agent of the file is sold, nil for one that is
+// not (ADR-20261222164500 amendment 9).
+func declaredOffers(m *gregalemanifest.Manifest) (map[string]*api.AgentOfferRequest, *api.Problem) {
+	offers := make(map[string]*api.AgentOfferRequest, len(m.Agents))
+	for _, a := range m.Agents {
+		offers[a.Name] = nil
+		if a.Offer == nil {
+			continue
+		}
+		in, err := a.Offer.Request()
+		if err != nil {
+			return nil, api.ErrValidation(fmt.Sprintf("agents.%s.offer: %s", a.Name, err))
+		}
+		offers[a.Name] = &in
+	}
+	return offers, nil
+}
+
+func (h *Handler) deployedOffer(ctx context.Context, acct state.Account, agent string, offers map[string]*api.AgentOfferRequest) (*agentstore.OfferSpec, *api.Problem) {
+	if offers[agent] == nil {
+		return nil, nil
+	}
+	if h.CheckOffer == nil {
+		return nil, api.ErrValidation("agent offers are not available on this account yet; remove the block")
+	}
+	spec, prob := h.CheckOffer(ctx, acct, agent, offers)
+	if prob != nil {
+		return nil, prob
+	}
+	return &spec, nil
 }
 
 // deployedAgent validates one declared agent as the API validates a version.

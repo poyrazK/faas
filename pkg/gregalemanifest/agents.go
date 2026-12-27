@@ -65,6 +65,8 @@ type AgentConfig struct {
 	Fanout *AgentFanoutConfig `yaml:"fanout,omitempty"`
 	// Rollout gives a new version a share of the runs first (§11).
 	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
+	// Offer sells the agent to the account's platform tenants.
+	Offer *AgentOfferConfig `yaml:"offer,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -218,6 +220,11 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	}
 	if _, err = a.AgentTriggers(); err != nil {
 		return err
+	}
+	if a.Offer != nil {
+		if _, err := a.Offer.Request(); err != nil {
+			return fmt.Errorf("offer: %w", err)
+		}
 	}
 	return a.validateTests()
 }
