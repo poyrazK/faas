@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -98,7 +99,7 @@ func (h *cliAuthHandlers) renderOpenMission(w http.ResponseWriter, r *http.Reque
 	http.SetCookie(w, &http.Cookie{Name: middleware.CookieNameAuthenticated, Value: csrf, Path: "/", HttpOnly: true, Secure: h.domain != "", SameSite: http.SameSiteLaxMode, MaxAge: int(api.AgentApprovalTTL.Seconds())})
 	w.WriteHeader(status)
 	h.renderAgentMission(w, r, map[string]any{
-		"ID": m.ID, "CSRFToken": csrf, "Account": review.acct.Email, "Title": m.Title, "RootApp": m.RootApp,
+		"ID": m.ID, "CSRFToken": csrf, "Account": review.acct.Email, "Title": m.Title, "StartedBy": cmp.Or(m.StartedBy, m.RootApp),
 		"Spent": usdText(api.CentsCeil(m.SpentMillicents)), "Budget": usdText(m.BudgetCents),
 		"Suggested": usdInput(m.BudgetCents * 2), "WaitingCalls": m.WaitingCalls,
 		"Deadline": m.DeadlineAt.UTC().Format(time.RFC1123), "Problem": problem,

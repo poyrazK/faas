@@ -44,7 +44,7 @@ from harbor.environments.tar_transfer import (
 from harbor.models.task.config import NetworkMode
 from harbor.models.trial.config import ResourceMode
 
-from . import dockerfile
+from . import dockerfile, templates
 
 WORKSPACE = "/workspace"
 RAM_STEP_MB = 512
@@ -74,6 +74,7 @@ class GregaleOptions(EnvironmentOptions):
     """What --ek takes."""
 
     template: Optional[str] = Field(default=None, description="Start from this Gregale template instead of the task's docker_image. {name} becomes the task's environment name.")
+    build: bool = Field(default=False, description="Build a template for a task that has only a Dockerfile, once, with the gregale CLI.")
     workdir: Optional[str] = Field(default=None, description="Working directory when the task sets none and has no Dockerfile that does.")
     vcpu: Optional[int] = Field(default=None, ge=1, description="vCPUs per session; the plan's default when unset.")
     lifetime_sec: Optional[int] = Field(default=None, ge=1, description="Longest a session may live; the plan's maximum when unset.")
@@ -155,8 +156,10 @@ class GregaleEnvironment(BaseEnvironment):
         if self.options.template or self.task_env_config.docker_image:
             return
         if (self.environment_dir / DOCKERFILE_NAME).exists():
+            if self.options.build:
+                return
             raise ValueError(
-                "Gregale starts a task from a prebuilt image, and this task has only a Dockerfile. Build it once with\n"
+                "Gregale starts a task from a prebuilt image, and this task has only a Dockerfile. Pass --ek build=true to build it once, or run\n"
                 f"  gregale sandbox template publish {shlex.quote(str(self.environment_dir))}\n"
                 "and pass the template's name with --ek template=NAME, or set [environment].docker_image."
             )
@@ -173,6 +176,8 @@ class GregaleEnvironment(BaseEnvironment):
             "request_timeout": POLL_REQUEST_TIMEOUT_S,
         }
         source = self._source()
+        if self._builds:
+            await templates.ensure(self.environment_dir, self.logger)
         if force_build and "image" in source and (self.environment_dir / DOCKERFILE_NAME).exists():
             self.logger.warning("Gregale does not build during a trial; using the prebuilt image %s", source["image"])
         self._sandbox = await self._start_warm(session)
@@ -190,7 +195,13 @@ class GregaleEnvironment(BaseEnvironment):
     def _source(self) -> Dict[str, Any]:
         if self.options.template:
             return {"template": self.options.template.replace("{name}", self.environment_name)}
+        if self._builds:
+            return {"template": templates.template_name(self.environment_dir)}
         return {"image": self.task_env_config.docker_image}
+
+    @property
+    def _builds(self) -> bool:
+        return self.options.build and not self.options.template and not self.task_env_config.docker_image
 
     def _ram_mb(self) -> Optional[int]:
         ram_mb = self._resource_limit_value("memory", auto_mode=ResourceMode.LIMIT)

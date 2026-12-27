@@ -254,7 +254,7 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		}
 	}
 	// Live stats start again with the adopted VM (ADR-20261214155209 §2).
-	act.stats = s.startSandboxStats(wake, act)
+	act.stats = s.startSandboxStats(wake, act, false)
 	if runner, ok := s.vmm.(sandboxTaskRunner); ok {
 		act.runAction = func(ctx context.Context, ra *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, ra) }
 	}

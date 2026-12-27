@@ -235,7 +235,8 @@ model key.
   when the repository itself shows what a case expects.
 - An agent with an image of its own cannot be exported.
 
-Harbor builds the tasks with Docker on your machine. To run them on Gregale, see
+Harbor builds the tasks with Docker on your machine. To build and run them on
+Gregale, add `--env harbor_gregale:GregaleEnvironment --ek build=true`; see
 [Harbor in the sandbox guide](sandbox-migration.md).
 
 ## Compare a new version with past runs
