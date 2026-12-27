@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentConversationCharged = `-- name: AgentConversationCharged :one
+SELECT EXISTS (SELECT 1 FROM agent_run_charges c WHERE c.conversation_id = $1::uuid
+  AND c.reason IN ('succeeded', 'included', 'trial'))::boolean AS charged
+`
+
+// Whether an earlier message paid for a conversation that is charged once.
+func (q *Queries) AgentConversationCharged(ctx context.Context, db DBTX, conversationID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, agentConversationCharged, conversationID)
+	var charged bool
+	err := row.Scan(&charged)
+	return charged, err
+}
+
 const agentRunsIncludedAt = `-- name: AgentRunsIncludedAt :one
 SELECT COALESCE((
          SELECT pa.included_runs_per_month FROM (
@@ -117,9 +130,9 @@ func (q *Queries) GetTenantAgentRunCharge(ctx context.Context, db DBTX, arg GetT
 
 const insertAgentRunCharge = `-- name: InsertAgentRunCharge :exec
 INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents,
-                               ai_cost_millicents, compute_mb_ms, capped, reason, finished_at)
+                               ai_cost_millicents, compute_mb_ms, capped, reason, finished_at, conversation_id)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8, $9, $10, $11, $12)
+        $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 type InsertAgentRunChargeParams struct {
@@ -135,6 +148,7 @@ type InsertAgentRunChargeParams struct {
 	Capped           bool
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
+	ConversationID   pgtype.UUID
 }
 
 func (q *Queries) InsertAgentRunCharge(ctx context.Context, db DBTX, arg InsertAgentRunChargeParams) error {
@@ -151,6 +165,7 @@ func (q *Queries) InsertAgentRunCharge(ctx context.Context, db DBTX, arg InsertA
 		arg.Capped,
 		arg.Reason,
 		arg.FinishedAt,
+		arg.ConversationID,
 	)
 	return err
 }
@@ -211,7 +226,7 @@ func (q *Queries) LinkStatementAgentRuns(ctx context.Context, db DBTX, arg LinkS
 
 const listChargeableAgentRuns = `-- name: ListChargeableAgentRuns :many
 SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id, r.offer_revision::integer AS offer_revision,
-       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents, q.trial,
+       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents, q.trial, q.conversation_id,
        COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
        (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
        COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
@@ -242,6 +257,7 @@ type ListChargeableAgentRunsRow struct {
 	ChargeFailedRuns           bool
 	MaxMillicents              int64
 	Trial                      bool
+	ConversationID             pgtype.UUID
 	OutcomeCode                string
 	Reported                   bool
 	AiCostMillicents           int64
@@ -278,6 +294,7 @@ func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows 
 			&i.ChargeFailedRuns,
 			&i.MaxMillicents,
 			&i.Trial,
+			&i.ConversationID,
 			&i.OutcomeCode,
 			&i.Reported,
 			&i.AiCostMillicents,
