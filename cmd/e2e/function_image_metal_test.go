@@ -65,7 +65,10 @@ func TestFunctionImageMetal(t *testing.T) {
 			}
 			appID := mustGetAppID(t, h, key, slug)
 			// `gregale deploy` sends the handler's image this way before it uploads.
-			if body, status := doReq(t, h, key, http.MethodPatch, "/v1/apps/"+slug, api.UpdateAppRequest{FunctionImage: image}); status != http.StatusOK {
+			// Pro defaults to bearer public auth (ADR-079); the GETs are anonymous.
+			if body, status := doReq(t, h, key, http.MethodPatch, "/v1/apps/"+slug, map[string]any{
+				"function_image": image, "public_auth": map[string]any{"mode": "open"},
+			}); status != http.StatusOK {
 				t.Fatalf("set function_image: status=%d body=%s", status, body)
 			}
 			for _, round := range []string{"first build", "cached rebuild"} {
