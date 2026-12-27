@@ -3135,8 +3135,12 @@ type GetCIPullRequestResponse struct {
 	BaseRepository   string                 `protobuf:"bytes,9,opt,name=base_repository,json=baseRepository,proto3" json:"base_repository,omitempty"`
 	BaseSha          string                 `protobuf:"bytes,10,opt,name=base_sha,json=baseSha,proto3" json:"base_sha,omitempty"`
 	MergeCommitSha   string                 `protobuf:"bytes,11,opt,name=merge_commit_sha,json=mergeCommitSha,proto3" json:"merge_commit_sha,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// GitHub's trial merge of an open pull request. Both are unset while GitHub
+	// still works it out.
+	TestMergeSha  string `protobuf:"bytes,12,opt,name=test_merge_sha,json=testMergeSha,proto3" json:"test_merge_sha,omitempty"`
+	MergeConflict bool   `protobuf:"varint,13,opt,name=merge_conflict,json=mergeConflict,proto3" json:"merge_conflict,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetCIPullRequestResponse) Reset() {
@@ -3244,6 +3248,20 @@ func (x *GetCIPullRequestResponse) GetMergeCommitSha() string {
 		return x.MergeCommitSha
 	}
 	return ""
+}
+
+func (x *GetCIPullRequestResponse) GetTestMergeSha() string {
+	if x != nil {
+		return x.TestMergeSha
+	}
+	return ""
+}
+
+func (x *GetCIPullRequestResponse) GetMergeConflict() bool {
+	if x != nil {
+		return x.MergeConflict
+	}
+	return false
 }
 
 type GetCIChangedFilesRequest struct {
@@ -7246,7 +7264,7 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
 	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\x12$\n" +
 	"\x0erepo_full_name\x18\x03 \x01(\tR\frepoFullName\x12\x16\n" +
-	"\x06number\x18\x04 \x01(\x03R\x06number\"\x9c\x03\n" +
+	"\x06number\x18\x04 \x01(\x03R\x06number\"\xe9\x03\n" +
 	"\x18GetCIPullRequestResponse\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x19\n" +
@@ -7260,7 +7278,9 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x0fbase_repository\x18\t \x01(\tR\x0ebaseRepository\x12\x19\n" +
 	"\bbase_sha\x18\n" +
 	" \x01(\tR\abaseSha\x12(\n" +
-	"\x10merge_commit_sha\x18\v \x01(\tR\x0emergeCommitShaB\b\n" +
+	"\x10merge_commit_sha\x18\v \x01(\tR\x0emergeCommitSha\x12$\n" +
+	"\x0etest_merge_sha\x18\f \x01(\tR\ftestMergeSha\x12%\n" +
+	"\x0emerge_conflict\x18\r \x01(\bR\rmergeConflictB\b\n" +
 	"\x06_draft\"\xbe\x01\n" +
 	"\x18GetCIChangedFilesRequest\x12\x1d\n" +
 	"\n" +

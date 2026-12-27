@@ -17,8 +17,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
-	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
-	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -91,7 +89,7 @@ func checkpointCreateProblem(acct state.Account, body api.CreateSandboxCheckpoin
 	if api.SandboxCheckpointsMax[acct.Plan.PlanIndex()] == 0 {
 		return api.ErrAgentLimit(acct.Plan, "SandboxCheckpointsMax", 0, 1)
 	}
-	return resourcelabels.Problem(labels.Change{Set: body.Labels}.Validate())
+	return sessionLabels(body.Labels)
 }
 
 // ListCheckpoints handles GET /v1/sandbox-checkpoints, newest first.
@@ -301,7 +299,7 @@ func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.Sand
 	case k.Browser && !h.Browser:
 		return a, api.ErrSandboxUnsupported("browser", "the sandbox browser is not available on this platform yet")
 	}
-	if prob := resourcelabels.Problem(labels.Change{Set: a.Labels}.Validate()); prob != nil {
+	if prob := sessionLabels(a.Labels); prob != nil {
 		return a, prob
 	}
 	persistent := a.Kind == api.SandboxKindPersistent
