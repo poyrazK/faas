@@ -2912,6 +2912,39 @@ CREATE TABLE tenant_connections (
  scopes text[] NOT NULL,
  state text NOT NULL
 );
+
+-- ADR-20261222121500 amendment 4: OpenTelemetry destinations of agent runs.
+CREATE TABLE agent_trace_destinations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    preset text NOT NULL DEFAULT '',
+    endpoint text NOT NULL,
+    auth text NOT NULL DEFAULT 'none',
+    auth_header text NOT NULL DEFAULT '',
+    secret_group text NOT NULL DEFAULT '',
+    secret_key text NOT NULL DEFAULT '',
+    headers jsonb NOT NULL DEFAULT '{}',
+    include_content boolean NOT NULL DEFAULT false,
+    enabled boolean NOT NULL DEFAULT true,
+    sent_total bigint NOT NULL DEFAULT 0,
+    dropped_total bigint NOT NULL DEFAULT 0,
+    lease_until timestamptz,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    failing_since timestamptz,
+    last_success_at timestamptz,
+    last_error text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (account_id, name)
+);
+CREATE TABLE agent_trace_exports (
+    destination_id uuid NOT NULL REFERENCES agent_trace_destinations(id) ON DELETE CASCADE,
+    run_id uuid NOT NULL,
+    ready_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (destination_id, run_id)
+);
 -- ADR-20261224201500 (search and its index are read by outboundd only).
 CREATE TABLE agent_run_memories (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

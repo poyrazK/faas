@@ -388,7 +388,7 @@ func printWebAgentQuestions(out io.Writer, questions []webAgentQuestion, all boo
 }
 
 func webAgentLine(text string, limit int) string {
-	line := strings.Join(strings.Fields(terminalSafe(text)), " ")
+	line := terminalSafe(strings.Join(strings.Fields(text), " "))
 	if short := firstRunes(line, limit); short != line {
 		return short + "…"
 	}

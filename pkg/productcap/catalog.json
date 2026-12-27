@@ -182,6 +182,7 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-telemetry",
         "/v1/agent-tools",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
@@ -6705,6 +6706,20 @@
       ],
       "cli": [
         "sandbox-checkpoints"
+      ]
+    },
+    {
+      "id": "sandbox-handoff",
+      "name": "Sandbox handoff",
+      "category": "runtime",
+      "description": "Send a local Claude Code task, with its files, Git history and conversation, to a sandbox session and go on with it there. A client feature: the flag hides the command.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/sandbox-handoff",
+      "acceptance_test": "cmd/gregale/commands_sandbox_handoff_test.go::TestSandboxHandoffSendsTheTask",
+      "parent": "agents",
+      "cli": [
+        "sandbox-handoff"
       ]
     },
     {

@@ -261,6 +261,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox sdk", "sandbox-sdk"},
 	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
 	{"sandbox dev", "sandbox-dev"},
+	// ADR-20261227143703: go on with a local Claude Code task in a sandbox.
+	{"sandbox handoff", "sandbox-handoff"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -557,6 +559,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent context binding list", "agent-contexts bindings"},
 	{"agent context needs respond", "agent-contexts needs answer"},
 	{"agent context", "agent-contexts"},
+	{"agent run list", "agents runs list"},
+	{"agent run get", "agents runs get"},
+	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
@@ -648,6 +653,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent tests", "agents tests"},
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
+	{"agent stats", "agents stats"},
+	{"agent telemetry list", "agents telemetry list"},
+	{"agent telemetry create", "agents telemetry create"},
+	{"agent telemetry update", "agents telemetry update"},
+	{"agent telemetry delete", "agents telemetry delete"},
 	{"agent export", "agents export"},
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
