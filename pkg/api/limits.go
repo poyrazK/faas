@@ -14965,10 +14965,6 @@ const (
 	AgentRunCheckpointsMax             = 500
 	AgentRunCheckpointFreezeMaxMillis  = 2000
 	AgentRunCheckpointSessionMaxMillis = 1000
-	// AgentRunCheckpointOverlapMaxMillis is how long a model call waits for
-	// the one before it to end; past it they overlap, and it gets no
-	// checkpoint.
-	AgentRunCheckpointOverlapMaxMillis = 100
 	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
 	// after its last message and holds AgentConversationMessagesMax messages,
 	// replies included; AgentConversationQueuedMax may wait behind a running
