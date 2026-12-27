@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -301,15 +302,9 @@ func awaitFences(ctx context.Context, store storage.StorageBackend, accountID st
 	ctx, cancel := context.WithTimeout(ctx, fenceWait)
 	defer cancel()
 	for {
-		held := false
-		// One slot ahead, for a clock that is.
-		now := fenceSlotOf(time.Now())
-		for slot := now - int64(fenceLife/fenceSlot); slot <= now+1 && !held; slot++ {
-			exists, _, err := storage.Exists(ctx, store, fenceKey(accountID, slot))
-			if err != nil {
-				return fmt.Errorf("volbackup: look for a collection's fence: %w", err)
-			}
-			held = exists
+		held, err := fenced(ctx, store, accountID)
+		if err != nil {
+			return err
 		}
 		if !held {
 			return nil
@@ -320,6 +315,29 @@ func awaitFences(ctx context.Context, store storage.StorageBackend, accountID st
 		case <-time.After(fencePoll):
 		}
 	}
+}
+
+// fenced reports whether one of the fences that still count is there. It
+// probes them at once: every backup waits for this.
+func fenced(ctx context.Context, store storage.StorageBackend, accountID string) (bool, error) {
+	var held atomic.Bool
+	g, gctx := errgroup.WithContext(ctx)
+	// One slot ahead, for a clock that is.
+	now := fenceSlotOf(time.Now())
+	for slot := now - int64(fenceLife/fenceSlot); slot <= now+1; slot++ {
+		g.Go(func() error {
+			exists, _, err := storage.Exists(gctx, store, fenceKey(accountID, slot))
+			if err != nil {
+				return fmt.Errorf("volbackup: look for a collection's fence: %w", err)
+			}
+			if exists {
+				held.Store(true)
+			}
+			return nil
+		})
+	}
+	err := g.Wait()
+	return held.Load(), err
 }
 
 // canonicalGetter reads past a node's cache.
