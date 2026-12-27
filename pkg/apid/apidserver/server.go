@@ -24,6 +24,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
+	"github.com/onebox-faas/faas/pkg/apid/releasenotes"
 
 	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -295,9 +296,10 @@ type server struct {
 	postReleaseCursor      state.ReleaseScanCursor
 	scheduledReleaseMu     sync.Mutex
 	scheduledReleaseCursor state.ReleaseScanCursor
-	gregaleModels          gregalemodels.Service  // Host wired in newServer
-	outboundAI             outboundai.Service     // ADR-977; Host wired in newServer
-	profileCaptures        profilecapture.Service // ADR-1155; Host wired in newServer
+	gregaleModels          gregalemodels.Service    // Host wired in newServer
+	compareCommits         releasenotes.CompareFunc // nil asks GitHub; tests set it
+	outboundAI             outboundai.Service       // ADR-977; Host wired in newServer
+	profileCaptures        profilecapture.Service   // ADR-1155; Host wired in newServer
 	// releaseGateEvidence overrides the store's release gate evidence
 	// reader for the post-release watch (ADR-20261019071734; tests).
 	releaseGateEvidence   state.ReleaseGateEvidenceStore
@@ -4688,6 +4690,15 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{agent}/dev-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgentDevRun)))))
 	mux.HandleFunc("PUT /v1/agents/{agent}/dev-sources/{sha256}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.uploadAgentDevSource))))
 	mux.HandleFunc("POST /v1/agents/{agent}/adoption", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.adoptAgent))))
+	// ADR-20261224201600: failed runs, grouped by how they failed.
+	mux.HandleFunc("GET /v1/agents/{agent}/failures", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailures))))
+	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.explainAgentFailure)))))
+	mux.HandleFunc("GET /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailureExplanations))))
+	// ADR-20261224201500: what an agent's runs remember.
+	mux.HandleFunc("GET /v1/agents/{agent}/memories", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentRoute((*agents.Handler).ListMemories)))))
+	mux.HandleFunc("DELETE /v1/agents/{agent}/memories", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRoute((*agents.Handler).DeleteMemories)))))
+	mux.HandleFunc("PATCH /v1/agents/{agent}/memories/{memory}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRoute((*agents.Handler).ChangeMemory)))))
+	mux.HandleFunc("DELETE /v1/agents/{agent}/memories/{memory}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRoute((*agents.Handler).DeleteMemory)))))
 	mux.HandleFunc("GET /v1/agents/{agent}/rollout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRollout))))
 	mux.HandleFunc("POST /v1/agents/{agent}/rollout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.changeAgentRollout))))
 	mux.HandleFunc("GET /v1/agent-tests/{deployment}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.listDeploymentAgentTests))))
@@ -6750,6 +6761,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deployments/{id}/release-outcome", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.recordReleaseOutcomeCheck)))))
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
+	s.registerReleaseNotesRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))
 	// ADR-20261022120744: one release's phase and history.
 	mux.HandleFunc("GET /v1/deployments/{id}/timeline", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseTimeline)))
