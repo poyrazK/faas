@@ -26604,6 +26604,7 @@
       "account_id",
       "created_at",
       "state",
+      "stripe_customer",
       "tenant_id",
       "updated_at"
     ],

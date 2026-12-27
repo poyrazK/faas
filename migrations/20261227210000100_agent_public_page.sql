@@ -47,11 +47,13 @@ CREATE INDEX IF NOT EXISTS agent_customer_logins_tenant_idx ON agent_customer_lo
 CREATE INDEX IF NOT EXISTS agent_customer_logins_created_idx ON agent_customer_logins (account_id, created_at);
 
 -- What a tenant that signed up by itself may spend. A tenant without a row was
--- created by the seller and is not held to this.
+-- created by the seller and is not held to this. stripe_customer is the customer
+-- made in the seller's Stripe when the tenant asked to save a card.
 CREATE TABLE IF NOT EXISTS agent_customer_standing (
     tenant_id   uuid PRIMARY KEY,
     account_id  uuid NOT NULL,
-    state       text NOT NULL DEFAULT 'trial' CHECK (state IN ('trial', 'card', 'approved')),
+    state       text NOT NULL DEFAULT 'trial' CHECK (state IN ('trial', 'card', 'approved', 'held')),
+    stripe_customer text CHECK (stripe_customer ~ '^cus_[A-Za-z0-9]{1,250}$'),
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT agent_customer_standing_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE

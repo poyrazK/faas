@@ -40,6 +40,8 @@ const (
 	StandingTrial    = "trial"
 	StandingCard     = "card"
 	StandingApproved = "approved"
+	// StandingHeld: the seller allows free runs only, card or not.
+	StandingHeld = "held"
 )
 
 const loginEmail = "email"
@@ -323,13 +325,13 @@ func (s *Store) SetCustomerStanding(ctx context.Context, accountID, tenantID, st
 }
 
 // checkStanding refuses a run that may be charged while the tenant is on
-// trial. The caller holds the account's admission lock.
+// trial or held. The caller holds the account's admission lock.
 func (s *Store) checkStanding(ctx context.Context, tx pgx.Tx, accountID, tenantID string) error {
 	standing, err := s.customerStanding(ctx, tx, accountID, tenantID)
 	if err != nil {
 		return err
 	}
-	if standing == StandingTrial {
+	if standing == StandingTrial || standing == StandingHeld {
 		return ErrCustomerPaymentRequired
 	}
 	return nil
@@ -377,4 +379,55 @@ func (s *Store) Signups(ctx context.Context, accountID, standing string, limit i
 		out = append(out, Signup{TenantID: r.TenantID, Name: r.Name, Status: r.Status, Standing: r.Standing, CreatedAt: r.CreatedAt.Time})
 	}
 	return out, nil
+}
+
+// CustomerCard is where a customer who signed up keeps its card.
+type CustomerCard struct {
+	Standing, TenantName string
+	// StripeCustomer is empty until the customer first asks to save a card.
+	StripeCustomer string
+}
+
+// CustomerCard reads it; ErrTenantNotFound for a customer the seller created,
+// whose payment is the seller's own business.
+func (s *Store) CustomerCard(ctx context.Context, accountID, tenantID string) (CustomerCard, error) {
+	row, err := s.q.GetAgentCustomerCard(ctx, s.pool, sqlc.GetAgentCustomerCardParams{TenantID: tenantID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CustomerCard{}, ErrTenantNotFound
+	}
+	if err != nil {
+		return CustomerCard{}, fmt.Errorf("read the customer's card: %w", err)
+	}
+	return CustomerCard{Standing: row.State, TenantName: row.Name, StripeCustomer: row.StripeCustomer}, nil
+}
+
+// SetStripeCustomer remembers the customer made in the seller's Stripe.
+func (s *Store) SetStripeCustomer(ctx context.Context, accountID, tenantID, customer string) error {
+	n, err := s.q.SetAgentStripeCustomer(ctx, s.pool, sqlc.SetAgentStripeCustomerParams{StripeCustomer: customer, TenantID: tenantID, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("save the customer's Stripe ID: %w", err)
+	}
+	if n == 0 {
+		return ErrTenantNotFound
+	}
+	return nil
+}
+
+// CompleteCustomerCard opens paid runs to a customer whose card is saved, and
+// makes its statements bill the Stripe customer that has the card.
+func (s *Store) CompleteCustomerCard(ctx context.Context, accountID, tenantID, customer string) error {
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		billed, err := s.q.BillTenantInStripe(ctx, tx, sqlc.BillTenantInStripeParams{StripeCustomer: customer, TenantID: tenantID, AccountID: accountID})
+		if err != nil {
+			return fmt.Errorf("bill the tenant in Stripe: %w", err)
+		}
+		n, err := s.q.SetAgentCustomerCard(ctx, tx, sqlc.SetAgentCustomerCardParams{TenantID: tenantID, AccountID: accountID})
+		if err != nil {
+			return fmt.Errorf("open paid runs: %w", err)
+		}
+		if billed == 0 || n == 0 {
+			return ErrTenantNotFound
+		}
+		return nil
+	})
 }

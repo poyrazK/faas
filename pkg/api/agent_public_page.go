@@ -13,6 +13,8 @@ const (
 	CodeAgentSignupLink         = "agent_signup_link_invalid"
 	// CodeAgentSignupsClosed: the page takes no new customers now.
 	CodeAgentSignupsClosed = "agent_signups_closed"
+	// CodeAgentCardNotSaved: the seller's Stripe did not save the card.
+	CodeAgentCardNotSaved = "agent_card_not_saved"
 	// AgentWarningPublicPageEmpty: strangers see no agent on the page.
 	AgentWarningPublicPageEmpty = "agent_public_page_empty"
 	// AgentWarningFreeRunsCost: a day's sign-ups could spend a lot of the
@@ -28,6 +30,8 @@ const (
 	AgentStandingCard = "card"
 	// AgentStandingApproved: the seller lets it start paid runs.
 	AgentStandingApproved = "approved"
+	// AgentStandingHeld: the seller allows free runs only, card or not.
+	AgentStandingHeld = "held"
 )
 
 // AgentPublicPageSettings is public in PUT /v1/account/agent-page.
@@ -93,7 +97,7 @@ type AgentSignupLink struct {
 }
 
 // AgentStandingRequest is the body of
-// PUT /v1/account/platform-tenants/{id}/agent-standing: approved or trial.
+// PUT /v1/account/platform-tenants/{id}/agent-standing: approved or held.
 type AgentStandingRequest struct {
 	Standing string `json:"standing"`
 }
@@ -109,4 +113,31 @@ type AgentSignup struct {
 
 type AgentSignupList struct {
 	Items []AgentSignup `json:"items"`
+}
+
+// CustomerAgentPayment is how a customer who signed up may pay.
+type CustomerAgentPayment struct {
+	Standing string `json:"standing"`
+	// CanSaveCard is false when the seller has no live Stripe connection, and
+	// approves customers itself, or holds this one.
+	CanSaveCard bool               `json:"can_save_card"`
+	Card        *CustomerAgentCard `json:"card,omitempty"`
+}
+
+type CustomerAgentCard struct {
+	Brand    string `json:"brand"`
+	Last4    string `json:"last4"`
+	ExpMonth int    `json:"exp_month"`
+	ExpYear  int    `json:"exp_year"`
+}
+
+// CustomerAgentCheckout is Stripe's own page that saves the card.
+type CustomerAgentCheckout struct {
+	URL string `json:"url"`
+}
+
+// CompleteCustomerAgentCheckoutRequest names the Checkout Session Stripe sent
+// the customer back with.
+type CompleteCustomerAgentCheckoutRequest struct {
+	Checkout string `json:"checkout"`
 }

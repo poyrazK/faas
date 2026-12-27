@@ -36,6 +36,7 @@ type publicExtras struct {
 	used      agentstore.SignupSession
 	useErr    error
 	stands    string
+	cards     fakeCards
 }
 
 func (s fakeStore) PublicPage(context.Context, string) (agentstore.PublicPage, error) {
@@ -95,6 +96,54 @@ func (f *fake) CheckSignupPlan(context.Context, state.Account, string) *api.Prob
 func (f *fake) SignupTenant(_ context.Context, _ state.Account, _, name, _ string) (string, error) {
 	f.created = name
 	return "new-tenant", f.createErr
+}
+
+func (f *fake) Cards() agentoffers.Cards { return &f.cards }
+
+func (s fakeStore) CustomerCard(context.Context, string, string) (agentstore.CustomerCard, error) {
+	if s.f.stands == "" {
+		return agentstore.CustomerCard{}, agentstore.ErrTenantNotFound
+	}
+	return agentstore.CustomerCard{Standing: s.f.stands, TenantName: "ada@example.com", StripeCustomer: s.f.cards.customer}, nil
+}
+
+func (s fakeStore) SetStripeCustomer(_ context.Context, _, _, customer string) error {
+	s.f.cards.customer = customer
+	return nil
+}
+
+func (s fakeStore) CompleteCustomerCard(_ context.Context, _, _, customer string) error {
+	s.f.stands, s.f.cards.billed = agentstore.StandingCard, customer
+	return nil
+}
+
+// fakeCards is a seller's Stripe.
+type fakeCards struct {
+	off              bool // no live connection
+	customer, billed string
+	email            string
+	made             int
+	success, cancel  string
+	refuse           *api.Problem
+}
+
+func (c *fakeCards) Ready(context.Context, state.Account) bool { return !c.off }
+func (c *fakeCards) Customer(_ context.Context, _ state.Account, _, email string) (string, *api.Problem) {
+	c.made, c.email = c.made+1, email
+	return "cus_1", c.refuse
+}
+func (c *fakeCards) Checkout(_ context.Context, _ state.Account, _, success, cancel string) (string, *api.Problem) {
+	c.success, c.cancel = success, cancel
+	return "https://checkout.stripe.example/x", c.refuse
+}
+func (c *fakeCards) Complete(_ context.Context, _ state.Account, _, checkout string) (*api.ProductPaymentMethod, *api.Problem) {
+	if checkout != "cs_live_done" {
+		return nil, api.ErrValidation("this Checkout saved no card")
+	}
+	return c.Card(context.Background(), state.Account{}, "")
+}
+func (c *fakeCards) Card(context.Context, state.Account, string) (*api.ProductPaymentMethod, *api.Problem) {
+	return &api.ProductPaymentMethod{Brand: "visa", Last4: "4242", ExpMonth: 1, ExpYear: 2030}, nil
 }
 
 func publicFake() *fake {
@@ -274,6 +323,64 @@ func TestSignupLinkSignsIn(t *testing.T) {
 		publicService(f).OpenPage(rec, req)
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), tc.want) || len(rec.Result().Cookies()) != 0 {
 			t.Errorf("%s = %d %s, want %s", name, rec.Code, rec.Body, tc.want)
+		}
+	}
+}
+
+type serve = func(*agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account)
+
+func TestCustomerSavesACard(t *testing.T) {
+	get := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) { return s.GetSelfPayment }
+	begin := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) { return s.StartSelfCard }
+	complete := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) {
+		return s.CompleteSelfCard
+	}
+	f := publicFake()
+	f.stands = agentstore.StandingTrial
+	if rec := asCustomer(f, get, "/", ""); !strings.Contains(rec.Body.String(), `"standing":"trial","can_save_card":true}`) || f.cards.made != 0 {
+		t.Fatalf("payment = %d %s, made %d customers", rec.Code, rec.Body, f.cards.made)
+	}
+	for range 2 {
+		if rec := asCustomer(f, begin, "/", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://checkout.stripe.example/x") {
+			t.Fatalf("begin = %d %s", rec.Code, rec.Body)
+		}
+	}
+	if f.cards.made != 1 || f.cards.email != "ada@example.com" || f.stands != agentstore.StandingTrial ||
+		!strings.HasSuffix(f.cards.success, "/v1/customer-agents?seller=acme&checkout={CHECKOUT_SESSION_ID}") || !strings.HasSuffix(f.cards.cancel, "&checkout=cancelled") {
+		t.Fatalf("after two tries: %+v, standing %s", f.cards, f.stands)
+	}
+	// The browser only names a Checkout: Stripe says whether it saved a card.
+	for _, body := range []string{`{"checkout":"cs_live_open"}`, `{"checkout":"../customers"}`, `{}`} {
+		if rec := asCustomer(f, complete, "/", body); rec.Code < 400 || f.stands != agentstore.StandingTrial {
+			t.Fatalf("%s = %d %s, standing %s", body, rec.Code, rec.Body, f.stands)
+		}
+	}
+	if rec := asCustomer(f, complete, "/", `{"checkout":"cs_live_done"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"last4":"4242"`) ||
+		f.stands != agentstore.StandingCard || f.cards.billed != "cus_1" {
+		t.Fatalf("complete = %d %s, %+v", rec.Code, rec.Body, f.cards)
+	}
+
+	for name, tc := range map[string]struct {
+		set  func(*fake)
+		want int
+	}{
+		"no live Stripe":        {func(f *fake) { f.cards.off = true }, http.StatusConflict},
+		"held by the seller":    {func(f *fake) { f.stands = agentstore.StandingHeld }, http.StatusConflict},
+		"the seller's customer": {func(f *fake) { f.stands = "" }, http.StatusNotFound},
+		"Stripe refuses":        {func(f *fake) { f.cards.refuse = api.ErrValidation("sk_secret detail") }, http.StatusConflict},
+	} {
+		for which, h := range map[string]serve{"begin": begin, "complete": complete} {
+			f := publicFake()
+			f.stands, f.cards.customer = agentstore.StandingTrial, "cus_1"
+			tc.set(f)
+			body := `{"checkout":"cs_live_done"}`
+			if name == "Stripe refuses" {
+				body = `{"checkout":"cs_live_open"}`
+			}
+			before := f.stands
+			if rec := asCustomer(f, h, "/", body); rec.Code != tc.want || strings.Contains(rec.Body.String(), "sk_secret") || f.stands != before {
+				t.Errorf("%s, %s = %d %s, standing %s", name, which, rec.Code, rec.Body, f.stands)
+			}
 		}
 	}
 }

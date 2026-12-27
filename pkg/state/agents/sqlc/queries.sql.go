@@ -5449,6 +5449,25 @@ func (q *Queries) BeginSandboxWarmSnapshot(ctx context.Context, db DBTX, arg Beg
 	return result.RowsAffected(), nil
 }
 
+const billTenantInStripe = `-- name: BillTenantInStripe :execrows
+UPDATE platform_tenants SET external_ref=$1::text,updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND status='active'
+`
+
+type BillTenantInStripeParams struct {
+	StripeCustomer string
+	TenantID       string
+	AccountID      string
+}
+
+func (q *Queries) BillTenantInStripe(ctx context.Context, db DBTX, arg BillTenantInStripeParams) (int64, error) {
+	result, err := db.Exec(ctx, billTenantInStripe, arg.StripeCustomer, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bindSandboxToolGrant = `-- name: BindSandboxToolGrant :execrows
 UPDATE sandbox_tool_grants SET grantee_id=$1::text::uuid
  WHERE id=$2::text::uuid AND grantee_kind='account' AND grantee_id=$3::text::uuid
@@ -14575,6 +14594,32 @@ func (q *Queries) GetAgentConversationToken(ctx context.Context, db DBTX, tokenH
 		&i.MessagesLeft,
 		&i.ExpiresAt,
 	)
+	return i, err
+}
+
+const getAgentCustomerCard = `-- name: GetAgentCustomerCard :one
+SELECT s.state,t.name,COALESCE(CASE WHEN t.external_ref ~ '^cus_[A-Za-z0-9]{1,250}$' THEN t.external_ref ELSE s.stripe_customer END,'')::text AS stripe_customer
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.tenant_id=$1::text::uuid AND s.account_id=$2::text::uuid
+`
+
+type GetAgentCustomerCardParams struct {
+	TenantID  string
+	AccountID string
+}
+
+type GetAgentCustomerCardRow struct {
+	State          string
+	Name           string
+	StripeCustomer string
+}
+
+// The Stripe customer a tenant's card is or will be saved to. Statements bill
+// the one in external_ref, so that one wins.
+func (q *Queries) GetAgentCustomerCard(ctx context.Context, db DBTX, arg GetAgentCustomerCardParams) (GetAgentCustomerCardRow, error) {
+	row := db.QueryRow(ctx, getAgentCustomerCard, arg.TenantID, arg.AccountID)
+	var i GetAgentCustomerCardRow
+	err := row.Scan(&i.State, &i.Name, &i.StripeCustomer)
 	return i, err
 }
 
@@ -38598,6 +38643,25 @@ func (q *Queries) SetAgentA2AOutboundPoll(ctx context.Context, db DBTX, arg SetA
 	return err
 }
 
+const setAgentCustomerCard = `-- name: SetAgentCustomerCard :execrows
+UPDATE agent_customer_standing SET state='card',updated_at=now()
+ WHERE tenant_id=$1::text::uuid AND account_id=$2::text::uuid AND state<>'held'
+`
+
+type SetAgentCustomerCardParams struct {
+	TenantID  string
+	AccountID string
+}
+
+// A card does not lift the seller's own hold.
+func (q *Queries) SetAgentCustomerCard(ctx context.Context, db DBTX, arg SetAgentCustomerCardParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentCustomerCard, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setAgentCustomerStanding = `-- name: SetAgentCustomerStanding :execrows
 INSERT INTO agent_customer_standing (tenant_id,account_id,state)
  SELECT t.id,t.account_id,$1::text FROM platform_tenants t
@@ -38779,6 +38843,25 @@ type SetAgentOfferManagedVersionParams struct {
 func (q *Queries) SetAgentOfferManagedVersion(ctx context.Context, db DBTX, arg SetAgentOfferManagedVersionParams) error {
 	_, err := db.Exec(ctx, setAgentOfferManagedVersion, arg.ManagedVersion, arg.AgentID)
 	return err
+}
+
+const setAgentStripeCustomer = `-- name: SetAgentStripeCustomer :execrows
+UPDATE agent_customer_standing SET stripe_customer=$1::text,updated_at=now()
+ WHERE tenant_id=$2::text::uuid AND account_id=$3::text::uuid
+`
+
+type SetAgentStripeCustomerParams struct {
+	StripeCustomer string
+	TenantID       string
+	AccountID      string
+}
+
+func (q *Queries) SetAgentStripeCustomer(ctx context.Context, db DBTX, arg SetAgentStripeCustomerParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentStripeCustomer, arg.StripeCustomer, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setCustomerEmailRuns = `-- name: SetCustomerEmailRuns :execrows

@@ -102,6 +102,8 @@ type Host interface {
 	// SignupTenant creates the tenant of a new customer on the plan, or
 	// returns the one it already created for the reference.
 	SignupTenant(ctx context.Context, acct state.Account, externalRef, name, planID string) (string, error)
+	// Cards saves customers' cards in the sellers' own Stripe.
+	Cards() Cards
 	// ChatOn reports whether the account's agents can hold conversations.
 	ChatOn(acct state.Account) bool
 	// StoreRunFiles stores an archive as a run's input drive, and

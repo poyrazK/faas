@@ -60,7 +60,7 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"page":         {run: agentOfferPage, usage: "page get"},
 	"page-set": {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo", "public-name", "signup-plan", "signups-per-day"}, run: agentOfferPageSet,
 		usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] [--public-name NAME --signup-plan PLAN] [--signups-per-day N] (none clears a field; --public-name none stops sign-ups)"},
-	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved]"},
+	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved|held]"},
 	"signup-approve":  {args: 1, run: agentOfferSignupApprove, usage: "signup approve <tenant-id>"},
 	"signup-hold":     {args: 1, run: agentOfferSignupHold, usage: "signup hold <tenant-id>"},
 	"schedules":       {need: []string{"tenant"}, run: agentOfferSchedules, usage: "schedule list --tenant UUID"},
@@ -126,7 +126,7 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.publicName, "public-name", "", "name of the public page where strangers sign up, or none to stop sign-ups")
 	fs.StringVar(&f.signupPlan, "signup-plan", "", "tenant plan new customers start on; the page lists its agents")
 	fs.IntVar(&f.signupsPerDay, "signups-per-day", 0, "new customers the page takes in one UTC day")
-	fs.StringVar(&f.standing, "standing", "", "only customers who are on trial, have a card, or were approved")
+	fs.StringVar(&f.standing, "standing", "", "only customers in this state: trial, card, approved or held")
 	fs.StringVar(&f.reason, "reason", "", "why the charge is waived")
 }
 
@@ -616,7 +616,7 @@ func agentOfferSignupApprove(ctx context.Context, c *Client, f *agentOfferFlags)
 
 func agentOfferSignupHold(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	return agentOfferDone{OK: true, Message: "The customer can start only free runs now. Runs already started continue."},
-		c.SetTenantAgentStanding(ctx, f.arg, api.AgentStandingTrial)
+		c.SetTenantAgentStanding(ctx, f.arg, api.AgentStandingHeld)
 }
 
 func readAgentPageLogo(path string) ([]byte, error) {

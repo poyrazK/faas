@@ -305,11 +305,12 @@ type AgentCustomerSetting struct {
 }
 
 type AgentCustomerStanding struct {
-	TenantID  pgtype.UUID
-	AccountID pgtype.UUID
-	State     string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	StripeCustomer pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type AgentDelivery struct {
@@ -1674,10 +1675,12 @@ type PlatformMailAgentRunObservation struct {
 }
 
 type PlatformTenant struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	Status    string
-	Name      string
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Status      string
+	Name        string
+	ExternalRef string
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type PlatformTenantModelKey struct {

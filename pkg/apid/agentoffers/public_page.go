@@ -9,6 +9,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,9 @@ type PublicStore interface {
 	CustomerStanding(ctx context.Context, accountID, tenantID string) (string, error)
 	SetCustomerStanding(ctx context.Context, accountID, tenantID, standing string) error
 	Signups(ctx context.Context, accountID, standing string, limit int) ([]agentstore.Signup, error)
+	CustomerCard(ctx context.Context, accountID, tenantID string) (agentstore.CustomerCard, error)
+	SetStripeCustomer(ctx context.Context, accountID, tenantID, customer string) error
+	CompleteCustomerCard(ctx context.Context, accountID, tenantID, customer string) error
 }
 
 const (
@@ -171,8 +175,8 @@ func (s *Service) ListSignups(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	standing := r.URL.Query().Get("standing")
-	if standing != "" && standing != api.AgentStandingTrial && standing != api.AgentStandingCard && standing != api.AgentStandingApproved {
-		api.WriteProblem(w, api.ErrValidation("standing must be trial, card or approved"))
+	if standing != "" && !slices.Contains([]string{api.AgentStandingTrial, api.AgentStandingCard, api.AgentStandingApproved, api.AgentStandingHeld}, standing) {
+		api.WriteProblem(w, api.ErrValidation("standing must be trial, card, approved or held"))
 		return
 	}
 	list, err := store.Signups(r.Context(), acct.ID, standing, signupListMax)
@@ -201,8 +205,8 @@ func (s *Service) PutStanding(w http.ResponseWriter, r *http.Request, acct state
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if body.Standing != api.AgentStandingApproved && body.Standing != api.AgentStandingTrial {
-		api.WriteProblem(w, api.ErrValidation("standing must be approved, for paid runs, or trial, for free runs only"))
+	if body.Standing != api.AgentStandingApproved && body.Standing != api.AgentStandingHeld {
+		api.WriteProblem(w, api.ErrValidation("standing must be approved, for paid runs, or held, for free runs only"))
 		return
 	}
 	if err := store.SetCustomerStanding(r.Context(), acct.ID, tenant.ID, body.Standing); err != nil {

@@ -85,7 +85,9 @@ CREATE TABLE platform_tenants (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
- name text NOT NULL
+ name text NOT NULL,
+ external_ref text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE app_webhooks (
  id uuid NOT NULL,
@@ -2965,6 +2967,7 @@ CREATE TABLE agent_customer_standing (
  tenant_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  state text NOT NULL DEFAULT 'trial',
+ stripe_customer text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );

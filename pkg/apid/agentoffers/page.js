@@ -16,6 +16,7 @@
   let gateAct = null; // what the gate's button does
   let homeURL = ""; // the seller's page where new links come from
   let seller = new URLSearchParams(location.search).get("seller") || ""; // whose public page this is
+  let payment = null; // how a customer who signed up may pay
   let timer = 0;
   let shown = 0; // counts views, so a late answer cannot draw over a newer one
 
@@ -612,7 +613,9 @@
 
   // trialEnded: the customer signed up itself, used the agent's free runs and
   // may not pay yet.
-  const trialEnded = (agent) => session.standing === "trial" && !agent.trial_runs_left;
+  const freeOnly = () => payment !== null && (payment.standing === "trial" || payment.standing === "held");
+  const trialEnded = (agent) => freeOnly() && !agent.trial_runs_left;
+  const paidWhen = () => (payment.can_save_card ? "Paid runs start when you save a card." : "Paid runs start when the seller approves you.");
 
   function agentCard(agent, index) {
     const lines = priceLines(agent.pricing);
@@ -627,7 +630,7 @@
       el("p", { className: "muted", textContent: lines.join(" · ") }),
       (agent.needs_connections || []).length ? el("p", { textContent: "Connect your " + agent.needs_connections.map((id) => names[id] || id).join(" and ") + " account above to use this agent." })
         : null,
-      agent.can_start && trialEnded(agent) ? el("p", { textContent: "You have no free runs left. Paid runs start when the seller approves you." }) : null,
+      agent.can_start && trialEnded(agent) ? el("p", { textContent: "You have no free runs left. " + paidWhen() }) : null,
       ready && agent.chat ? chatForm(agent, index) : null, ready ? startForm(agent, index) : null);
   }
 
@@ -724,14 +727,15 @@
     const view = ++shown;
     clearTimeout(timer);
     fail("");
-    const [agents, usage] = await Promise.all([self("GET", "/agents"), self("GET", "/agent-usage")]);
+    const [agents, usage, paying] = await Promise.all([self("GET", "/agents"), self("GET", "/agent-usage"), session.standing ? self("GET", "/payment") : null]);
     if (view !== shown) return;
-    if (!agents.ok || !usage.ok) {
-      fail(agents.error || usage.error);
+    if (!agents.ok || !usage.ok || (paying && !paying.ok)) {
+      fail(agents.error || usage.error || paying.error);
       return;
     }
+    payment = paying && paying.data;
     drawUsage(usage.data);
-    say($("trial"), session.standing === "trial" ? "You can use the free runs now. Paid runs start when the seller approves you." : "");
+    drawPayment();
     const cards = agents.data.items.map(agentCard);
     $("agents").replaceChildren(...(cards.length ? cards : [el("p", { className: "card muted", textContent: "Your plan has no agents." })]));
     show("home");
@@ -1089,6 +1093,48 @@
     $("logo").src = base + logo;
   }
 
+  // --- payment ------------------------------------------------------------
+
+  function drawPayment() {
+    $("payment-section").hidden = !payment;
+    if (!payment) return;
+    const card = payment.card;
+    $("payment-text").textContent = freeOnly() ? "Your free runs need no card. " + paidWhen()
+      : card ? "Paid runs are charged to your " + card.brand + " card ending in " + card.last4 + ", which expires " + card.exp_month + "/" + card.exp_year + "."
+        : payment.standing === "approved" ? "The seller opened paid runs for you and bills you itself." : "You can start paid runs.";
+    $("save-card").textContent = payment.standing === "card" ? "Change card" : "Save a card";
+    $("save-card").hidden = !payment.can_save_card || !may("run");
+  }
+
+  async function saveCard() {
+    say($("payment-problem"), "");
+    $("save-card").disabled = true;
+    const res = await self("POST", "/payment");
+    $("save-card").disabled = false;
+    if (!res.ok) {
+      say($("payment-problem"), res.error);
+      return;
+    }
+    const to = new URL(res.data.url);
+    if (to.protocol === "https:") location.assign(to.href);
+  }
+
+  // takeCheckout finishes a card Stripe's page saved, which the address says
+  // when the browser comes back.
+  async function takeCheckout() {
+    const at = new URLSearchParams(location.search);
+    const checkout = at.get("checkout");
+    if (!checkout) return;
+    at.delete("checkout");
+    history.replaceState(null, "", location.pathname + (at.size ? "?" + at : "") + location.hash);
+    if (checkout === "cancelled") {
+      say($("notice"), "No card was saved.");
+      return;
+    }
+    const res = await self("POST", "/payment/complete", { checkout: checkout });
+    say($("notice"), res.ok ? "Your card is saved. You can start paid runs now." : res.error);
+  }
+
   // --- the public page ----------------------------------------------------
 
   const sellerOf = (url) => (url ? new URL(url).searchParams.get("seller") : "");
@@ -1262,14 +1308,18 @@
     });
     $("sign-out").addEventListener("click", signOut);
     $("signup").addEventListener("submit", askLink);
+    $("save-card").addEventListener("click", saveCard);
     window.addEventListener("hashchange", route);
     takeConnection();
     if (takeLink()) return;
     const res = await call("GET", "/session");
     // A session of another seller's customer must not hide this seller's page.
     if (res.ok && seller && sellerOf(res.data.public) !== seller && (await publicPage())) return;
-    if (res.ok) signedIn(res.data);
-    else if (res.status === 401 && (await publicPage())) return;
+    if (res.ok) {
+      session = res.data; // finishing a card is a write of this session
+      await takeCheckout();
+      if (session) signedIn(res.data);
+    } else if (res.status === 401 && (await publicPage())) return;
     else if (res.status === 401) gate("Open the link you were sent", "This page opens from a link. Ask for a new one if yours has expired.");
     else gate("This page could not be loaded", res.error);
   }

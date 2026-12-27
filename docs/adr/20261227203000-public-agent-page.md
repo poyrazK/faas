@@ -91,6 +91,7 @@ customer acts for itself, so there is no seller's choice to make.
 | `trial` | yes | refused: `agent_payment_required` |
 | `card` | yes | yes |
 | `approved` | yes | yes |
+| `held` | yes | refused: `agent_payment_required` |
 
 A tenant without a row, which the seller created, has no such check.
 
@@ -106,9 +107,12 @@ waits for a card too.
   apid reads the session with the seller's key, makes the card the default, and
   in one transaction sets the state to `card` and the tenant's `external_ref` to
   the Stripe customer. Statement exports bill the customer in `external_ref`, so
-  the card that opened paid runs is the card that is charged.
+  the card that opened paid runs is the card that is charged. The seller's key
+  must be a live one: with a test key, anyone could open paid runs with a
+  published test card.
 - **Approval.** `PUT /v1/account/platform-tenants/{id}/agent-standing` sets
-  `approved` or `trial`. It works with Stripe connected too.
+  `approved` or `held`. It works with Stripe connected too, and a card does not
+  lift the seller's hold.
 - The monthly spend limit of ADR-20261222164500 §7 still applies on top.
 - A failed payment is not new here: the overdue hold already stops a tenant's
   paid work.

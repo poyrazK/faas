@@ -167,7 +167,7 @@ func (c *Client) ListAgentSignups(ctx context.Context, standing string) (AgentSi
 }
 
 // SetTenantAgentStanding lets a customer start paid runs (approved) or only
-// free ones (trial).
+// free ones (held).
 func (c *Client) SetTenantAgentStanding(ctx context.Context, tenantID, standing string) error {
 	return c.do(ctx, "PUT", tenantAgentPath(tenantID, "/agent-standing"), AgentStandingRequest{Standing: standing}, nil)
 }

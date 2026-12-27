@@ -113,6 +113,36 @@ func (h agentOffersHost) SignupTenant(ctx context.Context, acct state.Account, e
 	return tenant.ID, nil
 }
 
+func (h agentOffersHost) Cards() agentoffers.Cards { return agentCards(h) }
+
+// agentCards keeps customers' cards in the seller's own Stripe
+// (ADR-20261227203000 §3).
+type agentCards struct{ s *server }
+
+// Ready wants a live key: with a test one, anyone could open paid runs with
+// Stripe's published test cards.
+func (c agentCards) Ready(ctx context.Context, acct state.Account) bool {
+	_, live, prob := c.s.statementInvoices.StripeKey(ctx, acct.ID)
+	return prob == nil && live
+}
+
+func (c agentCards) Customer(ctx context.Context, acct state.Account, tenantID, email string) (string, *api.Problem) {
+	return c.s.statementInvoices.SignupCustomer(ctx, acct, state.BillingProviderStripe, "gregale-agent-customer-"+tenantID, email, "",
+		map[string]string{"gregale_tenant": tenantID})
+}
+
+func (c agentCards) Checkout(ctx context.Context, acct state.Account, customer, successURL, cancelURL string) (string, *api.Problem) {
+	return c.s.statementInvoices.StripeSetupCheckout(ctx, acct, customer, api.BillingCurrency, "", successURL, cancelURL)
+}
+
+func (c agentCards) Complete(ctx context.Context, acct state.Account, customer, checkout string) (*api.ProductPaymentMethod, *api.Problem) {
+	return c.s.statementInvoices.CompleteStripeSetup(ctx, acct, customer, checkout)
+}
+
+func (c agentCards) Card(ctx context.Context, acct state.Account, customer string) (*api.ProductPaymentMethod, *api.Problem) {
+	return c.s.statementInvoices.StripePaymentMethod(ctx, acct, customer)
+}
+
 func (h agentOffersHost) ChatOn(acct state.Account) bool {
 	return h.s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 }

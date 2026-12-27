@@ -142,7 +142,7 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"page-set --public-name none", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8"}`},
 		{"signups --standing trial", "GET /v1/account/agent-signups?standing=trial"},
 		{"signup-approve " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"approved"}`},
-		{"signup-hold " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"trial"}`},
+		{"signup-hold " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"held"}`},
 		{"schedules --tenant " + tenant, "GET /v1/account/platform-tenants/" + tenant + "/agent-schedules"},
 		{"schedule-delete s1 --tenant " + tenant, "DELETE /v1/account/platform-tenants/" + tenant + "/agent-schedules/s1"},
 	} {

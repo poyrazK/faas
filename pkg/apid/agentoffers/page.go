@@ -96,6 +96,9 @@ var pageRoutes = []pageRoute{
 	{http.MethodGet, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).GetSelfEmail},
 	{http.MethodPut, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfEmail},
 	{http.MethodDelete, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfEmail},
+	{http.MethodGet, "/payment", api.ScopePlatformTenantAgentsRead, (*Service).GetSelfPayment},
+	{http.MethodPost, "/payment", api.ScopePlatformTenantAgentsRun, (*Service).StartSelfCard},
+	{http.MethodPost, "/payment/complete", api.ScopePlatformTenantAgentsRun, (*Service).CompleteSelfCard},
 	{http.MethodGet, "/logo", api.ScopePlatformTenantAgentsRead, (*Service).SelfLogo},
 }
 

@@ -110,6 +110,11 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	}
 	standing := "/v1/account/platform-tenants/" + signups.Items[0].TenantID + "/agent-standing"
 	do(nil, http.MethodPut, standing, api.AgentStandingRequest{Standing: "card"}, http.StatusBadRequest)
+	// Without a Stripe connection there is no card to save.
+	if raw := string(do(ada, http.MethodGet, agentPage+"/self/payment", nil, http.StatusOK)); !strings.Contains(raw, `"standing":"trial","can_save_card":false`) {
+		t.Fatalf("payment = %s", raw)
+	}
+	do(ada, http.MethodPost, agentPage+"/self/payment", nil, http.StatusConflict)
 	do(nil, http.MethodPut, standing, api.AgentStandingRequest{Standing: "approved"}, http.StatusNoContent)
 	do(ada, http.MethodPost, agentPage+"/self/agents/triage/runs", run, http.StatusAccepted)
 

@@ -243,8 +243,8 @@ type AgentPageSession struct {
 	Scopes       []string  `json:"scopes"`
 	CSRFToken    string    `json:"csrf_token"`
 	ExpiresAt    time.Time `json:"expires_at"`
-	// Standing is trial, card or approved for a customer who signed up
-	// itself; on trial, only free runs start.
+	// Standing is trial, card, approved or held for a customer who signed up
+	// itself; on trial and held, only free runs start.
 	Standing string `json:"standing,omitempty"`
 	// Public is the seller's public page, where the customer signs in again.
 	Public string `json:"public,omitempty"`

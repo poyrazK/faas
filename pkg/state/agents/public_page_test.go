@@ -256,10 +256,71 @@ func TestTrialCustomerStartsOnlyFreeRuns(t *testing.T) {
 			t.Fatalf("a paid run with standing %s: %v", standing, err)
 		}
 	}
-	if err := s.SetCustomerStanding(ctx, account, signedUp, agents.StandingTrial); err != nil {
+	// A card does not lift the seller's hold.
+	if err := s.SetCustomerStanding(ctx, account, signedUp, agents.StandingHeld); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.CompleteCustomerCard(ctx, account, signedUp, "cus_Ada1"); !errors.Is(err, agents.ErrTenantNotFound) {
+		t.Fatalf("a held customer's card: %v", err)
+	}
 	if _, _, err := start(s, signedUp, "again"); !errors.Is(err, agents.ErrCustomerPaymentRequired) {
-		t.Fatalf("a paid run back on trial: %v", err)
+		t.Fatalf("a held customer's paid run: %v", err)
+	}
+}
+
+func TestSavedCardOpensPaidRuns(t *testing.T) {
+	s, pool := public(t, 50)
+	ctx := context.Background()
+	if _, err := s.CustomerCard(ctx, account, tenant); !errors.Is(err, agents.ErrTenantNotFound) {
+		t.Fatalf("the card of a customer the seller created: %v", err)
+	}
+	if err := mail(s, "link", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := use(s, "link", "browser", signedUp); err != nil {
+		t.Fatal(err)
+	}
+	if card, err := s.CustomerCard(ctx, account, signedUp); err != nil || card.StripeCustomer != "" || card.Standing != agents.StandingTrial {
+		t.Fatalf("before: %+v, %v", card, err)
+	}
+	if err := s.SetStripeCustomer(ctx, account, signedUp, "cus_Ada1"); err != nil {
+		t.Fatal(err)
+	}
+	// Asking to save a card is not saving one.
+	if _, _, err := start(s, signedUp, "early"); !errors.Is(err, agents.ErrCustomerPaymentRequired) {
+		t.Fatalf("a paid run before the card: %v", err)
+	}
+	if err := s.CompleteCustomerCard(ctx, other, signedUp, "cus_Ada1"); !errors.Is(err, agents.ErrTenantNotFound) {
+		t.Fatalf("another account's completion: %v", err)
+	}
+	if err := s.CompleteCustomerCard(ctx, account, signedUp, "cus_Ada1"); err != nil {
+		t.Fatal(err)
+	}
+	var ref string
+	if err := pool.QueryRow(ctx, `SELECT external_ref FROM platform_tenants WHERE id = $1`, signedUp).Scan(&ref); err != nil || ref != "cus_Ada1" {
+		t.Fatalf("statements bill %q, %v", ref, err)
+	}
+	if card, err := s.CustomerCard(ctx, account, signedUp); err != nil || card.StripeCustomer != "cus_Ada1" || card.Standing != agents.StandingCard {
+		t.Fatalf("after: %+v, %v", card, err)
+	}
+	if _, _, err := start(s, signedUp, "paid"); err != nil {
+		t.Fatalf("a paid run with a card: %v", err)
+	}
+	// A completion that fails changes nothing: no card standing without a
+	// customer to bill.
+	if err := mail(s, "bob", "bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := use(s, "bob", "browser-2", neighbor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = 'suspended' WHERE id = $1`, neighbor); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteCustomerCard(ctx, account, neighbor, "cus_Bob1"); !errors.Is(err, agents.ErrTenantNotFound) {
+		t.Fatalf("a suspended customer's card: %v", err)
+	}
+	if standing, err := s.CustomerStanding(ctx, account, neighbor); err != nil || standing != agents.StandingTrial {
+		t.Fatalf("a suspended customer's standing: %q, %v", standing, err)
 	}
 }

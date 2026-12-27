@@ -10779,6 +10779,26 @@ INSERT INTO agent_customer_standing (tenant_id,account_id,state)
  WHERE t.id=sqlc.arg(tenant_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
  ON CONFLICT (tenant_id) DO UPDATE SET state=EXCLUDED.state,updated_at=now();
 
+-- name: GetAgentCustomerCard :one
+-- The Stripe customer a tenant's card is or will be saved to. Statements bill
+-- the one in external_ref, so that one wins.
+SELECT s.state,t.name,COALESCE(CASE WHEN t.external_ref ~ '^cus_[A-Za-z0-9]{1,250}$' THEN t.external_ref ELSE s.stripe_customer END,'')::text AS stripe_customer
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.tenant_id=sqlc.arg(tenant_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentStripeCustomer :execrows
+UPDATE agent_customer_standing SET stripe_customer=sqlc.arg(stripe_customer)::text,updated_at=now()
+ WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentCustomerCard :execrows
+-- A card does not lift the seller's own hold.
+UPDATE agent_customer_standing SET state='card',updated_at=now()
+ WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state<>'held';
+
+-- name: BillTenantInStripe :execrows
+UPDATE platform_tenants SET external_ref=sqlc.arg(stripe_customer)::text,updated_at=now()
+ WHERE id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='active';
+
 -- name: ListPublicAgents :many
 -- What strangers see of the plan's agents. The input schema, the markup and
 -- the seller's own names stay out.
