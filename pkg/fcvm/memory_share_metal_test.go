@@ -389,7 +389,7 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	memPath := storage.CacheFileForKey(cache.Root(), snap.StorageKey)
 	// The guest kernel's text is in every capture, so an image that holds it
 	// gives every pass something to share.
-	if err := cache.Put(ctx, layerKey, bytes.NewReader(fileRange(t, memPath, 16<<20, 1<<20))); err != nil {
+	if err := cache.Put(ctx, layerKey, bytes.NewReader(readFileRange(t, memPath, 16<<20, 1<<20))); err != nil {
 		t.Fatal(err)
 	}
 	stop, stopped, swaps := make(chan struct{}), make(chan struct{}), 0
@@ -436,7 +436,7 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	}
 }
 
-func fileRange(t *testing.T, path string, offset, size int64) []byte {
+func readFileRange(t *testing.T, path string, offset, size int64) []byte {
 	t.Helper()
 	f, err := os.Open(path) //nolint:forbidigo // test-owned snapshot file.
 	if err != nil {
