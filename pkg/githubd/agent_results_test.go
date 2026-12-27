@@ -452,8 +452,8 @@ func TestAgentDraftPullRequest(t *testing.T) {
 	target, pr := agentTarget(), agentPR()
 	target.Number, pr.Base, pr.Draft = 0, "release/1", true
 	for reason, says := range map[string]string{
-		`{"message":"Draft pull requests are not supported in this repository."}`:                    "free plan",
-		`{"message":"Validation Failed","errors":[{"field":"base","code":"invalid"}]}`:              "Validation Failed; base invalid",
+		`{"message":"Draft pull requests are not supported in this repository."}`:                      "free plan",
+		`{"message":"Validation Failed","errors":[{"field":"base","code":"invalid"}]}`:                 "Validation Failed; base invalid",
 		`{"message":"Validation Failed","errors":[{"message":"No commits between main and x\u0007"}]}`: "No commits between main and x)",
 	} {
 		repo.refuse["POST /pulls"], repo.reason = http.StatusUnprocessableEntity, reason
