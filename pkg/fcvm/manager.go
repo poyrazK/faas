@@ -4358,6 +4358,9 @@ type WakeRequest struct {
 	ArtifactSources              []runtimeadmission.ArtifactSource         `json:"artifact_sources,omitempty"`
 	SnapshotRestore              *runtimeadmission.SnapshotRestoreEvidence `json:"snapshot_restore,omitempty"`
 	functionMigrationDestination *runtimeadmission.FunctionMigrationDestinationGrant
+	// executionCPUBoost is set only by WakeExecution; it becomes
+	// Lease.executionCPUBoost.
+	executionCPUBoost bool
 	// ExecutionOnly is an internal vmmd/schedd fence for the disposable
 	// one-shot path. Ordinary app wakes leave it false and can never be used by
 	// ExecuteExecution. It is not accepted from the public app wake proto.
@@ -4660,6 +4663,9 @@ type ExecutionWakeRequest struct {
 	// EgressAllow holds the domain names an allowlist Run may reach
 	// (ADR-20261224160000). Empty boots the guest without a network.
 	EgressAllow []string
+	// StartupCPUBoost gives a Run below one CPU one full CPU while it starts
+	// and shortly after (ADR-171 amendment 14).
+	StartupCPUBoost bool
 }
 
 // WakeExecution restores or cold-boots one dedicated execution guest,
@@ -4696,6 +4702,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		BaseKey: req.BaseKey, LayerKey: req.LayerKey, VcpuCount: req.VcpuCount,
 		MemSizeMiB: req.MemSizeMiB, CPUMillicores: req.CPUMillicores,
 		Snapshot: req.Snapshot, Plan: req.Plan, Runtime: req.Runtime,
+		executionCPUBoost: req.StartupCPUBoost,
 	})
 	if err != nil {
 		return nil, err
@@ -5525,6 +5532,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.MemoryMaxMiB = wakeGuestMemoryMiB(req)
 	lease.CPUMillicores = req.CPUMillicores
 	lease.DisableStartupCPUBoost = req.DisableStartupCPUBoost
+	lease.executionCPUBoost = req.executionCPUBoost
 	lease.CPUWeight, lease.CPUUncapped = wakeLeaseCPU(req, lease.IsBuilder)
 	lease.AppPort = req.Port
 	m.mu.Lock()

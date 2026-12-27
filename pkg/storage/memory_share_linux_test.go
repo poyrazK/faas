@@ -108,14 +108,7 @@ func TestShareMemoryPagesKeepsBytesAndSharesImagePages(t *testing.T) {
 // A memory file is processed once; the marker survives a new index.
 func TestShareSnapshotMemoryRunsOncePerFile(t *testing.T) {
 	dir := t.TempDir()
-	parent, err := NewLocalStorageBackend(filepath.Join(dir, "parent"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache, err := NewLocalCacheBackend(parent, filepath.Join(dir, "cache"), 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cache := newTestCache(t, dir)
 	imagePath, memPath, _ := memoryFixture(t, dir)
 	for key, path := range map[string]string{"apps/app/dep.ext4": imagePath, "snap/dep/captures/c/v2/mem": memPath} {
 		f, err := os.Open(path) //nolint:forbidigo // test fixture under t.TempDir.

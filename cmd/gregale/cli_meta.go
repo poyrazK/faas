@@ -6262,6 +6262,12 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Save a job file as a definition's next revision", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "file", Short: "version 1 JSON job definition without a source", Value: "PATH", Req: true},
 				}, Examples: []string{"gregale sandbox job definition set ci --file sandbox-job.json"}},
+				{Name: "import", Short: "Turn a GitHub Actions job into a job file, and list what does not carry over", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
+					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
+					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO"},
 					{Name: "ref", Short: "branch, tag or commit", Value: "REF"},
@@ -7689,6 +7695,10 @@ var cliCommands = []cliCommand{
 						{Name: "input-schema", Short: "JSON Schema file of the inputs a customer sends", Value: "FILE"},
 						{Name: "customer-start", Short: "let customers whose plan lists the agent start runs", Bool: true},
 						{Name: "trial-runs", Short: "runs each customer gets free, once; 0 for none", Value: "N"},
+						{Name: "files", Short: "whether customers send files with a run", Value: "WHEN", ClosedSet: []string{"none", "optional", "required"}},
+						{Name: "chat", Short: "let customers hold conversations; each message is one run", Bool: true},
+						{Name: "chat-pricing", Short: "what --price buys in a conversation: each answer, or all of it once", Value: "WHAT", ClosedSet: []string{"message", "conversation"}},
+						{Name: "chat-messages-max", Short: "messages a customer may send in a conversation that is charged once", Value: "N"},
 						{Name: "connect", Short: "account a customer connects first, as provider:scope,scope; repeatable, or none", Value: "ACCOUNT"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},

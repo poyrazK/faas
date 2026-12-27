@@ -43,6 +43,7 @@ func (c *LocalCacheBackend) ClaimEvictionOwnership() (func(), error) {
 		c.minFreeBytes = c.ownerMinFreeBytes
 	}
 	c.mu.Unlock()
+	c.removeStaleShareClones()
 	return func() {
 		c.mu.Lock()
 		c.evictionOwner = false
