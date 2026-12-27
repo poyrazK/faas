@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Explaining an issue needs both the agents capability and its own: with
@@ -42,5 +43,31 @@ func TestIssueExplanationsNeedTheAgentsCapability(t *testing.T) {
 	res := e.do(t, http.MethodGet, path, nil, nil)
 	if res.Code != http.StatusNotFound || res.Body.String() == e.do(t, http.MethodGet, "/v1/no-such-route", nil, nil).Body.String() {
 		t.Fatalf("released = %d %s", res.Code, res.Body)
+	}
+}
+
+// An app linked to a repository on its own, without a project, is the usual
+// case (gregale github link); its issues are explained with source too.
+func TestIssueRepositoryOfALinkedApp(t *testing.T) {
+	e := entityAPISetup(t)
+	ctx := t.Context()
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, Slug: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo, install := e.s.IssueRepository(ctx, e.acct, app); repo != "" || install != 0 {
+		t.Fatalf("unlinked app reads %q through %d", repo, install)
+	}
+	if err := e.store.UpsertGithubInstallBinding(ctx, state.GitHubBinding{AppID: app.ID, AccountID: e.acct.ID, BindingID: "shop-link", InstallID: 42,
+		RepoFullName: "acme/shop", ProductionBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if repo, install := e.s.IssueRepository(ctx, e.acct, app); repo != "acme/shop" || install != 42 {
+		t.Fatalf("linked app reads %q through %d", repo, install)
+	}
+	other := e.acct
+	other.ID = "00000000-0000-4000-8000-0000000000cc"
+	if repo, _ := e.s.IssueRepository(ctx, other, app); repo != "" {
+		t.Fatalf("another account reads %q", repo)
 	}
 }
