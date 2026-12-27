@@ -1134,6 +1134,13 @@ type AgentRunCallback struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+type AgentRunCaller struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TraceID   string
+	SpanID    string
+}
+
 type AgentRunCapabilitySummary struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID

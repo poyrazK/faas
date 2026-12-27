@@ -275,3 +275,28 @@ Rejected: a digest of each call's arguments on the timeline, which would let
 anyone who reads it test guesses of a secret; counting only the gateway's own
 tools, which misses most of a coding agent's work; and stopping by default,
 which would break agents that poll.
+
+## Amendment 6 (2026-12-28): a run is linked to the requests it makes, and to the one that started it
+
+A run's timeline ended at the tool call. What the call did inside the seller's
+own app was in another place, and nothing said which request had started a run.
+
+1. **Calls to the account's own apps join the run's trace.** The gateway sends
+   `traceparent` with the run's trace ID (its UUID, amendment 2) and the span of
+   the tool call. The trace lookup already joins requests, logs, spans and
+   invocations by trace ID, so nothing else has to change on the app's side.
+2. **Only the account's own.** The header names the run, so it goes to a host
+   that is a verified custom domain or the default hostname of one of the
+   account's apps, and to an MCP server the seller connects with their own
+   credential, which already gets the run's ID. `web_fetch` decides again at
+   each redirect. A host that cannot be checked gets no header. Pages a browser
+   or sandbox session loads are not covered: they leave from the session's VM.
+3. **`agent_run_callers` keeps the caller's trace context** when a run is started
+   over the API with a valid `traceparent`. IDs only. The run shows it as
+   `caller`, and its OpenTelemetry export has a span link to it.
+4. **The trace lookup lists runs** (`agent_runs`): the run whose own trace it is,
+   and the runs its requests started.
+
+The run keeps its own trace ID instead of continuing the caller's: a request may
+start many runs, a run may outlive its request by hours, and exports already
+sent use the run's ID.

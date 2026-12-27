@@ -92,7 +92,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
-		"20261228120000100_agent_run_loops.sql"} {
+		"20261228120000100_agent_run_loops.sql", "20261228130000100_agent_run_callers.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -311,5 +311,45 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	}
 	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || ok {
 		t.Fatalf("a run with a cancel request was authorized: %v %v", ok, err)
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a host is the account's own by a live
+// app's name or a verified custom domain.
+func TestAppHostsOwns(t *testing.T) {
+	pool := agentRunsPool(t)
+	ctx := context.Background()
+	mine, theirs := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS citext;
+		CREATE TABLE custom_domains (domain citext PRIMARY KEY, app_id uuid NOT NULL, verified_at timestamptz)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range []struct{ id, account, slug, status string }{
+		{uuid.NewString(), mine, "shop", "active"}, {uuid.NewString(), mine, "old", "deleted"}, {uuid.NewString(), theirs, "theirs", "active"},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug, status) VALUES ($1, $2, $3, $4)`, app.id, app.account, app.slug, app.status); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO custom_domains VALUES ($1, $2, now()), ($3, $2, NULL)`, app.slug+".example.com", app.id, "new."+app.slug+".example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := NewPostgresAgentRuns(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := &AppHosts{Runs: runs, Domain: "gregale.dev"}
+	for host, want := range map[string]bool{
+		"shop.gregale.dev": true, "SHOP.gregale.dev.": true, "shop.example.com": true, "Shop.Example.com": true,
+		"new.shop.example.com": false, "old.gregale.dev": false, "old.example.com": false, "theirs.gregale.dev": false, "theirs.example.com": false,
+		"shop.gregale.dev.evil.test": false, "shop.evil.test": false, "gregale.dev": false, "shop": false, "": false,
+	} {
+		if got, err := hosts.Owns(ctx, mine, host); err != nil || got != want {
+			t.Errorf("%q: %v %v, want %v", host, got, err, want)
+		}
+	}
+	hosts.Domain = ""
+	if got, err := hosts.Owns(ctx, mine, "shop.gregale.dev"); err != nil || got {
+		t.Errorf("without an apps domain only custom domains are found: %v %v", got, err)
 	}
 }

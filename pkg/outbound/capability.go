@@ -484,8 +484,8 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		if !ok {
 			return g.budgetExhausted(ctx, cr, tool.Name(), budget, began), nil
 		}
-		finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
-		text, isError, err := call.invoke(ctx)
+		callCtx, finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
+		text, isError, err := call.invoke(callCtx)
 		if err != nil {
 			finished(toolCallFailed, "")
 			g.Metrics.observe(source, CapabilityFailed, began)

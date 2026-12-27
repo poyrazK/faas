@@ -294,7 +294,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
 		"20261227145927300_agent_customer_webhooks.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
-		"20261228120000100_agent_run_loops.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
+		"20261228120000100_agent_run_loops.sql", "20261228130000100_agent_run_callers.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -705,6 +705,46 @@ func TestRunStateConstraints(t *testing.T) {
 	} {
 		if _, err := pool.Exec(ctx, sql, run.ID); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a trace leads to the run it belongs to
+// and to the runs its requests started, in its own account only.
+func TestRunsOfTrace(t *testing.T) {
+	s := agents.New(open(t))
+	ctx := context.Background()
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	caller := &agents.TraceContext{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	started, plain := admit(t, s, agents.Admission{Caller: caller}), admit(t, s, agents.Admission{})
+	if started.Caller == nil || *started.Caller != *caller || plain.Caller != nil {
+		t.Fatalf("callers %+v and %+v", started.Caller, plain.Caller)
+	}
+	for _, tc := range []struct {
+		name, account, trace string
+		want                 string
+		started              bool
+	}{
+		{"the caller's trace", account, caller.TraceID, started.ID, true},
+		{"the run's own trace", account, strings.ReplaceAll(plain.ID, "-", ""), plain.ID, false},
+		{"another account, caller", other, caller.TraceID, "", false},
+		{"another account, own", other, strings.ReplaceAll(plain.ID, "-", ""), "", false},
+		{"an unknown trace", account, "0af7651916cd43dd8448eb211c80319c", "", false},
+	} {
+		runs, err := s.RunsOfTrace(ctx, tc.account, tc.trace, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.want == "" {
+			if len(runs) != 0 {
+				t.Errorf("%s: found %+v", tc.name, runs)
+			}
+			continue
+		}
+		if len(runs) != 1 || runs[0].ID != tc.want || runs[0].Started != tc.started || runs[0].Agent != "triage" || runs[0].State != agents.StateQueued {
+			t.Errorf("%s: %+v", tc.name, runs)
 		}
 	}
 }

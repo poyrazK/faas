@@ -772,6 +772,12 @@ type AgentRunOutcome struct {
 	Message string `json:"message,omitempty"`
 }
 
+// AgentRunCaller is the W3C trace context a run was started with.
+type AgentRunCaller struct {
+	TraceID string `json:"trace_id"`
+	SpanID  string `json:"span_id"`
+}
+
 // AgentRun is one agent run.
 type AgentRun struct {
 	ID                string             `json:"id"`
@@ -797,6 +803,8 @@ type AgentRun struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	RunningAt  *time.Time `json:"running_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Caller is the trace context of the request that started the run.
+	Caller *AgentRunCaller `json:"caller,omitempty"`
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`

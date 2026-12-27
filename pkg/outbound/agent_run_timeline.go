@@ -101,10 +101,10 @@ func (g *CapabilityGateway) note(ctx context.Context, run AgentRunIdentity, even
 	appendRunEvent(ctx, g.Store, run, eventType, event, RunEventContent{})
 }
 
-// noteToolCall records that a call started and returns the func that records
-// how it ended. The arguments and the result are kept only for a version that
+// noteToolCall records that a call started, and returns the context to make it
+// with and the func that records how it ended. The arguments and the result are kept only for a version that
 // records content; a result the run never saw has no text.
-func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, tool string, args []byte) func(status, result string) {
+func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, tool string, args []byte) (context.Context, func(status, result string)) {
 	began := time.Now()
 	started := runEvent{CallID: uuid.NewString(), Tool: tool, ApprovalID: runToolApproval(ctx)}
 	var content RunEventContent
@@ -112,7 +112,7 @@ func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, 
 		content.Input = agentcontent.Text(string(args))
 	}
 	appendRunEvent(ctx, g.Store, cr.run, api.AgentRunEventToolStarted, started, content)
-	return func(status, result string) {
+	return withToolCall(ctx, started.CallID), func(status, result string) {
 		took := time.Since(began).Milliseconds()
 		var content RunEventContent
 		if cr.caps.RecordContent {

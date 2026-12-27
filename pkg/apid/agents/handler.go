@@ -40,6 +40,7 @@ type Store interface {
 	AdmitRun(ctx context.Context, a agentstore.Admission) (agentstore.Run, bool, error)
 	Run(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	Runs(ctx context.Context, accountID string, f agentstore.RunFilter) ([]agentstore.Run, error)
+	RunsOfTrace(ctx context.Context, accountID, traceID string, limit int) ([]agentstore.TraceRun, error)
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
@@ -457,7 +458,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
-	admission.Limits = agentstore.PlanLimits(acct.Plan)
+	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Header)
 	run, existing, err := h.Store.AdmitRun(r.Context(), admission)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_run.create", err))

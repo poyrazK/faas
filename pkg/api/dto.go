@@ -6579,11 +6579,31 @@ type AccountTraceLookupResponse struct {
 	// Logs contains metadata-only HTTP access events within trace retention.
 	Logs []LogQueryEvent `json:"logs"`
 	// LogsTruncated indicates that the bounded per-trace log result omitted rows.
-	LogsTruncated  bool                      `json:"logs_truncated"`
-	Spans          []DebugTelemetrySpan      `json:"spans"`
-	SpansTruncated bool                      `json:"spans_truncated"`
-	Partial        bool                      `json:"partial,omitempty"`
-	Errors         []AccountTraceLookupError `json:"errors,omitempty"`
+	LogsTruncated  bool                 `json:"logs_truncated"`
+	Spans          []DebugTelemetrySpan `json:"spans"`
+	SpansTruncated bool                 `json:"spans_truncated"`
+	// AgentRuns are the hosted agent runs of the trace.
+	AgentRuns []AccountTraceAgentRun    `json:"agent_runs,omitempty"`
+	Partial   bool                      `json:"partial,omitempty"`
+	Errors    []AccountTraceLookupError `json:"errors,omitempty"`
+}
+
+// How an agent run belongs to a trace: the trace is the run's own, or one of
+// its requests started the run.
+const (
+	AccountTraceAgentRunOwn     = "own"
+	AccountTraceAgentRunStarted = "started"
+)
+
+// AccountTraceAgentRun is one hosted agent run of the trace.
+type AccountTraceAgentRun struct {
+	ID           string     `json:"id"`
+	Agent        string     `json:"agent"`
+	AgentVersion int        `json:"agent_version"`
+	State        string     `json:"state"`
+	Relation     string     `json:"relation"`
+	QueuedAt     time.Time  `json:"queued_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 }
 
 // AccountTraceMatch is one retained request-telemetry match for the trace.

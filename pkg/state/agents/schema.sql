@@ -2602,6 +2602,12 @@ CREATE TABLE agent_run_ai_spend (
  updated_at timestamptz NOT NULL DEFAULT now(),
  refused_at timestamptz
 );
+CREATE TABLE agent_run_callers (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ trace_id text NOT NULL,
+ span_id text NOT NULL
+);
 CREATE TABLE agent_run_loops (
  run_id uuid NOT NULL,
  tool text NOT NULL,

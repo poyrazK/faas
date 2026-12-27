@@ -245,6 +245,8 @@ type Run struct {
 	// continues from the end (ADR-20261224211500).
 	ContinuedFromStep *int
 	Workspace         *Workspace
+	// Caller is the trace that started it through the API, if it had one.
+	Caller *TraceContext
 	// NoResult: it succeeded without a result.json or an output file.
 	NoResult          bool
 	GitHub            *GitHubTarget
@@ -336,6 +338,8 @@ type Admission struct {
 	// MissionTask links a run to the mission task claim it works on
 	// (ADR-20261225073835 §5).
 	MissionTask *MissionTaskLink
+	// Caller is the trace context the request that starts the run carried.
+	Caller *TraceContext
 	// Failure links a run to the failure group it explains
 	// (ADR-20261224201600).
 	Failure *FailureLink
@@ -350,6 +354,9 @@ type Admission struct {
 	paidConversation string
 	conversationPaid bool
 }
+
+// TraceContext is a W3C trace context's IDs, in lowercase hex.
+type TraceContext struct{ TraceID, SpanID string }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
 // it finishes. IssuedAt is the issue time of the callback URL the call
@@ -981,6 +988,11 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
 	}
+	if c := a.Caller; c != nil {
+		if err := s.q.InsertAgentRunCaller(ctx, tx, sqlc.InsertAgentRunCallerParams{RunID: id, AccountID: a.AccountID, TraceID: c.TraceID, SpanID: c.SpanID}); err != nil {
+			return "", fmt.Errorf("link agent run to its caller: %w", err)
+		}
+	}
 	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
 		return "", fmt.Errorf("announce queued run: %w", err)
 	}
@@ -1266,6 +1278,9 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 	if row.ExitCode.Valid {
 		exit := int(row.ExitCode.Int32)
 		run.ExitCode = &exit
+	}
+	if row.CallerTraceID != "" {
+		run.Caller = &TraceContext{TraceID: row.CallerTraceID, SpanID: row.CallerSpanID}
 	}
 	return run
 }

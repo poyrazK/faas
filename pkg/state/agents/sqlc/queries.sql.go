@@ -15110,6 +15110,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
   w.expires_at AS workspace_expires_at,
+  coalesce(caller.trace_id, '')::text AS caller_trace_id,coalesce(caller.span_id, '')::text AS caller_span_id,
   -- A conversation turn answers with its reply, and an erased issue's run lost its result later.
   (r.state='succeeded'
     AND EXISTS (SELECT 1 FROM agent_run_outputs o WHERE o.run_id=r.id AND o.result IS NULL AND o.files='[]'::jsonb)
@@ -15117,6 +15118,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
     AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m WHERE m.run_id=r.id))::boolean AS no_result
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_callers caller ON caller.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
 `
@@ -15162,6 +15164,8 @@ type GetAgentRunRow struct {
 	WorkspaceBytes         pgtype.Int8
 	WorkspaceSession       pgtype.Bool
 	WorkspaceExpiresAt     pgtype.Timestamptz
+	CallerTraceID          string
+	CallerSpanID           string
 	NoResult               bool
 }
 
@@ -15204,6 +15208,8 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 		&i.WorkspaceBytes,
 		&i.WorkspaceSession,
 		&i.WorkspaceExpiresAt,
+		&i.CallerTraceID,
+		&i.CallerSpanID,
 		&i.NoResult,
 	)
 	return i, err
@@ -19766,6 +19772,28 @@ func (q *Queries) InsertAgentRunCallback(ctx context.Context, db DBTX, arg Inser
 	return err
 }
 
+const insertAgentRunCaller = `-- name: InsertAgentRunCaller :exec
+INSERT INTO agent_run_callers (run_id, account_id, trace_id, span_id)
+VALUES ($1::text::uuid, $2::text::uuid, $3, $4)
+`
+
+type InsertAgentRunCallerParams struct {
+	RunID     string
+	AccountID string
+	TraceID   string
+	SpanID    string
+}
+
+func (q *Queries) InsertAgentRunCaller(ctx context.Context, db DBTX, arg InsertAgentRunCallerParams) error {
+	_, err := db.Exec(ctx, insertAgentRunCaller,
+		arg.RunID,
+		arg.AccountID,
+		arg.TraceID,
+		arg.SpanID,
+	)
+	return err
+}
+
 const insertAgentRunContext = `-- name: InsertAgentRunContext :execrows
 INSERT INTO agent_run_contexts (run_id, account_id, context_id, requested_version)
 SELECT $1::text::uuid, c.account_id, c.id, $2::integer
@@ -23407,6 +23435,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
   w.expires_at AS workspace_expires_at,
+  coalesce(caller.trace_id, '')::text AS caller_trace_id,coalesce(caller.span_id, '')::text AS caller_span_id,
   -- A conversation turn answers with its reply, and an erased issue's run lost its result later.
   (r.state='succeeded'
     AND EXISTS (SELECT 1 FROM agent_run_outputs o WHERE o.run_id=r.id AND o.result IS NULL AND o.files='[]'::jsonb)
@@ -23414,6 +23443,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
     AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m WHERE m.run_id=r.id))::boolean AS no_result
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_callers caller ON caller.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.account_id=$1::text::uuid
  AND ($2::text::uuid IS NULL OR r.agent_id=$2::text::uuid)
@@ -23478,6 +23508,8 @@ type ListAgentRunsRow struct {
 	WorkspaceBytes         pgtype.Int8
 	WorkspaceSession       pgtype.Bool
 	WorkspaceExpiresAt     pgtype.Timestamptz
+	CallerTraceID          string
+	CallerSpanID           string
 	NoResult               bool
 }
 
@@ -23536,7 +23568,65 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 			&i.WorkspaceBytes,
 			&i.WorkspaceSession,
 			&i.WorkspaceExpiresAt,
+			&i.CallerTraceID,
+			&i.CallerSpanID,
 			&i.NoResult,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentRunsOfTrace = `-- name: ListAgentRunsOfTrace :many
+SELECT r.id::text AS id, a.name AS agent_name, r.agent_version, r.state, r.queued_at, r.finished_at, own.started::boolean AS started
+ FROM (SELECT $1::text::uuid AS run_id, false AS started
+       UNION ALL
+       SELECT c.run_id, true FROM agent_run_callers c
+        WHERE c.account_id=$2::text::uuid AND c.trace_id=$1::text) own
+ JOIN agent_runs r ON r.id=own.run_id AND r.account_id=$2::text::uuid
+ JOIN agents a ON a.id=r.agent_id
+ ORDER BY r.queued_at, r.id LIMIT $3::integer
+`
+
+type ListAgentRunsOfTraceParams struct {
+	TraceID   string
+	AccountID string
+	MaxRows   int32
+}
+
+type ListAgentRunsOfTraceRow struct {
+	ID           string
+	AgentName    string
+	AgentVersion int32
+	State        string
+	QueuedAt     pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
+	Started      bool
+}
+
+// The run whose own trace it is, and the runs a request of the trace started.
+func (q *Queries) ListAgentRunsOfTrace(ctx context.Context, db DBTX, arg ListAgentRunsOfTraceParams) ([]ListAgentRunsOfTraceRow, error) {
+	rows, err := db.Query(ctx, listAgentRunsOfTrace, arg.TraceID, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunsOfTraceRow{}
+	for rows.Next() {
+		var i ListAgentRunsOfTraceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.AgentVersion,
+			&i.State,
+			&i.QueuedAt,
+			&i.FinishedAt,
+			&i.Started,
 		); err != nil {
 			return nil, err
 		}

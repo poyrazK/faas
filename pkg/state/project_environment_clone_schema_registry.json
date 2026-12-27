@@ -27493,6 +27493,16 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_callers",
+    "columns": [
+      "account_id",
+      "run_id",
+      "span_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_loops",
     "columns": [
       "account_id",

@@ -28,6 +28,9 @@ type Span struct {
 	Failed  bool
 	Message string
 	Attrs   []Attr
+	// LinkTraceID and LinkSpanID name a span of another trace that caused
+	// this one.
+	LinkTraceID, LinkSpanID string
 }
 
 // Attr is a span attribute; Value is a string, an int64 or a bool.
@@ -45,6 +48,10 @@ func TraceID(runID string) string {
 	}
 	return hex.EncodeToString(id[:])
 }
+
+// CallSpanID is the span of a call to one of Gregale's tools, by the call's ID
+// on the timeline.
+func CallSpanID(runID, callID string) string { return spanID(runID, "call:"+callID) }
 
 // spanID names a step of a run. The same step always has the same ID, so
 // exporting a run twice gives the same spans.
@@ -155,6 +162,9 @@ func (b *builder) rootSpan(events []api.AgentRunEvent) Span {
 	s.Failed = run.FinishedAt != nil && run.State != "succeeded" && run.State != "cancelled"
 	if !s.Failed {
 		s.Message = ""
+	}
+	if run.Caller != nil {
+		s.LinkTraceID, s.LinkSpanID = run.Caller.TraceID, run.Caller.SpanID
 	}
 	if run.Usage != nil {
 		s.Attrs = append(s.Attrs, Attr{"gregale.ai.cost_millicents", run.Usage.ModelSpendMillicents})

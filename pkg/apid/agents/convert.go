@@ -79,6 +79,9 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	if g := r.GitHub; g != nil {
 		out.GitHub = &api.AgentGitHubTarget{Repository: g.Repository, Number: g.Number, InstallationID: g.InstallationID}
 	}
+	if c := r.Caller; c != nil {
+		out.Caller = &api.AgentRunCaller{TraceID: c.TraceID, SpanID: c.SpanID}
+	}
 	out.ContinuedFromStep = r.ContinuedFromStep
 	out.ContinuedFrom, out.Workspace = r.ContinuedFrom, workspaceJSON(r.Workspace, time.Now())
 	return out

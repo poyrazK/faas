@@ -31,6 +31,7 @@ type fakeStore struct {
 	maxAgents int
 	admission agentstore.Admission
 	filter    agentstore.RunFilter
+	traceRuns []agentstore.TraceRun
 	runs      []agentstore.Run
 	run       *agentstore.Run
 	audits    []string
@@ -138,6 +139,10 @@ func (f *fakeStore) AdmitRun(_ context.Context, a agentstore.Admission) (agentst
 		return *f.run, f.existing, f.err
 	}
 	return agentstore.Run{ID: runID, AgentName: a.Agent, State: agentstore.StateQueued, QueuedAt: time.Now()}, f.existing, f.err
+}
+
+func (f *fakeStore) RunsOfTrace(_ context.Context, _, _ string, _ int) ([]agentstore.TraceRun, error) {
+	return f.traceRuns, f.err
 }
 
 func (f *fakeStore) Run(_ context.Context, _, id string) (agentstore.Run, error) {
@@ -570,5 +575,28 @@ func TestGetRunOutputFile(t *testing.T) {
 	h.Files = nil
 	if rec := file("docs/report.md"); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no artifact store: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a run started with a trace context keeps
+// it; anything else in the header is ignored.
+func TestCreateRunKeepsItsCaller(t *testing.T) {
+	const trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	for header, want := range map[string]*agentstore.TraceContext{
+		"00-" + trace + "-" + span + "-01": {TraceID: trace, SpanID: span},
+		"00-" + trace + "-" + span + "-00": {TraceID: trace, SpanID: span},
+		"":                                 nil,
+		"00-zz-" + span + "-01":            nil,
+		"00-00000000000000000000000000000000-" + span + "-01": nil,
+	} {
+		store := &fakeStore{}
+		rec := serve(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			r.Header.Set("Traceparent", header)
+			newHandler(store).CreateRun(w, r, acct)
+		}, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{}`, map[string]string{"agent": "triage"})
+		got := store.admission.Caller
+		if rec.Code != http.StatusAccepted || (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%q: %d, caller %+v, want %+v", header, rec.Code, got, want)
+		}
 	}
 }

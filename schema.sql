@@ -43797,6 +43797,27 @@ COMMENT ON TABLE public.agent_run_billing IS 'ADR-20261214155209 amendment 3: ag
 
 
 --
+-- Name: agent_run_callers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_callers (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    trace_id text NOT NULL,
+    span_id text NOT NULL,
+    CONSTRAINT agent_run_callers_span_id_check CHECK ((span_id ~ '^[0-9a-f]{16}$'::text)),
+    CONSTRAINT agent_run_callers_trace_id_check CHECK ((trace_id ~ '^[0-9a-f]{32}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_run_callers; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_callers IS 'ADR-20261222121500 amendment 6: the W3C trace context a run was started with. IDs only.';
+
+
+--
 -- Name: agent_run_capability_decisions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -88681,6 +88702,14 @@ ALTER TABLE ONLY public.agent_run_callbacks
 
 
 --
+-- Name: agent_run_callers agent_run_callers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_callers
+    ADD CONSTRAINT agent_run_callers_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_capability_decisions agent_run_capability_decisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -109448,6 +109477,13 @@ CREATE INDEX agent_run_callbacks_endpoint_idx ON public.agent_run_callbacks USIN
 --
 
 CREATE INDEX agent_run_callbacks_undelivered_idx ON public.agent_run_callbacks USING btree (created_at) WHERE (delivered_at IS NULL);
+
+
+--
+-- Name: agent_run_callers_trace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_callers_trace_idx ON public.agent_run_callers USING btree (account_id, trace_id);
 
 
 --
@@ -136642,6 +136678,22 @@ ALTER TABLE ONLY public.agent_run_callbacks
 
 ALTER TABLE ONLY public.agent_run_callbacks
     ADD CONSTRAINT agent_run_callbacks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_callers agent_run_callers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_callers
+    ADD CONSTRAINT agent_run_callers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_callers agent_run_callers_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_callers
+    ADD CONSTRAINT agent_run_callers_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

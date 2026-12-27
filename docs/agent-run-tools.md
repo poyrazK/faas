@@ -189,6 +189,20 @@ gregale agent run trace "$RUN_ID" --otlp |
 
 The export has names, times, tokens and cost, and no recorded content.
 
+### From a run to the requests it made
+
+When a tool of the run calls one of your own apps, the request joins the run's
+trace, so its logs, spans and database queries are one lookup away. This covers
+`web_fetch` to an app's `gregale.dev` hostname or verified custom domain, and
+the MCP servers you connect with a stored credential. `gregale agent run trace`
+lists the requests, and `gregale debug trace` with the run ID without dashes
+shows their logs and spans. No other site gets the header.
+
+It works the other way too: when a request to your app starts a run with
+`POST /v1/agents/{agent}/runs`, pass on its `traceparent` header. The run then
+has it as `caller`, `gregale debug trace` of that request lists the run, and the
+OpenTelemetry export links the two traces.
+
 Agents read it over MCP with `gregale_list_agent_runs` and
 `gregale_get_agent_run_trace`, in the opt-in `sandbox` toolset.
 

@@ -163689,6 +163689,13 @@ components:
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
         no_result: { type: boolean, description: "The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply." }
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
+        caller:
+          type: object
+          description: "The W3C trace context (`traceparent`) of the request that started the run, when it carried one."
+          required: [trace_id, span_id]
+          properties:
+            trace_id: { type: string, pattern: '^[a-f0-9]{32}$' }
+            span_id: { type: string, pattern: '^[a-f0-9]{16}$' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
         continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
@@ -171425,6 +171432,21 @@ components:
           type: array
           items: { $ref: '#/components/schemas/QueueLeaseReceiptFailure' }
 
+    AccountTraceAgentRun:
+      type: object
+      description: A hosted agent run that belongs to a trace.
+      required: [id, agent, agent_version, state, relation, queued_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent: { type: string }
+        agent_version: { type: integer }
+        state: { type: string }
+        relation:
+          type: string
+          enum: [own, started]
+          description: "`own`: the trace is the run's, and its requests were made by the run's tools. `started`: a request of the trace started the run."
+        queued_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
     AccountTraceLookupResponse:
       type: object
       description: "Tenant-scoped distributed-trace correlation envelope."
@@ -171449,6 +171471,11 @@ components:
           maxItems: 100
           items: { $ref: '#/components/schemas/DebugTelemetrySpan' }
         spans_truncated: { type: boolean }
+        agent_runs:
+          type: array
+          maxItems: 100
+          description: The hosted agent runs of the trace.
+          items: { $ref: '#/components/schemas/AccountTraceAgentRun' }
         partial: { type: boolean }
         errors:
           type: array

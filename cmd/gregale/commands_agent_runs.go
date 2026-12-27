@@ -115,6 +115,11 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 	row := func(name, value string) {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\n", name, terminalSafe(terminalSafeLine(value, 300)))
 	}
+	if run.Caller != nil {
+		defer func() {
+			_, _ = fmt.Fprintf(w, "Started by a request: gregale debug trace %s\n", terminalSafe(run.Caller.TraceID))
+		}()
+	}
 	row("Run", run.ID)
 	row("Agent", fmt.Sprintf("%s version %d", run.Agent, run.AgentVersion))
 	row("State", run.State)
@@ -153,6 +158,9 @@ type agentRunTrace struct {
 	Contents       map[int64]api.AgentRunEventContent `json:"contents,omitempty"`
 	Dropped        int64                              `json:"dropped"`
 	ContentDropped int64                              `json:"content_dropped,omitempty"`
+	// Requests are the requests the run's tools made to the account's own
+	// apps, whose traces are kept for their own time.
+	Requests []api.AccountTraceMatch `json:"requests,omitempty"`
 	// Finished: the run has ended and Events holds its whole timeline.
 	Finished bool `json:"finished"`
 }
@@ -190,6 +198,7 @@ func cmdAgentRunTrace(args []string) int {
 	if *otlp {
 		return printAgentRunOTLP(trace)
 	}
+	trace.Requests = agentRunRequests(ctx, client, id)
 	if jsonOutput {
 		return jsonOut(writeJSON(trace))
 	}
@@ -205,12 +214,39 @@ func cmdAgentRunTrace(args []string) int {
 	if *content && len(trace.Events) > 0 && len(trace.Contents) == 0 && trace.ContentDropped == 0 {
 		_, _ = fmt.Fprintln(osStdout, "\nNo recorded content. Set record_content on the agent version to keep it for the next runs.")
 	}
+	printAgentRunRequests(osStdout, id, trace.Requests)
 	_, _ = fmt.Fprintln(osStdout)
 	printAgentRun(osStdout, trace.Run)
 	if !trace.Finished {
 		_, _ = fmt.Fprintf(osStdout, "\nThe run has not ended. Follow it: gregale agent run trace %s --follow\n", terminalSafe(id))
 	}
 	return 0
+}
+
+// agentRunRequests reads the requests of the run's trace. They are an extra to
+// the timeline: without them, or without a plan that keeps them, there are none.
+func agentRunRequests(ctx context.Context, client *Client, id string) []api.AccountTraceMatch {
+	traceID := agenttrace.TraceID(id)
+	if traceID == "" {
+		return nil
+	}
+	found, err := client.GetAccountTrace(ctx, traceID)
+	if err != nil {
+		return nil
+	}
+	return found.Matches
+}
+
+func printAgentRunRequests(w io.Writer, id string, requests []api.AccountTraceMatch) {
+	if len(requests) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "\nRequests to your apps:")
+	for _, m := range requests {
+		line := fmt.Sprintf("%s  %s  HTTP %d  %d ms", m.App, requestLine(m.Request.Method, m.Request.Route), m.Request.Status, m.Request.LatencyMS)
+		_, _ = fmt.Fprintf(w, "  %s\n", terminalSafe(terminalSafeLine(line, 200)))
+	}
+	_, _ = fmt.Fprintf(w, "Logs and spans: gregale debug trace %s\n", agenttrace.TraceID(id))
 }
 
 // printAgentRunOTLP prints the body of an OTLP/HTTP trace export. A run that

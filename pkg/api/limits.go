@@ -14868,6 +14868,8 @@ const (
 	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
 	AgentRunTimelinePruneBatch = 5_000
+	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
+	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
 	// same tool calls, up to AgentRunLoopCallsMax different ones in a row,
 	// AgentRunLoopRepeatsMin times with the same results. A version's
