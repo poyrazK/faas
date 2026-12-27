@@ -55,6 +55,9 @@ func UnitApidDataPipelineAlertWorker() daemonunit.Unit {
 	u := pipelineWorkerUnit()
 	u.Description = "Gregale private pipeline health notification worker (ADR-1591)"
 	u.ExecStart = "/opt/faas/current/bin/apid --data-pipeline-alert-worker --config /etc/faas/apid.toml"
+	// Keep trying: while the worker is down it records no incident. An unreadable
+	// configuration restarts it often enough for FaasRepeatedRestart to fire.
+	u.StartLimitIntervalSec, u.StartLimitBurst, u.RestartSec = "0", "", "30s"
 	u.Environment = []daemonunit.KV{{Key: "FAAS_APID_ROLE", Value: "control-plane"}, {Key: "GOMAXPROCS", Value: "1"}, {Key: "GOMEMLIMIT", Value: "768MiB"}}
 	return u
 }

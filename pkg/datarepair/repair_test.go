@@ -348,6 +348,16 @@ func TestSelectiveRepairRealIsolatedRehearsal(t *testing.T) {
 	if _, err := e.Pool.Exec(ctx, `UPDATE products SET category='human' WHERE id<=40`); err != nil {
 		t.Fatal(err)
 	}
+	// The sandbox has none of the source's roles.
+	role := "app_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := e.Pool.Exec(ctx, `CREATE ROLE `+role+`; CREATE TABLE tenant_rows(id int); ALTER TABLE tenant_rows ENABLE ROW LEVEL SECURITY; CREATE POLICY mine ON tenant_rows TO `+role+` USING (true)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := e.Pool.Exec(context.WithoutCancel(ctx), `DROP TABLE tenant_rows; DROP ROLE `+role); err != nil {
+			t.Error(err)
+		}
+	})
 	cfg := e.Pool.Config().ConnConfig.Copy()
 	dsn := cfg.ConnString()
 	// pgtest changes Database after parsing the original URL.

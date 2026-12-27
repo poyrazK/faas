@@ -23,6 +23,8 @@ const (
 	syncOpChunksMissing = "chunks_missing"
 	syncOpChunksPut     = "chunks_put"
 	syncOpChunksGet     = "chunks_get"
+	// syncOpTransfer is a whole transfer; the calls it makes count too.
+	syncOpTransfer = "transfer"
 )
 
 // SyncMetrics counts workspace sync calls. A nil one counts nothing.
@@ -39,7 +41,7 @@ func NewSyncMetrics(reg prometheus.Registerer) *SyncMetrics {
 	m := &SyncMetrics{
 		calls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_sandbox_sync_calls_total",
-			Help: "Workspace sync calls by op (manifest, push, fetch, chunks_missing, chunks_put, chunks_get) and result (ok, conflict, missing_chunks, unsupported, not_ready, refused, failed, aborted).",
+			Help: "Workspace sync calls by op (manifest, push, fetch, chunks_missing, chunks_put, chunks_get, transfer) and result (ok, conflict, missing_chunks, unsupported, not_ready, refused, failed, aborted).",
 		}, []string{"op", "result"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "gateway_sandbox_sync_duration_seconds",
@@ -59,7 +61,7 @@ func NewSyncMetrics(reg prometheus.Registerer) *SyncMetrics {
 			Help: "Paths pushes changed in sandboxes, by change (written, deleted), and paths a push found changed on both sides (conflict).",
 		}, []string{"change"}),
 	}
-	for _, op := range []string{syncOpManifest, syncOpPush, syncOpFetch, syncOpChunksMissing, syncOpChunksPut, syncOpChunksGet} {
+	for _, op := range []string{syncOpManifest, syncOpPush, syncOpFetch, syncOpChunksMissing, syncOpChunksPut, syncOpChunksGet, syncOpTransfer} {
 		m.calls.WithLabelValues(op, "ok")
 		m.calls.WithLabelValues(op, "failed")
 	}

@@ -27,7 +27,8 @@ hidden, and the CLI and MCP server leave its commands and tools out.
   is taken from a paused persistent session, and a volume's versions are
   stored as its writer pauses.
 - **Metal evidence:** `make test-metal` with the sandbox checkpoint and named
-  volume tests passed on a native KVM host for this release.
+  volume tests passed on a native KVM host for this release (the section
+  "Native KVM run" below). A nested-KVM run does not count.
 
 ## 1. Switch on
 
@@ -87,6 +88,46 @@ after section 3 passes.
 Drop the `unpublished` field from the `sandbox-checkpoints-volumes` entry in
 `docs/customer-pages.json`, so `docs/sandbox-checkpoints-volumes.md` goes out
 with the next docs build.
+
+## Native KVM run
+
+Required before any account other than the owner's gets the flags.
+
+- **Host:** x86_64, no tenants, `/dev/kvm`, root, cgroup v2 only, at least 16
+  CPUs and 64 GB RAM, and `systemd-detect-virt` prints `none`: a
+  rented bare-metal machine, not a VM. Never a production node: the run needs the
+  host's jail uids and network namespaces to itself.
+- **Set up:** `ansible-playbook -i inventory/native-acceptance.ini
+  native-acceptance-host.yml`. Put `/srv/fc` on XFS with reflink.
+- **Firecracker and kernel:** the same files the compute nodes run. Production
+  runs our patched build (`deploy/firecracker/patches/`), but the playbook
+  installs the upstream one, and both report 1.17.0. After the playbook, install
+  `bin/firecracker-vmm` from the production release's bundle over the file that
+  `/usr/local/bin/firecracker` links to, and the guest kernel from the same
+  bundle. Then compare SHA-256 with a compute node; the version is not enough:
+
+  ```sh
+  sha256sum "$(readlink -f /usr/local/bin/firecracker)"
+  ```
+
+  The nested run of 2026-12-26 used 1.10.0, so it says nothing about this build.
+- **Commit:** the release that production runs.
+- **Run, in order:** `leakcheck`; the tests below in `pkg/fcvm`, three times
+  each; `leakcheck` again.
+  - `TestMetalSandboxNamedVolumeAndCheckpoint`
+  - `TestMetalSandboxNamedVolumeIdleWriter`
+  - `TestMetalSandboxDiskOnlyStart`
+  - `TestMetalSandboxFork`
+  - `TestMetalSandboxPauseAndResume`
+  - `TestMetalSandboxPauseColdBootsOnItsDrive`
+  - `TestMetalSandboxFilesystemPause`
+  - `TestMetalSandboxVolume`
+  - `TestMetalSandboxWorkspaceDisk`
+  - `TestMetalSandboxCaptureDeltaChain` (also needs the desktop base)
+- **Pass:** every test passes three times, none skips, and both leakchecks are
+  clean. Record the commit, the Firecracker and kernel SHA-256, host type and log in the pull request
+  that widens the flags.
+- **After:** copy the logs off, then delete the machine and its disks.
 
 ## Off switch
 

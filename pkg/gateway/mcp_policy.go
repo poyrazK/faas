@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 )
 
 func mcpPolicyReject(w http.ResponseWriter, status int, p *api.MCPResourcePolicy, reason string) bool {
@@ -67,6 +68,14 @@ func (h *Handler) applyMCPResourcePolicy(w http.ResponseWriter, r *http.Request,
 	}
 	link := !p.ConsumerKey() && r.URL.Path == p.ConsumerLinkPath()
 	if r.URL.Path != p.EndpointPath() && r.URL.Path != p.MetadataPath() && !link {
+		return false
+	}
+	if r.URL.Path == p.EndpointPath() && r.Header.Get(apihostingreceipt.PlatformMCPContractHeader) != "" && h.authorizedDeploymentSmoke(r, app) {
+		// The deploy gate lists a listed server's tools and runs its behavior
+		// checks without a client credential. A gateway-only server trusts
+		// this mark instead of a token, so without it the gate could never
+		// check, and never release, a new version (ADR-20261127191645).
+		r.Header.Set(api.MCPGatewayAuthorizedHeader, rule.ID)
 		return false
 	}
 	if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && !slices.Contains(p.AllowedOrigins, origins[0])) {

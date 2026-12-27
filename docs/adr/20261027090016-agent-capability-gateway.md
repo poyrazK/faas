@@ -938,3 +938,56 @@ credit. `agent_run_tainted_total` counts runs tainted by a tool result.
 The migration goes first. apid and outboundd may follow in either order:
 `gregale_browser`, `gregale_sandbox` and `gregale_desktop` stay switched off
 at outboundd until both run this release.
+
+## Amendment 6 (2026-12-24, proposed) · Large results
+
+### Problem
+
+A result may be 256 KiB (`AgentCapabilityResultMaxBytes`), or 1 MiB from a
+page or a connection. A harness sends its whole conversation with every
+model call, so the run pays for that result again on each later call, and it
+can fill the model's context.
+
+### Decision
+
+1. **Shorten.** A result over `AgentToolResultInlineMaxBytes` (16 KiB) is
+   kept. The run gets its first 4 KiB, its last 1 KiB, its size and an ID.
+2. **Read.** `gregale_read_result` returns a part of the result from an
+   offset, or the places that contain a query. The run is offered it with any
+   tool whose results are kept. No policy names it: it returns only what an
+   allowed call already returned.
+3. **Whole results.** `gregale_browser` and `gregale_desktop` are not
+   shortened. Their result is the state the next action works on.
+4. **Memory only.** outboundd holds kept results in its own memory, at most
+   64 MiB in all and 16 MiB for one account, for at most two hours. The oldest
+   are dropped first, the account's own before anyone else's. Nothing is
+   written to Postgres, so a version that does not record content still
+   leaves none at rest. After a restart or an eviction the run is told that
+   the result is gone, and not to repeat a call that changes something.
+5. **Access.** A result is read only by the run that got it, and every request
+   rechecks the run's lease, so a finished run reads nothing.
+6. **Accounting.** A read is not counted against the tool-call budget. One
+   result can be read 128 times (`AgentToolResultReadsMax`).
+
+Taint is unchanged: the mark is committed before a result is kept, so
+reading it back shows the run nothing it was not already marked for. The
+timeline records the whole result for a version with `record_content`.
+
+### Alternatives
+
+- **A Postgres table.** It survives a restart, but it writes customer data that
+  nobody opted into recording, and that data would reach the backups. If a
+  second outboundd ever serves the relay, a run must stay on one of them or
+  this choice is revisited.
+- **A file in the run's microVM.** The gateway has no way to write there.
+
+### Rollout
+
+`FAAS_OUTBOUND_AGENT_LARGE_RESULTS=1` on outboundd, from the Ansible variable
+`faas_agent_large_results`, off by default. Turn it on after a run with a
+real model has read a kept result. Turning it off returns whole results again;
+runs in progress lose the read tool.
+
+`outbound_capability_large_results_total{event}` counts results kept,
+evicted, read and missing. `outbound_capability_large_result_bytes_total`
+counts the bytes left out of answers.

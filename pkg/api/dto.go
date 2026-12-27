@@ -1233,6 +1233,10 @@ type UpdateAppRequest struct {
 	VersionAffinityCookie        *string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie *bool   `json:"version_affinity_managed_cookie,omitempty"`
 	RevisionPinTTLSeconds        *int    `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded. Turning it on sets a 24 h revision pin window when
+	// the app has none.
+	OldTabProtection *bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy (ADR-1446) replaces the app's default rollout for
 	// production releases: "safe" or "immediate".
 	ReleasePolicy *string `json:"release_policy,omitempty"`
@@ -2392,6 +2396,7 @@ type AppResponse struct {
 	VersionAffinityCookie        string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds"`
+	OldTabProtection             bool   `json:"old_tab_protection"`
 	// ReleasePolicy is the effective default rollout for production
 	// releases (ADR-1446): "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy"`
