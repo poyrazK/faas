@@ -150,7 +150,7 @@ func queueAITraceState(batch *pgx.Batch, integrationID uuid.UUID, today, now tim
 		 CROSS JOIN LATERAL (
 		       SELECT count(*)::bigint AS calls, COALESCE(sum(lease.ai_reserved_cost_millicents), 0)::bigint AS cost
 		         FROM outbound_admission_leases lease
-		        WHERE lease.integration_id = $1 AND lease.expires_at > $3 AND lease.ai_trace_id = $4) held`,
+		        WHERE lease.integration_id = $1 AND (lease.expires_at > $3 OR lease.ai_call IS NOT NULL) AND lease.ai_trace_id = $4) held`,
 		integrationID, today, now, traceID)
 }
 
