@@ -36,10 +36,10 @@ func TestOneCallDesktopRunFilesMode(t *testing.T) {
 	// A browser run and a run on a session keep none, and no caller asks.
 	f, store := desktopRunsFixture(t)
 	f.h.DesktopRunFiles = true
-	if w := f.oneCallRun(pro(), ""); w.Code != http.StatusAccepted || store.created[0].FilesMode != "" {
+	if w := f.oneCallRun(pro(), `,"start_url":"https://shop.example.com/a"`); w.Code != http.StatusAccepted || store.created[0].FilesMode != "" {
 		t.Errorf("a browser run = %d %+v", w.Code, store.created)
 	}
-	if w := f.startRun("sbx-desk", ""); w.Code != http.StatusAccepted || store.created[1].FilesMode != "" {
+	if w := f.startRun("sbx-desk", ""); w.Code != http.StatusAccepted || store.created[len(store.created)-1].FilesMode != "" {
 		t.Errorf("a run on a session = %d %+v", w.Code, store.created)
 	}
 }

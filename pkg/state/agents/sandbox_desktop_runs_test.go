@@ -541,7 +541,7 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 			t.Fatalf("finish = %v, %v", ok, err)
 		}
 	}
-	good := agents.SandboxDesktopRunOutcome{Answer: &answer, Data: json.RawMessage(`{"rows":42}`), Usage: api.SandboxDesktopRunUsage{Calls: 1, InputTokens: 300}}
+	good := agents.SandboxDesktopRunOutcome{Answer: &answer, Usage: api.SandboxDesktopRunUsage{Calls: 1, InputTokens: 300}}
 
 	sess, c := start(req)
 	finish(c, good)
@@ -567,7 +567,7 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 	}
 	run := get(sess, c.ID)
 	if run.State != api.SandboxDesktopRunSucceeded || run.FinishedAt == nil || run.Answer == nil || *run.Answer != answer || run.ErrorCode != "" ||
-		!strings.Contains(string(run.Data), "42") || run.Usage.Calls != 1 || run.Files.LeftOut != 2 || len(run.Files.Kept) != 1 ||
+		run.Data != nil || run.Usage.Calls != 1 || run.Files.LeftOut != 2 || len(run.Files.Kept) != 1 ||
 		run.Files.Kept[0] != kept.Kept[0] || run.Files.Deleted {
 		t.Fatalf("ended = %+v", run)
 	}
@@ -603,6 +603,16 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunFailed || run.ErrorCode != api.CodeSandboxDesktopRunStepLimit ||
 		run.ErrorDetail != "the run took its 5 steps" || run.Files.Error != "no room" || len(run.Files.Kept) != 0 {
 		t.Fatalf("a failed run = %+v", run)
+	}
+
+	// A schema answer comes through as data alone.
+	sess, c = start(req)
+	finish(c, agents.SandboxDesktopRunOutcome{Data: json.RawMessage(`{"rows":42}`)})
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, agents.SandboxDesktopRunFiles{}); err != nil || !ok {
+		t.Fatalf("end held = %v, %v", ok, err)
+	}
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer != nil || !strings.Contains(string(run.Data), "42") {
+		t.Fatalf("a schema answer = %+v", run)
 	}
 
 	// Cancelled while its files were being stored.

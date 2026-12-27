@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ func runFilesServer(t *testing.T, handler sandboxproto.Handler) (*Server, *stora
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Server{vmm: runFilesVMM{t: t, handler: handler}, sandboxStorage: store}, store
+	return &Server{vmm: runFilesVMM{t: t, handler: handler}, sandboxStorage: store, log: slog.New(slog.NewTextHandler(t.Output(), nil))}, store
 }
 
 func runFilesWake() fcvm.SandboxWakeRequest {
@@ -85,7 +86,7 @@ func collectedRunFiles(t *testing.T, s *Server, wake fcvm.SandboxWakeRequest, a 
 		}
 		return got, ""
 	}
-	return got, string(done.GetOutput())
+	return got, done.GetError()
 }
 
 func TestRunFilesCollect(t *testing.T) {
@@ -106,7 +107,7 @@ func TestRunFilesCollect(t *testing.T) {
 	}
 	for i, name := range []string{"leads.csv", "q4/report 1.txt"} {
 		f, want := got.Files[i], contents["outputs/"+name]
-		if f.Name != name || f.N != i+1 || f.Size != int64(len(want)) || f.SHA256 != agentartifacts.Digest([]byte(want)) {
+		if f.Name != name || f.N != i+1 || f.Size != int64(len(want)) || f.SHA256 != "sha256:"+agentartifacts.Digest([]byte(want)) {
 			t.Errorf("file %d = %+v", i, f)
 		}
 		r, err := store.Get(t.Context(), storagekey.SandboxRunFile(wake.AccountID, wake.SandboxID, a.GetActionId(), f.N))
