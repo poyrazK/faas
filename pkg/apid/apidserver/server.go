@@ -78,6 +78,7 @@ import (
 	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/agenttelemetry"
 	"github.com/onebox-faas/faas/pkg/apid/dashboards"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/apid/gregalemodels"
@@ -186,6 +187,9 @@ type server struct {
 	// organizations send to outside A2A agents (ADR-20261218143724
 	// amendment 14); nil until the a2a-credentials leaf is configured.
 	a2aCredentialOpener atomic.Pointer[agents.A2ACredentialOpener]
+	// agentTelemetry sends finished agent runs to accounts' OpenTelemetry
+	// endpoints (ADR-20261222121500 amendment 4).
+	agentTelemetry *agenttelemetry.Handler
 	// sandboxRegistrySealer has secretd seal a project's registry
 	// credentials for Docker sessions (ADR-20261207161113 §12), over the
 	// same connection; nil refuses them.
@@ -4717,6 +4721,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{agent}/dev-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgentDevRun)))))
 	mux.HandleFunc("PUT /v1/agents/{agent}/dev-sources/{sha256}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.uploadAgentDevSource))))
 	mux.HandleFunc("POST /v1/agents/{agent}/adoption", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.adoptAgent))))
+	// ADR-20261222121500 amendment 4. Writing takes the scope of secret groups:
+	// the caller picks where a secret is sent.
+	mux.HandleFunc("GET /v1/agent-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).List)))))
+	mux.HandleFunc("POST /v1/agent-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.idempotent(s.agentTelemetryRoute((*agenttelemetry.Handler).Create))))))
+	mux.HandleFunc("PATCH /v1/agent-telemetry/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).Update)))))
+	mux.HandleFunc("DELETE /v1/agent-telemetry/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).Delete)))))
+	mux.HandleFunc("GET /v1/agents/{agent}/stats", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentStats))))
 	// ADR-20261224201600: failed runs, grouped by how they failed.
 	mux.HandleFunc("GET /v1/agents/{agent}/failures", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailures))))
 	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.explainAgentFailure)))))
