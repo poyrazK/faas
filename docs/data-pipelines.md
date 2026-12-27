@@ -1381,8 +1381,11 @@ pilot, start the independent monitor explicitly with
 `journalctl -u faas-apid-data-pipeline-alert-worker`. Startup does not require the
 pipeline decryption files; delivery loads the configured key paths lazily.
 The monitor refreshes its pilot accounts and key paths from the config while
-running. Invalid or disabled config pauses new monitoring and deliveries until
-a valid config is available; a delivery already in flight may still finish.
+running. Disabled config stops monitoring and deliveries. While the config cannot
+be read, deliveries wait and monitoring keeps recording incidents for the last
+accounts for 10 minutes. The worker then exits and systemd restarts it every
+30 seconds until the config is valid, which `FaasRepeatedRestart` reports. A
+delivery already in flight may still finish.
 Restart apid and the replication worker after changing their configuration.
 Restart the alert worker as well if its control-catalog connection changes;
 only its pilot scope and key paths reload while it is running.

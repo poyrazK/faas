@@ -793,6 +793,13 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
+	"GET /v1/agents/{agent}/failures":                                     true,
+	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
+	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
+	"GET /v1/agents/{agent}/memories":                                     true,
+	"DELETE /v1/agents/{agent}/memories":                                  true,
+	"PATCH /v1/agents/{agent}/memories/{memory}":                          true,
+	"DELETE /v1/agents/{agent}/memories/{memory}":                         true,
 	"POST /v1/agents/{agent}/conversations":                               true,
 	"GET /v1/agent-conversations":                                         true,
 	"GET /v1/agent-conversations/{id}":                                    true,
@@ -865,9 +872,16 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
 	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
 	"PUT /v1/agent-context-packages/{name}/git":                                true,
+	"PUT /v1/agent-context-packages/{name}/semantic-search":                    true,
 	"GET /v1/agent-context-packages/{name}/git":                                true,
+	"GET /v1/agent-context-packages/{name}/semantic-search":                    true,
 	"DELETE /v1/agent-context-packages/{name}/git":                             true,
+	"DELETE /v1/agent-context-packages/{name}/semantic-search":                 true,
 	"POST /v1/agent-context-packages/{name}/git/sync":                          true,
+	"PUT /v1/agent-context-packages/{name}/git/checks":                         true,
+	"GET /v1/agent-context-packages/{name}/git/checks":                         true,
+	"DELETE /v1/agent-context-packages/{name}/git/checks":                      true,
+	"GET /v1/agent-context-packages/{name}/git/checks/{id}":                    true,
 	"PUT /v1/agent-context-packages/{name}/canary":                             true,
 	"GET /v1/agent-context-packages/{name}/canary":                             true,
 	"DELETE /v1/agent-context-packages/{name}/canary":                          true,
@@ -1814,6 +1828,8 @@ var schemaSpecOnly = map[string]bool{
 	"ReleaseRetentionTarget": true, "RetentionAlertAccount": true, "RetentionAlertAccountsPage": true, "RetentionAlertCohort": true,
 	"RetentionAlertFollowUp": true, "RetentionAlertSegment": true, "RetentionAlertSegmentCounts": true, "RetentionAlertSegments": true,
 	"RetentionAlertSnapshot": true, "RetentionFollowUpBaseline": true, "RetentionFollowUpProgress": true, "RetentionReleaseAccountsRequest": true,
+	"DeploymentTrafficChange": true, "DeploymentTrafficChangeList": true, "InsightFunnelDeploymentComparison": true,
+	"FunnelDeploymentComparisonEvidence": true, "FunnelDeploymentComparisonPreview": true,
 	"RetentionReleaseEvidence": true, "SaveFunnelReleaseComparisonRequest": true, "SaveReleaseRecoveryRetentionSnapshotRequest": true,
 	"SaveRetentionFollowUpRequest": true, "SavedFunnelReleaseComparisonPreview": true, "SavedInsightChannel": true, "SetReleaseRecoveryFixRequest": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
@@ -2162,6 +2178,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -2966,6 +2983,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseGatesFile),
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
+		filepath.Join(root, "pkg", "api", "release_notes.go"),
 		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_activations.go"),

@@ -85,6 +85,10 @@ type Claim struct {
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
 	Continue       *Continuation
+	// Memory says the version remembers (ADR-20261224201500), and Memories
+	// are its most recent facts for the run's tenant.
+	Memory   bool
+	Memories []string
 	// ResultSchema is the JSON Schema the run's result must match, and
 	// Deliveries what a succeeded run delivers (ADR-20261224190100).
 	ResultSchema json.RawMessage
@@ -136,12 +140,15 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 			if err != nil {
 				return fmt.Errorf("read the account's oldest queued run: %w", err)
 			}
-			n, err := s.q.StartAgentRun(ctx, tx, sqlc.StartAgentRunParams{LeaseToken: token, LeaseOwner: owner, TtlSeconds: ttl.Seconds(), RunID: head})
+			if !room.fits(RunRAMMB(int(head.RamMb), head.Preset, room.plan)) {
+				continue
+			}
+			n, err := s.q.StartAgentRun(ctx, tx, sqlc.StartAgentRunParams{LeaseToken: token, LeaseOwner: owner, TtlSeconds: ttl.Seconds(), RunID: head.ID})
 			if err != nil {
 				return fmt.Errorf("start run: %w", err)
 			}
 			if n == 1 {
-				runID = head
+				runID = head.ID
 				// Read the claim in the same transaction: a failed read rolls
 				// the lease back instead of leaving the run leased and
 				// undriven until the lease expires.
@@ -154,6 +161,11 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				}
 				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
+				}
+				if claim.Memory {
+					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
 				}
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
@@ -178,8 +190,41 @@ func (s *Store) QueueStats(ctx context.Context) (queued int, oldest time.Duratio
 }
 
 // claimRoom is what an account may still start: any run at all, and a run a
-// customer started.
-type claimRoom struct{ any, customer bool }
+// customer started. memoryMB is the plan RAM its live runs and sessions hold.
+type claimRoom struct {
+	any, customer bool
+	plan          api.Plan
+	memoryMB      int
+}
+
+// fits reports whether a VM of ramMB stays within the plan's memory. The
+// oldest item waits for room and the account's later ones wait behind it, so
+// small ones cannot keep a large one out. With nothing live any size fits:
+// otherwise an item above the cap would wait forever.
+func (r claimRoom) fits(ramMB int) bool {
+	return memoryFits(r.plan, r.memoryMB, ramMB)
+}
+
+func memoryFits(plan api.Plan, usedMB, ramMB int) bool {
+	return usedMB == 0 || usedMB+ramMB <= api.AgentRunMemoryMBPerAccount[plan.PlanIndex()]
+}
+
+// liveMemoryMB sums the plan RAM of the account's live runs and sessions.
+func (s *Store) liveMemoryMB(ctx context.Context, db sqlc.DBTX, accountID string, plan api.Plan) (int, error) {
+	rows, err := s.q.AccountAgentMemory(ctx, db, accountID)
+	if err != nil {
+		return 0, fmt.Errorf("read account memory: %w", err)
+	}
+	total := 0
+	for _, r := range rows {
+		ram := int(r.RamMb)
+		if r.IsRun {
+			ram = RunRAMMB(ram, r.Preset, plan)
+		}
+		total += ram * int(r.Vms)
+	}
+	return total, nil
+}
 
 // claimable takes the account's lock without waiting and checks its load.
 // maxStarted bounds its started runs alone; zero does not.
@@ -202,7 +247,12 @@ func (s *Store) claimable(ctx context.Context, tx pgx.Tx, accountID string, maxL
 	if int(load.Live) >= limit || maxStarted > 0 && int(load.StartedRuns) >= maxStarted {
 		return claimRoom{}, nil
 	}
-	return claimRoom{any: true, customer: int(load.CustomerLive) < api.AgentCustomerShare(limit)}, nil
+	room := claimRoom{any: true, customer: int(load.CustomerLive) < api.AgentCustomerShare(limit), plan: api.Plan(load.Plan)}
+	if !room.plan.Valid() {
+		return claimRoom{}, nil
+	}
+	room.memoryMB, err = s.liveMemoryMB(ctx, tx, accountID, room.plan)
+	return room, err
 }
 
 // MarkRunning records the placement and the run's model spend cap, and moves
@@ -473,6 +523,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
 	}
+	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's memory: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
 		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode,
@@ -686,7 +739,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}

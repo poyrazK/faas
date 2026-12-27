@@ -27,6 +27,8 @@ type contractTestStore interface {
 	state.ExecutionTaskStore
 	state.ExecutionAdmissionStore
 	state.SecretSyncFailureNoticeStore
+	state.ReleaseNotesStore
+	state.OldTabReleaseStore
 	state.ReleaseReportStore
 	state.RollbackOutcomeStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias

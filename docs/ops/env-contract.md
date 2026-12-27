@@ -33,6 +33,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_AGENTD_CONTEXT_BUILDS` | agentd | `default` |  |  | `` | ADR-20261027090019 §2 agent contexts: 1 claims context build requests, pins git branches to commits through githubd (FAAS_GITHUBD_*) and package references to versions, and records context versions; needs FAAS_AGENTD_CONTEXT_BASE_REF; unset leaves build requests pending until they expire |
 | `FAAS_AGENTD_DELIVERIES` | agentd | `dropin` |  |  | `` | ADR-20261027090010 §8 deliveries: 1 runs the delivery worker for succeeded runs (webhooks, GitHub comments through githubd, bucket writes, account email captured by apid); unset leaves deliveries pending until they expire |
 | `FAAS_AGENTD_LEASE_TTL` | agentd | `default` |  | 30s | `` | ADR-20261027090014 agentd: run lease length, renewed every third of it; at least 3s; an expired starting lease requeues the run, an expired running lease fails it with lease_lost |
+| `FAAS_AGENTD_MEMORY` | agentd | `dropin` |  |  | `` | ADR-20261224201500: 1 tells runs of agent versions with memory the most recent facts earlier runs learned; empty or 0 starts them without and deletes nothing |
 | `FAAS_AGENTD_METRICS_ADDR` | agentd | `dropin` |  |  | `` | ADR-20261027090010 agentd: loopback or node-private address serving /metrics (agent_deliveries_total and friends); unset serves no metrics |
 | `FAAS_AGENTD_OUTPUT_FILES` | agentd | `dropin` |  |  | `` | ADR-20261027090010 §8 output files: 1 stores runs' output file contents in the artifact store (FAAS_STORAGE_*) under agents/outputs/; unset keeps only their names and digests |
 | `FAAS_AGENTD_PARTIAL_OUTPUTS` | agentd | `dropin` |  |  | `` | ADR-20261027090010 amendment 2: 1 keeps the result and files of runs that did not succeed, marked partial; turn on only after every node's schedd, vmmd and agent guest run a release that knows the request field, or those runs fail |
@@ -595,6 +596,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_HOST_AGE_PUB` | githubd | `unit` |  |  | `` |  |
 | `FAAS_HOST_AGE_RECIPIENT_PATH` | apid, vmmd, shared | `unit` |  |  | `` |  |
 | `FAAS_HOST_BRIDGE_CIDR` | vmmd | `dropin` |  |  | `` | vmmd egress drop-in; same tenant bridge network used by the Ansible nftables policy |
+| `FAAS_HOST_HASH_SALT_PATH` | apid | `default` |  |  | `` |  |
 | `FAAS_HOST_HMAC_KEY_PATH` | apid, shared | `unit` |  |  | `` |  |
 | `FAAS_HOST_KEY_PATH` | gatewayd-internal, gatewayd-public, vmmd | `default` |  |  | `` |  |
 | `FAAS_HSTS_ENABLED` | apid, shared | `runtime-config` |  |  | `` |  |
@@ -863,6 +865,8 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_OUTBOUNDD_SANDBOX_EXTRACT` | outboundd | `dropin` |  |  | `` | ADR-20261210083758 §7 rollout: 1 runs the sandbox browser extraction worker, which asks the account's AI integration for the extract action's JSON; control_plane_service 98-faas-outboundd-sandbox-extract.conf sets it from faas_sandbox_browser_extract, with apid's FAAS_SANDBOX_BROWSER_EXTRACT |
 | `FAAS_OUTBOUNDD_WORKLOAD_IDENTITY_JWKS_PATH` | outboundd | `dropin` |  |  | `` | workload-identity JWKS the relay verifies assertions against (ADR-989, ADR-1141); control_plane_service 99-faas-outbound-relay.conf sets it with the relay and it overrides workload_identity_jwks_path in outboundd.toml |
 | `FAAS_OUTBOUND_AGENT_CONNECTIONS` | apid, outboundd | `dropin` |  |  | `` | ADR-20261027090017 amendment 1: 1 accepts capability_policy.data.connections on apid and lists those MCP servers' tools to agent runs on outboundd; control_plane_service 98-faas-outboundd-agent-tools.conf and apid's zz-faas-environment.conf set it from faas_agent_connections (off) |
+| `FAAS_OUTBOUND_AGENT_LARGE_RESULTS` | outboundd | `dropin` |  |  | `` | ADR-20261027090016 amendment 6: 1 keeps a capability gateway result over 16 KiB in outboundd's memory, shows the run its start and end, and lists gregale_read_result to read the rest; control_plane_service 98-faas-outboundd-agent-tools.conf sets it from faas_agent_large_results (off) |
+| `FAAS_OUTBOUND_AGENT_MEMORY` | outboundd | `dropin` |  |  | `` | ADR-20261224201500: 1 reads succeeded runs of agent versions with memory for facts to keep, on the version's own model integration, and lists gregale_search_memory to them; empty or 0 stops both and deletes nothing |
 | `FAAS_OUTBOUND_AGENT_TOOL_BROWSE` | outboundd | `dropin` |  |  | `` | ADR-20261027090016 amendment 4 rollout step 4: 1 lists the capability gateway's gregale_browse tool to agent runs whose version allows it; apid admits each call as a browser sandbox task, so browser sandbox sessions must be on; control_plane_service 98-faas-outboundd-agent-tools.conf sets it from faas_agent_run_browse |
 | `FAAS_OUTBOUND_AGENT_TOOL_BROWSER` | outboundd | `default` |  |  | `` | ADR-20261027090016 amendment 4 rollout step 5: 1 lists the capability gateway's gregale_browser tool to agent runs whose version allows it; apid admits a browser session the run owns and each action on it, so browser sandbox sessions must be on |
 | `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP` | outboundd | `default` |  |  | `` | ADR-20261027090016 amendment 4 rollout step 5: 1 lists the capability gateway's gregale_desktop tool to agent runs whose version allows it; apid admits a desktop session the run owns and each action on it, and serves the gateway each action's screenshot, so apid's desktops (FAAS_SANDBOX_DESKTOP_BASE) must be on |
@@ -1395,7 +1399,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_UPSTREAM_AFFINITY_TTL` | schedd | `default` |  |  | `` |  |
 | `FAAS_UPSTREAM_PROBE` | meterd, schedd | `default` |  |  | `` | off by design until the §9.A rollout gate (spec) |
 | `FAAS_UPSTREAM_PROBE_INTERVAL` | meterd | `default` |  |  | `` |  |
-| `FAAS_UPSTREAM_PROBE_PARTITION_INTERVAL` | meterd | `default` |  |  | `` |  |
+| `FAAS_UPSTREAM_PROBE_RETENTION_INTERVAL` | meterd | `default` |  |  | `` |  |
 | `FAAS_VCPU_BUDGET` | vmmd | `default` |  |  | `` |  |
 | `FAAS_VMMD_ADOPTION_DRIVE_BASE` | vmmd | `default` |  | false | `` | vmmd restart adoption: true writes each guest's drive layer key into its adoption block so an adopted guest parks a drive delta (overrides vmmd.toml adoption_drive_base; ADR-20261115213230 amendment 1); an older vmmd cannot open a journal holding it, so turn on only once every node and rollback target reads it |
 | `FAAS_VMMD_ADOPTION_RECORD` | vmmd | `dropin` |  | false | `` | vmmd restart adoption: true writes version-7 adoption blocks (overrides vmmd.toml adoption_record); ansible vmmd_adoption_record, default false; turn on only once every node and rollback target reads version 7 |

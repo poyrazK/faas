@@ -590,11 +590,58 @@ type AgentContextCanary struct {
 	DecidedAt                pgtype.Timestamptz
 }
 
+type AgentContextCheck struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Package           string
+	InstallationID    int64
+	Repository        string
+	PrNumber          int32
+	CommitSha         string
+	InputsDigest      string
+	ScratchPackageID  pgtype.UUID
+	SuiteID           pgtype.UUID
+	State             string
+	Conclusion        string
+	Title             string
+	Summary           string
+	Result            []byte
+	MaxCostMillicents int64
+	CostMillicents    int64
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	Seq               int64
+	DeliveredSeq      int64
+	CheckRunID        int64
+	DeliveryAttempts  int32
+	DeliverAfter      pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.
 type AgentContextDigestKey struct {
 	AccountID pgtype.UUID
 	Key       []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 amendment 13: vectors of context file chunks and search queries, one signed byte per dimension; lines holds each chunk's first and last line. apid requests, outboundd fills.
+type AgentContextEmbedding struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	Sha256        string
+	AccountID     pgtype.UUID
+	Query         string
+	State         string
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ErrorCode     string
+	Dimensions    int32
+	Lines         []int32
+	Vectors       []byte
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
 }
 
 // ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.
@@ -648,6 +695,7 @@ type AgentContextGitSource struct {
 	SyncedAt       pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Checks         []byte
 }
 
 type AgentContextGitSync struct {
@@ -708,6 +756,7 @@ type AgentContextPackage struct {
 	NextVersion         int32
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	CheckOf             pgtype.Text
 }
 
 type AgentContextPackageVersion struct {
@@ -790,6 +839,15 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextSemanticSearch struct {
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.
@@ -2109,6 +2167,19 @@ type AgentRunEventContent struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+// ADR-20261224201600: the group of failed runs an agent run explains.
+type AgentRunFailureExplanation struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	GroupID       string
+	Version       int32
+	Untrusted     bool
+	HadContent    bool
+	InputsCleared bool
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
@@ -2116,6 +2187,32 @@ type AgentRunIssue struct {
 	AppID        pgtype.UUID
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
+// ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
+type AgentRunMemory struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentID     pgtype.UUID
+	TenantID    pgtype.UUID
+	Body        string
+	State       string
+	SourceRunID pgtype.UUID
+	Replaces    pgtype.UUID
+	DecidedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+	Search      interface{}
+}
+
+// ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run's end; deleted once read.
+type AgentRunMemoryJob struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	Attempts     int32
+	ClaimedUntil pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 }
 
@@ -2309,6 +2406,7 @@ type AgentVersion struct {
 	Tests            []byte
 	ResultSchema     []byte
 	Rollout          []byte
+	Memory           []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -7062,6 +7160,7 @@ type DataUpstreamProbe struct {
 	Ok               bool
 	ErrorClass       pgtype.Text
 	ProbeNode        pgtype.Text
+	Port             pgtype.Int4
 }
 
 type DataUpstreamProbesDefault struct {
@@ -7074,6 +7173,7 @@ type DataUpstreamProbesDefault struct {
 	Ok               bool
 	ErrorClass       pgtype.Text
 	ProbeNode        pgtype.Text
+	Port             pgtype.Int4
 }
 
 type DatabaseNode struct {
@@ -10177,6 +10277,7 @@ type FunnelReleaseComparisonReview struct {
 	ReportName    string
 	CreatedAt     pgtype.Timestamptz
 	Snapshot      []byte
+	ChangeID      pgtype.UUID
 }
 
 type FunnelReleaseMonitor struct {
@@ -20888,6 +20989,22 @@ type ReleaseGateProbeResult struct {
 	WindowStart  pgtype.Timestamptz
 	Requests     int32
 	Failures     int32
+}
+
+type ReleaseNoteSummary struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	DeploymentID  pgtype.UUID
+	BaselineID    pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Facts         string
+	Status        string
+	Summary       string
+	ErrorCode     string
+	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
 }
 
 type ReleaseOutcomeCheck struct {

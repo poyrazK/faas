@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -109,6 +110,8 @@ type AgentRunCapabilities struct {
 	// RecordContent: the run's version keeps its tool calls' arguments and
 	// results (ADR-20261222121500 amendment 1).
 	RecordContent bool
+	// Memory: the run's version remembers (ADR-20261224201500).
+	Memory bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -180,7 +183,12 @@ type CapabilityGateway struct {
 	Tools []CapabilityTool
 	// Connections are the MCP servers versions connect to. Nil is off.
 	Connections *AgentConnections
-	Metrics     *CapabilityMetrics
+	// Results keeps large results out of the answers (amendment 6). Nil
+	// returns every result whole.
+	Results *AgentToolResults
+	// Memory lets runs of versions with memory search it. Nil is off.
+	Memory  AgentMemorySearcher
+	Metrics *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
@@ -324,6 +332,14 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 		}
 		s.AddTool(&mcp.Tool{Name: tool.Name(), Description: description, InputSchema: schema},
 			g.handler(cr, tool))
+	}
+	if g.Results != nil && slices.ContainsFunc(slices.Collect(maps.Keys(registered)), keepsLargeResults) {
+		registered[readResultTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(readResultTool, g.Results.handler(cr.run))
+	}
+	if g.Memory != nil && cr.caps.Memory {
+		registered[searchMemoryTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(searchMemoryTool, searchMemory(g.Memory, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
@@ -489,6 +505,8 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		}
 		finished(status, text)
 		g.Metrics.observe(source, CapabilityAllowed, began)
+		// The timeline above has the whole result; the run gets the short one.
+		text = g.Results.shorten(cr.run, tool.Name(), text)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		if image != nil && len(image.Data) > 0 && len(image.Data) <= api.AgentCapabilityImageMaxBytes {
 			res.Content = append(res.Content, &mcp.ImageContent{MIMEType: image.MIMEType, Data: image.Data})

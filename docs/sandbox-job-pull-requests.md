@@ -154,8 +154,9 @@ gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflo
 
 The Check lists each step with its result, exit code and duration, and the
 test totals when the job has a JUnit report. It never holds logs or output
-values, because anyone can read the Checks of a public repository. The Check
-shows the command that reads the logs:
+values, because anyone can read the Checks of a public repository. Choose
+**Details** on the Check to read the logs on Gregale, signed in to the account
+that owns the job. Or use the command the Check shows:
 
 ```sh
 gregale sandbox job logs <job-id>
