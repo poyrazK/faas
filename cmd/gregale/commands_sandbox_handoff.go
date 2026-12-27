@@ -289,7 +289,7 @@ func startSandboxHandoffTerminal(ctx context.Context, client *Client, session ap
 		return startSandboxTTY(ctx, client, session, req)
 	}
 	awake := req
-	awake.Timeout, awake.KeepAwake = 0, &api.SandboxKeepAwake{SpendLimitCents: spendCents, QuietMillis: api.SandboxHandoffQuietSec * 1000}
+	awake.Timeout, awake.KeepAwake = 0, &api.SandboxKeepAwake{SpendLimitCents: spendCents, QuietMillis: int64(api.SandboxHandoffQuietSec) * 1000}
 	terminal, err := startSandboxTTY(ctx, client, session, awake)
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodeSandboxUnsupported {
