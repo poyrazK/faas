@@ -137,3 +137,28 @@ func TestSandboxDesktopRunFilesRefusals(t *testing.T) {
 		t.Error("--output-dir for a session's run: exit 0")
 	}
 }
+
+// adr: 20261215080439 amendment 8 — a download that broke off is finished by
+// the same command, and one bad file does not stop the others.
+func TestSandboxDesktopRunFilesDownloadAgain(t *testing.T) {
+	files := []api.SandboxDesktopRunFile{runFile("a.txt", "one"), runFile("b.txt", "two"), runFile("c.txt", "three")}
+	args := []string{"sandbox-desktop", "runs", "download", "sbx-1", "run-1", "--output-dir", filepath.Join(t.TempDir(), "out")}
+	dir := args[len(args)-1]
+	serveRunFiles(t, api.SandboxDesktopRunSucceeded, files, "", map[string]string{"a.txt": "one", "b.txt": "cut", "c.txt": "three"})
+	if code := main.Run(args); code == 0 {
+		t.Error("a broken file: exit 0")
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "c.txt")); err != nil || string(got) != "three" {
+		t.Errorf("the file after the broken one = %q, %v", got, err)
+	}
+	// a.txt is not asked for again: its body would not match now.
+	serveRunFiles(t, api.SandboxDesktopRunSucceeded, files, "", map[string]string{"a.txt": "???", "b.txt": "two", "c.txt": "?????"})
+	if code := main.Run(args); code != 0 {
+		t.Errorf("again: exit %d", code)
+	}
+	for name, want := range map[string]string{"a.txt": "one", "b.txt": "two", "c.txt": "three"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+	}
+}

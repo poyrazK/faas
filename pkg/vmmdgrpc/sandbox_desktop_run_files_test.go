@@ -10,6 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -161,7 +165,7 @@ func TestRunFilesPrepare(t *testing.T) {
 		s, _ := runFilesServer(t, func(_ context.Context, r sandboxproto.Request, _ *sandboxproto.Call) (any, error) {
 			ops = append(ops, r.Op)
 			if r.Op == sandboxproto.OpExec {
-				if !strings.Contains(strings.Join(r.Argv, " "), `ln -s /workspace/outputs "$HOME/Downloads"`) {
+				if !strings.Contains(strings.Join(r.Argv, " "), `ln -sT "$out" "$HOME/Downloads"`) {
 					return nil, errors.New("ran something else")
 				}
 				return sandboxproto.ExecResult{}, nil
@@ -188,5 +192,38 @@ func TestRunFilesCheck(t *testing.T) {
 	wake.BaseKey = ""
 	if p := runFilesCheck(runFilesOp(api.SandboxDesktopRunFilesCollect), wake); p == "" {
 		t.Error("took a session that is no desktop")
+	}
+}
+
+// adr: 20261215080439 amendment 8 — the link command itself, in a shell: it
+// can run again, takes the place of an empty folder and fails on a full one.
+func TestRunFilesLinkDownloads(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("ln -T is GNU's")
+	}
+	run := func(home string) error {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", linkDownloads)
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		return cmd.Run()
+	}
+	home := t.TempDir()
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := run(home); err != nil {
+			t.Fatal(err)
+		}
+		if to, err := os.Readlink(downloads); err != nil || to != "/workspace/"+api.SandboxDesktopRunFilesDir {
+			t.Fatalf("~/Downloads -> %q, %v", to, err)
+		}
+	}
+	full := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(full, "Downloads", "mine"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(full); err == nil {
+		t.Error("a folder with files in it was taken for the link")
 	}
 }

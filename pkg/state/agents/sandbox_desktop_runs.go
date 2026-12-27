@@ -626,6 +626,45 @@ func (s *Store) ExpiredSandboxDesktopRunFiles(ctx context.Context, retention tim
 	return out, nil
 }
 
+// SandboxDesktopRunKeepsFiles reports whether the run lists files.
+func (s *Store) SandboxDesktopRunKeepsFiles(ctx context.Context, runID string) (bool, error) {
+	keeps, err := s.q.SandboxDesktopRunKeepsFiles(ctx, s.pool, runID)
+	if err != nil {
+		return false, fmt.Errorf("read sandbox desktop run files: %w", err)
+	}
+	return keeps, nil
+}
+
+// KeepSandboxDesktopRunFilesInFolder records that the run's browser does not
+// download into its output folder.
+func (s *Store) KeepSandboxDesktopRunFilesInFolder(ctx context.Context, runID string) error {
+	if err := s.q.KeepSandboxDesktopRunFilesInFolder(ctx, s.pool, runID); err != nil {
+		return fmt.Errorf("keep sandbox desktop run files in folder: %w", err)
+	}
+	return nil
+}
+
+// LostSandboxDesktopRunFiles is a run that ended while its action ActionID was
+// storing files: they are under that action's keys, and no run lists them.
+type LostSandboxDesktopRunFiles struct {
+	RunID, AccountID, SessionID, ActionID string
+}
+
+// LostSandboxDesktopRunFiles is up to limit such runs that ended at least age
+// ago and are not marked deleted.
+func (s *Store) LostSandboxDesktopRunFiles(ctx context.Context, age time.Duration, limit int) ([]LostSandboxDesktopRunFiles, error) {
+	rows, err := s.q.LostSandboxDesktopRunFiles(ctx, s.pool, sqlc.LostSandboxDesktopRunFilesParams{
+		AgeS: int32(age / time.Second), MaxRows: int32(limit)}) //nolint:gosec // seconds, a batch size
+	if err != nil {
+		return nil, fmt.Errorf("list lost sandbox desktop run files: %w", err)
+	}
+	out := make([]LostSandboxDesktopRunFiles, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, LostSandboxDesktopRunFiles(row))
+	}
+	return out, nil
+}
+
 // MarkSandboxDesktopRunFilesDeleted records that a run's files' contents are
 // gone; the run still lists them.
 func (s *Store) MarkSandboxDesktopRunFilesDeleted(ctx context.Context, runID string) error {
@@ -767,8 +806,22 @@ func (s *Store) ResumeSandboxDesktopRun(ctx context.Context, r ActingSandboxDesk
 	return n == 1, nil
 }
 
-// FailActingSandboxDesktopRun ends a run agentd works (§5.4).
+// FailActingSandboxDesktopRun ends a run agentd works (§5.4), or holds one
+// with an output folder on a live desktop for agentd to end with its files
+// (amendment 8). It reports false for a run that is neither: ended, or held.
 func (s *Store) FailActingSandboxDesktopRun(ctx context.Context, runID, code, detail string) (bool, error) {
+	ending, err := json.Marshal(desktopRunEnding{State: api.SandboxDesktopRunFailed, ErrorCode: code, ErrorDetail: detail})
+	if err != nil {
+		return false, fmt.Errorf("encode sandbox desktop run ending: %w", err)
+	}
+	held, err := s.q.HoldFailingSandboxDesktopRun(ctx, s.pool, sqlc.HoldFailingSandboxDesktopRunParams{Ending: ending, RunID: runID})
+	if err == nil {
+		s.nudgeSandboxDesktopRun(ctx, held)
+		return true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("hold failing sandbox desktop run: %w", err)
+	}
 	sessionID, err := s.q.FailActingSandboxDesktopRun(ctx, s.pool, sqlc.FailActingSandboxDesktopRunParams{ErrorCode: code,
 		ErrorDetail: detail, RunID: runID})
 	if errors.Is(err, pgx.ErrNoRows) {

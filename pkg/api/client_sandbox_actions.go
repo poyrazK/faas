@@ -65,7 +65,9 @@ func (c *Client) downloadSandboxFile(ctx context.Context, path string, maxBytes 
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	cli := *c.http
+	// The client's ordinary timeout covers reading the body too, which a large
+	// file on a slow connection outlasts.
+	cli := c.operationHTTP(SandboxArchiveDownloadTimeout(maxBytes))
 	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := cli.Do(req)
 	if err != nil {

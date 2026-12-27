@@ -7029,6 +7029,14 @@ UPDATE sandbox_desktop_runs r SET state = 'acting', ending = sqlc.arg(ending)::j
  AND sb.close_requested_at IS NULL
 RETURNING r.session_id::text AS session_id;
 
+-- name: HoldFailingSandboxDesktopRun :one
+-- ...and so does a run agentd itself fails, while its desktop is live.
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = sqlc.arg(ending)::jsonb, updated_at = now()
+ FROM sandbox_sessions sb
+ WHERE r.id = sqlc.arg(run_id)::text::uuid AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
+ AND r.files_mode IS NOT NULL AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id;
+
 -- name: EndHeldSandboxDesktopRun :one
 -- ...and agentd ends it as ending says, with the files it stored or why it
 -- stored none.
@@ -7046,7 +7054,27 @@ SELECT id::text AS id, files FROM sandbox_desktop_runs
  ORDER BY finished_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: MarkSandboxDesktopRunFilesDeleted :exec
-UPDATE sandbox_desktop_runs SET files_deleted_at = now() WHERE id = sqlc.arg(run_id)::text::uuid AND files IS NOT NULL;
+UPDATE sandbox_desktop_runs SET files_deleted_at = now() WHERE id = sqlc.arg(run_id)::text::uuid AND files_mode IS NOT NULL;
+
+-- name: SandboxDesktopRunKeepsFiles :one
+SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs WHERE id = sqlc.arg(run_id)::text::uuid AND files IS NOT NULL)::boolean AS keeps;
+
+-- name: KeepSandboxDesktopRunFilesInFolder :exec
+-- agentd could not have the browser download into the output folder: the
+-- run's next prompts no longer say that it does.
+UPDATE sandbox_desktop_runs SET files_mode = 'folder', updated_at = now()
+ WHERE id = sqlc.arg(run_id)::text::uuid AND files_mode = 'downloads';
+
+-- name: LostSandboxDesktopRunFiles :many
+-- Runs that ended age_s ago without the answer of the collect that was storing
+-- their files: it may have stored some that no run lists.
+SELECT r.id::text AS run_id, r.account_id::text AS account_id, r.session_id::text AS session_id, a.id::text AS action_id
+ FROM sandbox_desktop_runs r
+ JOIN sandbox_actions a ON a.session_id = r.session_id AND a.kind = 'desktop_run_files' AND a.args->>'text' = 'collect'
+ WHERE r.files_mode IS NOT NULL AND r.files IS NULL AND r.files_deleted_at IS NULL
+ AND (r.files_error IS NOT NULL OR r.state = 'cancelled')
+ AND r.finished_at < now() - make_interval(secs => sqlc.arg(age_s)::integer)
+ ORDER BY r.finished_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: SandboxDesktopRunsToAct :many
 -- agentd's runs to work for the sessions it holds: acting ones, and ones
@@ -7068,7 +7096,7 @@ WITH step AS (
     acted_at = CASE WHEN sqlc.arg(done)::boolean THEN now() ELSE NULL END
    FROM sandbox_desktop_runs r
    WHERE s.run_id = r.id AND s.n = r.steps AND r.id = sqlc.arg(run_id)::text::uuid AND r.steps = sqlc.arg(steps)::integer
-   AND r.state IN ('acting', 'waiting_for_person')
+   AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
   RETURNING s.run_id)
 UPDATE sandbox_desktop_runs r SET updated_at = now(),
   state = CASE WHEN sqlc.arg(done)::boolean THEN 'thinking' ELSE r.state END,
@@ -7080,7 +7108,7 @@ UPDATE sandbox_desktop_runs r SET updated_at = now(),
 -- agentd parks an acting run until a person hands the desktop back (§5).
 UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = sqlc.arg(reason)::text,
   help_asked_at = now(), updated_at = now()
- WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND steps = sqlc.arg(steps)::integer;
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND steps = sqlc.arg(steps)::integer AND ending IS NULL;
 
 -- name: ResumeSandboxDesktopRun :execrows
 -- ...and takes it back once they have (§5.3).
@@ -7091,7 +7119,7 @@ UPDATE sandbox_desktop_runs SET state = 'acting', updated_at = now()
 -- agentd ends a run it works: help expired, or a step it cannot run (§5.4).
 UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_at = now(),
   error_code = sqlc.arg(error_code)::text, error_detail = sqlc.arg(error_detail)::text
- WHERE id = sqlc.arg(run_id)::text::uuid AND state IN ('acting', 'waiting_for_person')
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state IN ('acting', 'waiting_for_person') AND ending IS NULL
 RETURNING session_id::text AS session_id;
 
 -- name: FailSandboxDesktopRunsOfEndedSessions :many

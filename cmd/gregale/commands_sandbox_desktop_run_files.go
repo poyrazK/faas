@@ -57,7 +57,9 @@ func cmdSandboxDesktopRunDownload(args []string) int {
 }
 
 // saveSandboxDesktopRunFiles saves the run's files under dir and names each
-// on stderr. A run whose files were lost is an error.
+// on stderr. One that cannot be saved does not stop the others, and one that
+// an earlier try saved is kept, so the same command finishes a broken
+// download. A run whose files were lost is an error.
 func saveSandboxDesktopRunFiles(ctx context.Context, client *api.Client, run api.SandboxDesktopRun, dir string) error {
 	if run.FilesError != "" {
 		return errors.New(run.FilesError)
@@ -74,13 +76,38 @@ func saveSandboxDesktopRunFiles(ctx context.Context, client *api.Client, run api
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	var errs []error
 	for _, f := range run.Files {
-		if err := saveSandboxDesktopRunFile(ctx, client, run, f, root); err != nil {
-			return fmt.Errorf("%s: %w", oneLine(f.Name), err)
+		done := "Saved"
+		if savedSandboxDesktopRunFile(root, f) {
+			done = "Already saved"
+		} else if err := saveSandboxDesktopRunFile(ctx, client, run, f, root); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", oneLine(f.Name), err))
+			continue
 		}
-		_, _ = fmt.Fprintf(os.Stderr, "Saved %s (%d bytes)\n", oneLine(filepath.Join(dir, filepath.FromSlash(f.Name))), f.Size)
+		_, _ = fmt.Fprintf(os.Stderr, "%s %s (%d bytes)\n", done, oneLine(filepath.Join(dir, filepath.FromSlash(f.Name))), f.Size)
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// savedSandboxDesktopRunFile reports whether root already holds the run's
+// file, with its size and digest.
+func savedSandboxDesktopRunFile(root *os.Root, f api.SandboxDesktopRunFile) bool {
+	name := filepath.FromSlash(f.Name)
+	if !api.ValidSandboxDesktopRunFileName(f.Name) || !filepath.IsLocal(name) {
+		return false
+	}
+	if info, err := root.Stat(name); err != nil || !info.Mode().IsRegular() || info.Size() != f.Size {
+		return false
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	sum := sha256.New()
+	_, err = io.Copy(sum, file)
+	return err == nil && "sha256:"+hex.EncodeToString(sum.Sum(nil)) == f.SHA256
 }
 
 // saveSandboxDesktopRunFile downloads one file, checks it against the run's
@@ -99,7 +126,7 @@ func saveSandboxDesktopRunFile(ctx context.Context, client *api.Client, run api.
 	dst, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		if os.IsExist(err) {
-			return errors.New("a file of that name is already there; choose another --output-dir")
+			return errors.New("another file of that name is already there; choose another --output-dir")
 		}
 		return err
 	}

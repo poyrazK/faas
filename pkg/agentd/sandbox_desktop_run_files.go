@@ -23,19 +23,57 @@ import (
 // *agentstore.Store implements it.
 type desktopRunFileStore interface {
 	EndHeldSandboxDesktopRun(ctx context.Context, runID string, files agentstore.SandboxDesktopRunFiles) (bool, error)
+	SandboxDesktopRunKeepsFiles(ctx context.Context, runID string) (bool, error)
+	KeepSandboxDesktopRunFilesInFolder(ctx context.Context, runID string) error
+	LostSandboxDesktopRunFiles(ctx context.Context, age time.Duration, limit int) ([]agentstore.LostSandboxDesktopRunFiles, error)
 	ExpiredSandboxDesktopRunFiles(ctx context.Context, retention time.Duration, limit int) (map[string][]string, error)
 	MarkSandboxDesktopRunFilesDeleted(ctx context.Context, runID string) error
 }
 
+const (
+	// desktopRunPrepareAttempts bounds the tries at making a run's output
+	// folder, desktopRunPrepareRetry apart: the session may be resuming.
+	desktopRunPrepareAttempts = 3
+	desktopRunPrepareRetry    = time.Second
+	// lostDesktopRunFilesAge is how long after a run ended the sweep deletes
+	// what an unfinished collect of it stored: no collect still runs then.
+	lostDesktopRunFilesAge = time.Hour
+	// lostDesktopRunFilesBatch bounds the runs of one sweep, as each may have
+	// SandboxDesktopRunFilesMax files.
+	lostDesktopRunFilesBatch = 10
+)
+
+var errDesktopGone = errors.New("the desktop ended first")
+
 // prepareDesktopRunFiles makes the run's output folder before its first
-// action. Without it the run goes on: the model may still make the folder.
+// action. Without it the run goes on, and its model is no longer told that the
+// browser downloads there: it makes the folder and moves the files itself.
 func (s *Sandboxes) prepareDesktopRunFiles(ctx context.Context, work *desktopRunWork) {
 	op := api.SandboxDesktopRunFilesPrepare
 	if work.run.FilesMode == api.SandboxDesktopRunFilesDownloads {
 		op = api.SandboxDesktopRunFilesPrepareDownloads
 	}
-	if _, _, err := s.desktopRunFilesAction(ctx, work, op); err != nil {
-		s.log.Warn("agentd: make a desktop run's output folder", "run_id", work.run.ID, "err", err)
+	var err error
+	for attempt := range desktopRunPrepareAttempts {
+		key := op
+		if attempt > 0 {
+			time.Sleep(desktopRunPrepareRetry)
+			key = fmt.Sprintf("%s:%d", op, attempt+1)
+		}
+		if _, _, err = s.desktopRunFilesAction(ctx, work, op, key); err == nil {
+			return
+		}
+		s.log.Warn("agentd: make a desktop run's output folder", "run_id", work.run.ID, "attempt", attempt+1, "err", err)
+		if errors.Is(err, errDesktopGone) {
+			return
+		}
+	}
+	store, ok := work.store.(desktopRunFileStore)
+	if !ok || work.run.FilesMode != api.SandboxDesktopRunFilesDownloads {
+		return
+	}
+	if err := store.KeepSandboxDesktopRunFilesInFolder(ctx, work.run.ID); err != nil {
+		s.log.Warn("agentd: record that a desktop run's downloads are not kept", "run_id", work.run.ID, "err", err)
 	}
 }
 
@@ -52,11 +90,18 @@ func (s *Sandboxes) endDesktopRunWithFiles(ctx context.Context, work *desktopRun
 		s.log.Warn("agentd: end a desktop run with its files", "run_id", work.run.ID, "err", err)
 		return
 	}
-	if ended {
+	if ended || len(files.Kept) == 0 {
 		return
 	}
 	// Cancelled, or ended with its session, while the files were stored: no
-	// run lists them.
+	// run lists them. But another worker may have ended the run with this same
+	// action's files, and then they stay.
+	if listed, err := store.SandboxDesktopRunKeepsFiles(ctx, work.run.ID); err != nil || listed {
+		if err != nil {
+			s.log.Warn("agentd: read a desktop run's files", "run_id", work.run.ID, "err", err)
+		}
+		return
+	}
 	for _, f := range files.Kept {
 		if err := deleteObject(ctx, s.scfg.Workspaces, f.Key); err != nil {
 			s.log.Warn("agentd: delete a file no desktop run lists", "run_id", work.run.ID, "err", err)
@@ -68,7 +113,7 @@ func (s *Sandboxes) collectDesktopRunFiles(ctx context.Context, work *desktopRun
 	if s.scfg.Workspaces == nil {
 		return agentstore.SandboxDesktopRunFiles{Error: "files are not stored on this installation"}
 	}
-	output, actionID, err := s.desktopRunFilesAction(ctx, work, api.SandboxDesktopRunFilesCollect)
+	output, actionID, err := s.desktopRunFilesAction(ctx, work, api.SandboxDesktopRunFilesCollect, api.SandboxDesktopRunFilesCollect)
 	if err != nil {
 		s.log.Warn("agentd: store a desktop run's files", "run_id", work.run.ID, "err", err)
 		return agentstore.SandboxDesktopRunFiles{Error: "the desktop's files could not be saved: " + sandboxextract.Cut(err.Error(), 500)}
@@ -90,12 +135,12 @@ func (s *Sandboxes) collectDesktopRunFiles(ctx context.Context, work *desktopRun
 	return out
 }
 
-// desktopRunFilesAction runs one desktop_run_files operation, once per run,
-// and answers its output and the action's ID. Unlike the model's own
+// desktopRunFilesAction runs one desktop_run_files operation, once per run
+// and key, and answers its output and the action's ID. Unlike the model's own
 // actions, its failure is not the run's.
-func (s *Sandboxes) desktopRunFilesAction(ctx context.Context, work *desktopRunWork, op string) ([]byte, string, error) {
+func (s *Sandboxes) desktopRunFilesAction(ctx context.Context, work *desktopRunWork, op, key string) ([]byte, string, error) {
 	claim := work.as.ss.claim
-	key := "run:" + work.run.ID + ":files:" + op
+	key = "run:" + work.run.ID + ":files:" + key
 	var a agentstore.SandboxAction
 	var err error
 	for range 5 {
@@ -106,8 +151,8 @@ func (s *Sandboxes) desktopRunFilesAction(ctx context.Context, work *desktopRunW
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if errors.Is(err, agentstore.ErrNotFound) {
-		return nil, "", errors.New("the desktop ended first")
+	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxNotLive) {
+		return nil, "", errDesktopGone
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("record the action: %w", err)
@@ -121,7 +166,8 @@ func (s *Sandboxes) desktopRunFilesAction(ctx context.Context, work *desktopRunW
 }
 
 // sweepDesktopRunFiles deletes runs' files SandboxDesktopRunFilesRetentionDays
-// after the runs ended. The runs still list them.
+// after the runs ended. The runs still list them. It also deletes what a
+// collect stored for a run that ended without its answer.
 func (s *Sandboxes) sweepDesktopRunFiles(ctx context.Context) error {
 	store, ok := s.store.(desktopRunFileStore)
 	if !ok || s.scfg.Workspaces == nil {
@@ -143,6 +189,29 @@ func (s *Sandboxes) sweepDesktopRunFiles(ctx context.Context) error {
 		if failed != nil {
 			errs = append(errs, failed)
 		}
+	}
+	return errors.Join(append(errs, s.sweepLostDesktopRunFiles(ctx, store))...)
+}
+
+// sweepLostDesktopRunFiles deletes the files of runs that ended while a
+// collect was storing them: cancelled, or with a desktop or a replica that
+// went away. Nothing recorded which were stored, so every key the collect may
+// have used goes.
+func (s *Sandboxes) sweepLostDesktopRunFiles(ctx context.Context, store desktopRunFileStore) error {
+	lost, err := store.LostSandboxDesktopRunFiles(ctx, lostDesktopRunFilesAge, lostDesktopRunFilesBatch)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, l := range lost {
+		var failed error
+		for n := 1; n <= api.SandboxDesktopRunFilesMax; n++ {
+			failed = errors.Join(failed, deleteObject(ctx, s.scfg.Workspaces, storagekey.SandboxRunFile(l.AccountID, l.SessionID, l.ActionID, n)))
+		}
+		if failed == nil {
+			failed = store.MarkSandboxDesktopRunFilesDeleted(ctx, l.RunID)
+		}
+		errs = append(errs, failed)
 	}
 	return errors.Join(errs...)
 }

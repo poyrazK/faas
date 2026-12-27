@@ -23,8 +23,11 @@ import (
 )
 
 // linkDownloads has the desktop's browser, which downloads to ~/Downloads,
-// save into the output folder. A folder that is already there stays.
-const linkDownloads = `[ -e "$HOME/Downloads" ] || [ -L "$HOME/Downloads" ] || ln -s /workspace/` + api.SandboxDesktopRunFilesDir + ` "$HOME/Downloads"`
+// save into the output folder. An empty ~/Downloads gives way to the link; one
+// with files in it stays and fails the command, as downloads would not land in
+// the output folder.
+const linkDownloads = `out=/workspace/` + api.SandboxDesktopRunFilesDir + `; [ "$(readlink "$HOME/Downloads")" = "$out" ] || ` +
+	`{ rmdir "$HOME/Downloads" 2>/dev/null; ln -sT "$out" "$HOME/Downloads"; }`
 
 const (
 	runFilesPrepareTimeout = 15 * time.Second

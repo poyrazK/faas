@@ -636,6 +636,59 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 		t.Fatalf("after its desktop ended = %+v", run)
 	}
 
+	// A run agentd fails itself is held the same way while its desktop is
+	// live, and nothing else moves it then.
+	sess, c = start(req)
+	exec(`UPDATE sandbox_desktop_runs SET state='acting', claimed_at=NULL WHERE id=$1::uuid`, c.ID)
+	if ok, err := s.FailActingSandboxDesktopRun(ctx, c.ID, api.CodeSandboxDesktopRunFailed, "out of actions"); err != nil || !ok || get(sess, c.ID).State != api.SandboxDesktopRunActing {
+		t.Fatalf("fail = %v, %v: %+v", ok, err, get(sess, c.ID))
+	}
+	if ok, err := s.FailActingSandboxDesktopRun(ctx, c.ID, api.CodeSandboxDesktopRunFailed, "again"); err != nil || ok {
+		t.Fatalf("failed a held run: %v, %v", ok, err)
+	}
+	acting := agents.ActingSandboxDesktopRun{ID: c.ID, Steps: c.Steps}
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, acting, nil, true); err != nil || ok {
+		t.Fatalf("a stale worker moved a held run: %v, %v", ok, err)
+	}
+	if keeps, err := s.SandboxDesktopRunKeepsFiles(ctx, c.ID); err != nil || keeps {
+		t.Fatalf("keeps files before it ended: %v, %v", keeps, err)
+	}
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, kept); err != nil || !ok {
+		t.Fatalf("end held = %v, %v", ok, err)
+	}
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunFailed || run.ErrorDetail != "out of actions" || len(run.Files.Kept) != 1 {
+		t.Fatalf("a run agentd failed = %+v", run)
+	}
+	if keeps, err := s.SandboxDesktopRunKeepsFiles(ctx, c.ID); err != nil || !keeps {
+		t.Fatalf("keeps files = %v, %v", keeps, err)
+	}
+
+	// What a collect stored for a cancelled run is found an hour later, once.
+	sess, c = start(req)
+	finish(c, good)
+	collect, _, err := s.CreateSandboxAPIAction(ctx, account, sess, api.SandboxDesktopActionRunFiles,
+		agents.SandboxActionArgs{Text: api.SandboxDesktopRunFilesCollect}, "collect", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.CancelSandboxDesktopRun(ctx, account, sess, c.ID); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if lost, err := s.LostSandboxDesktopRunFiles(ctx, time.Hour, 10); err != nil || len(lost) != 0 {
+		t.Fatalf("lost at once: %v, %v", lost, err)
+	}
+	exec(`UPDATE sandbox_desktop_runs SET finished_at = now() - interval '2 hours' WHERE id=$1::uuid`, c.ID)
+	want := agents.LostSandboxDesktopRunFiles{RunID: c.ID, AccountID: account, SessionID: sess, ActionID: collect.ID}
+	if lost, err := s.LostSandboxDesktopRunFiles(ctx, time.Hour, 10); err != nil || len(lost) != 1 || lost[0] != want {
+		t.Fatalf("lost = %+v, %v; want %+v", lost, err, want)
+	}
+	if err := s.MarkSandboxDesktopRunFilesDeleted(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if lost, err := s.LostSandboxDesktopRunFiles(ctx, time.Hour, 10); err != nil || len(lost) != 0 {
+		t.Fatalf("lost again: %v, %v", lost, err)
+	}
+
 	// An agentd from before the amendment answers the held run's step again
 	// and hands it to the model: no model takes it, and the sweep ends it.
 	sess, c = start(req)

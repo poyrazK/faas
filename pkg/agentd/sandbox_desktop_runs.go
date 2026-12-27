@@ -178,6 +178,10 @@ type desktopRunWork struct {
 
 // workDesktopRun runs the step's tool calls that have no result yet.
 func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, as *actionSession, r agentstore.ActingSandboxDesktopRun) {
+	if r.Ending {
+		s.endDesktopRunWithFiles(ctx, &desktopRunWork{store: store, as: as, run: r})
+		return
+	}
 	browser := as.ss.claim.Browser
 	w, h, ok := desktopscale.ParseSize(as.ss.claim.DesktopResolution)
 	if !ok && !browser {
@@ -189,10 +193,6 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 	}
 	work := &desktopRunWork{store: store, as: as, run: r, screenW: w, screenH: h, browser: browser,
 		screens: browser && r.View == api.SandboxBrowserRunViewScreenshots}
-	if r.Ending {
-		s.endDesktopRunWithFiles(ctx, work)
-		return
-	}
 	if r.FilesMode != "" && r.Steps == 1 && len(r.Results) == 0 {
 		s.prepareDesktopRunFiles(ctx, work)
 	}
@@ -292,6 +292,9 @@ func desktopRunOutcome(res agentstore.SandboxDesktopRunResult) string {
 	return desktopRunOK
 }
 
+// failDesktopRun ends a run agentd cannot work any more. One with an output
+// folder on a live desktop is held instead, and the next pump stores its files
+// and ends it.
 func (s *Sandboxes) failDesktopRun(ctx context.Context, store desktopRunStore, runID, code, detail string) {
 	if _, err := store.FailActingSandboxDesktopRun(ctx, runID, code, detail); err != nil {
 		s.log.Warn("agentd: fail sandbox desktop run", "run_id", runID, "err", err)

@@ -53,6 +53,8 @@ func (h *Handler) GetRunFile(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	defer func() { _ = body.Close() }()
+	// As long as the client waits for a file of this size.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.SandboxArchiveDownloadTimeout(size)))
 	// The guest wrote the file, so it is never shown by a browser.
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))

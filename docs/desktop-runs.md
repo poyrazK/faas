@@ -64,6 +64,10 @@ You can also fetch them later:
 gregale sandbox desktop runs download <sandbox-id> <run-id> --output-dir ./leads
 ```
 
+If a download breaks off, run the same command again: files already saved are
+kept, and the rest are fetched. A different file of the same name is never
+replaced.
+
 From the API, the ended run lists its `files`, each with a `name`, `size`,
 `sha256` and the `url` to download it from with your API key. A failed run
 lists the files it had saved by then. `files_left_out` counts files that did

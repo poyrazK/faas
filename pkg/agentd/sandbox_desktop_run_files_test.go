@@ -21,14 +21,28 @@ import (
 type filesRunStore struct {
 	*browserRunStore
 	// gone is a run cancelled while its files were stored.
-	gone  bool
-	ended []agentstore.SandboxDesktopRunFiles
-	due   map[string][]string
-	swept []string
+	gone bool
+	// listed is a run that another worker ended with the same files.
+	listed bool
+	// folder counts the runs told that downloads are not kept.
+	folder int
+	lost   []agentstore.LostSandboxDesktopRunFiles
+	// failures is how many tries at the run's files fail first.
+	failures int
+	keys     []string
+	ended    []agentstore.SandboxDesktopRunFiles
+	due      map[string][]string
+	swept    []string
 }
 
 func (f *filesRunStore) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID, kind string, args agentstore.SandboxActionArgs,
 	key string, maxActions int) (agentstore.SandboxAction, bool, error) {
+	if kind == api.SandboxDesktopActionRunFiles {
+		f.keys = append(f.keys, key)
+		if len(f.keys) <= f.failures {
+			return agentstore.SandboxAction{}, false, errors.New("the session is resuming")
+		}
+	}
 	a, existing, err := f.browserRunStore.CreateSandboxAPIAction(ctx, accountID, sessionID, kind, args, key, maxActions)
 	a.ID = "action"
 	return a, existing, err
@@ -37,6 +51,19 @@ func (f *filesRunStore) CreateSandboxAPIAction(ctx context.Context, accountID, s
 func (f *filesRunStore) EndHeldSandboxDesktopRun(_ context.Context, _ string, files agentstore.SandboxDesktopRunFiles) (bool, error) {
 	f.ended = append(f.ended, files)
 	return !f.gone, nil
+}
+
+func (f *filesRunStore) SandboxDesktopRunKeepsFiles(context.Context, string) (bool, error) {
+	return f.listed, nil
+}
+
+func (f *filesRunStore) KeepSandboxDesktopRunFilesInFolder(context.Context, string) error {
+	f.folder++
+	return nil
+}
+
+func (f *filesRunStore) LostSandboxDesktopRunFiles(context.Context, time.Duration, int) ([]agentstore.LostSandboxDesktopRunFiles, error) {
+	return f.lost, nil
 }
 
 func (f *filesRunStore) ExpiredSandboxDesktopRunFiles(context.Context, time.Duration, int) (map[string][]string, error) {
@@ -83,10 +110,17 @@ func TestDesktopRunMakesItsOutputFolder(t *testing.T) {
 	if slices.Contains(none.kinds, api.SandboxDesktopActionRunFiles) {
 		t.Errorf("a run without files made a folder: %q", none.kinds)
 	}
-	// A folder that cannot be made does not end the run.
+	// A session that is resuming is tried again, as another action.
+	resuming := &filesRunStore{browserRunStore: &browserRunStore{}, failures: 1}
+	workFilesRun(t, resuming, filesRun(false, 1), nil)
+	if len(resuming.keys) != 2 || resuming.keys[0] == resuming.keys[1] || resuming.folder != 0 {
+		t.Errorf("a resuming session was tried as %q, %d told", resuming.keys, resuming.folder)
+	}
+	// A folder that cannot be made does not end the run, but its model is no
+	// longer told that downloads land there.
 	broken := &filesRunStore{browserRunStore: &browserRunStore{failing: map[string]bool{api.SandboxDesktopActionRunFiles: true}}}
 	workFilesRun(t, broken, filesRun(false, 1), nil)
-	if broken.failCode != "" || !broken.done {
+	if broken.failCode != "" || !broken.done || broken.folder != 1 || len(broken.keys) != 3 {
 		t.Errorf("without its folder the run failed %q (turn done %t)", broken.failCode, broken.done)
 	}
 }
@@ -133,11 +167,49 @@ func TestDesktopRunEndsWithItsFiles(t *testing.T) {
 		t.Error("a cancelled run's file is still stored")
 	}
 
+	// Another worker ended the run with this same action's files: they stay.
+	twice, b := &filesRunStore{browserRunStore: &browserRunStore{outputs: outputs}, gone: true, listed: true}, objects()
+	workFilesRun(t, twice, filesRun(true, 1), b)
+	if !kept(b) {
+		t.Error("a second worker deleted the files the run lists")
+	}
+
 	// Files that cannot be stored end the run all the same, and say why.
 	failing := &filesRunStore{browserRunStore: &browserRunStore{outputs: map[string]string{api.SandboxDesktopActionRunFiles: "the files could not be stored"},
 		failing: map[string]bool{api.SandboxDesktopActionRunFiles: true}}}
 	workFilesRun(t, failing, filesRun(true, 1), objects())
 	if len(failing.ended) != 1 || len(failing.ended[0].Kept) != 0 || !strings.Contains(failing.ended[0].Error, "could not be stored") || failing.failCode != "" {
 		t.Errorf("ended with %+v, failed %q", failing.ended, failing.failCode)
+	}
+}
+
+// adr: 20261215080439 amendment 8 — what a collect stored for a run that ended
+// without its answer goes, whichever of its keys were used.
+func TestSweepDeletesFilesNoRunLists(t *testing.T) {
+	b, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{storagekey.SandboxRunFile("acct", "sbx", "action", 1), storagekey.SandboxRunFile("acct", "sbx", "action", api.SandboxDesktopRunFilesMax),
+		storagekey.SandboxRunFile("acct", "sbx", "other", 1)}
+	for _, key := range keys {
+		if err := b.Put(t.Context(), key, strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := &filesRunStore{browserRunStore: &browserRunStore{},
+		lost: []agentstore.LostSandboxDesktopRunFiles{{RunID: "run", AccountID: "acct", SessionID: "sbx", ActionID: "action"}}}
+	s := agentd.New(nil, nil, agentd.Config{}, nil).NewSandboxes(nil, nil, agentd.SandboxConfig{DesktopRuns: true, Workspaces: b})
+	if err := agentd.SweepLostDesktopRunFiles(t.Context(), s, store); err != nil || !slices.Equal(store.swept, []string{"run"}) {
+		t.Fatalf("swept %q, %v", store.swept, err)
+	}
+	for i, key := range keys {
+		r, err := b.Get(t.Context(), key)
+		if err == nil {
+			_ = r.Close()
+		}
+		if gone := errors.Is(err, storage.ErrNotFound); gone != (i < 2) {
+			t.Errorf("%s: %v", key, err)
+		}
 	}
 }

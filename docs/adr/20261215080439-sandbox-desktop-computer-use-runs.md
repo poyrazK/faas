@@ -550,7 +550,9 @@ and every file on it, is deleted when the run ends.
    Downloads folder: the link would be saved in the profile and point nowhere
    on its next desktop. The system prompt names the folder and says that only
    its files outlive the desktop. Runs on a caller's own session are
-   unchanged, prompt included: their files stay on the session.
+   unchanged, prompt included: their files stay on the session. If the link
+   cannot be made after three tries, the run's next prompts say that downloads
+   stay in `~/Downloads`, as with a saved profile.
 2. **The run ends with its files.** When the model is done, outboundd stores
    how the run ends in `ending` and hands it back `acting`. agentd has vmmd
    store the folder, then ends the run with the files. So a caller that waits
@@ -559,9 +561,11 @@ and every file on it, is deleted when the run ends.
    that took no step has no files and ends at once.
 3. **An answer is never lost to a file.** If the folder cannot be stored, the
    run ends as it was to, with `files_error`. If the desktop ends meanwhile,
-   the sweep of ended sessions does the same. A run that is cancelled, that
-   fails while a person is asked for help, or whose desktop reaches its
-   lifetime keeps no files.
+   the sweep of ended sessions does the same. A run agentd fails itself (the
+   session's action cap, nobody answering a request for help) is held the same
+   way, so it keeps its files too. A run that is cancelled, or whose desktop
+   reaches its lifetime, keeps none; what a collect had already stored for it
+   is deleted by agentd's sweep an hour later.
 4. **What is kept.** At most `SandboxDesktopRunFilesMax` regular files, of
    `SandboxDesktopRunFilesMaxMB` together, in the order of their paths. Links,
    empty files, unfinished downloads and names with control characters are

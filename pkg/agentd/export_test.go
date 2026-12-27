@@ -49,3 +49,8 @@ func WorkBrowserRun(ctx context.Context, s *Sandboxes, store desktopRunStore, cl
 func (s *Sandboxes) SubscribeRequests(ctx context.Context) (serve func()) {
 	return s.subscribeRequests(ctx)
 }
+
+// SweepLostDesktopRunFiles exposes sweepLostDesktopRunFiles.
+func SweepLostDesktopRunFiles(ctx context.Context, s *Sandboxes, store desktopRunFileStore) error {
+	return s.sweepLostDesktopRunFiles(ctx, store)
+}
