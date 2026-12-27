@@ -16552,6 +16552,7 @@
   {
     "table": "outbound_admission_leases",
     "columns": [
+      "ai_call",
       "ai_end_user",
       "ai_platform_tenant_id",
       "ai_reserved_cost_millicents",

@@ -5351,7 +5351,8 @@ type Querier interface {
 	// Finished runs admitted under an offer without a charge, oldest finish
 	// first. A run whose delivery failed did its work and kept its result, so it
 	// is charged like a succeeded one. A usage-priced run waits until none of its
-	// model calls can still settle; one on the customer's own model key costs the
+	// model calls can still settle, a lost gateway host's from its lease included
+	// (ADR-20261223121730 amendment 2); one on the customer's own model key costs the
 	// seller nothing.
 	ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListChargeableAgentRunsRow, error)
 	// Original dispatch ownership survives source lease and catalog cleanup.
