@@ -7383,7 +7383,7 @@ var cliCommands = []cliCommand{
 				},
 				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
 			{Name: "knowledge", Short: "What the agent knows about your site", Subcommands: []cliSub{
-				{Name: "import", Short: "Read a website's public pages into the agent, or refresh the ones it has", Positionals: []string{"[<url>]"},
+				{Name: "import", Short: "Read a website's public pages into the agent, or refresh them", Positionals: []string{"[<url>]"},
 					Notes: []string{
 						"Pages are read from this machine and saved as text in knowledge/site/. The agent searches them when a visitor asks. No model is used.",
 						"Without a URL it reads the same sites again. Pages you edited or deleted stay that way; pages gone from the site are removed.",
@@ -7396,6 +7396,18 @@ var cliCommands = []cliCommand{
 					},
 					Examples: []string{"gregale agent knowledge import https://www.example.com", "gregale agent knowledge import", "gregale agent knowledge import https://www.example.com/docs --max-pages 300"}},
 			}},
+			{Name: "connect", Short: "Use the agent in Slack, Discord and other AI apps", Positionals: []string{"<slack|discord|mcp>"},
+				Notes: []string{
+					"slack: answers in a workspace when mentioned or written to directly. Prints a link that creates the Slack app with everything filled in, asks for its signing secret and bot token without showing them, and stores both as secrets of the app. Each thread is one conversation.",
+					"discord: answers /ask in a server. Asks for the Discord app's bot token without showing it; the token adds the command and the address, and is not stored. A Discord app that already sends its commands elsewhere is refused.",
+					"mcp: gives Claude, ChatGPT, Cursor and other AI apps what the agent knows. Sets \"mcp\" in agent.json and deploys the directory. Anyone with the address can read all of knowledge/ and call the tools marked public in tools.js. It never calls your model.",
+					"Without a terminal, set SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN, or DISCORD_BOT_TOKEN. Without them the command prints what is needed and changes nothing.",
+					"Spending caps and limits per person apply as on your site.",
+				},
+				Flags: []cliFlag{
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				},
+				Examples: []string{"gregale agent connect slack", "gregale agent connect discord --path ./support", "gregale agent connect mcp"}},
 		},
 	},
 	{
