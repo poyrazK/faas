@@ -115,6 +115,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/trace"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -1850,6 +1851,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureFeatureFlags(*cfg, deps.getenv); err != nil {
 		return err
 	}
+	if srv.browserSigner, err = webbotauth.FromEnv(deps.getenv); err != nil {
+		// Only the key directory needs it; the API serves without.
+		log.Error("apid: browser signing key unavailable", "err", err)
+	}
 	if err := srv.configureWorkloadTrust(*cfg, deps.getenv); err != nil {
 		return err
 	}
@@ -2564,6 +2569,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//      deployments.
 	//   3. FAIL — boot refuses, as for the recovery-code key below. A
 	//      zero key would make every audit email hash reversible.
+	if path := deps.getenv("FAAS_HOST_HASH_SALT_PATH"); path != "" {
+		secretbox.SetHostHashSaltPath(path)
+	}
 	auditHMACKey, err := loadOrGenerateAuditHMACKey(deps.getenv, log)
 	if err != nil {
 		return fmt.Errorf("apid: load or generate audit HMAC key: %w", err)

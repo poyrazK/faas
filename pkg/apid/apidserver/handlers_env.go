@@ -843,29 +843,9 @@ func (s *server) runEnvClassifier(ctx context.Context, acct state.Account, app s
 			// persisted — the customer still gets 200.
 			return errClassifierHostHashFailed
 		}
-		// Per-plan quota check (DataPlacementHintsPerApp).
-		// The classifier returns ALL rows that match the
-		// current env mutation; the total count against
-		// the per-app cap is what matters. Mirror the
-		// createUpstream path's per-plan check.
 		limits := api.MustLimitsFor(acct.Plan)
-		current, err := s.store.CountDataUpstreamsByApp(ctx, acct.ID, app.ID)
-		if err != nil {
-			return &errEnvClassifier{Kind: errClassifierInternal.Kind, Err: err}
-		}
-		if limits.DataPlacementHintsPerApp > 0 && current >= limits.DataPlacementHintsPerApp {
-			// Quota reached — log + skip. The Free-plan
-			// short-circuit (0/3/10/50) is handled here:
-			// Free apps have DataPlacementHintsPerApp=0
-			// so the classifier never inserts.
-			s.log.Warn("env-classifier quota reached",
-				"app", app.Slug,
-				"account", acct.ID,
-				"kind", row.Kind,
-				"current", current,
-				"limit", limits.DataPlacementHintsPerApp,
-			)
-			continue
+		if limits.DataPlacementHintsPerApp == 0 {
+			return nil // The plan has no upstreams (Free).
 		}
 		hash := row.HostHash
 		// Inferred rows carry the plaintext host in
@@ -887,7 +867,7 @@ func (s *server) runEnvClassifier(ctx context.Context, acct state.Account, app s
 		}
 		// codeql[go/incorrect-integer-conversion]
 		port32 = int32(row.Port)
-		_, err = s.store.InsertDataUpstream(ctx, sqlc.InsertDataUpstreamParams{
+		_, err = s.store.InsertDataUpstreamWithinLimit(ctx, sqlc.InsertDataUpstreamParams{
 			ID:        state.NewPgtypeUUID(uuid.New()),
 			AccountID: state.NewPgtypeUUID(acctUUID),
 			AppID:     state.NewPgtypeUUID(appUUID),
@@ -906,7 +886,17 @@ func (s *server) runEnvClassifier(ctx context.Context, acct state.Account, app s
 			DeclaredRegion:   state.Text{},
 			LastRttMs:        state.Int4{},
 			LastProbedAt:     state.Timestamptz{},
-		})
+		}, limits.DataPlacementHintsPerApp)
+		if full := (*state.DataUpstreamQuotaError)(nil); errors.As(err, &full) {
+			s.log.Warn("env-classifier quota reached",
+				"app", app.Slug,
+				"account", acct.ID,
+				"kind", row.Kind,
+				"current", full.Observed,
+				"limit", full.Limit,
+			)
+			continue
+		}
 		if err != nil {
 			return &errEnvClassifier{Kind: errClassifierInsert.Kind, Err: err}
 		}

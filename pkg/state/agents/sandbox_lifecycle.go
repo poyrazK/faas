@@ -87,6 +87,8 @@ type SandboxClaim struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4); its start command carries it.
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
@@ -222,7 +224,8 @@ type SandboxLease struct {
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
 // token. A session is claimable when its account has fewer live runs and
-// sessions than maxLive returns for its plan and is not suspended, held for
+// sessions than maxLive returns for its plan, the plan's memory has room for
+// it (AgentRunMemoryMBPerAccount) and the account is not suspended, held for
 // abuse or waiting for deletion (ADR-20261224160500).
 func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim SandboxClaim, found bool, err error) {
 	var id string
@@ -254,6 +257,9 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			}
 			if err != nil {
 				return fmt.Errorf("read account head: %w", err)
+			}
+			if !room.fits(int(head.RamMb)) {
+				continue
 			}
 			n, err := s.q.StartSandboxSession(ctx, tx, sqlc.StartSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
 				TtlSeconds: ttl.Seconds(), SessionID: head.ID})
@@ -338,7 +344,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, SignedRequests: row.BrowserSignedRequests, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRules:           claimRequestRules(row.BrowserRequestRules),
 		RequestRulesRevision:   row.BrowserRequestRulesRevision,
 		NetworkAppliedRevision: row.NetworkAppliedRevision,

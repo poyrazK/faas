@@ -220,7 +220,7 @@ RULES = [
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
     # Agents on any site (ADR-20261223163000).
     (r"^add-agent-to-site$|^sitelearn$", "Gregale Agents"),
-    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -452,6 +452,8 @@ PRIORITY_RULES = [
     # restore and queues.
     # ADR-20261225190000: preview, while the release diff is beta.
     (r"release-notes?|^release_note", "Release notes: commits"),
+    # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
+    (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
     (r"release-report", "Release report: releases"),
     (r"^rollback-with-database$", "Rollback to a named revision"),
     (r"^releases-diff$", "Affected-workload preview"),

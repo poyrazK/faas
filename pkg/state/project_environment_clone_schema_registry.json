@@ -6378,6 +6378,7 @@
       "id",
       "kind",
       "ok",
+      "port",
       "probe_node",
       "region",
       "rtt_ms",
@@ -21846,6 +21847,7 @@
       "browser_request_rules",
       "browser_request_rules_applied",
       "browser_request_rules_revision",
+      "browser_signed_requests",
       "checkpoint_disk_only",
       "checkpoint_disk_only_booted",
       "checkpoint_id",
@@ -30646,9 +30648,40 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_checks",
+    "columns": [
+      "account_id",
+      "check_run_id",
+      "commit_sha",
+      "conclusion",
+      "cost_millicents",
+      "created_at",
+      "deliver_after",
+      "delivered_seq",
+      "delivery_attempts",
+      "finished_at",
+      "id",
+      "inputs_digest",
+      "installation_id",
+      "max_cost_millicents",
+      "package",
+      "pr_number",
+      "repository",
+      "result",
+      "scratch_package_id",
+      "seq",
+      "state",
+      "suite_id",
+      "summary",
+      "title"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_packages",
     "columns": [
       "account_id",
+      "check_of",
       "created_at",
       "description",
       "id",
@@ -30728,6 +30761,7 @@
     "columns": [
       "account_id",
       "branch",
+      "checks",
       "created_at",
       "installation_id",
       "live",
@@ -30853,6 +30887,28 @@
       "account_id",
       "created_at",
       "key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_embeddings",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "dimensions",
+      "error_code",
+      "integration_id",
+      "kind",
+      "lines",
+      "model",
+      "query",
+      "sha256",
+      "state",
+      "updated_at",
+      "used_at",
+      "vectors"
     ],
     "kind": "operational"
   },
@@ -31066,6 +31122,18 @@
       "state",
       "timeout_seconds",
       "trials"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_semantic_search",
+    "columns": [
+      "account_id",
+      "created_at",
+      "integration_id",
+      "model",
+      "package_id",
+      "updated_at"
     ],
     "kind": "operational"
   },

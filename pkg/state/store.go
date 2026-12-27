@@ -6922,6 +6922,10 @@ type Store interface {
 	// arg.DeploymentScope alongside scope, kind, host, port.
 	InsertDataUpstream(ctx context.Context, arg sqlc.InsertDataUpstreamParams) (uuid.UUID, error)
 
+	// InsertDataUpstreamWithinLimit is InsertDataUpstream under the per-app
+	// cap; a full app gets *DataUpstreamQuotaError.
+	InsertDataUpstreamWithinLimit(ctx context.Context, arg sqlc.InsertDataUpstreamParams, limit int) (uuid.UUID, error)
+
 	// ListDataUpstreamsByApp backs
 	// GET /v1/apps/{slug}/upstreams (PR-B). Cursor-paginated via
 	// (created_at, id); limit MUST be pre-clamped to

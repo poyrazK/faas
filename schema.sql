@@ -40584,6 +40584,59 @@ COMMENT ON TABLE public.agent_context_canaries IS 'ADR-20261218233807 §7.2 pack
 
 
 --
+-- Name: agent_context_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_checks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package text NOT NULL,
+    installation_id bigint NOT NULL,
+    repository text NOT NULL,
+    pr_number integer NOT NULL,
+    commit_sha text NOT NULL,
+    inputs_digest text DEFAULT ''::text NOT NULL,
+    scratch_package_id uuid,
+    suite_id uuid,
+    state text DEFAULT 'running'::text NOT NULL,
+    conclusion text DEFAULT ''::text NOT NULL,
+    title text NOT NULL,
+    summary text NOT NULL,
+    result jsonb,
+    max_cost_millicents bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    seq bigint DEFAULT 1 NOT NULL,
+    delivered_seq bigint DEFAULT 0 NOT NULL,
+    check_run_id bigint DEFAULT 0 NOT NULL,
+    delivery_attempts integer DEFAULT 0 NOT NULL,
+    deliver_after timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_checks_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_context_checks_check1 CHECK (((state = 'done'::text) = (conclusion <> ''::text))),
+    CONSTRAINT agent_context_checks_check2 CHECK (((suite_id IS NULL) = (scratch_package_id IS NULL))),
+    CONSTRAINT agent_context_checks_check3 CHECK (((state = 'done'::text) OR (suite_id IS NOT NULL))),
+    CONSTRAINT agent_context_checks_check_run_id_check CHECK ((check_run_id >= 0)),
+    CONSTRAINT agent_context_checks_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT agent_context_checks_conclusion_check CHECK ((conclusion = ANY (ARRAY[''::text, 'success'::text, 'failure'::text, 'neutral'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_context_checks_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT agent_context_checks_delivered_seq_check CHECK ((delivered_seq >= 0)),
+    CONSTRAINT agent_context_checks_delivery_attempts_check CHECK ((delivery_attempts >= 0)),
+    CONSTRAINT agent_context_checks_inputs_digest_check CHECK ((inputs_digest ~ '^([0-9a-f]{64})?$'::text)),
+    CONSTRAINT agent_context_checks_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT agent_context_checks_max_cost_millicents_check CHECK ((max_cost_millicents >= 0)),
+    CONSTRAINT agent_context_checks_package_check CHECK ((package ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_context_checks_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT agent_context_checks_repository_check CHECK (((repository ~ '^[^/[:space:]]+/[^/[:space:]]+$'::text) AND (octet_length(repository) <= 255))),
+    CONSTRAINT agent_context_checks_result_check CHECK (((result IS NULL) OR (jsonb_typeof(result) = 'object'::text))),
+    CONSTRAINT agent_context_checks_seq_check CHECK ((seq >= 1)),
+    CONSTRAINT agent_context_checks_state_check CHECK ((state = ANY (ARRAY['running'::text, 'done'::text]))),
+    CONSTRAINT agent_context_checks_summary_check CHECK (((octet_length(summary) >= 1) AND (octet_length(summary) <= 8192))),
+    CONSTRAINT agent_context_checks_title_check CHECK (((octet_length(title) >= 1) AND (octet_length(title) <= 255)))
+);
+
+
+--
 -- Name: agent_context_digest_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40600,6 +40653,47 @@ CREATE TABLE public.agent_context_digest_keys (
 --
 
 COMMENT ON TABLE public.agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
+
+
+--
+-- Name: agent_context_embeddings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_embeddings (
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    kind text NOT NULL,
+    sha256 text NOT NULL,
+    account_id uuid NOT NULL,
+    query text DEFAULT ''::text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    error_code text DEFAULT ''::text NOT NULL,
+    dimensions integer DEFAULT 0 NOT NULL,
+    lines integer[] DEFAULT '{}'::integer[] NOT NULL,
+    vectors bytea DEFAULT '\x'::bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_embeddings_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_context_embeddings_check CHECK (((state <> 'done'::text) OR (query = ''::text))),
+    CONSTRAINT agent_context_embeddings_dimensions_check CHECK ((dimensions >= 0)),
+    CONSTRAINT agent_context_embeddings_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_embeddings_kind_check CHECK ((kind = ANY (ARRAY['file'::text, 'query'::text]))),
+    CONSTRAINT agent_context_embeddings_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 128))),
+    CONSTRAINT agent_context_embeddings_query_check CHECK ((octet_length(query) <= 1024)),
+    CONSTRAINT agent_context_embeddings_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_embeddings_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT agent_context_embeddings_vectors_check CHECK ((octet_length(vectors) <= 33554432))
+);
+
+
+--
+-- Name: TABLE agent_context_embeddings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_embeddings IS 'ADR-20261218233807 amendment 13: vectors of context file chunks and search queries, one signed byte per dimension; lines holds each chunk''s first and last line. apid requests, outboundd fills.';
 
 
 --
@@ -40695,6 +40789,7 @@ CREATE TABLE public.agent_context_git_sources (
     synced_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    checks jsonb,
     CONSTRAINT agent_context_git_sources_branch_check CHECK (((branch <> ''::text) AND (octet_length(branch) <= 255))),
     CONSTRAINT agent_context_git_sources_check CHECK (((synced_commit = ''::text) = (synced_at IS NULL))),
     CONSTRAINT agent_context_git_sources_installation_id_check CHECK ((installation_id > 0)),
@@ -40846,6 +40941,7 @@ CREATE TABLE public.agent_context_packages (
     next_version integer DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    check_of text,
     CONSTRAINT agent_context_packages_description_check CHECK ((octet_length(description) <= 280)),
     CONSTRAINT agent_context_packages_live_version_check CHECK (((live_version IS NULL) OR (live_version >= 1))),
     CONSTRAINT agent_context_packages_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
@@ -40990,6 +41086,21 @@ CREATE TABLE public.agent_context_runs (
     CONSTRAINT agent_context_runs_run_key_check CHECK ((run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'::text)),
     CONSTRAINT agent_context_runs_source_check CHECK ((source = ANY (ARRAY['header'::text, 'agent_run'::text, 'execution'::text]))),
     CONSTRAINT agent_context_runs_turn_count_check CHECK ((turn_count >= 0))
+);
+
+
+--
+-- Name: agent_context_semantic_search; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_semantic_search (
+    package_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_semantic_search_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 128)))
 );
 
 
@@ -52594,6 +52705,7 @@ CREATE TABLE public.data_upstream_probes (
     ok boolean NOT NULL,
     error_class text,
     probe_node text,
+    port integer,
     CONSTRAINT data_upstream_probes_error_class_check CHECK (((error_class IS NULL) OR (error_class = ANY (ARRAY['timeout'::text, 'refused'::text, 'tls_handshake'::text, 'dns'::text, 'unreachable'::text])))),
     CONSTRAINT data_upstream_probes_kind_check CHECK ((kind = ANY (ARRAY['postgres'::text, 'redis'::text, 'mongo'::text, 'cassandra'::text, 'clickhouse'::text, 'elasticsearch'::text, 'opensearch'::text, 'rabbitmq'::text, 'kafka'::text, 'nats'::text, 'minio'::text, 'memcached'::text, 'etcd'::text, 's3'::text, 'https_api'::text]))),
     CONSTRAINT data_upstream_probes_ok_pair_chk CHECK ((((ok = true) AND (rtt_ms IS NOT NULL) AND (error_class IS NULL)) OR ((ok = false) AND (error_class IS NOT NULL)))),
@@ -52617,6 +52729,7 @@ CREATE TABLE public.data_upstream_probes_default (
     ok boolean NOT NULL,
     error_class text,
     probe_node text,
+    port integer,
     CONSTRAINT data_upstream_probes_error_class_check CHECK (((error_class IS NULL) OR (error_class = ANY (ARRAY['timeout'::text, 'refused'::text, 'tls_handshake'::text, 'dns'::text, 'unreachable'::text])))),
     CONSTRAINT data_upstream_probes_kind_check CHECK ((kind = ANY (ARRAY['postgres'::text, 'redis'::text, 'mongo'::text, 'cassandra'::text, 'clickhouse'::text, 'elasticsearch'::text, 'opensearch'::text, 'rabbitmq'::text, 'kafka'::text, 'nats'::text, 'minio'::text, 'memcached'::text, 'etcd'::text, 's3'::text, 'https_api'::text]))),
     CONSTRAINT data_upstream_probes_ok_pair_chk CHECK ((((ok = true) AND (rtt_ms IS NOT NULL) AND (error_class IS NULL)) OR ((ok = false) AND (error_class IS NOT NULL)))),
@@ -81838,6 +81951,7 @@ CREATE TABLE public.sandbox_sessions (
     pause_disk_only boolean DEFAULT false NOT NULL,
     record_recipient text,
     record_key_sealed bytea,
+    browser_signed_requests boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -86812,11 +86926,27 @@ ALTER TABLE ONLY public.agent_context_canaries
 
 
 --
+-- Name: agent_context_checks agent_context_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_checks
+    ADD CONSTRAINT agent_context_checks_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_digest_keys agent_context_digest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_context_digest_keys
     ADD CONSTRAINT agent_context_digest_keys_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_context_embeddings agent_context_embeddings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_embeddings
+    ADD CONSTRAINT agent_context_embeddings_pkey PRIMARY KEY (integration_id, model, kind, sha256);
 
 
 --
@@ -86945,6 +87075,14 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_pkey PRIMARY KEY (package_id);
 
 
 --
@@ -107053,6 +107191,62 @@ CREATE INDEX agent_context_canaries_package_idx ON public.agent_context_canaries
 
 
 --
+-- Name: agent_context_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_account_idx ON public.agent_context_checks USING btree (account_id, created_at) WHERE (suite_id IS NOT NULL);
+
+
+--
+-- Name: agent_context_checks_deliver_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_deliver_idx ON public.agent_context_checks USING btree (deliver_after) WHERE (delivered_seq < seq);
+
+
+--
+-- Name: agent_context_checks_package_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_package_idx ON public.agent_context_checks USING btree (account_id, package, created_at DESC);
+
+
+--
+-- Name: agent_context_checks_running_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_checks_running_idx ON public.agent_context_checks USING btree (account_id, package, pr_number) WHERE (state = 'running'::text);
+
+
+--
+-- Name: agent_context_checks_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_sweep_idx ON public.agent_context_checks USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: agent_context_embeddings_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_embeddings_account_idx ON public.agent_context_embeddings USING btree (account_id);
+
+
+--
+-- Name: agent_context_embeddings_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_embeddings_pending_idx ON public.agent_context_embeddings USING btree (kind, attempts, updated_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_context_embeddings_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_embeddings_used_idx ON public.agent_context_embeddings USING btree (used_at);
+
+
+--
 -- Name: agent_context_evaluations_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107123,6 +107317,13 @@ CREATE INDEX agent_context_package_versions_account_idx ON public.agent_context_
 
 
 --
+-- Name: agent_context_packages_check_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_packages_check_idx ON public.agent_context_packages USING btree (created_at) WHERE (check_of IS NOT NULL);
+
+
+--
 -- Name: agent_context_proposals_drafting_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107169,6 +107370,20 @@ CREATE INDEX agent_context_runs_resolution_idx ON public.agent_context_runs USIN
 --
 
 CREATE INDEX agent_context_runs_sweep_idx ON public.agent_context_runs USING btree (last_at);
+
+
+--
+-- Name: agent_context_semantic_search_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_semantic_search_account_idx ON public.agent_context_semantic_search USING btree (account_id);
+
+
+--
+-- Name: agent_context_semantic_search_integration_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_semantic_search_integration_idx ON public.agent_context_semantic_search USING btree (integration_id);
 
 
 --
@@ -111751,6 +111966,34 @@ CREATE INDEX data_repair_rehearsals_queue ON public.data_repair_rehearsals USING
 --
 
 CREATE INDEX data_repair_rehearsals_recovery ON public.data_repair_rehearsals USING btree (node_id, id) WHERE (phase = ANY (ARRAY['running'::text, 'cleanup'::text, 'publishing'::text]));
+
+
+--
+-- Name: data_upstream_probes_target_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_target_idx ON ONLY public.data_upstream_probes USING btree (host_redacted_hash, port, sampled_at DESC);
+
+
+--
+-- Name: data_upstream_probes_default_host_redacted_hash_port_sample_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_default_host_redacted_hash_port_sample_idx ON public.data_upstream_probes_default USING btree (host_redacted_hash, port, sampled_at DESC);
+
+
+--
+-- Name: data_upstream_probes_sampled_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_sampled_idx ON ONLY public.data_upstream_probes USING btree (sampled_at);
+
+
+--
+-- Name: data_upstream_probes_default_sampled_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_default_sampled_at_idx ON public.data_upstream_probes_default USING btree (sampled_at);
 
 
 --
@@ -123728,10 +123971,24 @@ CREATE INDEX workflow_webhook_receipts_outbox_idx ON public.workflow_webhook_rec
 
 
 --
+-- Name: data_upstream_probes_default_host_redacted_hash_port_sample_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.data_upstream_probes_target_idx ATTACH PARTITION public.data_upstream_probes_default_host_redacted_hash_port_sample_idx;
+
+
+--
 -- Name: data_upstream_probes_default_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
 ALTER INDEX public.data_upstream_probes_pkey ATTACH PARTITION public.data_upstream_probes_default_pkey;
+
+
+--
+-- Name: data_upstream_probes_default_sampled_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.data_upstream_probes_sampled_idx ATTACH PARTITION public.data_upstream_probes_default_sampled_at_idx;
 
 
 --
@@ -126947,7 +127204,7 @@ CREATE TRIGGER data_repair_rehearsals_require_cleanup BEFORE DELETE ON public.da
 -- Name: data_upstreams data_upstreams_notify_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER data_upstreams_notify_trg AFTER INSERT OR DELETE OR UPDATE ON public.data_upstreams FOR EACH ROW EXECUTE FUNCTION public.data_upstreams_notify();
+CREATE TRIGGER data_upstreams_notify_trg AFTER INSERT OR DELETE OR UPDATE OF scope, deployment_scope, kind, host, port, declared_region ON public.data_upstreams FOR EACH ROW EXECUTE FUNCTION public.data_upstreams_notify();
 
 
 --
@@ -133697,11 +133954,35 @@ ALTER TABLE ONLY public.agent_context_canaries
 
 
 --
+-- Name: agent_context_checks agent_context_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_checks
+    ADD CONSTRAINT agent_context_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_context_digest_keys agent_context_digest_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_context_digest_keys
     ADD CONSTRAINT agent_context_digest_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_embeddings agent_context_embeddings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_embeddings
+    ADD CONSTRAINT agent_context_embeddings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_embeddings agent_context_embeddings_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_embeddings
+    ADD CONSTRAINT agent_context_embeddings_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
 
 
 --
@@ -133862,6 +134143,30 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_resolution_id_fkey FOREIGN KEY (resolution_id) REFERENCES public.agent_context_resolutions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --

@@ -384,6 +384,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	for range api.ReleaseNotesSummaryWorkers {
 		go summaryWorker.Run(ctx)
 	}
+	startAgentContextEmbeddingWorkers(ctx, pool, backend, handler, log)
 	// ADR-20261218233807 §7.1: replay evaluations of context versions.
 	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go contextEvaluationWorker.Run(ctx)

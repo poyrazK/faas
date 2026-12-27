@@ -163,6 +163,10 @@ export type AppManifest = {
    */
   revision_pin_ttl_seconds?: number;
   /**
+   * Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds.
+   */
+  old_tab_protection?: boolean;
+  /**
    * Effective default rollout for production releases.
    */
   release_policy?: 'safe' | 'fast' | 'immediate';
