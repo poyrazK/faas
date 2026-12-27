@@ -95,3 +95,41 @@ func TestMetalImageBindMount(t *testing.T) {
 	}
 	t.Logf("image_bind_samples_ms=%s", data)
 }
+
+// adr: 956 (amendment 2026-12-27) — the cache can swap or evict a file
+// between vmmd opening it and mounting it; the jail gets the opened file.
+func TestMetalBindOpenedFileAfterItsNameChanged(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	for _, evicted := range []bool{false, true} {
+		root := t.TempDir()
+		source, target := filepath.Join(root, "source"), filepath.Join(root, "target")
+		if err := errors.Join(os.WriteFile(source, []byte("opened"), 0o600), os.WriteFile(target, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if err := os.Remove(source); err != nil {
+			t.Fatal(err)
+		}
+		if !evicted {
+			if err := os.WriteFile(source, []byte("newer"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := bindOpenedFile(f, source, target); err != nil {
+			t.Fatalf("evicted=%v: %v", evicted, err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(target, 0) })
+		if got, err := os.ReadFile(target); err != nil || string(got) != "opened" {
+			t.Fatalf("evicted=%v: target holds %q, %v; want the opened file", evicted, got, err)
+		}
+		if mount, err := resourceMountAt(target); err != nil || mount == nil {
+			t.Fatalf("evicted=%v: mount identity %v, %v", evicted, mount, err)
+		}
+	}
+}

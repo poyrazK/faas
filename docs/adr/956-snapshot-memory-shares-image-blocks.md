@@ -187,6 +187,13 @@
        "already shared" from the original's extents before the clone, plus
        the ranges the image pass shared.
     4. ADR-633's drive pass (`ShareUnchangedBlocks`) works the same way.
+    5. Only a node cache's own copy is swapped. A local parent's file is the
+       artifact itself, identified by inode elsewhere, so a node with a
+       local parent no longer shares.
+    6. vmmd binds the file it opened into the jail, not the file its name
+       holds by then. A restore that opened an entry just before a swap
+       retains it with a clone instead of a copy.
+    7. The cache's eviction owner removes clones a crash left when it starts.
   - **Consequences.**
     - The original's blocks are freed when the last VM restored from it
       exits, so the space saved arrives later on a node with running VMs.

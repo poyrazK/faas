@@ -97,7 +97,7 @@ func (x *MemoryShareIndex) PeerSharing() bool {
 // memory. A file processed before this daemon started is only added to the
 // peer index, so later memory files can share with it.
 func (x *MemoryShareIndex) ShareSnapshotMemory(ctx context.Context, backend StorageBackend, memKey string, layerKeys []string) (MemoryShareResult, error) {
-	memPath, ok, err := cachedPath(backend, memKey)
+	cache, memPath, ok, err := cachedEntryPath(backend, memKey)
 	if err != nil || !ok {
 		return MemoryShareResult{Skipped: true}, err
 	}
@@ -125,7 +125,7 @@ func (x *MemoryShareIndex) ShareSnapshotMemory(ctx context.Context, backend Stor
 		x.done[id] = true
 		return MemoryShareResult{Skipped: true}, nil
 	}
-	result, err := x.shareOnCloneLocked(ctx, backend, memPath, layerKeys, level)
+	result, newID, err := x.shareOnCloneLocked(ctx, backend, cache, memPath, layerKeys, level)
 	switch {
 	case errors.Is(err, errDedupeUnsupported):
 		// ext4 hosts and local development: nothing can be shared, now or later.
@@ -136,23 +136,24 @@ func (x *MemoryShareIndex) ShareSnapshotMemory(ctx context.Context, backend Stor
 	case err != nil || result.Skipped:
 		return result, err
 	}
+	if newID != "" {
+		id = newID
+	}
 	if err := peers.addFile(ctx, memPath); err != nil {
 		return result, err
 	}
-	// The swap gave the path a new inode.
-	if id, err := fileIdentity(memPath); err == nil {
-		x.done[id] = true
-	}
+	x.done[id] = true
 	return result, nil
 }
 
 // shareOnCloneLocked runs the passes memPath still needs on a private clone
-// and swaps the clone in. The result is Skipped when memPath was evicted or
-// replaced meanwhile; its successor is offered again.
-func (x *MemoryShareIndex) shareOnCloneLocked(ctx context.Context, backend StorageBackend, memPath string, layerKeys []string, level int) (MemoryShareResult, error) {
-	clone, err := newShareClone(memPath)
+// and swaps the clone in, returning its identity under memPath, or "" when
+// there was nothing to swap in. The result is Skipped when memPath was evicted
+// or replaced meanwhile; its successor is offered again.
+func (x *MemoryShareIndex) shareOnCloneLocked(ctx context.Context, backend StorageBackend, cache *LocalCacheBackend, memPath string, layerKeys []string, level int) (MemoryShareResult, string, error) {
+	clone, err := newShareClone(cache, memPath)
 	if err != nil {
-		return MemoryShareResult{}, err
+		return MemoryShareResult{}, "", err
 	}
 	defer clone.discard()
 	var result MemoryShareResult
@@ -161,7 +162,7 @@ func (x *MemoryShareIndex) shareOnCloneLocked(ctx context.Context, backend Stora
 	if level < memorySharedWithImages {
 		shared, ranges, err := x.shareWithImagesLocked(ctx, backend, clone.path, layerKeys)
 		if err != nil {
-			return MemoryShareResult{}, err
+			return MemoryShareResult{}, "", err
 		}
 		result.SharedBytes = shared
 		taken = append(taken, ranges...)
@@ -172,25 +173,25 @@ func (x *MemoryShareIndex) shareOnCloneLocked(ctx context.Context, backend Stora
 		// matched against the memory files processed before this one.
 		shared, err := x.peers.shareRuns(ctx, clone.path, taken)
 		if err != nil {
-			return MemoryShareResult{}, err
+			return MemoryShareResult{}, "", err
 		}
 		result.PeerSharedBytes = shared
 		level = memorySharedWithPeers
 	}
 	if result.SharedBytes+result.PeerSharedBytes == 0 {
 		// Nothing to swap in; keep the original and its page cache.
-		setMemorySharedMarker(memPath, level)
-		return result, nil
+		return MemoryShareResult{Skipped: !clone.markOriginal(level)}, "", nil
 	}
 	setMemorySharedMarker(clone.path, level)
+	id, err := clone.identity()
+	if err != nil {
+		return MemoryShareResult{}, "", err
+	}
 	published, err := clone.publish()
 	if err != nil {
-		return MemoryShareResult{}, err
+		return MemoryShareResult{}, "", err
 	}
-	if !published {
-		return MemoryShareResult{Skipped: true}, nil
-	}
-	return result, nil
+	return MemoryShareResult{SharedBytes: result.SharedBytes, PeerSharedBytes: result.PeerSharedBytes, Skipped: !published}, id, nil
 }
 
 // shareWithImagesLocked is the original ADR-956 pass: memPath's pages are

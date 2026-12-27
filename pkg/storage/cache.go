@@ -1163,6 +1163,9 @@ func (c *LocalCacheBackend) materializeCache(ctx context.Context, key string, sr
 	return &cacheFileReader{File: f, cache: c}, nil
 }
 
+// cacheEntryMode lets every daemon in the cache's group replace an entry.
+const cacheEntryMode = 0o664
+
 // installLocked renames a durable fill into place as the entry for key and
 // enforces the budget. Caller holds c.mu.
 func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
@@ -1170,7 +1173,7 @@ func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("cache install %q: %w", path, err)
 	}
-	_ = os.Chmod(path, 0o664)
+	_ = os.Chmod(path, cacheEntryMode)
 	_ = os.Remove(path + ".generation")
 	// The sidecar names the file's own key: a routed entry's parent name,
 	// which resolves to this file in every daemon, routed or not.
@@ -1274,7 +1277,22 @@ func linkCacheFile(file *os.File, name, path string) error {
 		if err != nil {
 			return fmt.Errorf("cache stat retained file: %w", err)
 		}
-		return fmt.Errorf("cache retain opened file: cache path was replaced")
+		return cloneOpenedFile(file, path)
+	}
+	return nil
+}
+
+// cloneOpenedFile retains a file whose cache name was replaced after it was
+// opened, as a sharing pass does (share_clone.go): the clone holds the opened
+// bytes without the caller copying them.
+func cloneOpenedFile(file *os.File, path string) error {
+	dst, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, cacheEntryMode) //nolint:forbidigo // caller-owned retention path.
+	if err != nil {
+		return fmt.Errorf("cache retain opened file: %w", err)
+	}
+	if err := errors.Join(cloneFile(dst, file), dst.Close()); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("cache retain opened file: cache path was replaced: %w", err)
 	}
 	return nil
 }

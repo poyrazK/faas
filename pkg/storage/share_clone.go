@@ -8,13 +8,19 @@ package storage
 // keeps them once it writes to the page. So a pass never shares blocks of a
 // file somebody can open: it clones the file, shares the clone's blocks, and
 // swaps the clone in. A reader that opened the original keeps it, unchanged.
+//
+// Only a node cache's own copy is swapped. A local parent's file is the
+// artifact itself, which other code identifies by inode.
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
+
+const shareClonePrefix = ".faas-share-"
 
 // errShareBusy reports that another pass is working on the same file.
 var errShareBusy = errors.New("storage: file is already being shared")
@@ -25,6 +31,7 @@ var shareClones sync.Map
 
 // shareClone is a private clone of a cached file, beside it on disk.
 type shareClone struct {
+	cache  *LocalCacheBackend
 	target string
 	path   string
 	orig   os.FileInfo
@@ -36,17 +43,44 @@ type shareClone struct {
 // shareClonePath names the clone of path. The name is fixed, so a clone left
 // by a crash is replaced by the next pass over the file or removed with it.
 func shareClonePath(path string) string {
-	return filepath.Join(filepath.Dir(path), ".faas-share-"+filepath.Base(path))
+	return filepath.Join(filepath.Dir(path), shareClonePrefix+filepath.Base(path))
 }
 
-// newShareClone clones path. It returns errDedupeUnsupported where files
+// cachedEntryPath returns where key's own cache entry is, and its cache. It
+// reports false when the key is not cached or a local parent serves it.
+func cachedEntryPath(backend StorageBackend, key string) (*LocalCacheBackend, string, bool, error) {
+	cache, rel, err := CacheBackendForKey(backend, key)
+	if err != nil || cache == nil {
+		return nil, "", false, err
+	}
+	path, source, ok, err := cache.LocalPathWithSource(rel)
+	if entry, _ := cache.cacheFileFor(rel); err != nil || !ok || source != LocalPathSourceCache || path != entry {
+		return nil, "", false, err
+	}
+	return cache, path, true, nil
+}
+
+// removeStaleShareClones removes the clones, or swapped-out originals, a
+// crashed pass left in the cache. No budget counts them. The eviction owner
+// calls it before it runs any pass.
+func (c *LocalCacheBackend) removeStaleShareClones() {
+	stale, _ := filepath.Glob(filepath.Join(c.root, "??", shareClonePrefix+"*"))
+	for _, path := range stale {
+		target := filepath.Join(filepath.Dir(path), strings.TrimPrefix(filepath.Base(path), shareClonePrefix))
+		if _, busy := shareClones.Load(target); !busy {
+			_ = os.Remove(path)
+		}
+	}
+}
+
+// newShareClone clones cache's entry at path. It returns errDedupeUnsupported where files
 // cannot be cloned, errShareBusy while another pass has the file, and an
 // os.ErrNotExist error when the file is gone. The caller must discard it.
-func newShareClone(path string) (*shareClone, error) {
+func newShareClone(cache *LocalCacheBackend, path string) (*shareClone, error) {
 	if _, busy := shareClones.LoadOrStore(path, struct{}{}); busy {
 		return nil, errShareBusy
 	}
-	c := &shareClone{target: path, path: shareClonePath(path)}
+	c := &shareClone{cache: cache, target: path, path: shareClonePath(path)}
 	if err := c.create(); err != nil {
 		c.discard()
 		return nil, err
@@ -63,17 +97,23 @@ func (c *shareClone) create() error {
 	if c.orig, err = src.Stat(); err != nil {
 		return err
 	}
-	if c.shared, err = sharedRanges(c.target); err != nil && !errors.Is(err, errExtentsUnsupported) {
+	// A leftover clone makes every range of the original look shared, also
+	// for a while after it is removed. Forget them all then: a page shared
+	// with an image may move to a memory file, which saves as much.
+	if err := os.Remove(c.path); errors.Is(err, os.ErrNotExist) {
+		if c.shared, err = sharedRanges(c.target); err != nil && !errors.Is(err, errExtentsUnsupported) {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
-	_ = os.Remove(c.path)
 	dst, err := os.OpenFile(c.path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:forbidigo // fixed name beside the cache-owned entry.
 	if err != nil {
 		return err
 	}
-	if !cloneInto(dst, src) {
+	if err := cloneFile(dst, src); err != nil {
 		_ = dst.Close()
-		return errDedupeUnsupported
+		return err
 	}
 	return errors.Join(copyFileMetadata(dst, c.orig), dst.Close())
 }

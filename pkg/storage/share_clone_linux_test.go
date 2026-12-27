@@ -108,14 +108,15 @@ func TestSharingReplacesTheFileInsteadOfChangingIt(t *testing.T) {
 func TestShareCloneDoesNotUndoEvictionOrReplacement(t *testing.T) {
 	dir := t.TempDir()
 	requireBlockSharing(t, dir)
+	cache := newTestCache(t, dir)
 	for _, replaced := range []bool{false, true} {
 		path := filepath.Join(dir, "mem")
 		writePages(t, path, randomPages(t, 2))
-		clone, err := newShareClone(path)
+		clone, err := newShareClone(cache, path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := newShareClone(path); !errors.Is(err, errShareBusy) {
+		if _, err := newShareClone(cache, path); !errors.Is(err, errShareBusy) {
 			t.Fatalf("second pass on the file: %v, want busy", err)
 		}
 		if err := os.Remove(path); err != nil {
@@ -124,6 +125,9 @@ func TestShareCloneDoesNotUndoEvictionOrReplacement(t *testing.T) {
 		var next []byte
 		if replaced {
 			next = writePages(t, path, randomPages(t, 3))
+		}
+		if clone.markOriginal(memorySharedWithPeers) || replaced && memorySharedLevel(path) != 0 {
+			t.Fatal("marked a file the pass never read")
 		}
 		if published, err := clone.publish(); err != nil || published {
 			t.Fatalf("replaced=%v: published=%v err=%v, want neither", replaced, published, err)
@@ -140,6 +144,117 @@ func TestShareCloneDoesNotUndoEvictionOrReplacement(t *testing.T) {
 			t.Fatalf("clone left behind: %v", err)
 		}
 		_ = os.Remove(path)
+	}
+}
+
+// A clone a crash left behind shares every block with the original. The next
+// pass must still find the pages worth sharing with other memory files.
+func TestShareAfterACrashedPass(t *testing.T) {
+	dir := t.TempDir()
+	requireBlockSharing(t, dir)
+	cache := newTestCache(t, dir)
+	run := randomPages(t, minRunPages)
+	const a, b = "snap/d/captures/a/v2/mem", "snap/d/captures/b/v2/mem"
+	cachePut(t, cache, a, run)
+	cachePut(t, cache, b, run)
+	x := NewMemoryShareIndex()
+	if _, err := x.ShareSnapshotMemory(t.Context(), cache, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	path, _, _ := cache.LocalPath(b)
+	crashed, err := newShareClone(cache, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shareClones.Delete(crashed.target) // the process is gone, its clone is not
+	got, err := x.ShareSnapshotMemory(t.Context(), cache, b, nil)
+	if err != nil || got.PeerSharedBytes != int64(len(run)) {
+		t.Fatalf("pass after a crash = %+v, %v; want the run shared with a", got, err)
+	}
+}
+
+// The eviction owner removes what a crashed pass left, but not a clone in use.
+func TestEvictionOwnerRemovesStaleShareClones(t *testing.T) {
+	dir := t.TempDir()
+	requireBlockSharing(t, dir)
+	cache := newTestCache(t, dir)
+	const stale, active = "snap/d/captures/a/v2/mem", "snap/d/captures/b/v2/mem"
+	cachePut(t, cache, stale, randomPages(t, 1))
+	cachePut(t, cache, active, randomPages(t, 1))
+	stalePath, _, _ := cache.LocalPath(stale)
+	writePages(t, shareClonePath(stalePath), randomPages(t, 1))
+	activePath, _, _ := cache.LocalPath(active)
+	clone, err := newShareClone(cache, activePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clone.discard()
+	release, err := cache.ClaimEvictionOwnership()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := os.Lstat(shareClonePath(stalePath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale clone kept: %v", err)
+	}
+	for _, path := range []string{stalePath, activePath, clone.path} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A restore that opened the entry before a swap still retains the bytes it
+// opened, without the caller copying the file.
+func TestRetainOpenedFileAcrossASwap(t *testing.T) {
+	dir := t.TempDir()
+	requireBlockSharing(t, dir)
+	cache := newTestCache(t, dir)
+	const key = "snap/d/captures/a/v2/mem"
+	_, want := shareFixture(t, cache, key, 2*minRunPages)
+	opened, err := cache.Get(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = opened.Close() }()
+	if got, err := NewMemoryShareIndex().ShareSnapshotMemory(t.Context(), cache, key, []string{"apps/app/dep.ext4"}); err != nil || got.SharedBytes == 0 {
+		t.Fatalf("pass = %+v, %v; want blocks shared", got, err)
+	}
+	kept := filepath.Join(dir, "kept")
+	if err := opened.(LocalFileLinker).LinkTo(kept); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("retained bytes differ (err=%v)", err)
+	}
+}
+
+// A local parent serves the artifact itself; a pass must leave that file be.
+func TestSharingLeavesALocalParentsFile(t *testing.T) {
+	dir := t.TempDir()
+	parent, err := NewLocalStorageBackend(filepath.Join(dir, "parent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewLocalCacheBackend(parent, filepath.Join(dir, "cache"), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "snap/d/captures/a/v2/mem"
+	path, _ := shareFixture(t, cache, key, 2*minRunPages)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewMemoryShareIndex().ShareSnapshotMemory(t.Context(), cache, key, []string{"apps/app/dep.ext4"})
+	if err != nil || !got.Skipped {
+		t.Fatalf("memory pass = %+v, %v; want skipped", got, err)
+	}
+	if shared, err := ShareUnchangedBlocks(t.Context(), cache, key, "apps/app/dep.ext4"); err != nil || shared != 0 {
+		t.Fatalf("drive pass shared %d, %v; want nothing", shared, err)
+	}
+	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("the artifact was replaced (err=%v)", err)
 	}
 }
 

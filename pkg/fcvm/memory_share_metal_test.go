@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -340,4 +342,99 @@ func fileDigest(t *testing.T, path string) [32]byte {
 	var sum [32]byte
 	copy(sum[:], h.Sum(nil))
 	return sum
+}
+
+// remoteStore hides that a store's files are local, so the node cache serves
+// its own copy, as over production's object store.
+type remoteStore struct{ storage.StorageBackend }
+
+// TestMetalWakeWhileMemoryIsShared restores a guest again and again while
+// passes keep swapping the cached memory file under it (ADR-956, amendment
+// 2026-12-27). Every wake must be a snapshot restore. Run with TMPDIR on XFS.
+func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
+	work := t.TempDir()
+	kernel, base, layer := memoryShareMetalImages(t, work)
+	fcVersion, err := DetectFirecrackerVersion(context.Background())
+	if err != nil {
+		t.Fatalf("detect firecracker version: %v", err)
+	}
+	store, err := storage.NewLocalStorageBackend(filepath.Join(work, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := storage.NewLocalCacheBackend(remoteStore{store}, filepath.Join(work, "cache"), 4<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 30*time.Second).WithStorage(cache),
+		Paths{Kernel: kernel}, fcVersion, nil, nil)
+	withCgroupRootAt(t, "/sys/fs/cgroup")
+	ctx := t.Context()
+	const instance, layerKey = "memswap", "apps/memswap/dep.ext4"
+	image, err := os.Open(layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cache.Put(ctx, layerKey, image)
+	_ = image.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := &Snapshot{
+		FCVersion: fcVersion, StorageKey: "snap/memswap/mem", VMStateStorageKey: "snap/memswap/vmstate",
+		VMStatePath: filepath.Join(work, "vmstate"),
+	}
+	spec := SnapshotSpec{VMStatePath: snap.VMStatePath, StorageKey: snap.StorageKey, VMStateStorageKey: snap.VMStateStorageKey}
+	if _, err := m.ColdBoot(ctx, ColdBootRequest{
+		Instance: instance, Plan: "pro", BaseKey: base, LayerKey: layer, VcpuCount: 2, MemSizeMiB: 128,
+	}); err != nil {
+		t.Fatalf("cold boot: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), instance) })
+	if _, err := m.Park(ctx, instance, spec); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	memPath := storage.CacheFileForKey(cache.Root(), snap.StorageKey)
+	stop, stopped, swaps := make(chan struct{}), make(chan struct{}), 0
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = unix.Removexattr(memPath, "user.faas.memory-shared")
+			got, err := storage.NewMemoryShareIndex().ShareSnapshotMemory(ctx, cache, snap.StorageKey, []string{layerKey})
+			if err != nil {
+				t.Errorf("pass: %v", err)
+				return
+			}
+			if got.SharedBytes > 0 {
+				swaps++
+			}
+		}
+	}()
+	for i := range 25 {
+		inst, err := m.Wake(ctx, WakeRequest{
+			Instance: instance, Plan: "pro", BaseKey: base, LayerKey: layer, VcpuCount: 2, MemSizeMiB: 128, Snapshot: snap,
+		})
+		if err != nil {
+			t.Errorf("wake %d: %v", i, err)
+			break
+		}
+		if inst.Method != WakeRestore {
+			t.Errorf("wake %d was a %s, want a snapshot restore", i, inst.Method)
+		}
+		if _, err := m.Park(ctx, instance, spec); err != nil {
+			t.Errorf("park %d: %v", i, err)
+			break
+		}
+	}
+	close(stop)
+	<-stopped
+	t.Logf("%d swaps during the wakes", swaps)
+	if swaps == 0 {
+		t.Fatal("no pass swapped the memory file; is TMPDIR on XFS with reflink=1?")
+	}
 }

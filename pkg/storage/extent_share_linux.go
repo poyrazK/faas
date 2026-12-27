@@ -11,6 +11,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"unsafe"
 
@@ -118,8 +119,19 @@ func walkExtents(path string, fn func(logical, physical, length int64, shared bo
 
 // cloneInto makes dst a copy-on-write clone of src. It reports false, leaving
 // dst untouched, when the filesystem or the pair of files cannot be cloned.
-func cloneInto(dst, src *os.File) bool {
-	return unix.IoctlFileClone(int(dst.Fd()), int(src.Fd())) == nil
+func cloneInto(dst, src *os.File) bool { return cloneFile(dst, src) == nil }
+
+// cloneFile is cloneInto with the reason: errDedupeUnsupported when these
+// files can never be cloned, otherwise the kernel's error.
+func cloneFile(dst, src *os.File) error {
+	err := unix.IoctlFileClone(int(dst.Fd()), int(src.Fd()))
+	switch {
+	case errors.Is(err, unix.EOPNOTSUPP), errors.Is(err, unix.ENOTTY), errors.Is(err, unix.EXDEV), errors.Is(err, unix.EINVAL):
+		return errDedupeUnsupported
+	case err != nil:
+		return fmt.Errorf("storage: clone file: %w", err)
+	}
+	return nil
 }
 
 // dedupeChunk is the first range size tried; a range whose bytes differ is
