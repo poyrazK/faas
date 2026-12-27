@@ -21,6 +21,9 @@ The [`agent-team-node` starter](../cmd/gregale/templates/agent-team-node/README.
 runs a whole mission: a lead, queued jobs for workers and a reviewer in
 another app.
 
+To start a mission from the CLI, without a hosted agent, and share numbered
+tasks with people, Claude Code or CI, see [mission tasks](agent-mission-tasks.md).
+
 ## Start a mission
 
 Call `gregale_start_mission` from the thread that will coordinate the work:

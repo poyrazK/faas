@@ -6,6 +6,7 @@ import type { AfterRestoreHook } from './AfterRestoreHook.js';
 import type { AppDeploySettingsCondition } from './AppDeploySettingsCondition.js';
 import type { BeforeCheckpointHook } from './BeforeCheckpointHook.js';
 import type { DeclaredRoute } from './DeclaredRoute.js';
+import type { FunctionImage } from './FunctionImage.js';
 import type { PreAuthRateLimitConfig } from './PreAuthRateLimitConfig.js';
 import type { ProfilingConfig } from './ProfilingConfig.js';
 import type { PublicAuthBlock } from './PublicAuthBlock.js';
@@ -124,6 +125,7 @@ export type UpdateAppRequest = {
    * Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy.
    */
   function_concurrency?: number | null;
+  function_image?: FunctionImage;
   /**
    * Replaces the names a function's typed client may call and their app slugs; {} clears them. Takes effect on the next deploy as GREGALE_FUNCTIONS. Function apps only.
    */
