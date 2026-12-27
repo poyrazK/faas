@@ -1,4 +1,4 @@
--- filename: 20261227014456100_sandbox_telemetry_export.sql
+-- filename: 20261227074234100_sandbox_telemetry_export.sql
 -- migration-compat: expand
 
 -- ADR-20261226103000: an account's OpenTelemetry destinations for sandbox
