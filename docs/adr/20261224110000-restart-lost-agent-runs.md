@@ -82,6 +82,8 @@ counts a call. Before rolling outboundd back past it, unset the switch.
   adoption (ADR-20261017) on or off, and its jail and cgroup are removed. No orphan
   sweep would take it: an agent run has no instance row, and its journal record
   protects it. Without adoption its slot stays quarantined until the restart after that.
+  A sandbox session's VM is ended the same way when adoption is off
+  (ADR-20261122132055).
 
 ## Rejected
 
