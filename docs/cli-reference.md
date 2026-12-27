@@ -25112,6 +25112,163 @@ When a mission&#39;s recorded spend reaches its budget, its threads&#39; new han
 
 Raise the budget above the spend to let them resume, or cancel the mission. A budget can only be raised.
 
+### agent conversation
+
+start · list · get · message · send · watch · stop · delete · token
+
+#### agent conversation start
+
+Start a conversation and wait for the first reply
+
+`gregale agent conversation start [--agent-version <N>] [--tenant <UUID>] [--inputs <FILE>] [--untrusted] [--no-wait] [--json] <agent> [MESSAGE|-]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent-version <N>` | agent version every turn runs (default: the one a run would get now) |  |
+| `--tenant <UUID>` | platform tenant the conversation belongs to |  |
+| `--inputs <FILE>` | JSON file the agent reads on every turn |  |
+| `--untrusted` | an outsider may have written the messages: sensitive tools wait for approval |  |
+| `--no-wait` | do not wait for the reply |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation start support 'My deploy fails. Can you look?'
+```
+
+The reply goes to standard output, live on a terminal; the conversation&#39;s ID goes to standard error.
+
+Without a message the conversation starts empty. - reads the message from standard input.
+
+#### agent conversation list
+
+List conversations, newest first
+
+`gregale agent conversation list [--agent <AGENT>] [--tenant <UUID>] [--before <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <AGENT>` | only this agent&#39;s conversations |  |
+| `--tenant <UUID>` | only this platform tenant&#39;s conversations |  |
+| `--before <ID>` | continue after this conversation ID |  |
+| `--json` | Print JSON |  |
+
+#### agent conversation get
+
+Show a conversation&#39;s state
+
+`gregale agent conversation get [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent conversation message
+
+Show the messages and replies, oldest first
+
+`gregale agent conversation message <list>`
+
+##### agent conversation message list
+
+Show the messages and replies, oldest first
+
+`gregale agent conversation message list [--after <SEQ>] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <SEQ>` | continue after this message&#39;s seq |  |
+| `--json` | Print JSON |  |
+
+#### agent conversation send
+
+Send the next message and wait for its reply
+
+`gregale agent conversation send [--no-wait] [--json] <conversation-id> <MESSAGE|->`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--no-wait` | do not wait for the reply |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation send <conversation-id> 'It is the api app.'
+```
+
+Exits 1 when the turn fails or is cancelled. Ctrl-C stops waiting; the agent goes on.
+
+#### agent conversation watch
+
+Follow a conversation live until Ctrl-C
+
+`gregale agent conversation watch [--history] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--history` | show the earlier messages first |  |
+| `--json` | Print one JSON event per line |  |
+
+#### agent conversation stop
+
+Cancel the running turn and the messages that wait
+
+`gregale agent conversation stop [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent conversation delete
+
+Delete a conversation with its messages, files and logs
+
+`gregale agent conversation delete [--yes] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete without asking |  |
+| `--json` | Print JSON |  |
+
+#### agent conversation token
+
+create · revoke
+
+`gregale agent conversation token <create|revoke>`
+
+##### agent conversation token create
+
+Make a token that lets a web page talk in one conversation
+
+`gregale agent conversation token create --origin <ORIGIN> [--ttl <DURATION>] [--max-messages <N>] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--origin <ORIGIN>` | web origin that may use the token; repeatable | required |
+| `--ttl <DURATION>` | how long the token lasts, 1m to 24h (default 1h) |  |
+| `--max-messages <N>` | messages the token may send, up to 500 (default 50) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation token create <conversation-id> --origin https://app.example.com --max-messages 20
+```
+
+The token is shown once. Anyone who has it can read the conversation and send its remaining messages.
+
+##### agent conversation token revoke
+
+Revoke every web page token of a conversation
+
+`gregale agent conversation token revoke [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
 ### agent directory
 
 list · get
