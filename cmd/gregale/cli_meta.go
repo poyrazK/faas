@@ -6238,10 +6238,12 @@ var cliCommands = []cliCommand{
 					{Name: "schedule-branch", Short: "branch that the schedule tests", Value: "BRANCH"},
 					{Name: "timezone", Short: "IANA timezone of the schedule (default UTC)", Value: "ZONE"},
 					{Name: "no-pull-requests", Short: "do not run on pull requests", Bool: true},
+					{Name: "paths", Short: "run only when a pull request or push changes a file that matches", Value: "PATTERN", Repeatable: true},
+					{Name: "paths-ignore", Short: "do not count changes to files that match", Value: "PATTERN", Repeatable: true},
 					{Name: "matrix", Short: "run one job per value of this environment variable, for every combination", Value: "NAME=VALUE,VALUE", Repeatable: true},
 					{Name: "workflow", Short: "run this stored workflow of sandbox stages instead of the definition alone", Value: "NAME"},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main", "gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4", "gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main", "gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4", "gregale sandbox job trigger set web --repo acme/api --paths \"web/**\" --paths-ignore \"**/*.md\"", "gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci"}},
 				{Name: "delete", Short: "Stop running a definition on its own", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
