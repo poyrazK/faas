@@ -476,6 +476,18 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
 	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
+	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
+	"GET /v1/browser-recipes":                                             true,
+	"GET /v1/browser-recipes/{name}":                                      true,
+	"DELETE /v1/browser-recipes/{name}":                                   true,
+	"POST /v1/browser-run-batches":                                        true, // ADR-20261226110000, dark behind FAAS_SANDBOX_BROWSER_BATCHES
+	"GET /v1/browser-run-batches":                                         true,
+	"GET /v1/browser-run-batches/{id}":                                    true,
+	"POST /v1/browser-run-batches/{id}/cancel":                            true,
+	"PUT /v1/browser-run-schedules/{name}":                                true,
+	"GET /v1/browser-run-schedules":                                       true,
+	"GET /v1/browser-run-schedules/{name}":                                true,
+	"DELETE /v1/browser-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -822,6 +834,7 @@ var routeExclude = map[string]bool{
 
 	// Sandbox workflows remain under the internal agents capability.
 	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"POST /v1/sandboxes/{id}/folders":                              true,
 	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
 	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
 	"GET /v1/sandbox-job-definitions":                              true,
@@ -1003,6 +1016,12 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts":                                                                                          "CreateProjectInsightSavedAccountCohort",
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation}":                                   "SaveFunnelAlertReleaseComparison",
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}":                                                            "SaveSavedFunnelReleaseComparison",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/deployment-changes":                                                                  "ListOrgProjectDeploymentTrafficChanges",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/deployment-changes":                                                                                      "ListProjectDeploymentTrafficChanges",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                          "CompareOrgProjectFunnelDeployment",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                                              "CompareProjectFunnelDeployment",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                         "SaveOrgProjectFunnelDeploymentComparison",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                                             "SaveProjectFunnelDeploymentComparison",
 	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/dashboards/{dashboard}":                                                              "UpdateOrgProjectAnalyticsDashboard",
 	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                              "PutOrgProjectFunnelReleaseMonitor",
 	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/fix":                                  "SetOrgProjectReleaseRecoveryFix",
@@ -2720,6 +2739,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
 	"GET /v1/first-git-previews":                                                   "ListFirstGitPreviews",
+	"GET /v1/release-report":                                                       "GetReleaseReport",
 	"GET /v1/unfinished":                                                           "ListUnfinished",
 	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
 	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",

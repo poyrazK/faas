@@ -314,6 +314,28 @@ func (s *Managed) apply(ctx context.Context, op state.Operation, b Binding) (sta
 	if op.DataRepair.Approval == nil || op.DataRepair.Approval.Decision != api.OperationApprovalApproved {
 		return op, core.Plan{}, core.ErrConflict
 	}
+	// Nothing was sent yet on a first attempt, so an unreachable source or an
+	// expired plan is not an uncertain outcome. The operation stays approved, or
+	// fails as expired, instead of needing its outcome resolved.
+	first := op.DataRepair.Phase == api.DataRepairApproved
+	if first {
+		p, err := b.Executor.Get(ctx, b.Scope, op.DataRepair.PlanID)
+		if err == nil && !matchesPlan(op, p) {
+			return op, p, core.ErrConflict
+		}
+		// The recorded expiry also settles an operation whose source plan can no
+		// longer be read. It would otherwise hold its pending slot for good.
+		expired := time.Now().After(op.DataRepair.PlanExpiresAt)
+		if err != nil && !expired {
+			return op, p, err
+		}
+		if p.AppliedAt == nil && expired {
+			if op, err = s.advance(ctx, op, api.DataRepairFailed, nil); err == nil {
+				err = core.ErrConflict
+			}
+			return op, p, err
+		}
+	}
 	op, err := s.advance(ctx, op, api.DataRepairApplying, nil)
 	if err != nil {
 		return op, core.Plan{}, err
@@ -341,6 +363,12 @@ func (s *Managed) apply(ctx context.Context, op state.Operation, b Binding) (sta
 	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	_, _ = s.advance(clean, op, api.DataRepairUnknown, nil)
+	// The phase still needs a durable closure from the source, but a first
+	// attempt that the source refused has a known reason. Report that one.
+	var failed *core.CheckError
+	if first && (errors.Is(err, core.ErrConflict) || errors.As(err, &failed)) {
+		return op, p, err
+	}
 	return op, p, core.ErrOutcomeUnknown
 }
 

@@ -1,6 +1,9 @@
 # ADR-20261027090011 · Agent runs are billed by average used RAM
 
-- **Status:** proposed. The used-RAM conversion factor is pending the financial-model update.
+- **Status:** proposed; its billing (§Billing and rollout steps 3-5) was
+  replaced on 2026-12-24. Agent runs bill by measured memory into the meter
+  sandbox sessions use, at `k` = 1 and with no `agent` meter kind
+  (ADR-20261214155209 amendment 3). The measurement below is built.
 - **Date:** 2026-10-17
 - **Amends (when accepted):**
   - Spec §4.7, for agent runs only. Its billing rule is "GB-RAM-hour computed on plan RAM size + 8 MB overhead, not sampled RSS".
@@ -132,7 +135,8 @@ This example is illustrative and uses `k = 2`. A 5-minute run spends 4 minutes a
 
 ## Open questions
 
-1. The value of `k`, and whether it differs by plan.
+1. The value of `k`, and whether it differs by plan. **Answered 2026-12-16 and
+   2026-12-24 by the owner:** 1 on every plan (`AgentUsedRAMConversion`).
 2. Whether the floor should be 256 MB or follow the preset's measured baseline.
 3. **A lower floor for minimal harnesses (owner goal, 2026-10-30).** The owner wants a minimal agent to be nearly free. A harness that touches 30–60 MB pays mostly for the 256 MB floor.
    - **The cost of the floor today.** It bills about 264 MB per unpaused second: at `k` = 2, about $0.0053 per unpaused hour. A 64 MB floor, matching ADR-20261027090015's `AgentChargeFloorMB`, would bill 72 MB: about $0.0014 per hour.

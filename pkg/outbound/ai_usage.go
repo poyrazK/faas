@@ -314,7 +314,7 @@ const AIUsageCallerSandboxExtract = "sandbox_extract"
 func appCaller(caller string) bool {
 	switch caller {
 	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
-		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, aiBatchReader:
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerContextSearch, aiBatchReader:
 		return false
 	}
 	return true

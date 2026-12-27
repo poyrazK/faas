@@ -185,7 +185,7 @@ func qualifyMCPProtocolInstance(ctx context.Context, client *api.Client, slug, d
 		Timeout: timeout, Transport: transport,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	report = qualifyMCPProtocolClient(ctx, probe, role, version, name)
+	report = qualifyMCPProtocolClient(ctx, probe, role, version, name, !role.gatewayDecides)
 	if transport.protocolErr != nil && report.Qualified {
 		report.Qualified = false
 		report.Error = transport.protocolErr.Error()
@@ -193,7 +193,11 @@ func qualifyMCPProtocolInstance(ctx context.Context, client *api.Client, slug, d
 	return report
 }
 
-func qualifyMCPProtocolClient(ctx context.Context, probe *mcphosting.Client, role mcpReleaseRole, version, name string) mcpRoleProtocolReport {
+// qualifyMCPProtocolClient checks one role. checkRejection also sends missing,
+// malformed and insufficient tokens. It is off for an exact replica whose
+// gateway decides: the probe skips the gateway, so the replica admits them all,
+// and the same checks run against the public endpoint instead.
+func qualifyMCPProtocolClient(ctx context.Context, probe *mcphosting.Client, role mcpReleaseRole, version, name string, checkRejection bool) mcpRoleProtocolReport {
 	report := mcpRoleProtocolReport{Name: name, ProtocolVersion: version}
 	var baseline *mcphosting.Contract
 	if role.contract.Version == 2 {
@@ -214,7 +218,11 @@ func qualifyMCPProtocolClient(ctx context.Context, probe *mcphosting.Client, rol
 	report.ResourceTemplates, report.Prompts = validation.ResourceTemplates, validation.Prompts
 	if role.Authorization != nil {
 		catalog := validation.Catalog
-		report.Authorization = probe.CheckAuthorization(ctx, role.Authorization.AuthorizationExpectations, catalog, role.Authorization.insufficientToken)
+		if checkRejection {
+			report.Authorization = probe.CheckAuthorization(ctx, role.Authorization.AuthorizationExpectations, catalog, role.Authorization.insufficientToken)
+		} else {
+			report.Authorization = mcphosting.CheckAuthorizationVisibility(role.Authorization.AuthorizationExpectations, catalog)
+		}
 		if !mcpAuthorizationChecksPassed(report.Authorization) {
 			report.Error = "role authorization rejection or catalog visibility expectations failed"
 			return report
@@ -248,7 +256,7 @@ func qualifyMCPProtocolEndpoint(ctx context.Context, endpoint string, role mcpRe
 		Timeout: timeout, Transport: transport,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	report = qualifyMCPProtocolClient(ctx, probe, role, version, name)
+	report = qualifyMCPProtocolClient(ctx, probe, role, version, name, true)
 	if transport.protocolErr != nil && report.Qualified {
 		report.Qualified = false
 		report.Error = transport.protocolErr.Error()

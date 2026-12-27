@@ -1910,7 +1910,7 @@ var cliCommands = []cliCommand{
 				}},
 			}},
 			{Name: "enroll", Short: "Enroll a declared update-only table", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "table", Value: "TABLE", Req: true, Short: "qualified table"}, {Name: "fields", Value: "COLUMNS", Req: true, Short: "comma-separated repairable columns"}}},
-			{Name: "serve", Short: "Start an authenticated operator executor and review UI", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "scope-file", Value: "PATH", Req: true, Short: "fixed authenticated executor scope"}, {Name: "actor", Value: "NAME", Req: true, Short: "recorded operator identity"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "listen", Value: "ADDRESS", Short: "default 127.0.0.1:8796"}, {Name: "pg-dump", Value: "PATH", Short: "pg_dump executable"}, {Name: "checks-file", Value: "PATH", Short: "reviewed SQL SELECT returning one boolean"}, {Name: "checks-policy-file", Value: "PATH", Short: "version 1 JSON policy containing named SQL checks"}, {Name: "managed-coordinator", Short: "trust the managed API approval actor"}, {Name: "sandbox-image", Value: "IMAGE", Short: "pre-pulled digest-pinned PostgreSQL image"}}},
+			{Name: "serve", Short: "Start an authenticated operator executor and review UI", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "scope-file", Value: "PATH", Req: true, Short: "fixed authenticated executor scope"}, {Name: "actor", Value: "NAME", Req: true, Short: "recorded operator identity"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "listen", Value: "ADDRESS", Short: "default 127.0.0.1:8796"}, {Name: "pg-dump", Value: "PATH", Short: "pg_dump executable"}, {Name: "checks-file", Value: "PATH", Short: "reviewed SQL SELECT returning one boolean"}, {Name: "checks-policy-file", Value: "PATH", Short: "version 1 JSON policy containing named SQL checks"}, {Name: "snapshot-exclude-tables", Value: "TABLES", Short: "comma-separated tables the rehearsal snapshot leaves out"}, {Name: "managed-coordinator", Short: "trust the managed API approval actor"}, {Name: "sandbox-image", Value: "IMAGE", Short: "pre-pulled digest-pinned PostgreSQL image"}}},
 			{Name: "plan", Positionals: []string{"<operation-id>"}, Short: "Prepare an immutable candidate/conflict plan", Flags: []cliFlag{{Name: "repair-operation", Value: "UUID", Short: "saved identity required for hosted preparation"}, {Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}}},
 			{Name: "get", Positionals: []string{"<plan-id>"}, Short: "Inspect a plan and its durable apply receipt", Flags: []cliFlag{{Name: "source", Value: "UUID", Short: "original source for read-only hosted recovery after execution history expires"}, {Name: "environment", Value: "NAME", Short: "configured environment with --source"}, {Name: "customer", Value: "UUID", Short: "configured customer with --source; empty selects account scope"}, {Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}}},
 			{Name: "validate", Positionals: []string{"<plan-id>"}, Short: "Read current drift without changing a saved plan or approval", Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "digest", Value: "SHA256", Req: true, Short: "exact plan digest"}}},
@@ -2449,6 +2449,7 @@ var cliCommands = []cliCommand{
 			{Name: "request-timeout", Group: "Queues and timeouts", Short: "set per-app request timeout in seconds", Value: "SEC"},
 			{Name: "function-concurrency", Group: "Resources and scaling", Short: "set requests one Node/Python function worker serves at once", Value: "N"},
 			{Name: "revision-pin-ttl", Group: "Queues and timeouts", Short: "revision pin lifetime; 0 disables, maximum 168h", Value: "DURATION"},
+			{Name: "old-tab-protection", Group: "Releases", Short: "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl", Bool: true, ClosedSet: []string{"true", "false"}},
 			{Name: "require-signed", Group: "Access and security", Short: "require signed images on deploy", Value: "true|false", ClosedSet: []string{"true", "false"}},
 			{Name: "security-policy", Group: "Access and security", Short: "deploy posture policy", ClosedSet: []string{"off", "warn", "enforce"}},
 			{Name: "basic-user", Group: "Access and security", Short: "basic-auth username (required with --public-auth=basic)", Value: "USER"},
@@ -3711,6 +3712,10 @@ var cliCommands = []cliCommand{
 				{Name: "rollout", Value: "balanced", Short: "start a comparison repair at 1% and gate advancement on its original GET"},
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
+			}},
+			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
+				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
 			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
@@ -6062,7 +6067,7 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "preinstalled dependencies (data requires python313)", Value: "P", ClosedSet: []string{"standard", "python-data-v1"}},
 			{Name: "runtime", Short: "runtime (node22|node24|python312|python313)", Value: "R", ClosedSet: []string{"node22", "node24", "python312", "python313"}},
 			{Name: "source", Short: "inline source code", Value: "CODE"},
-			{Name: "file", Short: "source file (regular file only)", Value: "PATH"},
+			{Name: "file", Short: "source file (regular file only); on Node a .ts file runs as TypeScript", Value: "PATH"},
 			{Name: "input", Short: "JSON input (inline | @file | -)", Value: "J|@file|-"},
 			{Name: "timeout-ms", Short: "execution timeout", Value: "N"},
 			{Name: "memory-mb", Short: "memory limit", Value: "N"},
@@ -6448,6 +6453,15 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{{Name: "out", Short: "create a new local path here", Value: "PATH", Req: true},
 					{Name: "directory", Short: "export a directory and its contents", Bool: true}},
 				Examples: []string{"gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory"}},
+			{Name: "folder", Short: "Save a workspace folder and mount copies of it in other sessions", Subcommands: []cliSub{
+				{Name: "save", Short: "Save one workspace folder as a snapshot", Positionals: []string{"<id>", "<path>"},
+					Notes:    []string{"Prints the snapshot ID. Snapshots expire after the plan's retention and count toward its snapshot storage."},
+					Examples: []string{"gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules"}},
+				{Name: "mount", Short: "Unpack a saved folder into a running session", Positionals: []string{"<id>", "<snapshot-id>"},
+					Flags:    []cliFlag{{Name: "to", Short: "new or empty directory inside the sandbox workspace", Value: "PATH", Req: true}},
+					Notes:    []string{"The session gets its own writable copy. Its changes never reach the snapshot or another session."},
+					Examples: []string{"gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules"}},
+			}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -6495,8 +6509,9 @@ var cliCommands = []cliCommand{
 				{Name: "on-conflict", Short: "a path changed in both sessions: fail (default), from (take the first session's) or to (keep the second's)", Value: "POLICY", ClosedSet: []string{"fail", "from", "to"}},
 				{Name: "only", Short: "take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since", Value: "[VERSION=]PATH"},
 				{Name: "allow-deletes", Short: "delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops", Bool: true},
+				{Name: "merge", Short: "merge a text file edited in both sessions when the edits are on different lines (default true)", Bool: true},
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
-			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
+			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
@@ -6602,6 +6617,16 @@ var cliCommands = []cliCommand{
 					{Name: "sync", Short: "Read the branch's newest commit now", Positionals: []string{"<name>"}, Flags: []cliFlag{
 						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
 					}},
+					{Name: "checks", Short: "Run a suite on every pull request that changes the package, as a GitHub check", Subcommands: []cliSub{
+						{Name: "set", Short: "Turn the checks on, or replace the suite", Positionals: []string{"<name>"}, Flags: []cliFlag{
+							{Name: "file", Short: "the suite file: checkpoint and run, or agent, and tasks", Value: "SUITE.yaml", Req: true},
+							{Name: "max-cost", Short: "model cost in USD that all checks of one pull request may use (default 2)", Value: "USD"},
+						}, Notes: []string{
+							"The suite runs for the package before the pull request and for the one it changes to. Only model calls through the Gregale AI gateway count toward --max-cost.",
+						}, Examples: []string{"gregale agent package checks set shop --file suite.yaml --max-cost 5"}},
+						{Name: "show", Short: "Show the settings and newest checks, or one check with its trials", Positionals: []string{"<name>", "[<id>]"}},
+						{Name: "off", Short: "Turn the checks off and cancel those that run", Positionals: []string{"<name>"}},
+					}},
 					{Name: "disconnect", Short: "Stop following the branch; the versions stay", Positionals: []string{"<name>"}},
 				}},
 				{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
@@ -6621,10 +6646,21 @@ var cliCommands = []cliCommand{
 				{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 				}, Examples: []string{"gregale agent package read frontend instructions/ui.md"}},
-				{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
+				{Name: "search", Short: "Search a version's resolution by keyword, and by meaning if it is on", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 					{Name: "limit", Short: "most hits to show", Value: "N"},
+					{Name: "keyword", Short: "use keywords only", Bool: true},
 				}, Examples: []string{"gregale agent package search frontend mobile navigation"}},
+				// ADR-20261218233807 amendment 13.
+				{Name: "semantic", Short: "Search a package by meaning, with your own AI integration", Subcommands: []cliSub{
+					{Name: "enable", Short: "Turn it on and index the live version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "integration", Short: "the ID of an OpenAI or Gemini integration", Value: "INTEGRATION_ID", Req: true},
+						{Name: "model", Short: "the embedding model", Value: "MODEL", Req: true},
+					}, Notes: []string{"The package's files and its searches are sent to that provider, on your key."},
+						Examples: []string{"gregale agent package semantic enable shop --integration 6f1c... --model text-embedding-3-small"}},
+					{Name: "status", Short: "Show how much of the live version is indexed", Positionals: []string{"<name>"}},
+					{Name: "disable", Short: "Search with keywords only", Positionals: []string{"<name>"}},
+				}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
@@ -7336,6 +7372,18 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+			{Name: "export", Short: "Write an agent's test cases as Harbor tasks", Positionals: []string{"<name>"},
+				Notes: []string{
+					"Each task has the case's prompt, inputs and checkout, and gives the reward 1 when its checks pass. Any Harbor agent can run it.",
+					"It needs no login. The code of a checkout comes from the local repository, or from GitHub with your Git credentials.",
+				},
+				Flags: []cliFlag{
+					{Name: "case", Short: "export only this case", Value: "NAME"},
+					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
+					{Name: "output", Short: "directory for the tasks (default harbor-tasks)", Value: "DIR"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
@@ -8413,6 +8461,14 @@ var cliCommands = []cliCommand{
 				{Name: "get", Short: "Show a saved insight, its schedule and last scheduled run", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 				{Name: "run", Short: "Run a saved insight now, or export it as CSV", Positionals: []string{"<key>"}, Flags: append(insightCohortMetaScope(),
 					cliFlag{Name: "format", Short: "table (default), json or csv", Value: "FORMAT"})},
+				{Name: "compare", Short: "Compare a saved funnel before and after a deploy", Positionals: []string{"<key>"}, Notes: []string{
+					"Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too."}, Examples: []string{
+					"gregale insight saved compare checkout-conv --app web --project shop",
+					"gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "app", Short: "the app whose deploy to compare around", Value: "SLUG", Req: true},
+					cliFlag{Name: "deployment", Short: "deployment ID (default the app's latest deploy)", Value: "ID"},
+					cliFlag{Name: "segment-property", Short: "break the change down by this property of the first step's event", Value: "KEY"},
+					cliFlag{Name: "save", Short: "save the result to Release reviews", Bool: true})},
 				{Name: "delete", Short: "Delete a saved insight; its digests and alert stop", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 			}},
 			{Name: "keys", Short: "Create ingest keys to send events from any backend or browser", Notes: []string{
