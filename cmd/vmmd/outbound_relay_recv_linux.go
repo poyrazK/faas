@@ -88,7 +88,7 @@ func (r *OutboundRelayReceiver) warnUnconfigured(instance string) {
 // writeOutboundRelayUnavailable answers the app's first HTTP request with an
 // RFC 7807 503. It reads the request head first (bounded) so closing does not
 // reset the connection over unread bytes and discard the response.
-func writeOutboundRelayUnavailable(conn net.Conn, identityMissing bool) {
+func writeOutboundRelayUnavailable(conn net.Conn, detail string) {
 	_ = conn.SetDeadline(time.Now().Add(outboundRelayUnavailableDeadline))
 	head := make([]byte, 0, 1024)
 	buf := make([]byte, 1024)
@@ -99,16 +99,16 @@ func writeOutboundRelayUnavailable(conn net.Conn, identityMissing bool) {
 			break
 		}
 	}
-	detail := "Managed outbound integrations are not available on this node: its workload identity is not configured."
-	if !identityMissing {
-		detail = "Managed outbound integrations are not available on this node: no outbound gateway is configured."
-	}
 	body := `{"type":"about:blank","title":"Outbound integrations unavailable","status":503,"code":"outbound_relay_unavailable","detail":"` + detail + `"}`
 	_, _ = io.WriteString(conn, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nConnection: close\r\nContent-Length: "+
 		strconv.Itoa(len(body))+"\r\n\r\n"+body)
 }
 
 const (
+	outboundRelayNoIdentity = "Managed outbound integrations are not available on this node: its workload identity is not configured."
+	outboundRelayNoGateway  = "Managed outbound integrations are not available on this node: no outbound gateway is configured."
+	outboundRelayNoAnswer   = "The outbound gateway is not answering. The request was not sent, so it is safe to retry."
+
 	outboundRelayUnavailableDeadline = 2 * time.Second
 	outboundRelayUnavailableMaxHead  = 16 << 10
 )
@@ -136,17 +136,20 @@ func (r *OutboundRelayReceiver) handleGuestStream(instance string, guest net.Con
 		// outboundd target. Tell the app instead of dropping the connection,
 		// so the failure is visible to the customer and in vmmd's log.
 		r.warnUnconfigured(instance)
-		writeOutboundRelayUnavailable(guest, r.signer == nil)
+		detail := outboundRelayNoGateway
+		if r.signer == nil {
+			detail = outboundRelayNoIdentity
+		}
+		writeOutboundRelayUnavailable(guest, detail)
 		return "", nil
 	}
 	preamble, err := r.relayPreamble(instance)
 	if err != nil {
 		return "protocol", err
 	}
-	dialCtx, cancel := context.WithTimeout(r.ctx, outboundRelayDialTimeout)
-	upstream, err := r.dial(dialCtx)
-	cancel()
+	upstream, err := r.dial(r.ctx)
 	if err != nil {
+		writeOutboundRelayUnavailable(guest, outboundRelayNoAnswer)
 		return "write", fmt.Errorf("outbound relay: dial outboundd: %w", err)
 	}
 	defer func() { _ = upstream.Close() }()

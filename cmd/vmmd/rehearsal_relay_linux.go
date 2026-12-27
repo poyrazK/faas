@@ -106,7 +106,7 @@ func (r *OutboundRelayReceiver) forwardRehearsalRequest(w http.ResponseWriter, r
 			if err != nil {
 				return nil, err
 			}
-			if err = conn.SetWriteDeadline(time.Now().Add(outboundRelayDialTimeout)); err == nil {
+			if err = conn.SetWriteDeadline(time.Now().Add(outboundRelayPreambleTimeout)); err == nil {
 				err = relaywire.Write(conn, relaywire.Preamble{Assertion: token.BearerValue(), RecorderRequestID: requestID})
 			}
 			if err == nil {

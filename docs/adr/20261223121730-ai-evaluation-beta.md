@@ -110,6 +110,7 @@ streaming):
   stop that canary and launch another.
 - **Production has no second host.** outboundd runs on the control plane and
   vmmd takes one relay target, so AI calls fail until outboundd is back.
+  ADR-989 amendment 1 has vmmd wait out a restart and accept several targets.
 
 **Under load** (`TestAIGatewayLoad`, two hosts, 32 callers of one integration):
 no failed call, no lost or double settlement. The gateway added about 10 ms to

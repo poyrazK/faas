@@ -569,6 +569,12 @@ assertions with it, and outboundd verifies them against its JWKS (see
 
   Single-box hosts set the target to the Unix socket path and need no leaf.
 
+  The target can list several gateways, separated by commas, in order of
+  preference. vmmd uses the first that answers. If none does, it keeps trying
+  for up to 10 seconds, which covers an outboundd restart, and then the app gets
+  `503 outbound_relay_unavailable`. vmmd logs `gateway is not answering` and
+  `gateway answers again` once per change.
+
 Turn on the control plane first, then the compute nodes. Each later run of
 the roles, and the scheduled `pki_renew.yml`, renews a leaf that has less
 than 30 days left. By hand,

@@ -74,7 +74,7 @@ func TestOutboundRelayUnconfiguredAnswers503(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		writeOutboundRelayUnavailable(host, true)
+		writeOutboundRelayUnavailable(host, outboundRelayNoIdentity)
 		_ = host.Close()
 	}()
 	if _, err := io.WriteString(app, "POST /v1/outbound/x HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
