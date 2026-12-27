@@ -66,7 +66,7 @@ func TestAgentRunStart(t *testing.T) {
 		t.Error("a judge's text reached the terminal raw")
 	}
 	out.Reset()
-	if code := cmdAgents([]string{"runs", "get", "run-1"}); code != 0 || !strings.Contains(out.String(), "Run run-1 of fixer v2: succeeded") || !strings.Contains(out.String(), "c-1") {
+	if code := cmdAgents([]string{"runs", "get", "run-1"}); code != 0 || !strings.Contains(out.String(), "fixer version 2") || !strings.Contains(out.String(), "c-1") {
 		t.Errorf("get: %d %s", code, out.String())
 	}
 }

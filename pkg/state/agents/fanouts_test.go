@@ -701,6 +701,12 @@ func TestFanoutIsOneRunToTheRest(t *testing.T) {
 	if err != nil || stats.Finished != 2 || stats.Failed != 1 || stats.SpentMillicents != 2650 {
 		t.Errorf("a rollout sees %+v %v", stats, err)
 	}
+	r.exec(`SELECT append_agent_run_event($1::uuid, $2::uuid, 'tool_finished', '{"tool":"web_fetch","status":"ok"}', 1000)`, winner, account)
+	compared, err := r.s.Stats(ctx, account, "triage", time.Now().Add(-time.Hour))
+	if err != nil || compared.Runs != 2 || len(compared.Versions) != 1 || compared.Versions[0].Succeeded != 1 || compared.Versions[0].Failed != 1 ||
+		compared.Versions[0].ModelSpendMillicents != 2650 || len(compared.Tools) != 1 {
+		t.Errorf("the stats see %+v %v", compared, err)
+	}
 }
 
 // A follow-up about the same pull request goes on from the winner, never

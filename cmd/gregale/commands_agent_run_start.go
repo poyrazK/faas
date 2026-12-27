@@ -18,7 +18,6 @@ import (
 
 const (
 	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|judge] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
-	agentRunGetUsage   = "usage: gregale agent run get <run-id> [--json]"
 )
 
 type agentRunStartOptions struct {
@@ -130,41 +129,6 @@ func (o agentRunStartOptions) fanout() (*api.AgentFanout, error) {
 	var err error
 	f.AIBudgetMillicents, err = gregalemanifest.AgentUSDMillicents("--fanout-budget", o.budget)
 	return f, err
-}
-
-// cmdAgentRunGet shows a run, and the candidates of one that fans out.
-func cmdAgentRunGet(args []string) int {
-	fs := newFlagSet("agents runs get", flag.ContinueOnError)
-	if err := parseInterspersed(fs, args); err != nil {
-		return 1
-	}
-	if fs.NArg() != 1 || fs.Arg(0) == "" {
-		PrintUsage(os.Stderr, agentRunGetUsage, "agents")
-		return 1
-	}
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
-	}
-	run, err := client.GetAgentRun(context.Background(), fs.Arg(0))
-	if err != nil {
-		return printErr("Could not read the run", err)
-	}
-	if jsonOutput {
-		return jsonOut(writeJSON(run))
-	}
-	_, _ = fmt.Fprintf(osStdout, "Run %s of %s v%d: %s\n", terminalSafe(run.ID), terminalSafe(run.Agent), run.AgentVersion, terminalSafe(run.State))
-	if run.Outcome != nil {
-		_, _ = fmt.Fprintf(osStdout, "%s %s\n", terminalSafe(run.Outcome.Code), terminalSafe(run.Outcome.Message))
-	}
-	if m := run.FanoutMember; m != nil {
-		_, _ = fmt.Fprintf(osStdout, "%s of run %s\n", terminalSafe(m.Role), terminalSafe(m.RunID))
-	}
-	if u := run.Usage; u != nil {
-		_, _ = fmt.Fprintf(osStdout, "model spend %s, %d model call(s), %d tool call(s)\n", financialMoney(u.ModelSpendMillicents), u.ModelCalls, u.ToolCalls)
-	}
-	printAgentRunFanout(osStdout, run.Fanout)
-	return 0
 }
 
 // printAgentRunFanout lists the candidates; reasons are text agents wrote.

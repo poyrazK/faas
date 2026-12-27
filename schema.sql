@@ -32363,6 +32363,26 @@ $$;
 
 
 --
+-- Name: queue_agent_trace_export(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_agent_trace_export() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    INSERT INTO agent_trace_exports (destination_id, run_id, ready_at)
+    SELECT d.id, NEW.id, now() + interval '15 seconds'
+      FROM agent_trace_destinations d
+     WHERE d.account_id = NEW.account_id AND d.enabled
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: queue_release_event_routing_recovery_notice(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -44637,6 +44657,48 @@ CREATE TABLE public.agent_task_charges (
 
 
 --
+-- Name: agent_trace_destinations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_destinations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    preset text DEFAULT ''::text NOT NULL,
+    endpoint text NOT NULL,
+    auth text DEFAULT 'none'::text NOT NULL,
+    auth_header text DEFAULT ''::text NOT NULL,
+    secret_group text DEFAULT ''::text NOT NULL,
+    secret_key text DEFAULT ''::text NOT NULL,
+    headers jsonb DEFAULT '{}'::jsonb NOT NULL,
+    include_content boolean DEFAULT false NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    sent_total bigint DEFAULT 0 NOT NULL,
+    dropped_total bigint DEFAULT 0 NOT NULL,
+    lease_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    failing_since timestamp with time zone,
+    last_success_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_trace_destinations_chk CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048) AND (auth = ANY (ARRAY['none'::text, 'bearer'::text, 'basic'::text, 'header'::text])) AND ((auth = 'header'::text) = (auth_header <> ''::text)) AND ((auth = 'none'::text) = (secret_group = ''::text)) AND ((secret_group = ''::text) = (secret_key = ''::text)) AND (jsonb_typeof(headers) = 'object'::text) AND (sent_total >= 0) AND (dropped_total >= 0) AND (char_length(last_error) <= 512)))
+);
+
+
+--
+-- Name: agent_trace_exports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_exports (
+    destination_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    ready_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: agent_undo_records; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44697,8 +44759,8 @@ CREATE TABLE public.agent_versions (
     rollout jsonb,
     memory jsonb,
     checkpoints boolean DEFAULT false NOT NULL,
-    fanout jsonb,
     offer json,
+    fanout jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
@@ -88963,6 +89025,30 @@ ALTER TABLE ONLY public.agent_task_charges
 
 
 --
+-- Name: agent_trace_destinations agent_trace_destinations_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_destinations
+    ADD CONSTRAINT agent_trace_destinations_account_id_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: agent_trace_destinations agent_trace_destinations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_destinations
+    ADD CONSTRAINT agent_trace_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_trace_exports agent_trace_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_exports
+    ADD CONSTRAINT agent_trace_exports_pkey PRIMARY KEY (destination_id, run_id);
+
+
+--
 -- Name: agent_undo_records agent_undo_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -109822,6 +109908,34 @@ CREATE INDEX agent_task_charges_mission_idx ON public.agent_task_charges USING b
 
 
 --
+-- Name: agent_trace_destinations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_destinations_due_idx ON public.agent_trace_destinations USING btree (next_attempt_at) WHERE enabled;
+
+
+--
+-- Name: agent_trace_exports_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_exports_created_idx ON public.agent_trace_exports USING btree (created_at);
+
+
+--
+-- Name: agent_trace_exports_ready_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_exports_ready_idx ON public.agent_trace_exports USING btree (destination_id, ready_at);
+
+
+--
+-- Name: agent_trace_exports_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_exports_run_idx ON public.agent_trace_exports USING btree (run_id);
+
+
+--
 -- Name: agent_undo_records_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -125951,6 +126065,13 @@ CREATE TRIGGER agent_run_outputs_blank_erased BEFORE INSERT ON public.agent_run_
 
 
 --
+-- Name: agent_runs agent_runs_queue_trace_export; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_runs_queue_trace_export AFTER UPDATE ON public.agent_runs FOR EACH ROW WHEN (((new.finished_at IS NOT NULL) AND (old.finished_at IS NULL))) EXECUTE FUNCTION public.queue_agent_trace_export();
+
+
+--
 -- Name: agent_runs agent_runs_record_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -137080,6 +137201,30 @@ ALTER TABLE ONLY public.agent_task_charges
 
 ALTER TABLE ONLY public.agent_task_charges
     ADD CONSTRAINT agent_task_charges_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_destinations agent_trace_destinations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_destinations
+    ADD CONSTRAINT agent_trace_destinations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_exports agent_trace_exports_destination_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_exports
+    ADD CONSTRAINT agent_trace_exports_destination_id_fkey FOREIGN KEY (destination_id) REFERENCES public.agent_trace_destinations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_exports agent_trace_exports_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_exports
+    ADD CONSTRAINT agent_trace_exports_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
