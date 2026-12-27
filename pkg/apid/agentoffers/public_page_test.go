@@ -158,7 +158,7 @@ func (c *fakeCards) Card(context.Context, state.Account, string) (*api.ProductPa
 }
 
 func publicFake() *fake {
-	return &fake{extras: extras{page: state.AgentSellerPage{SellerName: "Acme"}, publicExtras: publicExtras{
+	return &fake{status: state.AccountActive, extras: extras{page: state.AgentSellerPage{SellerName: "Acme"}, publicExtras: publicExtras{
 		public: &agentstore.PublicPage{AccountID: "seller", Slug: "acme", SignupPlanID: signupPlan, SignupsPerDay: 50}}}}
 }
 
