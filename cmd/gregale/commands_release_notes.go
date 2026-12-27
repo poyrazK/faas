@@ -90,7 +90,7 @@ func requestReleaseNotesSummary(ctx context.Context, client *api.Client, id stri
 		}
 	}
 	if out.State == api.ReleaseNotesSummaryFailed && out.ErrorCode == api.ReleaseNotesSummaryNotStarted {
-		return errors.New("Gregale could not start the summary in time; it cost nothing and does not count toward your daily limit. Run the command again")
+		return errors.New("the summary did not start in time; it cost nothing and does not count toward your daily limit, so run the command again")
 	}
 	if out.State == api.ReleaseNotesSummaryFailed {
 		return fmt.Errorf("model %s wrote no summary (%s); check the AI allowance with `gregale ai credit`, or name another --model", out.Model, out.ErrorCode)
