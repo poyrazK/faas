@@ -153,40 +153,66 @@ func startAgentDaemons(t *testing.T, h *Harness, bin, dbURL string, which Which,
 // StopAgentd stops agentd with sig and reaps it: SIGTERM as a release does,
 // SIGKILL as a crash. StartAgentd starts it again.
 func (h *Harness) StopAgentd(sig syscall.Signal, timeout time.Duration) error {
+	return h.stopDaemon("agentd", sig, timeout)
+}
+
+// StartAgentd starts agentd again as the harness first did.
+func (h *Harness) StartAgentd() error {
+	if err := h.startDaemonAgain("agentd"); err != nil {
+		return err
+	}
+	waitTCP(h.T, h.agentdMetricsAddr, 30*time.Second)
+	return nil
+}
+
+// StopOutboundd stops outboundd as a release does, so a test can claim the
+// runs its worker would. StartOutboundd starts it again.
+func (h *Harness) StopOutboundd(timeout time.Duration) error {
+	return h.stopDaemon("outboundd", syscall.SIGTERM, timeout)
+}
+
+// StartOutboundd starts outboundd again as the harness first did.
+func (h *Harness) StartOutboundd() error {
+	if err := h.startDaemonAgain("outboundd"); err != nil {
+		return err
+	}
+	waitUnix(h.T, h.AgentDaemons.RelaySock, 30*time.Second)
+	return nil
+}
+
+func (h *Harness) stopDaemon(name string, sig syscall.Signal, timeout time.Duration) error {
 	for _, p := range h.procs {
-		if p.Process == nil || p.ProcessState != nil || filepath.Base(p.Path) != "agentd" {
+		if p.Process == nil || p.ProcessState != nil || filepath.Base(p.Path) != name {
 			continue
 		}
 		h.markDaemonStopped(p)
 		if err := p.Process.Signal(sig); err != nil {
-			return fmt.Errorf("e2etest: signal agentd: %w", err)
+			return fmt.Errorf("e2etest: signal %s: %w", name, err)
 		}
 		late := time.AfterFunc(timeout, func() { _ = p.Process.Kill() })
 		err := p.Wait()
 		var exit *exec.ExitError
 		if err != nil && !errors.As(err, &exit) {
-			return fmt.Errorf("e2etest: reap agentd: %w", err)
+			return fmt.Errorf("e2etest: reap %s: %w", name, err)
 		}
 		if !late.Stop() {
-			return fmt.Errorf("e2etest: agentd did not stop within %s", timeout)
+			return fmt.Errorf("e2etest: %s did not stop within %s", name, timeout)
 		}
 		return nil
 	}
-	return errors.New("e2etest: live agentd not found")
+	return fmt.Errorf("e2etest: live %s not found", name)
 }
 
-// StartAgentd starts agentd again as the harness first did.
-func (h *Harness) StartAgentd() error {
+func (h *Harness) startDaemonAgain(name string) error {
 	for i, p := range h.procs {
-		if filepath.Base(p.Path) != "agentd" || p.ProcessState == nil {
+		if filepath.Base(p.Path) != name || p.ProcessState == nil {
 			continue
 		}
 		h.retired = append(h.retired, p)
-		h.procs[i] = startProc(h.T, h.BinDir, "agentd", p.Env)
-		waitTCP(h.T, h.agentdMetricsAddr, 30*time.Second)
+		h.procs[i] = startProc(h.T, h.BinDir, name, p.Env)
 		return nil
 	}
-	return errors.New("e2etest: stopped agentd not found")
+	return fmt.Errorf("e2etest: stopped %s not found", name)
 }
 
 func startOutboundd(t *testing.T, h *Harness, bin, dbURL string, extraEnv []string) {
