@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -88,6 +89,34 @@ func (h agentOffersHost) OffersOn(acct state.Account) bool {
 		h.s.capGate.Enabled(agentOffersCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}))
 }
 
+func (h agentOffersHost) ChatOn(acct state.Account) bool {
+	return h.s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
+}
+
+func (h agentOffersHost) StoreRunFiles(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error {
+	return h.s.agentAPI.StoreInputArchive(ctx, accountID, source, archive)
+}
+
+func (h agentOffersHost) RemoveRunFiles(ctx context.Context, accountID, digest string) error {
+	return h.s.agentAPI.RemoveInputArchive(ctx, accountID, digest)
+}
+
+func (h agentOffersHost) Webhooks() state.CustomerAgentWebhookStore {
+	store, _ := h.s.store.(state.CustomerAgentWebhookStore)
+	return store
+}
+
+func (h agentOffersHost) CheckWebhookURL(ctx context.Context, rawURL string) *api.Problem {
+	if prob := validateWebhookURL(rawURL); prob != nil {
+		return prob
+	}
+	return webhookTargetProblem(resolveAndCheckEgress(ctx, rawURL))
+}
+
+func (h agentOffersHost) SealWebhookSecret(secret string) ([]byte, *api.Problem) {
+	return sealAccountReleaseWebhookSecret(secret)
+}
+
 func (h agentOffersHost) Connections() agentoffers.Connections {
 	if !h.s.tenantConnectionsOn() {
 		return nil
@@ -130,14 +159,17 @@ func (c agentPageConnections) End(ctx context.Context, accountID, tenantID, prov
 // agentCustomerWorkInterval is how late a scheduled run or an email may be.
 const agentCustomerWorkInterval = 30 * time.Second
 
-// runAgentCustomerWork starts due runs and sends run emails until ctx ends.
+// runAgentCustomerWork makes released offers current, starts due runs, sends
+// run emails and removes old uploads until ctx ends.
 // Every row it works on is claimed first, so each apid may run it.
 func (s *server) runAgentCustomerWork(ctx context.Context) {
 	t := time.NewTicker(agentCustomerWorkInterval)
 	defer t.Stop()
 	for {
+		s.agentOffers.ApplyReleasedOffers(ctx)
 		s.agentOffers.RunDueSchedules(ctx, time.Now)
 		s.agentOffers.SendRunNotices(ctx)
+		s.agentOffers.CleanUp(ctx)
 		select {
 		case <-ctx.Done():
 			return

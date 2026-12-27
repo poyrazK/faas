@@ -7060,7 +7060,7 @@ Revoke a sandbox job credential, including for queued jobs
 
 Save job definitions and run them by name
 
-`gregale sandbox job definition <list|get|set|run|delete>`
+`gregale sandbox job definition <list|get|set|import|run|delete>`
 
 ##### sandbox job definition list
 
@@ -7092,6 +7092,25 @@ Examples:
 
 ```sh
 gregale sandbox job definition set ci --file sandbox-job.json
+```
+
+##### sandbox job definition import
+
+Turn a GitHub Actions job into a job file, and list what does not carry over
+
+`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | GitHub Actions workflow file | required |
+| `--job <ID>` | job to convert (default the only one) |  |
+| `--repo <OWNER/REPO>` | GitHub repository for the printed trigger command |  |
+| `--out <PATH>` | new job file to write (default sandbox-job.json) |  |
+
+Examples:
+
+```sh
+gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api
 ```
 
 ##### sandbox job definition run

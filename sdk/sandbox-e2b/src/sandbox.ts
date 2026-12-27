@@ -1120,9 +1120,10 @@ export type SandboxCredential = {
    * token with package reads; hosts defaults to registry.npmjs.org. model
    * gives the session one AI gateway integration, with an access token as
    * the value. forward sends the requests `allow` names to your own HTTPS
-   * `url`, with placeholders and never a value.
+   * `url`, signed with the value, which is never sent. rules holds no value:
+   * only the requests `allow` names reach `hosts`.
    */
-  use?: 'broker' | 'npm' | 'model' | 'forward';
+  use?: 'broker' | 'npm' | 'model' | 'forward' | 'rules';
   /** The guest variable that holds the placeholder (broker only). */
   env?: string;
   /** Where the value may go: api.example.com, or *.example.com. */
@@ -1133,7 +1134,7 @@ export type SandboxCredential = {
   integration?: string;
   /** Where forwarded requests go (forward only). */
   url?: string;
-  /** A secret group value; give this or value. */
+  /** A secret group value; give this or value, and neither with use rules. */
   secret?: { group: string; key: string };
   /** The value itself, sealed at once and never returned. */
   value?: string;
