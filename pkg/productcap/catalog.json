@@ -164,6 +164,20 @@
       ]
     },
     {
+      "id": "agent-sdk",
+      "name": "Agents in TypeScript",
+      "category": "runtime",
+      "description": "Write a hosted agent, its tools and its settings in TypeScript.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261226200000-agents-in-typescript",
+      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgentCode",
+      "parent": "agents-as-code",
+      "settings": [
+        "manifest.agents.code"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -274,20 +288,6 @@
         "agents test",
         "agents tests",
         "agents validate"
-      ]
-    },
-    {
-      "id": "agent-sdk",
-      "name": "Agents in TypeScript",
-      "category": "runtime",
-      "description": "Write a hosted agent, its tools and its settings in TypeScript.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261226200000-agents-in-typescript",
-      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgentCode",
-      "parent": "agents-as-code",
-      "settings": [
-        "manifest.agents.code"
       ]
     },
     {

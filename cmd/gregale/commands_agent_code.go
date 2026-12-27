@@ -97,7 +97,7 @@ func readAgentCode(ctx context.Context, dir string, a gregalemanifest.AgentConfi
 	if err := bundleAgentCode(ctx, dir, a.Code, out); err != nil {
 		return a, nil, fmt.Errorf("agents.%s: %w", a.Name, err)
 	}
-	limited, cancel := context.WithTimeout(ctx, api.AgentDefinitionReadSec*time.Second)
+	limited, cancel := context.WithTimeout(ctx, time.Duration(api.AgentDefinitionReadSec)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(limited, "node", out, "definition")
 	cmd.Dir, cmd.Env = filepath.Dir(out), agentCodeEnv()
