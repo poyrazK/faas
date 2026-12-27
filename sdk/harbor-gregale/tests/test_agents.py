@@ -47,6 +47,13 @@ class ClaudeCodeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("apt-get install" in c and "npm" in c for c in harbors), harbors)
         self.assertTrue(any("bootstrap.sh" in c for c in commands))
 
+    async def test_results_name_it_apart_from_harbors(self):
+        ours, _ = await self.installed(AgentConfig(import_path="harbor_gregale.agents:ClaudeCode", model_name="anthropic/claude-haiku-5-5"))
+        harbors, _ = await self.installed(AgentConfig(name="claude-code", model_name="anthropic/claude-haiku-5-5"))
+        self.assertEqual((ours.to_agent_info().name, harbors.to_agent_info().name), ("claude-code-without-node", "claude-code"))
+        self.assertEqual(ours.to_agent_info().model_info, harbors.to_agent_info().model_info)
+        self.assertEqual(ours.name(), "claude-code")
+
     async def test_a_pinned_version_is_kept(self):
         _, commands = await self.installed(AgentConfig(import_path="harbor_gregale.agents:ClaudeCode", model_name="anthropic/claude-haiku-5-5", kwargs={"version": "2.1.0"}))
         self.assertTrue(any("bash -s -- 2.1.0" in c for c in commands), commands)

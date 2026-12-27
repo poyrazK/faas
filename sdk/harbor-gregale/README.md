@@ -64,7 +64,7 @@ harbor run -p path/to/tasks --agent-import-path harbor_gregale.agents:ClaudeCode
   -m anthropic/claude-haiku-5-5 --env harbor_gregale:GregaleEnvironment
 ```
 
-In four Terminal-Bench images on Gregale on 2026-12-26, the install took 16–21 s instead of 48–78 s. Keep Harbor's agent when the agent should find `node` or `npx` in an image that lacks them, for example to start an MCP server, and do not compare scores between the two: the agent has other tools at hand.
+In four Terminal-Bench images on Gregale on 2026-12-26, the install took 16–21 s instead of 48–78 s. Keep Harbor's agent when the agent should find `node` or `npx` in an image that lacks them, for example to start an MCP server, and do not compare scores between the two: the agent has other tools at hand. Results and score cards name this one `claude-code-without-node`.
 
 To skip the install as well, do it once and start each trial from the saved sandbox:
 
