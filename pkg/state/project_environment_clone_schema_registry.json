@@ -26562,6 +26562,54 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_public_pages",
+    "columns": [
+      "account_id",
+      "signup_plan_id",
+      "signups_per_day",
+      "slug",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_signup_links",
+    "columns": [
+      "account_id",
+      "created_at",
+      "email",
+      "expires_at",
+      "id",
+      "link_sha256",
+      "new_customer",
+      "subject_sha256",
+      "used_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_logins",
+    "columns": [
+      "account_id",
+      "created_at",
+      "kind",
+      "subject_sha256",
+      "tenant_id"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_standing",
+    "columns": [
+      "account_id",
+      "created_at",
+      "state",
+      "tenant_id",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "agent_page_sessions",
     "columns": [
       "account_id",
