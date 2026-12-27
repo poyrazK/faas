@@ -1,4 +1,4 @@
--- filename: 20261227200000100_agent_mission_market_work.sql
+-- filename: 20261227223414100_agent_mission_market_work.sql
 -- migration-compat: expand
 -- ADR-20261224104108 amendment 1: a paid call to a marketplace service counts
 -- against its thread's mission.
