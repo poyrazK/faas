@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
 var (
@@ -189,6 +190,10 @@ type VersionSpec struct {
 	// Memory has the version's runs remember (ADR-20261224201500); nil is
 	// off.
 	Memory *api.AgentMemory `json:",omitempty"`
+	// Checkpoints also keeps the workspace before each model call, so a
+	// follow-up run may go back to one. Needs KeepWorkspace. omitempty keeps
+	// the digest of the versions stored before it.
+	Checkpoints bool `json:",omitempty"`
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`
@@ -230,7 +235,10 @@ type Run struct {
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
 	ContinuedFrom string
-	Workspace     *Workspace
+	// ContinuedFromStep is the step of that run it went back to; nil: it
+	// continues from the end (ADR-20261224211500).
+	ContinuedFromStep *int
+	Workspace         *Workspace
 	// NoResult: it succeeded without a result.json or an output file.
 	NoResult          bool
 	GitHub            *GitHubTarget
@@ -296,6 +304,9 @@ type Admission struct {
 	// (ADR-20261223080000). Its version, tenant, checkout and delivery
 	// target come from that run, and its inputs too unless Inputs is set.
 	ContinueFrom string
+	// FromStep takes that run back to one of its checkpoints; nil continues
+	// from its end (ADR-20261224211500).
+	FromStep *int
 	// FollowUp continues the last run of the same version about the same
 	// GitHub target and commit, if its workspace is kept
 	// (ADR-20261225190000). Without one the run starts afresh.
@@ -359,6 +370,10 @@ type Store struct {
 	payloads agentpayload.Keys
 	pool     *pgxpool.Pool
 	q        *sqlc.Queries
+	// market charges for skills sold on the marketplace.
+	market *marketstore.Store
+	// marketReleased: see WithMarketReleased.
+	marketReleased func(ctx context.Context, accountID string) bool
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
 	// chainHash: see WithA2AChainHash.
@@ -396,8 +411,17 @@ func (s *Store) WithSandboxEphemeralDetach(on bool) *Store {
 	return s
 }
 
+// WithMarketReleased names the accounts that may buy and sell on the
+// marketplace; without it every account may. Startup only.
+func (s *Store) WithMarketReleased(released func(ctx context.Context, accountID string) bool) *Store {
+	s.marketReleased = released
+	return s
+}
+
 // New returns a store over pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, q: sqlc.New()} }
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool, q: sqlc.New(), market: marketstore.New(pool)}
+}
 
 // CreateAgent creates an agent with its first version.
 func (s *Store) CreateAgent(ctx context.Context, accountID, name, description string, spec VersionSpec, maxAgents int) (Agent, Version, error) {
@@ -522,7 +546,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		Memory:     memory,
+		Checkpoints: spec.Checkpoints, Memory: memory,
 		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	})
 	if err != nil {
@@ -710,6 +734,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			}
 		}
 		if a.ContinueFrom != "" {
+			if a.FromStep != nil {
+				if from.available, err = s.checkpointAvailable(ctx, tx, a); err != nil {
+					return err
+				}
+			}
 			if err := from.apply(&a); err != nil {
 				return err
 			}
@@ -1160,7 +1189,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: memory, ResultSchema: row.ResultSchema,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1197,6 +1226,10 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		run.Prompt = &prompt
 	}
 	run.ContinuedFrom, run.Workspace, run.NoResult = row.ContinuedFrom, workspaceFrom(row), row.NoResult
+	if row.ContinuedFromStep.Valid {
+		step := int(row.ContinuedFromStep.Int32)
+		run.ContinuedFromStep = &step
+	}
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

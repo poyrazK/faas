@@ -63,10 +63,14 @@ var cliTreeVerbs = []string{
 	"undo",
 	// deny: refuse a hosted agent run's call (ADR-20261027090016 amendment 2).
 	"deny",
+	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
+	"rewind",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
 	"search",
+	// `market unpublish` and `market refund` (ADR-20261224104108).
+	"unpublish", "refund",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
@@ -74,6 +78,8 @@ var cliTreeReadNouns = []string{
 	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
 	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
 	"limits", "uptime",
+	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
+	"calls", "listings", "earnings", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",

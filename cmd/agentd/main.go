@@ -274,6 +274,8 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
 	// ADR-20261224201500: tell runs what earlier runs learned.
 	cfg.Memory = strings.TrimSpace(getenv("FAAS_AGENTD_MEMORY")) == "1"
+	// ADR-20261224211500: likewise, and only with kept workspaces.
+	cfg.Checkpoints = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_CHECKPOINTS")) == "1"
 	cfg.RunResults = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESULTS")) == "1"
 	// ADR-20261225190100: off until schedd knows the hand-over frames.
 	cfg.RunHandover = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_HANDOVER")) == "1"

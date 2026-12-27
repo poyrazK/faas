@@ -53,7 +53,9 @@ func SandboxTerminal(state string) bool {
 
 // Sandbox is one session.
 type Sandbox struct {
-	ID              string
+	ID string
+	// Name is the session's name, "" without one (ADR-20261224200000 §1).
+	Name            string
 	RequiresAppRead bool
 	// Identity names the session's OIDC identity (ADR-20261223213000);
 	// empty when it can mint no tokens.
@@ -169,6 +171,9 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// Name names the session among the account's open ones
+	// (ADR-20261224200000 §1); "" leaves it unnamed.
+	Name string
 	// BrowserRunItem is the batch item a one-call browser run is for
 	// (ADR-20261226110000); CreateSandboxWithRun ties it to the run.
 	BrowserRunItem *BrowserRunItem
@@ -306,6 +311,22 @@ type SandboxFilter struct {
 	Limit        int
 }
 
+// ErrSandboxNameTaken is a create under a name an open session holds.
+var ErrSandboxNameTaken = errors.New("an open sandbox session has that name")
+
+// OpenSandboxNamed reads the account's open session of a name; ErrNotFound
+// when none holds it.
+func (s *Store) OpenSandboxNamed(ctx context.Context, accountID, name string) (Sandbox, error) {
+	id, err := s.q.OpenSandboxSessionNamed(ctx, s.pool, sqlc.OpenSandboxSessionNamedParams{AccountID: accountID, Name: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Sandbox{}, ErrNotFound
+	}
+	if err != nil {
+		return Sandbox{}, fmt.Errorf("find named sandbox session: %w", err)
+	}
+	return s.Sandbox(ctx, accountID, id)
+}
+
 // CreateSandbox inserts a queued session.
 func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox, error) {
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
@@ -368,6 +389,17 @@ func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) 
 
 // insertSandbox admits a session within the account's lock.
 func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission, labels []byte) (string, error) {
+	if a.Name != "" {
+		// Before the caps, so a retry under a taken name says so rather than
+		// naming a limit its own first session filled.
+		_, err := s.q.OpenSandboxSessionNamed(ctx, tx, sqlc.OpenSandboxSessionNamedParams{AccountID: a.AccountID, Name: a.Name})
+		if err == nil {
+			return "", ErrSandboxNameTaken
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("find named sandbox session: %w", err)
+		}
+	}
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
@@ -447,7 +479,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, BrowserSignedRequests: a.SignedRequests, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), IdentityName: optText(a.Identity)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name), IdentityName: optText(a.Identity)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -814,7 +846,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, Name: row.Name, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
