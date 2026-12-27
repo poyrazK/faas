@@ -227,7 +227,7 @@ func cmdSandboxJobSavedDelete(args []string) int {
 // cmdSandboxJobTrigger manages what starts a saved definition on GitHub
 // events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--paths PATTERN]... [--paths-ignore PATTERN]... [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -240,13 +240,15 @@ func cmdSandboxJobTrigger(args []string) int {
 	fs := newFlagSet("sandbox job trigger "+action, flag.ContinueOnError)
 	var trigger api.SandboxJobTrigger
 	var schedule api.SandboxJobSchedule
-	var bases, pushes, matrix stringList
+	var bases, pushes, matrix, paths, ignored stringList
 	if action == "set" {
 		fs.StringVar(&trigger.Repository, "repo", "", "connected GitHub repository")
 		fs.Int64Var(&trigger.InstallationID, "install-id", 0, "GitHub App installation ID")
 		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
 		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
 		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "do not run on pull requests")
+		fs.Var(&paths, "paths", "run only when a pull request or push changes a file that matches, such as 'web/**' (repeatable)")
+		fs.Var(&ignored, "paths-ignore", "do not count changes to files that match, such as '**/*.md' (repeatable)")
 		fs.StringVar(&trigger.Workflow, "workflow", "", "run this stored workflow of sandbox stages instead of the definition alone")
 		fs.Var(&matrix, "matrix", "run one job per value of this environment variable, as NAME=VALUE,VALUE (repeatable for every combination)")
 		fs.StringVar(&schedule.Cron, "schedule", "", "also run at these times, as a cron expression")
@@ -258,6 +260,9 @@ func cmdSandboxJobTrigger(args []string) int {
 		return code
 	}
 	trigger.BaseBranches, trigger.PushBranches = bases, pushes
+	if len(paths)+len(ignored) > 0 {
+		trigger.Changes = &api.SandboxChanges{Include: paths, Exclude: ignored}
+	}
 	if schedule != (api.SandboxJobSchedule{}) {
 		trigger.Schedule = &schedule
 	}
@@ -305,6 +310,16 @@ func cmdSandboxJobTrigger(args []string) int {
 	}
 	if len(trigger.PushBranches) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "%s runs on pushes in %s to %s\nGitHub Check: Gregale / %s (push)\n", name, trigger.Repository, strings.Join(trigger.PushBranches, ", "), name)
+	}
+	if c := trigger.Changes; c != nil {
+		files := "any file"
+		if len(c.Include) > 0 {
+			files = strings.Join(c.Include, ", ")
+		}
+		if len(c.Exclude) > 0 {
+			files += " except " + strings.Join(c.Exclude, ", ")
+		}
+		_, _ = fmt.Fprintf(osStdout, "Pull requests and pushes run it only when they change %s; otherwise the Check passes\n", files)
 	}
 	printJobSchedule(name, trigger)
 	if trigger.Workflow != "" {
