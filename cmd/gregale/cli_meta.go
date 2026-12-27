@@ -6622,7 +6622,7 @@ var cliCommands = []cliCommand{
 							{Name: "max-cost", Short: "model cost in USD that all checks of one pull request may use (default 2)", Value: "USD"},
 						}, Notes: []string{
 							"The suite runs for the package before the pull request and for the one it changes to. Only model calls through the Gregale AI gateway count toward --max-cost.",
-						}, Examples: []string{"gregale agent package git checks set shop --file suite.yaml --max-cost 5"}},
+						}, Examples: []string{"gregale agent package checks set shop --file suite.yaml --max-cost 5"}},
 						{Name: "show", Short: "Show the settings and newest checks, or one check with its trials", Positionals: []string{"<name>", "[<id>]"}},
 						{Name: "off", Short: "Turn the checks off and cancel those that run", Positionals: []string{"<name>"}},
 					}},

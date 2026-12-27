@@ -538,6 +538,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
 	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
+	{"agent package checks disable", "agent-contexts package git checks off"},
+	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
 	{"agent context version list", "agent-contexts versions"},
 	{"agent context outcome set", "agent-contexts runs outcome"},
