@@ -36,6 +36,7 @@ func TestMCPConnectionPlanMandate(t *testing.T) {
 		{name: "clear", args: []string{"mcp", "connection", "mandate", "set", "key-1", "--clear"}, wantMethod: http.MethodDelete, wantPath: mandatePath, wantOut: "No plan mandate"},
 		{name: "set and clear", args: []string{"mcp", "connection", "mandate", "set", "key-1", "--max-plan", "pro", "--clear"}, wantCode: 1},
 		{name: "self cannot set", args: []string{"mcp", "connection", "mandate", "set", "--self", "--max-plan", "pro"}, wantCode: 1},
+		{name: "extra argument", args: []string{"mcp", "connection", "mandate", "set", "key-1", "key-2", "--max-plan", "pro"}, wantCode: 1},
 		{name: "no id", args: []string{"mcp", "connection", "mandate", "get"}, wantCode: 1},
 		{name: "agent upgrades", args: []string{"billing", "plan", "hobby"}, scopes: []string{api.ScopeAgent, api.ScopeAppsRead}, wantMethod: http.MethodPost, wantPath: "/v1/agent-connections/self/plan-upgrade", wantBody: `{"plan":"hobby"}`},
 		{name: "person upgrades", args: []string{"billing", "plan", "hobby"}, scopes: []string{api.ScopeAdmin}, wantMethod: http.MethodPatch, wantPath: "/v1/account/plan", wantBody: `{"plan":"hobby"}`},

@@ -21,7 +21,7 @@ func cmdMCPConnectionPlanMandate(args []string) int {
 	days := fs.Int("days", api.AgentPlanMandateDefaultDays, "days until the mandate ends")
 	remove := fs.Bool("clear", false, "remove the mandate; every upgrade asks a person again")
 	flags, positional := splitArgsForFlags(args, "self", "clear")
-	if err := fs.Parse(flags); err != nil {
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) {
 		return 1
 	}
 	id, err := mandateConnectionID(*self, positional, *maxPlan != "" || *remove)
