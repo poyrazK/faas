@@ -41,7 +41,7 @@ func TestMetalSandboxIsolationUnderVMMDUnit(t *testing.T) {
 // the same sandbox: nearly every app wake on a node is a restore.
 func TestMetalSnapshotRestoreUnderVMMDUnit(t *testing.T) {
 	requireAgentBaseFixtures(t)
-	vmmdsandbox.RunTests(t, "TestMetalSandboxPauseAndResume")
+	vmmdsandbox.RunTests(t, "TestMetalSandboxPauseAndResume", "TestMetalSandboxPausedDriveColdBoots")
 }
 
 // TestInsideVMMDUnitHostTakeover runs only through the test above.

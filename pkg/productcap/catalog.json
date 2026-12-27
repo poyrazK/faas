@@ -1168,8 +1168,11 @@
         "=/v1/browser-runs"
       ],
       "cli": [
+        "sandbox-browser batches",
+        "sandbox-browser recipes",
         "sandbox-browser run",
-        "sandbox-browser runs"
+        "sandbox-browser runs",
+        "sandbox-browser schedules"
       ]
     },
     {
