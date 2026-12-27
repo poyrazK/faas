@@ -39,7 +39,8 @@ the reading is host-side, so it never thaws, resumes or bills a session.
 
 agentd writes the reading to `sandbox_telemetry_outbox`, one row for each
 enabled destination of the session's account that takes metrics. An account
-without one stores nothing.
+without one stores nothing. The session's last usage frame carries a reading too.
+A figure vmmd could not read is marked missing and not sent, never sent as zero.
 
 ### 3. Lifecycle events use the same outbox
 
@@ -47,6 +48,14 @@ without one stores nothing.
 It now also adds the event to the outbox of each enabled destination that takes
 logs. `sandbox.action.finished` is left out: a browser session runs thousands.
 A webhook can still ask for it.
+
+A destination that takes metrics gets a `start` row for each `sandbox.ready`.
+meterd moves those rows into `started_total` before it sends, so the count does
+not depend on events being delivered and never goes back.
+
+The function skips a destination that is being deleted (`FOR KEY SHARE SKIP
+LOCKED`), so an export never delays or fails a session's change. Everything else
+that writes a destination and its rows locks the destination first.
 
 ### 4. meterd delivers
 
@@ -78,13 +87,22 @@ without following redirects.
 
 | The endpoint answers | What happens |
 |---|---|
-| 2xx | The rows are deleted. Records a partial success rejects count as dropped. |
-| 400, 413, 422 | The batch can never be accepted: it is dropped and counted. |
+| 2xx | The rows are deleted. Records a partial success rejects count as dropped and show in `last_error`; the delivery is still a success. |
+| 413 | The request is halved and sent again, down to one record. A single record that is still too large is dropped and counted. |
+| 400, 422 | The request can never be accepted: its records are dropped and counted. |
 | Anything else, or no answer | The rows stay and the next pass sends them again. After ten minutes of failures a destination is tried every five minutes. |
+
+Each signal has its own queue: one that fails holds back no other, and a
+destination counts as failing only while nothing is accepted. A pass sends a
+signal's queue in requests of up to 2,000 rows or 3 MB, for at most 64 requests or
+90 seconds, so a backlog drains after an outage. Destinations that keep failing
+are sent to by workers of their own, so their timeouts do not delay the rest. An
+edit, a disable or a delete stops a delivery after the request in flight.
 
 Rows older than `SandboxTelemetryRetentionSec` (one hour) are dropped and
 counted. A destination shows `last_success_at`, `last_error` and
-`dropped_total`. `last_error` never holds the response body.
+`dropped_total`. `last_error` never holds the response body, or the addresses and resolver names of
+a transport error.
 
 A blocked account's destinations are not claimed, and one whose plan no longer
 includes export sends nothing.
@@ -97,11 +115,12 @@ includes export sends nothing.
 
 ## Compatibility and rollout
 
-- The proto fields are new; an older vmmd or schedd sends no `stats`, and its
+- The proto fields are new; an older vmmd or schedd sends no `reading`, and its
   sessions export events only.
 - One expand-only migration: two tables and one function body. The function
   reads a table that is empty until the switch is on.
 1. Release.
 2. When meterd, agentd, schedd and vmmd run it, set `FAAS_SANDBOX_TELEMETRY=1` on apid.
-- **Rollback:** unset the switch. Existing destinations keep sending until
-  deleted; `UPDATE sandbox_telemetry_destinations SET enabled = false` stops them.
+- **Rollback:** unset the switch, which refuses new and changed destinations.
+  Existing ones keep sending, and their owners can still list, disable and delete
+  them; `UPDATE sandbox_telemetry_destinations SET enabled = false` stops them.

@@ -9266,8 +9266,11 @@ type SandboxReading struct {
 	DiskTotalBytes   int64                  `protobuf:"varint,9,opt,name=disk_total_bytes,json=diskTotalBytes,proto3" json:"disk_total_bytes,omitempty"`
 	ReceivedBytes    int64                  `protobuf:"varint,10,opt,name=received_bytes,json=receivedBytes,proto3" json:"received_bytes,omitempty"`
 	SentBytes        int64                  `protobuf:"varint,11,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// cpu_missing and memory_missing say the figure could not be read.
+	CpuMissing    bool `protobuf:"varint,12,opt,name=cpu_missing,json=cpuMissing,proto3" json:"cpu_missing,omitempty"`
+	MemoryMissing bool `protobuf:"varint,13,opt,name=memory_missing,json=memoryMissing,proto3" json:"memory_missing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxReading) Reset() {
@@ -9375,6 +9378,20 @@ func (x *SandboxReading) GetSentBytes() int64 {
 		return x.SentBytes
 	}
 	return 0
+}
+
+func (x *SandboxReading) GetCpuMissing() bool {
+	if x != nil {
+		return x.CpuMissing
+	}
+	return false
+}
+
+func (x *SandboxReading) GetMemoryMissing() bool {
+	if x != nil {
+		return x.MemoryMissing
+	}
+	return false
 }
 
 type ReportMemoryPressureRequest struct {
@@ -14369,7 +14386,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	" \x01(\bR\bcoldBoot\x12\x1b\n" +
 	"\tfrozen_ms\x18\v \x01(\x03R\bfrozenMs\x12\x14\n" +
 	"\x05final\x18\f \x01(\bR\x05final\x12?\n" +
-	"\areading\x18\r \x01(\v2%.onebox.faas.schedd.v1.SandboxReadingR\areading\"\xc1\x03\n" +
+	"\areading\x18\r \x01(\v2%.onebox.faas.schedd.v1.SandboxReadingR\areading\"\x89\x04\n" +
 	"\x0eSandboxReading\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x129\n" +
 	"\n" +
@@ -14385,7 +14402,10 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0ereceived_bytes\x18\n" +
 	" \x01(\x03R\rreceivedBytes\x12\x1d\n" +
 	"\n" +
-	"sent_bytes\x18\v \x01(\x03R\tsentBytes\"\x80\x02\n" +
+	"sent_bytes\x18\v \x01(\x03R\tsentBytes\x12\x1f\n" +
+	"\vcpu_missing\x18\f \x01(\bR\n" +
+	"cpuMissing\x12%\n" +
+	"\x0ememory_missing\x18\r \x01(\bR\rmemoryMissing\"\x80\x02\n" +
 	"\x1bReportMemoryPressureRequest\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12$\n" +

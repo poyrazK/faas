@@ -45,8 +45,10 @@ type SandboxTelemetryDestination struct {
 	Signals      []string `json:"signals"`
 	Enabled      bool     `json:"enabled"`
 	DroppedTotal int64    `json:"dropped_total"`
-	// LastSuccessAt is the last delivery the endpoint accepted; LastError is
-	// why the newest one failed, or empty.
+	// FailingSince is set while the endpoint accepts nothing. LastSuccessAt is
+	// the last delivery it accepted. LastError is what went wrong in the newest
+	// one, or empty; without FailingSince, the rest of it was accepted.
+	FailingSince  *time.Time `json:"failing_since,omitempty"`
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 	LastError     string     `json:"last_error,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`

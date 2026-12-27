@@ -3,13 +3,14 @@ package agents
 // OpenTelemetry export of sandbox metrics and lifecycle events
 // (ADR-20261226103000). apid writes an account's destinations, agentd queues
 // each session's readings and publish_sandbox_event its events, and meterd
-// claims a due destination, sends its rows and settles it.
+// claims a due destination, sends its rows, acks each request's and settles it.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,6 +22,10 @@ import (
 // ErrSandboxTelemetryExists refuses a second destination of the same name.
 var ErrSandboxTelemetryExists = errors.New("agents: a sandbox telemetry destination of that name exists")
 
+// ErrSandboxTelemetryHeadersNeeded refuses a new endpoint for a destination
+// that keeps its stored headers.
+var ErrSandboxTelemetryHeadersNeeded = errors.New("agents: a new sandbox telemetry endpoint needs its headers again")
+
 // SandboxTelemetryDestination is a destination as its owner sees it,
 // without its header values.
 type SandboxTelemetryDestination struct {
@@ -28,6 +33,7 @@ type SandboxTelemetryDestination struct {
 	HeaderNames, Signals []string
 	Enabled              bool
 	DroppedTotal         int64
+	FailingSince         *time.Time
 	LastSuccessAt        *time.Time
 	LastError            string
 	CreatedAt, UpdatedAt time.Time
@@ -44,8 +50,10 @@ type NewSandboxTelemetryDestination struct {
 }
 
 // SandboxTelemetryUpdate changes what is set. SetHeaders replaces every
-// header; without HeadersSealed it removes them.
+// header; without HeadersSealed it removes them. ID, when set, is the
+// destination the headers were sealed to.
 type SandboxTelemetryUpdate struct {
+	ID            string
 	Endpoint      *string
 	Signals       []string
 	Enabled       *bool
@@ -102,9 +110,11 @@ func (s *Store) SandboxTelemetryDestinations(ctx context.Context, accountID stri
 }
 
 // UpdateSandboxTelemetryDestination changes a destination and has it tried
-// at once. Turning it off drops what waited for it.
+// at once. What waited for a signal it no longer takes is dropped. Under the
+// account's lock, stored headers never follow a changed endpoint: whoever may
+// change a destination could otherwise send them to a host of their own.
 func (s *Store) UpdateSandboxTelemetryDestination(ctx context.Context, accountID, name string, u SandboxTelemetryUpdate) (SandboxTelemetryDestination, error) {
-	p := sqlc.UpdateSandboxTelemetryDestinationParams{AccountID: accountID, Name: name, SetHeaders: u.SetHeaders,
+	p := sqlc.UpdateSandboxTelemetryDestinationParams{SetHeaders: u.SetHeaders,
 		HeaderNames: nonNil(u.HeaderNames), HeadersSealed: u.HeadersSealed, Signals: u.Signals}
 	if u.Endpoint != nil {
 		p.Endpoint = optText(*u.Endpoint)
@@ -114,6 +124,18 @@ func (s *Store) UpdateSandboxTelemetryDestination(ctx context.Context, accountID
 	}
 	var out SandboxTelemetryDestination
 	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		all, err := s.q.ListSandboxTelemetryDestinations(ctx, tx, accountID)
+		if err != nil {
+			return fmt.Errorf("read sandbox telemetry destinations: %w", err)
+		}
+		i := slices.IndexFunc(all, func(r sqlc.ListSandboxTelemetryDestinationsRow) bool { return r.Name == name })
+		if i < 0 || u.ID != "" && all[i].ID != u.ID {
+			return ErrNotFound
+		}
+		if u.Endpoint != nil && *u.Endpoint != all[i].Endpoint && !u.SetHeaders && len(all[i].HeaderNames) > 0 {
+			return ErrSandboxTelemetryHeadersNeeded
+		}
+		p.ID = all[i].ID
 		row, err := s.q.UpdateSandboxTelemetryDestination(ctx, tx, p)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -122,8 +144,8 @@ func (s *Store) UpdateSandboxTelemetryDestination(ctx context.Context, accountID
 			return fmt.Errorf("update sandbox telemetry destination: %w", err)
 		}
 		out = sandboxTelemetryDestination(sqlc.ListSandboxTelemetryDestinationsRow(row))
-		if err := s.q.ClearDisabledSandboxTelemetry(ctx, tx, out.ID); err != nil {
-			return fmt.Errorf("clear disabled sandbox telemetry: %w", err)
+		if err := s.q.ClearUnwantedSandboxTelemetry(ctx, tx, out.ID); err != nil {
+			return fmt.Errorf("clear unwanted sandbox telemetry: %w", err)
 		}
 		return nil
 	})
@@ -145,12 +167,13 @@ func (s *Store) DeleteSandboxTelemetryDestination(ctx context.Context, accountID
 
 func sandboxTelemetryDestination(r sqlc.ListSandboxTelemetryDestinationsRow) SandboxTelemetryDestination {
 	return SandboxTelemetryDestination{ID: r.ID, Name: r.Name, Endpoint: r.Endpoint, HeaderNames: r.HeaderNames, Signals: r.Signals,
-		Enabled: r.Enabled, DroppedTotal: r.DroppedTotal, LastSuccessAt: telemetryTime(r.LastSuccessAt), LastError: r.LastError,
+		Enabled: r.Enabled, DroppedTotal: r.DroppedTotal, FailingSince: telemetryTime(r.FailingSince), LastSuccessAt: telemetryTime(r.LastSuccessAt), LastError: r.LastError,
 		CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC()}
 }
 
 // SandboxReading is one session's stats over a usage interval, as queued.
-// The network counters run since StartedAt.
+// The network counters run since StartedAt. A missing CPU or memory figure
+// could not be read; it is not zero.
 type SandboxReading struct {
 	At               time.Time `json:"at"`
 	StartedAt        time.Time `json:"started_at"`
@@ -163,6 +186,8 @@ type SandboxReading struct {
 	DiskTotalBytes   int64     `json:"disk_total_bytes"`
 	ReceivedBytes    int64     `json:"received_bytes"`
 	SentBytes        int64     `json:"sent_bytes"`
+	CPUMissing       bool      `json:"cpu_missing,omitempty"`
+	MemoryMissing    bool      `json:"memory_missing,omitempty"`
 }
 
 // SandboxTelemetryMetric is a queued reading with its session.
@@ -198,29 +223,29 @@ func (s *Store) RecordSandboxTelemetry(ctx context.Context, id, token string, r 
 }
 
 // SandboxTelemetryClaim is a due destination leased to the caller. Running
-// is how many sandboxes its account runs now, and StartedTotal how many
-// started since CreatedAt, as of the last settled delivery.
+// is how many sandboxes its account runs now.
 type SandboxTelemetryClaim struct {
-	ID, Plan, Endpoint    string
-	HeadersSealed         []byte
-	Signals               []string
-	StartedTotal, Running int64
-	CreatedAt, ClaimedAt  time.Time
-	LeaseUntil            time.Time
-	FailingSince          *time.Time
+	ID, Plan, Endpoint   string
+	HeadersSealed        []byte
+	Signals              []string
+	Running              int64
+	CreatedAt, ClaimedAt time.Time
+	LeaseUntil           time.Time
+	FailingSince         *time.Time
 }
 
-// ClaimSandboxTelemetryDestinations leases up to limit due destinations.
-func (s *Store) ClaimSandboxTelemetryDestinations(ctx context.Context, lease time.Duration, limit int) ([]SandboxTelemetryClaim, error) {
+// ClaimSandboxTelemetryDestinations leases up to limit due destinations:
+// those that keep failing, or the others.
+func (s *Store) ClaimSandboxTelemetryDestinations(ctx context.Context, failing bool, lease time.Duration, limit int) ([]SandboxTelemetryClaim, error) {
 	rows, err := s.q.ClaimSandboxTelemetryDestinations(ctx, s.pool, sqlc.ClaimSandboxTelemetryDestinationsParams{
-		LeaseSeconds: lease.Seconds(), MaxRows: int32(limit)})
+		Failing: failing, LeaseSeconds: lease.Seconds(), MaxRows: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("claim sandbox telemetry destinations: %w", err)
 	}
 	out := make([]SandboxTelemetryClaim, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxTelemetryClaim{ID: r.ID, Plan: r.Plan, Endpoint: r.Endpoint, HeadersSealed: r.HeadersSealed, Signals: r.Signals,
-			StartedTotal: r.StartedTotal, Running: r.Running, CreatedAt: r.CreatedAt.Time.UTC(), ClaimedAt: r.ClaimedAt.Time,
+			Running: r.Running, CreatedAt: r.CreatedAt.Time.UTC(), ClaimedAt: r.ClaimedAt.Time,
 			LeaseUntil: r.LeaseUntil.Time, FailingSince: telemetryTime(r.FailingSince)})
 	}
 	return out, nil
@@ -235,9 +260,25 @@ type SandboxTelemetryRow struct {
 	Event      *SandboxTelemetryEvent
 }
 
-// SandboxTelemetryRows reads a destination's oldest queued rows.
-func (s *Store) SandboxTelemetryRows(ctx context.Context, destinationID string, limit int) ([]SandboxTelemetryRow, error) {
-	rows, err := s.q.SandboxTelemetryRows(ctx, s.pool, sqlc.SandboxTelemetryRowsParams{DestinationID: destinationID, MaxRows: int32(limit)})
+// The kinds of queued rows a delivery reads.
+const (
+	SandboxTelemetryMetricRows = "metric"
+	SandboxTelemetryEventRows  = "event"
+)
+
+// CountSandboxTelemetryStarts returns how many sandboxes started since the
+// destination was added.
+func (s *Store) CountSandboxTelemetryStarts(ctx context.Context, destinationID string) (int64, error) {
+	n, err := s.q.CountSandboxTelemetryStarts(ctx, s.pool, destinationID)
+	if err != nil {
+		return 0, fmt.Errorf("count sandbox telemetry starts: %w", err)
+	}
+	return n, nil
+}
+
+// SandboxTelemetryRows reads a destination's oldest queued rows of a kind.
+func (s *Store) SandboxTelemetryRows(ctx context.Context, destinationID, kind string, limit int) ([]SandboxTelemetryRow, error) {
+	rows, err := s.q.SandboxTelemetryRows(ctx, s.pool, sqlc.SandboxTelemetryRowsParams{DestinationID: destinationID, Kind: kind, MaxRows: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("read sandbox telemetry rows: %w", err)
 	}
@@ -261,38 +302,48 @@ func (s *Store) SandboxTelemetryRows(ctx context.Context, destinationID string, 
 	return out, nil
 }
 
-// SandboxTelemetrySettle ends a claim. Done rows were delivered or can never
-// be; the rest wait for the next pass.
+// AckSandboxTelemetryRows removes rows that were delivered or never can be,
+// counting dropped of them. It reports false when the claim should send no
+// more: the lease is no longer the caller's, and nothing changed, or the
+// owner edited or disabled the destination.
+func (s *Store) AckSandboxTelemetryRows(ctx context.Context, c SandboxTelemetryClaim, ids []int64, dropped int64) (bool, error) {
+	unchanged := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		unchanged, err = s.q.AckSandboxTelemetryDestination(ctx, tx, sqlc.AckSandboxTelemetryDestinationParams{ID: c.ID,
+			LeaseUntil: pgTime(c.LeaseUntil), ClaimedAt: pgTime(c.ClaimedAt), Dropped: dropped})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return s.q.DeleteSandboxTelemetryRows(ctx, tx, sqlc.DeleteSandboxTelemetryRowsParams{DestinationID: c.ID, Ids: ids})
+	})
+	if err != nil {
+		return false, fmt.Errorf("ack sandbox telemetry rows: %w", err)
+	}
+	return unchanged, nil
+}
+
+// SandboxTelemetrySettle ends a claim. LastError can be set on a success
+// too: a signal that failed, or records the endpoint rejected.
 type SandboxTelemetrySettle struct {
-	Done             []int64
-	Started, Dropped int64
-	Succeeded        bool
-	LastError        string
-	RetryAfter       time.Duration
+	Succeeded  bool
+	LastError  string
+	RetryAfter time.Duration
 }
 
 // SettleSandboxTelemetryDestination records a delivery and releases the
 // lease. It reports false, changing nothing, when the lease is no longer
 // the caller's.
 func (s *Store) SettleSandboxTelemetryDestination(ctx context.Context, c SandboxTelemetryClaim, in SandboxTelemetrySettle) (bool, error) {
-	settled := false
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		n, err := s.q.SettleSandboxTelemetryDestination(ctx, tx, sqlc.SettleSandboxTelemetryDestinationParams{ID: c.ID, LeaseUntil: pgTime(c.LeaseUntil),
-			ClaimedAt: pgTime(c.ClaimedAt), RetrySeconds: in.RetryAfter.Seconds(), Started: in.Started, Dropped: in.Dropped, Succeeded: in.Succeeded,
-			LastError: in.LastError})
-		if err != nil || n == 0 {
-			return err
-		}
-		settled = true
-		if len(in.Done) == 0 {
-			return nil
-		}
-		return s.q.DeleteSandboxTelemetryRows(ctx, tx, sqlc.DeleteSandboxTelemetryRowsParams{DestinationID: c.ID, Ids: in.Done})
-	})
+	n, err := s.q.SettleSandboxTelemetryDestination(ctx, s.pool, sqlc.SettleSandboxTelemetryDestinationParams{ID: c.ID, LeaseUntil: pgTime(c.LeaseUntil),
+		ClaimedAt: pgTime(c.ClaimedAt), RetrySeconds: in.RetryAfter.Seconds(), Succeeded: in.Succeeded, LastError: in.LastError})
 	if err != nil {
 		return false, fmt.Errorf("settle sandbox telemetry destination: %w", err)
 	}
-	return settled, nil
+	return n > 0, nil
 }
 
 // ExpireSandboxTelemetry drops rows queued before the cut and counts them on

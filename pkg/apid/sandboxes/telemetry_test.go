@@ -53,6 +53,12 @@ func (s *telemetryStore) UpdateSandboxTelemetryDestination(_ context.Context, _,
 		if d.Name != name {
 			continue
 		}
+		if u.ID != "" && u.ID != d.ID {
+			return agentstore.SandboxTelemetryDestination{}, agentstore.ErrNotFound
+		}
+		if u.Endpoint != nil && *u.Endpoint != d.Endpoint && !u.SetHeaders && len(d.HeaderNames) > 0 {
+			return agentstore.SandboxTelemetryDestination{}, agentstore.ErrSandboxTelemetryHeadersNeeded
+		}
 		if u.Endpoint != nil {
 			d.Endpoint = *u.Endpoint
 		}
@@ -137,6 +143,13 @@ func TestTelemetryRoutes(t *testing.T) {
 		strings.Contains(got, "header_names") || !strings.Contains(got, `"enabled":false`) || !strings.Contains(got, `"signals":["logs"]`) {
 		t.Errorf("clear and disable = %d %s", code, got)
 	}
+	if code, got := telemetryNamed(f.h.UpdateTelemetry, http.MethodPatch, "grafana", `{"signals":[]}`); code/100 != 4 {
+		t.Errorf("no signals = %d %s", code, got)
+	}
+	if code, got := telemetryNamed(f.h.UpdateTelemetry, http.MethodPatch, "grafana", `{"endpoint":"HTTPS://Otel.example.com/x"}`); code != http.StatusOK ||
+		st.rows[0].Endpoint != "https://Otel.example.com/x" {
+		t.Errorf("an upper-case scheme = %d %s, stored %q", code, got, st.rows[0].Endpoint)
+	}
 	if code, _ := telemetryNamed(f.h.UpdateTelemetry, http.MethodPatch, "none", `{"enabled":true}`); code != http.StatusNotFound {
 		t.Errorf("update of an unknown name = %d", code)
 	}
@@ -189,5 +202,20 @@ func TestTelemetryRefusals(t *testing.T) {
 	f.h.Telemetry = true
 	if code := create(pro(), ok); code != http.StatusCreated {
 		t.Errorf("a plain destination = %d", code)
+	}
+
+	// With the switch off, an account can still stop what it has.
+	f.h.Telemetry = false
+	if code, got := telemetryNamed(f.h.ListTelemetry, http.MethodGet, "", ""); code != http.StatusOK || !strings.Contains(got, `"a"`) {
+		t.Errorf("list while off = %d %s", code, got)
+	}
+	if code, _ := telemetryNamed(f.h.UpdateTelemetry, http.MethodPatch, "a", `{"enabled":true}`); code/100 == 2 {
+		t.Errorf("enable while off = %d", code)
+	}
+	if code, _ := telemetryNamed(f.h.UpdateTelemetry, http.MethodPatch, "a", `{"enabled":false}`); code != http.StatusOK || !st.off["a"] {
+		t.Errorf("disable while off = %d", code)
+	}
+	if code, _ := telemetryNamed(f.h.DeleteTelemetry, http.MethodDelete, "a", ""); code != http.StatusNoContent {
+		t.Errorf("delete while off = %d", code)
 	}
 }

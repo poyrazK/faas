@@ -79,8 +79,12 @@ Gregale tries again every minute, then every 5 minutes once the endpoint has
 failed for 10 minutes. Data waits up to an hour. After that it is dropped and
 counted in `dropped_total`.
 
-Data the endpoint refuses with 400, 413 or 422 is dropped at once, because
-sending it again cannot work.
+Metrics and events are sent separately. If your endpoint takes only one of them,
+that one keeps arriving, and the list shows the other's error.
+
+Data the endpoint refuses with 400 or 422 is dropped at once, because sending it
+again cannot work. After a 413, Gregale sends smaller requests and drops only a
+record that is too large by itself.
 
 `gregale sandbox telemetry list` shows the last error and the dropped count. A
 delivery whose answer is lost is sent again, so your endpoint can get a record

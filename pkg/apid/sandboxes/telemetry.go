@@ -46,6 +46,8 @@ func telemetryProblem(err error, name string) *api.Problem {
 	case errors.Is(err, agentstore.ErrSandboxTelemetryExists):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxTelemetryExists, "Telemetry destination exists",
 			fmt.Sprintf("the account has a sandbox telemetry destination named %q; change it with PATCH, or use another name", name))
+	case errors.Is(err, agentstore.ErrSandboxTelemetryHeadersNeeded):
+		return api.ErrValidation("a new endpoint needs its headers again: send headers with it, or {} for none")
 	}
 	return nil
 }
@@ -58,8 +60,9 @@ func (h *Handler) writeTelemetryError(w http.ResponseWriter, acct state.Account,
 	api.WriteProblem(w, h.problem(acct, op, err))
 }
 
-// telemetry answers the destination store, or writes why there is none. A
-// plan without export can still list and delete what it has.
+// telemetry answers the destination store, or writes why there is none. With
+// the switch off, or on a plan without export, an account can still list,
+// disable and delete what it has: meterd goes on sending until it does.
 func (h *Handler) telemetry(w http.ResponseWriter, acct state.Account, write bool) (TelemetryStore, bool) {
 	if !h.configured(w) {
 		return nil, false
@@ -68,7 +71,7 @@ func (h *Handler) telemetry(w http.ResponseWriter, acct state.Account, write boo
 	switch {
 	case !ok:
 		api.WriteProblem(w, api.ErrCapacity("sandbox telemetry is unavailable on this control-plane host"))
-	case !h.Telemetry:
+	case write && !h.Telemetry:
 		api.WriteProblem(w, api.ErrSandboxUnsupported("telemetry export", "sandbox telemetry export is not on for this control plane yet"))
 	case write && api.SandboxTelemetryDestinationsMax[acct.Plan.PlanIndex()] == 0:
 		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxTelemetryDestinationsMax", 0, 1))
@@ -136,15 +139,20 @@ func (h *Handler) CreateTelemetry(w http.ResponseWriter, r *http.Request, acct s
 
 // UpdateTelemetry handles PATCH /v1/sandbox-telemetry/{name}.
 func (h *Handler) UpdateTelemetry(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := h.telemetry(w, acct, true)
-	if !ok {
-		return
-	}
 	var body api.UpdateSandboxTelemetryRequest
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
+	disables := body.Enabled != nil && !*body.Enabled && body.Endpoint == nil && body.Headers == nil && body.Signals == nil
+	store, ok := h.telemetry(w, acct, !disables)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
+	if body.Signals != nil && len(body.Signals) == 0 {
+		api.WriteProblem(w, api.ErrValidation("signals needs metrics, logs or both; disable the destination to send nothing"))
+		return
+	}
 	if prob := h.validTelemetry(r.Context(), body.Endpoint, body.Signals); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -163,12 +171,12 @@ func (h *Handler) UpdateTelemetry(w http.ResponseWriter, r *http.Request, acct s
 	httpkit.WriteJSON(w, http.StatusOK, telemetryView(d))
 }
 
-// telemetryHeaderUpdate seals replaced headers to the destination. A new
-// endpoint needs its headers given again: whoever may change a destination
-// could otherwise send its stored credentials to a host of their own.
+// telemetryHeaderUpdate seals replaced headers to the destination, which the
+// update then names by id: another of that name could not open them. The store
+// refuses a new endpoint that would keep the stored headers.
 func (h *Handler) telemetryHeaderUpdate(ctx context.Context, store TelemetryStore, acct state.Account, name string,
 	body api.UpdateSandboxTelemetryRequest, u *agentstore.SandboxTelemetryUpdate) *api.Problem {
-	if body.Headers == nil && body.Endpoint == nil {
+	if body.Headers == nil {
 		return nil
 	}
 	ds, err := store.SandboxTelemetryDestinations(ctx, acct.ID)
@@ -179,14 +187,8 @@ func (h *Handler) telemetryHeaderUpdate(ctx context.Context, store TelemetryStor
 	if i < 0 {
 		return telemetryProblem(agentstore.ErrNotFound, name)
 	}
-	if body.Headers == nil {
-		if len(ds[i].HeaderNames) > 0 && *body.Endpoint != ds[i].Endpoint {
-			return api.ErrValidation("a new endpoint needs its headers again: send headers with it, or {} for none")
-		}
-		return nil
-	}
 	names, sealed, prob := h.sealTelemetryHeaders(ds[i].ID, *body.Headers)
-	u.SetHeaders, u.HeaderNames, u.HeadersSealed = true, names, sealed
+	u.ID, u.SetHeaders, u.HeaderNames, u.HeadersSealed = ds[i].ID, true, names, sealed
 	return prob
 }
 
@@ -218,7 +220,8 @@ func (h *Handler) auditTelemetry(ctx context.Context, event string, acct state.A
 	h.Audit(ctx, event, acct.ID, map[string]any{"name": d.Name, "host": host, "signals": d.Signals, "enabled": d.Enabled})
 }
 
-// validTelemetry checks an endpoint, when given, and signals, when given.
+// validTelemetry checks an endpoint, when given, and signals, when given. It
+// writes the endpoint's scheme in lower case, as the table wants it.
 func (h *Handler) validTelemetry(ctx context.Context, endpoint *string, signals []string) *api.Problem {
 	for i, s := range signals {
 		if s != api.SandboxTelemetryMetrics && s != api.SandboxTelemetryLogs || slices.Contains(signals[:i], s) {
@@ -235,6 +238,7 @@ func (h *Handler) validTelemetry(ctx context.Context, endpoint *string, signals 
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return api.ErrValidation("endpoint takes no user, query or fragment; send credentials in headers")
 	}
+	*endpoint = "https" + (*endpoint)[len("https"):]
 	if h.CheckTelemetryEgress != nil {
 		return h.CheckTelemetryEgress(ctx, *endpoint)
 	}
@@ -283,5 +287,5 @@ func (h *Handler) sealTelemetryHeaders(id string, headers map[string]string) ([]
 
 func telemetryView(d agentstore.SandboxTelemetryDestination) api.SandboxTelemetryDestination {
 	return api.SandboxTelemetryDestination{Name: d.Name, Endpoint: d.Endpoint, HeaderNames: d.HeaderNames, Signals: d.Signals, Enabled: d.Enabled,
-		DroppedTotal: d.DroppedTotal, LastSuccessAt: d.LastSuccessAt, LastError: d.LastError, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+		DroppedTotal: d.DroppedTotal, FailingSince: d.FailingSince, LastSuccessAt: d.LastSuccessAt, LastError: d.LastError, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 }

@@ -88,6 +88,7 @@ type SandboxReading struct {
 	MemoryBytes, MemoryLimitBytes int64
 	DiskUsedBytes, DiskTotalBytes int64
 	ReceivedBytes, SentBytes      int64
+	CPUMissing, MemoryMissing     bool
 }
 
 func sandboxReadingFromProto(r *vmmdpb.SandboxReading) *SandboxReading {
@@ -96,7 +97,8 @@ func sandboxReadingFromProto(r *vmmdpb.SandboxReading) *SandboxReading {
 	}
 	return &SandboxReading{At: r.GetAt().AsTime(), StartedAt: r.GetStartedAt().AsTime(), CPUPercent: r.GetCpuPercent(),
 		CPUPeakPercent: r.GetCpuPeakPercent(), VCPUs: int(r.GetVcpus()), MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(),
-		DiskUsedBytes: r.GetDiskUsedBytes(), DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes()}
+		DiskUsedBytes: r.GetDiskUsedBytes(), DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes(),
+		CPUMissing: r.GetCpuMissing(), MemoryMissing: r.GetMemoryMissing()}
 }
 
 func agentRunUsageFromProto(u *vmmdpb.AgentRunUsage) AgentRunUsage {

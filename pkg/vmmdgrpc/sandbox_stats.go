@@ -49,6 +49,7 @@ type sandboxStatsCounters struct {
 	rx, tx   uint64
 	netOK    bool
 	memBytes int64
+	memOK    bool
 }
 
 // sandboxStatsSample is one interval, kept small: a session holds
@@ -56,6 +57,8 @@ type sandboxStatsCounters struct {
 type sandboxStatsSample struct {
 	atUnixMilli int64
 	cpuPct      float32
+	cpuOK       bool
+	memOK       bool
 	mem, rx, tx int64
 }
 
@@ -68,6 +71,10 @@ type sandboxStats struct {
 	samples []sandboxStatsSample // ring, next at head once full
 	head    int
 	last    sandboxStatsCounters
+	// net is the last reading that had the network counters. fresh is a VM
+	// this sampler saw start: its first counters are traffic, not a baseline.
+	net   sandboxStatsCounters
+	fresh bool
 	// startedAt is the first reading, and rxTotal and txTotal what the VM
 	// moved since; reportedMilli is the newest sample a usage record carried.
 	startedAt        time.Time
@@ -86,7 +93,8 @@ func newSandboxStats(vcpus, memLimitMB int, interval time.Duration) *sandboxStat
 
 // observe turns a reading into a sample against the previous one; the
 // first reading only sets the baseline. A counter that is missing or went
-// backwards (a recreated cgroup or veth) yields zero for the interval.
+// backwards (a recreated cgroup or veth) yields zero for the interval;
+// network traffic across missed readings lands in the next one that has it.
 func (st *sandboxStats) observe(c sandboxStatsCounters) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -95,17 +103,16 @@ func (st *sandboxStats) observe(c sandboxStatsCounters) {
 	if st.startedAt.IsZero() {
 		st.startedAt = c.at
 	}
+	rx, tx := st.moved(c)
+	st.rxTotal, st.txTotal = st.rxTotal+rx, st.txTotal+tx
 	if prev.at.IsZero() || !c.at.After(prev.at) {
 		return
 	}
-	smp := sandboxStatsSample{atUnixMilli: c.at.UnixMilli(), mem: c.memBytes}
+	smp := sandboxStatsSample{atUnixMilli: c.at.UnixMilli(), mem: c.memBytes, memOK: c.memOK, rx: rx, tx: tx}
 	if c.cpuOK && prev.cpuOK && c.cpuSec >= prev.cpuSec {
 		wall := c.at.Sub(prev.at).Seconds()
+		smp.cpuOK = true
 		smp.cpuPct = float32(min(100, 100*(c.cpuSec-prev.cpuSec)/(wall*float64(st.vcpus))))
-	}
-	if c.netOK && prev.netOK && c.rx >= prev.rx && c.tx >= prev.tx {
-		smp.rx, smp.tx = int64(c.rx-prev.rx), int64(c.tx-prev.tx)
-		st.rxTotal, st.txTotal = st.rxTotal+smp.rx, st.txTotal+smp.tx
 	}
 	if len(st.samples) < api.SandboxStatsHistory {
 		st.samples = append(st.samples, smp)
@@ -113,6 +120,19 @@ func (st *sandboxStats) observe(c sandboxStatsCounters) {
 	}
 	st.samples[st.head] = smp
 	st.head = (st.head + 1) % len(st.samples)
+}
+
+// moved is the network traffic since the last reading that had the counters.
+func (st *sandboxStats) moved(c sandboxStatsCounters) (rx, tx int64) {
+	if !c.netOK {
+		return 0, 0
+	}
+	prev := st.net
+	st.net = c
+	if (!prev.netOK && !st.fresh) || c.rx < prev.rx || c.tx < prev.tx {
+		return 0, 0
+	}
+	return int64(c.rx - prev.rx), int64(c.tx - prev.tx)
 }
 
 // wantDisk reports whether a disk reading is due at now: SandboxStatsDiskSec
@@ -181,8 +201,10 @@ func (st *sandboxStats) reading() *vmmdpb.SandboxReading {
 	defer st.mu.Unlock()
 	var (
 		sum, peak float64
-		n         int
+		n, cpus   int
 		newest    sandboxStatsSample
+		mem       int64
+		memOK     bool
 	)
 	for i := len(st.samples) - 1; i >= 0; i-- {
 		smp := st.samples[(st.head+i)%len(st.samples)] // newest first
@@ -193,22 +215,30 @@ func (st *sandboxStats) reading() *vmmdpb.SandboxReading {
 			newest = smp
 		}
 		n++
-		sum += float64(smp.cpuPct)
-		peak = max(peak, float64(smp.cpuPct))
+		if smp.memOK && !memOK {
+			mem, memOK = smp.mem, true
+		}
+		if smp.cpuOK {
+			cpus++
+			sum += float64(smp.cpuPct)
+			peak = max(peak, float64(smp.cpuPct))
+		}
 	}
 	if n == 0 {
 		return nil
 	}
 	st.reportedMilli = newest.atUnixMilli
 	return &vmmdpb.SandboxReading{At: timestamppb.New(time.UnixMilli(newest.atUnixMilli)), StartedAt: timestamppb.New(st.startedAt),
-		CpuPercent: sum / float64(n), CpuPeakPercent: peak, Vcpus: int32(st.vcpus), MemoryBytes: newest.mem,
+		CpuPercent: sum / float64(max(cpus, 1)), CpuPeakPercent: peak, CpuMissing: cpus == 0, Vcpus: int32(st.vcpus),
+		MemoryBytes: mem, MemoryMissing: !memOK,
 		MemoryLimitBytes: int64(st.memLimitMB) << 20, DiskUsedBytes: st.disk.UsedBytes, DiskTotalBytes: st.disk.TotalBytes,
 		ReceivedBytes: st.rxTotal, SentBytes: st.txTotal}
 }
 
-// startSandboxStats samples the session VM until act ends. It returns nil,
-// sampling nothing, when the VMM cannot read the VM.
-func (s *Server) startSandboxStats(wake fcvm.SandboxWakeRequest, act *sandboxActivity) *sandboxStats {
+// startSandboxStats samples the session VM until act ends. fresh says the VM
+// just started, rather than was adopted. It returns nil, sampling nothing,
+// when the VMM cannot read the VM.
+func (s *Server) startSandboxStats(wake fcvm.SandboxWakeRequest, act *sandboxActivity, fresh bool) *sandboxStats {
 	vmm, ok := s.vmm.(sandboxStatsVMM)
 	if !ok {
 		return nil
@@ -218,6 +248,7 @@ func (s *Server) startSandboxStats(wake fcvm.SandboxWakeRequest, act *sandboxAct
 		interval = api.SandboxStatsSampleSec * time.Second
 	}
 	st := newSandboxStats(wake.VcpuCount, wake.MemSizeMiB, interval)
+	st.fresh = fresh
 	if s.activity != nil {
 		inst := wake.Instance
 		act.setQuietFence(func() (func(), bool) {
@@ -266,7 +297,7 @@ func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 		}
 	}
 	if b, err := vmm.SandboxPrivateBytes(wake.Instance); err == nil {
-		c.memBytes = b
+		c.memBytes, c.memOK = b, true
 	}
 	st.observe(c)
 	lastCall, quiet := act.lastCallEnded()

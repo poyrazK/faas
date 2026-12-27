@@ -35,9 +35,13 @@ func publishSandboxEvent(t *testing.T, pool *pgxpool.Pool, accountID, typ string
 
 func telemetryRows(t *testing.T, s *agents.Store, id string) (metrics []*agents.SandboxTelemetryMetric, events []string, ids []int64) {
 	t.Helper()
-	rows, err := s.SandboxTelemetryRows(context.Background(), id, 100)
-	if err != nil {
-		t.Fatal(err)
+	var rows []agents.SandboxTelemetryRow
+	for _, kind := range []string{agents.SandboxTelemetryMetricRows, agents.SandboxTelemetryEventRows} {
+		got, err := s.SandboxTelemetryRows(context.Background(), id, kind, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, got...)
 	}
 	for _, r := range rows {
 		ids = append(ids, r.ID)
@@ -102,7 +106,7 @@ func TestSandboxTelemetryQueue(t *testing.T) {
 		d       agents.SandboxTelemetryDestination
 		metrics int
 		events  int
-	}{{both, 1, 2}, {metrics, 1, 1}, {logs, 0, 2}, {foreignDest, 0, 0}} {
+	}{{both, 1, 2}, {metrics, 1, 0}, {logs, 0, 2}, {foreignDest, 0, 0}} {
 		m, e, _ := telemetryRows(t, s, tc.d.ID)
 		if len(m) != tc.metrics || len(e) != tc.events {
 			t.Errorf("%s queued %d readings and events %v, want %d and %d", tc.d.Name, len(m), e, tc.metrics, tc.events)
@@ -124,6 +128,14 @@ func TestSandboxTelemetryQueue(t *testing.T) {
 	}
 	if _, _, ids := telemetryRows(t, s, both.ID); len(ids) != 0 {
 		t.Errorf("a disabled destination holds %d rows", len(ids))
+	}
+	// So does no longer taking a signal, for that signal's rows.
+	publishSandboxEvent(t, pool, account, "sandbox.ended")
+	if _, err := s.UpdateSandboxTelemetryDestination(ctx, account, "logs", agents.SandboxTelemetryUpdate{Signals: []string{"metrics"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, _ := telemetryRows(t, s, logs.ID); len(e) != 0 {
+		t.Errorf("a destination that stopped taking events holds %v", e)
 	}
 	if err := s.DeleteSandboxTelemetryDestination(ctx, account, "logs"); err != nil {
 		t.Fatal(err)
@@ -159,6 +171,15 @@ func TestSandboxTelemetryDestinationRules(t *testing.T) {
 	if err != nil || got.Endpoint != endpoint || len(got.HeaderNames) != 1 || got.Signals[0] != "metrics" {
 		t.Errorf("update = %+v, %v", got, err)
 	}
+	// Stored headers never follow a changed endpoint, nor another destination.
+	elsewhere := "https://elsewhere.example"
+	if _, err := s.UpdateSandboxTelemetryDestination(ctx, account, "a", agents.SandboxTelemetryUpdate{Endpoint: &elsewhere}); !errors.Is(err, agents.ErrSandboxTelemetryHeadersNeeded) {
+		t.Errorf("a moved endpoint kept its headers: %v", err)
+	}
+	if _, err := s.UpdateSandboxTelemetryDestination(ctx, account, "a", agents.SandboxTelemetryUpdate{ID: uuid.NewString(), SetHeaders: true,
+		HeaderNames: []string{"X"}, HeadersSealed: []byte("sealed to another")}); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("headers sealed to another destination = %v", err)
+	}
 	got, err = s.UpdateSandboxTelemetryDestination(ctx, account, "a", agents.SandboxTelemetryUpdate{SetHeaders: true})
 	if err != nil || len(got.HeaderNames) != 0 || got.Endpoint != endpoint {
 		t.Errorf("headers removed = %+v, %v", got, err)
@@ -179,11 +200,20 @@ func TestSandboxTelemetryClaim(t *testing.T) {
 	publishSandboxEvent(t, pool, account, "sandbox.ended")
 	claim := func() []agents.SandboxTelemetryClaim {
 		t.Helper()
-		got, err := s.ClaimSandboxTelemetryDestinations(ctx, time.Minute, 10)
-		if err != nil {
-			t.Fatal(err)
+		var all []agents.SandboxTelemetryClaim
+		for _, failing := range []bool{false, true} {
+			got, err := s.ClaimSandboxTelemetryDestinations(ctx, failing, time.Minute, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range got {
+				if (c.FailingSince != nil) != failing {
+					t.Errorf("claimed with failing=%t: %+v", failing, c)
+				}
+			}
+			all = append(all, got...)
 		}
-		return got
+		return all
 	}
 	first := claim()
 	if len(first) != 1 || first[0].ID != d.ID || first[0].Plan != "pro" || first[0].Running != 0 {
@@ -193,29 +223,46 @@ func TestSandboxTelemetryClaim(t *testing.T) {
 		t.Fatalf("a leased destination was claimed twice: %+v", again)
 	}
 	_, _, ids := telemetryRows(t, s, d.ID)
-	settled, err := s.SettleSandboxTelemetryDestination(ctx, first[0], agents.SandboxTelemetrySettle{Done: ids[:1], Started: 1, Succeeded: true})
+	for range 2 { // counting twice counts once
+		if n, err := s.CountSandboxTelemetryStarts(ctx, d.ID); err != nil || n != 1 {
+			t.Fatalf("started = %d, %v", n, err)
+		}
+	}
+	if ok, err := s.AckSandboxTelemetryRows(ctx, first[0], ids[:1], 0); err != nil || !ok {
+		t.Fatalf("ack = %v, %v", ok, err)
+	}
+	settled, err := s.SettleSandboxTelemetryDestination(ctx, first[0], agents.SandboxTelemetrySettle{Succeeded: true})
 	if err != nil || !settled {
 		t.Fatalf("settle = %v, %v", settled, err)
 	}
 	if _, events, _ := telemetryRows(t, s, d.ID); len(events) != 1 || events[0] != "sandbox.ended" {
 		t.Errorf("left in the queue: %v", events)
 	}
-	// A settle without the lease changes nothing.
-	if settled, err := s.SettleSandboxTelemetryDestination(ctx, first[0], agents.SandboxTelemetrySettle{Done: ids[1:], Started: 5}); err != nil || settled {
+	// Without the lease nothing changes.
+	if settled, err := s.SettleSandboxTelemetryDestination(ctx, first[0], agents.SandboxTelemetrySettle{}); err != nil || settled {
 		t.Errorf("a stale settle = %v, %v", settled, err)
 	}
+	if ok, err := s.AckSandboxTelemetryRows(ctx, first[0], ids[1:], 5); err != nil || ok {
+		t.Errorf("a stale ack = %v, %v", ok, err)
+	}
+	if _, events, _ := telemetryRows(t, s, d.ID); len(events) != 1 {
+		t.Error("a stale ack removed rows")
+	}
 	second := claim()
-	if len(second) != 1 || second[0].StartedTotal != 1 {
+	if len(second) != 1 {
 		t.Fatalf("second claim = %+v", second)
 	}
-	if _, err := s.SettleSandboxTelemetryDestination(ctx, second[0], agents.SandboxTelemetrySettle{Dropped: 3, LastError: "503", RetryAfter: time.Hour}); err != nil {
+	if ok, err := s.AckSandboxTelemetryRows(ctx, second[0], nil, 3); err != nil || !ok {
+		t.Fatalf("ack = %v, %v", ok, err)
+	}
+	if _, err := s.SettleSandboxTelemetryDestination(ctx, second[0], agents.SandboxTelemetrySettle{LastError: "503", RetryAfter: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if got := claim(); len(got) != 0 {
 		t.Errorf("a failed destination is due before its retry: %+v", got)
 	}
 	ds, _ := s.SandboxTelemetryDestinations(ctx, account)
-	if ds[0].DroppedTotal != 3 || ds[0].LastError != "503" || ds[0].LastSuccessAt == nil {
+	if ds[0].DroppedTotal != 3 || ds[0].LastError != "503" || ds[0].LastSuccessAt == nil || ds[0].FailingSince == nil {
 		t.Errorf("after a failure: %+v", ds[0])
 	}
 	// An edit makes it due at once with a clean error.
@@ -230,17 +277,27 @@ func TestSandboxTelemetryClaim(t *testing.T) {
 	if _, err := s.UpdateSandboxTelemetryDestination(ctx, account, "a", agents.SandboxTelemetryUpdate{Signals: []string{"logs"}}); err != nil {
 		t.Fatal(err)
 	}
+	if ok, err := s.AckSandboxTelemetryRows(ctx, third[0], nil, 0); err != nil || ok {
+		t.Errorf("an ack after an edit = %v, %v; the delivery must stop", ok, err)
+	}
 	if _, err := s.SettleSandboxTelemetryDestination(ctx, third[0], agents.SandboxTelemetrySettle{LastError: "old", RetryAfter: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	if ds, _ := s.SandboxTelemetryDestinations(ctx, account); ds[0].LastError != "" {
+	if ds, _ := s.SandboxTelemetryDestinations(ctx, account); ds[0].LastError != "" || ds[0].FailingSince != nil {
 		t.Errorf("the edited destination shows the old delivery's error %q", ds[0].LastError)
 	}
 	if got := claim(); len(got) != 1 {
 		t.Errorf("the edited destination is not due: %+v", got)
 	}
 
-	// Expiry drops and counts, leased or not.
+	// Expiry drops and counts, leased or not; an expired start still counts as
+	// one, so the total never goes back.
+	if _, err := s.UpdateSandboxTelemetryDestination(ctx, account, "a", agents.SandboxTelemetryUpdate{Signals: []string{"metrics", "logs"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_telemetry_outbox (destination_id, kind, payload, observed_at) VALUES ($1, 'start', '{}', now())`, d.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.ExpireSandboxTelemetry(ctx, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -253,6 +310,9 @@ func TestSandboxTelemetryClaim(t *testing.T) {
 	if ds, _ := s.SandboxTelemetryDestinations(ctx, account); ds[0].DroppedTotal != 4 {
 		t.Errorf("dropped total = %d, want 4", ds[0].DroppedTotal)
 	}
+	if n, err := s.CountSandboxTelemetryStarts(ctx, d.ID); err != nil || n != 2 {
+		t.Errorf("started after expiry = %d, %v; want 2", n, err)
+	}
 
 	// An account that may not run sandboxes is not sent to either.
 	telemetryDestination(t, s, other, "a", "metrics")
@@ -261,5 +321,39 @@ func TestSandboxTelemetryClaim(t *testing.T) {
 	}
 	if got := claim(); len(got) != 0 {
 		t.Errorf("a suspended account's destination was claimed: %+v", got)
+	}
+}
+
+// A sandbox's change neither waits for nor fails with a destination that is
+// being deleted, and queues its event while one is being delivered to.
+func TestSandboxTelemetryNeverHoldsASandbox(t *testing.T) {
+	pool, s := telemetryFixture(t)
+	ctx := context.Background()
+	gone := telemetryDestination(t, s, account, "gone", "metrics", "logs")
+	kept := telemetryDestination(t, s, account, "kept", "metrics", "logs")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `DELETE FROM sandbox_telemetry_destinations WHERE id=$1`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sandbox_telemetry_destinations SET lease_until=now() WHERE id=$1`, kept.ID); err != nil {
+		t.Fatal(err)
+	}
+	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(quick, `SELECT publish_sandbox_event($1, 'sandbox.ready', '{"sandbox_id":"sb"}')`, account); err != nil {
+		t.Fatalf("an event during a delete: %v", err)
+	}
+	if err := s.ExpireSandboxTelemetry(quick, time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("expiry during a delete: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, events, _ := telemetryRows(t, s, kept.ID); len(events) != 1 {
+		t.Errorf("the destination being delivered to was queued %v", events)
 	}
 }

@@ -605,7 +605,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
-	act.stats = s.startSandboxStats(wake, act)
+	act.stats = s.startSandboxStats(wake, act, true)
 	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
@@ -781,7 +781,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			act.usageStopped = true
 			u := act.usage.Stop()
 			ev := sandboxUsageEvent(&u)
-			ev.GetUsage().Final = true
+			ev.GetUsage().Final, ev.GetUsage().Reading = true, act.stats.reading()
 			return stream.Send(ev)
 		}
 		return nil
@@ -864,7 +864,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					act.usageStopped = true
 					u := act.usage.Stop()
 					final := sandboxUsageEvent(&u)
-					final.GetUsage().Final = true
+					final.GetUsage().Final, final.GetUsage().Reading = true, act.stats.reading()
 					if err := stream.Send(final); err != nil {
 						return err
 					}

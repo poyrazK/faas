@@ -128,7 +128,8 @@ func sandboxReadingToProto(r *sched.SandboxReading) *scheddpb.SandboxReading {
 	}
 	return &scheddpb.SandboxReading{At: timestamppb.New(r.At), StartedAt: timestamppb.New(r.StartedAt), CpuPercent: r.CPUPercent,
 		CpuPeakPercent: r.CPUPeakPercent, Vcpus: int32(r.VCPUs), MemoryBytes: r.MemoryBytes, MemoryLimitBytes: r.MemoryLimitBytes,
-		DiskUsedBytes: r.DiskUsedBytes, DiskTotalBytes: r.DiskTotalBytes, ReceivedBytes: r.ReceivedBytes, SentBytes: r.SentBytes}
+		DiskUsedBytes: r.DiskUsedBytes, DiskTotalBytes: r.DiskTotalBytes, ReceivedBytes: r.ReceivedBytes, SentBytes: r.SentBytes,
+		CpuMissing: r.CPUMissing, MemoryMissing: r.MemoryMissing}
 }
 
 func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmission, agentrunproto.Request, error) {

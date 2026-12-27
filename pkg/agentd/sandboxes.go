@@ -1852,7 +1852,8 @@ func (s *Sandboxes) recordTelemetry(ctx context.Context, ss *session, r *scheddp
 	if _, err := s.store.RecordSandboxTelemetry(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxReading{At: r.GetAt().AsTime(),
 		StartedAt: r.GetStartedAt().AsTime(), CPUPercent: r.GetCpuPercent(), CPUPeakPercent: r.GetCpuPeakPercent(), VCPUs: int(r.GetVcpus()),
 		MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(), DiskUsedBytes: r.GetDiskUsedBytes(),
-		DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes()}); err != nil {
+		DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes(),
+		CPUMissing: r.GetCpuMissing(), MemoryMissing: r.GetMemoryMissing()}); err != nil {
 		s.log.Warn("agentd: record sandbox telemetry", "sandbox_id", ss.claim.ID, "err", err)
 	}
 }

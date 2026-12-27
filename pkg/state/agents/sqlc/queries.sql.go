@@ -358,6 +358,33 @@ func (q *Queries) AckAgentLockEvent(ctx context.Context, db DBTX, arg AckAgentLo
 	return err
 }
 
+const ackSandboxTelemetryDestination = `-- name: AckSandboxTelemetryDestination :one
+UPDATE sandbox_telemetry_destinations SET dropped_total=dropped_total+$1::bigint
+ WHERE id=$2::text::uuid AND lease_until=$3::timestamptz
+RETURNING (enabled AND updated_at<=$4::timestamptz)::boolean AS unchanged
+`
+
+type AckSandboxTelemetryDestinationParams struct {
+	Dropped    int64
+	ID         string
+	LeaseUntil pgtype.Timestamptz
+	ClaimedAt  pgtype.Timestamptz
+}
+
+// Counts what a request dropped while the lease is the caller's, and says
+// whether the destination is still as it was claimed.
+func (q *Queries) AckSandboxTelemetryDestination(ctx context.Context, db DBTX, arg AckSandboxTelemetryDestinationParams) (bool, error) {
+	row := db.QueryRow(ctx, ackSandboxTelemetryDestination,
+		arg.Dropped,
+		arg.ID,
+		arg.LeaseUntil,
+		arg.ClaimedAt,
+	)
+	var unchanged bool
+	err := row.Scan(&unchanged)
+	return unchanged, err
+}
+
 const actSandboxDesktopRun = `-- name: ActSandboxDesktopRun :execrows
 UPDATE sandbox_desktop_runs SET state = 'acting', steps = steps + 1, claimed_at = NULL, updated_at = now(),
   calls = calls + $1::integer, input_tokens = input_tokens + $2::bigint,
@@ -6801,17 +6828,19 @@ WITH due AS (
     SELECT d.id FROM sandbox_telemetry_destinations d
       JOIN accounts a ON a.id=d.account_id AND a.status NOT IN ('suspended','deleted_pending') AND a.abuse_hold_at IS NULL
      WHERE d.enabled AND d.next_attempt_at<=now() AND (d.lease_until IS NULL OR d.lease_until<now())
-     ORDER BY d.next_attempt_at LIMIT $2::integer FOR UPDATE OF d SKIP LOCKED
+       AND (d.failing_since IS NOT NULL)=$2::boolean
+     ORDER BY d.next_attempt_at LIMIT $3::integer FOR NO KEY UPDATE OF d SKIP LOCKED
 )
 UPDATE sandbox_telemetry_destinations d SET lease_until=now()+$1::double precision*interval '1 second'
   FROM due, accounts a
  WHERE d.id=due.id AND a.id=d.account_id
-RETURNING d.id::text AS id, a.plan, d.endpoint, d.headers_sealed, d.signals, d.started_total, d.created_at, d.lease_until, now()::timestamptz AS claimed_at, d.failing_since,
+RETURNING d.id::text AS id, a.plan, d.endpoint, d.headers_sealed, d.signals, d.created_at, d.lease_until, now()::timestamptz AS claimed_at, d.failing_since,
   (SELECT count(*) FROM sandbox_sessions s WHERE s.account_id=d.account_id AND s.state IN ('ready','frozen'))::bigint AS running
 `
 
 type ClaimSandboxTelemetryDestinationsParams struct {
 	LeaseSeconds float64
+	Failing      bool
 	MaxRows      int32
 }
 
@@ -6821,7 +6850,6 @@ type ClaimSandboxTelemetryDestinationsRow struct {
 	Endpoint      string
 	HeadersSealed []byte
 	Signals       []string
-	StartedTotal  int64
 	CreatedAt     pgtype.Timestamptz
 	LeaseUntil    pgtype.Timestamptz
 	ClaimedAt     pgtype.Timestamptz
@@ -6830,9 +6858,11 @@ type ClaimSandboxTelemetryDestinationsRow struct {
 }
 
 // Due destinations of accounts in good standing, leased to the caller, with
-// the sandboxes each account runs now.
+// the sandboxes each account runs now. Destinations that keep failing are
+// claimed apart, so their timeouts never delay the others. NO KEY UPDATE lets
+// a session's change queue its event meanwhile.
 func (q *Queries) ClaimSandboxTelemetryDestinations(ctx context.Context, db DBTX, arg ClaimSandboxTelemetryDestinationsParams) ([]ClaimSandboxTelemetryDestinationsRow, error) {
-	rows, err := db.Query(ctx, claimSandboxTelemetryDestinations, arg.LeaseSeconds, arg.MaxRows)
+	rows, err := db.Query(ctx, claimSandboxTelemetryDestinations, arg.LeaseSeconds, arg.Failing, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -6846,7 +6876,6 @@ func (q *Queries) ClaimSandboxTelemetryDestinations(ctx context.Context, db DBTX
 			&i.Endpoint,
 			&i.HeadersSealed,
 			&i.Signals,
-			&i.StartedTotal,
 			&i.CreatedAt,
 			&i.LeaseUntil,
 			&i.ClaimedAt,
@@ -7092,17 +7121,6 @@ func (q *Queries) ClaimSandboxWorkflowStage(ctx context.Context, db DBTX, leaseS
 	return i, err
 }
 
-const clearDisabledSandboxTelemetry = `-- name: ClearDisabledSandboxTelemetry :exec
-DELETE FROM sandbox_telemetry_outbox o USING sandbox_telemetry_destinations d
- WHERE d.id=o.destination_id AND d.id=$1::text::uuid AND NOT d.enabled
-`
-
-// What waited for a destination its owner turned off is not sent later.
-func (q *Queries) ClearDisabledSandboxTelemetry(ctx context.Context, db DBTX, id string) error {
-	_, err := db.Exec(ctx, clearDisabledSandboxTelemetry, id)
-	return err
-}
-
 const clearFailureExplanationInputs = `-- name: ClearFailureExplanationInputs :execrows
 WITH done AS (
   UPDATE agent_run_failure_explanations SET inputs_cleared=true WHERE run_id IN (
@@ -7184,6 +7202,19 @@ UPDATE sandbox_session_volume_attachments SET pause_version_missing_at=NULL, old
 // to a later pause.
 func (q *Queries) ClearSandboxVolumePins(ctx context.Context, db DBTX, sessionID string) error {
 	_, err := db.Exec(ctx, clearSandboxVolumePins, sessionID)
+	return err
+}
+
+const clearUnwantedSandboxTelemetry = `-- name: ClearUnwantedSandboxTelemetry :exec
+DELETE FROM sandbox_telemetry_outbox o USING sandbox_telemetry_destinations d
+ WHERE d.id=o.destination_id AND d.id=$1::text::uuid
+   AND (NOT d.enabled OR (o.kind='metric' AND NOT 'metrics'=ANY(d.signals)) OR (o.kind='event' AND NOT 'logs'=ANY(d.signals)))
+`
+
+// What waited for a destination its owner turned off, or for a signal it no
+// longer takes, is not sent later.
+func (q *Queries) ClearUnwantedSandboxTelemetry(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, clearUnwantedSandboxTelemetry, id)
 	return err
 }
 
@@ -8538,6 +8569,24 @@ func (q *Queries) CountSandboxTelemetryDestinations(ctx context.Context, db DBTX
 	return n, err
 }
 
+const countSandboxTelemetryStarts = `-- name: CountSandboxTelemetryStarts :one
+WITH held AS MATERIALIZED (
+    SELECT id FROM sandbox_telemetry_destinations WHERE id=$1::text::uuid FOR NO KEY UPDATE
+), gone AS (
+    DELETE FROM sandbox_telemetry_outbox o USING held WHERE o.destination_id=held.id AND o.kind='start' RETURNING 1
+)
+UPDATE sandbox_telemetry_destinations d SET started_total=d.started_total+(SELECT count(*) FROM gone)
+  FROM held WHERE d.id=held.id RETURNING d.started_total
+`
+
+// Moves the queued starts into the destination's total, once, and returns it.
+func (q *Queries) CountSandboxTelemetryStarts(ctx context.Context, db DBTX, id string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxTelemetryStarts, id)
+	var started_total int64
+	err := row.Scan(&started_total)
+	return started_total, err
+}
+
 const countSandboxToolGrantCalls = `-- name: CountSandboxToolGrantCalls :one
 SELECT count(*) FROM sandbox_tool_calls
  WHERE grant_id=$1::text::uuid AND created_at > now() - interval '1 day'
@@ -8733,7 +8782,7 @@ const createSandboxTelemetryDestination = `-- name: CreateSandboxTelemetryDestin
 INSERT INTO sandbox_telemetry_destinations (id, account_id, name, endpoint, header_names, headers_sealed, signals)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::text,
         $5::text[], $6::bytea, $7::text[])
-RETURNING id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, last_success_at, last_error, created_at, updated_at
+RETURNING id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, failing_since, last_success_at, last_error, created_at, updated_at
 `
 
 type CreateSandboxTelemetryDestinationParams struct {
@@ -8754,6 +8803,7 @@ type CreateSandboxTelemetryDestinationRow struct {
 	Signals       []string
 	Enabled       bool
 	DroppedTotal  int64
+	FailingSince  pgtype.Timestamptz
 	LastSuccessAt pgtype.Timestamptz
 	LastError     string
 	CreatedAt     pgtype.Timestamptz
@@ -8779,6 +8829,7 @@ func (q *Queries) CreateSandboxTelemetryDestination(ctx context.Context, db DBTX
 		&i.Signals,
 		&i.Enabled,
 		&i.DroppedTotal,
+		&i.FailingSince,
 		&i.LastSuccessAt,
 		&i.LastError,
 		&i.CreatedAt,
@@ -10817,14 +10868,25 @@ func (q *Queries) ExpireRejectedSandboxSnapshot(ctx context.Context, db DBTX, ar
 }
 
 const expireSandboxTelemetry = `-- name: ExpireSandboxTelemetry :execrows
-WITH gone AS (
-    DELETE FROM sandbox_telemetry_outbox WHERE created_at < $1::timestamptz RETURNING destination_id
-), per AS (SELECT destination_id, count(*) AS n FROM gone GROUP BY destination_id)
-UPDATE sandbox_telemetry_destinations d SET dropped_total=d.dropped_total+per.n FROM per WHERE per.destination_id=d.id
+WITH held AS MATERIALIZED (
+    SELECT id FROM sandbox_telemetry_destinations
+     WHERE id IN (SELECT destination_id FROM sandbox_telemetry_outbox WHERE created_at < $1::timestamptz)
+       FOR NO KEY UPDATE SKIP LOCKED
+), gone AS (
+    DELETE FROM sandbox_telemetry_outbox o USING held
+     WHERE o.destination_id=held.id AND o.created_at < $1::timestamptz RETURNING o.destination_id, o.kind
+), per AS (
+    SELECT destination_id, count(*) FILTER (WHERE kind<>'start') AS dropped, count(*) FILTER (WHERE kind='start') AS started
+      FROM gone GROUP BY destination_id
+)
+UPDATE sandbox_telemetry_destinations d SET dropped_total=d.dropped_total+per.dropped, started_total=d.started_total+per.started
+  FROM per WHERE per.destination_id=d.id
 `
 
 // Rows past their retention are dropped and counted, whether or not their
-// destination is being tried.
+// destination is being tried; a start still counts as one. Every writer locks
+// the destination before its rows, so none deadlocks with another; one that
+// is locked now is left for the next pass.
 func (q *Queries) ExpireSandboxTelemetry(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
 	result, err := db.Exec(ctx, expireSandboxTelemetry, before)
 	if err != nil {
@@ -23444,7 +23506,7 @@ func (q *Queries) ListSandboxTCPListeners(ctx context.Context, db DBTX, arg List
 }
 
 const listSandboxTelemetryDestinations = `-- name: ListSandboxTelemetryDestinations :many
-SELECT id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, last_success_at, last_error, created_at, updated_at
+SELECT id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, failing_since, last_success_at, last_error, created_at, updated_at
   FROM sandbox_telemetry_destinations WHERE account_id=$1::text::uuid ORDER BY name
 `
 
@@ -23456,6 +23518,7 @@ type ListSandboxTelemetryDestinationsRow struct {
 	Signals       []string
 	Enabled       bool
 	DroppedTotal  int64
+	FailingSince  pgtype.Timestamptz
 	LastSuccessAt pgtype.Timestamptz
 	LastError     string
 	CreatedAt     pgtype.Timestamptz
@@ -23479,6 +23542,7 @@ func (q *Queries) ListSandboxTelemetryDestinations(ctx context.Context, db DBTX,
 			&i.Signals,
 			&i.Enabled,
 			&i.DroppedTotal,
+			&i.FailingSince,
 			&i.LastSuccessAt,
 			&i.LastError,
 			&i.CreatedAt,
@@ -29490,6 +29554,7 @@ SELECT d.id, 'metric', $1::jsonb || jsonb_build_object('sandbox_id', s.id::text,
   FROM sandbox_sessions s
   JOIN sandbox_telemetry_destinations d ON d.account_id=s.account_id AND d.enabled AND 'metrics'=ANY(d.signals)
  WHERE s.id=$3::text::uuid AND s.lease_token=$4::text
+   FOR KEY SHARE OF d SKIP LOCKED
 `
 
 type RecordSandboxTelemetryReadingParams struct {
@@ -34091,11 +34156,12 @@ func (q *Queries) SandboxTaskCallByCall(ctx context.Context, db DBTX, arg Sandbo
 
 const sandboxTelemetryRows = `-- name: SandboxTelemetryRows :many
 SELECT id, kind, payload, observed_at FROM sandbox_telemetry_outbox
- WHERE destination_id=$1::text::uuid ORDER BY id LIMIT $2::integer
+ WHERE destination_id=$1::text::uuid AND kind=$2::text ORDER BY id LIMIT $3::integer
 `
 
 type SandboxTelemetryRowsParams struct {
 	DestinationID string
+	Kind          string
 	MaxRows       int32
 }
 
@@ -34107,7 +34173,7 @@ type SandboxTelemetryRowsRow struct {
 }
 
 func (q *Queries) SandboxTelemetryRows(ctx context.Context, db DBTX, arg SandboxTelemetryRowsParams) ([]SandboxTelemetryRowsRow, error) {
-	rows, err := db.Query(ctx, sandboxTelemetryRows, arg.DestinationID, arg.MaxRows)
+	rows, err := db.Query(ctx, sandboxTelemetryRows, arg.DestinationID, arg.Kind, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -35231,33 +35297,27 @@ const settleSandboxTelemetryDestination = `-- name: SettleSandboxTelemetryDestin
 UPDATE sandbox_telemetry_destinations SET lease_until=NULL,
     next_attempt_at=CASE WHEN updated_at>$1::timestamptz THEN next_attempt_at
                          ELSE now()+$2::double precision*interval '1 second' END,
-    started_total=started_total+$3::bigint, dropped_total=dropped_total+$4::bigint,
-    last_success_at=CASE WHEN $5::boolean THEN now() ELSE last_success_at END,
-    failing_since=CASE WHEN $5::boolean THEN NULL ELSE coalesce(failing_since, now()) END,
-    last_error=CASE WHEN updated_at>$1::timestamptz THEN last_error ELSE $6::text END
- WHERE id=$7::text::uuid AND lease_until=$8::timestamptz
+    last_success_at=CASE WHEN $3::boolean THEN now() ELSE last_success_at END,
+    failing_since=CASE WHEN $3::boolean OR updated_at>$1::timestamptz THEN NULL ELSE coalesce(failing_since, now()) END,
+    last_error=CASE WHEN updated_at>$1::timestamptz THEN last_error ELSE $4::text END
+ WHERE id=$5::text::uuid AND lease_until=$6::timestamptz
 `
 
 type SettleSandboxTelemetryDestinationParams struct {
 	ClaimedAt    pgtype.Timestamptz
 	RetrySeconds float64
-	Started      int64
-	Dropped      int64
 	Succeeded    bool
 	LastError    string
 	ID           string
 	LeaseUntil   pgtype.Timestamptz
 }
 
-// Only the lease's holder settles; one that outlived it changes nothing, and
-// its rows are sent again. A destination edited meanwhile keeps its earlier
+// Only the lease's holder settles. A destination edited meanwhile keeps its earlier
 // next_attempt_at, so the edit is tried at once.
 func (q *Queries) SettleSandboxTelemetryDestination(ctx context.Context, db DBTX, arg SettleSandboxTelemetryDestinationParams) (int64, error) {
 	result, err := db.Exec(ctx, settleSandboxTelemetryDestination,
 		arg.ClaimedAt,
 		arg.RetrySeconds,
-		arg.Started,
-		arg.Dropped,
 		arg.Succeeded,
 		arg.LastError,
 		arg.ID,
@@ -36607,8 +36667,8 @@ UPDATE sandbox_telemetry_destinations SET
     header_names=CASE WHEN $4::boolean THEN $5::text[] ELSE header_names END,
     headers_sealed=CASE WHEN $4::boolean THEN $6::bytea ELSE headers_sealed END,
     next_attempt_at=now(), failing_since=NULL, last_error='', updated_at=now()
- WHERE account_id=$7::text::uuid AND name=$8::text
-RETURNING id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, last_success_at, last_error, created_at, updated_at
+ WHERE id=$7::text::uuid
+RETURNING id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, failing_since, last_success_at, last_error, created_at, updated_at
 `
 
 type UpdateSandboxTelemetryDestinationParams struct {
@@ -36618,8 +36678,7 @@ type UpdateSandboxTelemetryDestinationParams struct {
 	SetHeaders    bool
 	HeaderNames   []string
 	HeadersSealed []byte
-	AccountID     string
-	Name          string
+	ID            string
 }
 
 type UpdateSandboxTelemetryDestinationRow struct {
@@ -36630,6 +36689,7 @@ type UpdateSandboxTelemetryDestinationRow struct {
 	Signals       []string
 	Enabled       bool
 	DroppedTotal  int64
+	FailingSince  pgtype.Timestamptz
 	LastSuccessAt pgtype.Timestamptz
 	LastError     string
 	CreatedAt     pgtype.Timestamptz
@@ -36646,8 +36706,7 @@ func (q *Queries) UpdateSandboxTelemetryDestination(ctx context.Context, db DBTX
 		arg.SetHeaders,
 		arg.HeaderNames,
 		arg.HeadersSealed,
-		arg.AccountID,
-		arg.Name,
+		arg.ID,
 	)
 	var i UpdateSandboxTelemetryDestinationRow
 	err := row.Scan(
@@ -36658,6 +36717,7 @@ func (q *Queries) UpdateSandboxTelemetryDestination(ctx context.Context, db DBTX
 		&i.Signals,
 		&i.Enabled,
 		&i.DroppedTotal,
+		&i.FailingSince,
 		&i.LastSuccessAt,
 		&i.LastError,
 		&i.CreatedAt,

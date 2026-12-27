@@ -82,7 +82,7 @@ func serveSandboxTelemetry(t *testing.T, method, path, body *string) {
 		*method, *path, *body = r.Method, r.URL.Path, string(raw)
 		sent := time.Now()
 		d := api.SandboxTelemetryDestination{Name: "grafana", Endpoint: "https://otlp.example.com", Signals: []string{"metrics", "logs"}, Enabled: true,
-			HeaderNames: []string{"Authorization"}, LastSuccessAt: &sent, LastError: "/v1/logs: the endpoint answered 503", DroppedTotal: 4}
+			HeaderNames: []string{"Authorization"}, FailingSince: &sent, LastSuccessAt: &sent, LastError: "/v1/logs: the endpoint answered 503", DroppedTotal: 4}
 		switch r.Method {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(api.SandboxTelemetryList{Destinations: []api.SandboxTelemetryDestination{d}})

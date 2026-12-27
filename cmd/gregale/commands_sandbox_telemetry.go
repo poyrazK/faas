@@ -81,8 +81,8 @@ func sandboxTelemetryState(d api.SandboxTelemetryDestination) string {
 	switch {
 	case !d.Enabled:
 		return "disabled"
-	case d.LastError != "":
-		return "failing"
+	case d.FailingSince != nil:
+		return "failing since " + d.FailingSince.Local().Format(time.DateTime)
 	case d.LastSuccessAt == nil:
 		return "nothing sent yet"
 	}

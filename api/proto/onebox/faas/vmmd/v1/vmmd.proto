@@ -3269,6 +3269,9 @@ message SandboxReading {
   int64 disk_total_bytes = 9;
   int64 received_bytes = 10;
   int64 sent_bytes = 11;
+  // cpu_missing and memory_missing say the figure could not be read.
+  bool cpu_missing = 12;
+  bool memory_missing = 13;
 }
 
 message RunAgentBooted {

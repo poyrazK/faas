@@ -70,8 +70,9 @@ func (s *metricSet) sum(name, unit, description string, since time.Time, p *metr
 	d.DataPoints = append(d.DataPoints, p)
 }
 
-// metricsRequest renders readings and the account's own two metrics.
-func metricsRequest(readings []*agentstore.SandboxTelemetryMetric, acct account) *colmetricspb.ExportMetricsServiceRequest {
+// metricsRequest renders readings and, unless acct is nil, the account's own
+// two metrics.
+func metricsRequest(readings []*agentstore.SandboxTelemetryMetric, acct *account) *colmetricspb.ExportMetricsServiceRequest {
 	var set metricSet
 	for _, r := range readings {
 		attrs := append([]*commonpb.KeyValue{strAttr("sandbox_id", r.SandboxID), strAttr("sandbox_kind", r.Kind), strAttr("sandbox_preset", r.Preset)},
@@ -83,10 +84,14 @@ func metricsRequest(readings []*agentstore.SandboxTelemetryMetric, acct account)
 		dbl := func(v float64) *metricspb.NumberDataPoint {
 			return &metricspb.NumberDataPoint{TimeUnixNano: at, Attributes: attrs, Value: &metricspb.NumberDataPoint_AsDouble{AsDouble: v}}
 		}
-		set.gauge("gregale.sandbox.cpu.used", "%", "Average CPU use since the last point, as a share of the sandbox's vCPUs.", dbl(r.CPUPercent))
-		set.gauge("gregale.sandbox.cpu.peak", "%", "Highest 5-second CPU use since the last point.", dbl(r.CPUPeakPercent))
+		if !r.CPUMissing {
+			set.gauge("gregale.sandbox.cpu.used", "%", "Average CPU use since the last point, as a share of the sandbox's vCPUs.", dbl(r.CPUPercent))
+			set.gauge("gregale.sandbox.cpu.peak", "%", "Highest 5-second CPU use since the last point.", dbl(r.CPUPeakPercent))
+		}
 		set.gauge("gregale.sandbox.cpu.total", "{vcpu}", "vCPUs of the sandbox.", num(int64(r.VCPUs)))
-		set.gauge("gregale.sandbox.ram.used", "By", "Memory the sandbox uses.", num(r.MemoryBytes))
+		if !r.MemoryMissing {
+			set.gauge("gregale.sandbox.ram.used", "By", "Memory the sandbox uses.", num(r.MemoryBytes))
+		}
 		set.gauge("gregale.sandbox.ram.total", "By", "Memory the sandbox may use.", num(r.MemoryLimitBytes))
 		if r.DiskTotalBytes > 0 {
 			set.gauge("gregale.sandbox.disk.used", "By", "Disk space used on the filesystem of /workspace.", num(r.DiskUsedBytes))
@@ -95,13 +100,19 @@ func metricsRequest(readings []*agentstore.SandboxTelemetryMetric, acct account)
 		set.sum("gregale.sandbox.network.received", "By", "Bytes received since the sandbox last started or resumed.", r.StartedAt, num(r.ReceivedBytes))
 		set.sum("gregale.sandbox.network.sent", "By", "Bytes sent since the sandbox last started or resumed.", r.StartedAt, num(r.SentBytes))
 	}
+	if acct != nil {
+		accountMetrics(&set, *acct)
+	}
+	return &colmetricspb.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{Resource: resource(),
+		ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: &commonpb.InstrumentationScope{Name: scopeName}, Metrics: set.order}}}}}
+}
+
+func accountMetrics(set *metricSet, acct account) {
 	whole := func(v int64) *metricspb.NumberDataPoint {
 		return &metricspb.NumberDataPoint{TimeUnixNano: nanos(acct.now), Value: &metricspb.NumberDataPoint_AsInt{AsInt: v}}
 	}
 	set.gauge("gregale.sandbox.running", "{sandbox}", "Sandboxes of the account running now.", whole(acct.running))
 	set.sum("gregale.sandbox.started", "{sandbox}", "Sandboxes started since this destination was added.", acct.since, whole(acct.started))
-	return &colmetricspb.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{Resource: resource(),
-		ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: &commonpb.InstrumentationScope{Name: scopeName}, Metrics: set.order}}}}}
 }
 
 func labelAttrs(labels map[string]string) []*commonpb.KeyValue {

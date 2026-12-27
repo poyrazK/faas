@@ -32057,14 +32057,20 @@ BEGIN
      WHERE w.account_id = p_account AND w.scope = 'account' AND w.enabled
        AND p_type = ANY(w.event_filter)
     ON CONFLICT DO NOTHING;
-    -- ADR-20261226103000: the account's OpenTelemetry destinations. A
-    -- metrics-only one still counts started sessions.
+    -- ADR-20261226103000: the account's OpenTelemetry destinations. One that
+    -- takes metrics counts started sessions from 'start' rows, whether or not
+    -- events reach it. Only a delete conflicts with KEY SHARE: a destination
+    -- being deleted is skipped, so it never delays or fails this change.
     INSERT INTO sandbox_telemetry_outbox (destination_id, kind, payload, observed_at)
-    SELECT d.id, 'event', jsonb_build_object('type', p_type, 'event_id', event_id::text, 'data', payload), now()
+    SELECT d.id, k.kind,
+           CASE k.kind WHEN 'event' THEN jsonb_build_object('type', p_type, 'event_id', event_id::text, 'data', payload)
+                       ELSE '{}'::jsonb END, now()
       FROM sandbox_telemetry_destinations d
+     CROSS JOIN (VALUES ('event'), ('start')) AS k(kind)
      WHERE d.account_id = p_account AND d.enabled
-       AND (('logs' = ANY(d.signals) AND p_type <> 'sandbox.action.finished')
-         OR ('metrics' = ANY(d.signals) AND p_type = 'sandbox.ready'));
+       AND ((k.kind = 'event' AND 'logs' = ANY(d.signals) AND p_type <> 'sandbox.action.finished')
+         OR (k.kind = 'start' AND 'metrics' = ANY(d.signals) AND p_type = 'sandbox.ready'))
+       FOR KEY SHARE OF d SKIP LOCKED;
 END;
 $$;
 
@@ -82401,7 +82407,7 @@ CREATE TABLE public.sandbox_telemetry_outbox (
     payload jsonb NOT NULL,
     observed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (((kind = ANY (ARRAY['metric'::text, 'event'::text])) AND (jsonb_typeof(payload) = 'object'::text)))
+    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (((kind = ANY (ARRAY['metric'::text, 'event'::text, 'start'::text])) AND (jsonb_typeof(payload) = 'object'::text)))
 );
 
 
@@ -122536,7 +122542,7 @@ CREATE INDEX sandbox_telemetry_outbox_created_idx ON public.sandbox_telemetry_ou
 -- Name: sandbox_telemetry_outbox_destination_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX sandbox_telemetry_outbox_destination_idx ON public.sandbox_telemetry_outbox USING btree (destination_id, id);
+CREATE INDEX sandbox_telemetry_outbox_destination_idx ON public.sandbox_telemetry_outbox USING btree (destination_id, kind, id);
 
 
 --

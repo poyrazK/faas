@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/webhookout"
@@ -37,14 +40,20 @@ const (
 	// every slowRetry instead of every Interval.
 	slowRetryAfter = 10 * time.Minute
 	slowRetry      = 5 * time.Minute
-	// lease outlives a claimed batch: claimLimit destinations, workers at a
-	// time, two requests of requestTimeout each.
+	// signalBudget and maxRequests bound what one delivery sends of a signal
+	// before the destination waits its turn again; the lease outlives both
+	// signals' budgets and their last request.
+	signalBudget   = 90 * time.Second
+	maxRequests    = 64
 	lease          = 5 * time.Minute
-	claimLimit     = 40
-	workers        = 8
 	requestTimeout = 10 * time.Second
-	// rowsPerPass bounds one delivery; a longer queue is sent again at once.
-	rowsPerPass = 2000
+	// workers deliver to destinations that work, failingWorkers to those that
+	// keep failing: their timeouts delay only each other.
+	workers        = 8
+	failingWorkers = 4
+	// rowsPerRequest and requestMaxBytes bound one request, before gzip.
+	rowsPerRequest  = 2000
+	requestMaxBytes = 3 << 20
 	// responseMax bounds what is read of an answer.
 	responseMax = 64 << 10
 	// earlyBy keeps a destination on the minute though the ticker and the
@@ -55,8 +64,10 @@ const (
 // Store is what the runner needs; *agentstore.Store implements it.
 type Store interface {
 	ExpireSandboxTelemetry(ctx context.Context, before time.Time) error
-	ClaimSandboxTelemetryDestinations(ctx context.Context, lease time.Duration, limit int) ([]agentstore.SandboxTelemetryClaim, error)
-	SandboxTelemetryRows(ctx context.Context, destinationID string, limit int) ([]agentstore.SandboxTelemetryRow, error)
+	ClaimSandboxTelemetryDestinations(ctx context.Context, failing bool, lease time.Duration, limit int) ([]agentstore.SandboxTelemetryClaim, error)
+	CountSandboxTelemetryStarts(ctx context.Context, destinationID string) (int64, error)
+	SandboxTelemetryRows(ctx context.Context, destinationID, kind string, limit int) ([]agentstore.SandboxTelemetryRow, error)
+	AckSandboxTelemetryRows(ctx context.Context, c agentstore.SandboxTelemetryClaim, ids []int64, dropped int64) (bool, error)
 	SettleSandboxTelemetryDestination(ctx context.Context, c agentstore.SandboxTelemetryClaim, in agentstore.SandboxTelemetrySettle) (bool, error)
 }
 
@@ -71,156 +82,248 @@ type Runner struct {
 	HTTPClient *http.Client
 }
 
-// Run delivers every Interval until ctx ends.
+// Run delivers every Interval until ctx ends. Destinations that keep failing
+// have a loop of their own.
 func (r *Runner) Run(ctx context.Context) {
-	t := time.NewTicker(Interval)
-	defer t.Stop()
-	for {
-		r.Pass(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for _, failing := range []bool{false, true} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			t := time.NewTicker(Interval)
+			defer t.Stop()
+			for {
+				r.pass(ctx, failing)
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
 	}
 }
 
 // Pass drops expired rows and delivers to every due destination.
 func (r *Runner) Pass(ctx context.Context) {
-	if err := r.Store.ExpireSandboxTelemetry(ctx, r.now().Add(-api.SandboxTelemetryRetentionSec*time.Second)); err != nil {
-		r.log().WarnContext(ctx, "sandbox telemetry: expire", "err", err)
-	}
-	for ctx.Err() == nil {
-		due, err := r.Store.ClaimSandboxTelemetryDestinations(ctx, lease, claimLimit)
-		if err != nil {
-			r.log().WarnContext(ctx, "sandbox telemetry: claim", "err", err)
-			return
-		}
-		r.deliverAll(ctx, due)
-		if len(due) < claimLimit {
-			return
-		}
-	}
+	r.pass(ctx, false)
+	r.pass(ctx, true)
 }
 
-func (r *Runner) deliverAll(ctx context.Context, due []agentstore.SandboxTelemetryClaim) {
-	slots := make(chan struct{}, workers)
+func (r *Runner) pass(ctx context.Context, failing bool) {
+	n := failingWorkers
+	if !failing {
+		n = workers
+		if err := r.Store.ExpireSandboxTelemetry(ctx, r.now().Add(-api.SandboxTelemetryRetentionSec*time.Second)); err != nil {
+			r.log().WarnContext(ctx, "sandbox telemetry: expire", "err", err)
+		}
+	}
 	var wg sync.WaitGroup
-	for _, c := range due {
-		slots <- struct{}{}
+	for range n {
 		wg.Add(1)
 		go func() {
-			defer func() { <-slots; wg.Done() }()
-			settle := r.deliver(ctx, c)
-			if _, err := r.Store.SettleSandboxTelemetryDestination(context.WithoutCancel(ctx), c, settle); err != nil {
-				r.log().WarnContext(ctx, "sandbox telemetry: settle", "err", err, "destination", c.ID)
+			defer wg.Done()
+			for ctx.Err() == nil && r.deliverNext(ctx, failing) {
 			}
 		}()
 	}
 	wg.Wait()
 }
 
-// batch is what one pass read of a destination's queue.
-type batch struct {
-	metrics           []*agentstore.SandboxTelemetryMetric
-	events            []agentstore.SandboxTelemetryRow
-	metricIDs, logIDs []int64
-	started           int64
-	full              bool
+// deliverNext claims one due destination and delivers to it, so a slow one
+// holds only its own worker. It reports false when none is due.
+func (r *Runner) deliverNext(ctx context.Context, failing bool) bool {
+	due, err := r.Store.ClaimSandboxTelemetryDestinations(ctx, failing, lease, 1)
+	if err != nil {
+		r.log().WarnContext(ctx, "sandbox telemetry: claim", "err", err)
+		return false
+	}
+	for _, c := range due {
+		settle := r.deliver(ctx, c)
+		if _, err := r.Store.SettleSandboxTelemetryDestination(context.WithoutCancel(ctx), c, settle); err != nil {
+			r.log().WarnContext(ctx, "sandbox telemetry: settle", "err", err, "destination", c.ID)
+			return false
+		}
+	}
+	return len(due) > 0
 }
 
+// deliver sends a claimed destination's signals, each on its own: one that
+// fails neither holds back nor slows the other.
 func (r *Runner) deliver(ctx context.Context, c agentstore.SandboxTelemetryClaim) agentstore.SandboxTelemetrySettle {
 	out := agentstore.SandboxTelemetrySettle{RetryAfter: Interval - earlyBy}
 	fail := func(err error) agentstore.SandboxTelemetrySettle {
-		out.Succeeded, out.LastError = false, clip(err.Error())
+		out.LastError = clip(err.Error())
 		if c.FailingSince != nil && r.now().Sub(*c.FailingSince) >= slowRetryAfter {
 			out.RetryAfter = slowRetry
 		}
 		return out
 	}
-	rows, err := r.Store.SandboxTelemetryRows(ctx, c.ID, rowsPerPass)
-	if err != nil {
-		r.log().WarnContext(ctx, "sandbox telemetry: rows", "err", err, "destination", c.ID)
-		return fail(errors.New("the queued telemetry could not be read; Gregale retries"))
-	}
-	b := split(rows, slices.Contains(c.Signals, api.SandboxTelemetryLogs))
 	plan := api.Plan(c.Plan)
 	if !plan.Valid() || api.SandboxTelemetryDestinationsMax[plan.PlanIndex()] == 0 {
-		out.Done = append(b.metricIDs, b.logIDs...)
 		return fail(errors.New("the account's plan does not include sandbox telemetry export"))
 	}
 	headers, err := r.headers(c)
 	if err != nil {
 		return fail(err)
 	}
+	started, err := r.Store.CountSandboxTelemetryStarts(ctx, c.ID)
+	if err != nil {
+		r.log().WarnContext(ctx, "sandbox telemetry: starts", "err", err, "destination", c.ID)
+		return fail(errQueue)
+	}
 	var errs []error
-	if slices.Contains(c.Signals, api.SandboxTelemetryMetrics) {
-		req := metricsRequest(b.metrics, account{running: c.Running, started: c.StartedTotal + b.started, since: c.CreatedAt, now: r.now()})
-		dropped, done, err := r.send(ctx, c.Endpoint, "/v1/metrics", headers, req, len(b.metricIDs), func(raw []byte) int64 {
-			var resp colmetricspb.ExportMetricsServiceResponse
-			if proto.Unmarshal(raw, &resp) != nil {
-				return 0
-			}
-			return resp.GetPartialSuccess().GetRejectedDataPoints()
-		})
-		if done {
-			out.Done = append(out.Done, b.metricIDs...)
-			out.Dropped += dropped
+	more, unchanged := false, true
+	for _, sig := range []signal{metricsSignal(account{running: c.Running, started: started, since: c.CreatedAt, now: r.now()}), logsSignal()} {
+		if !slices.Contains(c.Signals, sig.name) || !unchanged {
+			continue
 		}
-		errs = append(errs, err)
-	} else {
-		out.Done = append(out.Done, b.metricIDs...) // the owner turned metrics off
-	}
-	logsDone := true
-	if len(b.events) > 0 {
-		var dropped int64
-		dropped, logsDone, err = r.send(ctx, c.Endpoint, "/v1/logs", headers, logsRequest(b.events), len(b.events), func(raw []byte) int64 {
-			var resp collogspb.ExportLogsServiceResponse
-			if proto.Unmarshal(raw, &resp) != nil {
-				return 0
-			}
-			return resp.GetPartialSuccess().GetRejectedLogRecords()
-		})
-		if logsDone {
-			out.Dropped += dropped
-		}
-		errs = append(errs, err)
-	}
-	if logsDone {
-		// A started sandbox is counted once its event leaves the queue.
-		out.Done, out.Started = append(out.Done, b.logIDs...), b.started
+		res := r.deliverSignal(ctx, c, sig, headers)
+		out.Succeeded = out.Succeeded || res.err == nil || res.accepted
+		more, unchanged = more || res.more, !res.changed
+		errs = append(errs, res.err, res.warning)
 	}
 	if err := errors.Join(errs...); err != nil {
-		return fail(err)
-	}
-	out.Succeeded = true
-	if b.full {
+		if !out.Succeeded {
+			return fail(err)
+		}
+		out.LastError = clip(err.Error())
+	} else if more {
 		out.RetryAfter = 0
 	}
 	return out
 }
 
-// split sorts a queue into signals. A row that does not decode leaves the
-// queue unsent.
-func split(rows []agentstore.SandboxTelemetryRow, logs bool) batch {
-	b := batch{full: len(rows) == rowsPerPass}
-	for _, row := range rows {
-		switch {
-		case row.Metric != nil:
-			b.metrics, b.metricIDs = append(b.metrics, row.Metric), append(b.metricIDs, row.ID)
-		case row.Event != nil:
-			b.logIDs = append(b.logIDs, row.ID)
-			if row.Event.Type == "sandbox.ready" {
-				b.started++
+// errQueue is a delivery that Gregale's own database failed.
+var errQueue = errors.New("the queued telemetry could not be read; Gregale retries")
+
+// signal is how one kind of queued rows becomes requests.
+type signal struct {
+	name, kind, path string
+	// always sends a first request without rows too: the account's metrics.
+	always bool
+	// build renders rows; first is set until a request was accepted.
+	build    func(rows []agentstore.SandboxTelemetryRow, first bool) proto.Message
+	rejected func(answer []byte) int64
+}
+
+func metricsSignal(acct account) signal {
+	return signal{name: api.SandboxTelemetryMetrics, kind: agentstore.SandboxTelemetryMetricRows, path: "/v1/metrics", always: true,
+		build: func(rows []agentstore.SandboxTelemetryRow, first bool) proto.Message {
+			readings := make([]*agentstore.SandboxTelemetryMetric, 0, len(rows))
+			for _, row := range rows {
+				readings = append(readings, row.Metric)
 			}
-			if logs {
-				b.events = append(b.events, row)
+			if first {
+				return metricsRequest(readings, &acct)
 			}
-		default:
-			b.logIDs = append(b.logIDs, row.ID)
+			return metricsRequest(readings, nil)
+		},
+		rejected: func(raw []byte) int64 {
+			var resp colmetricspb.ExportMetricsServiceResponse
+			if proto.Unmarshal(raw, &resp) != nil {
+				return 0
+			}
+			return resp.GetPartialSuccess().GetRejectedDataPoints()
+		}}
+}
+
+func logsSignal() signal {
+	return signal{name: api.SandboxTelemetryLogs, kind: agentstore.SandboxTelemetryEventRows, path: "/v1/logs",
+		build: func(rows []agentstore.SandboxTelemetryRow, _ bool) proto.Message { return logsRequest(rows) },
+		rejected: func(raw []byte) int64 {
+			var resp collogspb.ExportLogsServiceResponse
+			if proto.Unmarshal(raw, &resp) != nil {
+				return 0
+			}
+			return resp.GetPartialSuccess().GetRejectedLogRecords()
+		}}
+}
+
+// sent is how a signal's delivery went. more says rows wait that could be
+// sent now, changed that the claim must send nothing further.
+type sent struct {
+	accepted, more, changed bool
+	// err ended the delivery; warning is records dropped along the way.
+	err, warning error
+}
+
+// deliverSignal sends a signal's queue in requests, oldest rows first, until
+// it is empty, a request fails or the budget is used. A request the endpoint
+// finds too large is halved, down to the one record that does not fit.
+func (r *Runner) deliverSignal(ctx context.Context, c agentstore.SandboxTelemetryClaim, sig signal, headers map[string]string) sent {
+	var out sent
+	size, requests, began := rowsPerRequest, 0, time.Now()
+	for {
+		if requests >= maxRequests || time.Since(began) >= signalBudget || ctx.Err() != nil {
+			out.more = true
+			return out
+		}
+		rows, err := r.Store.SandboxTelemetryRows(ctx, c.ID, sig.kind, size)
+		if err != nil {
+			r.log().WarnContext(ctx, "sandbox telemetry: rows", "err", err, "destination", c.ID)
+			out.err = errQueue
+			return out
+		}
+		ids := make([]int64, 0, len(rows))
+		good := make([]agentstore.SandboxTelemetryRow, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+			if row.Metric != nil || row.Event != nil {
+				good = append(good, row)
+			}
+		}
+		dropped := int64(len(rows) - len(good)) // rows that do not decode
+		if len(good) > 0 || sig.always && !out.accepted {
+			raw, err := proto.Marshal(sig.build(good, !out.accepted))
+			if err != nil {
+				out.err = fmt.Errorf("%s: the records could not be encoded", sig.path)
+				return out
+			}
+			if len(raw) > requestMaxBytes && len(rows) > 1 {
+				size = len(rows) / 2
+				continue
+			}
+			requests++
+			code, answer, err := r.post(ctx, c, sig.path, headers, raw)
+			switch {
+			case err != nil:
+				out.err = fmt.Errorf("%s: %w", sig.path, err)
+				return out
+			case code/100 == 2:
+				out.accepted = true
+				if bad := min(sig.rejected(answer), int64(len(good))); bad > 0 {
+					dropped += bad
+					out.warning = fmt.Errorf("%s: the endpoint rejected %d records", sig.path, bad)
+				}
+			case code == http.StatusRequestEntityTooLarge && len(rows) > 1:
+				size = len(rows) / 2
+				continue
+			case code == http.StatusRequestEntityTooLarge && len(rows) == 1:
+				dropped = 1
+				out.warning = fmt.Errorf("%s: the endpoint answered 413 to a single record, which was dropped", sig.path)
+			case code == http.StatusBadRequest || code == http.StatusUnprocessableEntity:
+				dropped = int64(len(rows))
+				out.err = fmt.Errorf("%s: the endpoint answered %d; the records were dropped", sig.path, code)
+			default:
+				out.err = fmt.Errorf("%s: the endpoint answered %d", sig.path, code)
+				return out
+			}
+		}
+		if len(ids) > 0 {
+			unchanged, err := r.Store.AckSandboxTelemetryRows(context.WithoutCancel(ctx), c, ids, dropped)
+			if err != nil {
+				r.log().WarnContext(ctx, "sandbox telemetry: ack", "err", err, "destination", c.ID)
+				out.err = errQueue
+				return out
+			}
+			out.changed = !unchanged
+		}
+		if out.err != nil || out.changed || len(rows) < size {
+			return out
 		}
 	}
-	return b
 }
 
 func (r *Runner) headers(c agentstore.SandboxTelemetryClaim) (map[string]string, error) {
@@ -235,23 +338,18 @@ func (r *Runner) headers(c agentstore.SandboxTelemetryClaim) (map[string]string,
 	return headers, nil
 }
 
-// send posts one OTLP request. done reports whether its records leave the
-// queue: they were accepted, or never can be. dropped counts those that were
-// not accepted, of n.
-func (r *Runner) send(ctx context.Context, endpoint, path string, headers map[string]string, msg proto.Message, n int, rejected func([]byte) int64) (dropped int64, done bool, err error) {
-	raw, err := proto.Marshal(msg)
-	if err != nil {
-		return int64(n), true, fmt.Errorf("%s: the records could not be encoded", path)
-	}
+// post sends one encoded OTLP request and returns its answer. The error is
+// safe to show the destination's owner.
+func (r *Runner) post(ctx context.Context, c agentstore.SandboxTelemetryClaim, path string, headers map[string]string, raw []byte) (int, []byte, error) {
 	var body bytes.Buffer
 	zw := gzip.NewWriter(&body)
 	_, _ = zw.Write(raw)
 	_ = zw.Close()
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(endpoint, "/")+path, &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.Endpoint, "/")+path, &body)
 	if err != nil {
-		return 0, false, fmt.Errorf("%s: the endpoint is not a usable URL", path)
+		return 0, nil, errors.New("the endpoint is not a usable URL")
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -265,20 +363,34 @@ func (r *Runner) send(ctx context.Context, endpoint, path string, headers map[st
 		if errors.As(err, &uerr) {
 			err = uerr.Err // without the URL
 		}
-		return 0, false, fmt.Errorf("%s: %w", path, err)
+		r.log().InfoContext(ctx, "sandbox telemetry: request failed", "err", err, "destination", c.ID)
+		return 0, nil, transportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, responseMax))
+	return resp.StatusCode, answer, nil
+}
+
+// transportError says why no answer came without the addresses and resolvers
+// the host's own error names.
+func transportError(err error) error {
+	var (
+		dns     *net.DNSError
+		timeout net.Error
+		cert    *tls.CertificateVerificationError
+		record  tls.RecordHeaderError
+	)
 	switch {
-	case resp.StatusCode/100 == 2:
-		if bad := min(rejected(answer), int64(n)); bad > 0 {
-			return bad, true, fmt.Errorf("%s: the endpoint rejected %d records", path, bad)
-		}
-		return 0, true, nil
-	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusRequestEntityTooLarge, resp.StatusCode == http.StatusUnprocessableEntity:
-		return int64(n), true, fmt.Errorf("%s: the endpoint answered %d; the records were dropped", path, resp.StatusCode)
+	case errors.Is(err, oci.ErrEgressDenied):
+		return errors.New("the endpoint's address is not a public one")
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return fmt.Errorf("the endpoint did not answer within %d seconds", int(requestTimeout/time.Second))
+	case errors.As(err, &dns):
+		return errors.New("the endpoint's name could not be resolved")
+	case errors.As(err, &cert), errors.As(err, &record):
+		return errors.New("the TLS connection to the endpoint failed; check its certificate")
 	}
-	return 0, false, fmt.Errorf("%s: the endpoint answered %d", path, resp.StatusCode)
+	return errors.New("the connection to the endpoint failed")
 }
 
 // client copies the shared guarded client without redirects: a redirect

@@ -2657,7 +2657,7 @@ CREATE TABLE sandbox_telemetry_outbox (
     payload jsonb NOT NULL,
     observed_at timestamptz NOT NULL,
     created_at timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (kind IN ('metric', 'event') AND jsonb_typeof(payload) = 'object')
+    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (kind IN ('metric', 'event', 'start') AND jsonb_typeof(payload) = 'object')
 );
 -- ADR-20261222164500 amendment 8 (migration 20261226074231400).
 CREATE TABLE agent_customer_schedules (
