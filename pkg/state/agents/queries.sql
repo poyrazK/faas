@@ -4264,7 +4264,7 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -4276,17 +4276,17 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[],
         sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests),
         sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz,
-        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow))
+        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow),sqlc.arg(changes)::jsonb)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, workflow=excluded.workflow, updated_at=now();
+    matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes, updated_at=now();
 
 -- name: DeleteSandboxJobTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
@@ -4354,7 +4354,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sql
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow=excluded.workflow, workflow_run_id=NULL,
+    workflow=excluded.workflow, workflow_run_id=NULL, forced=false,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY(sqlc.arg(repeatable)::text[]));
 
@@ -4368,12 +4368,13 @@ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.repository_id=sqlc.arg
 ORDER BY r.name, r.event, r.pull_number, r.branch, r.matrix FOR UPDATE OF r;
 
 -- name: RerunSandboxJobPullRequestRun :exec
--- Starts an ended run over, or ends the new attempt at once with a result.
+-- Starts an ended run over, or ends the new attempt at once with a result. A
+-- person asked for this run, so the trigger's paths do not apply to it.
 UPDATE sandbox_job_pull_request_runs SET
     repository=sqlc.arg(repository), installation_id=sqlc.arg(installation_id),
     state=CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF(sqlc.arg(result)::text,''), reason=sqlc.arg(reason),
     stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow_run_id=NULL,
+    workflow_run_id=NULL, forced=true,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=sqlc.arg(id)::text::uuid AND state='done';
 
@@ -4397,9 +4398,20 @@ SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>sqlc.arg(claim_se
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
     r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.workflow, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id,
-    r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.state, r.reason, r.stop_reason, candidate.recheck, r.forced, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds;
+
+-- name: GetSandboxJobPushBaseline :one
+-- The branch's newest commit that passed this run's job, with the definition as
+-- it is now. A skipped commit ran no job and is no baseline, so changes since
+-- then add up until one matters.
+SELECT o.head_sha FROM sandbox_job_pull_request_runs r
+JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
+  AND o.event=r.event AND o.pull_number=r.pull_number AND o.branch=r.branch AND o.matrix=r.matrix
+WHERE r.id=sqlc.arg(id)::text::uuid AND r.event='push' AND o.id<>r.id
+  AND o.state='done' AND o.result='success' AND o.job_id IS NOT NULL AND o.revision=sqlc.arg(revision)::int
+ORDER BY o.recorded_at DESC, o.id LIMIT 1;
 
 -- name: DelaySandboxJobPullRequestRun :execrows
 -- An event or a stop that arrived after the claim is handled soon.

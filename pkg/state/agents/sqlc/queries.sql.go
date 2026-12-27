@@ -6643,7 +6643,7 @@ SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>$1::int), recheck
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
     r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.workflow, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id,
-    r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.state, r.reason, r.stop_reason, candidate.recheck, r.forced, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds
 `
@@ -6666,6 +6666,7 @@ type ClaimSandboxJobPullRequestRunRow struct {
 	Reason              string
 	StopReason          string
 	Recheck             bool
+	Forced              bool
 	Generation          int32
 	InfrastructureRetry int32
 	Attempts            int32
@@ -6699,6 +6700,7 @@ func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, cl
 		&i.Reason,
 		&i.StopReason,
 		&i.Recheck,
+		&i.Forced,
 		&i.Generation,
 		&i.InfrastructureRetry,
 		&i.Attempts,
@@ -13966,13 +13968,37 @@ func (q *Queries) GetSandboxJobDefinitionProtection(ctx context.Context, db DBTX
 	return i, err
 }
 
+const getSandboxJobPushBaseline = `-- name: GetSandboxJobPushBaseline :one
+SELECT o.head_sha FROM sandbox_job_pull_request_runs r
+JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
+  AND o.event=r.event AND o.pull_number=r.pull_number AND o.branch=r.branch AND o.matrix=r.matrix
+WHERE r.id=$1::text::uuid AND r.event='push' AND o.id<>r.id
+  AND o.state='done' AND o.result='success' AND o.job_id IS NOT NULL AND o.revision=$2::int
+ORDER BY o.recorded_at DESC, o.id LIMIT 1
+`
+
+type GetSandboxJobPushBaselineParams struct {
+	ID       string
+	Revision int32
+}
+
+// The branch's newest commit that passed this run's job, with the definition as
+// it is now. A skipped commit ran no job and is no baseline, so changes since
+// then add up until one matters.
+func (q *Queries) GetSandboxJobPushBaseline(ctx context.Context, db DBTX, arg GetSandboxJobPushBaselineParams) (string, error) {
+	row := db.QueryRow(ctx, getSandboxJobPushBaseline, arg.ID, arg.Revision)
+	var head_sha string
+	err := row.Scan(&head_sha)
+	return head_sha, err
+}
+
 const getSandboxJobTrigger = `-- name: GetSandboxJobTrigger :one
 SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
        COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches,
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -13998,6 +14024,7 @@ type GetSandboxJobTriggerRow struct {
 	ScheduleError    string
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -14018,6 +14045,7 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.ScheduleError,
 		&i.Matrix,
 		&i.Workflow,
+		&i.Changes,
 	)
 	return i, err
 }
@@ -28003,17 +28031,17 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
         $7::text[],$8,
         $9,$10,$11,$12::timestamptz,$12::timestamptz,
-        $13::jsonb,$14)
+        $13::jsonb,$14,$15::jsonb)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, workflow=excluded.workflow, updated_at=now()
+    matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes, updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -28031,6 +28059,7 @@ type PutSandboxJobTriggerParams struct {
 	ScheduleNextAt   pgtype.Timestamptz
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -28049,6 +28078,7 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.ScheduleNextAt,
 		arg.Matrix,
 		arg.Workflow,
+		arg.Changes,
 	)
 	return err
 }
@@ -29040,7 +29070,7 @@ VALUES ($1::text::uuid,$2,$3,$4,$5,
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow=excluded.workflow, workflow_run_id=NULL,
+    workflow=excluded.workflow, workflow_run_id=NULL, forced=false,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY($14::text[]))
 `
@@ -30970,7 +31000,7 @@ UPDATE sandbox_job_pull_request_runs SET
     repository=$1, installation_id=$2,
     state=CASE WHEN $3::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF($3::text,''), reason=$4,
     stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow_run_id=NULL,
+    workflow_run_id=NULL, forced=true,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=$5::text::uuid AND state='done'
 `
@@ -30983,7 +31013,8 @@ type RerunSandboxJobPullRequestRunParams struct {
 	ID             string
 }
 
-// Starts an ended run over, or ends the new attempt at once with a result.
+// Starts an ended run over, or ends the new attempt at once with a result. A
+// person asked for this run, so the trigger's paths do not apply to it.
 func (q *Queries) RerunSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RerunSandboxJobPullRequestRunParams) error {
 	_, err := db.Exec(ctx, rerunSandboxJobPullRequestRun,
 		arg.Repository,
