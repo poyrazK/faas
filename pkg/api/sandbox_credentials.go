@@ -17,12 +17,12 @@ import (
 // them for their values on requests to their hosts.
 
 // SandboxCredential is one credential of a create request. The value
-// comes from exactly one of Secret and Value. A brokered credential (Use
+// comes from exactly one of Secret and Value, except that rules have none. A brokered credential (Use
 // empty or broker) reaches the guest as a placeholder the egress proxy
 // swaps; a typed one (Use type, ADR-20261124075005 amendment 27 §2) is
 // typed into a desktop's focused field on one of Hosts, never swapped.
 type SandboxCredential struct {
-	// Use is broker (the default), type, npm, model or forward.
+	// Use is broker (the default), type, npm, model, forward or rules.
 	Use string `json:"use,omitempty"`
 	// Env is the variable the guest sees, holding the placeholder; only a
 	// brokered credential has one.
@@ -79,7 +79,8 @@ type SandboxCredentialView struct {
 	// Registry is a project registry credential's registry
 	// (ADR-20261207161113 §12), whose source is project:<slug>.
 	Registry string `json:"registry,omitempty"`
-	// Source is group/key for a secret group value, or inline.
+	// Source is group/key for a secret group value, inline, or empty for
+	// rules, which have no value.
 	Source string `json:"source"`
 }
 
@@ -131,7 +132,7 @@ type SandboxSealedCredential struct {
 	// Requires is set on the marker that comes first in a set a node must
 	// know SandboxRequestRulesFeature to run; it has no other field.
 	Requires string `json:"requires,omitempty"`
-	// Use, Allow and URL are the request's npm or forward use, rules and
+	// Use, Allow and URL are the request's npm, forward or rules use, rules and
 	// forward URL. Vars are plain variables the guest gets with it.
 	Use   string                  `json:"use,omitempty"`
 	Allow []SandboxCredentialRule `json:"allow,omitempty"`
@@ -325,10 +326,10 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 			if c.Integration != "" || c.URL != "" {
 				return ErrValidation(at + ": integration goes with use model, and url with use forward")
 			}
-		case SandboxCredentialUseNPM, SandboxCredentialUseModel, SandboxCredentialUseForward:
+		case SandboxCredentialUseNPM, SandboxCredentialUseModel, SandboxCredentialUseForward, SandboxCredentialUseRules:
 			special = true
 		default:
-			return ErrValidation(at + ".use must be broker, type, npm, model or forward")
+			return ErrValidation(at + ".use must be broker, type, npm, model, forward or rules")
 		}
 		if c.Typed() {
 			if p := validateSandboxTypedCredential(at, c, names); p != nil {
@@ -356,7 +357,7 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 				return ErrValidation(fmt.Sprintf("%s.hosts: %q must be a lowercase DNS name of at least two labels, or *. and one", at, h))
 			}
 		}
-		if (c.Secret == nil) == (c.Value == "") {
+		if !c.HasNoValue() && (c.Secret == nil) == (c.Value == "") {
 			return ErrValidation(at + " needs exactly one of secret and value")
 		}
 		if c.Secret != nil && (strings.TrimSpace(c.Secret.Group) == "" || strings.TrimSpace(c.Secret.Key) == "") {
@@ -454,6 +455,26 @@ func SandboxCredentialHostAllowed(host string, allow []string) bool {
 	name := strings.TrimPrefix(host, "*.")
 	for _, rule := range allow {
 		if name == rule || strings.HasSuffix(name, "."+rule) {
+			return true
+		}
+	}
+	return false
+}
+
+// SandboxCredentialHostReachable reports whether an allow list opens port
+// 443 of host or, for a *. host, of any name below its parent. An empty
+// list opens every host.
+func SandboxCredentialHostReachable(host string, allow []string) bool {
+	if len(allow) == 0 {
+		return true
+	}
+	parent, wildcard := strings.CutPrefix(host, "*.")
+	for _, s := range allow {
+		r, err := ParseSandboxEgressRule(s)
+		if err != nil || r.Domain == "" || (r.Port != 0 && r.Port != 443) {
+			continue
+		}
+		if SandboxEgressRuleMatches(r.Domain, parent) || (wildcard && SandboxEgressRuleMatches(parent, r.Domain)) {
 			return true
 		}
 	}

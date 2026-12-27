@@ -1,7 +1,7 @@
 package sandboxes
 
-// adr: 20261224200000 §3-§6 — request rules, and the npm, model and forward
-// uses of a session's credentials.
+// adr: 20261224200000 §3-§6 — request rules, and the npm, model, forward and
+// rules uses of a session's credentials.
 
 import (
 	"context"
@@ -34,7 +34,7 @@ func (h *Handler) brokeredUses(ctx context.Context, acct state.Account, creds []
 	seen := map[string]bool{}
 	for i, c := range creds {
 		if c.NeedsRequestRules() && !h.CredentialRules {
-			return nil, api.ErrSandboxUnsupported("credentials", "request rules and the npm, model and forward uses are not on for this control plane yet")
+			return nil, api.ErrSandboxUnsupported("credentials", "request rules and the npm, model, forward and rules uses are not on for this control plane yet")
 		}
 		b := brokeredCredential{SandboxCredential: c.WithDefaults()}
 		if c.Use == api.SandboxCredentialUseModel {
