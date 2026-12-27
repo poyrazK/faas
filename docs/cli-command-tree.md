@@ -308,6 +308,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs get` | `gregale agent run get` |
 | `gregale agents runs list` | `gregale agent run list` |
 | `gregale agents runs rewind` | `gregale agent run rewind` |
+| `gregale agents runs start` | `gregale agent run start` |
 | `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents runs trace` | `gregale agent run trace` |
 | `gregale agents stats` | `gregale agent stats` |
