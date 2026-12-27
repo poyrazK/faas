@@ -70,6 +70,7 @@ If the repository has only agents, and no app to serve, add
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
     keep_workspace: true              # keep the files, so a run can continue
+    loop_limit: 20                    # stop a run stuck on the same tool calls
 ```
 
 The agent sees only the connection tools you list. An integration is named, not
@@ -163,7 +164,7 @@ For an organization's app the email goes to the member who created the app, and
 to the organization's owners and admins once that member has left it.
 
 To be told about runs that something else started, or on Slack or PagerDuty,
-create an [alert rule](alerts.md#hosted-agent-failures-and-missed-schedules).
+create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
 
 ## Test a new version before it goes live
 
@@ -392,6 +393,10 @@ A run whose last model call did not fit its budget ends with
 `ai_budget_millicents`, which counts for that run only. If the agent keeps its
 workspace, add `continue_from` and it
 [goes on from where it stopped](agent-run-tools.md#continue-a-run).
+
+Set `loop_limit` to also stop a run that is
+[stuck on the same tool calls](agent-run-tools.md#runs-that-loop) before it
+spends its budget.
 
 ## Run your own image
 

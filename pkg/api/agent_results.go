@@ -98,6 +98,9 @@ const (
 	// AgentOutcomeBudgetExhausted: the run did not succeed, and its latest
 	// model call was refused by its spend cap.
 	AgentOutcomeBudgetExhausted = "budget_exhausted"
+	// AgentOutcomeLoopStopped: the run did not succeed, and its version's
+	// loop_limit had stopped its model calls (ADR-20261222121500 amendment 5).
+	AgentOutcomeLoopStopped = "loop_stopped"
 	// AgentOutcomeResultSchema: result.json is missing or does not match the
 	// version's result_schema.
 	AgentOutcomeResultSchema = "result_schema_mismatch"

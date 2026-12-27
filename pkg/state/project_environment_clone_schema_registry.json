@@ -26343,6 +26343,7 @@
       "harness_preset",
       "harness_run",
       "keep_workspace",
+      "loop_limit",
       "memory",
       "model_integrations",
       "offer",
@@ -27488,6 +27489,20 @@
       "schema",
       "session_id",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_loops",
+    "columns": [
+      "account_id",
+      "calls",
+      "first_at",
+      "last_at",
+      "repeats",
+      "run_id",
+      "stopped_at",
+      "tool"
     ],
     "kind": "operational"
   },

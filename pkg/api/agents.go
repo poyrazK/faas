@@ -239,6 +239,10 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls with the same
+	// results this many times in a row: its model calls are refused from then
+	// on (ADR-20261222121500 amendment 5). Omitted, a loop is only marked.
+	LoopLimit int `json:"loop_limit,omitempty"`
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
@@ -837,6 +841,7 @@ const (
 	AgentRunEventApprovalClosed    = "approval_closed"
 	AgentRunEventTainted           = "tainted"
 	AgentRunEventModelCall         = "model_call"
+	AgentRunEventLoopDetected      = "loop_detected"
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never

@@ -70,6 +70,7 @@ type eventData struct {
 	CostMillicents    int64  `json:"cost_millicents"`
 	Cached            bool   `json:"cached"`
 	Thread            string `json:"thread"`
+	Repeats           int64  `json:"repeats"`
 	ToolCalls         []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -95,6 +96,8 @@ type builder struct {
 	// approvals the open approvals, each by its ID.
 	tools, calls, approvals map[string]openStep
 	contents                map[int64]Content
+	// looped counts the run's loop_detected events; the first is on the root.
+	looped int
 }
 
 // Content is what a step read and wrote, as the timeline recorded it: redacted
@@ -174,6 +177,11 @@ func (b *builder) add(e api.AgentRunEvent, d eventData) {
 		}
 	case api.AgentRunEventToolRefused:
 		b.tool("event:"+itoa(e.Seq), d.CallID, openStep{name: d.Tool, parent: b.root, start: e.At}, e.At, true, "refused: "+d.Reason)
+	case api.AgentRunEventLoopDetected:
+		if b.looped == 0 {
+			b.spans[0].Attrs = append(b.spans[0].Attrs, Attr{"gregale.agent_run.loop.tool", d.Tool}, Attr{"gregale.agent_run.loop.repeats", d.Repeats})
+		}
+		b.looped++
 	case api.AgentRunEventApprovalRequested:
 		b.approvals[d.ApprovalID] = openStep{name: d.Tool, parent: b.root, start: e.At}
 	case api.AgentRunEventApprovalClosed:

@@ -70,6 +70,7 @@ var agentRunOutcomes = map[string]bool{
 	"delivery_failed":           false,
 	"delivery_outcome_unknown":  false,
 	AgentOutcomeBudgetExhausted: false,
+	AgentOutcomeLoopStopped:     false,
 	AgentOutcomeResultSchema:    false,
 }
 

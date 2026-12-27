@@ -90,7 +90,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261227143718200_agent_mission_task_records.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
-		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql"} {
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261228120000100_agent_run_loops.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -181,6 +183,30 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		if _, ok, err := a.AuthorizeAgentRun(ctx, i, tc.integration); err != nil || ok {
 			t.Errorf("%s was authorized: %v %v", name, ok, err)
 		}
+	}
+
+	// adr: 20261222121500 amendment 5 — a loop is new once per tool, stops the
+	// run once, and the grant then says so.
+	for _, tc := range []struct {
+		tool    string
+		repeats int
+		stop    bool
+		want    AgentRunLoopNote
+	}{{"Bash", 5, false, AgentRunLoopNote{First: true}}, {"Bash", 6, false, AgentRunLoopNote{}}, {"Edit", 5, false, AgentRunLoopNote{First: true}},
+		{"Bash", 7, true, AgentRunLoopNote{Stopped: true}}, {"Bash", 5, true, AgentRunLoopNote{}}} {
+		if note, err := a.NoteAgentRunLoop(ctx, identity, tc.tool, tc.repeats, 1, tc.stop); err != nil || note != tc.want {
+			t.Fatalf("%+v: note %+v %v", tc, note, err)
+		}
+	}
+	var repeats int
+	if err := pool.QueryRow(ctx, `SELECT repeats FROM agent_run_loops WHERE run_id = $1 AND tool = 'Bash'`, run.ID).Scan(&repeats); err != nil || repeats != 7 {
+		t.Fatalf("longest loop %d %v", repeats, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_versions SET loop_limit = 7 WHERE agent_id = $1`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || !grant.LoopStopped || grant.LoopLimit != 7 {
+		t.Fatalf("stopped grant %+v %v %v", grant, ok, err)
 	}
 
 	// adr: 20261222164500 — suspending the tenant stops its run's next call.

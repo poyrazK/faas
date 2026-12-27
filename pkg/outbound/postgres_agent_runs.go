@@ -41,7 +41,9 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	var contextVersion *int
 	err := a.pool.QueryRow(ctx, `
 		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, coalesce(offer.model_key = 'customer', false), version.record_content,
-		       context.package, context.version, coalesce(left(message.content, 1000), '')
+		       context.package, context.version, coalesce(left(message.content, 1000), ''),
+		       coalesce(version.loop_limit, 0),
+		       EXISTS (SELECT 1 FROM agent_run_loops loop WHERE loop.run_id = run.id AND loop.stopped_at IS NOT NULL)
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
@@ -73,7 +75,8 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID, agentcontext.SuiteContextPrefix,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage,
+		&grant.LoopLimit, &grant.LoopStopped)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}
@@ -85,6 +88,31 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	}
 	return grant, true, nil
 }
+
+// NoteAgentRunLoop keeps the run's longest loop on tool. The note is written
+// once per run, however many calls the loop's harness retries.
+func (a *PostgresAgentRuns) NoteAgentRunLoop(ctx context.Context, run AgentRunIdentity, tool string, repeats, calls int, stop bool) (AgentRunLoopNote, error) {
+	var note AgentRunLoopNote
+	err := a.pool.QueryRow(ctx, `
+		WITH before AS (
+			SELECT stopped_at IS NOT NULL AS stopped FROM agent_run_loops WHERE run_id = $1::uuid AND tool = $3
+		), noted AS (
+			INSERT INTO agent_run_loops AS l (run_id, account_id, tool, repeats, calls, stopped_at)
+			SELECT id, account_id, $3, $4, $5, CASE WHEN $6 THEN now() END FROM agent_runs WHERE id = $1::uuid AND account_id = $2::uuid
+			ON CONFLICT (run_id, tool) DO UPDATE SET repeats = greatest(l.repeats, excluded.repeats),
+			       calls = CASE WHEN excluded.repeats > l.repeats THEN excluded.calls ELSE l.calls END,
+			       last_at = now(), stopped_at = coalesce(l.stopped_at, excluded.stopped_at)
+			RETURNING l.stopped_at IS NOT NULL AS stopped
+		)
+		SELECT NOT EXISTS (SELECT 1 FROM before), noted.stopped AND NOT coalesce((SELECT stopped FROM before), false) FROM noted`,
+		run.RunID, run.AccountID, tool, repeats, calls, stop).Scan(&note.First, &note.Stopped)
+	if err != nil {
+		return AgentRunLoopNote{}, fmt.Errorf("record agent run loop: %w", err)
+	}
+	return note, nil
+}
+
+var _ AgentRunLoopStore = (*PostgresAgentRuns)(nil)
 
 // noteAgentRunRefusal keeps whether the run's latest call was refused by its
 // cap, which explains a run that then fails (ADR-20261224190100). A call that

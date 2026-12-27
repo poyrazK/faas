@@ -210,6 +210,43 @@ calls, which gives the longest it can have taken. At most 16 tools of each are
 listed, Gemini results may have no ID, and only the Anthropic and Bedrock
 formats mark failures. A harness that shortens its history starts a new `thread`.
 
+### Runs that loop
+
+A run loops when it makes the same tool calls 5 times in a row and gets the same
+results. A cycle of up to 4 different calls counts too, such as an edit, a test
+and a revert. Gregale then adds a `loop_detected` event to the timeline, for the
+tools inside the run's own machine as well:
+
+| Field | Meaning |
+|---|---|
+| `tool` | the tool, or the last one of the cycle |
+| `calls` | how many different calls the cycle has |
+| `repeats` | how many times in a row it was made when the event was written |
+| `thread` | the conversation it happened in |
+| `stopped` | the version's `loop_limit` stopped the run |
+
+A run is only marked. To stop it, set `loop_limit` on the agent version, from 5
+to 100 repeats:
+
+```yaml
+agents:
+  - name: pr-triage
+    loop_limit: 20
+```
+
+Gregale then refuses the run's model calls, and a run that fails because of it
+ends with `loop_stopped`. An agent that polls for something slow repeats its
+calls on purpose: give it a higher limit, or none.
+
+Times and durations in a result are ignored. Results that differ in any other
+way are progress, not a loop. A new user message starts the count again. A loop
+is not seen when the harness keeps its conversation at the model provider
+instead of sending it with each call. Gregale compares the calls in memory and
+stores the tool's name and the counts, never the arguments or results.
+
+To hear about it, use the
+[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
+
 ### Send every run to your tracing tool
 
 A telemetry destination receives each finished run as one OpenTelemetry trace,

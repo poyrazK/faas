@@ -204,7 +204,7 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
 		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
-		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace}
+		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit}
 	if len(v.ResultSchema) > 0 {
 		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
 			return out, fmt.Errorf("its result_schema: %w", err)

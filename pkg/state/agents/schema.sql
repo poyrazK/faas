@@ -164,6 +164,7 @@ CREATE TABLE agent_versions (
  keep_workspace boolean NOT NULL DEFAULT false,
  memory jsonb,
  checkpoints boolean NOT NULL DEFAULT false,
+ loop_limit integer,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
@@ -2600,6 +2601,17 @@ CREATE TABLE agent_run_ai_spend (
  calls bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now(),
  refused_at timestamptz
+);
+CREATE TABLE agent_run_loops (
+ run_id uuid NOT NULL,
+ tool text NOT NULL,
+ account_id uuid NOT NULL,
+ repeats integer NOT NULL,
+ calls integer NOT NULL,
+ first_at timestamptz NOT NULL DEFAULT now(),
+ last_at timestamptz NOT NULL DEFAULT now(),
+ stopped_at timestamptz,
+ PRIMARY KEY (run_id, tool)
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,

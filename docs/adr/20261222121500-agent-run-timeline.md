@@ -235,3 +235,43 @@ Rejected: sending from outboundd (it does not see a run end, and holds no
 secret group credentials), a queue row written by each code path that ends a
 run (one would be missed), and a credential sealed in the destination itself (a
 second place to rotate).
+
+## Amendment 5 (2026-12-28): a run that loops is marked, and may be stopped
+
+An agent that repeats one failing step spends its whole budget and time and then
+fails with nothing to show. The owner decided on 2026-12-28 that a loop is shown
+and can alert, and that stopping the run is an opt-in of the agent version.
+
+1. **A loop is the same tool calls with the same results, 5 times in a row.** A
+   cycle has 1 to 4 calls. Arguments are compared as JSON, whatever the order of
+   their keys. Times and durations in a result are ignored, because a failing
+   test prints its own. Any other difference is progress, so an agent that polls
+   a changing status does not loop.
+2. **The gateway reads it from the model request.** A harness sends its whole
+   conversation with each call, so the request already holds every call and its
+   result, including those of tools inside the VM that no other part of Gregale
+   sees. Nothing is kept between calls and no digest of an argument is stored.
+   The search stops at a user message without tool results: what is before it
+   belongs to another request, such as the run this one continues.
+3. **`agent_run_loops` holds one row per run and tool** with the name and counts,
+   and the timeline gets a `loop_detected` event when a row is new or stops the
+   run.
+4. **`loop_limit` on a version (5 to 100) stops the run.** The gateway answers 403
+   `outbound_agent_run_loop` to the model call and to every later one of the run,
+   as it does when the spend cap is reached, so the harness ends and its files
+   are kept. A run that then does not succeed ends with `loop_stopped`. Without
+   a limit, a failure to record a loop changes nothing.
+5. **Two alert metrics** (ADR-045 amendment 4): `agent_run_loops` and
+   `agent_run_spend_usd`.
+
+Limits: `AgentRunLoopRepeatsMin`, `AgentRunLoopLimitMax`, `AgentRunLoopCallsMax`
+in `pkg/api/limits.go`, the same on every plan.
+
+Not seen: a loop of a harness that keeps its conversation at the provider
+(OpenAI's `previous_response_id`), sends less than 5 repeats of history, or
+changes the arguments a little each time.
+
+Rejected: a digest of each call's arguments on the timeline, which would let
+anyone who reads it test guesses of a secret; counting only the gateway's own
+tools, which misses most of a coding agent's work; and stopping by default,
+which would break agents that poll.

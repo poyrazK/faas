@@ -292,7 +292,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
 		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
-		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
+		"20261227145927300_agent_customer_webhooks.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261228120000100_agent_run_loops.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

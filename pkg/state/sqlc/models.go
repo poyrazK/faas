@@ -2241,6 +2241,18 @@ type AgentRunIssue struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// ADR-20261222121500 amendment 5: tool calls a run kept repeating with the same result, written by outboundd. Names and counts only.
+type AgentRunLoop struct {
+	RunID     pgtype.UUID
+	Tool      string
+	AccountID pgtype.UUID
+	Repeats   int32
+	Calls     int32
+	FirstAt   pgtype.Timestamptz
+	LastAt    pgtype.Timestamptz
+	StoppedAt pgtype.Timestamptz
+}
+
 // ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
 type AgentRunMemory struct {
 	ID          pgtype.UUID
@@ -2493,6 +2505,8 @@ type AgentVersion struct {
 	Memory           []byte
 	Checkpoints      bool
 	Offer            []byte
+	// ADR-20261222121500 amendment 5: repeats after which a looping run's model calls are refused; null never stops one.
+	LoopLimit pgtype.Int4
 }
 
 type AgentWebhookReceipt struct {

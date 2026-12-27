@@ -52,6 +52,9 @@ type AgentConfig struct {
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
 	// one (ADR-20261223080000).
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls this many times in
+	// a row (ADR-20261222121500 amendment 5).
+	LoopLimit int `yaml:"loop_limit,omitempty"`
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`

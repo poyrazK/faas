@@ -1240,6 +1240,17 @@ type AgentRunIssue struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentRunLoop struct {
+	RunID     pgtype.UUID
+	Tool      string
+	AccountID pgtype.UUID
+	Repeats   int32
+	Calls     int32
+	FirstAt   pgtype.Timestamptz
+	LastAt    pgtype.Timestamptz
+	StoppedAt pgtype.Timestamptz
+}
+
 type AgentRunMemory struct {
 	ID          pgtype.UUID
 	AccountID   pgtype.UUID
@@ -1426,6 +1437,7 @@ type AgentVersion struct {
 	KeepWorkspace         bool
 	Memory                []byte
 	Checkpoints           bool
+	LoopLimit             pgtype.Int4
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte

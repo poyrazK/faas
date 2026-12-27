@@ -100,6 +100,10 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob := validCheckpoints(in, harness); prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	if in.LoopLimit != 0 && (in.LoopLimit < api.AgentRunLoopRepeatsMin || in.LoopLimit > api.AgentRunLoopLimitMax) {
+		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf(
+			"loop_limit must be between %d and %d, or omitted to never stop a looping run", api.AgentRunLoopRepeatsMin, api.AgentRunLoopLimitMax))
+	}
 	integrations, prob := validIntegrations(in.Integrations, harness.Models)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -130,7 +134,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema}, nil
 }
 
 // validCheckpoints refuses checkpoints for a version whose runs would take

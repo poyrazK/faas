@@ -330,6 +330,9 @@ type agentRunEventData struct {
 	Step           int    `json:"step"`
 	Cached         bool   `json:"cached"`
 	Thread         string `json:"thread"`
+	Repeats        int    `json:"repeats"`
+	Calls          int    `json:"calls"`
+	Stopped        bool   `json:"stopped"`
 	ToolCalls      []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -366,6 +369,14 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 		line = fmt.Sprintf("approval for %s: %s", d.Tool, d.Outcome)
 	case api.AgentRunEventTainted:
 		line = "read untrusted content through " + d.Tool
+	case api.AgentRunEventLoopDetected:
+		line = fmt.Sprintf("loop: %s called %d times in a row with the same result", d.Tool, d.Repeats)
+		if d.Calls > 1 {
+			line = fmt.Sprintf("loop: the same %d tool calls, the last one to %s, %d times in a row", d.Calls, d.Tool, d.Repeats)
+		}
+		if d.Stopped {
+			line += "; loop_limit stopped the run"
+		}
 	case api.AgentRunEventModelCall:
 		line = fmt.Sprintf("model %s %s: %d in, %d out, %s", d.Model, d.Outcome, d.InputTokens, d.OutputTokens, financialMoney(d.CostMillicents))
 		if d.DurationMS > 0 {

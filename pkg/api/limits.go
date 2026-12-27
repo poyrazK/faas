@@ -14868,6 +14868,15 @@ const (
 	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
 	AgentRunTimelinePruneBatch = 5_000
+	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
+	// same tool calls, up to AgentRunLoopCallsMax different ones in a row,
+	// AgentRunLoopRepeatsMin times with the same results. A version's
+	// loop_limit is between that and AgentRunLoopLimitMax. The CHECKs on
+	// agent_versions.loop_limit and agent_run_loops.tool hold the same values.
+	AgentRunLoopRepeatsMin  = 5
+	AgentRunLoopLimitMax    = 100
+	AgentRunLoopCallsMax    = 4
+	AgentRunLoopToolNameMax = 128
 	// AgentRunOutputEventSec is how often a run that writes output records
 	// how much it wrote.
 	AgentRunOutputEventSec = 10

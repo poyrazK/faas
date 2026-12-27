@@ -176,6 +176,55 @@ SELECT r.id, g.name AS agent_name, r.trigger, r.state, coalesce(r.outcome_code, 
  ORDER BY r.finished_at DESC, r.id
  LIMIT sqlc.arg(row_limit)::integer;
 
+-- name: CountAgentRunLoops :one
+-- The agent_run_loops alert metric (ADR-20261222121500 amendment 5): hosted
+-- agent runs first seen repeating the same tool calls in a window. It counts
+-- the agents agent_run_failures counts, and no dev or test runs.
+SELECT count(DISTINCT l.run_id)::bigint AS total
+  FROM agent_run_loops l
+  JOIN agent_runs r ON r.id = l.run_id
+  JOIN agents g ON g.id = r.agent_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND l.account_id = sqlc.arg(account_id)::uuid AND r.trigger NOT IN ('dev', 'test')
+   AND l.first_at >= sqlc.arg(since)::timestamptz AND l.first_at <= sqlc.arg(until)::timestamptz;
+
+-- name: ListAgentRunLoops :many
+-- The newest loops a firing agent_run_loops rule counted, for the
+-- notification.
+SELECT r.id, g.name AS agent_name, l.tool, l.repeats, l.calls, (l.stopped_at IS NOT NULL)::boolean AS stopped, l.first_at
+  FROM agent_run_loops l
+  JOIN agent_runs r ON r.id = l.run_id
+  JOIN agents g ON g.id = r.agent_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND l.account_id = sqlc.arg(account_id)::uuid AND r.trigger NOT IN ('dev', 'test')
+   AND l.first_at >= sqlc.arg(since)::timestamptz AND l.first_at <= sqlc.arg(until)::timestamptz
+ ORDER BY l.first_at DESC, r.id, l.tool
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: AgentRunSpend :many
+-- The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
+-- model spend of the runs whose spend last changed in a window, the dearest
+-- runs first, with the total of all of them on each row. Every run counts,
+-- dev and test runs too: they cost the same.
+SELECT r.id, g.name AS agent_name, r.trigger, s.spent_millicents, (sum(s.spent_millicents) OVER ())::bigint AS total_millicents
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id AND r.account_id = g.account_id
+  JOIN agent_run_ai_spend s ON s.run_id = r.id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND r.queued_at <= sqlc.arg(until)::timestamptz AND (r.finished_at IS NULL OR r.finished_at >= sqlc.arg(since)::timestamptz)
+   AND s.spent_millicents > 0 AND s.updated_at >= sqlc.arg(since)::timestamptz AND s.updated_at <= sqlc.arg(until)::timestamptz
+ ORDER BY s.spent_millicents DESC, r.id
+ LIMIT sqlc.arg(row_limit)::integer;
+
 -- name: AlertAgentTarget :one
 -- Whether a rule's agent filter names an active agent the rule can watch, and
 -- whether that agent is the app's own: only those have schedules.

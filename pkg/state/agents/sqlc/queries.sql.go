@@ -4671,6 +4671,24 @@ func (q *Queries) AgentRunInputUntrusted(ctx context.Context, db DBTX, arg Agent
 	return untrusted, err
 }
 
+const agentRunLoopStop = `-- name: AgentRunLoopStop :one
+SELECT tool, repeats FROM agent_run_loops
+ WHERE run_id=$1::text::uuid AND stopped_at IS NOT NULL ORDER BY stopped_at LIMIT 1
+`
+
+type AgentRunLoopStopRow struct {
+	Tool    string
+	Repeats int32
+}
+
+// ADR-20261222121500 amendment 5: the loop that stopped a run.
+func (q *Queries) AgentRunLoopStop(ctx context.Context, db DBTX, runID string) (AgentRunLoopStopRow, error) {
+	row := db.QueryRow(ctx, agentRunLoopStop, runID)
+	var i AgentRunLoopStopRow
+	err := row.Scan(&i.Tool, &i.Repeats)
+	return i, err
+}
+
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one
 SELECT count(*)::integer AS queued,
   coalesce(extract(epoch FROM now()-min(queued_at)), 0)::float8 AS oldest_seconds
@@ -15643,7 +15661,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -15671,6 +15689,7 @@ type GetAgentVersionRow struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	Checkpoints           bool
+	LoopLimit             pgtype.Int4
 	Memory                []byte
 	ResultSchema          []byte
 }
@@ -15696,6 +15715,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.Checkpoints,
+		&i.LoopLimit,
 		&i.Memory,
 		&i.ResultSchema,
 	)
@@ -19920,15 +19940,15 @@ func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,spec_digest,triggers,tests,result_schema,rollout,offer)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::jsonb,
-  $20::text,$21::jsonb,$22::jsonb,$23::jsonb,$24::jsonb,$25::json)
+  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::integer,$20::jsonb,
+  $21::text,$22::jsonb,$23::jsonb,$24::jsonb,$25::jsonb,$26::json)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema
 `
 
 type InsertAgentVersionParams struct {
@@ -19950,6 +19970,7 @@ type InsertAgentVersionParams struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	Checkpoints           bool
+	LoopLimit             pgtype.Int4
 	Memory                []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
@@ -19977,6 +19998,7 @@ type InsertAgentVersionRow struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	Checkpoints           bool
+	LoopLimit             pgtype.Int4
 	Memory                []byte
 	ResultSchema          []byte
 }
@@ -20001,6 +20023,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.RecordContent,
 		arg.KeepWorkspace,
 		arg.Checkpoints,
+		arg.LoopLimit,
 		arg.Memory,
 		arg.SpecDigest,
 		arg.Triggers,
@@ -20028,6 +20051,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.Checkpoints,
+		&i.LoopLimit,
 		&i.Memory,
 		&i.ResultSchema,
 	)
