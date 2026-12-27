@@ -66,6 +66,9 @@ func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *ag
 		fmt.Fprintf(&b, "- Job: `%s`\n", check.JobID)
 	}
 	if job != nil {
+		if c := job.Progress.Checkout; c != nil && check.Event == agentstore.SandboxJobEventPullRequest && c.CommitSHA != "" && c.CommitSHA != check.HeadSHA {
+			fmt.Fprintf(&b, "- Tested as merged into the base branch: %s\n", c.CommitSHA)
+		}
 		writeSandboxJobCheckResults(&b, job)
 		out.DetailsURL = DashboardSandboxJobURL(check.JobID)
 		fmt.Fprintf(&b, "\n[Read the logs on Gregale](%s), or with the CLI:\n\n```\ngregale sandbox job logs %s\n```\n", out.DetailsURL, check.JobID)
@@ -108,6 +111,8 @@ var sandboxJobCheckReasons = map[string][2]string{
 	agentstore.SandboxJobPullRequestRunLimit:          {"Too many waiting runs", "The account reached its limit for GitHub runs that wait to start. Re-run this Check when earlier runs have finished."},
 	agentstore.SandboxJobPullRequestGitHubUnavailable: {"Could not read GitHub", "Gregale could not read the commit's state from GitHub, so the job did not start. The commit was not tested. Re-run this Check to try again."},
 	agentstore.SandboxJobPullRequestNoCapacity:        {"No capacity", "Gregale had no capacity to start the job. This is a problem at Gregale, not in the commit. Re-run this Check to try again."},
+	agentstore.SandboxJobPullRequestMergeConflict:     {"Merge conflict", "The job tests the pull request as merged into its base branch, and the two conflict. Resolve the conflict and push."},
+	agentstore.SandboxJobPullRequestMergeUnknown:      {"No merge result", "The job tests the pull request as merged into its base branch, and GitHub gave no merge result. Re-run this Check to try again."},
 	agentstore.SandboxJobPullRequestBranchDeleted:     {"Branch deleted", "The branch was deleted before the job started."},
 	"job_unavailable":                                 {"The job is gone", "Gregale lost the job's record. This is a problem at Gregale, not in the commit. Re-run this Check to try again."},
 	"job_cancelled":                                   {"Cancelled", "The job was cancelled."},

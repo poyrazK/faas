@@ -42,6 +42,10 @@ const (
 	// SandboxJobPullRequestPathsUnchanged is the reason of a success that ran no
 	// job: the commit changes none of the trigger's paths.
 	SandboxJobPullRequestPathsUnchanged = "paths_unchanged"
+	// SandboxJobPullRequestMergeConflict and SandboxJobPullRequestMergeUnknown
+	// keep a trigger that tests the merge result from running.
+	SandboxJobPullRequestMergeConflict = "merge_conflict"
+	SandboxJobPullRequestMergeUnknown  = "merge_unknown"
 
 	SandboxJobEventPullRequest = "pull_request"
 	SandboxJobEventPush        = "push"
@@ -56,6 +60,7 @@ var repeatablePullRequestReasons = []string{
 	SandboxJobPullRequestTriggerRemoved, SandboxJobPullRequestDisabled, SandboxJobPullRequestDefinitionSecrets,
 	SandboxJobPullRequestRunLimit, SandboxJobPullRequestGitHubUnavailable, SandboxJobPullRequestNoCapacity,
 	SandboxJobPullRequestBranchDeleted, SandboxJobPullRequestPathsUnchanged,
+	SandboxJobPullRequestMergeConflict, SandboxJobPullRequestMergeUnknown,
 }
 
 // SandboxJobPullRequestEvent is a verified delivery for an account's
@@ -109,6 +114,9 @@ type SandboxJobPullRequestRun struct {
 	RepositoryID          int64
 	InstallationID        int64
 	HeadSHA               string
+	// MergeSHA is the commit to test in place of HeadSHA, or empty. The worker
+	// sets it before it starts a job; it is not stored.
+	MergeSHA string
 	// Matrix is the combination this run tests, or empty.
 	Matrix string
 	// Workflow is the stored workflow this run starts instead of one job, and

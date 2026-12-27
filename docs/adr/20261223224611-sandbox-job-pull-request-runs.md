@@ -418,3 +418,32 @@ reason `paths_unchanged` and a Check that says "Nothing to test".
 - **A later event of the pull request** decides again, since its base branch may differ.
 
 The migration only adds columns. An older apid ignores the paths and runs the job.
+
+## Amendment 7 (2026-12-26): merge results
+
+A job tests the head commit of a pull request. Two changes that pass alone can still
+break the base branch together. GitHub Actions tests a trial merge for this reason.
+
+**The trigger** gets an optional `merge_result`. The job then checks out the commit GitHub
+makes when it tries the merge. It is opt-in: the head commit is what the author has
+locally, and a trial merge changes under them.
+
+- **Which commit.** githubd reports GitHub's `merge_commit_sha` only while `mergeable` is
+  true for the open pull request. While GitHub still works it out the run waits, with
+  `merge_unknown` as its reason, for at most the usual hour.
+- **A conflict** fails the Check with `merge_conflict`. There is nothing to test, and a pass
+  would be false. Resolving it gives a new head commit, which runs.
+- **The Check stays on the head commit,** where GitHub's branch rules look. Its text names
+  the commit the job tested.
+- **A push to the base branch starts nothing.** It would run every open pull request again.
+  GitHub's "require branches to be up to date" rule covers the gap.
+- **Everything else follows the head commit:** replacing older runs, Re-run, forks, caches
+  and the paths of amendment 6.
+- **Not with a workflow.** The planner pins every stage to the head commit, and the merge
+  would have to be stored so that all stages test the same one. That can come later.
+
+Not chosen: merging in the sandbox. It needs both histories, git in every image and our own
+conflict rules, and could differ from what GitHub merges.
+
+githubd's reply gains two fields. An apid that gets a reply without them waits, so release
+githubd with or before apid, or leave the option unused until both run.

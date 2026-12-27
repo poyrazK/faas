@@ -112,6 +112,13 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		t.Errorf("matrix: exit %d, output %s %s", code, stdout, stderr)
 	}
 
+	watch = api.SandboxJobTrigger{Repository: "acme/api", MergeResult: true}
+	answer = watch
+	stdout.Reset()
+	if code := main.Run(strings.Fields("sandbox job trigger set ci --repo acme/api --merge-result")); code != 0 || !strings.Contains(stdout.String(), "as merged into its base branch") {
+		t.Errorf("merge result: exit %d, output %s %s", code, stdout, stderr)
+	}
+
 	watch = api.SandboxJobTrigger{Repository: "acme/api", Changes: &api.SandboxChanges{Include: []string{"web/**", "package.json"}, Exclude: []string{"**/*.md"}}}
 	answer = watch
 	stdout.Reset()
@@ -133,7 +140,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		"definition set ci --file " + write("repo.json", `{"version":1,"repository":"acme/api","command":["make"]}`),
 		"definition set ci", "definition set Bad_Name --file " + file, "definition run ci", "definition run ci --repo acme/api --snapshot x",
 		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger set ci --repo acme/api --schedule-branch main", "trigger set ci --repo acme/api --timezone UTC",
-		"trigger set ci --repo acme/api --paths /web", "trigger set ci --repo acme/api --paths web/** --workflow checks", "trigger set ci --repo acme/api --matrix NODE", "trigger set ci --repo acme/api --matrix NODE=20 --workflow checks", "trigger set ci --repo acme/api --matrix NODE=", "trigger set ci --repo acme/api --matrix NODE=20 --matrix NODE=22",
+		"trigger set ci --repo acme/api --paths /web", "trigger set ci --repo acme/api --merge-result --workflow checks", "trigger set ci --repo acme/api --paths web/** --workflow checks", "trigger set ci --repo acme/api --matrix NODE", "trigger set ci --repo acme/api --matrix NODE=20 --workflow checks", "trigger set ci --repo acme/api --matrix NODE=", "trigger set ci --repo acme/api --matrix NODE=20 --matrix NODE=22",
 		"trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
 	} {
 		if code := main.Run(append([]string{"sandbox", "job"}, strings.Fields(args)...)); code == 0 {
