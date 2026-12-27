@@ -67,7 +67,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
@@ -129,7 +130,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	}
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
-	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261227144612100_agent_conversation_questions.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261227204648100_agent_conversation_questions.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
 		"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
@@ -255,6 +256,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261224200000: session names and the expiry warning.
 		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
+		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

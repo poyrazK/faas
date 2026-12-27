@@ -1,4 +1,4 @@
--- filename: 20261227144612200_agent_conversation_questions_validate.sql
+-- filename: 20261227204648200_agent_conversation_questions_validate.sql
 -- migration-compat: expand
 
 -- +goose Up

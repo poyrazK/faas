@@ -968,6 +968,9 @@ type AgentConversation struct {
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
 	VersionFixed           bool
+	CustomerStarted        bool
+	CustomerFilesID        pgtype.UUID
+	OfferRevision          pgtype.Int4
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -1020,6 +1023,27 @@ type AgentCustomerEmail struct {
 	NoticesSent      int32
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerFile struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Sha256    string
+	Bytes     int64
+	Files     []byte
+	ReadyAt   pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+type AgentCustomerLimitEvent struct {
+	AccountID   pgtype.UUID
+	TenantID    pgtype.UUID
+	LimitName   string
+	Agent       string
+	PeriodStart pgtype.Date
+	CreatedAt   pgtype.Timestamptz
 }
 
 type AgentCustomerSchedule struct {
@@ -1717,6 +1741,7 @@ type AgentOffer struct {
 	LatestRevision int32
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	ManagedVersion pgtype.Int4
 }
 
 type AgentOfferRevision struct {
@@ -1736,6 +1761,10 @@ type AgentOfferRevision struct {
 	CreatedAt                  pgtype.Timestamptz
 	TrialRuns                  int32
 	Connections                []byte
+	Files                      string
+	Chat                       bool
+	ChatPricing                string
+	ChatMessagesMax            pgtype.Int4
 }
 
 type AgentPageSession struct {
@@ -2115,12 +2144,14 @@ type AgentRunCharge struct {
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
+	ConversationID   pgtype.UUID
 }
 
 type AgentRunChargeQueue struct {
-	RunID         pgtype.UUID
-	MaxMillicents int64
-	Trial         bool
+	RunID          pgtype.UUID
+	MaxMillicents  int64
+	Trial          bool
+	ConversationID pgtype.UUID
 }
 
 type AgentRunChargeWaiver struct {
@@ -2433,6 +2464,7 @@ type AgentVersion struct {
 	Rollout          []byte
 	Memory           []byte
 	Checkpoints      bool
+	Offer            []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -4804,6 +4836,7 @@ type AppWebhook struct {
 	PreviousSecretExpiresAt         pgtype.Timestamptz
 	// ADR-20261129210000 Data API change rules {"rules":[{"table","ops","changed"}]} for event data_api.change; NULL otherwise.
 	DataChangeFilter []byte
+	CustomerOwned    bool
 }
 
 type AppWebhookDelivery struct {

@@ -76,7 +76,7 @@ func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandb
 	switch {
 	case upstream != "" && (err != nil || got.Upstream == ""):
 		err = ErrUpstreamIgnored
-	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials)):
+	case broker != nil && (err != nil || got.Brokered != broker.brokered()):
 		err = ErrBrokerIgnored
 	case egress.IsValid() && (err != nil || got.Egress != egress.String()):
 		err = ErrEgressIgnored

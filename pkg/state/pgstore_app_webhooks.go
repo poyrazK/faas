@@ -74,11 +74,12 @@ func (s *PgStore) CreateAppWebhook(ctx context.Context, in AppWebhook) (AppWebho
 // appWebhookQuotaCountSQL counts the webhooks that share a billing subject's
 // per-account allowance ($1): its account-wide and platform-tenant webhooks,
 // and the webhooks of its apps (see quotaSubjectSQL), excluding deleted apps.
+// The one a tenant sets itself takes none of it.
 const appWebhookQuotaCountSQL = `
 		select count(*) from app_webhooks w
 		  left join apps a on a.id = w.app_id
 		  left join orgs o on o.id = a.org_id
-		 where (w.scope in ('account', 'platform_tenant') and w.account_id = $1::uuid)
+		 where (w.scope in ('account', 'platform_tenant') and w.account_id = $1::uuid and not w.customer_owned)
 		    or (w.scope = 'app' and a.status <> 'deleted' and ` + quotaSubjectSQL + ` = $1::uuid)`
 
 // CreateAppWebhookIfUnderQuota locks the app's billing owner, counts the

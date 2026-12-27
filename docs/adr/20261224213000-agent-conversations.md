@@ -199,7 +199,8 @@ A turn looked the same whether the agent worked, waited for its owner or needed 
   saves the question and tells the agent to end its turn, and the user's next message is
   the answer. A tool that waited would keep a VM and a run slot for an answer that may
   come tomorrow, and would end with the run's timeout. The question is kept on the draft's
-  row and moves to the reply when the turn succeeds; the transcript includes it. A harness
+  row and moves to the reply when the turn succeeds; the transcript includes it.
+  A customer of a sold agent (ADR-20261222164500) sees it with the reply. A harness
   without tools writes `question` in `result.json`, which wins. This is separate from
   `gregale_ask_human` (ADR-20261214104700), which asks the agent's owner, not the user.
 

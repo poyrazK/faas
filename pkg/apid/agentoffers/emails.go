@@ -219,7 +219,7 @@ func (s *Service) sendRunNotice(ctx context.Context, store Store, n agentstore.R
 	if !n.TenantActive || !acct.Active() || !s.Host.OffersOn(acct) {
 		return true
 	}
-	words := noticeWords(customerRunState(n.State, n.OutcomeCode))
+	words := noticeWords(agentstore.CustomerRunState(n.State, n.OutcomeCode))
 	sent, err := s.emailCustomer(ctx, store, n.AccountID, n.TenantID, func(page string, look state.AgentSellerPage) Mail {
 		where := page + "#" + url.Values{"run": {n.RunID}}.Encode()
 		if look.HomeURL != "" {

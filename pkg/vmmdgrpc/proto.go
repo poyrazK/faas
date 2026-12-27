@@ -250,7 +250,7 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		VcpuCount: int(req.GetVcpuCount()), MemSizeMiB: int(req.GetMemSizeMib()),
 		CPUMillicores: int(req.GetCpuMillicores()),
 		LeaseToken:    leaseToken, OutboundIntegrationIDs: integrationIDs,
-		EgressAllow: egressAllow,
+		EgressAllow: egressAllow, StartupCPUBoost: req.GetStartupCpuBoost(),
 	}, nil
 }
 
