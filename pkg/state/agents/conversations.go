@@ -814,6 +814,8 @@ func refusalCode(err error) string {
 		return "connection_required"
 	case errors.Is(err, ErrTenantSpendHeld):
 		return "spend_held"
+	case errors.Is(err, ErrCustomerPaymentRequired):
+		return "payment_required"
 	case errors.Is(err, ErrCustomerStartsPaused):
 		return "starts_paused"
 	case errors.Is(err, ErrCustomerFilesNotFound):

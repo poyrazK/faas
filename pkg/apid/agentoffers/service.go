@@ -55,6 +55,7 @@ type Store interface {
 	PageSession(ctx context.Context, session string) (agentstore.PageSession, error)
 	EndPageSession(ctx context.Context, session string) error
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
+	PublicStore
 	ScheduleStore
 	FileStore
 	ChatStore
@@ -96,6 +97,11 @@ type Host interface {
 	// OffersOn reports whether the account may use agent offers now, for
 	// work that no request started.
 	OffersOn(acct state.Account) bool
+	// CheckSignupPlan refuses a tenant plan strangers may not start on.
+	CheckSignupPlan(ctx context.Context, acct state.Account, planID string) *api.Problem
+	// SignupTenant creates the tenant of a new customer on the plan, or
+	// returns the one it already created for the reference.
+	SignupTenant(ctx context.Context, acct state.Account, externalRef, name, planID string) (string, error)
 	// ChatOn reports whether the account's agents can hold conversations.
 	ChatOn(acct state.Account) bool
 	// StoreRunFiles stores an archive as a run's input drive, and
@@ -116,8 +122,10 @@ type Host interface {
 
 // Service serves the routes.
 type Service struct {
-	Host  Host
-	pages pages
+	Host Host
+	// Background runs work a request does not wait for; nil starts a goroutine.
+	Background func(work func())
+	pages      pages
 }
 
 func (s *Service) offers(w http.ResponseWriter, acct state.Account) (Store, bool) {

@@ -451,8 +451,56 @@ func freeCard(c state.PlatformTenantRateCard) bool {
 	return true
 }
 
+// CheckSignupPlan refuses a plan strangers may not start on (ADR-20261227203000):
+// a new customer has given no card, so it must not owe a monthly fee.
+func (s *Service) CheckSignupPlan(ctx context.Context, acct state.Account, planID string) *api.Problem {
+	_, _, problem := s.signupPlan(ctx, acct, planID)
+	return problem
+}
+
+func (s *Service) signupPlan(ctx context.Context, acct state.Account, planID string) (state.PlatformTenantPlanStore, state.PlatformTenantPlan, *api.Problem) {
+	store, ok := s.Host.Store().(state.PlatformTenantPlanStore)
+	if !ok {
+		return nil, state.PlatformTenantPlan{}, api.ErrInternal("platform tenant plans are unavailable")
+	}
+	plan, err := store.GetPlatformTenantPlan(ctx, acct.ID, planID)
+	if err != nil {
+		return store, plan, storeProblem(err)
+	}
+	if plan.BaseFeeMillicentsPerMonth != 0 || plan.MinimumMillicentsPerMonth != 0 {
+		return store, plan, api.NewProblem(http.StatusConflict, api.CodeAgentSignupPlan, "Plan has a monthly fee",
+			fmt.Sprintf("new customers have saved no card, so plan %q must have no monthly base fee or minimum; choose another plan for sign-ups", plan.Name))
+	}
+	return store, plan, nil
+}
+
+// AssignFirst puts a customer who signed up on its first plan, at once: its
+// price card starts the next minute like every card, but the plan's agents
+// must be there when the page opens. A tenant that has a plan keeps it.
+func (s *Service) AssignFirst(ctx context.Context, acct state.Account, tenant state.PlatformTenant, planID string) *api.Problem {
+	store, plan, problem := s.signupPlan(ctx, acct, planID)
+	if problem != nil {
+		return problem
+	}
+	had, err := store.ListPlatformTenantPlanAssignments(ctx, acct.ID, tenant.ID)
+	if err != nil {
+		return api.ErrInternal("could not list tenant plan assignments")
+	}
+	if len(had) > 0 {
+		return nil
+	}
+	_, problem = s.assignFrom(ctx, acct, tenant, plan, store, state.PlatformTenantPlanSourceSelfServe, tenant.CreatedAt)
+	return problem
+}
+
 func (s *Service) assign(ctx context.Context, acct state.Account, tenant state.PlatformTenant, plan state.PlatformTenantPlan,
 	store state.PlatformTenantPlanStore, source string) (state.PlatformTenantPlanAssignment, *api.Problem) {
+	return s.assignFrom(ctx, acct, tenant, plan, store, source, time.Time{})
+}
+
+// assignFrom assigns the plan from a time of its own; zero means with its card.
+func (s *Service) assignFrom(ctx context.Context, acct state.Account, tenant state.PlatformTenant, plan state.PlatformTenantPlan,
+	store state.PlatformTenantPlanStore, source string, from time.Time) (state.PlatformTenantPlanAssignment, *api.Problem) {
 	cardReq := api.CreatePlatformTenantRateCardRequest{Currency: plan.Currency, PriceMillicentsPerUnit: plan.PriceMillicentsPerUnit,
 		IncludedUnitsPerMonth: plan.IncludedUnitsPerMonth, RouteWeights: plan.RouteWeights, Unit: plan.Unit, TierMode: plan.TierMode,
 		BaseFeeMillicentsPerMonth: plan.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: plan.MinimumMillicentsPerMonth,
@@ -477,13 +525,16 @@ func (s *Service) assign(ctx context.Context, acct state.Account, tenant state.P
 			return state.PlatformTenantPlanAssignment{}, api.ErrInternal("could not set the tenant's request budget; assign the plan again")
 		}
 	}
+	if from.IsZero() {
+		from = card.EffectiveFrom
+	}
 	assignment, err := store.RecordPlatformTenantPlanAssignment(ctx, state.PlatformTenantPlanAssignment{AccountID: acct.ID,
-		TenantID: tenant.ID, PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: card.EffectiveFrom, Source: source})
+		TenantID: tenant.ID, PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: from, Source: source})
 	if err != nil {
 		return state.PlatformTenantPlanAssignment{}, storeProblem(err)
 	}
 	s.Host.Audit(ctx, "platform_tenant.plan_assigned", acct.ID, map[string]any{"tenant_id": tenant.ID, "plan_id": plan.ID,
-		"rate_card_id": card.ID, "effective_from": card.EffectiveFrom, "source": source})
+		"rate_card_id": card.ID, "effective_from": from, "source": source})
 	return assignment, nil
 }
 

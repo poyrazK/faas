@@ -10704,3 +10704,102 @@ SELECT a.account_id::text AS account_id, a.name, coalesce(v.version, 0)::integer
 
 -- name: SetAgentOfferManagedVersion :exec
 UPDATE agent_offers SET managed_version=sqlc.narg(managed_version)::integer, updated_at=now() WHERE agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- ADR-20261227203000: a seller's public page, the customers who sign up on
+-- it, and what they may spend.
+
+-- name: LockAccountSignups :exec
+-- Serializes one seller's sign-up emails and new customers, so their limits
+-- hold. It is not the admission lock: strangers must not slow down runs.
+SELECT pg_advisory_xact_lock(hashtextextended('agent-signups:' || sqlc.arg(account_id)::text, 0));
+
+-- name: GetAgentPublicPage :one
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, updated_at
+ FROM agent_public_pages
+ WHERE (sqlc.narg(account_id)::text IS NOT NULL AND account_id=sqlc.narg(account_id)::text::uuid)
+ OR (sqlc.narg(slug)::text IS NOT NULL AND slug=sqlc.narg(slug)::text);
+
+-- name: PutAgentPublicPage :execrows
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day)
+ SELECT p.account_id,sqlc.arg(slug)::text,p.id,sqlc.arg(signups_per_day)::integer FROM platform_tenant_plans p
+ WHERE p.id=sqlc.arg(signup_plan_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid
+ ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
+  signups_per_day=EXCLUDED.signups_per_day,updated_at=now();
+
+-- name: CloseAgentPublicPage :exec
+-- The slug stays: customers who signed up still sign in there.
+UPDATE agent_public_pages SET signup_plan_id=NULL,updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND signup_plan_id IS NOT NULL;
+
+-- name: GetAgentCustomerLogin :one
+SELECT l.tenant_id::text AS tenant_id,(t.status='active')::boolean AS active
+ FROM agent_customer_logins l JOIN platform_tenants t ON t.id=l.tenant_id AND t.account_id=l.account_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.kind=sqlc.arg(kind)::text AND l.subject_sha256=sqlc.arg(subject_sha256)::text;
+
+-- name: CountAgentSignupsToday :one
+SELECT count(DISTINCT tenant_id)::integer FROM agent_customer_logins
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: CountAgentSignupLinks :one
+SELECT count(*) FILTER (WHERE subject_sha256=sqlc.arg(subject_sha256)::text)::integer AS address,
+  count(*) FILTER (WHERE new_customer)::integer AS new_customers
+ FROM agent_signup_links WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at>now()-interval '1 day';
+
+-- name: InsertAgentSignupLink :one
+INSERT INTO agent_signup_links (account_id,email,subject_sha256,new_customer,link_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(email)::text,sqlc.arg(subject_sha256)::text,sqlc.arg(new_customer)::boolean,
+  sqlc.arg(link_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer))
+ RETURNING expires_at;
+
+-- name: DeleteOldAgentSignupLinks :exec
+DELETE FROM agent_signup_links WHERE id IN (
+ SELECT e.id FROM agent_signup_links e WHERE e.created_at<=now()-interval '1 day' ORDER BY e.created_at LIMIT 100 FOR UPDATE SKIP LOCKED);
+
+-- name: GetAgentSignupLink :one
+SELECT account_id::text AS account_id,email,subject_sha256 FROM agent_signup_links
+ WHERE link_sha256=sqlc.arg(link_sha256)::text AND used_at IS NULL AND expires_at>now();
+
+-- name: UseAgentSignupLink :execrows
+UPDATE agent_signup_links SET used_at=now() WHERE link_sha256=sqlc.arg(link_sha256)::text AND used_at IS NULL AND expires_at>now();
+
+-- name: InsertAgentCustomerLogin :exec
+INSERT INTO agent_customer_logins (account_id,kind,subject_sha256,tenant_id)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(subject_sha256)::text,sqlc.arg(tenant_id)::text::uuid);
+
+-- name: StartAgentCustomerTrial :exec
+INSERT INTO agent_customer_standing (tenant_id,account_id) VALUES (sqlc.arg(tenant_id)::text::uuid,sqlc.arg(account_id)::text::uuid)
+ ON CONFLICT (tenant_id) DO NOTHING;
+
+-- name: GetAgentCustomerStanding :one
+SELECT state FROM agent_customer_standing WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentCustomerStanding :execrows
+INSERT INTO agent_customer_standing (tenant_id,account_id,state)
+ SELECT t.id,t.account_id,sqlc.arg(state)::text FROM platform_tenants t
+ WHERE t.id=sqlc.arg(tenant_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
+ ON CONFLICT (tenant_id) DO UPDATE SET state=EXCLUDED.state,updated_at=now();
+
+-- name: ListPublicAgents :many
+-- What strangers see of the plan's agents. The input schema, the markup and
+-- the seller's own names stay out.
+SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.plan_id=sqlc.arg(plan_id)::text::uuid
+  AND a.state='active' AND o.state='active' AND r.customer_start
+ ORDER BY a.name;
+
+-- name: ListAgentSignups :many
+-- The customers who signed up, newest first.
+SELECT t.id::text AS tenant_id,t.name,t.status,s.state AS standing,s.created_at
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND (sqlc.narg(standing)::text IS NULL OR s.state=sqlc.narg(standing)::text)
+ AND EXISTS (SELECT 1 FROM agent_customer_logins l WHERE l.account_id=s.account_id AND l.tenant_id=s.tenant_id)
+ ORDER BY s.created_at DESC,s.tenant_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: InsertPageSession :exec
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
+  sqlc.arg(session_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer));

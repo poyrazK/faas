@@ -105,6 +105,9 @@ type pages struct {
 	calls *http.ServeMux
 	opens pageLimiter
 	turns pageLimiter
+	// reads counts views of public pages, signups asks for emails, both per
+	// client address.
+	reads, signups pageLimiter
 	// connects counts sign-ins at providers per tenant.
 	connects pageLimiter
 	// uploads counts uploads per tenant.
@@ -118,6 +121,10 @@ type pageLimiter struct {
 }
 
 func (l *pageLimiter) allow(key string, perMinute int) bool {
+	return l.allowPer(key, perMinute, time.Minute)
+}
+
+func (l *pageLimiter) allowPer(key string, n int, window time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byKey == nil || len(l.byKey) >= pageLimiterCap {
@@ -125,7 +132,7 @@ func (l *pageLimiter) allow(key string, perMinute int) bool {
 	}
 	limiter, ok := l.byKey[key]
 	if !ok {
-		limiter = rate.NewLimiter(rate.Limit(float64(perMinute)/60), perMinute)
+		limiter = rate.NewLimiter(rate.Limit(float64(n)/window.Seconds()), n)
 		l.byKey[key] = limiter
 	}
 	return limiter.Allow()
@@ -277,6 +284,10 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := pageSecret()
+	if body.Signup != "" {
+		s.openSignup(w, r, store, body.Signup, secret, owner)
+		return
+	}
 	session, err := agentstore.PageSession{}, agentstore.ErrPageSession
 	if validPageSecret(body.Link) {
 		session, err = store.OpenPageLink(r.Context(), body.Link, secret, owner, api.AgentCustomerSessionTTLSec*time.Second)
@@ -289,6 +300,11 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 		s.pageFailed(w, "agent_page.open", err)
 		return
 	}
+	s.startPage(w, r, session, secret)
+}
+
+// startPage gives the browser its session.
+func (s *Service) startPage(w http.ResponseWriter, r *http.Request, session agentstore.PageSession, secret string) {
 	s.Host.Audit(r.Context(), "agent_page.opened", session.AccountID, map[string]any{"tenant_id": session.TenantID, "session_id": session.ID,
 		"scopes": session.Scopes, "by": "tenant"})
 	setPageCookie(w, secret, api.AgentCustomerSessionTTLSec)
@@ -305,7 +321,8 @@ func setPageCookie(w http.ResponseWriter, value string, maxAge int) {
 
 func (s *Service) pageSessionJSON(ctx context.Context, p agentstore.PageSession, secret string) api.AgentPageSession {
 	look := s.look(ctx, p.AccountID)
-	return api.AgentPageSession{SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
+	standing, public := s.standing(ctx, p, look)
+	return api.AgentPageSession{Standing: standing, Public: public, SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
 		CustomerName: p.TenantName, Scopes: p.Scopes, CSRFToken: pageCSRF(secret), ExpiresAt: p.ExpiresAt}
 }
 

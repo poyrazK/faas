@@ -1,0 +1,66 @@
+-- filename: 20261227210000100_agent_public_page.sql
+-- migration-compat: expand
+-- ADR-20261227203000 slice 1: a seller's page that strangers can sign up on.
+-- apid writes all of it.
+
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
+-- +goose StatementBegin
+-- The page is public while signup_plan_id is set: the plan new customers start
+-- on, whose agents the page lists. Deleting the plan makes it private.
+CREATE TABLE IF NOT EXISTS agent_public_pages (
+    account_id       uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    slug             text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$'),
+    signup_plan_id   uuid REFERENCES platform_tenant_plans(id) ON DELETE SET NULL,
+    signups_per_day  integer NOT NULL CHECK (signups_per_day BETWEEN 1 AND 1000),
+    updated_at       timestamptz NOT NULL DEFAULT now()
+);
+
+-- A link emailed to someone who wants to sign up or in. The row outlives its
+-- use for a day, because the limits on emails count rows. new_customer: the
+-- address had no login when the link was made.
+CREATE TABLE IF NOT EXISTS agent_signup_links (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    email           text NOT NULL CHECK (octet_length(email) BETWEEN 3 AND 254),
+    subject_sha256  text NOT NULL CHECK (subject_sha256 ~ '^[0-9a-f]{64}$'),
+    new_customer    boolean NOT NULL,
+    link_sha256     text NOT NULL UNIQUE CHECK (link_sha256 ~ '^[0-9a-f]{64}$'),
+    expires_at      timestamptz NOT NULL,
+    used_at         timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_signup_links_account_idx ON agent_signup_links (account_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_signup_links_created_idx ON agent_signup_links (created_at);
+
+-- Who may sign in as a tenant. Only a hash of the address or user ID is kept.
+CREATE TABLE IF NOT EXISTS agent_customer_logins (
+    account_id      uuid NOT NULL,
+    kind            text NOT NULL CHECK (kind IN ('email', 'auth')),
+    subject_sha256  text NOT NULL CHECK (subject_sha256 ~ '^[0-9a-f]{64}$'),
+    tenant_id       uuid NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, kind, subject_sha256),
+    CONSTRAINT agent_customer_logins_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS agent_customer_logins_tenant_idx ON agent_customer_logins (account_id, tenant_id);
+CREATE INDEX IF NOT EXISTS agent_customer_logins_created_idx ON agent_customer_logins (account_id, created_at);
+
+-- What a tenant that signed up by itself may spend. A tenant without a row was
+-- created by the seller and is not held to this.
+CREATE TABLE IF NOT EXISTS agent_customer_standing (
+    tenant_id   uuid PRIMARY KEY,
+    account_id  uuid NOT NULL,
+    state       text NOT NULL DEFAULT 'trial' CHECK (state IN ('trial', 'card', 'approved')),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT agent_customer_standing_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE
+);
+-- +goose StatementEnd
+
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_customer_standing;
+DROP TABLE IF EXISTS agent_customer_logins;
+DROP TABLE IF EXISTS agent_signup_links;
+DROP TABLE IF EXISTS agent_public_pages;

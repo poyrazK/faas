@@ -2,6 +2,8 @@ package apidserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -87,6 +89,28 @@ func (h agentOffersHost) PlatformHost(host string) bool {
 func (h agentOffersHost) OffersOn(acct state.Account) bool {
 	return !h.s.verificationOverdueNow(acct) && (h.s.capGate == nil ||
 		h.s.capGate.Enabled(agentOffersCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}))
+}
+
+func (h agentOffersHost) CheckSignupPlan(ctx context.Context, acct state.Account, planID string) *api.Problem {
+	return h.s.tenantPlans.CheckSignupPlan(ctx, acct, planID)
+}
+
+func (h agentOffersHost) SignupTenant(ctx context.Context, acct state.Account, externalRef, name, planID string) (string, error) {
+	store, ok := h.s.store.(state.PlatformTenantStore)
+	if !ok {
+		return "", errors.New("platform tenants are unavailable")
+	}
+	tenant, created, err := store.CreatePlatformTenant(ctx, acct.ID, externalRef, name, acct.Plan.ConsumerKeysPerAccount())
+	if err != nil {
+		return "", fmt.Errorf("create the customer's tenant: %w", err)
+	}
+	if created {
+		h.s.audit.Emit(ctx, "platform_tenant.created", &acct.ID, map[string]any{"tenant_id": tenant.ID, "external_ref": tenant.ExternalRef, "by": "signup"})
+	}
+	if prob := h.s.tenantPlans.AssignFirst(ctx, acct, tenant, planID); prob != nil {
+		return "", fmt.Errorf("assign the sign-up plan: %s", prob.Detail)
+	}
+	return tenant.ID, nil
 }
 
 func (h agentOffersHost) ChatOn(acct state.Account) bool {

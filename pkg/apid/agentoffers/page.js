@@ -15,6 +15,7 @@
   let session = null;
   let gateAct = null; // what the gate's button does
   let homeURL = ""; // the seller's page where new links come from
+  let seller = new URLSearchParams(location.search).get("seller") || ""; // whose public page this is
   let timer = 0;
   let shown = 0; // counts views, so a late answer cannot draw over a newer one
 
@@ -33,7 +34,7 @@
   }
 
   function show(id) {
-    for (const view of ["gate", "home", "run", "chat"]) $(view).hidden = view !== id;
+    for (const view of ["gate", "public", "home", "run", "chat"]) $(view).hidden = view !== id;
   }
 
   // gate shows a message instead of the page, with a button when there is
@@ -102,8 +103,10 @@
       data = {};
     }
     if (res.status === 401 && session) {
+      const again = session.public;
       session = null;
-      gate("Your session has ended", "Ask for a new link where you got the last one.");
+      if (again) gate("Your session has ended", "Sign in again with a link to your email.", "Sign in", () => signInAgain(again));
+      else gate("Your session has ended", "Ask for a new link where you got the last one.");
     }
     return { ok: res.ok, status: res.status, data: data, error: res.ok ? "" : data.detail || "Something went wrong. Try again." };
   }
@@ -411,6 +414,7 @@
     agent_starts_busy: "the agent was busy",
     agent_schedule_run_unfinished: "the run before it had not finished",
     agent_spend_held: "your spending is on hold",
+    agent_payment_required: "you had no free runs left",
     agent_starts_paused: "new runs were paused",
     agent_not_in_plan: "your plan does not include the agent",
     agent_inputs_invalid: "what you entered no longer fits the agent",
@@ -606,6 +610,10 @@
     return [most, pricing.charge_failed_runs ? "Runs that fail or are cancelled are charged for what they used" : "Only successful runs are charged"];
   }
 
+  // trialEnded: the customer signed up itself, used the agent's free runs and
+  // may not pay yet.
+  const trialEnded = (agent) => session.standing === "trial" && !agent.trial_runs_left;
+
   function agentCard(agent, index) {
     const lines = priceLines(agent.pricing);
     if (agent.trial_runs_left) lines.unshift(agent.trial_runs_left === 1 ? "Your next run is free" : "Your next " + agent.trial_runs_left + " runs are free");
@@ -613,12 +621,13 @@
     if (typeof agent.max_runs_per_day === "number") lines.push("Up to " + agent.max_runs_per_day + " runs a day");
     if (typeof agent.max_concurrent === "number") lines.push("Up to " + agent.max_concurrent + " at once");
     if (agent.model_key === "customer") lines.push("Runs on your own model key");
-    const ready = agent.can_start && may("run") && !(agent.needs_connections || []).length;
+    const ready = agent.can_start && may("run") && !(agent.needs_connections || []).length && !trialEnded(agent);
     return el("section", { className: "card" }, el("h3", { textContent: agent.title }),
       agent.description ? el("p", { className: "text", textContent: agent.description }) : null,
       el("p", { className: "muted", textContent: lines.join(" · ") }),
       (agent.needs_connections || []).length ? el("p", { textContent: "Connect your " + agent.needs_connections.map((id) => names[id] || id).join(" and ") + " account above to use this agent." })
         : null,
+      agent.can_start && trialEnded(agent) ? el("p", { textContent: "You have no free runs left. Paid runs start when the seller approves you." }) : null,
       ready && agent.chat ? chatForm(agent, index) : null, ready ? startForm(agent, index) : null);
   }
 
@@ -722,6 +731,7 @@
       return;
     }
     drawUsage(usage.data);
+    say($("trial"), session.standing === "trial" ? "You can use the free runs now. Paid runs start when the seller approves you." : "");
     const cards = agents.data.items.map(agentCard);
     $("agents").replaceChildren(...(cards.length ? cards : [el("p", { className: "card muted", textContent: "Your plan has no agents." })]));
     show("home");
@@ -1043,7 +1053,10 @@
 
   function route() {
     if (takeLink()) return;
-    if (!session) return;
+    if (!session) {
+      showAgent();
+      return;
+    }
     const at = new URLSearchParams(location.hash.slice(1));
     const run = at.get("run");
     const chat = at.get("chat");
@@ -1056,20 +1069,113 @@
   function signedIn(data) {
     session = data;
     homeURL = data.home_url || "";
-    accent(data.accent_color);
-    // Another seller's link can open in the same tab.
-    $("logo").hidden = true;
-    $("logo").onload = null;
-    $("logo").removeAttribute("src");
-    if (data.has_logo) {
-      $("logo").onload = () => ($("logo").hidden = false);
-      $("logo").src = base + "/self/logo";
-    }
+    look(data, "/self/logo");
     $("seller").textContent = data.seller_name ? "Agents from " + data.seller_name : "Agents";
     $("customer").textContent = data.customer_name;
     document.title = "Agents for " + data.customer_name;
     $("sign-out").hidden = false;
     route();
+  }
+
+  // look puts on the seller's color and logo. Another seller's link can open
+  // in the same tab.
+  function look(data, logo) {
+    accent(data.accent_color);
+    $("logo").hidden = true;
+    $("logo").onload = null;
+    $("logo").removeAttribute("src");
+    if (!data.has_logo) return;
+    $("logo").onload = () => ($("logo").hidden = false);
+    $("logo").src = base + logo;
+  }
+
+  // --- the public page ----------------------------------------------------
+
+  const sellerOf = (url) => (url ? new URL(url).searchParams.get("seller") : "");
+  const sellerQuery = () => (seller ? "?seller=" + encodeURIComponent(seller) : "");
+
+  // publicPage shows what strangers see: the agents and a way in. It returns
+  // false where there is no such page.
+  async function publicPage() {
+    const view = ++shown;
+    clearTimeout(timer);
+    const res = await call("GET", "/public" + sellerQuery());
+    if (view !== shown) return true;
+    if (res.status === 404 && !seller) return false;
+    if (!res.ok) {
+      gate(res.status === 404 ? "There is no page here" : "This page could not be loaded", res.error);
+      return true;
+    }
+    const page = res.data;
+    look(page, "/public/logo" + sellerQuery());
+    $("seller").textContent = "Agents";
+    $("customer").textContent = page.seller_name || "Agents";
+    document.title = page.seller_name ? "Agents from " + page.seller_name : "Agents";
+    $("sign-out").hidden = true;
+    $("signup-text").textContent = page.signups_open ? "We email you a link. There is no password and no card to start."
+      : "New customers cannot sign up now. If you already are one, sign in with your email.";
+    $("public-list").hidden = !page.signups_open;
+    $("public-agents").replaceChildren(...(page.agents.length ? page.agents.map(publicCard)
+      : [el("p", { className: "card muted", textContent: "There are no agents here yet." })]));
+    show("public");
+    showAgent();
+    return true;
+  }
+
+  function publicCard(agent) {
+    const lines = priceLines(agent.pricing);
+    if (agent.chat && agent.chat_pricing === "conversation") lines[0] = chatPrice(agent);
+    if (agent.trial_runs) lines.unshift(agent.trial_runs === 1 ? "First run free" : "First " + agent.trial_runs + " runs free");
+    if (agent.model_key === "customer") lines.push("Runs on your own model key");
+    if ((agent.connections || []).length) lines.push("Works on your " + agent.connections.map((id) => names[id] || id).join(" and ") + " account");
+    if (agent.files !== "none") lines.push(agent.files === "required" ? "Needs files from you" : "Takes files");
+    const card = el("section", { className: "card" }, el("h3", {}, el("a", { href: "#agent=" + encodeURIComponent(agent.agent), textContent: agent.title })),
+      agent.description ? el("p", { className: "text", textContent: agent.description }) : null, el("p", { className: "muted", textContent: lines.join(" · ") }));
+    card.dataset.agent = agent.agent;
+    return card;
+  }
+
+  // showAgent marks the agent a direct link names.
+  function showAgent() {
+    const name = new URLSearchParams(location.hash.slice(1)).get("agent");
+    for (const card of $("public-agents").children) {
+      const named = Boolean(name) && card.dataset.agent === name;
+      card.classList.toggle("named", named);
+      if (named) card.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  async function askLink(event) {
+    event.preventDefault();
+    say($("signup-problem"), "");
+    say($("signup-sent"), "");
+    const button = $("signup").querySelector("button");
+    button.disabled = true;
+    const body = { email: $("signup-email").value.trim() };
+    if (seller) body.seller = seller;
+    const res = await call("POST", "/signup", body);
+    button.disabled = false;
+    say(res.ok ? $("signup-sent") : $("signup-problem"), res.ok ? res.data.message : res.error);
+  }
+
+  // signInAgain opens the seller's public page, which is this page or the same
+  // page on the seller's own domain.
+  function signInAgain(url) {
+    const to = new URL(url);
+    if (to.protocol === "https:") location.assign(to.href);
+  }
+
+  // signupLink names who the link signs in before anything is used up.
+  async function signupLink(secret) {
+    gate("Opening your link", "One moment.");
+    const res = await call("POST", "/signup/link", { link: secret });
+    if (!res.ok) {
+      gate(res.status === 409 ? "This link does not work" : "This page could not be loaded", res.error);
+      return;
+    }
+    const from = res.data.seller_name ? " from " + res.data.seller_name : "";
+    gate("Agents" + from, (res.data.new_customer ? "Sign up as " : "Sign in as ") + res.data.email + ". Continue only if you asked for this link.",
+      res.data.new_customer ? "Sign up" : "Sign in", () => open({ signup: secret }));
   }
 
   // accent colors the buttons, with text that stays readable on it.
@@ -1093,12 +1199,16 @@
     const link = found.get("link");
     const confirm = found.get("confirm");
     const stop = found.get("stop");
-    if (!link && !confirm && !stop) return false;
+    const signup = found.get("signup");
+    if (!link && !confirm && !stop && !signup) return false;
     history.replaceState(null, "", location.pathname);
     fail("");
-    if (link) {
+    if (signup) {
       session = null;
-      gate("Open your agents", "This link works once. Continue only if you got it from the business that sells you these agents.", "Open your agents", () => open(link));
+      signupLink(signup);
+    } else if (link) {
+      session = null;
+      gate("Open your agents", "This link works once. Continue only if you got it from the business that sells you these agents.", "Open your agents", () => open({ link: link }));
     } else if (confirm) {
       gate("Confirm your email", "You will get an email here when a run finishes. Every email has a link to stop them.", "Confirm", () => emailLink({ confirm: confirm }, "Your email is confirmed"));
     } else {
@@ -1108,9 +1218,9 @@
   }
 
   async function open(link) {
-    const res = await call("POST", "/session", { link: link });
+    const res = await call("POST", "/session", link);
     if (res.ok) signedIn(res.data);
-    else if (res.status === 401) gate("This link is no longer valid", res.error);
+    else if (res.status === 401 || res.status === 409) gate("This link is no longer valid", res.error);
     else fail(res.error);
   }
 
@@ -1137,9 +1247,11 @@
       fail(res.error);
       return;
     }
+    const again = session && session.public;
     session = null;
     history.replaceState(null, "", location.pathname);
-    gate("You are signed out", "Ask for a new link to come back.");
+    if (again) gate("You are signed out", "Sign in again with a link to your email.", "Sign in", () => signInAgain(again));
+    else gate("You are signed out", "Ask for a new link to come back.");
   }
 
   async function start() {
@@ -1149,11 +1261,15 @@
       $("open").disabled = false;
     });
     $("sign-out").addEventListener("click", signOut);
+    $("signup").addEventListener("submit", askLink);
     window.addEventListener("hashchange", route);
     takeConnection();
     if (takeLink()) return;
     const res = await call("GET", "/session");
+    // A session of another seller's customer must not hide this seller's page.
+    if (res.ok && seller && sellerOf(res.data.public) !== seller && (await publicPage())) return;
     if (res.ok) signedIn(res.data);
+    else if (res.status === 401 && (await publicPage())) return;
     else if (res.status === 401) gate("Open the link you were sent", "This page opens from a link. Ask for a new one if yours has expired.");
     else gate("This page could not be loaded", res.error);
   }

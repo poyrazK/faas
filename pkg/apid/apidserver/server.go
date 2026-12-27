@@ -3186,6 +3186,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetSellerPage))))
 	mux.HandleFunc("PUT /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerPage))))
 	mux.HandleFunc("PUT /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerLogo))))
+	// ADR-20261227203000: strangers sign up on the seller's public page.
+	mux.HandleFunc("GET /v1/account/agent-signups", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListSignups))))
+	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/agent-standing", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutStanding))))
+	mux.HandleFunc("GET /v1/customer-agents/public", s.agentOffers.PublicListing)
+	mux.HandleFunc("GET /v1/customer-agents/public/logo", s.agentOffers.PublicLogo)
+	mux.HandleFunc("POST /v1/customer-agents/signup", s.agentOffers.Signup)
+	mux.HandleFunc("POST /v1/customer-agents/signup/link", s.agentOffers.SignupLink)
 	mux.HandleFunc("DELETE /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteSellerLogo))))
 	// Amendment 9: files, conversations and a webhook of the customer's own.
 	mux.HandleFunc("GET /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.GetSelfWebhook)))

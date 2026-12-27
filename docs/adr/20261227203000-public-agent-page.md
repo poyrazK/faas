@@ -1,0 +1,179 @@
+# ADR-20261227203000 · A public page where strangers become customers of a seller's agents
+
+- **Status:** proposed (owner decisions 2026-12-27)
+- **Date:** 2026-12-27
+- **Extends:** ADR-20261222164500 (agents sold to customers; its hosted page,
+  free runs, limits and branding)
+- **Reuses:** ADR-1307 (tenant plans), ADR-20261219084814 (self-serve plan
+  changes), ADR-20261022100735 (a card kept in the owner's own Stripe)
+- **Capability:** `agent-offers`, internal. Off until it is on.
+
+## Context
+
+A seller can sell a hosted agent, but only to customers it already has. Each
+customer needs a platform tenant and a one-time link, and the seller's backend
+makes both. So before its first sale a seller builds a site, a login and a
+backend. A stranger who hears of the agent cannot try it.
+
+## Owner decisions (2026-12-27)
+
+1. **Sign-in:** both ways. A one-time link by email is the default. A seller
+   with a Gregale Auth app can use that too.
+2. **After the free runs:** paid runs wait until the customer saves a card in
+   the seller's own Stripe. A seller without Stripe approves each customer.
+3. **One page per seller.** It lists the seller's agents, each agent has a
+   direct link, and one sign-up covers all of them.
+
+Everything else below is this ADR's proposal.
+
+## Decision
+
+### 1. The seller opens its page to strangers
+
+`PUT /v1/account/agent-page` gains `public`:
+
+| Field | Meaning |
+|---|---|
+| `slug` | The page's public name, unique on the platform: `/v1/customer-agents?seller={slug}`. On the seller's own page domain it is not needed. |
+| `signup_plan_id` | The tenant plan a new customer starts on. |
+| `signups_per_day` | At most this many new customers per UTC day. |
+| `auth_app` | Optional Auth app for the second way to sign in (slice 3). |
+
+Leaving `public` out keeps the page private, as today. The sign-up plan decides
+what strangers see: the page lists the plan's agents whose offer is active and
+has `customer_start`. There is no second "public" switch on an offer that could
+disagree with the plan.
+
+`GET /v1/customer-agents/public` needs no sign-in. It returns the seller's look
+and, for each listed agent, its name, title, description, price, free runs, and
+what it takes. It never returns the input schema, the account, a plan ID, or an
+agent that is not listed. `#agent={name}` opens one agent.
+
+### 2. Signing up by email
+
+1. `POST /v1/customer-agents/signup` takes the seller and an address. The
+   answer is always 202 with the same body, whether or not the address is
+   known, a limit was reached or the mail failed. The seller's audit log has
+   the reason.
+2. The email has one link. It works once, for 15 minutes. Its secret is in the
+   fragment and waits for a button, like the page's other links, so a mail
+   scanner uses up nothing. The button names the address it signs in.
+3. Using the link creates the customer if the address is new for this seller,
+   and starts the page's session. A known address gets its existing customer.
+
+**No tenant exists before the link is used**, so nobody can fill a seller's
+tenant quota with addresses they do not own.
+
+An address identifies a customer only if that customer signed up here. A tenant
+the seller created itself is never joined to an address: the seller, not the
+mailbox, decides who may act for it. The seller keeps using its own links.
+
+`agent_customer_logins` maps (account, kind, SHA-256 of the subject) to a
+tenant. For email, the subject is the address in lower case. The address itself
+is only the new tenant's name, where the seller sees it, and in the link's row,
+which is deleted after a day. The new tenant's `external_ref` is
+`agent-signup:` and the start of that hash, so an address can only ever get one.
+
+Creating a customer takes several steps: the tenant, its plan, then the login.
+Each step can be repeated, and only the last one, in one transaction, uses the
+link up. A crash in between is repaired by pressing the button again, or by the
+address's next link.
+
+A session from sign-up has the scopes read, run, approve, connect and keys: the
+customer acts for itself, so there is no seller's choice to make.
+
+### 3. What a new customer may spend
+
+`agent_customer_logins`' tenant has one row in `agent_customer_standing`:
+
+| `state` | Runs that cost nothing | Runs that may be charged |
+|---|---|---|
+| `trial` | yes | refused: `agent_payment_required` |
+| `card` | yes | yes |
+| `approved` | yes | yes |
+
+A tenant without a row, which the seller created, has no such check.
+
+Admission makes the check where it already knows the most a run can charge, and
+under the same account lock. A free run and a message of a conversation that is
+already paid have a maximum of 0 and pass. A run the plan includes may still be
+charged, because which runs are included is known only when they finish, so it
+waits for a card too.
+
+- **Card.** With Stripe connected, the page sends the customer to Stripe's own
+  Checkout page. Gregale creates the Stripe customer only then, so people who
+  only try the agent never appear in the seller's Stripe. When Checkout is done,
+  apid reads the session with the seller's key, makes the card the default, and
+  in one transaction sets the state to `card` and the tenant's `external_ref` to
+  the Stripe customer. Statement exports bill the customer in `external_ref`, so
+  the card that opened paid runs is the card that is charged.
+- **Approval.** `PUT /v1/account/platform-tenants/{id}/agent-standing` sets
+  `approved` or `trial`. It works with Stripe connected too.
+- The monthly spend limit of ADR-20261222164500 §7 still applies on top.
+- A failed payment is not new here: the overdue hold already stops a tenant's
+  paid work.
+
+### 4. Abuse
+
+Free runs cost the seller model spend, so the page must not hand them out
+without limit.
+
+| Limit (`pkg/api/limits.go`) | Value |
+|---|---|
+| `AgentPublicReadsPerIPPerMinute` | 60 |
+| `AgentSignupMailsPerIPPerHour` | 5 |
+| `AgentSignupMailsPerAddressPerDay` | 5 |
+| `AgentSignupMailsPerSellerPerDay` | 500 |
+| `AgentSignupsPerDayDefault`, `Max` | 50, 1,000 |
+| `AgentSignupLinkTTLSec` | 900 |
+
+- One address gets free runs once per seller. `ada+1@example.com` and
+  `ada@example.com` are one customer: the part after `+` is dropped from the
+  subject, and mail still goes to the address as typed.
+- The limits per address and per seller are counted in the database, so they
+  hold across apid replicas. The seller's limit counts only new addresses:
+  strangers must not be able to use up its customers' sign-in links.
+- A public offer with free runs should have a model budget. Saving `public`
+  warns when free runs times sign-ups per day could cost more than $100 a day.
+- Turning `public` off stops new sign-ups at once. Existing customers can still
+  ask for a sign-in link, or turning it off would lock them out.
+- A suspended customer gets no link.
+
+### 5. Signing in with the seller's Auth app (slice 3)
+
+The page sends the browser to the Auth app's sign-in page and takes the result
+back with a one-time code. apid asks the Auth app who the user is; no claim
+from the browser chooses an account. The login's kind is `auth` and its subject
+is the Auth user's ID. If the Auth app reports the address as verified and that
+address already signed up by email with this seller, both sign in to the same
+customer. An unverified address never joins anything.
+
+### 6. Who writes what
+
+apid writes every new table. Offboarding a tenant suspends it and keeps its
+login, which holds no address, only a hash. So the address cannot come back for
+a second round of free runs. If the seller wants the customer back, it
+reactivates the tenant.
+
+## Slices
+
+1. Schema and store: page slug and sign-up settings, logins, links, standing;
+   the admission check.
+2. Public listing, email sign-up and sign-in, the page, seller approval, CLI.
+3. Card through Stripe Checkout, and the Auth app.
+4. Guide, prod journey: a stranger signs up, uses a free run, is refused, is
+   approved, and pays.
+
+## Rejected
+
+- **Passwords.** Another credential to store, reset and leak. The email link
+  proves the same thing.
+- **Creating the tenant when the form is sent.** Anyone could fill the seller's
+  tenant quota.
+- **Saying "this address is already a customer".** It would tell anyone who a
+  seller's customers are.
+- **Joining an address to a tenant the seller created.** A tenant's stored
+  contact address was never proof of who may spend its money.
+- **Card before the first free run.** It protects the seller best, but a
+  stranger would have to pay with trust before seeing anything.
+- **Gregale collecting the money.** Rejected in ADR-20261222164500; unchanged.
