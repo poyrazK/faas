@@ -465,6 +465,10 @@ CREATE TABLE sandbox_sessions (
  -- The admitted run time; agentd counts it from the claim that starts the
  -- session (ADR-20261027090013 amendment 2026-12-24). NULL keeps expires_at as admitted.
  lifetime_sec integer,
+ -- Unique among the account's open sessions (ADR-20261224200000).
+ name text,
+ expiring_at timestamptz,
+ expiring_reason text,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -1234,6 +1238,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
     workflow text NOT NULL DEFAULT '',
     changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
+    merge_result boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)

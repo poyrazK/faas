@@ -496,7 +496,9 @@ OpenTelemetry GenAI attributes (`gen_ai.system`, `gen_ai.response.model` and
 A call's usage settles once, keyed by its admission lease: outboundd makes up
 to three 5-second attempts, and a retry after a commit that landed changes
 nothing. `outbound_ai_usage_record_events_total` counts `recorded`, `retried`,
-`state_error` (every attempt failed) and `unavailable` (ADR-1120).
+`state_error` (every attempt failed) and `unavailable` (ADR-1120). When a
+gateway host dies, outboundd later settles its calls at their reservation and
+counts them as `lost` (ADR-20261223121730 amendment 2).
 
 Apps reach these integrations through the app relay below, so stock SDKs work
 with only a base URL:

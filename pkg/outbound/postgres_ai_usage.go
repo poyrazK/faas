@@ -107,7 +107,9 @@ type openedAISettlement struct {
 // line (ADR-1340) waits for the second, which knows the settled cost.
 func openAISettlement(ctx context.Context, tx pgx.Tx, integrationID, leaseID uuid.UUID, record AIUsageRecord) (openedAISettlement, error) {
 	batch := &pgx.Batch{}
-	if leaseID != uuid.Nil {
+	if record.lost {
+		queueLostAICallClaim(batch, integrationID, leaseID)
+	} else if leaseID != uuid.Nil {
 		batch.Queue(`
 			INSERT INTO outbound_ai_settlements (lease_id, integration_id) VALUES ($1, $2)
 			ON CONFLICT (lease_id) DO NOTHING
@@ -266,6 +268,9 @@ func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, inte
 	}
 	if record.SupplierID != "" {
 		queueSuppliedCharge(batch, opened.limits.accountID, opened.limits.plan, record)
+	}
+	if record.lost && record.AgentRun {
+		queueLostAgentRunSpend(batch, leaseID)
 	}
 	results := tx.SendBatch(ctx, batch)
 	crossings, err := scanAIUsageRows(results, record, opened, plan)

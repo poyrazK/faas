@@ -29,6 +29,9 @@ type SandboxJobTrigger struct {
 	// Changes skips a commit that touches none of the job's files. Its Check
 	// passes, so a required one does not block the pull request.
 	Changes *SandboxChanges `json:"changes,omitempty" jsonschema:"Run on a pull request or a push only when it changes a file that matches include, or any file when include is empty, and no exclude pattern. Patterns match whole paths, such as web/** or **/*.md. A skipped commit gets a passing Check. Does not apply to the schedule. Not with workflow, whose stages have their own changes."`
+	// MergeResult tests what the pull request's base branch would be after the
+	// merge, not the head commit alone.
+	MergeResult bool `json:"merge_result,omitempty" jsonschema:"Test each pull request as merged into its base branch instead of its head commit alone. A pull request with merge conflicts fails its Check. A later change of the base branch does not run the job again. Not with skip_pull_requests or workflow."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -42,6 +45,9 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if prob := t.Matrix.Validate(); prob != nil {
 		return prob
+	}
+	if t.MergeResult && (t.SkipPullRequests || t.Workflow != "") {
+		return ErrValidation("merge_result needs pull requests and does not go with a workflow")
 	}
 	if t.Changes != nil {
 		if t.Workflow != "" {

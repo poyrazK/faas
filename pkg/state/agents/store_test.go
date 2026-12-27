@@ -238,6 +238,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225155219680_sandbox_job_matrix.sql",
 		"20261225165643438_sandbox_job_pipelines.sql",
 		"20261227072625576_sandbox_job_trigger_changes.sql",
+		"20261227080357100_sandbox_job_trigger_merge_result.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -279,6 +280,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261226161953200_sandbox_browser_run_batches.sql",
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
+		// ADR-20261224200000: session names and the expiry warning.
+		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

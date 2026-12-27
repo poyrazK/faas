@@ -13868,7 +13868,8 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes,
+       COALESCE(t.merge_result,false)::boolean AS merge_result
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -13895,6 +13896,7 @@ type GetSandboxJobTriggerRow struct {
 	Matrix           []byte
 	Workflow         string
 	Changes          []byte
+	MergeResult      bool
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -13916,6 +13918,7 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.Matrix,
 		&i.Workflow,
 		&i.Changes,
+		&i.MergeResult,
 	)
 	return i, err
 }
@@ -14003,7 +14006,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 }
 
 const getSandboxSession = `-- name: GetSandboxSession :one
-SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
+SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
@@ -14038,6 +14041,7 @@ type GetSandboxSessionParams struct {
 
 type GetSandboxSessionRow struct {
 	ID                          string
+	Name                        string
 	AccountID                   string
 	TenantID                    string
 	Kind                        string
@@ -14109,6 +14113,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 	var i GetSandboxSessionRow
 	err := row.Scan(
 		&i.ID,
+		&i.Name,
 		&i.AccountID,
 		&i.TenantID,
 		&i.Kind,
@@ -18396,7 +18401,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -18416,7 +18421,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $49::text::uuid,$50::text,
   $51::text,$52::integer,
   $53::bytea,$54::text::uuid,$55::jsonb,
-  $56::text::uuid,$57::text::uuid,$58::integer,$59::text)
+  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text)
 RETURNING id::text AS id
 `
 
@@ -18479,6 +18484,7 @@ type InsertSandboxSessionParams struct {
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
 	LifetimeSec                 pgtype.Int4
+	Name                        pgtype.Text
 	IdentityName                pgtype.Text
 }
 
@@ -18542,6 +18548,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.LifetimeSec,
+		arg.Name,
 		arg.IdentityName,
 	)
 	var id string
@@ -22903,7 +22910,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 }
 
 const listSandboxSessions = `-- name: ListSandboxSessions :many
-SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
+SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
@@ -22947,6 +22954,7 @@ type ListSandboxSessionsParams struct {
 
 type ListSandboxSessionsRow struct {
 	ID                          string
+	Name                        string
 	AccountID                   string
 	TenantID                    string
 	Kind                        string
@@ -23032,6 +23040,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 		var i ListSandboxSessionsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Name,
 			&i.AccountID,
 			&i.TenantID,
 			&i.Kind,
@@ -26783,6 +26792,26 @@ func (q *Queries) OpenSandboxByLabel(ctx context.Context, db DBTX, arg OpenSandb
 	return id, err
 }
 
+const openSandboxSessionNamed = `-- name: OpenSandboxSessionNamed :one
+SELECT id::text AS id FROM sandbox_sessions
+ WHERE account_id=$1::text::uuid AND name=$2::text
+ AND close_requested_at IS NULL AND state NOT IN ('closed','expired','failed')
+`
+
+type OpenSandboxSessionNamedParams struct {
+	AccountID string
+	Name      string
+}
+
+// The account's open session of a name (ADR-20261224200000 §1): the
+// predicate of sandbox_sessions_account_name_open_idx.
+func (q *Queries) OpenSandboxSessionNamed(ctx context.Context, db DBTX, arg OpenSandboxSessionNamedParams) (string, error) {
+	row := db.QueryRow(ctx, openSandboxSessionNamed, arg.AccountID, arg.Name)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const orgAgentA2ARemote = `-- name: OrgAgentA2ARemote :one
 SELECT id, account_id, org_id, name, card_url, endpoint_url, card, card_digest, skills, approval, first_approved_at, estimate_cents, auth_scheme, auth_header, token_url, client_id, scopes, credential, secret_account, secret_group, secret_key, changed_digest, changed_at, created_by, created_at, revoked_at FROM agent_a2a_remotes WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL
 `
@@ -27682,17 +27711,18 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
         $7::text[],$8,
         $9,$10,$11,$12::timestamptz,$12::timestamptz,
-        $13::jsonb,$14,$15::jsonb)
+        $13::jsonb,$14,$15::jsonb,$16)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes, updated_at=now()
+    matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes,
+    merge_result=excluded.merge_result, updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -27711,6 +27741,7 @@ type PutSandboxJobTriggerParams struct {
 	Matrix           []byte
 	Workflow         string
 	Changes          []byte
+	MergeResult      bool
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -27730,6 +27761,7 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.Matrix,
 		arg.Workflow,
 		arg.Changes,
+		arg.MergeResult,
 	)
 	return err
 }
@@ -36876,6 +36908,35 @@ func (q *Queries) WarnIdleSandboxBrowserProfiles(ctx context.Context, db DBTX, a
 		arg.IdleDaysScale,
 		arg.IdleDaysFree,
 		arg.NoticeDays,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const warnSandboxSessionExpiring = `-- name: WarnSandboxSessionExpiring :execrows
+UPDATE sandbox_sessions SET expiring_at=$1::timestamptz, expiring_reason=$2::text
+ WHERE id=$3::text::uuid AND lease_token=$4::text
+ AND close_requested_at IS NULL AND state IN ('ready','frozen')
+ AND expiring_at IS DISTINCT FROM $1::timestamptz
+`
+
+type WarnSandboxSessionExpiringParams struct {
+	ExpiringAt pgtype.Timestamptz
+	Reason     string
+	SessionID  string
+	LeaseToken string
+}
+
+// Records the end a held session is warned about; the trigger publishes
+// sandbox.expiring once per end (ADR-20261224200000 §2).
+func (q *Queries) WarnSandboxSessionExpiring(ctx context.Context, db DBTX, arg WarnSandboxSessionExpiringParams) (int64, error) {
+	result, err := db.Exec(ctx, warnSandboxSessionExpiring,
+		arg.ExpiringAt,
+		arg.Reason,
+		arg.SessionID,
+		arg.LeaseToken,
 	)
 	if err != nil {
 		return 0, err

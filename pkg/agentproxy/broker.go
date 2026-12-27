@@ -60,6 +60,28 @@ type BrokerCredential struct {
 	Hosts       []string `json:"hosts"`
 	Headers     []string `json:"headers,omitempty"`
 	Query       []string `json:"query,omitempty"`
+	// Name is what a refusal calls the credential: its variable, or its use.
+	Name string `json:"name,omitempty"`
+	// Use is npm or forward, or empty for one swapped by placeholder. Allow
+	// are its rules and URL a forward's service (ADR-20261224200000).
+	Use   string                      `json:"use,omitempty"`
+	Allow []api.SandboxCredentialRule `json:"allow,omitempty"`
+	URL   string                      `json:"url,omitempty"`
+	// Requires is set on the marker that comes first in a spec with any of
+	// the three. A proxy from before them finds no placeholder in it and
+	// refuses the registration, so rules are never silently dropped.
+	Requires string `json:"requires,omitempty"`
+}
+
+// needsRequestRules reports whether an older proxy would broker c too
+// widely.
+func (c BrokerCredential) needsRequestRules() bool {
+	return c.Use != "" || len(c.Allow) > 0 || c.URL != ""
+}
+
+// RequestRulesMarker is the marker of a spec that needs request rules.
+func RequestRulesMarker() BrokerCredential {
+	return BrokerCredential{Requires: api.SandboxRequestRulesFeature}
 }
 
 // BrokerSpec is the broker half of a registration: the session's CA and
@@ -104,12 +126,19 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if now == nil {
 		now = time.Now
 	}
-	if len(spec.Credentials) == 0 || len(spec.Credentials) > BrokerCredentialsMax {
+	specCreds, marked := spec.Credentials, false
+	if len(specCreds) > 0 && specCreds[0].Requires != "" {
+		if specCreds[0].Requires != api.SandboxRequestRulesFeature {
+			return nil, fmt.Errorf("%w: it needs %q, which this proxy does not know", ErrBadBroker, specCreds[0].Requires)
+		}
+		specCreds, marked = specCreds[1:], true
+	}
+	if len(specCreds) == 0 || len(specCreds) > BrokerCredentialsMax {
 		return nil, fmt.Errorf("%w: 1 to %d credentials", ErrBadBroker, BrokerCredentialsMax)
 	}
 	seen := map[string]bool{}
-	creds := make([]BrokerCredential, 0, len(spec.Credentials))
-	for i, c := range spec.Credentials {
+	creds := make([]BrokerCredential, 0, len(specCreds))
+	for i, c := range specCreds {
 		if !placeholderPattern.MatchString(c.Placeholder) || seen[c.Placeholder] {
 			return nil, fmt.Errorf("%w: credential %d: bad or repeated placeholder", ErrBadBroker, i)
 		}
@@ -143,8 +172,11 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 				return nil, fmt.Errorf("%w: credential %d: bad query name %q", ErrBadBroker, i, q)
 			}
 		}
+		if err := checkRequestRules(c, marked); err != nil {
+			return nil, fmt.Errorf("%w: credential %d: %w", ErrBadBroker, i, err)
+		}
 		creds = append(creds, BrokerCredential{Placeholder: c.Placeholder, Value: c.Value, Hosts: hosts, Headers: headers,
-			Query: append([]string(nil), c.Query...)})
+			Query: append([]string(nil), c.Query...), Name: c.Name, Use: c.Use, Allow: c.Allow, URL: c.URL})
 	}
 	ca, key, err := parseBrokerCA(spec.CACertPEM, spec.CAKeyPEM)
 	if err != nil {
@@ -158,6 +190,24 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 		return nil, err
 	}
 	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
+}
+
+// checkRequestRules checks c's use, rules and forward URL.
+func checkRequestRules(c BrokerCredential, marked bool) error {
+	switch {
+	case c.Requires != "":
+		return errors.New("a marker comes first")
+	case c.needsRequestRules() && !marked:
+		return errors.New("rules, npm and forwards need the marker")
+	case c.Use != "" && c.Use != api.SandboxCredentialUseNPM && c.Use != api.SandboxCredentialUseForward:
+		return fmt.Errorf("unknown use %q", c.Use)
+	case (c.Use == api.SandboxCredentialUseForward) != (c.URL != ""), c.URL != "" && !api.ValidSandboxForwardURL(c.URL):
+		return errors.New("a forward, and only one, has an https URL")
+	}
+	if prob := api.ValidateSandboxCredentialRules("allow", c.Allow); prob != nil {
+		return errors.New(prob.Detail)
+	}
+	return nil
 }
 
 func parseBrokerCA(certPEM, keyPEM string) (*x509.Certificate, crypto.Signer, error) {
@@ -283,16 +333,22 @@ func (b *Broker) leaf(host string) (*tls.Certificate, error) {
 // gets in its place.
 type scrubPair struct{ secret, placeholder string }
 
-// rewrite swaps the placeholders of host's credentials in req, where each
-// credential allows, and returns how many it swapped and every form of a
+// rewrite swaps the placeholders of creds in req, where each credential
+// allows, adds an npm token to a package read without one, and returns how many it swapped and every form of a
 // value it put in (for scrubbing the response): the value, its query and
 // path escapes, and a Basic token that carries it.
-func (b *Broker) rewrite(req *http.Request, host string) (int, []scrubPair) {
+func rewrite(req *http.Request, creds []BrokerCredential) (int, []scrubPair) {
 	var swaps int
 	var used []scrubPair
-	for _, c := range b.credentialsFor(host) {
+	for _, c := range creds {
 		n := 0
-		if vals := req.Header.Values("Authorization"); len(vals) > 0 {
+		if c.Use == api.SandboxCredentialUseNPM {
+			if (req.Method != http.MethodGet && req.Method != http.MethodHead) || len(req.Header.Values("Authorization")) > 0 {
+				continue
+			}
+			req.Header.Set("Authorization", "Bearer "+c.Value)
+			n++
+		} else if vals := req.Header.Values("Authorization"); len(vals) > 0 {
 			out := make([]string, len(vals))
 			for i, v := range vals {
 				var k int

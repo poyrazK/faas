@@ -1652,6 +1652,52 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		Name:    "market",
+		DocSlug: "market",
+		Short:   "Find, call and sell services on the marketplace",
+		Subcommands: []cliSub{
+			{Name: "search", Short: "Find services by text, category or kind", Positionals: []string{"[text]"}, Flags: []cliFlag{
+				{Name: "category", Short: "service category", Value: "NAME"},
+				{Name: "kind", Short: "kind of service", ClosedSet: []string{"route", "mcp", "agent"}},
+			}, Examples: []string{"gregale market search summary"}},
+			{Name: "get", Short: "Show a service's price, measurements and data statement", Positionals: []string{"<publisher/service>"}, Examples: []string{"gregale market get acme/doc-summary"}},
+			{Name: "enable", Short: "Enable a service for an organization, or change its monthly limit", Positionals: []string{"<publisher/service>"}, Flags: []cliFlag{
+				{Name: "limit", Short: "most the organization pays for this service in a month, in US dollars", Value: "USD", Req: true},
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+				{Name: "yes", Short: "accept the service's data statement and price", Bool: true},
+			}, Examples: []string{"gregale market enable acme/doc-summary --limit 5 --yes"}},
+			{Name: "disable", Short: "Stop using a service", Positionals: []string{"<publisher/service>"}, Flags: []cliFlag{
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+			}},
+			{Name: "call", Short: "Call an enabled route service with your own key", Positionals: []string{"<publisher/service>"}, Flags: []cliFlag{
+				{Name: "data", Short: "JSON request body, or @FILE", Value: "JSON"},
+				{Name: "wait", Short: "wait for a background call's result", Bool: true},
+				{Name: "timeout", Short: "longest wait (default 10m)", Value: "DURATION"},
+			}, Examples: []string{"gregale market call acme/doc-summary --data @document.json --wait"}},
+			{Name: "calls", Short: "List the newest calls to an enabled service, or to your own", Positionals: []string{"<service>"}, Flags: []cliFlag{
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+				{Name: "sales", Short: "list the calls to your own service", Bool: true},
+			}, Examples: []string{"gregale market calls acme/doc-summary", "gregale market calls doc-summary --sales"}},
+			{Name: "usage", Short: "Show this month's spend for each service, and your balance", Flags: []cliFlag{
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+			}},
+			{Name: "publisher", Short: "Show your publisher name, or choose it once", Positionals: []string{"[handle]"}, Flags: []cliFlag{
+				{Name: "name", Short: "publisher name that buyers see", Value: "NAME"},
+			}, Examples: []string{"gregale market publisher acme --name 'Acme'"}},
+			{Name: "publish", Short: "Sell a route, MCP tools or an agent skill of your app, or update it", Positionals: []string{"<service>"}, Flags: []cliFlag{
+				{Name: "file", Short: "JSON file with app, kind, content and price", Value: "PATH", Req: true},
+			}, Examples: []string{"gregale market publish doc-summary --file service.json"}},
+			{Name: "unpublish", Short: "Stop new calls to your service", Positionals: []string{"<service>"}},
+			{Name: "listings", Short: "List the services you sell"},
+			{Name: "earnings", Short: "Show a month's earnings, net of refunds", Flags: []cliFlag{
+				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
+			}},
+			{Name: "refund", Short: "Return the whole price of a call to your service", Positionals: []string{"<call-id>"}, Flags: []cliFlag{
+				{Name: "reason", Short: "why the call is refunded", Value: "TEXT", Req: true},
+			}},
+		},
+	},
+	{
 		Name:    "dashboards",
 		DocSlug: "dashboards",
 		Short:   "Save dashboards that combine metrics, log counts and SLOs across apps",
@@ -6238,6 +6284,7 @@ var cliCommands = []cliCommand{
 					{Name: "schedule-branch", Short: "branch that the schedule tests", Value: "BRANCH"},
 					{Name: "timezone", Short: "IANA timezone of the schedule (default UTC)", Value: "ZONE"},
 					{Name: "no-pull-requests", Short: "do not run on pull requests", Bool: true},
+					{Name: "merge-result", Short: "test pull requests as merged into their base branch", Bool: true},
 					{Name: "paths", Short: "run only when a pull request or push changes a file that matches", Value: "PATTERN", Repeatable: true},
 					{Name: "paths-ignore", Short: "do not count changes to files that match", Value: "PATTERN", Repeatable: true},
 					{Name: "matrix", Short: "run one job per value of this environment variable, for every combination", Value: "NAME=VALUE,VALUE", Repeatable: true},
@@ -6274,6 +6321,8 @@ var cliCommands = []cliCommand{
 		Short:   "Open, attach to, list and manage sandbox sessions",
 		Subcommands: []cliSub{
 			{Name: subCreate, Short: "Queue one or more identical sessions as one all-or-nothing batch", Flags: []cliFlag{
+				{Name: "name", Short: "name the session among the account's open ones; free again once it is closed", Value: "NAME"},
+				{Name: "get-or-create", Short: "with --name: use the open session of that name when there is one", Bool: true},
 				{Name: "count", Short: "sessions to start, within the plan's SandboxBatchCreateMax", Value: "N"},
 				{Name: "preset", Short: "the harness preset (default codex)", Value: "P"},
 				{Name: "template", Short: "start from this sandbox template's newest build", Value: "T"},
@@ -6319,12 +6368,20 @@ var cliCommands = []cliCommand{
 					Value: "ENV=GROUP/KEY@HOSTS", Repeatable: true},
 				{Name: "credential-value", Short: "broker the local variable ENV's value the same way; it never goes in argv",
 					Value: "ENV@HOSTS", Repeatable: true},
+				{Name: "npm-credential", Short: "npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it",
+					Value: "GROUP/KEY[@REGISTRY_HOST]", Repeatable: true},
+				{Name: "model", Short: "give the session one AI gateway integration: the SDK's base URL and a placeholder for the access token in GROUP/KEY",
+					Value: "INTEGRATION_ID=GROUP/KEY", Repeatable: true},
+				{Name: "credentials-file", Short: "credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin", Value: "FILE"},
 				{Name: "type-credential", Short: "a browser's or desktop's typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed's current code",
 					Value: "NAME=GROUP/KEY@SITES[:totp]", Repeatable: true},
 				{Name: "type-credential-value", Short: "a browser's or desktop's typed credential from the local variable ENV, the same way",
 					Value: "NAME=ENV@SITES[:totp]", Repeatable: true},
 				{Name: "idempotency-key", Short: "a key of your own; run again with the same key after a timeout and it returns the first run's sessions instead of starting more (24 h)", Value: "KEY"},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
+				"gregale sandbox session create --name triage --get-or-create --kind persistent",
+				"gregale sandbox session create --npm-credential ci/NPM_TOKEN",
+				"gregale sandbox session create --network web --credentials-file credentials.json",
 				"gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com",
 				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
 				"gregale sandbox session create --docker",
@@ -6478,7 +6535,13 @@ var cliCommands = []cliCommand{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
 				{Name: "limit", Short: "sessions per page (default 50)", Value: "N"},
-			}, Examples: []string{"gregale sandbox session list --paused"}},
+				{Name: "name", Short: "only the open session of this name", Value: "NAME"},
+			}, Examples: []string{"gregale sandbox session list --paused", "gregale sandbox session list --name triage"}},
+			{Name: "update", Short: "Move a session's end or change its idle timeout", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "lifetime", Short: "end the session this long after its start, within the plan's longest", Value: "DURATION"},
+				{Name: "idle-timeout", Short: "end or pause the session after this long without a call", Value: "DURATION"},
+			}, Notes: []string{"The lifetime counts from the session's start, not from now. A persistent session has none: it pauses when idle."},
+				Examples: []string{"gregale sandbox session update $SANDBOX_ID --lifetime 3h"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
 			{Name: "preview-token", Short: "Mint a private port's preview token carrying your data about a user", Positionals: []string{"<id>", "<port>"},
 				Flags: []cliFlag{
@@ -6536,6 +6599,11 @@ var cliCommands = []cliCommand{
 				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "npm-credential", Short: "npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it",
+					Value: "GROUP/KEY[@REGISTRY_HOST]", Repeatable: true},
+				{Name: "model", Short: "give the session one AI gateway integration: the SDK's base URL and a placeholder for the access token in GROUP/KEY",
+					Value: "INTEGRATION_ID=GROUP/KEY", Repeatable: true},
+				{Name: "credentials-file", Short: "credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin", Value: "FILE"},
 				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
 			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
 				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --clear-credentials"}},
