@@ -1150,6 +1150,8 @@ export type { DeploymentStagingRequest } from './models/DeploymentStagingRequest
 export type { DeploymentStagingSnapshot } from './models/DeploymentStagingSnapshot.js';
 export type { DeploymentSubmissionReceipt } from './models/DeploymentSubmissionReceipt.js';
 export type { DeploymentSummaryResponse } from './models/DeploymentSummaryResponse.js';
+export type { DeploymentTrafficChange } from './models/DeploymentTrafficChange.js';
+export type { DeploymentTrafficChangeList } from './models/DeploymentTrafficChangeList.js';
 export type { DeploymentWorkerDrainStatus } from './models/DeploymentWorkerDrainStatus.js';
 export type { DeployTokenResponse } from './models/DeployTokenResponse.js';
 export type { DetachEnvironmentGitSourceRequest } from './models/DetachEnvironmentGitSourceRequest.js';
@@ -1706,6 +1708,8 @@ export type { FunnelAlertHistoryEntry } from './models/FunnelAlertHistoryEntry.j
 export type { FunnelAlertHistoryPage } from './models/FunnelAlertHistoryPage.js';
 export type { FunnelAlertReleaseTimeline } from './models/FunnelAlertReleaseTimeline.js';
 export type { FunnelAlertSnapshot } from './models/FunnelAlertSnapshot.js';
+export type { FunnelDeploymentComparisonEvidence } from './models/FunnelDeploymentComparisonEvidence.js';
+export type { FunnelDeploymentComparisonPreview } from './models/FunnelDeploymentComparisonPreview.js';
 export type { FunnelReleaseComparisonEvidence } from './models/FunnelReleaseComparisonEvidence.js';
 export type { FunnelReleaseComparisonPending } from './models/FunnelReleaseComparisonPending.js';
 export type { FunnelReleaseComparisonPreview } from './models/FunnelReleaseComparisonPreview.js';
@@ -1831,6 +1835,7 @@ export type { InsightFunnelAccountsPage } from './models/InsightFunnelAccountsPa
 export type { InsightFunnelAccountsRequest } from './models/InsightFunnelAccountsRequest.js';
 export type { InsightFunnelBreakdown } from './models/InsightFunnelBreakdown.js';
 export type { InsightFunnelCohortComparison } from './models/InsightFunnelCohortComparison.js';
+export type { InsightFunnelDeploymentComparison } from './models/InsightFunnelDeploymentComparison.js';
 export type { InsightFunnelDropOffPath } from './models/InsightFunnelDropOffPath.js';
 export type { InsightFunnelDropOffRequest } from './models/InsightFunnelDropOffRequest.js';
 export type { InsightFunnelDropOffResult } from './models/InsightFunnelDropOffResult.js';
