@@ -206,6 +206,47 @@ func TestConversationTurns(t *testing.T) {
 	}
 }
 
+// adr: 20261224213000 amendment 3 — a workspace no turn can start from costs
+// the conversation its files, not every later turn.
+func TestConversationLeavesUnusableWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name, outcome string
+		booted        bool
+		turns         int // that fail before the workspace is given up; 0: never
+	}{
+		{"the guest cannot restore it", "workspace", true, 1},
+		{"agentd has none", "workspace_unavailable", false, 1},
+		{"its VM never boots", agents.LostTransport, false, 2},
+		{"its VM is lost later", agents.LostTransport, true, 0},
+		{"the harness fails", "", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := openConversations(t)
+			conv := c.start("one")
+			first := c.claim()
+			c.end(first, agents.StateSucceeded, "ONE", true)
+			for i := 1; i <= 3; i++ {
+				c.send(conv.ID, fmt.Sprintf("again %d", i))
+				turn := c.claim()
+				if gaveUp := tc.turns > 0 && i > tc.turns; gaveUp != (turn.Continue == nil) {
+					t.Fatalf("turn %d after %d failures continues %+v", i+1, i-1, turn.Continue)
+				} else if gaveUp && !strings.Contains(*turn.Prompt, `"ONE"`) {
+					t.Fatalf("turn %d has no transcript: %q", i+1, *turn.Prompt)
+				}
+				if tc.booted {
+					c.exec(`UPDATE agent_runs SET boot_ms=100 WHERE id=$1::text::uuid`, turn.RunID)
+				}
+				if err := c.s.FinishRun(c.ctx, c.account, turn.RunID, turn.LeaseToken, agents.Finish{State: agents.StateFailed, OutcomeCode: tc.outcome}); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.s.AdvanceRunConversation(c.ctx, c.account, turn.RunID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestConversationEveryEndHasOneReply(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("one")
@@ -245,6 +286,15 @@ func TestConversationEveryEndHasOneReply(t *testing.T) {
 	}
 	if n := c.count(`SELECT count(*) FROM agent_conversation_messages WHERE role='assistant'`); n != 3 {
 		t.Errorf("%d replies to 3 ended turns", n)
+	}
+
+	// A turn answers with its reply, so one without a result.json is no warning.
+	claim = c.claim()
+	if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "done"}}); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := c.s.Run(c.ctx, c.account, claim.RunID); err != nil || run.NoResult {
+		t.Errorf("a turn that replied reads as a run without a result: %v %v", run.NoResult, err)
 	}
 }
 

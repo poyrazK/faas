@@ -191,6 +191,8 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_BRIDGE_URL` | vmmd-stream-bridge | `internal` |  |  | `` | set by vmmd for the per-request stream-bridge subprocess |
 | `FAAS_BROKER_EGRESS_IFNAME` | schedd | `default` |  |  | `` |  |
 | `FAAS_BROKER_EGRESS_MBIT` | schedd | `default` |  |  | `` |  |
+| `FAAS_BROWSER_SIGNING_AGENT` | apid, vmmd, shared | `default` |  |  | `url` | ADR-20261226130000: optional https origin whose /.well-known/http-message-signatures-directory names the browser signing key; defaults to https://api.gregale.dev |
+| `FAAS_BROWSER_SIGNING_KEY_PATH` | apid, vmmd, shared | `dropin` |  |  | `` | ADR-20261226130000: the Ed25519 key (PKCS#8 PEM) that signs browser sessions' requests; 99-faas-browser-signing.conf sets it when the key is installed, and without it vmmd signs nothing and apid serves no key directory |
 | `FAAS_BUILDERD_CONFIG` | builderd, shared | `unit` |  |  | `` |  |
 | `FAAS_BUILDERD_ROLE` | builderd, shared | `dropin` |  |  | `` |  |
 | `FAAS_BUILDER_AGENT_CONTEXTS` | builderd | `default` |  |  | `` | ADR-20261027090019 §2 agent contexts: 1 builds the source and dependency images of context versions agentd recorded, after the app and Run environment queues and in the same builder slots (deps commands run in a builder microVM; the host assembles ext4 with mkfs.ext4 -d); reads archives from and publishes images to the artifact store (FAAS_STORAGE_*); unset leaves versions building until another builderd claims them |
@@ -593,6 +595,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_HOST_AGE_PUB` | githubd | `unit` |  |  | `` |  |
 | `FAAS_HOST_AGE_RECIPIENT_PATH` | apid, vmmd, shared | `unit` |  |  | `` |  |
 | `FAAS_HOST_BRIDGE_CIDR` | vmmd | `dropin` |  |  | `` | vmmd egress drop-in; same tenant bridge network used by the Ansible nftables policy |
+| `FAAS_HOST_HASH_SALT_PATH` | apid | `default` |  |  | `` |  |
 | `FAAS_HOST_HMAC_KEY_PATH` | apid, shared | `unit` |  |  | `` |  |
 | `FAAS_HOST_KEY_PATH` | gatewayd-internal, gatewayd-public, vmmd | `default` |  |  | `` |  |
 | `FAAS_HSTS_ENABLED` | apid, shared | `runtime-config` |  |  | `` |  |
@@ -1112,15 +1115,18 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SAMPLE_INTERVAL` | meterd | `default` |  |  | `` |  |
 | `FAAS_SANDBOX_BROWSER` | apid | `default` |  |  | `` | ADR-20261116182615 rollout: 1 admits sandbox create with browser: true once vmmd, schedd and agentd carry it |
 | `FAAS_SANDBOX_BROWSER_ACTIONS_API` | apid | `default` |  |  | `` | ADR-20261128180713 §3 rollout: 1 serves the browser actions HTTP API (POST/GET /v1/sandboxes/{id}/actions) once vmmd, schedd and agentd carry the new action kinds |
+| `FAAS_SANDBOX_BROWSER_BATCHES` | apid | `default` |  |  | `` | ADR-20261226110000 §6 rollout: 1 serves /v1/browser-run-batches and /v1/browser-run-schedules and starts their runs; needs FAAS_SANDBOX_BROWSER_RUNS, and off, apid refuses them with browser_run_batches_unavailable and starts none |
 | `FAAS_SANDBOX_BROWSER_EXTRACT` | apid | `default` |  |  | `` | ADR-20261210083758 §7 rollout: 1 admits the extract browser action once outboundd runs its extraction worker (FAAS_OUTBOUNDD_SANDBOX_EXTRACT); off, apid refuses it with sandbox_extract_unavailable |
 | `FAAS_SANDBOX_BROWSER_FORM_ACTIONS` | apid | `default` |  |  | `` | ADR-20261211201414 §8 rollout: 1 admits drag, check, CSS selectors, click buttons and counts, and the selector and network_idle waits once vmmd and the agent base image carry them; off, apid refuses them with sandbox_browser_form_actions_unavailable |
 | `FAAS_SANDBOX_BROWSER_HELP` | apid | `default` |  |  | `` | ADR-20261202083459 amendment 1 rollout: 1 admits request_help on browser sessions (a person is asked to help in the live view) once meterd, agentd and vmmd carry it; needs FAAS_SANDBOX_BROWSER_LIVE, and off, apid refuses it with sandbox_browser_help_unavailable |
 | `FAAS_SANDBOX_BROWSER_LIVE` | apid | `default` |  |  | `` | ADR-20261128180713 §1 rollout: 1 serves POST /v1/sandboxes/{id}/live (live view and takeover links) once gatewayd-internal passes the preview token mode and the agent-base image serves the live port |
 | `FAAS_SANDBOX_BROWSER_PROFILES` | apid | `default` |  |  | `` | ADR-20261128180713 §2 rollout: 1 admits browser_profile on sandbox create and the /v1/browser-profiles routes once vmmd, schedd and agentd load and save profiles |
+| `FAAS_SANDBOX_BROWSER_RECIPES` | apid | `default` |  |  | `` | ADR-20261226090000 §6 rollout: 1 serves /v1/browser-recipes and runs that name a recipe once every outboundd runs a release that plays recipes; needs FAAS_SANDBOX_BROWSER_RUNS, and off, apid refuses them with browser_recipe_unavailable |
 | `FAAS_SANDBOX_BROWSER_RECORDING` | apid | `default` |  |  | `` | ADR-20261201081510 rollout: 1 admits record on browser sandbox create and serves the recording routes once vmmd uploads recordings, agentd reserves their segments and the agent-base image carries the recorder |
 | `FAAS_SANDBOX_BROWSER_RECORDING_SEALED` | apid | `default` |  |  | `` | ADR-20261201081510 amendment 1 rollout: 1 gives each new recording a key of its own that its segments are encrypted to, once vmmd, schedd and agentd pass it on and every apid reads encrypted segments; off, recordings made with a key still open |
 | `FAAS_SANDBOX_BROWSER_REQUEST_RULES` | apid | `default` |  |  | `` | ADR-20261214102716 §8 rollout: 1 admits browser request rules on create and GET/PUT /v1/sandboxes/{id}/browser/request-rules once vmmd and the agent base image carry them; off, apid refuses them with sandbox_browser_request_rules_unavailable |
 | `FAAS_SANDBOX_BROWSER_RUNS` | apid | `default` |  |  | `` | ADR-20261223230500 §9 rollout: 1 serves hosted runs on browser sessions (POST /v1/sandboxes/{id}/runs, POST /v1/browser-runs) once agentd (FAAS_AGENTD_SANDBOX_BROWSER_RUNS), outboundd (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS) and vmmd run this release and the agent base image has help_status; off, apid refuses them with sandbox_desktop_run_unavailable |
+| `FAAS_SANDBOX_BROWSER_SIGNING` | apid | `default` |  |  | `` | ADR-20261226130000 rollout: 1 admits signed_requests on browser sessions once vmmd has the signing key, the agent-base image signs and the key directory is registered; off, it is sandbox_browser_signing_unavailable |
 | `FAAS_SANDBOX_BROWSER_TYPE_SECRET` | apid | `default` |  |  | `` | ADR-20261202083459 amendment 2 rollout: 1 accepts typed credentials (use type) on browser sessions and admits type_secret, which vmmd types by name into a field of a page on the credential's sites, once agentd, vmmd and the agent-base image carry it; needs FAAS_SANDBOX_CREDENTIALS, and off, apid refuses it with sandbox_browser_type_secret_unavailable |
 | `FAAS_SANDBOX_CAPTURE_DELTAS` | vmmd | `default` |  |  | `` | ADR-20261122132055 memory delta amendment: 1 uploads a restored session's Diff pause capture memory as a delta against its previous capture; off by default; turn on only once every agent-pool node runs a reader |
 | `FAAS_SANDBOX_CHECKPOINTS` | apid | `default` |  |  | `` | ADR-20261209094558 §1: 1 serves reusable sandbox checkpoints (POST /v1/sandboxes/{id}/checkpoints, /v1/sandbox-checkpoints, create {checkpoint}); set only after agentd, schedd and vmmd carry the checkpoint capture (require_no_session_env, session_state) and the checkpoint migrations ran |
@@ -1391,7 +1397,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_UPSTREAM_AFFINITY_TTL` | schedd | `default` |  |  | `` |  |
 | `FAAS_UPSTREAM_PROBE` | meterd, schedd | `default` |  |  | `` | off by design until the §9.A rollout gate (spec) |
 | `FAAS_UPSTREAM_PROBE_INTERVAL` | meterd | `default` |  |  | `` |  |
-| `FAAS_UPSTREAM_PROBE_PARTITION_INTERVAL` | meterd | `default` |  |  | `` |  |
+| `FAAS_UPSTREAM_PROBE_RETENTION_INTERVAL` | meterd | `default` |  |  | `` |  |
 | `FAAS_VCPU_BUDGET` | vmmd | `default` |  |  | `` |  |
 | `FAAS_VMMD_ADOPTION_DRIVE_BASE` | vmmd | `default` |  | false | `` | vmmd restart adoption: true writes each guest's drive layer key into its adoption block so an adopted guest parks a drive delta (overrides vmmd.toml adoption_drive_base; ADR-20261115213230 amendment 1); an older vmmd cannot open a journal holding it, so turn on only once every node and rollback target reads it |
 | `FAAS_VMMD_ADOPTION_RECORD` | vmmd | `dropin` |  | false | `` | vmmd restart adoption: true writes version-7 adoption blocks (overrides vmmd.toml adoption_record); ansible vmmd_adoption_record, default false; turn on only once every node and rollback target reads version 7 |

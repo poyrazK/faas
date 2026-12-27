@@ -206,7 +206,7 @@ func cmdSandboxTelemetryRm(args []string) int {
 func readTelemetryHeaders(path string) (map[string]string, error) {
 	r := io.Reader(osStdin)
 	if path != "-" {
-		f, err := os.Open(path) //nolint:gosec // the user names their own file
+		f, err := openCustomerFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("open the headers file: %w", err)
 		}

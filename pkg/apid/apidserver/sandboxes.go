@@ -122,6 +122,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
 		// and vmmd carry them and the agent base image has help_status.
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
+		// ADR-20261226090000 §6: recipes are on once outboundd plays them.
+		BrowserRecipes: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECIPES")) == "1",
+		// ADR-20261226110000 §6: batches and schedules, once every apid runs
+		// a release that starts them.
+		BrowserBatches: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_BATCHES")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
@@ -135,6 +140,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261214102716 §8: request rules are on once vmmd and the
 		// agent base image carry them.
 		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
+		// ADR-20261226130000: signed requests are on once vmmd has the signing
+		// key, the agent base image signs, and the directory is registered.
+		BrowserSigning: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_SIGNING")) == "1",
 		// ADR-20261128180713 rollout: the live view is on once vmmd starts
 		// the browser's live server and gateways name the preview mode.
 		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
@@ -287,6 +295,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.TriggerRepository = s.resolveTriggerRepository
 	h.JobPullRequest = s.sandboxJobPullRequest
 	h.JobSchedulesAllowed = s.agentStepsAllowed
+	h.BrowserRunsAllowed = s.browserRunsAllowed
+	h.BrowserRunCaller = s.browserRunCaller
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout

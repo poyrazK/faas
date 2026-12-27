@@ -443,6 +443,7 @@ CREATE TABLE sandbox_sessions (
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
  browser_payment_frames boolean NOT NULL DEFAULT false,
+ browser_signed_requests boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
  browser_request_rules jsonb,
  browser_request_rules_revision bigint NOT NULL DEFAULT 0,
@@ -834,7 +835,69 @@ CREATE TABLE sandbox_desktop_runs (
  confirm text,
  start_url text,
  closes_session boolean NOT NULL DEFAULT false,
+ recipe text,
+ recipe_revision integer,
+ replay jsonb,
+ skip_answer boolean NOT NULL DEFAULT false,
+ replay_stop_step integer,
+ replay_stop_reason text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_browser_recipes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ revision integer NOT NULL DEFAULT 1,
+ goal text NOT NULL,
+ start_url text NOT NULL DEFAULT '',
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ confirm text NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps jsonb NOT NULL,
+ source_run_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ CONSTRAINT sandbox_browser_recipes_name_key UNIQUE (account_id, name)
+);
+CREATE TABLE sandbox_browser_run_schedules (
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ cron text NOT NULL,
+ timezone text NOT NULL,
+ paused boolean NOT NULL DEFAULT false,
+ request jsonb NOT NULL,
+ key_account_id uuid,
+ key_id uuid,
+ next_at timestamptz,
+ try_at timestamptz,
+ last_error text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, name)
+);
+CREATE TABLE sandbox_browser_run_batches (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ schedule text NOT NULL DEFAULT '',
+ request jsonb NOT NULL,
+ key_account_id uuid,
+ key_id uuid,
+ next_at timestamptz DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ cancelled_at timestamptz
+);
+CREATE TABLE sandbox_browser_run_batch_items (
+ batch_id uuid NOT NULL,
+ n integer NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '{}'::jsonb,
+ state text NOT NULL DEFAULT 'waiting',
+ session_id uuid,
+ run_id uuid,
+ error_code text NOT NULL DEFAULT '',
+ error_detail text NOT NULL DEFAULT '',
+ PRIMARY KEY (batch_id, n)
 );
 CREATE TABLE sandbox_desktop_run_steps (
  run_id uuid NOT NULL,

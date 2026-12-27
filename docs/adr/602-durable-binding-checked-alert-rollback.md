@@ -34,7 +34,10 @@ meterd's log, so an owner read "alert fired, action rollback" as done.
   once per fire (`rollback_failed`) when the receipt is `failed`, or `blocked`
   for `api.AlertRollbackBlockedNoticeAfter`. Outcomes where staying on the
   release is right send nothing: release already changed, release healthy,
-  window expired, or no release to undo.
+  window expired, no release to undo, or already rolled back
+  (`alert_rollback_chain_prevented`; the production run of 2026-12-26 showed
+  the post-release watch undoing a 5xx release first and the owner then being
+  told that the rollback "did not happen").
 - There is still no automatic retry of a terminal receipt. Evidence and targets
   are pinned to the fire; the next fire after the cooldown captures new ones.
 - An account without the `alert-rollbacks` capability gets

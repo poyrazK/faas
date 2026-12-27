@@ -43,6 +43,8 @@ func TestMCPCandidatePromotion(t *testing.T) {
 		{"authorization gate passes", true, true, false, false, false, 0, true, "", ""},
 		{"replica auth bypass blocks promotion", true, true, false, false, false, 1, true, "replica", ""},
 		{"public scope bypass blocks promotion", true, true, false, false, false, 1, true, "public", ""},
+		{"gateway-only authorization gate passes", true, true, false, false, false, 0, true, "", ""},
+		{"gateway-only public scope bypass blocks promotion", true, true, false, false, false, 1, true, "public", ""},
 		{"access audit passes", true, true, false, false, false, 0, true, "", "healthy"},
 		{"policy changes after audit", true, true, false, false, false, 1, true, "", "changed"},
 		{"access drift blocks promotion", true, true, false, false, false, 1, true, "", "drift"},
@@ -56,6 +58,7 @@ func TestMCPCandidatePromotion(t *testing.T) {
 			osStdout, osStderr, jsonOutput = &output, &output, true
 			t.Cleanup(func() { osStdout, osStderr, jsonOutput = oldOut, oldErr, oldJSON })
 			calls, promotions, updates, discoverCalls := 0, 0, 0, 0
+			gatewayOnly := strings.HasPrefix(tc.name, "gateway-only")
 			candidate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !tc.authorization && r.Header.Get("Authorization") != "" {
 					t.Error("operator key forwarded to candidate")
@@ -202,7 +205,9 @@ func TestMCPCandidatePromotion(t *testing.T) {
 						HTTPStatus: http.StatusOK, ContentType: "application/json",
 						ProtocolVersion: api.MCPProtocolVersion,
 					}
-					if tc.authorization {
+					// The exact-instance probe skips the gateway, so a
+					// gateway-only server admits every token there.
+					if tc.authorization && !gatewayOnly {
 						bearer := r.Header.Get("MCP-Probe-Authorization")
 						if bearer != "ROLE_TOKEN_SENTINEL" {
 							response.HTTPStatus = http.StatusUnauthorized
@@ -340,6 +345,9 @@ func TestMCPCandidatePromotion(t *testing.T) {
 				cfg.Auth = mcphosting.AuthConfig{Mode: "external-oauth", Issuer: "https://identity.example", JWKSURL: "https://identity.example/jwks", Resource: "https://my-mcp.example/mcp", Scopes: []string{"mcp:tools"}}
 				baseline, _ := mcphosting.NewCatalogContract(mcphosting.ProtocolVersion, mcphosting.Catalog{Tools: []mcphosting.Tool{{Name: "add", InputSchema: map[string]any{"type": "object"}}}})
 				roles = []mcpReleaseRole{{Name: "reader", TokenEnv: "ROLE_TOKEN_REF", token: token, contract: baseline, Authorization: &mcpReleaseAuthorization{AuthorizationExpectations: mcphosting.AuthorizationExpectations{DeniedTools: []string{"write"}}, insufficientToken: "SCOPE_TOKEN_SENTINEL"}}}
+			}
+			if gatewayOnly {
+				cfg.Auth.Mode, cfg.Auth.JWKSURL = mcphosting.AuthOAuthProxy, ""
 			}
 			var audit *mcpAccessAuditOptions
 			if tc.accessAudit != "" {
