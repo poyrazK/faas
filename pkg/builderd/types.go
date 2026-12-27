@@ -113,6 +113,9 @@ type VMRequest struct {
 	Function               bool // handler build; allows markerless Node/Python sources
 	SharedRuntime          bool // container app built on a shared runner base (H10-140)
 	NextStandalone         bool // build Next.js apps with standalone output (ADR-20261124160000)
+	// NextDeploymentID is the ID a Next.js build stamps on its own requests,
+	// or "" for none (ADR-20261225160000).
+	NextDeploymentID string
 	// NodeTrace lists the node_modules files a Node app's StartCommand
 	// (the app's own, "" for Railpack's) and ReleaseCommand load
 	// (ADR-20261130205742).
