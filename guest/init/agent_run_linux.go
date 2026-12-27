@@ -76,7 +76,7 @@ func runAgentGuest(log *slog.Logger) error {
 // supervisor (timeout, SIGTERM then SIGKILL, the whole process group), and
 // collects the outputs of a successful run.
 func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
-	return func(_ context.Context, req agentrunproto.Request, stdout, stderr io.Writer, cancelled <-chan struct{}) (agentrunproto.Result, error) {
+	return func(ctx context.Context, req agentrunproto.Request, stdout, stderr io.Writer, cancelled <-chan struct{}) (agentrunproto.Result, error) {
 		if req.Context != nil {
 			// Before prepareAgentRun, which creates the output directory
 			// inside the working directory the overlay becomes.
@@ -100,8 +100,9 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			}
 		}
 		dirs := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home}
+		var restored map[string]fs.FileInfo
 		if req.Restore != nil {
-			if err := restoreAgentWorkspace(*req.Restore, dirs); err != nil {
+			if restored, err = restoreAgentWorkspace(*req.Restore, dirs); err != nil {
 				log.Error("agent run: restore workspace", "err", err)
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureWorkspace}, nil
 			}
@@ -121,6 +122,10 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
 			Credential: &syscall.Credential{Uid: agentUID, Gid: agentUID, Groups: []uint32{}}}
+		finishCheckpoints := func() string { return "" }
+		if req.Checkpoints != nil {
+			finishCheckpoints = beginAgentCheckpoints(ctx, log, req, dirs, &proc)
+		}
 		signals := make(chan os.Signal, 1)
 		done := make(chan struct{})
 		defer close(done)
@@ -137,15 +142,16 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		if req.Repair != nil && result.Status == agentrunproto.StatusSucceeded {
 			repairAgentResult(turn, req, started, &result)
 		}
+		result.CheckpointsStopped = finishCheckpoints() // after the turn that fixes a result, whose calls are steps too
 		result.StartedAtUnixNano = started.UnixNano()
 		if req.KeepWorkspace != nil && result.FailureCode != agentrunproto.FailureInfra {
 			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
 		}
 		if result.Status != agentrunproto.StatusSucceeded {
-			addPartialOutputs(log, &result, req)
+			addPartialOutputs(log, &result, req, restored)
 			return result, nil
 		}
-		outputs, err := collectAgentOutputs(agentOutputDir, req, false)
+		outputs, err := collectAgentOutputs(agentOutputDir, req, restored, false)
 		if err != nil {
 			log.Error("agent run: collect outputs", "err", err)
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, agentrunproto.FailureInfra
@@ -153,7 +159,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		}
 		if outputs.failureCode != "" {
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, outputs.failureCode
-			addPartialOutputs(log, &result, req)
+			addPartialOutputs(log, &result, req, restored)
 			return result, nil
 		}
 		if req.Changes != nil && baseline != nil {
@@ -225,11 +231,11 @@ func repairAgentResult(turn agentTurn, req agentrunproto.Request, started time.T
 
 // addPartialOutputs gives a run that did not succeed what it left in output/,
 // when the host asked for it. It never changes how the run ended.
-func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agentrunproto.Request) {
+func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
 	if !req.PartialOutputs || result.FailureCode == agentrunproto.FailureInfra {
 		return
 	}
-	outputs, err := collectAgentOutputs(agentOutputDir, req, true)
+	outputs, err := collectAgentOutputs(agentOutputDir, req, restored, true)
 	if err != nil {
 		log.Warn("agent run: collect partial outputs", "err", err)
 		return
@@ -365,28 +371,31 @@ func openAgentInputDrive() (*os.File, error) {
 
 // restoreAgentWorkspace verifies the input drive against the request and
 // puts the workspace the run continues from back where it was
-// (ADR-20261223080000).
-func restoreAgentWorkspace(c agentrunproto.Checkout, dirs agentrunproto.WorkspaceDirs) error {
+// (ADR-20261223080000). It returns the output files the earlier run left.
+func restoreAgentWorkspace(c agentrunproto.Checkout, dirs agentrunproto.WorkspaceDirs) (map[string]fs.FileInfo, error) {
 	deadline := time.Now().Add(api.AgentRunWorkspaceRestoreSec * time.Second)
 	drive, err := openAgentInputDrive()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = drive.Close() }()
 	archive, err := agentrunproto.OpenInputArchive(drive, c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := agentrunproto.ExtractWorkspace(archive, dirs, agentUID, c, deadline); err != nil {
-		return err
+		return nil, err
 	}
 	// The earlier run may have removed or replaced the output directory.
 	if info, err := os.Lstat(agentOutputDir); err != nil || !info.IsDir() {
 		if err := errors.Join(os.RemoveAll(agentOutputDir), os.Mkdir(agentOutputDir, 0o755)); err != nil {
-			return fmt.Errorf("create %s: %w", agentOutputDir, err)
+			return nil, fmt.Errorf("create %s: %w", agentOutputDir, err)
 		}
 	}
-	return os.Chown(agentOutputDir, agentUID, agentUID)
+	if err := os.Chown(agentOutputDir, agentUID, agentUID); err != nil {
+		return nil, err
+	}
+	return restoredOutputs(agentOutputDir)
 }
 
 // saveAgentWorkspace archives what a follow-up run continues from, after
@@ -401,6 +410,21 @@ func saveAgentWorkspace(log *slog.Logger, k agentrunproto.KeepWorkspace, dirs ag
 		}
 		return session, err
 	}
+}
+
+// beginAgentCheckpoints takes the run's first checkpoint and has the rest
+// taken before each model call. It returns what ends them, once the harness
+// has exited.
+func beginAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, proc *jobProcess) (finish func() string) {
+	cgroup, err := agentHarnessCgroup()
+	if err != nil {
+		log.Warn("agent run: no checkpoints", "err", err)
+		return func() string { return agentrunproto.CheckpointsFailed }
+	}
+	proc.Cgroup = cgroup
+	checkpoints := startAgentCheckpoints(ctx, log, req, dirs, agentCheckpointSpool, cgroupFreezer(cgroup))
+	relayModelCalls.Store(newModelCallRelay(dialOutboundRelayHost, checkpoints.beforeModelCall, log))
+	return func() string { return checkpoints.finish(api.AgentRunWorkspaceSaveSec * time.Second) }
 }
 
 // readOOMKills is the guest kernel's oom_kill counter (Linux 4.13+); zero

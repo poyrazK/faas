@@ -512,8 +512,12 @@ func docsURLForTemplate(name string) string {
 		return "https://gregale.dev/docs/durable-entity-development"
 	case "web-agent":
 		return "https://gregale.dev/docs/deploy-ai-agent#put-an-agent-on-your-website"
+	case "pr-reviewer":
+		return "https://gregale.dev/docs/agents-as-code"
 	case "agent-seller-node":
 		return "https://gregale.dev/docs/sell-agents"
+	case "agent-chat-node":
+		return "https://gregale.dev/docs/agent-conversations"
 	case "flags-node":
 		return "https://gregale.dev/docs/flags"
 	case "web-watch":
@@ -865,6 +869,16 @@ func nextStepsFor(tpl string) []string {
 			"  (public on purpose: the sender cannot present a Gregale API key; the handler checks the sender's own secret or signature)",
 			"Wire the provider's webhook URL to https://<slug>.gregale.app/<your-path>.",
 			"After the app exists, rotate/add with `gregale env set --app <slug> ...`.",
+		}
+	case "pr-reviewer":
+		return []string{
+			"cd <dest> && gregale agent validate",
+			"Reserve the app and give your account a model key, named as in gregale.yaml:",
+			"  gregale deploy --create-only --name <slug>",
+			"  OPENAI_API_KEY=sk-... gregale add ai --app <slug> --provider openai --name openai --no-env",
+			"Deploy; the test cases run first, and each is a run you pay for:",
+			"  gregale deploy --name <slug>",
+			"See README.md to review your repository's pull requests.",
 		}
 	case "web-agent":
 		return []string{

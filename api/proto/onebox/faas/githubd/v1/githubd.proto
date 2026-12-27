@@ -764,6 +764,10 @@ message GetCIPullRequestResponse {
   string base_repository = 9;
   string base_sha = 10;
   string merge_commit_sha = 11;
+  // GitHub's trial merge of an open pull request. Both are unset while GitHub
+  // still works it out.
+  string test_merge_sha = 12;
+  bool merge_conflict = 13;
 }
 
 message GetCIChangedFilesRequest {
@@ -810,6 +814,9 @@ message GetPullRequestDiffRequest {
   string head_sha = 5;
   // max_diff_bytes bounds diff; a longer one is cut at a line end.
   int64 max_diff_bytes = 6;
+  // exact_head uses head_sha even when it is not one of the pull request's
+  // commits, as after a force push. Without it, the current head is used then.
+  bool exact_head = 7;
 }
 
 message GetPullRequestDiffResponse {
@@ -894,13 +901,16 @@ message AgentFileChange {
 message OpenAgentPullRequestRequest {
   // target.commit_sha is the commit the files changed, and is required. With
   // target.number, the pull request goes to that pull request's branch;
-  // otherwise to the default branch.
+  // otherwise to base_branch.
   AgentGitHubTarget target = 1;
   // branch is the branch to create, under gregale/agent/.
   string branch = 2;
   string title = 3;
   string body = 4;
   repeated AgentFileChange files = 5;
+  // base_branch is the branch the pull request goes to when target.number is
+  // zero. Empty is the default branch.
+  string base_branch = 6;
 }
 
 message AgentGitHubResultResponse {

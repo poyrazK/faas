@@ -344,6 +344,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 	if req.RequestRateLimitBurst != nil && (*req.RequestRateLimitBurst < 0 || *req.RequestRateLimitBurst > limits.RateLimitBurst) {
 		return api.ErrValidation(fmt.Sprintf("request_rate_limit_burst must be 0..%d (0 restores the plan default); got %d", limits.RateLimitBurst, *req.RequestRateLimitBurst))
 	}
+	if prob := oldTabProtectionProblem(app, req); prob != nil {
+		return prob
+	}
 	if manifest, changed := mergedLifecycleManifest(app, req); changed {
 		maxConcurrency := app.MaxConcurrency
 		if req.MaxConcurrency != nil {
@@ -1263,6 +1266,16 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 	}
+	if req.FunctionImage != nil {
+		if app.Type != state.AppTypeFunction {
+			api.WriteProblem(w, api.ErrValidation("function_image applies to function apps"))
+			return
+		}
+		if err := req.FunctionImage.Validate(app.Runtime); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
 	if req.FunctionInputSchema != nil {
 		if app.Type != state.AppTypeFunction {
 			api.WriteProblem(w, api.ErrValidation("function_input_schema applies to function apps"))
@@ -1541,6 +1554,14 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			lifecycleManifest = &copyOfManifest
 		}
 		lifecycleManifest.FunctionCallables = nonEmptyCallables(*req.FunctionCallables)
+		lifecycleChanged = true
+	}
+	if req.FunctionImage != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.FunctionImage = nonEmptyFunctionImage(req.FunctionImage)
 		lifecycleChanged = true
 	}
 	if req.FunctionInputSchema != nil {
@@ -2646,6 +2667,11 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	// Hobby's "near-Free with a floor" value-prop.
 	if !acct.Plan.TrafficSplitAllowed() {
 		api.WriteProblem(w, api.ErrPlanTrafficSplitNotAllowed(acct.Plan))
+		return
+	}
+	//nolint:contextcheck // r carries guardCtx, which derives from the request's own context.
+	if p := s.trafficIngressProblem(r.Context(), app, d, percent); p != nil {
+		api.WriteProblem(w, p)
 		return
 	}
 

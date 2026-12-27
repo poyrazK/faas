@@ -2399,6 +2399,9 @@ type AppManifest struct {
 	VersionAffinityCookie        string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie,omitempty"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded, for the pin window (ADR-20261225160000).
+	OldTabProtection bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy (ADR-1446): "" / "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy,omitempty"`
 	// ReleaseProbePaths (ADR-1449): GET paths the default rollout probe checks
@@ -2407,6 +2410,9 @@ type AppManifest struct {
 	// FunctionConcurrency is how many requests one function worker serves
 	// at once (ADR-1342); zero keeps one.
 	FunctionConcurrency int `json:"function_concurrency,omitempty"`
+	// FunctionImage is what a function adds to its runtime's base image
+	// (ADR-20261225170000); builderd builds it.
+	FunctionImage *api.FunctionImage `json:"function_image,omitempty"`
 	// FunctionCallables maps each name a function's typed client may call to
 	// its app slug (ADR-20261111150000); imaged stamps it as
 	// GREGALE_FUNCTIONS.
@@ -2459,11 +2465,11 @@ func (m AppManifest) IsZero() bool {
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
-		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 &&
+		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection &&
 		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
 		// A function app whose only settings are its callables or input
 		// schema must not be stored as {} (ADR-20261111150000).
-		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0
+		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0 && m.FunctionImage.IsZero()
 }
 
 func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {

@@ -6,6 +6,15 @@ app's production release, and goes back when you roll the release back.
 
 Agents as code must be enabled for your account.
 
+## Start from an example
+
+```sh
+gregale init --template pr-reviewer --path ./agents
+```
+
+This writes a pull request reviewer with two test cases and an agent that reads
+a feed every week. Its `README.md` lists the few commands to deploy it.
+
 ## Declare an agent
 
 ```yaml
@@ -181,7 +190,11 @@ gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
 
-A case can start from a commit: `checkout: acme/shop@<full commit SHA>`.
+A case can start from a commit: `checkout: acme/shop@<full commit SHA>`. Add
+`pull_request: 12` to make it about a pull request of that repository: the run
+gets the title, description and diff, as it does for a real one. The diff is the
+one at that commit, also after new commits, a force push or a merge. Title and
+description are read from GitHub when the case runs.
 
 ### Save a run as a test case
 
@@ -191,10 +204,40 @@ gregale agent capture pr-triage --run <run-id> --case missing-tests \
 ```
 
 This writes the run's inputs to `agents/tests/pr-triage-missing-tests.json` and
-adds the case to `gregale.yaml`, with the run's checkout. The inputs are real
-data, so read the file before you commit it. A run that had its own prompt, an
-agent context, a pull request or issue, or continued another run cannot be
-saved, nor can a dev run without a checkout.
+adds the case to `gregale.yaml`, with the run's checkout and pull request. The
+inputs are real data, so read the file before you commit it. A run that had its
+own prompt or an agent context, or continued another run, cannot be saved. Nor
+can a run about a pull request or issue without a checkout of its repository, or
+a dev run without a checkout.
+
+### Try other models and agents on your test cases
+
+```sh
+gregale agent export pr-triage --output ./tasks
+harbor run -p ./tasks -a claude-code -m anthropic/claude-haiku-5-5
+```
+
+The first command writes each test case as a task for
+[Harbor](https://www.harborframework.com), an open source tool that runs agents
+on tasks and scores them. A task has the case's prompt, inputs and checkout. The
+reward is 1 when `result.json` matches the result schema and every check of the
+case, and 0 otherwise. The command needs no login, and the runs use your own
+model key.
+
+- A task with a checkout holds that code, so share it only with people who may
+  read the repository. For a private repository, the command uses your own Git
+  credentials.
+- A task about a pull request holds its title, description and diff. The command
+  reads them from GitHub with `GH_TOKEN`, `GITHUB_TOKEN` or your `gh` login. A
+  public repository needs none of these.
+- Gregale's tools and connections are not available in a task, and its container
+  has network access. The command warns you when the agent uses such tools, or
+  when the repository itself shows what a case expects.
+- An agent with an image of its own cannot be exported.
+
+Harbor builds the tasks with Docker on your machine. To build and run them on
+Gregale, add `--env harbor_gregale:GregaleEnvironment --ek build=true`; see
+[Harbor in the sandbox guide](sandbox-migration.md).
 
 ## Compare a new version with past runs
 
@@ -373,6 +416,18 @@ gregale deploy
 ```
 
 Runs keep the current version until that deployment is live.
+
+## What it costs
+
+Every run is billed the same way, whether a trigger, `agent dev`,
+`agent replay` or a test case started it:
+
+- **Running time**, by the memory the run uses. It draws on your plan's included
+  GB-hours first. See [the rate](plans.md#sandbox-running-time).
+- **Model calls**, billed by your model provider. `budget_usd` limits them for
+  each run.
+
+A release runs the test cases of each agent it changes, once per version.
 
 ## Limits
 

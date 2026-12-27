@@ -219,6 +219,9 @@ type ScanOptions struct {
 	// Dirs lists the directories that hold nothing synced; they count
 	// toward Limits.MaxEntries.
 	Dirs bool
+	// Walked, when set, is told every file and directory found, the root
+	// included, once the tree was listed and before any file is read.
+	Walked func(files, dirs []string)
 	// Workers hash files in parallel; 0 is GOMAXPROCS, at most 8.
 	Workers int
 }
@@ -243,6 +246,7 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		res.Dirs = Dirs{}
 	}
 	var files []pendingHash
+	listed := []string{dir}
 	walkErr := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -270,6 +274,9 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 			return fmt.Errorf("%w: more than %d files", ErrScanLimit, opts.Limits.MaxEntries)
 		}
 		if d.IsDir() {
+			if opts.Walked != nil {
+				listed = append(listed, rel)
+			}
 			if opts.Dirs {
 				delete(res.Dirs, path.Dir(rel))
 				res.Dirs[rel] = false
@@ -310,6 +317,17 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 	})
 	if walkErr != nil {
 		return res, walkErr
+	}
+	if opts.Walked != nil {
+		names := make([]string, 0, len(files)+len(res.Entries))
+		for _, e := range res.Entries {
+			names = append(names, e.Path)
+		}
+		for _, f := range files {
+			names = append(names, f.entry.Path)
+		}
+		listed[0] = "."
+		opts.Walked(names, listed)
 	}
 	if err := hashFiles(ctx, root, files, opts.Cache, opts.Workers); err != nil {
 		return res, err

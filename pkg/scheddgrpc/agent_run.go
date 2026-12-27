@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // AgentRunRunner is the sched.AgentRunner surface RunAgent uses.
@@ -118,7 +119,17 @@ func agentRunUsageToProto(u sched.AgentRunUsage) *scheddpb.AgentRunUsage {
 	return &scheddpb.AgentRunUsage{Method: int32(u.Method), Samples: int32(u.Samples), ExpectedSamples: int32(u.ExpectedSamples),
 		MeasuredMs: u.MeasuredMillis, PausedMs: u.PausedMillis, PrivateMbMs: u.PrivateMBMillis,
 		UnpausedPrivateMbMs: u.UnpausedPrivateMBMillis, BillableMbMs: u.BillableMBMillis, PeakPrivateMb: u.PeakPrivateMB,
-		ColdBoot: u.ColdBoot, FrozenMs: u.FrozenMillis, Final: u.Final}
+		ColdBoot: u.ColdBoot, FrozenMs: u.FrozenMillis, Final: u.Final, Reading: sandboxReadingToProto(u.Reading)}
+}
+
+func sandboxReadingToProto(r *sched.SandboxReading) *scheddpb.SandboxReading {
+	if r == nil {
+		return nil
+	}
+	return &scheddpb.SandboxReading{At: timestamppb.New(r.At), StartedAt: timestamppb.New(r.StartedAt), CpuPercent: r.CPUPercent,
+		CpuPeakPercent: r.CPUPeakPercent, Vcpus: int32(r.VCPUs), MemoryBytes: r.MemoryBytes, MemoryLimitBytes: r.MemoryLimitBytes,
+		DiskUsedBytes: r.DiskUsedBytes, DiskTotalBytes: r.DiskTotalBytes, ReceivedBytes: r.ReceivedBytes, SentBytes: r.SentBytes,
+		CpuMissing: r.CPUMissing, MemoryMissing: r.MemoryMissing}
 }
 
 func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmission, agentrunproto.Request, error) {
@@ -177,9 +188,11 @@ func agentRunStatus(err error) error {
 		// A sandbox session whose persisted workspace could not be unpacked
 		// (ADR-20261027090013 step 7): retrying cannot help it.
 		return status.Error(codes.DataLoss, problem.Detail)
-	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxDockerUnavailable || problem.Code == api.CodeSandboxPrivateUnavailable):
+	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxCredentialBrokerUnsupported ||
+		problem.Code == api.CodeSandboxDockerUnavailable || problem.Code == api.CodeSandboxPrivateUnavailable):
 		// The node cannot use the session's customer egress proxy
-		// (ADR-20261202083459 §3). The Problem travels so agentd ends the
+		// (ADR-20261202083459 §3) or broker its credentials
+		// (ADR-20261208174206 §6). The Problem travels so agentd ends the
 		// session with that outcome; an older agentd reads
 		// FailedPrecondition and ends it as rejected, never requeueing.
 		return grpcerr.ToStatus(problem)

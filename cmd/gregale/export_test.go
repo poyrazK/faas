@@ -547,6 +547,7 @@ var AuthAdminHTTPClient = &authAdminHTTPClient
 var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
+var GithubAPIBase = &githubAPIBase
 var AuthKeyChangePoll = &authKeyChangePoll
 var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
@@ -803,6 +804,7 @@ var (
 	DeployWebAgent     = &deployWebAgent
 	WebAgentSiteOrigin = webAgentSiteOrigin
 	ReadWebAgentSite   = &readWebAgentSite
+	WebAgentPlaces     = &webAgentPlaces
 	PrintOneDocument   = printOneDocument
 )
 var CmdAddBucket = cmdAddBucket
@@ -3867,6 +3869,16 @@ var HumanControlProblem = humanControlProblem
 var PrintSandboxSession = printSandboxSession
 var PrintSandboxBrowserPage = printSandboxBrowserPage
 
+// SandboxExtraCredentials exposes sandboxExtraCredentials (ADR-20261224200000).
+func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader) ([]api.SandboxCredential, error) {
+	return sandboxExtraCredentials(npm, models, file, stdin)
+}
+
+// SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
+func SandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
+	return sandboxNameProblem(name, getOrCreate, count, checkpoint)
+}
+
 // CanaryAudienceFlags builds deploy's customer stage flags.
 func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
 	return canaryAudienceFlags{who: who, duration: duration}
@@ -3874,3 +3886,20 @@ func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
 
 var ApplyCanaryAudience = canaryAudienceFlags.apply
 var AddCanaryAudience = canaryAudienceFlags.addTo
+
+// SetMarketPoll sets how often market call --wait reads a call's status, and
+// returns what restores it.
+func SetMarketPoll(d time.Duration) (restore func()) {
+	prev := marketPoll
+	marketPoll = d
+	return func() { marketPoll = prev }
+}
+
+// MCPAppGatewayDecides runs the status gateway check for one role.
+func MCPAppGatewayDecides(ctx context.Context, client *Client, slug string, authorization bool) bool {
+	role := mcpReleaseRole{Name: "reader"}
+	if authorization {
+		role.Authorization = &mcpReleaseAuthorization{}
+	}
+	return mcpAppGatewayDecides(ctx, client, slug, []mcpReleaseRole{role})
+}

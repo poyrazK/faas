@@ -605,7 +605,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
-	act.stats = s.startSandboxStats(wake, act)
+	act.stats = s.startSandboxStats(wake, act, true)
 	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
@@ -781,7 +781,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			act.usageStopped = true
 			u := act.usage.Stop()
 			ev := sandboxUsageEvent(&u)
-			ev.GetUsage().Final = true
+			ev.GetUsage().Final, ev.GetUsage().Reading = true, act.stats.reading()
 			return stream.Send(ev)
 		}
 		return nil
@@ -864,7 +864,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					act.usageStopped = true
 					u := act.usage.Stop()
 					final := sandboxUsageEvent(&u)
-					final.GetUsage().Final = true
+					final.GetUsage().Final, final.GetUsage().Reading = true, act.stats.reading()
 					if err := stream.Send(final); err != nil {
 						return err
 					}
@@ -924,6 +924,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			if act.usage != nil {
 				u := act.usage.Snapshot()
 				ev = sandboxUsageEvent(&u)
+				ev.GetUsage().Reading = act.stats.reading()
 			}
 		}
 		if ev == nil {
@@ -1363,6 +1364,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 			return fcvm.SandboxWakeRequest{}, invalid("browser_payment_frames goes with a browser session")
 		}
 		wake.PaymentFrames = true
+	}
+	if start.GetBrowserSignedRequests() {
+		// ADR-20261226130000.
+		if !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_signed_requests goes with a browser session")
+		}
+		wake.SignedRequests = true
 	}
 	if d := start.GetBrowserDialogs(); d != "" {
 		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked

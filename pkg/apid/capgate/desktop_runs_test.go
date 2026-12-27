@@ -18,6 +18,10 @@ func TestDesktopRunsFlagLeavesReadAndCancel(t *testing.T) {
 	g := New(catalog, nil)
 	for pattern, want := range map[string]string{
 		"POST /v1/browser-runs":                        "browser-runs",
+		"POST /v1/browser-recipes":                     "browser-runs",
+		"POST /v1/browser-run-batches":                 "browser-runs",
+		"PUT /v1/browser-run-schedules/{name}":         "browser-runs",
+		"POST /v1/desktop-runs":                        "desktop-runs",
 		"POST /v1/sandboxes/{id}/runs":                 "desktop-runs",
 		"GET /v1/sandboxes/{id}/runs":                  "desktop-runs",
 		"GET /v1/sandboxes/{id}/runs/{run_id}":         "agents",

@@ -25,6 +25,7 @@ type fakeDevRunsAPI struct {
 	requests []api.CreateAgentDevRunRequest
 	streams  []string
 	state    string
+	noResult bool
 	// images are the answers about the agent's image, in order.
 	images []string
 }
@@ -65,7 +66,7 @@ func (f *fakeDevRunsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprint(w, "id: 2\nevent: tool_started\ndata: {\"seq\":2,\"type\":\"tool_started\",\"at\":\"2026-12-23T10:00:01Z\",\"data\":{\"tool\":\"web_fetch\"}}\n\nid: 2\nevent: end\ndata: {}\n\n")
 	case route == "GET /v1/agent-runs/run-1":
-		_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", State: f.state, Outcome: &api.AgentRunOutcome{Code: "exit_code"}, Usage: &api.AgentRunUsage{ModelCalls: 2}})
+		_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", State: f.state, NoResult: f.noResult, Outcome: &api.AgentRunOutcome{Code: "exit_code"}, Usage: &api.AgentRunUsage{ModelCalls: 2}})
 	case route == "GET /v1/agent-runs/run-1/outputs":
 		_ = json.NewEncoder(w).Encode(api.AgentRunOutputs{Result: json.RawMessage(`{"verdict":"ok"}`)})
 	default:
@@ -120,7 +121,15 @@ func TestAgentDev(t *testing.T) {
 		}
 	}
 
-	f.state = "failed"
+	if strings.Contains(out.String(), "wrote no result.json") {
+		t.Errorf("a run with a result is reported without one:\n%s", out.String())
+	}
+	f.noResult, f.streams = true, []string{"seen"}
+	if code := cmdAgents([]string{"dev", "triage", "--path", agentDevDir(t), "--no-files"}); code != 0 || !strings.Contains(out.String(), "wrote no result.json") {
+		t.Fatalf("a run without a result exits %d: %s", code, out.String())
+	}
+
+	f.state, f.noResult = "failed", false
 	f.streams = []string{"seen"}
 	if code := cmdAgents([]string{"dev", "triage", "--path", agentDevDir(t), "--no-files"}); code != 1 || f.requests[len(f.requests)-1].SourceSHA256 != "" {
 		t.Fatalf("a failed run exits %d, request %+v", code, f.requests[len(f.requests)-1])

@@ -13,6 +13,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | A coding agent driven over the Agent Client Protocol (ACP) | `@gregale/acp-sandbox` (TypeScript) and `acp-gregale` (Python) | Available at launch |
 | Harbor evals (Terminal-Bench) | `harbor-gregale`, a Harbor environment | Available at launch |
+| `verifiers` RL environments | `verifiers-gregale`, a custom runtime | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -154,13 +155,48 @@ An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com
 harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 --env harbor_gregale:GregaleEnvironment
 ```
 
-A task needs a prebuilt image, or a template built from its `Dockerfile`. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
+A task needs a prebuilt image or a `Dockerfile`. For a `Dockerfile`, add `--ek build=true`: the first trial builds a template with the `gregale` CLI, so log in first, and later runs reuse it. Each such task uses one of your plan's templates until you delete it. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
 
 ## Batch create
 
 `POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
 
 In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+
+## Name a session
+
+Give a session a name and ask for it by that name instead of storing its ID:
+
+```sh
+gregale sandbox session create --name triage --get-or-create --kind persistent
+```
+
+```ts
+const sandbox = await Sandbox.getOrCreate('triage', { kind: 'persistent' });
+```
+
+```python
+sandbox = Sandbox.get_or_create("triage", kind="persistent")
+```
+
+The API takes `name` and `get_or_create` on `POST /v1/sandboxes`, and `GET /v1/sandboxes?name=triage` finds the session.
+
+- **One open session per name.** A name is unique among the account's open sessions. It is free again as soon as its session is closed or ends.
+- **An open session is returned as it is.** The other options shape only a new session. The answer is `200` with `reused: true`, or `201` for a new one. The SDKs resume a paused one first.
+- **The caller needs access to it.** A session with an identity needs a key with `sandboxes:identity`. If you ask for an identity and the open session has another one or none, the answer is 409 `sandbox_name_taken`.
+- **Two calls at once get the same session.** Both then use it, so take turns if that matters.
+- **Without `get_or_create`** a taken name is refused with 409 `sandbox_name_taken`.
+- A name is 1-63 lowercase letters, digits and inner hyphens. A batch, a fork and a start from a checkpoint take none.
+
+## Keep a session longer
+
+An ephemeral session publishes `sandbox.expiring` when its end is a minute away: its lifetime, or its idle timeout when that comes first. With an idle timeout under two minutes, the warning comes at half of it. Move the end within your plan's longest lifetime, which counts from the session's start:
+
+```sh
+gregale sandbox session update $SANDBOX_ID --lifetime 3h
+```
+
+The SDKs have `sandbox.setLifetime(ms)` and `sandbox.set_lifetime(seconds)`. Any call moves an idle end. A persistent session pauses instead of ending, so it is not warned about.
 
 ## Tell your app who opened a private port
 
@@ -262,7 +298,7 @@ POST /v1/sandboxes
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
 
 - A persistent session pauses on its own after `SandboxPersistentIdlePauseSec` without calls, and after running `SandboxPersistentRunMaxSec`. A paused session is deleted after `SandboxPausedRetentionDays`.
-- **Filesystem pause** (off until it is switched on; `sandbox_unsupported` until then). A pause with `mode: "filesystem"` keeps the root filesystem and `/workspace` without the memory, so it takes about the same time whatever the session's memory. The resume is a fresh boot (`resumed_cold`): installed packages and files are there; processes, session environment variables and `/tmp` are not, and a template's start commands run again. Finish writing files before you pause. If the session cannot flush its files, its memory is kept too, and `pause_mode` in the view says `full`. Pauses on idle always keep the memory.
+- **Filesystem pause** (off until it is switched on; `sandbox_unsupported` until then). A pause with `mode: "filesystem"` keeps the root filesystem and `/workspace` without the memory, so it takes about the same time whatever the session's memory. The resume is a fresh boot (`resumed_cold`): installed packages and files are there; processes and session environment variables are not, nor is `/tmp` unless the session started from an image or a template, and a template's start commands run again. Finish writing files before you pause. If the session cannot flush its files, its memory is kept too, and `pause_mode` in the view says `full`. Pauses on idle always keep the memory.
 - Plan limits: `SandboxPersistentMax` persistent sessions per account, `SandboxVolumeMaxGB` per volume (10 GB by default), `SandboxPersistentRAMMBMax` and `SandboxPersistentVCPUMax` per session, `SandboxForkMax` forks per request. Free has none.
 - Sessions above 4 GB or 2 vCPUs run on large nodes only.
 - The volume is backed up every 10 minutes while the session runs and at each pause. If the node is lost while the session runs, the session loses its memory since its last pause and up to the last 10 minutes of `/workspace` writes; it resumes from its last pause in object storage, or boots fresh on its newest volume backup (`resumed_cold`).
@@ -344,6 +380,9 @@ New codes may be added, so treat one you do not know by its `ended_in_error`. A 
   - The history starts again after a pause and resume.
 - **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
 
+To send these numbers to Grafana, Datadog or your own collector every minute,
+see [Export sandbox telemetry](sandbox-telemetry.md).
+
 ### Compare use by label
 
 Label sessions when you create them (`"labels": {"team": "search"}`), then ask what each value used:
@@ -390,12 +429,14 @@ await desktop.kill();
 - **Pause and fork:** with `kind: 'persistent'`, a paused desktop resumes with its windows open, and forks start with the same screen.
 - **Keep the desktop's home between sessions:** create it with `"desktop_profile": {"name": "work"}` (agents SDK `desktopProfile: { name: 'work' }`). The desktop starts with the profile's home (browser and app logins, settings, `~/Desktop`, `~/Documents`), and a `read_write` session (the default) saves home back when it closes, when the last person leaves the interactive live view, and on `POST …/desktop-profile:save` (`session.saveDesktopProfile()`). Caches, the trash and links are left out, and so are session cookies, which Chromium never writes to disk. Profiles are sealed at rest; one live session at a time may hold one `read_write`, any number `read_only`. Desktop and browser profiles share names. `gregale sandbox desktop profiles list` and `rm <name>` manage them. They count toward the snapshot storage quota, with a count and size limit per plan (`SandboxDesktopProfilesMax`, `SandboxDesktopProfileMaxMB`: 250 MB on Hobby, 500 MB on Pro, 1 GB on Scale), and one unused for `SandboxBrowserProfileIdleDays` is deleted.
 - **Record and replay:** create the desktop with `"record": true` (`Desktop.create({ record: true })`) to keep its screen, two frames a second and only when it changes, with a timeline of focused windows and `gregale-desktop act` actions. Recording pauses while anyone is connected to the interactive live view (6080), never for the view-only one, so what a person types there is not kept. It is read, replayed and limited like a browser recording (below).
-- **[Hosted computer-use runs](desktop-runs.md) (beta):** `POST /v1/sandboxes/{id}/runs` with a `goal` and one of your Anthropic or OpenAI AI gateway `integration_id`s has Gregale drive the desktop until the goal is done, asking a person when it is stuck (`gregale sandbox desktop run`, MCP `gregale_start_sandbox_desktop_run`). A session runs one at a time, and an account has at most `SandboxDesktopRunsActiveMax` active runs across its desktops (5 on Pro, 20 on Scale); one more answers 429 `agent_limit`.
+- **[Hosted computer-use runs](desktop-runs.md) (beta):** `POST /v1/sandboxes/{id}/runs` with a `goal` and one of your Anthropic or OpenAI AI gateway `integration_id`s has Gregale drive the desktop until the goal is done, asking a person when it is stuck (`gregale sandbox desktop run`, MCP `gregale_start_sandbox_desktop_run`). `POST /v1/desktop-runs` opens a desktop for the run and closes it with the run. A session runs one at a time, and an account has at most `SandboxDesktopRunsActiveMax` active runs across its desktops (5 on Pro, 20 on Scale); one more answers 429 `agent_limit`.
 - **Start time:** a new desktop is ready in about 5 s; a resume or fork restores in about 2–3 s.
 
 ## Move workspaces
 
 Upload a tar.gz of an existing workspace with `POST /v1/sandboxes/{id}/workspace:hydrate`, or `hydrateWorkspace` in either client. To keep a workspace between sessions, persist it (`workspace:persist`, `createSnapshot()` or `persistSnapshot()`) and create the next session with its `snapshot_id`.
+
+To save one folder and place it in other sessions, see [Share a folder between sandbox sessions](sandbox-folders.md).
 
 ## Start from your own image
 
@@ -410,8 +451,12 @@ POST /v1/sandboxes
 - A private image takes `registry_auth` (`{"username", "password"}`; prefer a short-lived read-only token). It is stored sealed for the image's registry and never returned. `"pull": "always"` pulls a cached image again, so a moved tag such as `latest` resolves to its new image.
 - Images share the image-run cache and its plan limit. A cached image a live session uses is never evicted; when every cached image is in use, create answers `image_run_cache_full`.
 - Commands run as `app` (uid 1000) in `/workspace`, or as root with `user: 'root'`. The image needs a shell (`/bin/sh`) for commands.
+- `/tmp` is a directory on the image's disk, as in Docker. In a preset session it is in memory, and holds up to half the session's RAM.
 
 ## Build a template
+
+To write the image in your program instead, as with E2B's `Template()`, see
+[Write a sandbox image in code](sandbox-images-in-code.md).
 
 Run `gregale sandbox template publish` in a directory with an `e2b.Dockerfile` (or a `Dockerfile`) and, optionally, an `e2b.toml`:
 
@@ -480,7 +525,7 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 
 ## React to sandbox events
 
-A session that becomes ready, pauses, resumes or ends, and a sandbox job,
+A session that becomes ready, pauses, resumes, is about to end or ends, and a sandbox job,
 action or browser recording that finishes, publishes an event. Receive them
 on a signed account webhook, or subscribe an app to the `gregale.sandboxes`
 source:
@@ -531,6 +576,94 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 - **Templates.** A template's start and ready commands, code-interpreter kernels and every command see the placeholders, on a cold boot too.
 - **Plain HTTP.** The proxy never sends a credential over plain HTTP.
 
+### Allow only some requests
+
+> Request rules and the npm, model, forward and rules credentials below are off until the platform enables them. Until then they answer `sandbox_unsupported`.
+
+`allow` narrows a credential to the requests you name:
+
+```json
+{"env": "GITHUB_TOKEN", "hosts": ["api.github.com"],
+ "secret": {"group": "ci", "key": "GITHUB_TOKEN"},
+ "allow": [
+   {"methods": ["GET"], "paths": ["/repos/acme/**"]},
+   {"methods": ["POST"], "paths": ["/repos/acme/*/pulls"]}]}
+```
+
+- **What matches.** Every part a rule sets must match: `methods`, `paths`, `query` and `headers`. In a path, `*` is one whole segment and a final `**` is the rest.
+- **What does not.** Any other request to those hosts gets a 403 with code `sandbox_request_not_allowed`. It names the request and what the rules allow, and it never leaves Gregale.
+- **Hosts you list.** A redirect to a host you did not list is an ordinary request without the credential.
+- **Ambiguous requests are refused.** These are paths with `..` or doubly encoded parts, and headers such as `X-HTTP-Method-Override`. Plain HTTP to these hosts is closed.
+- **Bodies are not read.** A GraphQL API is one path, so a rule cannot tell its queries apart.
+
+A host you hold no credential for takes rules too. `"use": "rules"` has no secret, only hosts and what they accept:
+
+```json
+{"use": "rules", "hosts": ["api.github.com"],
+ "allow": [{"methods": ["GET"], "paths": ["/repos/acme/**"]}]}
+```
+
+- **Together with a credential.** A request goes out when the host's rules or a credential's own `allow` allows it. A credential without `allow` does not open a host that has rules.
+- **Use an allow list with it.** The proxy knows a host by the name the connection asks for. Some networks serve one site under another's name, so set `network.allow` to the hosts the session needs. Rules open no host themselves: with an allow list, it must already open each host that has rules.
+
+The CLI reads credentials like this from a JSON array: `gregale sandbox session create --credentials-file credentials.json`.
+
+### Install private npm packages
+
+```sh
+gregale sandbox session create --npm-credential ci/NPM_TOKEN
+```
+
+npm, pnpm, yarn and bun then install your private packages. The sandbox needs no `.npmrc`, and the token never enters it. In the API: `{"use": "npm", "secret": {"group": "ci", "key": "NPM_TOKEN"}}`.
+
+The token goes only with package reads, so code in the sandbox cannot publish. For another registry, add its host (`ci/GH_PACKAGES@npm.pkg.github.com`) and keep the `@acme:registry=https://npm.pkg.github.com` line in the project's `.npmrc`.
+
+### Call a model without a key
+
+Give a session one of your [AI gateway](ai-gateway.md) integrations. Create an access token with `gregale ai tokens create`, store it in a secret group, then:
+
+```sh
+gregale sandbox session create --network web --model $INTEGRATION_ID=ci/AI_TOKEN
+```
+
+The sandbox gets `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`, with a placeholder as the key. The SDKs read them as usual. The token reaches that integration only, and the integration's budgets and logs apply.
+
+### Send chosen requests to your own service
+
+A forward sends the requests you name to your HTTPS service instead of their host, for example to approve or record them:
+
+```json
+{"use": "forward", "hosts": ["api.stripe.com"],
+ "url": "https://approvals.example.com/sandbox",
+ "secret": {"group": "ci", "key": "FORWARD_KEY"},
+ "allow": [{"methods": ["POST"], "paths": ["/v1/refunds"]}]}
+```
+
+- **What your service gets.** The method, path, query, headers and body the sandbox sent, with the path added to your URL. Credentials are still placeholders: your service never sees a value.
+- **How it knows the request is ours.** `Gregale-Forward-Signature` signs the request with the secret you gave, which is never sent. `Gregale-Forward-Url` is what the sandbox asked for, `Gregale-Forward-Host` its host, and `Gregale-Forward-Sandbox-Id` the session.
+- **What the sandbox gets.** Your service's answer. If your service cannot be reached, the sandbox gets a 502; the request never goes to the original host.
+- **Choosing requests.** `allow` takes methods and paths. Without it every request to the hosts is forwarded. A path that differs only in upper or lower case, a trailing slash or `;parameters` is forwarded too. If the host also answers other spellings of a path, such as `/v1/refunds.json`, list them or leave out `allow`.
+
+Before you act on a request, check three things: the signature, that it was signed less than five minutes ago, and that the signed URL is the one you received. `target` is the path and query as they arrived, undecoded, and `base` is the path of the URL you gave (`/sandbox` above):
+
+```python
+import hashlib, hmac, time
+from urllib.parse import urlsplit
+
+def from_gregale(method, target, headers, key, base=""):
+    h = lambda name: headers.get("Gregale-Forward-" + name, "")
+    text = "\n".join(["v1", h("Id"), h("Timestamp"), h("Sandbox-Id"), method, h("Url")])
+    want = "v1=" + hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(want, h("Signature")) or abs(time.time() - int(h("Timestamp"))) >= 300:
+        return False
+    asked = urlsplit(h("Url"))
+    return target == base.rstrip("/") + asked.path + ("?" + asked.query if asked.query else "")
+```
+
+Also keep each `Gregale-Forward-Id` for ten minutes and refuse one you have seen, so that a captured request cannot be sent to you again.
+
+The signature does not cover the body, which is passed on as it arrives.
+
 ## Use a cloud role without a key
 
 Create the session with `--identity NAME` and run
@@ -552,7 +685,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 
 - **Replacement.** `allow` and `deny` replace the session's rules whole; `credentials` replaces its credentials whole, and `[]` removes them. What you leave out is kept. Replacing credentials alone is refused with 400 while the allow list still names a host of a credential you replace that no new credential keeps; send `network.allow` with the credentials to say whether the session keeps reaching it.
 - **Bounds.** The account's egress policy still bounds every rule. You can widen a session's rules up to the account's, never past them.
-- **Running sessions.** The call returns once the session applies the change, with `applied: "live"`. Connections to addresses no allowed name still covers are cut, and so are connections to credential hosts whose credentials changed. A session that cannot apply a change ends with `network_update_failed`, never on the old rules.
+- **Running sessions.** The call returns once the session applies the change, with `applied: "live"`. Connections to addresses no allowed name still covers are cut, and so are connections to hosts whose credentials or request rules changed. A session that cannot apply a change ends with `network_update_failed`, never on the old rules.
 - **Queued and paused sessions.** The change is recorded and applies when the session next starts: `applied: "next_start"`.
 - **Pending.** If the session has not applied the change within 20 seconds, the call answers 504 `sandbox_network_update_pending`; the change still applies, or the session ends.
 - **Older sessions.** A session running on a node from before this feature answers 409 `sandbox_network_update_unsupported` and nothing changes.

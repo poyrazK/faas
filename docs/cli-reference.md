@@ -1126,7 +1126,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
 | `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
 | `--source <CODE>` | inline source code |  |
-| `--file <PATH>` | source file (regular file only) |  |
+| `--file <PATH>` | source file (regular file only); on Node a .ts file runs as TypeScript |  |
 | `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
 | `--timeout-ms <N>` | execution timeout |  |
 | `--memory-mb <N>` | memory limit |  |
@@ -5398,7 +5398,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5421,6 +5421,7 @@ Change an app&#39;s settings
 | `--request-timeout <SEC>` | set per-app request timeout in seconds |  |
 | `--function-concurrency <N>` | set requests one Node/Python function worker serves at once |  |
 | `--revision-pin-ttl <DURATION>` | revision pin lifetime; 0 disables, maximum 168h |  |
+| `--old-tab-protection[=true|false]` | preview: browser tabs opened before a deploy keep loading their release&#39;s files for 24h, or --revision-pin-ttl | one of `true` · `false` |
 | `--require-signed <true|false>` | require signed images on deploy | one of `true` · `false` |
 | `--security-policy <value>` | deploy posture policy | one of `off` · `warn` · `enforce` |
 | `--basic-user <USER>` | basic-auth username (required with --public-auth=basic) |  |
@@ -5824,7 +5825,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
 | `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
 | `--source <CODE>` | inline source code |  |
-| `--file <PATH>` | source file (regular file only) |  |
+| `--file <PATH>` | source file (regular file only); on Node a .ts file runs as TypeScript |  |
 | `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
 | `--timeout-ms <N>` | execution timeout |  |
 | `--memory-mb <N>` | memory limit |  |
@@ -5929,7 +5930,7 @@ Prints the resolved commit SHA and the new workspace directory. The imported arc
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5938,6 +5939,9 @@ Change a running session&#39;s domain rules and brokered credentials
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
+| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
+| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
 | `--clear-credentials` | remove every brokered credential |  |
 
 Examples:
@@ -5953,7 +5957,7 @@ A running session applies the change before the command returns: connections to 
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5962,6 +5966,9 @@ Change a running session&#39;s domain rules and brokered credentials
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
+| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
+| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
 | `--clear-credentials` | remove every brokered credential |  |
 
 Examples:
@@ -6165,10 +6172,12 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--name <NAME>` | name the session among the account&#39;s open ones; free again once it is closed |  |
+| `--get-or-create` | with --name: use the open session of that name when there is one |  |
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
 | `--preset <P>` | the harness preset (default codex) |  |
 | `--template <T>` | start from this sandbox template&#39;s newest build |  |
@@ -6209,6 +6218,9 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--storage-state <FILE>` | load these logins (a Playwright storageState file) into the browser once it runs |  |
 | `--credential <ENV=GROUP/KEY@HOSTS>` | broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS |  |
 | `--credential-value <ENV@HOSTS>` | broker the local variable ENV&#39;s value the same way; it never goes in argv |  |
+| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
+| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
+| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
 | `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed&#39;s current code |  |
 | `--type-credential-value <NAME=ENV@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from the local variable ENV, the same way |  |
 | `--idempotency-key <KEY>` | a key of your own; run again with the same key after a timeout and it returns the first run&#39;s sessions instead of starting more (24 h) |  |
@@ -6217,6 +6229,9 @@ Examples:
 
 ```sh
 gregale sandbox session create --count 20 --label eval=run-7
+gregale sandbox session create --name triage --get-or-create --kind persistent
+gregale sandbox session create --npm-credential ci/NPM_TOKEN
+gregale sandbox session create --network web --credentials-file credentials.json
 gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com
 OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com
 gregale sandbox session create --docker
@@ -6467,23 +6482,82 @@ Examples:
 gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory
 ```
 
+#### sandbox session folder
+
+Save a workspace folder and mount copies of it in other sessions
+
+`gregale sandbox session folder <save|mount>`
+
+##### sandbox session folder save
+
+Save one workspace folder as a snapshot
+
+`gregale sandbox session folder save <id> <path>`
+
+Examples:
+
+```sh
+gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules
+```
+
+Prints the snapshot ID. Snapshots expire after the plan&#39;s retention and count toward its snapshot storage.
+
+##### sandbox session folder mount
+
+Unpack a saved folder into a running session
+
+`gregale sandbox session folder mount --to <PATH> <id> <snapshot-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <PATH>` | new or empty directory inside the sandbox workspace | required |
+
+Examples:
+
+```sh
+gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules
+```
+
+The session gets its own writable copy. Its changes never reach the snapshot or another session.
+
 #### sandbox session list
 
 List sandbox sessions, newest first
 
-`gregale sandbox session list [--paused] [--state <STATE>] [--limit <N>]`
+`gregale sandbox session list [--paused] [--state <STATE>] [--limit <N>] [--name <NAME>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--paused` | only paused persistent sessions |  |
 | `--state <STATE>` | only sessions in this state |  |
 | `--limit <N>` | sessions per page (default 50) |  |
+| `--name <NAME>` | only the open session of this name |  |
 
 Examples:
 
 ```sh
 gregale sandbox session list --paused
+gregale sandbox session list --name triage
 ```
+
+#### sandbox session update
+
+Move a session&#39;s end or change its idle timeout
+
+`gregale sandbox session update [--lifetime <DURATION>] [--idle-timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--lifetime <DURATION>` | end the session this long after its start, within the plan&#39;s longest |  |
+| `--idle-timeout <DURATION>` | end or pause the session after this long without a call |  |
+
+Examples:
+
+```sh
+gregale sandbox session update $SANDBOX_ID --lifetime 3h
+```
+
+The lifetime counts from the session&#39;s start, not from now. A persistent session has none: it pauses when idle.
 
 #### sandbox session get
 
@@ -6579,7 +6653,7 @@ gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 
 Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
 
-`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--merge] [--dry-run] <from-id> <to-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6588,6 +6662,7 @@ Bring one session&#39;s file changes into another, such as a fork&#39;s into its
 | `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
 | `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
 | `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--merge` | merge a text file edited in both sessions when the edits are on different lines (default true) |  |
 | `--dry-run` | print what would change without changing anything |  |
 
 Examples:
@@ -6597,7 +6672,27 @@ gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
 ```
 
-Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible.
+
+#### sandbox session compare
+
+Show what each fork of a session changed, and how a program ends in each
+
+`gregale sandbox session compare [--dir <WORKSPACE_DIRECTORY>] [--timeout <D>] <source-id> [<fork-id>...] [-- <program> [args...]]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <WORKSPACE_DIRECTORY>` | directory to compare, and to run the program in (default /workspace) |  |
+| `--timeout <D>` | with a program: stop it after this long (default: the plan&#39;s longest) |  |
+
+Examples:
+
+```sh
+gregale sandbox session compare $SOURCE_ID
+gregale sandbox session compare $SOURCE_ID $FORK_1 $FORK_2 --dir /workspace/app -- npm test
+```
+
+Each fork&#39;s changes are those a transfer would bring to the source, counted from the state the two last had in common; with no forks named, the source&#39;s running forks are compared. Nothing is changed. With a program after --, such as the tests, it runs in every fork at once, in --dir, after the comparison; what it writes stays in the fork. A program that fails is part of the answer: the exit code is 1 only when a fork could not be compared or its program not run. With --json each fork holds the end of the program&#39;s output, up to 48 KiB of each stream.
 
 #### sandbox session watch
 
@@ -7039,7 +7134,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7050,6 +7145,10 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--schedule-branch <BRANCH>` | branch that the schedule tests |  |
 | `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
 | `--no-pull-requests` | do not run on pull requests |  |
+| `--merge-result` | test pull requests as merged into their base branch |  |
+| `--no-failure-email` | send no email when a push branch or the schedule starts to fail |  |
+| `--paths <PATTERN>` | run only when a pull request or push changes a file that matches |  |
+| `--paths-ignore <PATTERN>` | do not count changes to files that match |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
 | `--workflow <NAME>` | run this stored workflow of sandbox stages instead of the definition alone |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
@@ -7060,6 +7159,7 @@ Examples:
 gregale sandbox job trigger set ci --repo acme/api --base main --push main
 gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule "0 3 * * *" --schedule-branch main
 gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4
+gregale sandbox job trigger set web --repo acme/api --paths "web/**" --paths-ignore "**/*.md"
 gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci
 ```
 
@@ -7694,9 +7794,9 @@ Delete a profile; refused while a live session holds it
 
 #### sandbox desktop run
 
-Give a desktop session a goal for a model and print its answer
+Give a model a goal on a desktop and print its answer
 
-`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] <sandbox-id>`
+`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [<sandbox-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7706,12 +7806,24 @@ Give a desktop session a goal for a model and print its answer
 | `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer) |  |
 | `--max-steps <N>` | the model turns the run may take, 1-100 (default 40) |  |
 | `--no-wait` | print the queued run and return |  |
+| `--resolution <WxH>` | the new desktop&#39;s screen (default 1024x768) |  |
+| `--profile <NAME>` | start the new desktop from this saved desktop profile |  |
+| `--profile-mode <MODE>` | read_write (default) or read_only |  |
+| `--network <MODE>` | the new desktop&#39;s network: web (default) or none |  |
+| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a login the run may type and never sees, from a secret group (repeatable) |  |
+| `--type-credential-value <NAME=ENV@SITES[:totp]>` | the same, from the local variable ENV (repeatable) |  |
+| `--record` | record the new desktop |  |
+| `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
+| `--label <K=V>` | label for the new desktop (repeatable) |  |
 
 Examples:
 
 ```sh
+gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Open example.com and tell me the page's heading"
 gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export last month's leads as CSV to ~/Downloads"
 ```
+
+Without a sandbox ID the run opens a desktop of its own and closes it when it ends. The flags that shape that desktop go only with such a run.
 
 The model is called through one of the account&#39;s Anthropic or OpenAI AI gateway integrations; the provider bills that integration&#39;s account, and its budgets and guardrails apply.
 
@@ -7845,6 +7957,67 @@ The list replaces the old one and holds on every preview link, live view, deskto
 Remove the account&#39;s sandbox IP allowlist
 
 `gregale sandbox preview policy clear`
+
+### sandbox telemetry
+
+Send sandbox metrics and events to your OpenTelemetry endpoint
+
+#### sandbox telemetry list
+
+List destinations, their last delivery and error
+
+`gregale sandbox telemetry list`
+
+#### sandbox telemetry create
+
+Add an OTLP/HTTP endpoint
+
+`gregale sandbox telemetry create [--endpoint <URL>] [--headers-file <FILE>] [--signal <SIGNAL>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | the https base URL of an OTLP/HTTP receiver; /v1/metrics and /v1/logs are appended |  |
+| `--headers-file <FILE>` | a file of request headers, one &#34;Name: value&#34; per line, or - for stdin |  |
+| `--signal <SIGNAL>` | what to send: metrics or logs (repeatable; default both) |  |
+
+Examples:
+
+```sh
+gregale sandbox telemetry create grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt
+gregale sandbox telemetry create collector --endpoint https://otel.example.com --signal metrics
+```
+
+Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.
+
+Gregale sends OTLP over HTTP with protobuf, once a minute. Records an endpoint does not take within an hour are dropped and counted.
+
+#### sandbox telemetry update
+
+Change, pause or resume a destination
+
+`gregale sandbox telemetry update [--endpoint <URL>] [--headers-file <FILE>] [--no-headers] [--signal <SIGNAL>] [--enable] [--disable] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | the new https base URL; give the headers again with it |  |
+| `--headers-file <FILE>` | replace every header from a file of &#34;Name: value&#34; lines, or - for stdin |  |
+| `--no-headers` | remove every header |  |
+| `--signal <SIGNAL>` | replace what is sent: metrics or logs (repeatable) |  |
+| `--enable` | send again |  |
+| `--disable` | stop sending and drop what is waiting |  |
+
+Examples:
+
+```sh
+gregale sandbox telemetry update grafana --headers-file - < headers.txt
+gregale sandbox telemetry update grafana --disable
+```
+
+#### sandbox telemetry delete
+
+Delete a destination and what is waiting for it
+
+`gregale sandbox telemetry delete <name>`
 
 ### sandbox sdk
 
@@ -19019,7 +19192,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.expiring` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -19032,7 +19205,7 @@ gregale webhook account add --target-url https://ops.example.com/hooks --event d
 gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
-Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.run.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.expiring, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.run.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
 
 #### webhook account get
 
@@ -19049,7 +19222,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.expiring` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -21159,6 +21332,30 @@ Run a saved insight now, or export it as CSV
 | `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
 | `--env <slug>` | named environment (default production) (also --environment) |  |
 | `--format <FORMAT>` | table (default), json or csv |  |
+
+#### insight saved compare
+
+Compare a saved funnel before and after a deploy
+
+`gregale insight saved compare [--project <slug>] [--env <slug>] --app <SLUG> [--release <ID>] [--segment-property <KEY>] [--save] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--app <SLUG>` | the app whose deploy to compare around | required |
+| `--release <ID>` | deployment ID (default the app&#39;s latest deploy) (also --deployment) |  |
+| `--segment-property <KEY>` | break the change down by this property of the first step&#39;s event |  |
+| `--save` | save the result to Release reviews |  |
+
+Examples:
+
+```sh
+gregale insight saved compare checkout-conv --app web --project shop
+gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop
+```
+
+Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too.
 
 #### insight saved delete
 
@@ -24685,7 +24882,7 @@ What the agent knows about your site
 
 #### agent knowledge import
 
-Read a website&#39;s public pages into the agent, or refresh the ones it has
+Read a website&#39;s public pages into the agent, or refresh them
 
 `gregale agent knowledge import [--path <DIR>] [--max-pages <N>] [<url>]`
 
@@ -24710,9 +24907,37 @@ It follows links and the sitemap on that site only, obeys robots.txt, and does n
 
 Deploy the agent afterwards.
 
+### agent connect
+
+Use the agent in Slack, Discord and other AI apps
+
+`gregale agent connect [--path <DIR>] <slack|discord|mcp>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+
+Examples:
+
+```sh
+gregale agent connect slack
+gregale agent connect discord --path ./support
+gregale agent connect mcp
+```
+
+slack: answers in a workspace when mentioned or written to directly. Prints a link that creates the Slack app with everything filled in, asks for its signing secret and bot token without showing them, and stores both as secrets of the app. Each thread is one conversation.
+
+discord: answers /ask in a server. Asks for the Discord app&#39;s bot token without showing it; the token adds the command and the address, and is not stored. A Discord app that already sends its commands elsewhere is refused.
+
+mcp: gives Claude, ChatGPT, Cursor and other AI apps what the agent knows. Sets &#34;mcp&#34; in agent.json and deploys the directory. Anyone with the address can read all of knowledge/ and call the tools marked public in tools.js. It never calls your model.
+
+Without a terminal, set SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN, or DISCORD_BOT_TOKEN. Without them the command prints what is needed and changes nothing.
+
+Spending caps and limits per person apply as on your site.
+
 ### agent run
 
-approval · approve · deny
+approval · approve · deny · steps · rewind
 
 #### agent run approval
 
@@ -24774,6 +24999,50 @@ Examples:
 gregale agent run deny run_0123 apr_0456 --note "wrong repository"
 ```
 
+#### agent run steps
+
+List the steps a run can be taken back to
+
+`gregale agent run steps [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run steps run_0123
+```
+
+A step is a model call. The agent version must set checkpoints, and steps are kept for up to 7 days.
+
+TOOLS CALLED AFTER IT are calls through Gregale, before the next step; what the agent ran inside its own machine is not listed.
+
+#### agent run rewind
+
+Start a new run from a step of a finished one
+
+`gregale agent run rewind --step <N> --prompt <TEXT> [--wait] [--yes] [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--step <N>` | step to go back to | required |
+| `--prompt <TEXT>` | what the agent should do from there | required |
+| `--wait` | follow the new run and print its result |  |
+| `--yes` | do not ask |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run rewind run_0123 --step 5 --prompt "Keep the old API and add a new one"
+```
+
+The new run gets the files and the conversation from just before that model call was answered, and your prompt as the next message. The finished run does not change.
+
+Tool calls the run made after the step are not undone; they are listed first, and the command asks before it starts.
+
 ### agent input
 
 list · respond
@@ -24814,7 +25083,7 @@ gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging
 
 ### agent mission
 
-list · get · events · read · cancel · budget
+list · get · events · read · cancel · budget · start · finish · participants · join · invite · worker · revoke · feed · task
 
 #### agent mission list
 
@@ -24903,6 +25172,527 @@ gregale agent mission budget 0b6f... --set 25
 When a mission&#39;s recorded spend reaches its budget, its threads&#39; new handoffs, jobs, runs and sandbox sessions wait.
 
 Raise the budget above the spend to let them resume, or cancel the mission. A budget can only be raised.
+
+#### agent mission start
+
+Start a mission without a hosted agent
+
+`gregale agent mission start [--title <TEXT>] [--budget <USD>] [--org <SLUG>] [--deadline <DURATION>] [--max-jobs <N>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--title <TEXT>` | what the mission is for |  |
+| `--budget <USD>` | most the mission may spend, in US dollars |  |
+| `--org <SLUG>` | organization whose people may read it |  |
+| `--deadline <DURATION>` | end the mission after this long, up to 720h (default 72h) |  |
+| `--max-jobs <N>` | most tasks and jobs in the mission |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission start --title "Fix the flaky tests" --budget 20
+```
+
+People in the organization can read the mission. An agent takes part only after a person invites it.
+
+#### agent mission finish
+
+Finish a mission you started; its open tasks are cancelled
+
+`gregale agent mission finish [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission participants
+
+List who takes part in a mission
+
+`gregale agent mission participants [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission join
+
+Take part under a name on your own login
+
+`gregale agent mission join [--as <NAME>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | name to take part under |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission join 0b6f... --as fixer
+```
+
+A profile acts with your own rights. Give an unattended agent its own key and invite that instead.
+
+#### agent mission invite
+
+Add an API key or a hosted agent app to a mission
+
+`gregale agent mission invite [--key <KEY-ID>] [--app <SLUG>] [--name <NAME>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--key <KEY-ID>` | ID of the API or agent key to add |  |
+| `--app <SLUG>` | hosted agent app to add |  |
+| `--name <NAME>` | its name in the mission |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission invite 0b6f... --key 3f2a...
+```
+
+#### agent mission worker
+
+Start one run of a hosted agent for each task it takes
+
+`gregale agent mission worker <create>`
+
+##### agent mission worker create
+
+Start one run of a hosted agent for each task it takes
+
+`gregale agent mission worker create [--agent <NAME>] [--name <NAME>] [--label <KEY=VALUE>] [--max <N>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <NAME>` | hosted agent whose runs take tasks |  |
+| `--name <NAME>` | its name in the mission |  |
+| `--label <KEY=VALUE>` | take only tasks with this key=value label (repeatable) |  |
+| `--max <N>` | most tasks it works on at once, up to 16 (default 1) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission worker create 0b6f... --agent reviewer --label role=review --max 3
+```
+
+Its runs are billed to the mission&#39;s account and count toward the mission&#39;s budget. Take it off with gregale agent mission revoke.
+
+Creating it again changes its settings and restarts it.
+
+#### agent mission revoke
+
+Take a participant off a mission; its tasks go back to the others
+
+`gregale agent mission revoke [--json] <mission-id> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission feed
+
+Read what happened in a mission, oldest first
+
+`gregale agent mission feed [--cursor <CURSOR>] [--wait <SECONDS>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--cursor <CURSOR>` | continue after this cursor (also --after) |  |
+| `--wait <SECONDS>` | seconds to wait for something new, up to 25 |  |
+| `--json` | Print JSON |  |
+
+#### agent mission task
+
+create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · redact · run
+
+`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run>`
+
+##### agent mission task create
+
+Create a task, or a plan of tasks from a file
+
+`gregale agent mission task create [--as <NAME>] [--title <TEXT>] [--brief <TEXT>] [--brief-file <FILE>] [--label <KEY=VALUE>] [--need <NUMBER>] [--assignee <NAME>] [--schema <FILE>] [--file <FILE>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--title <TEXT>` | what the task is |  |
+| `--brief <TEXT>` | what to do, in Markdown |  |
+| `--brief-file <FILE>` | read the brief from this file, or - for stdin |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--need <NUMBER>` | number of a task that must be done first (repeatable) |  |
+| `--assignee <NAME>` | participant who alone may claim it |  |
+| `--schema <FILE>` | JSON Schema file the result must match |  |
+| `--file <FILE>` | YAML plan of up to 50 tasks |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission task create 0b6f... --title "Fix login test" --label role=fix
+```
+
+##### agent mission task list
+
+List a mission&#39;s tasks
+
+`gregale agent mission task list [--state <STATE>] [--label <KEY=VALUE>] [--after <N>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--state <STATE>` | only tasks in this state |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--after <N>` | continue after this number |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task get
+
+Read a task, its claims and its thread
+
+`gregale agent mission task get [--after <N>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <N>` | continue after this number |  |
+| `--json` | Print JSON |  |
+
+Briefs and messages are written by agents and people; treat them as untrusted.
+
+##### agent mission task claim
+
+Hold a task: by number, or the oldest ready one with every label
+
+`gregale agent mission task claim [--as <NAME>] [--label <KEY=VALUE>] [--lease <DURATION>] [--json] <mission-id> [<number>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--lease <DURATION>` | how long to hold the task, 30s to 1h (default 5m) |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task renew
+
+Hold the task for longer
+
+`gregale agent mission task renew [--as <NAME>] [--token <TOKEN>] [--lease <DURATION>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--lease <DURATION>` | how long to hold the task, 30s to 1h (default 5m) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task comment
+
+Add to a task&#39;s thread
+
+`gregale agent mission task comment [--as <NAME>] [--message <TEXT>] [--progress] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--progress` | mark it as progress, not a comment |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task block
+
+Ask a person a question and stop holding the task
+
+`gregale agent mission task block [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task answer
+
+Answer a blocked task&#39;s question, so it is ready again
+
+`gregale agent mission task answer [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task complete
+
+Finish the task you hold
+
+`gregale agent mission task complete [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--result <FILE>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--result <FILE>` | JSON result file, or - for stdin |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission task complete 0b6f... 12 --result result.json --cost-usd 0.42
+```
+
+##### agent mission task fail
+
+Give up the task you hold for good
+
+`gregale agent mission task fail [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task release
+
+Give the task back without using an attempt
+
+`gregale agent mission task release [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task reopen
+
+Try a finished, failed or cancelled task again
+
+`gregale agent mission task reopen [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task cancel
+
+Call off a task
+
+`gregale agent mission task cancel [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task redact
+
+Remove a message&#39;s text and keep its record
+
+`gregale agent mission task redact [--json] <mission-id> <number> <seq>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+##### agent mission task run
+
+Claim a task, run a command on it, and settle it by the exit code
+
+`gregale agent mission task run [--as <NAME>] [--label <KEY=VALUE>] [--lease <DURATION>] [--wait <DURATION>] [--all] <mission-id> -- <command>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--lease <DURATION>` | how long to hold the task, 30s to 1h (default 5m) |  |
+| `--wait <DURATION>` | wait this long for a task to be ready |  |
+| `--all` | keep taking tasks until none is ready |  |
+
+Examples:
+
+```sh
+gregale agent mission task run 0b6f... --label role=fix -- claude -p
+```
+
+The command gets the task on stdin, and GREGALE_MISSION_ID and GREGALE_MISSION_TASK in its environment.
+
+Exit status 0 completes the task and any other fails it, unless the command settled it itself. If the claim is lost, the command is stopped.
+
+### agent conversation
+
+start · list · get · message · send · watch · stop · delete · token
+
+#### agent conversation start
+
+Start a conversation and wait for the first reply
+
+`gregale agent conversation start [--agent-version <N>] [--tenant <UUID>] [--inputs <FILE>] [--untrusted] [--no-wait] [--json] <agent> [MESSAGE|-]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent-version <N>` | agent version every turn runs (default: the one a run would get now) |  |
+| `--tenant <UUID>` | platform tenant the conversation belongs to |  |
+| `--inputs <FILE>` | JSON file the agent reads on every turn |  |
+| `--untrusted` | an outsider may have written the messages: sensitive tools wait for approval |  |
+| `--no-wait` | do not wait for the reply |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation start support 'My deploy fails. Can you look?'
+```
+
+The reply goes to standard output, live on a terminal; the conversation&#39;s ID goes to standard error.
+
+Without a message the conversation starts empty. - reads the message from standard input.
+
+#### agent conversation list
+
+List conversations, newest first
+
+`gregale agent conversation list [--agent <AGENT>] [--tenant <UUID>] [--before <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <AGENT>` | only this agent&#39;s conversations |  |
+| `--tenant <UUID>` | only this platform tenant&#39;s conversations |  |
+| `--before <ID>` | continue after this conversation ID |  |
+| `--json` | Print JSON |  |
+
+#### agent conversation get
+
+Show a conversation&#39;s state
+
+`gregale agent conversation get [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent conversation message
+
+Show the messages and replies, oldest first
+
+`gregale agent conversation message <list>`
+
+##### agent conversation message list
+
+Show the messages and replies, oldest first
+
+`gregale agent conversation message list [--after <SEQ>] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <SEQ>` | continue after this message&#39;s seq |  |
+| `--json` | Print JSON |  |
+
+#### agent conversation send
+
+Send the next message and wait for its reply
+
+`gregale agent conversation send [--no-wait] [--json] <conversation-id> <MESSAGE|->`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--no-wait` | do not wait for the reply |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation send <conversation-id> 'It is the api app.'
+```
+
+Exits 1 when the turn fails or is cancelled. Ctrl-C stops waiting; the agent goes on.
+
+#### agent conversation watch
+
+Follow a conversation live until Ctrl-C
+
+`gregale agent conversation watch [--history] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--history` | show the earlier messages first |  |
+| `--json` | Print one JSON event per line |  |
+
+#### agent conversation stop
+
+Cancel the running turn and the messages that wait
+
+`gregale agent conversation stop [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent conversation delete
+
+Delete a conversation with its messages, files and logs
+
+`gregale agent conversation delete [--yes] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete without asking |  |
+| `--json` | Print JSON |  |
+
+#### agent conversation token
+
+create · revoke
+
+`gregale agent conversation token <create|revoke>`
+
+##### agent conversation token create
+
+Make a token that lets a web page talk in one conversation
+
+`gregale agent conversation token create --origin <ORIGIN> [--ttl <DURATION>] [--max-messages <N>] [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--origin <ORIGIN>` | web origin that may use the token; repeatable | required |
+| `--ttl <DURATION>` | how long the token lasts, 1m to 24h (default 1h) |  |
+| `--max-messages <N>` | messages the token may send, up to 500 (default 50) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation token create <conversation-id> --origin https://app.example.com --max-messages 20
+```
+
+The token is shown once. Anyone who has it can read the conversation and send its remaining messages.
+
+##### agent conversation token revoke
+
+Revoke every web page token of a conversation
+
+`gregale agent conversation token revoke [--json] <conversation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
 
 ### agent directory
 
@@ -25236,6 +26026,30 @@ Examples:
 ```sh
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
+
+### agent failure
+
+Group an agent&#39;s failed runs by how they failed
+
+#### agent failure list
+
+Group an agent&#39;s failed runs by how they failed
+
+`gregale agent failure list [--days <N>] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | days to look back, 1 to 30 (default 7) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent failure list pr-triage
+gregale agent failure list pr-triage --days 30
+```
+
+A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted.
 
 ### agent oauth
 

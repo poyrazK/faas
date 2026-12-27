@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +57,8 @@ func TestWebAgent(t *testing.T) {
 	s.check("signed_in_visitor", j.signedIn)
 	s.check("update_finds_nothing", j.update)
 	s.check("learns_a_site", j.learn)
+	s.check("slack_setup_link", j.slackSetup)
+	s.check("other_ai_apps_search_it", j.mcp)
 	s.check("real_model_uses_a_page_tool", j.pageTool)
 }
 
@@ -185,6 +189,33 @@ func (j *webAgentJourney) learn(t *testing.T) {
 	again := object(t, j.tg.ok(t, 4*time.Minute, "agent", "knowledge", "import", "--max-pages", "5", "--path", j.dir).stdout)
 	if sites, _ = field(again, "sites").([]any); len(sites) != 1 {
 		t.Fatalf("a refresh reads the same site: %s", compact(again))
+	}
+}
+
+// slackSetup needs no Slack account: the running agent confirms the address, and
+// the command says what to do next.
+func (j *webAgentJourney) slackSetup(t *testing.T) {
+	doc := object(t, j.tg.runWithEnvOK(t, []string{"SLACK_SIGNING_SECRET=", "SLACK_BOT_TOKEN="}, 2*time.Minute, "agent", "connect", "slack", "--path", j.dir).stdout)
+	if doc["connected"] != false || !strings.Contains(str(doc, "setup_url"), url.QueryEscape(j.base+"/slack/events")) {
+		t.Fatalf("connect slack should link to a Slack app that sends to the agent: %s", compact(doc))
+	}
+}
+
+// mcp turns the MCP address on and searches the pages learned before.
+func (j *webAgentJourney) mcp(t *testing.T) {
+	doc := object(t, j.tg.ok(t, 12*time.Minute, "agent", "connect", "mcp", "--path", j.dir).stdout)
+	if str(doc, "setup_url") != j.base+"/mcp" {
+		t.Fatalf("connect mcp should report the address: %s", compact(doc))
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"deploy an app"}}}`
+	res, err := http.Post(j.base+"/mcp", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(raw), "https://gregale.dev/docs") {
+		t.Fatalf("search over MCP found none of the learned pages: %d %.500s", res.StatusCode, raw)
 	}
 }
 

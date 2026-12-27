@@ -40,8 +40,21 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	// steps are the run's checkpoints; countedAfter is the run and step whose
+	// later tool calls were counted.
+	steps        agentstore.RunSteps
+	countedAfter string
+	countErr     error
 	// content is what RunEventContent answers.
 	content agentstore.RunEventContent
+	// failures is what RunFailures answers for failureDays.
+	failures    agentstore.RunFailures
+	failureDays int
+	// What the memory routes answer and were asked.
+	memories     []agentstore.RunMemory
+	memoryFilter agentstore.RunMemoryFilter
+	memoryChange agentstore.RunMemoryChange
+	forgot       []agentstore.MemoryTenant
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
 	// target and declared are what a deploy asked to resolve.
@@ -51,6 +64,28 @@ type fakeStore struct {
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
 	return f.approvals, f.err
+}
+
+func (f *fakeStore) RunFailures(_ context.Context, _, _ string, days int) (agentstore.RunFailures, error) {
+	f.failureDays = days
+	return f.failures, f.err
+}
+
+func (f *fakeStore) RunMemories(_ context.Context, _, _ string, filter agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error) {
+	f.memoryFilter = filter
+	return f.memories, f.err
+}
+
+func (f *fakeStore) ChangeRunMemory(_ context.Context, _, _, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error) {
+	f.memoryChange = change
+	return agentstore.RunMemory{ID: id, Text: change.Text, State: api.AgentMemoryActive}, f.err
+}
+
+func (f *fakeStore) DeleteRunMemory(context.Context, string, string, string) error { return f.err }
+
+func (f *fakeStore) DeleteRunMemories(_ context.Context, _, _ string, tenant agentstore.MemoryTenant) (int64, error) {
+	f.forgot = append(f.forgot, tenant)
+	return 2, f.err
 }
 
 func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error) {
@@ -99,6 +134,9 @@ func (f *fakeStore) DeleteAgent(context.Context, string, string) error { return 
 
 func (f *fakeStore) AdmitRun(_ context.Context, a agentstore.Admission) (agentstore.Run, bool, error) {
 	f.admission = a
+	if f.run != nil {
+		return *f.run, f.existing, f.err
+	}
 	return agentstore.Run{ID: runID, AgentName: a.Agent, State: agentstore.StateQueued, QueuedAt: time.Now()}, f.existing, f.err
 }
 

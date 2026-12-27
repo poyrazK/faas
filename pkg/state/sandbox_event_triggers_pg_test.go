@@ -5,6 +5,7 @@ package state_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -40,6 +41,15 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	hook, err := s.CreateAccountReleaseWebhookIfUnderQuota(ctx, state.AppWebhook{AccountID: acct.ID, TargetURL: "https://example.com/sandboxes",
 		SecretSealed: []byte("sealed"), Enabled: true, EventFilter: []string{api.SandboxEventEnded, api.SandboxEventJobFinished, api.SandboxEventRunFinished}}, limits)
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	// ADR-20261226103000: a telemetry destination gets every event but an
+	// action's, one for metrics alone gets the starts it counts, a disabled one
+	// nothing.
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_telemetry_destinations (account_id, name, endpoint, signals, enabled) VALUES
+		($1, 'logs', 'https://otel.example.com', '{logs}', true), ($1, 'metrics', 'https://otel.example.com', '{metrics}', true),
+		($1, 'off', 'https://otel.example.com', '{metrics,logs}', false)`, acct.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -90,6 +100,18 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	// A session without labels publishes no labels key.
 	session(bare, `{}`)
 	setState("sandbox_sessions", bare, "ready")
+
+	// ADR-20261224200000 §2: a new end to warn about publishes once; the same
+	// end again, or clearing it, publishes nothing.
+	exec(`CREATE TRIGGER expiring AFTER UPDATE OF expiring_at ON pg_temp.sandbox_sessions FOR EACH ROW
+		WHEN (NEW.expiring_at IS NOT NULL AND NEW.expiring_at IS DISTINCT FROM OLD.expiring_at) EXECUTE FUNCTION publish_sandbox_expiring_event()`)
+	warn := func(at any) {
+		exec(`UPDATE pg_temp.sandbox_sessions SET name = 'reviewer', expiring_at = $2, expiring_reason = 'lifetime' WHERE id = $1`, box, at)
+	}
+	ends := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	warn(ends) // sandbox.expiring
+	warn(ends) // nothing
+	warn(nil)  // nothing
 
 	exec(`INSERT INTO pg_temp.sandbox_jobs (id, account_id, sandbox_id, state, progress) VALUES ($1, $2, $3, 'running',
 		'{"exit_code": 3, "failure": {"phase": "run", "code": "exit_nonzero", "message": "secret failure"}, "logs": {"tail": "secret log"}}')`, job, acct.ID, box)
@@ -165,6 +187,11 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 			if _, ok := data["signal"]; ok {
 				t.Fatalf("job event carries a signal it never had: %s", work.Payload)
 			}
+		case api.SandboxEventExpiring:
+			at, parseErr := time.Parse(time.RFC3339, fmt.Sprint(data["expires_at"]))
+			if data["name"] != "reviewer" || data["reason"] != "lifetime" || parseErr != nil || !at.Equal(ends) {
+				t.Fatalf("expiring event facts: %s", work.Payload)
+			}
 		case api.SandboxEventRunFinished:
 			id, _ := data["run_id"].(string)
 			end, ok := runEnds[id]
@@ -185,7 +212,7 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	}
 	sort.Strings(types)
 	want := []string{
-		"sandbox.action.finished", "sandbox.ended", "sandbox.job.finished", "sandbox.paused",
+		"sandbox.action.finished", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.paused",
 		"sandbox.ready", "sandbox.ready", "sandbox.recording.finished", "sandbox.resumed",
 		"sandbox.run.finished", "sandbox.run.finished", "sandbox.run.finished",
 	}
@@ -223,5 +250,21 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	}
 	if strings.Join(delivered, ",") != "sandbox.ended,sandbox.job.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished" {
 		t.Fatalf("deliveries = %v, want one for each event of the receiver's three types", delivered)
+	}
+
+	for name, want := range map[string]string{
+		"logs":    "sandbox.ready,sandbox.paused,sandbox.resumed,sandbox.ended,sandbox.ready,sandbox.expiring,sandbox.job.finished,sandbox.recording.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished",
+		"metrics": "start,start",
+		"off":     "",
+	} {
+		var queued string
+		if err := conn.QueryRow(ctx, `SELECT coalesce(string_agg(CASE WHEN o.kind = 'event' THEN o.payload->>'type' ELSE o.kind END, ',' ORDER BY o.id), '')
+			FROM sandbox_telemetry_outbox o JOIN sandbox_telemetry_destinations d ON d.id = o.destination_id
+			WHERE d.account_id = $1 AND d.name = $2 AND (o.kind = 'start' OR o.payload->>'event_id' IS NOT NULL)`, acct.ID, name).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued != want {
+			t.Errorf("destination %s was queued %q, want %q", name, queued, want)
+		}
 	}
 }

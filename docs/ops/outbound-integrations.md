@@ -496,7 +496,9 @@ OpenTelemetry GenAI attributes (`gen_ai.system`, `gen_ai.response.model` and
 A call's usage settles once, keyed by its admission lease: outboundd makes up
 to three 5-second attempts, and a retry after a commit that landed changes
 nothing. `outbound_ai_usage_record_events_total` counts `recorded`, `retried`,
-`state_error` (every attempt failed) and `unavailable` (ADR-1120).
+`state_error` (every attempt failed) and `unavailable` (ADR-1120). When a
+gateway host dies, outboundd later settles its calls at their reservation and
+counts them as `lost` (ADR-20261223121730 amendment 2).
 
 Apps reach these integrations through the app relay below, so stock SDKs work
 with only a base URL:
@@ -2092,8 +2094,20 @@ server itself. Nothing is written to the read-only agent-base drive.
     `allowed`, `denied`, `budget`, `disabled` or `failed`;
   - `outbound_capability_call_seconds{source}`;
   - `agent_budget_exhausted_total{kind}`;
+  - `agent_memory_runs_total{result}`: finished runs read for facts to remember
+    (ADR-20261224201500), `result` being `kept`, `nothing`, `integration_unavailable`,
+    `call_failed` (tried up to three times) or `bad_answer`. Off unless
+    `faas_agent_memory` is on;
   - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
-    amendment 5).
+    amendment 5);
+  - `outbound_capability_large_results_total{event}`, where event is `kept`,
+    `evicted`, `read` or `missing`, and
+    `outbound_capability_large_result_bytes_total`: large results
+    (amendment 6). Many `evicted` or `missing` events mean the 64 MiB store is
+    too small for the runs in progress.
+- **Large results.** `FAAS_OUTBOUND_AGENT_LARGE_RESULTS=1` on outboundd, set from
+  `faas_agent_large_results`, keeps a result over 16 KiB in memory and lists
+  `gregale_read_result`. Off by default. A restart loses kept results.
 
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.

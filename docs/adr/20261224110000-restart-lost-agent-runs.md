@@ -78,6 +78,13 @@ counts a call. Before rolling outboundd back past it, unset the switch.
 - An agent that works only in its own checkout can restart. One that has run commands
   in a Gregale sandbox cannot, although most such commands would be safe to repeat.
 
+- The VM of a run that lost its vmmd is killed when the next vmmd starts, with restart
+  adoption (ADR-20261017) on or off, and its jail and cgroup are removed. No orphan
+  sweep would take it: an agent run has no instance row, and its journal record
+  protects it. Without adoption its slot stays quarantined until the restart after that.
+  A sandbox session's VM is ended the same way when adoption is off
+  (ADR-20261122132055).
+
 ## Rejected
 
 - **Restart whatever it did.** A second pull request, message or payment is worse
