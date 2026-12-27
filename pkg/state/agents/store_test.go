@@ -72,7 +72,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready',
@@ -287,6 +288,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261224200000: session names and the expiry warning.
 		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
+		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
+		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -338,7 +342,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
-	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227143815097_agent_run_issue_fixes.sql", "20261227143815234_agent_run_issue_fixes_validate.sql",
+	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
 	"20261227122333100_agent_run_checkpoints.sql"}
 
 func spec() agents.VersionSpec {

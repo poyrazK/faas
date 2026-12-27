@@ -1,4 +1,4 @@
--- filename: 20261227143815234_agent_run_issue_fixes_validate.sql
+-- filename: 20261227200529200_agent_run_issue_fixes_validate.sql
 -- migration-compat: expand
 
 -- +goose Up

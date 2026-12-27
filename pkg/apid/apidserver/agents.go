@@ -279,6 +279,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
+	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		return s.agentOffers.DeployedOffer(ctx, acct, agent, deployed)
+	}
 	if conversations, ok := h.Store.(agents.ConversationStore); ok {
 		h.Conversations = conversations
 	}
