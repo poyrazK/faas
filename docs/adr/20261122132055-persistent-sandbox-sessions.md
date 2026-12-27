@@ -326,6 +326,7 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 - **Owner.** agentd already reattaches a persistent session whose stream ended `Unavailable` (Step 7). An ephemeral session without a task becomes detachable too, behind its own switch on the control plane. Until that switch is on, ephemeral sessions are evacuated as before.
 - **Not adopted, evacuated as before:** sessions that use an egress proxy (the proxy registration holds credentials that are not journaled), sessions running a task, and sessions with a pause or fork in flight.
 - **Fallbacks.** A session the successor cannot adopt answers the reattach with `NotFound`. A persistent session then resumes from its capture or volume, and an ephemeral one ends with `vm_lost`. Evacuation stays as the path for sessions that are not adopted.
+- **Adoption off (2026-12-27).** A vmmd that starts without restart adoption ends the VMs of the sessions a crashed vmmd left behind, before it serves. Nothing can reattach to such a VM, and no orphan sweep takes it, because its journal record protects it. Left running, it would hold its memory and keep its volume image open while the session resumes from that same image. Its slot stays quarantined until the restart after that.
 
 **Rollout (expand, then contract).** The journal reader refuses an unknown kind or field, and a vmmd that cannot read its journal does not start, so:
 
