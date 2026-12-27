@@ -196,7 +196,6 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts package git checks off` | `gregale agent package checks disable` |
 | `gregale agent-contexts package git checks` | `gregale agent package checks` |
 | `gregale agent-contexts package proposals discard` | `gregale agent package proposals reject` |
-| `gregale agent-contexts package proposals open-pr` | `gregale agent package proposals submit` |
 | `gregale agent-contexts package propose` | `gregale agent package proposals create` |
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
@@ -580,6 +579,7 @@ touch them. The tables below map each earlier name.
 | `gregale insights keys list` | `gregale insight key list` |
 | `gregale insights requests` | `gregale insight request list` |
 | `gregale insights retention` | `gregale insight retention get` |
+| `gregale insights saved compare` | `gregale insight saved compare` |
 | `gregale insights saved delete` | `gregale insight saved delete` |
 | `gregale insights saved get` | `gregale insight saved get` |
 | `gregale insights saved list` | `gregale insight saved list` |

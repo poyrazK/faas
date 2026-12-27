@@ -345,6 +345,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight saved create", "insights saved save"},
 	{"insight saved get", "insights saved get"},
 	{"insight saved run", "insights saved run"},
+	{"insight saved compare", "insights saved compare"},
 	{"insight saved delete", "insights saved delete"},
 	{"insight key list", "insights keys list"},
 	{"insight key create", "insights keys create"},
@@ -538,7 +539,6 @@ var cliTreeAliases = []cliTreeAlias{
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
-	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
 	{"agent package checks disable", "agent-contexts package git checks off"},
 	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},

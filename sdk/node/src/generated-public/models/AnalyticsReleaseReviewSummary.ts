@@ -14,10 +14,18 @@ export type AnalyticsReleaseReviewSummary = {
   /**
    * Older funnel reviews may omit the kind.
    */
-  kind?: 'funnel' | 'retention' | 'funnel_release_comparison';
+  kind?: 'funnel' | 'retention' | 'funnel_release_comparison' | 'funnel_deployment_comparison';
   /**
-   * Release ID for a saved deployment comparison.
+   * Release ID for a saved release comparison.
    */
   release_id?: string;
+  /**
+   * App slug for a saved deploy comparison.
+   */
+  app?: string;
+  /**
+   * Deploy ID from the deployment-changes list for a saved deploy comparison.
+   */
+  change_id?: string;
 };
 
