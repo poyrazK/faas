@@ -47,6 +47,8 @@ const (
 //     notification goes to the account's holder)
 //   - an OpenAI integration works through the Responses API's computer tool
 //     (amendment 3)
+//   - a run without a session opens a desktop of its own, which closes when
+//     the run ends (amendment 7)
 //
 // With GREGALE_E2E_DESKTOP_RUN_INTEGRATION, an Anthropic or OpenAI
 // integration of the account with a real key, real_model also has
@@ -76,6 +78,7 @@ func TestSandboxDesktopRuns(t *testing.T) {
 	s.check("help_and_hand_back", j.helpAndHandBack)
 	s.check("openai_run", j.openAIRun)
 	s.check("list", j.list)
+	s.check("one_call_run", j.oneCallRun)
 	s.check("real_model", j.realModel)
 }
 
@@ -442,6 +445,42 @@ func (j *desktopRunsJourney) list(t *testing.T) {
 	slices.Reverse(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("runs list %v, want %v", got, want)
+	}
+}
+
+// oneCallRun starts a run with no session: the desktop it opens closes with
+// it, and the run stays readable by the session it names.
+func (j *desktopRunsJourney) oneCallRun(t *testing.T) {
+	probe := j.tg.apiCall(http.MethodPost, "/v1/desktop-runs", map[string]any{}, j.key)
+	if probe.err == nil && probe.status == http.StatusNotFound && problemCode(probe.body) == "" {
+		t.Skip("this release has no one-call desktop runs")
+	}
+	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", "--goal", "Play the script for "+j.marker+".",
+		"--integration", j.integration, "--model", desktopRunAnswerModel, "--network", "none", "--label", "e2ej="+j.label)
+	var run struct {
+		ID        string `json:"id"`
+		SandboxID string `json:"sandbox_id"`
+		State     string `json:"state"`
+		Answer    string `json:"answer"`
+	}
+	if err := json.Unmarshal(res.stdout, &run); err != nil || run.SandboxID == "" {
+		t.Fatalf("the run printed no session (exit %d, %v): %s", res.exit, err, res.problem())
+	}
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+run.SandboxID, nil, j.key) })
+	if res.exit != 0 || run.State != "succeeded" || run.Answer == "" || run.SandboxID == j.id {
+		t.Fatalf("the run ended %s with %q on %s (exit %d): %s", run.State, run.Answer, run.SandboxID, res.exit, res.problem())
+	}
+	t.Logf("metric desktop_run_one_call_s=%.1f", res.elapsed.Seconds())
+	eventually(t, "the run's desktop closing", 2*time.Minute, time.Second, func() (bool, string) {
+		v := j.view(t, run.SandboxID)
+		if v.State == "closed" && (v.Outcome == nil || v.Outcome.Code != "run_ended") {
+			t.Fatalf("the desktop closed with outcome %+v, want run_ended", v.Outcome)
+		}
+		return v.State == "closed", v.State
+	})
+	after := desktopRunFrom(t, j.tg.ok(t, time.Minute, "sandbox", "desktop", "runs", "get", run.SandboxID, run.ID))
+	if after.State != "succeeded" || after.Answer != run.Answer {
+		t.Errorf("after the close the run is %s with %q", after.State, after.Answer)
 	}
 }
 

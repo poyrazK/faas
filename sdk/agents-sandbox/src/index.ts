@@ -38,6 +38,7 @@ export {
   type GregaleRunRecipe,
   type RunWaitOptions,
 } from './desktop-runs.js';
+export { DesktopOneCallRuns, type GregaleDesktopOneCallRunOptions } from './desktop-one-call-runs.js';
 export {
   BrowserBatches,
   BrowserRecipes,
