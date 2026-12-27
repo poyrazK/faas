@@ -41,8 +41,9 @@ func (s *Service) DraftAccount(ctx context.Context, acct state.Account, now time
 			on[setting.Trigger] = true
 		}
 	}
-	on[state.CustomerOutreachUpgrade] = on[state.CustomerOutreachUpgrade] && s.Host.UpgradeSignalsEnabled(acct)
-	on[state.CustomerOutreachHealthDrop] = on[state.CustomerOutreachHealthDrop] && s.Host.HealthEnabled(acct)
+	for trigger := range on {
+		on[trigger] = s.triggerAvailable(acct, trigger)
+	}
 	if !slices.Contains(slices.Collect(maps.Values(on)), true) {
 		return 0, nil
 	}
@@ -72,13 +73,24 @@ func (s *Service) DraftAccount(ctx context.Context, acct state.Account, now time
 	return created, failed
 }
 
+// triggerAvailable: the account has the capability the trigger reads (§1).
+func (s *Service) triggerAvailable(acct state.Account, trigger string) bool {
+	switch trigger {
+	case state.CustomerOutreachUpgrade:
+		return s.Host.UpgradeSignalsEnabled(acct)
+	case state.CustomerOutreachHealthDrop:
+		return s.Host.HealthEnabled(acct)
+	}
+	return true
+}
+
 func (s *Service) draftTenant(ctx context.Context, store state.CustomerOutreachStore, acct state.Account, tenantID string,
 	target state.CustomerOutreachTarget, sig signals, on map[string]bool, now time.Time) (bool, error) {
-	draft, err := s.firstCause(ctx, acct, tenantID, target.Suspended, sig, on, now)
-	if err != nil || draft == nil {
+	c, err := s.firstCause(ctx, acct, tenantID, target.Suspended, sig, on, now)
+	if err != nil || c == nil {
 		return false, err
 	}
-	_, block, err := store.CreateCustomerOutreach(ctx, *draft, now)
+	_, block, err := store.CreateCustomerOutreach(ctx, c.draft, now)
 	return err == nil && block == "", err
 }
 
@@ -106,13 +118,21 @@ func (s *Service) readSignals(ctx context.Context, acct state.Account, on map[st
 	return out, nil
 }
 
+// cause is why a customer is mailed: the message to create and, for an
+// upgrade, the name of its plan.
+type cause struct {
+	draft    state.CustomerOutreachDraftMessage
+	planName string
+}
+
 // firstCause is the message for the first trigger that is on and fires for
 // the tenant, in the order of state.CustomerOutreachTriggers; nil when none
 // does. A suspended tenant is told only of an overdue statement: it cannot
 // use what the others are about.
 func (s *Service) firstCause(ctx context.Context, acct state.Account, tenantID string, suspended bool, sig signals,
-	on map[string]bool, now time.Time) (*state.CustomerOutreachDraftMessage, error) {
-	draft := state.CustomerOutreachDraftMessage{AccountID: acct.ID, TenantID: tenantID, ExpiresAt: now.Add(api.CustomerOutreachDraftTTL)}
+	on map[string]bool, now time.Time) (*cause, error) {
+	c := cause{draft: state.CustomerOutreachDraftMessage{AccountID: acct.ID, TenantID: tenantID, ExpiresAt: now.Add(api.CustomerOutreachDraftTTL)}}
+	draft := &c.draft
 	for _, trigger := range state.CustomerOutreachTriggers {
 		if !on[trigger] || suspended && trigger != state.CustomerOutreachStatementOverdue {
 			continue
@@ -128,10 +148,10 @@ func (s *Service) firstCause(ctx context.Context, acct state.Account, tenantID s
 			if trial.EndsAt.Before(draft.ExpiresAt) {
 				draft.ExpiresAt = trial.EndsAt
 			}
-			return &draft, nil
+			return &c, nil
 		case state.CustomerOutreachStatementOverdue:
 			if sig.billing.OverdueStatements[tenantID] > 0 {
-				return &draft, nil
+				return &c, nil
 			}
 		case state.CustomerOutreachUpgrade:
 			signal := customers.UpgradeSignal(sig.refusals[tenantID])
@@ -143,12 +163,12 @@ func (s *Service) firstCause(ctx context.Context, acct state.Account, tenantID s
 				return nil, err
 			}
 			if plan != nil { // a link would not help without one
-				draft.PlanID = plan.PlanID
-				return &draft, nil
+				draft.PlanID, c.planName = plan.PlanID, plan.Name
+				return &c, nil
 			}
 		case state.CustomerOutreachHealthDrop:
 			if droppedLately(sig.health[tenantID], now) {
-				return &draft, nil
+				return &c, nil
 			}
 		}
 	}

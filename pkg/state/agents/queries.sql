@@ -10567,6 +10567,140 @@ DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
 -- name: DeleteAgentConversation :exec
 DELETE FROM agent_conversations WHERE id=sqlc.arg(conversation_id)::text::uuid;
 
+-- name: AgentStatsByVersion :many
+-- How an agent's latest finished runs went, by version (ADR-20261222121500
+-- amendment 3). failed counts as AgentVersionRunStats does: only runs that say
+-- something about the version. Runs that a person cancelled or that Gregale
+-- ended are in runs alone.
+SELECT r.agent_version, count(*)::integer AS runs,
+  (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
+  (count(*) FILTER (WHERE r.state IN ('timed_out','out_of_memory')
+     OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])))::integer AS failed,
+  coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
+  coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
+  coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
+ FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs
+  WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at>=sqlc.arg(since)::timestamptz
+  ORDER BY finished_at DESC LIMIT sqlc.arg(max_runs)::integer) r
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+ GROUP BY r.agent_version ORDER BY r.agent_version DESC;
+
+-- name: AgentStatsTools :many
+-- The tools of an agent's latest finished runs, from their timelines. A
+-- harness tool failed when a later model call sent back its result marked as
+-- an error; a retried call repeats its results, so they count once.
+WITH picked AS (
+  SELECT id FROM agent_runs
+   WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at>=sqlc.arg(since)::timestamptz
+   ORDER BY finished_at DESC LIMIT sqlc.arg(max_runs)::integer
+), ev AS (
+  SELECT e.run_id,e.type,e.data FROM picked p CROSS JOIN LATERAL (
+    SELECT v.run_id,v.type,v.data FROM agent_run_events v WHERE v.run_id=p.id AND v.type IN ('model_call','tool_finished')
+     ORDER BY v.seq LIMIT sqlc.arg(max_events)::integer) e
+), called AS (
+  SELECT ev.run_id,c.value->>'id' AS id,c.value->>'name' AS name FROM ev, jsonb_path_query(ev.data,'$.tool_calls[*]') AS c(value) WHERE ev.type='model_call'
+), failed AS (
+  SELECT DISTINCT ev.run_id,c.value->>'id' AS id FROM ev, jsonb_path_query(ev.data,'$.tool_results[*]') AS c(value)
+   WHERE ev.type='model_call' AND c.value->>'error'='true'
+)
+SELECT t.name::text AS name,t.harness::boolean AS harness,t.calls::integer AS calls,t.failed::integer AS failed FROM (
+  SELECT called.name,true AS harness,count(*) AS calls,count(failed.id) AS failed
+   FROM called LEFT JOIN failed ON failed.run_id=called.run_id AND failed.id=called.id GROUP BY called.name
+  UNION ALL
+  SELECT ev.data->>'tool',false,count(*),count(*) FILTER (WHERE ev.data->>'status'<>'ok')
+   FROM ev WHERE ev.type='tool_finished' GROUP BY 1
+) t WHERE t.name IS NOT NULL ORDER BY t.calls DESC,t.name,t.harness LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: CountAgentTraceDestinations :one
+SELECT count(*)::integer AS n FROM agent_trace_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: CreateAgentTraceDestination :one
+INSERT INTO agent_trace_destinations (id, account_id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content)
+VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(preset)::text, sqlc.arg(endpoint)::text,
+        sqlc.arg(auth)::text, sqlc.arg(auth_header)::text, sqlc.arg(secret_group)::text, sqlc.arg(secret_key)::text,
+        sqlc.arg(headers)::jsonb, sqlc.arg(include_content)::boolean)
+RETURNING id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at;
+
+-- name: ListAgentTraceDestinations :many
+SELECT id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at
+  FROM agent_trace_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: UpdateAgentTraceDestination :one
+-- A changed destination is tried at once and starts with a clean error.
+UPDATE agent_trace_destinations SET
+    enabled=coalesce(sqlc.narg(enabled)::boolean, enabled),
+    include_content=coalesce(sqlc.narg(include_content)::boolean, include_content),
+    secret_group=coalesce(sqlc.narg(secret_group)::text, secret_group),
+    secret_key=coalesce(sqlc.narg(secret_key)::text, secret_key),
+    next_attempt_at=now(), failing_since=NULL, last_error='', updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text
+RETURNING id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at;
+
+-- name: ClearDisabledAgentTraceExports :exec
+-- What waited for a destination its owner turned off is not sent later.
+DELETE FROM agent_trace_exports e USING agent_trace_destinations d
+ WHERE d.id=e.destination_id AND d.id=sqlc.arg(id)::text::uuid AND NOT d.enabled;
+
+-- name: DeleteAgentTraceDestination :execrows
+DELETE FROM agent_trace_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: ExpireAgentTraceExports :execrows
+-- Runs past their retention are dropped and counted, whether or not their
+-- destination is being tried.
+WITH gone AS (
+    DELETE FROM agent_trace_exports WHERE created_at < sqlc.arg(before)::timestamptz RETURNING destination_id
+), per AS (SELECT destination_id, count(*) AS n FROM gone GROUP BY destination_id)
+UPDATE agent_trace_destinations d SET dropped_total=d.dropped_total+per.n FROM per WHERE per.destination_id=d.id;
+
+-- name: ClaimAgentTraceDestinations :many
+-- Due destinations of accounts in good standing that have a run to send,
+-- leased to the caller. NO KEY UPDATE lets a run that ends meanwhile queue.
+WITH due AS (
+    SELECT d.id FROM agent_trace_destinations d
+      JOIN accounts a ON a.id=d.account_id AND a.status NOT IN ('suspended','deleted_pending') AND a.abuse_hold_at IS NULL
+     WHERE d.enabled AND d.next_attempt_at<=now() AND (d.lease_until IS NULL OR d.lease_until<now())
+       AND EXISTS (SELECT 1 FROM agent_trace_exports e WHERE e.destination_id=d.id AND e.ready_at<=now())
+     ORDER BY d.next_attempt_at LIMIT sqlc.arg(max_rows)::integer FOR NO KEY UPDATE OF d SKIP LOCKED
+)
+UPDATE agent_trace_destinations d SET lease_until=now()+sqlc.arg(lease_seconds)::double precision*interval '1 second'
+  FROM due, accounts a
+ WHERE d.id=due.id AND a.id=d.account_id
+RETURNING d.id::text AS id, d.account_id::text AS account_id, a.plan, d.endpoint, d.auth, d.auth_header, d.secret_group, d.secret_key, d.headers,
+  d.include_content, d.lease_until, now()::timestamptz AS claimed_at, d.failing_since;
+
+-- name: AgentTraceExports :many
+SELECT run_id::text AS run_id FROM agent_trace_exports
+ WHERE destination_id=sqlc.arg(destination_id)::text::uuid AND ready_at<=now() ORDER BY ready_at, run_id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteAgentTraceExports :exec
+DELETE FROM agent_trace_exports WHERE destination_id=sqlc.arg(destination_id)::text::uuid AND run_id=ANY(sqlc.arg(run_ids)::text[]::uuid[]);
+
+-- name: SettleAgentTraceDestination :execrows
+-- Only the lease's holder settles; one that outlived it changes nothing, and
+-- its runs are sent again. A destination edited meanwhile keeps its earlier
+-- next_attempt_at, so the edit is tried at once.
+UPDATE agent_trace_destinations SET lease_until=NULL,
+    next_attempt_at=CASE WHEN updated_at>sqlc.arg(claimed_at)::timestamptz THEN next_attempt_at
+                         ELSE now()+sqlc.arg(retry_seconds)::double precision*interval '1 second' END,
+    sent_total=sent_total+sqlc.arg(sent)::bigint, dropped_total=dropped_total+sqlc.arg(dropped)::bigint,
+    last_success_at=CASE WHEN sqlc.arg(sent)::bigint>0 THEN now() ELSE last_success_at END,
+    failing_since=CASE WHEN sqlc.arg(last_error)::text='' THEN NULL ELSE coalesce(failing_since, now()) END,
+    last_error=CASE WHEN updated_at>sqlc.arg(claimed_at)::timestamptz THEN last_error ELSE sqlc.arg(last_error)::text END
+ WHERE id=sqlc.arg(id)::text::uuid AND lease_until=sqlc.arg(lease_until)::timestamptz;
+
+-- name: AgentRunEventContents :many
+-- A run's recorded content, for an export of the whole run.
+SELECT c.seq, c.input, c.output
+  FROM agent_run_event_contents c JOIN agent_runs r ON r.id=c.run_id
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid AND c.seq<=sqlc.arg(max_seq)::bigint
+   AND c.created_at>now()-sqlc.arg(retention_days)::integer*interval '1 day'
+ ORDER BY c.seq;
+
+-- name: DeferAgentTraceExports :exec
+-- A run that could not be sent lets the ones behind it go first.
+UPDATE agent_trace_exports SET ready_at=now()+sqlc.arg(retry_seconds)::double precision*interval '1 second'
+ WHERE destination_id=sqlc.arg(destination_id)::text::uuid AND run_id=ANY(sqlc.arg(run_ids)::text[]::uuid[]);
+
 -- name: CountSandboxTelemetryDestinations :one
 SELECT count(*)::integer AS n FROM sandbox_telemetry_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
