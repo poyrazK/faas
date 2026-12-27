@@ -535,9 +535,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
 	// four words; `agent context package …` still works.
+	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
-	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
 	{"agent package checks disable", "agent-contexts package git checks off"},
 	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},

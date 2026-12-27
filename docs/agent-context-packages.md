@@ -267,7 +267,7 @@ gregale agent package proposals create shop --run task-42 --correction 'Never us
 gregale agent package proposals submit shop <proposal id>
 ```
 
-If the package follows a branch, `open` puts the change into your
+If the package follows a branch, `submit` puts the change into your
 repository's own files and opens a pull request to that branch. Review and
 merge it as any other; the merge stores the version. Asking again returns
 the same pull request. Answers to your agents' open questions

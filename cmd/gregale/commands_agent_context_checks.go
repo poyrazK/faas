@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	agentContextChecksUsage    = "usage: gregale agent package checks <set|get|disable> <name> [args]"
+	agentContextChecksUsage    = "usage: gregale agent package checks <set|show|off> <name> [args]"
 	agentContextChecksSetUsage = "usage: gregale agent package checks set <name> --file suite.yaml [--max-cost USD]"
 )
 
