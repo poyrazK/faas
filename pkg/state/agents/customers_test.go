@@ -53,7 +53,7 @@ func selling(t *testing.T, price int64, plan agents.PlanAgentSpec) (*agents.Stor
 func valid(string) error { return nil }
 
 func start(s *agents.Store, tenantID, dedupe string) (agents.CustomerRun, bool, error) {
-	return s.AdmitCustomerRun(context.Background(), account, tenantID, "triage", dedupe, json.RawMessage(`{"n":1}`), api.PlanPro, valid)
+	return s.AdmitCustomerRun(context.Background(), account, tenantID, agents.NewCustomerRun{Agent: "triage", DedupeKey: dedupe, Inputs: json.RawMessage(`{"n":1}`), CheckInputs: valid}, api.PlanPro)
 }
 
 func limitName(err error) string {
@@ -140,7 +140,7 @@ func TestCustomerStartRefusals(t *testing.T) {
 			if tc.check == nil {
 				tc.check = valid
 			}
-			_, _, err := s.AdmitCustomerRun(ctx, account, tc.tenant, "triage", "", json.RawMessage(`{}`), api.PlanPro, tc.check)
+			_, _, err := s.AdmitCustomerRun(ctx, account, tc.tenant, agents.NewCustomerRun{Agent: "triage", Inputs: json.RawMessage(`{}`), CheckInputs: tc.check}, api.PlanPro)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("start: %v, want %v", err, tc.want)
 			}
