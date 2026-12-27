@@ -417,6 +417,11 @@ Owner's decisions, 2026-12-13. They answer open question 1 for stored bytes; `k`
   agentd stays the only writer of `sandbox_storage_hours`; apid only reads it. The "meterd, `sandbox_storage` meter kind" wording above is superseded.
 - **Shipping:** dark in three PRs: (1) this amendment and the limits; (2) the month records and the loop, policy `off`; (3) the provider meter, the spend cap and the `docs/plans.md` section. Customers see the price only once (3) is live. The financial model gets the same line.
 
+### Amendment to §2: a resume that cannot restore, or is slow to (2026-12-27)
+
+- **The captured drive mounts by itself.** guest-init syncs drive1 right after it grows its filesystem. ext4 checks the group descriptors before it replays its journal, so a capture taken while the new descriptors were only in the journal did not mount, and a resume whose memory could not restore ended the session. vmmd syncs the guest before a capture, but captures it anyway when the guest does not answer.
+- **A session's own capture gets 20 s for its resume hook,** not the 5 s of an app's snapshot. An app's snapshot is a cache. A session's capture is the only copy of its processes and memory, and the cold boot that follows a missed limit loses them and takes longer than the wait. Warm snapshots and apps keep 5 s.
+
 ## Open questions
 
 1. **Prices:** `k` and the 256 MB floor. (Stored bytes: answered by amendment 2 to §8, $0.03 per GiB-month over 10 / 50 / 250 GiB.)
