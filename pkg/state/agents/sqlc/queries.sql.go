@@ -3403,6 +3403,7 @@ SELECT (coalesce(bool_and(c.status='kept' AND c.expires_at > now()), false)
   AND coalesce(bool_or(c.step=0), false) AND coalesce(bool_or(c.step=$1::integer), false))::boolean AS available
   FROM agent_run_checkpoints c
  WHERE c.run_id=$2::text::uuid AND c.account_id=$3::text::uuid AND c.step <= $1::integer
+ AND c.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=c.run_id)
 `
 
 type AgentRunCheckpointAvailableParams struct {
@@ -3411,7 +3412,8 @@ type AgentRunCheckpointAvailableParams struct {
 	AccountID string
 }
 
-// Whether a run can go back to a step: every checkpoint up to it is stored.
+// Whether a run can go back to a step: every checkpoint its last attempt took
+// up to there is stored.
 func (q *Queries) AgentRunCheckpointAvailable(ctx context.Context, db DBTX, arg AgentRunCheckpointAvailableParams) (bool, error) {
 	row := db.QueryRow(ctx, agentRunCheckpointAvailable, arg.Step, arg.RunID, arg.AccountID)
 	var available bool
@@ -8874,16 +8876,17 @@ func (q *Queries) DeleteAgentMissionSubscription(ctx context.Context, db DBTX, a
 }
 
 const deleteAgentRunCheckpoint = `-- name: DeleteAgentRunCheckpoint :exec
-DELETE FROM agent_run_checkpoints WHERE run_id=$1::text::uuid AND step=$2::integer
+DELETE FROM agent_run_checkpoints WHERE run_id=$1::text::uuid AND attempt=$2::integer AND step=$3::integer
 `
 
 type DeleteAgentRunCheckpointParams struct {
-	RunID string
-	Step  int32
+	RunID   string
+	Attempt int32
+	Step    int32
 }
 
 func (q *Queries) DeleteAgentRunCheckpoint(ctx context.Context, db DBTX, arg DeleteAgentRunCheckpointParams) error {
-	_, err := db.Exec(ctx, deleteAgentRunCheckpoint, arg.RunID, arg.Step)
+	_, err := db.Exec(ctx, deleteAgentRunCheckpoint, arg.RunID, arg.Attempt, arg.Step)
 	return err
 }
 
@@ -18653,17 +18656,23 @@ func (q *Queries) IsCrossAccountHandoff(ctx context.Context, db DBTX, arg IsCros
 
 const keepAgentRunCheckpoint = `-- name: KeepAgentRunCheckpoint :execrows
 UPDATE agent_run_checkpoints SET status='kept'
- WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND step=$3::integer AND status='saving'
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND attempt=$3::integer AND step=$4::integer AND status='saving'
 `
 
 type KeepAgentRunCheckpointParams struct {
 	RunID     string
 	AccountID string
+	Attempt   int32
 	Step      int32
 }
 
 func (q *Queries) KeepAgentRunCheckpoint(ctx context.Context, db DBTX, arg KeepAgentRunCheckpointParams) (int64, error) {
-	result, err := db.Exec(ctx, keepAgentRunCheckpoint, arg.RunID, arg.AccountID, arg.Step)
+	result, err := db.Exec(ctx, keepAgentRunCheckpoint,
+		arg.RunID,
+		arg.AccountID,
+		arg.Attempt,
+		arg.Step,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -18671,8 +18680,9 @@ func (q *Queries) KeepAgentRunCheckpoint(ctx context.Context, db DBTX, arg KeepA
 }
 
 const keepAgentRunRewindImage = `-- name: KeepAgentRunRewindImage :execrows
-UPDATE agent_run_checkpoints SET image_sha256=$1::text, image_bytes=$2::bigint
- WHERE run_id=$3::text::uuid AND account_id=$4::text::uuid AND step=$5::integer
+UPDATE agent_run_checkpoints k SET image_sha256=$1::text, image_bytes=$2::bigint
+ WHERE k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ AND run_id=$3::text::uuid AND account_id=$4::text::uuid AND step=$5::integer
  AND image_key IS NOT NULL
 `
 
@@ -18708,6 +18718,7 @@ UPDATE agent_run_workspaces SET status='kept',
     OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
+        AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=$5::text::uuid AND (f.has_session OR k.has_session))),
   checkpoints_stopped=$6::text
  WHERE run_id=$5::text::uuid AND account_id=$7::text::uuid AND status='saving'
@@ -19880,8 +19891,9 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 const listAgentRunCheckpointsTo = `-- name: ListAgentRunCheckpointsTo :many
 SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
   coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
-  FROM agent_run_checkpoints
+  FROM agent_run_checkpoints k
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND step <= $3::integer
+ AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
  ORDER BY step
 `
 
@@ -19903,8 +19915,8 @@ type ListAgentRunCheckpointsToRow struct {
 	ImageBytes  int64
 }
 
-// A run's checkpoints up to a step, whatever their expiry: those a queued run
-// needs are not deleted.
+// The checkpoints of a run's last attempt up to a step, whatever their
+// expiry: those a queued run needs are not deleted.
 func (q *Queries) ListAgentRunCheckpointsTo(ctx context.Context, db DBTX, arg ListAgentRunCheckpointsToParams) ([]ListAgentRunCheckpointsToRow, error) {
 	rows, err := db.Query(ctx, listAgentRunCheckpointsTo, arg.RunID, arg.AccountID, arg.Step)
 	if err != nil {
@@ -20043,9 +20055,10 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 const listAgentRunSteps = `-- name: ListAgentRunSteps :many
 SELECT c.step, c.expires_at FROM agent_run_checkpoints c
  WHERE c.run_id=$1::text::uuid AND c.account_id=$2::text::uuid
- AND EXISTS (SELECT 1 FROM agent_run_checkpoints f WHERE f.run_id=c.run_id AND f.step=0)
+ AND c.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=c.run_id)
+ AND EXISTS (SELECT 1 FROM agent_run_checkpoints f WHERE f.run_id=c.run_id AND f.attempt=c.attempt AND f.step=0)
  AND NOT EXISTS (SELECT 1 FROM agent_run_checkpoints b
-   WHERE b.run_id=c.run_id AND b.step <= c.step AND (b.status <> 'kept' OR b.expires_at <= now()))
+   WHERE b.run_id=c.run_id AND b.attempt=c.attempt AND b.step <= c.step AND (b.status <> 'kept' OR b.expires_at <= now()))
  ORDER BY c.step
 `
 
@@ -21130,7 +21143,7 @@ func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows 
 }
 
 const listExpiredAgentRunCheckpoints = `-- name: ListExpiredAgentRunCheckpoints :many
-SELECT k.run_id::text AS run_id, k.step, k.storage_key, coalesce(k.image_key, '')::text AS image_key FROM agent_run_checkpoints k
+SELECT k.run_id::text AS run_id, k.attempt, k.step, k.storage_key, coalesce(k.image_key, '')::text AS image_key FROM agent_run_checkpoints k
  WHERE k.expires_at < now() - interval '5 minutes'
  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=k.run_id AND c.from_step IS NOT NULL AND r.state IN ('queued','starting','running'))
@@ -21140,6 +21153,7 @@ SELECT k.run_id::text AS run_id, k.step, k.storage_key, coalesce(k.image_key, ''
 
 type ListExpiredAgentRunCheckpointsRow struct {
 	RunID      string
+	Attempt    int32
 	Step       int32
 	StorageKey string
 	ImageKey   string
@@ -21147,7 +21161,7 @@ type ListExpiredAgentRunCheckpointsRow struct {
 
 // Expired checkpoints no unfinished run goes back to. The five minutes cover
 // an admission that read them just before they expired. Those a lost attempt
-// left wait for their run to end: the next attempt writes the same objects.
+// left wait for their run to end, so an upload it has not finished is over.
 func (q *Queries) ListExpiredAgentRunCheckpoints(ctx context.Context, db DBTX, maxRows int32) ([]ListExpiredAgentRunCheckpointsRow, error) {
 	rows, err := db.Query(ctx, listExpiredAgentRunCheckpoints, maxRows)
 	if err != nil {
@@ -21159,6 +21173,7 @@ func (q *Queries) ListExpiredAgentRunCheckpoints(ctx context.Context, db DBTX, m
 		var i ListExpiredAgentRunCheckpointsRow
 		if err := rows.Scan(
 			&i.RunID,
+			&i.Attempt,
 			&i.Step,
 			&i.StorageKey,
 			&i.ImageKey,
@@ -30305,21 +30320,20 @@ func (q *Queries) ReserveAgentMissionWorkAgain(ctx context.Context, db DBTX, arg
 }
 
 const reserveAgentRunCheckpoint = `-- name: ReserveAgentRunCheckpoint :execrows
-INSERT INTO agent_run_checkpoints (run_id, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
-SELECT r.id, $1::integer, r.account_id, 'saving', $2::text, $3::text, $4::bigint,
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+SELECT r.id, r.attempt, $1::integer, r.account_id, 'saving', $2::text, $3::text, $4::bigint,
   $5::boolean AND ($1::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
+        AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
   coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
-      WHERE first.run_id=r.id AND first.step=0 AND $1::integer > 0),
+      WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND $1::integer > 0),
     now() + make_interval(days=>$6::integer))
   FROM agent_runs r
  WHERE r.id=$7::text::uuid AND r.account_id=$8::text::uuid
  AND r.lease_token=$9::text AND r.state='running'
-ON CONFLICT (run_id, step) DO UPDATE SET status='saving', storage_key=excluded.storage_key, sha256=excluded.sha256,
-  size_bytes=excluded.size_bytes, has_session=excluded.has_session, created_at=now(), expires_at=excluded.expires_at
- WHERE agent_run_checkpoints.expires_at <= now()
+ON CONFLICT (run_id, attempt, step) DO NOTHING
 `
 
 type ReserveAgentRunCheckpointParams struct {
@@ -30337,8 +30351,9 @@ type ReserveAgentRunCheckpointParams struct {
 // Names a checkpoint's object before it is written (ADR-20261224211500), so
 // an upload cut short is still found and deleted. A run's checkpoints expire
 // together. Session files count as a conversation once a model may have
-// answered: from the second call, or when the run itself resumed one. A step
-// of a lost attempt has expired, and the next attempt's takes its place.
+// answered: from the second call, or when the run itself resumed one. Each
+// attempt has its own rows and objects, so a lost one that still writes
+// cannot touch those of the next.
 func (q *Queries) ReserveAgentRunCheckpoint(ctx context.Context, db DBTX, arg ReserveAgentRunCheckpointParams) (int64, error) {
 	result, err := db.Exec(ctx, reserveAgentRunCheckpoint,
 		arg.Step,
@@ -30358,8 +30373,9 @@ func (q *Queries) ReserveAgentRunCheckpoint(ctx context.Context, db DBTX, arg Re
 }
 
 const reserveAgentRunRewindImage = `-- name: ReserveAgentRunRewindImage :execrows
-UPDATE agent_run_checkpoints SET image_key=$1::text
- WHERE run_id=$2::text::uuid AND account_id=$3::text::uuid AND step=$4::integer AND status='kept'
+UPDATE agent_run_checkpoints k SET image_key=$1::text
+ WHERE k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ AND run_id=$2::text::uuid AND account_id=$3::text::uuid AND step=$4::integer AND status='kept'
 `
 
 type ReserveAgentRunRewindImageParams struct {

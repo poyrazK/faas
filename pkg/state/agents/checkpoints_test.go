@@ -5,6 +5,7 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -53,7 +54,7 @@ func TestRunCheckpoints(t *testing.T) {
 	keep := func(runID, lease string, steps ...int) {
 		t.Helper()
 		for _, step := range steps {
-			if err := errors.Join(reserve(runID, lease, step), s.KeepCheckpoint(ctx, account, runID, step)); err != nil {
+			if err := errors.Join(reserve(runID, lease, step), s.KeepCheckpoint(ctx, account, runID, 1, step)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -144,7 +145,7 @@ func TestRunCheckpoints(t *testing.T) {
 		if cp.ImageKey == "i/2" && cp.Step == 2 {
 			images++
 		}
-		if err := s.DeleteCheckpoint(ctx, cp.RunID, cp.Step); err != nil {
+		if err := s.DeleteCheckpoint(ctx, cp); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -156,8 +157,8 @@ func TestRunCheckpoints(t *testing.T) {
 	// the account's own.
 	limit := api.AgentRunWorkspacesKept[api.PlanHobby.PlanIndex()]
 	exec(`DELETE FROM agent_run_checkpoints`)
-	exec(`INSERT INTO agent_run_checkpoints (run_id, step, account_id, status, storage_key, sha256, size_bytes, created_at, expires_at)
-		SELECT r.id, step, r.a, 'kept', 'k', $3, 1, now() - make_interval(mins=>r.i), now() + interval '1 day'
+	exec(`INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, created_at, expires_at)
+		SELECT r.id, 1, step, r.a, 'kept', 'k', $3, 1, now() - make_interval(mins=>r.i), now() + interval '1 day'
 		  FROM (SELECT gen_random_uuid() AS id, a, i FROM generate_series(1, $4::int) i, unnest(ARRAY[$1::uuid, $2::uuid]) a) r, generate_series(0, 1) step`,
 		account, uuid.NewString(), digest, limit)
 	last, lease := start("", nil)
@@ -169,18 +170,29 @@ func TestRunCheckpoints(t *testing.T) {
 	}
 }
 
+// A version without checkpoints keeps the digest it had before there were
+// any, or a redeploy of an unchanged agent would make a new version.
+func TestVersionWithoutCheckpointsKeepsItsDigest(t *testing.T) {
+	for on, want := range map[bool]bool{false: false, true: true} {
+		raw, err := json.Marshal(agents.VersionSpec{Checkpoints: on})
+		if err != nil || strings.Contains(string(raw), "Checkpoints") != want {
+			t.Errorf("checkpoints %v: %s %v", on, raw, err)
+		}
+	}
+}
+
 // Going back to a step leaves the tool calls made after its model call done.
-// The next attempt of a lost run takes the place of the lost one's steps,
-// and nothing it did not take itself can be gone back to.
+// The next attempt of a lost run has its own steps: nothing it did not take
+// itself can be gone back to, and the lost one cannot touch them.
 func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	run := admit(t, s, agents.Admission{}).ID
-	save := func(lease, digit string, steps ...int) {
+	save := func(lease, digit string, attempt int, steps ...int) {
 		t.Helper()
 		for _, step := range steps {
-			cp := agents.SavedCheckpoint{Step: step, Key: "c", SHA256: strings.Repeat(digit, 64), Bytes: 7}
-			if err := errors.Join(s.ReserveCheckpoint(ctx, account, run, lease, cp), s.KeepCheckpoint(ctx, account, run, step)); err != nil {
+			cp := agents.SavedCheckpoint{Step: step, Key: "c/" + digit, SHA256: strings.Repeat(digit, 64), Bytes: 7}
+			if err := errors.Join(s.ReserveCheckpoint(ctx, account, run, lease, cp), s.KeepCheckpoint(ctx, account, run, attempt, step)); err != nil {
 				t.Fatalf("step %d: %v", step, err)
 			}
 		}
@@ -190,7 +202,11 @@ func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
 		dbExec(t, pool, `SELECT append_agent_run_event($1::uuid, $2::uuid, $3, $4::jsonb, 1000)`, run, account, kind, data)
 	}
 	_, lease := startRun(t, s, "node-1")
-	save(lease, "a", 0, 1, 2, 3)
+	save(lease, "a", 1, 0, 1, 2, 3)
+	slow := agents.SavedCheckpoint{Step: 4, Key: "c/a", SHA256: strings.Repeat("a", 64), Bytes: 7}
+	if err := s.ReserveCheckpoint(ctx, account, run, lease, slow); err != nil {
+		t.Fatal(err)
+	}
 	event("model_call", `{"step":1}`)
 	event("tool_finished", `{"tool":"web_fetch"}`)
 	if ok, err := s.RestartRun(ctx, run, lease, agents.LostTransport, api.AgentRunAttemptsMax); err != nil || !ok {
@@ -198,8 +214,15 @@ func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
 	}
 	restartDue(t, pool)
 	_, lease = startRun(t, s, "node-2")
-	save(lease, "b", 0, 1)
-	dbExec(t, pool, `UPDATE agent_run_checkpoints SET expires_at=expires_at-interval '1 hour' WHERE step > 1`)
+	save(lease, "b", 2, 0, 1, 3) // its second call overlapped another
+	slow.Key, slow.SHA256 = "c/b", strings.Repeat("b", 64)
+	if err := s.ReserveCheckpoint(ctx, account, run, lease, slow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepCheckpoint(ctx, account, run, 1, 4); err != nil { // the lost attempt's upload ends now
+		t.Fatal(err)
+	}
+	dbExec(t, pool, `UPDATE agent_run_checkpoints SET expires_at=expires_at-interval '1 hour' WHERE attempt=1`)
 	if due, err := s.ExpiredCheckpoints(ctx); err != nil || len(due) != 0 {
 		t.Errorf("deleting objects the attempt may still write: %+v %v", due, err)
 	}
@@ -210,15 +233,15 @@ func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
 	if err := s.FinishRun(ctx, account, run, lease, agents.Finish{State: agents.StateFailed}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.RunSteps(ctx, account, run); err != nil || !slices.Equal(got.Steps, []int{0, 1}) || time.Until(got.ExpiresAt) < time.Hour {
+	if got, err := s.RunSteps(ctx, account, run); err != nil || !slices.Equal(got.Steps, []int{0, 1, 3}) || time.Until(got.ExpiresAt) < time.Hour {
 		t.Errorf("steps %+v %v", got, err)
 	}
 	var mine int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_checkpoints WHERE run_id=$1 AND sha256=repeat('b', 64)`, run).Scan(&mine); err != nil || mine != 2 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_checkpoints WHERE run_id=$1 AND sha256=repeat('b', 64)`, run).Scan(&mine); err != nil || mine != 4 {
 		t.Errorf("%d steps of the last attempt %v", mine, err)
 	}
-	if due, err := s.ExpiredCheckpoints(ctx); err != nil || len(due) != 2 {
-		t.Errorf("the lost attempt's other steps: %+v %v", due, err)
+	if due, err := s.ExpiredCheckpoints(ctx); err != nil || len(due) != 5 || due[0].Attempt != 1 {
+		t.Errorf("the lost attempt's steps: %+v %v", due, err)
 	}
 }
 

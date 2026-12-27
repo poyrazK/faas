@@ -2023,9 +2023,10 @@ type AgentRunChargeWaiver struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
-// ADR-20261224211500: a run's workspace before each of its model calls. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.
+// ADR-20261224211500: a run's workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.
 type AgentRunCheckpoint struct {
 	RunID       pgtype.UUID
+	Attempt     int32
 	Step        int32
 	AccountID   pgtype.UUID
 	Status      string

@@ -157,7 +157,7 @@ func (s *checkpointSaver) store(ctx context.Context, cp spooledCheckpoint) error
 	ctx, cancel := context.WithTimeout(ctx, workspaceStoreTimeout)
 	defer cancel()
 	claim, w := s.run.claim, s.run.a.workspaces
-	key := agentrunproto.CheckpointKey(claim.AccountID, claim.RunID, cp.Step)
+	key := agentrunproto.CheckpointKey(claim.AccountID, claim.RunID, claim.Attempt, cp.Step)
 	if err := w.Store.ReserveCheckpoint(ctx, claim.AccountID, claim.RunID, claim.LeaseToken, agentstore.SavedCheckpoint{Step: cp.Step, Key: key,
 		SHA256: cp.SHA256, Bytes: cp.Bytes, Session: cp.Session}); err != nil {
 		return err
@@ -168,7 +168,7 @@ func (s *checkpointSaver) store(ctx context.Context, cp spooledCheckpoint) error
 	if err := w.Storage.Put(ctx, key, cp.file); err != nil {
 		return fmt.Errorf("store checkpoint: %w", err)
 	}
-	return w.Store.KeepCheckpoint(ctx, claim.AccountID, claim.RunID, cp.Step)
+	return w.Store.KeepCheckpoint(ctx, claim.AccountID, claim.RunID, claim.Attempt, cp.Step)
 }
 
 // finish waits up to limit for the checkpoints still being stored, and
@@ -185,17 +185,15 @@ func (s *checkpointSaver) finish(limit time.Duration) string {
 		s.cancel()
 		s.queue = nil
 	}
+	if s.file != nil {
+		s.stop(agentrunproto.CheckpointsFailed, s.coming.Step, errors.New("only a part of it arrived"))
+	}
 	return s.reason()
 }
 
 // leave stores what arrived before the run is handed over. One the next
 // agentd would get only the rest of ends them, as one that is not stored.
-func (s *checkpointSaver) leave() {
-	s.finish(checkpointLeaveTimeout)
-	if s.file != nil {
-		s.stop(agentrunproto.CheckpointsFailed, s.coming.Step, errors.New("handed over halfway"))
-	}
-}
+func (s *checkpointSaver) leave() { s.finish(checkpointLeaveTimeout) }
 
 // drop stops storing and removes what is spooled.
 func (s *checkpointSaver) drop() {
@@ -306,6 +304,6 @@ func (a *Agentd) PruneCheckpointsOnce(ctx context.Context) error {
 					return fmt.Errorf("delete step %d of run %s: %w", cp.Step, cp.RunID, err)
 				}
 			}
-			return c.store.DeleteCheckpoint(ctx, cp.RunID, cp.Step)
+			return c.store.DeleteCheckpoint(ctx, cp)
 		})
 }

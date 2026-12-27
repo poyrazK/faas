@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -202,6 +203,27 @@ func TestCheckpointLimits(t *testing.T) {
 	}
 	if _, err := agentrunproto.WriteWorkspaceChanges(io.Discard, dirs, keep(), nil, nil, time.Now()); !errors.Is(err, agentrunproto.ErrWorkspaceTimeout) {
 		t.Fatalf("past the deadline: %v", err)
+	}
+}
+
+// Both states are within the limit of 100 entries, and so is what changed,
+// though the archive names more files than that.
+func TestCheckpointThatReplacesManyFilesIsRestored(t *testing.T) {
+	l := &layers{dirs: workspaceDirs(t)}
+	for i := range 80 {
+		put(t, l.dirs.Work, fmt.Sprintf("old-%d", i), "1", 0o644)
+	}
+	l.take(t)
+	for i := range 80 {
+		if err := os.Remove(filepath.Join(l.dirs.Work, fmt.Sprintf("old-%d", i))); err != nil {
+			t.Fatal(err)
+		}
+		put(t, l.dirs.Work, fmt.Sprintf("new-%d", i), "2", 0o644)
+	}
+	l.take(t)
+	got := l.restore(t, 2)
+	if len(got) != 80 {
+		t.Errorf("restored %d files, want the 80 new ones", len(got))
 	}
 }
 

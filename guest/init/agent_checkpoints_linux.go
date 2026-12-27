@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -50,9 +51,10 @@ type agentCheckpoints struct {
 	used    int64
 	stopped string // why no further checkpoint is taken
 
-	ready chan spooledCheckpoint
-	sent  chan struct{}
-	stop  context.CancelFunc
+	ready  chan spooledCheckpoint
+	unsent string // why some taken were not sent; read once sent is closed
+	sent   chan struct{}
+	stop   context.CancelFunc
 }
 
 type spooledCheckpoint struct {
@@ -86,12 +88,16 @@ func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunpr
 // one stays open gets none: the harness is then in the middle of a step. Nor
 // does one whose results the harness does not write in time.
 func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
+	var results []string
+	if c.session != nil { // before the lock: the body may never end
+		results = c.session.carried(r)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.step++
 	r.Header.Set(api.AgentRunStepHeader, strconv.Itoa(c.step)) // the timeline names the step
 	if c.stopped == "" && c.session != nil {
-		c.session.expect(r)
+		c.session.expect(results)
 	}
 	if c.stopped == "" && c.alone(c.step, api.AgentRunCheckpointOverlapMaxMillis*time.Millisecond) {
 		begun := time.Now()
@@ -183,10 +189,17 @@ func (c *agentCheckpoints) halt(step int, err error) {
 func (c *agentCheckpoints) sendAll(ctx context.Context) {
 	defer close(c.sent)
 	for cp := range c.ready {
-		if ctx.Err() == nil {
-			if err := c.send(ctx, cp.Checkpoint, cp.file); err != nil {
-				c.log.Warn("agent run: send checkpoint", "step", cp.Step, "err", err)
-				c.stop() // the next one would follow a cut archive
+		if c.unsent == "" { // the next one would follow a cut archive
+			err := ctx.Err()
+			if err == nil {
+				err = c.send(ctx, cp.Checkpoint, cp.file)
+			}
+			if err != nil {
+				c.unsent = agentrunproto.CheckpointsFailed
+				if ctx.Err() != nil {
+					c.unsent = agentrunproto.CheckpointsTimeout
+				}
+				c.log.Warn("agent run: send checkpoint", "step", cp.Step, "reason", c.unsent, "err", err)
 			}
 		}
 		dropSpooled(cp.file)
@@ -199,7 +212,7 @@ func dropSpooled(f *os.File) {
 }
 
 // finish waits, for up to wait, until every checkpoint is sent, and returns
-// why the run stopped taking them. The harness must have exited.
+// why the run has none after the last one sent. The harness must have exited.
 func (c *agentCheckpoints) finish(wait time.Duration) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -210,7 +223,7 @@ func (c *agentCheckpoints) finish(wait time.Duration) string {
 	defer timer.Stop()
 	<-c.sent
 	c.stop()
-	return reason
+	return cmp.Or(c.unsent, reason)
 }
 
 // checkpointWriter fails once more than left bytes were written.

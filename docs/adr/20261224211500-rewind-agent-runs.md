@@ -98,8 +98,8 @@ has exited.
   kept. The turn that fixes a refused result (ADR-20261224190100) is part of its
   run, so its model calls are steps like the others.
 - **A lost run that starts again** (ADR-20261224110000) offers the steps of its last
-  attempt only. The restart expires the lost attempt's; the next attempt writes the
-  same objects, so none is deleted before the run ends.
+  attempt only. The restart expires the lost attempt's, and each attempt has rows and
+  objects of its own, so an upload the lost one still finishes changes nothing.
 - **A run handed to another agentd** (ADR-20261225190100) goes on taking checkpoints. The one
   that stops first stores what arrived, for up to 5 s. If one was half sent or is not
   stored by then, the run takes no more.

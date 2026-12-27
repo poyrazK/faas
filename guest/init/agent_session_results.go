@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -19,7 +20,7 @@ type sessionResults struct {
 	home    string
 	paths   []string
 	id      *regexp.Regexp
-	written map[string]bool
+	written map[string]bool // or given up on
 	missing map[string]bool
 	read    map[string]int64 // how much of each file has been searched
 }
@@ -29,8 +30,9 @@ func newSessionResults(key, home string, paths []string) *sessionResults {
 		written: map[string]bool{}, missing: map[string]bool{}, read: map[string]int64{}}
 }
 
-// expect notes the results a model call carries, and leaves its body whole.
-func (s *sessionResults) expect(r *http.Request) {
+// carried reads the results a model call carries, and leaves its body whole.
+// It may wait for the body as long as the harness takes to send it.
+func (s *sessionResults) carried(r *http.Request) (ids []string) {
 	body, err := io.ReadAll(r.Body)
 	rest := io.Reader(bytes.NewReader(body))
 	if err != nil { // the relay meets the same end
@@ -41,14 +43,23 @@ func (s *sessionResults) expect(r *http.Request) {
 		io.Closer
 	}{rest, r.Body}
 	for _, m := range s.id.FindAllSubmatch(body, -1) {
-		if id := string(m[1]); !s.written[id] {
+		ids = append(ids, string(m[1]))
+	}
+	return ids
+}
+
+// expect notes the results the session must hold.
+func (s *sessionResults) expect(ids []string) {
+	for _, id := range ids {
+		if !s.written[id] {
 			s.missing[id] = true
 		}
 	}
 }
 
 // wait returns once the session holds every expected result, or false after
-// limit. What was missing then is not waited for again.
+// limit. What was missing then is not waited for again: every later call
+// carries it too.
 func (s *sessionResults) wait(limit time.Duration) bool {
 	for deadline := time.Now().Add(limit); ; time.Sleep(5 * time.Millisecond) {
 		if len(s.missing) == 0 {
@@ -56,6 +67,7 @@ func (s *sessionResults) wait(limit time.Duration) bool {
 		}
 		s.search()
 		if len(s.missing) > 0 && !time.Now().Before(deadline) {
+			maps.Copy(s.written, s.missing)
 			clear(s.missing)
 			return false
 		}
@@ -95,7 +107,7 @@ func (s *sessionResults) file(root *os.Root, name string) {
 		return
 	}
 	end := bytes.LastIndexByte(added, '\n') + 1 // the rest of a line may still come
-	for _, m := range s.id.FindAllSubmatch(added, -1) {
+	for _, m := range s.id.FindAllSubmatch(added[:end], -1) {
 		s.written[string(m[1])] = true
 		delete(s.missing, string(m[1]))
 	}

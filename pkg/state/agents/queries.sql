@@ -9154,6 +9154,7 @@ UPDATE agent_run_workspaces SET status='kept',
     OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
+        AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND (f.has_session OR k.has_session))),
   checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving'
@@ -9192,23 +9193,23 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 -- Names a checkpoint's object before it is written (ADR-20261224211500), so
 -- an upload cut short is still found and deleted. A run's checkpoints expire
 -- together. Session files count as a conversation once a model may have
--- answered: from the second call, or when the run itself resumed one. A step
--- of a lost attempt has expired, and the next attempt's takes its place.
-INSERT INTO agent_run_checkpoints (run_id, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
-SELECT r.id, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
+-- answered: from the second call, or when the run itself resumed one. Each
+-- attempt has its own rows and objects, so a lost one that still writes
+-- cannot touch those of the next.
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
   sqlc.arg(has_session)::boolean AND (sqlc.arg(step)::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
+        AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
   coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
-      WHERE first.run_id=r.id AND first.step=0 AND sqlc.arg(step)::integer > 0),
+      WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND sqlc.arg(step)::integer > 0),
     now() + make_interval(days=>sqlc.arg(retention_days)::integer))
   FROM agent_runs r
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
-ON CONFLICT (run_id, step) DO UPDATE SET status='saving', storage_key=excluded.storage_key, sha256=excluded.sha256,
-  size_bytes=excluded.size_bytes, has_session=excluded.has_session, created_at=now(), expires_at=excluded.expires_at
- WHERE agent_run_checkpoints.expires_at <= now();
+ON CONFLICT (run_id, attempt, step) DO NOTHING;
 
 -- name: ExpireAgentRunCheckpoints :exec
 -- The next attempt of a lost run takes its own (ADR-20261224110000).
@@ -9217,7 +9218,7 @@ UPDATE agent_run_checkpoints SET expires_at=now()
 
 -- name: KeepAgentRunCheckpoint :execrows
 UPDATE agent_run_checkpoints SET status='kept'
- WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer AND status='saving';
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND attempt=sqlc.arg(attempt)::integer AND step=sqlc.arg(step)::integer AND status='saving';
 
 -- name: ExpireExtraAgentRunCheckpoints :exec
 -- Expires the checkpoints of all but the account's newest runs that have any.
@@ -9228,20 +9229,23 @@ UPDATE agent_run_checkpoints c SET expires_at=now()
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
 
 -- name: AgentRunCheckpointAvailable :one
--- Whether a run can go back to a step: every checkpoint up to it is stored.
+-- Whether a run can go back to a step: every checkpoint its last attempt took
+-- up to there is stored.
 SELECT (coalesce(bool_and(c.status='kept' AND c.expires_at > now()), false)
   AND coalesce(bool_or(c.step=0), false) AND coalesce(bool_or(c.step=sqlc.arg(step)::integer), false))::boolean AS available
   FROM agent_run_checkpoints c
- WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid AND c.step <= sqlc.arg(step)::integer;
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid AND c.step <= sqlc.arg(step)::integer
+ AND c.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=c.run_id);
 
 -- name: ListAgentRunSteps :many
 -- The steps a run can be taken back to: those before the first checkpoint
 -- that is not stored or has expired.
 SELECT c.step, c.expires_at FROM agent_run_checkpoints c
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
- AND EXISTS (SELECT 1 FROM agent_run_checkpoints f WHERE f.run_id=c.run_id AND f.step=0)
+ AND c.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=c.run_id)
+ AND EXISTS (SELECT 1 FROM agent_run_checkpoints f WHERE f.run_id=c.run_id AND f.attempt=c.attempt AND f.step=0)
  AND NOT EXISTS (SELECT 1 FROM agent_run_checkpoints b
-   WHERE b.run_id=c.run_id AND b.step <= c.step AND (b.status <> 'kept' OR b.expires_at <= now()))
+   WHERE b.run_id=c.run_id AND b.attempt=c.attempt AND b.step <= c.step AND (b.status <> 'kept' OR b.expires_at <= now()))
  ORDER BY c.step;
 
 -- name: GetAgentRunCheckpointsStopped :one
@@ -9263,30 +9267,33 @@ SELECT (at.seq IS NOT NULL AND t.dropped = 0)::boolean AS known,
  WHERE t.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListAgentRunCheckpointsTo :many
--- A run's checkpoints up to a step, whatever their expiry: those a queued run
--- needs are not deleted.
+-- The checkpoints of a run's last attempt up to a step, whatever their
+-- expiry: those a queued run needs are not deleted.
 SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
   coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
-  FROM agent_run_checkpoints
+  FROM agent_run_checkpoints k
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step <= sqlc.arg(step)::integer
+ AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
  ORDER BY step;
 
 -- name: ReserveAgentRunRewindImage :execrows
 -- Names a step's input image before it is written, so that it is deleted
 -- with its checkpoint.
-UPDATE agent_run_checkpoints SET image_key=sqlc.arg(image_key)::text
- WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer AND status='kept';
+UPDATE agent_run_checkpoints k SET image_key=sqlc.arg(image_key)::text
+ WHERE k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ AND run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer AND status='kept';
 
 -- name: KeepAgentRunRewindImage :execrows
-UPDATE agent_run_checkpoints SET image_sha256=sqlc.arg(sha256)::text, image_bytes=sqlc.arg(size_bytes)::bigint
- WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer
+UPDATE agent_run_checkpoints k SET image_sha256=sqlc.arg(sha256)::text, image_bytes=sqlc.arg(size_bytes)::bigint
+ WHERE k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ AND run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer
  AND image_key IS NOT NULL;
 
 -- name: ListExpiredAgentRunCheckpoints :many
 -- Expired checkpoints no unfinished run goes back to. The five minutes cover
 -- an admission that read them just before they expired. Those a lost attempt
--- left wait for their run to end: the next attempt writes the same objects.
-SELECT k.run_id::text AS run_id, k.step, k.storage_key, coalesce(k.image_key, '')::text AS image_key FROM agent_run_checkpoints k
+-- left wait for their run to end, so an upload it has not finished is over.
+SELECT k.run_id::text AS run_id, k.attempt, k.step, k.storage_key, coalesce(k.image_key, '')::text AS image_key FROM agent_run_checkpoints k
  WHERE k.expires_at < now() - interval '5 minutes'
  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=k.run_id AND c.from_step IS NOT NULL AND r.state IN ('queued','starting','running'))
@@ -9294,7 +9301,7 @@ SELECT k.run_id::text AS run_id, k.step, k.storage_key, coalesce(k.image_key, ''
  ORDER BY k.expires_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: DeleteAgentRunCheckpoint :exec
-DELETE FROM agent_run_checkpoints WHERE run_id=sqlc.arg(run_id)::text::uuid AND step=sqlc.arg(step)::integer;
+DELETE FROM agent_run_checkpoints WHERE run_id=sqlc.arg(run_id)::text::uuid AND attempt=sqlc.arg(attempt)::integer AND step=sqlc.arg(step)::integer;
 
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;

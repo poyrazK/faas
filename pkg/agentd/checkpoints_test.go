@@ -43,8 +43,8 @@ func newCheckpointFixture(t *testing.T) *checkpointFixture {
 		t.Fatal(err)
 	}
 	f := &checkpointFixture{t: t, pool: pool, store: store, backend: backend, temp: t.TempDir(), fake: &fakeSchedd{workspace: []byte("the end"),
-		steps: []fakeStep{{agentrunproto.Checkpoint{Step: 0}, "start"}, {agentrunproto.Checkpoint{Step: 1, Session: true}, "+one"},
-			{agentrunproto.Checkpoint{Step: 3, Session: true}, "+three"}}}}
+		steps: []fakeStep{{Checkpoint: agentrunproto.Checkpoint{Step: 0}, archive: "start"}, {Checkpoint: agentrunproto.Checkpoint{Step: 1, Session: true}, archive: "+one"},
+			{Checkpoint: agentrunproto.Checkpoint{Step: 3, Session: true}, archive: "+three"}}}}
 	f.replica = f.agentd(true)
 	if _, _, err := store.CreateAgent(context.Background(), account, "coder", "", agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "claude-code"},
 		PromptTemplate: "{{prompt}}", TimeoutSec: 60, KeepWorkspace: true, Checkpoints: true}, 10); err != nil {
@@ -162,7 +162,7 @@ func TestRunGoesBackToACheckpoint(t *testing.T) {
 	if err := f.replica.PruneCheckpointsOnce(ctx); err != nil || f.kept(first.ID) != 0 {
 		t.Fatalf("%d checkpoints left: %v", f.kept(first.ID), err)
 	}
-	for _, key := range []string{agentrunproto.CheckpointKey(account, first.ID, 1), agentrunproto.RewindImageKey(account, first.ID, 3)} {
+	for _, key := range []string{agentrunproto.CheckpointKey(account, first.ID, 1, 1), agentrunproto.RewindImageKey(account, first.ID, 3)} {
 		if _, err := f.backend.Get(ctx, key); !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s is still there: %v", key, err)
 		}
@@ -199,17 +199,24 @@ func TestCheckpointsNeverCostTheRun(t *testing.T) {
 	}
 
 	whole := f.fake.steps
-	f.fake.steps = append(append([]fakeStep{}, whole[:1]...), fakeStep{agentrunproto.Checkpoint{Step: 1, SHA256: "00"}, "bad"}, whole[2])
+	f.fake.steps = append(append([]fakeStep{}, whole[:1]...), fakeStep{Checkpoint: agentrunproto.Checkpoint{Step: 1, SHA256: "00"}, archive: "bad"}, whole[2])
 	run := f.run(f.replica, "", nil)
 	if run.State != agentstore.StateSucceeded || !run.Workspace.Kept || f.kept(run.ID) != 1 || stopped(run.ID) != agentrunproto.CheckpointsFailed {
 		t.Errorf("a damaged checkpoint: %+v kept %d, stopped %q", run, f.kept(run.ID), stopped(run.ID))
+	}
+
+	f.fake.steps = append(append([]fakeStep{}, whole[:2]...), whole[2])
+	f.fake.steps[2].cut = true
+	run = f.run(f.replica, "", nil)
+	if run.State != agentstore.StateSucceeded || f.kept(run.ID) != 2 || stopped(run.ID) != agentrunproto.CheckpointsFailed {
+		t.Errorf("a checkpoint that arrived in part: %+v kept %d, stopped %q", run, f.kept(run.ID), stopped(run.ID))
 	}
 
 	f.fake.steps = whole
 	backend := &failingPut{StorageBackend: f.backend}
 	replica := newAgentdWith(t, f.store, f.fake, func(c *agentd.Config) { c.Checkpoints = true }).
 		WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: backend, TempDir: f.temp})
-	f.fake.running = func(runID string) { backend.key = agentrunproto.CheckpointKey(account, runID, 1) }
+	f.fake.running = func(runID string) { backend.key = agentrunproto.CheckpointKey(account, runID, 1, 1) }
 	run = f.run(replica, "", nil)
 	f.fake.running = nil
 	if run.State != agentstore.StateSucceeded || f.kept(run.ID) != 1 || stopped(run.ID) != agentrunproto.CheckpointsFailed {
@@ -230,7 +237,7 @@ func TestCheckpointsNeverCostTheRun(t *testing.T) {
 	}
 
 	// A step whose object is gone fails the run before it boots.
-	if err := f.backend.Delete(context.Background(), agentrunproto.CheckpointKey(account, lost.ID, 0)); err != nil {
+	if err := f.backend.Delete(context.Background(), agentrunproto.CheckpointKey(account, lost.ID, 1, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if next := f.run(f.replica, lost.ID, stepOf(1)); next.State != agentstore.StateFailed || next.OutcomeCode != "workspace_unavailable" || next.RunningAt != nil {

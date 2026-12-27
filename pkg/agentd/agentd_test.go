@@ -331,6 +331,7 @@ type fakeSchedd struct {
 type fakeStep struct {
 	agentrunproto.Checkpoint
 	archive string
+	cut     bool // the last chunk never comes
 }
 
 func (f *fakeSchedd) sendSteps(stream scheddpb.Schedd_RunAgentServer) {
@@ -343,6 +344,9 @@ func (f *fakeSchedd) sendSteps(stream scheddpb.Schedd_RunAgentServer) {
 		head, _ := json.Marshal(s.Checkpoint)
 		for _, out := range []*scheddpb.AgentRunOutput{{Stream: agentrunproto.StreamCheckpoint, Chunk: head},
 			{Stream: agentrunproto.StreamCheckpointData, Chunk: []byte(s.archive[:2])}, {Stream: agentrunproto.StreamCheckpointData, Chunk: []byte(s.archive[2:])}} {
+			if s.cut && string(out.Chunk) == s.archive[2:] {
+				continue
+			}
 			_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: out}})
 		}
 	}

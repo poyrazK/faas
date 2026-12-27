@@ -27517,6 +27517,7 @@
     "table": "agent_run_checkpoints",
     "columns": [
       "account_id",
+      "attempt",
       "created_at",
       "expires_at",
       "has_session",

@@ -43,11 +43,11 @@ type WorkspaceStore interface {
 	DeleteWorkspace(ctx context.Context, runID string) error
 
 	ReserveCheckpoint(ctx context.Context, accountID, runID, token string, cp agentstore.SavedCheckpoint) error
-	KeepCheckpoint(ctx context.Context, accountID, runID string, step int) error
+	KeepCheckpoint(ctx context.Context, accountID, runID string, attempt, step int) error
 	ReserveRewindImage(ctx context.Context, accountID, runID string, step int, key string) error
 	KeepRewindImage(ctx context.Context, accountID, runID string, step int, sha256 string, bytes int64) error
 	ExpiredCheckpoints(ctx context.Context) ([]agentstore.ExpiredCheckpoint, error)
-	DeleteCheckpoint(ctx context.Context, runID string, step int) error
+	DeleteCheckpoint(ctx context.Context, cp agentstore.ExpiredCheckpoint) error
 }
 
 // Workspaces keeps finished runs' workspaces.

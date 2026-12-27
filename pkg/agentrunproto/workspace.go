@@ -309,10 +309,11 @@ func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout
 }
 
 // layer applies one archive. The limits hold for each: a later one replaces
-// what earlier ones left.
+// what earlier ones left. Removals count on their own, since they may come on
+// top of as many new entries.
 func (x *workspaceReader) layer(archive io.Reader) error {
 	x.tr, x.bytes = tar.NewReader(archive), 0
-	for entries := 1; ; entries++ {
+	for entries, removed := 0, 0; ; {
 		hdr, err := x.tr.Next()
 		if errors.Is(err, io.EOF) {
 			_, err := io.Copy(io.Discard, archive) // up to the next archive
@@ -321,7 +322,12 @@ func (x *workspaceReader) layer(archive io.Reader) error {
 		if err != nil {
 			return fmt.Errorf("agentrunproto: read workspace: %w", err)
 		}
-		if entries > x.limits.MaxEntries {
+		if hdr.PAXRecords[removedRecord] != "" {
+			removed++
+		} else {
+			entries++
+		}
+		if max(entries, removed) > x.limits.MaxEntries {
 			return fmt.Errorf("%w: more than %d entries", ErrWorkspaceTooLarge, x.limits.MaxEntries)
 		}
 		if err := x.entry(hdr); err != nil {
@@ -580,8 +586,8 @@ func ValidWorkspaceKey(key, accountID string) bool {
 
 // CheckpointKey is the storage key of one checkpoint's archive. It is not
 // under InputKeyPrefix: no VM can be given a checkpoint on its own.
-func CheckpointKey(accountID, runID string, step int) string {
-	return "agents/checkpoints/" + accountID + "/" + runID + "/" + strconv.Itoa(step) + ".tar.gz"
+func CheckpointKey(accountID, runID string, attempt, step int) string {
+	return "agents/checkpoints/" + accountID + "/" + runID + "/" + strconv.Itoa(attempt) + "/" + strconv.Itoa(step) + ".tar.gz"
 }
 
 // RewindImageKey is the storage key of the input image that takes a run back

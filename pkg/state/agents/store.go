@@ -187,8 +187,9 @@ type VersionSpec struct {
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
 	// Checkpoints also keeps the workspace before each model call, so a
-	// follow-up run may go back to one. Needs KeepWorkspace.
-	Checkpoints bool
+	// follow-up run may go back to one. Needs KeepWorkspace. omitempty keeps
+	// the digest of the versions stored before it.
+	Checkpoints bool `json:",omitempty"`
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`

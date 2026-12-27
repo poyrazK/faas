@@ -290,7 +290,7 @@ func TestWorkspaceKeysAndRequests(t *testing.T) {
 		"restore a step":         {restore, step, false},
 		"rewind":                 {rewind, step, true},
 		"rewind to a workspace":  {rewind, key, false},
-		"rewind to a checkpoint": {rewind, agentrunproto.CheckpointKey(acct, id, 2), false},
+		"rewind to a checkpoint": {rewind, agentrunproto.CheckpointKey(acct, id, 1, 2), false},
 		"rewind elsewhere":       {rewind, strings.Replace(step, "/2.img", "/../2.img", 1), false},
 		"rewind to no step":      {rewind, strings.Replace(step, "/2.img", "/02.img", 1), false},
 		"checkout":               {checkout, image, true},

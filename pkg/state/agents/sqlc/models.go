@@ -1031,6 +1031,7 @@ type AgentRunChargeWaiver struct {
 
 type AgentRunCheckpoint struct {
 	RunID       pgtype.UUID
+	Attempt     int32
 	Step        int32
 	AccountID   pgtype.UUID
 	Status      string

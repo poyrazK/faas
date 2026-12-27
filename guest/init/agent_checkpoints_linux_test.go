@@ -31,16 +31,27 @@ type checkpointed struct {
 	sent        []agentrunproto.Checkpoint
 	frozen      atomic.Int32
 	freezeErr   error
+	send        func(context.Context, int) error // nil: all are sent
 }
 
 func checkpointRun(t *testing.T, asked agentrunproto.Checkpoints) *checkpointed {
 	t.Helper()
+	return checkpointRunSending(t, asked, nil)
+}
+
+func checkpointRunSending(t *testing.T, asked agentrunproto.Checkpoints, send func(context.Context, int) error) *checkpointed {
+	t.Helper()
 	dir := t.TempDir()
-	c := &checkpointed{work: filepath.Join(dir, "work"), spool: filepath.Join(dir, "spool")}
+	c := &checkpointed{send: send, work: filepath.Join(dir, "work"), spool: filepath.Join(dir, "spool")}
 	c.write(t, "a", "start")
 	req := agentrunproto.Request{Checkpoints: &asked,
 		KeepWorkspace: &agentrunproto.KeepWorkspace{MaxBytes: 1 << 20, MaxExtractedBytes: 1 << 20, MaxEntries: 100, HomePaths: []string{".s"}},
-		SendCheckpoint: func(_ context.Context, cp agentrunproto.Checkpoint, archive io.Reader) error {
+		SendCheckpoint: func(ctx context.Context, cp agentrunproto.Checkpoint, archive io.Reader) error {
+			if c.send != nil {
+				if err := c.send(ctx, cp.Step); err != nil {
+					return err
+				}
+			}
 			if n, _ := io.Copy(io.Discard, archive); n != cp.Bytes {
 				t.Errorf("checkpoint %d: %d bytes, announced %d", cp.Step, n, cp.Bytes)
 			}
@@ -118,17 +129,82 @@ func TestAgentCheckpointsWaitForTheSession(t *testing.T) {
 		return time.Since(begun)
 	}
 	call(`no results`)
-	time.AfterFunc(100*time.Millisecond, func() { write(`{"id":"one"}` + "\n" + `{"tool_use_`); write(`id":"one"}` + "\n") })
+	write(`{"id":"one"}` + "\n" + `{"tool_use_id":"one","content":"the first`) // the line is not whole yet
+	time.AfterFunc(100*time.Millisecond, func() { write(` and the rest"}` + "\n") })
 	if took := call(one); took < 100*time.Millisecond {
 		t.Errorf("went on after %s, before the session was written", took)
 	}
 	call(one + two) // two is never in time
-	write(two + three)
+	if took := call(one + two); took > 500*time.Millisecond {
+		t.Errorf("waited %s again for a result given up on", took)
+	}
+	write(two + three + "\n")
 	if took := call(one + two + three); took > 500*time.Millisecond {
 		t.Errorf("a written session took %s", took)
 	}
-	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 2, 4}) {
+	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 2, 4, 5, 6}) {
 		t.Fatalf("stopped %q, steps %v", reason, steps)
+	}
+}
+
+// A call whose body never ends holds up neither the others nor the end.
+func TestAgentCheckpointsAreNotHeldByAnUnfinishedCall(t *testing.T) {
+	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10, SessionResultKey: "tool_use_id"})
+	body, sender := io.Pipe()
+	stuck, reading, over := modelCall(""), make(chan struct{}), make(chan struct{})
+	stuck.Body = body
+	go func() {
+		defer close(over)
+		c.beforeModelCall(stuck)()
+	}()
+	go func() {
+		_, _ = sender.Write([]byte("{")) // returns once the call is being read
+		close(reading)
+	}()
+	<-reading
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		c.beforeModelCall(modelCall("{}"))()
+		if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1}) {
+			t.Errorf("stopped %q, steps %v", reason, steps)
+		}
+	}()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Error("the run waits for the unfinished call")
+	}
+	_ = sender.Close()
+	<-over
+	<-ended
+}
+
+// Checkpoints that were taken and not sent have a reason too.
+func TestAgentCheckpointsSayWhySomeWereNotSent(t *testing.T) {
+	c := checkpointRunSending(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 2}, func(_ context.Context, step int) error {
+		if step == 1 {
+			return io.ErrClosedPipe
+		}
+		return nil
+	})
+	for range 4 { // past its count as well
+		c.beforeModelCall(modelCall("{}"))()
+	}
+	if reason, steps := c.done(t); reason != agentrunproto.CheckpointsFailed || !slices.Equal(steps, []int{0}) {
+		t.Errorf("a failed send: stopped %q, steps %v", reason, steps)
+	}
+
+	c = checkpointRunSending(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10}, func(ctx context.Context, step int) error {
+		if step == 0 {
+			return nil
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	c.beforeModelCall(modelCall("{}"))()
+	if reason := c.finish(20 * time.Millisecond); reason != agentrunproto.CheckpointsTimeout || len(c.sent) != 1 {
+		t.Errorf("a slow send: stopped %q, sent %d", reason, len(c.sent))
 	}
 }
 

@@ -36,7 +36,7 @@ type Rewind struct {
 // input image was made for its step.
 type ExpiredCheckpoint struct {
 	RunID         string
-	Step          int
+	Attempt, Step int
 	Key, ImageKey string
 }
 
@@ -102,9 +102,9 @@ func (s *Store) ReserveCheckpoint(ctx context.Context, accountID, runID, token s
 	})
 }
 
-// KeepCheckpoint records that a reserved checkpoint is stored.
-func (s *Store) KeepCheckpoint(ctx context.Context, accountID, runID string, step int) error {
-	n, err := s.q.KeepAgentRunCheckpoint(ctx, s.pool, sqlc.KeepAgentRunCheckpointParams{RunID: runID, AccountID: accountID, Step: int32(step)})
+// KeepCheckpoint records that a checkpoint an attempt reserved is stored.
+func (s *Store) KeepCheckpoint(ctx context.Context, accountID, runID string, attempt, step int) error {
+	n, err := s.q.KeepAgentRunCheckpoint(ctx, s.pool, sqlc.KeepAgentRunCheckpointParams{RunID: runID, AccountID: accountID, Attempt: int32(attempt), Step: int32(step)})
 	return oneCheckpoint(n, err, "keep run checkpoint")
 }
 
@@ -143,14 +143,14 @@ func (s *Store) ExpiredCheckpoints(ctx context.Context) ([]ExpiredCheckpoint, er
 	}
 	out := make([]ExpiredCheckpoint, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, ExpiredCheckpoint{RunID: r.RunID, Step: int(r.Step), Key: r.StorageKey, ImageKey: r.ImageKey})
+		out = append(out, ExpiredCheckpoint{RunID: r.RunID, Attempt: int(r.Attempt), Step: int(r.Step), Key: r.StorageKey, ImageKey: r.ImageKey})
 	}
 	return out, nil
 }
 
 // DeleteCheckpoint forgets a checkpoint whose objects are gone.
-func (s *Store) DeleteCheckpoint(ctx context.Context, runID string, step int) error {
-	if err := s.q.DeleteAgentRunCheckpoint(ctx, s.pool, sqlc.DeleteAgentRunCheckpointParams{RunID: runID, Step: int32(step)}); err != nil {
+func (s *Store) DeleteCheckpoint(ctx context.Context, cp ExpiredCheckpoint) error {
+	if err := s.q.DeleteAgentRunCheckpoint(ctx, s.pool, sqlc.DeleteAgentRunCheckpointParams{RunID: cp.RunID, Attempt: int32(cp.Attempt), Step: int32(cp.Step)}); err != nil {
 		return fmt.Errorf("delete run checkpoint: %w", err)
 	}
 	return nil

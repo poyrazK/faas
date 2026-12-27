@@ -2542,6 +2542,7 @@ CREATE TABLE agent_run_continuations (
 );
 CREATE TABLE agent_run_checkpoints (
  run_id uuid NOT NULL,
+ attempt integer NOT NULL,
  step integer NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
@@ -2554,7 +2555,7 @@ CREATE TABLE agent_run_checkpoints (
  image_bytes bigint,
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
- PRIMARY KEY (run_id, step)
+ PRIMARY KEY (run_id, attempt, step)
 );
 CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,
  p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint)

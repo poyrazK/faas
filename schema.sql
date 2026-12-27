@@ -43639,6 +43639,7 @@ CREATE TABLE public.agent_run_charges (
 
 CREATE TABLE public.agent_run_checkpoints (
     run_id uuid NOT NULL,
+    attempt integer NOT NULL,
     step integer NOT NULL,
     account_id uuid NOT NULL,
     status text NOT NULL,
@@ -43651,6 +43652,7 @@ CREATE TABLE public.agent_run_checkpoints (
     image_bytes bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_run_checkpoints_attempt_check CHECK ((attempt > 0)),
     CONSTRAINT agent_run_checkpoints_image_bytes_check CHECK ((image_bytes > 0)),
     CONSTRAINT agent_run_checkpoints_image_check CHECK ((((image_sha256 IS NULL) = (image_bytes IS NULL)) AND ((image_sha256 IS NULL) OR (image_key IS NOT NULL)))),
     CONSTRAINT agent_run_checkpoints_image_key_check CHECK (((char_length(image_key) >= 1) AND (char_length(image_key) <= 512))),
@@ -43667,7 +43669,7 @@ CREATE TABLE public.agent_run_checkpoints (
 -- Name: TABLE agent_run_checkpoints; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.agent_run_checkpoints IS 'ADR-20261224211500: a run''s workspace before each of its model calls. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.';
+COMMENT ON TABLE public.agent_run_checkpoints IS 'ADR-20261224211500: a run''s workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.';
 
 
 --
@@ -87877,7 +87879,7 @@ ALTER TABLE ONLY public.agent_run_charges
 --
 
 ALTER TABLE ONLY public.agent_run_checkpoints
-    ADD CONSTRAINT agent_run_checkpoints_pkey PRIMARY KEY (run_id, step);
+    ADD CONSTRAINT agent_run_checkpoints_pkey PRIMARY KEY (run_id, attempt, step);
 
 
 --

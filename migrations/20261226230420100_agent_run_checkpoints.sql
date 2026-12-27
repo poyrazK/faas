@@ -41,6 +41,7 @@ COMMENT ON COLUMN agent_run_workspaces.checkpoints_stopped IS
 -- deleted them. Every row expires within api.AgentRunWorkspaceRetentionDays.
 CREATE TABLE IF NOT EXISTS agent_run_checkpoints (
     run_id       uuid NOT NULL,
+    attempt      integer NOT NULL CHECK (attempt > 0),
     step         integer NOT NULL CHECK (step >= 0),
     account_id   uuid NOT NULL,
     status       text NOT NULL CHECK (status IN ('saving', 'kept')),
@@ -53,14 +54,14 @@ CREATE TABLE IF NOT EXISTS agent_run_checkpoints (
     image_bytes  bigint CHECK (image_bytes > 0),
     created_at   timestamptz NOT NULL DEFAULT now(),
     expires_at   timestamptz NOT NULL,
-    PRIMARY KEY (run_id, step),
+    PRIMARY KEY (run_id, attempt, step),
     CONSTRAINT agent_run_checkpoints_image_check CHECK (
         (image_sha256 IS NULL) = (image_bytes IS NULL) AND (image_sha256 IS NULL OR image_key IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS agent_run_checkpoints_expires_idx ON agent_run_checkpoints (expires_at);
 CREATE INDEX IF NOT EXISTS agent_run_checkpoints_account_idx ON agent_run_checkpoints (account_id, created_at) WHERE step = 0;
 COMMENT ON TABLE agent_run_checkpoints IS
-    'ADR-20261224211500: a run''s workspace before each of its model calls. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.';
+    'ADR-20261224211500: a run''s workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.';
 
 -- +goose Down
 DROP TABLE IF EXISTS agent_run_checkpoints;
