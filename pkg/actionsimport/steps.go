@@ -19,15 +19,16 @@ const builtInNodeMajor = "22"
 func (c *converter) convertStep(i int, s step) {
 	label := stepLabel(i, s)
 	if s.Uses != "" {
-		c.convertAction(label, s)
+		c.convertAction(i, label, s)
 		return
 	}
 	if strings.TrimSpace(s.Run) == "" {
 		return
 	}
-	run, err := c.runStep(s)
+	run, err := c.runStep(i, s)
 	if err != nil {
 		c.note("%s is left out: %v", label, err)
+		c.unpublished(label, s)
 		return
 	}
 	run.Name = c.stepName(i, s)
@@ -40,22 +41,28 @@ func (c *converter) convertStep(i int, s step) {
 	}
 	c.checkScript(label, s.Run)
 	c.Spec.Steps = append(c.Spec.Steps, run)
+	c.published(s)
 }
 
-func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
+func (c *converter) runStep(i int, s step) (api.SandboxJobStep, error) {
 	var out api.SandboxJobStep
-	condition, err := stepCondition(string(s.If))
+	own, err := c.stepEnv(s)
 	if err != nil {
 		return out, err
 	}
-	out.If = condition
+	c.stepOwn = own
+	status, condition, err := c.condition(string(s.If))
+	c.stepOwn = nil
+	if err != nil {
+		return out, err
+	}
+	if condition = and(c.jobCondition, condition); condition.known && !condition.value {
+		return out, fmt.Errorf("its condition is never true in a sandbox")
+	}
+	out.If = status
 	shell := s.Shell
 	if shell == "" {
 		shell = c.defaults.Run.Shell
-	}
-	dir := s.WorkingDirectory
-	if dir == "" {
-		dir = c.defaults.Run.WorkingDirectory
 	}
 	if err := c.lostIn(s); err != nil {
 		return out, err
@@ -72,34 +79,18 @@ func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
 	default:
 		return out, fmt.Errorf("it uses the shell %q", shell)
 	}
-	var script strings.Builder
-	env, err := c.stepEnv(s)
+	body, err := c.body(s, python)
 	if err != nil {
 		return out, err
 	}
-	for _, v := range env {
-		fmt.Fprintf(&script, "export %s=%s\n", v.name, v.value)
+	env := c.env
+	if !c.envFile { // A loaded file may use the values that the step replaces.
+		env = slices.DeleteFunc(slices.Clone(env), func(v variable) bool {
+			_, replaced := s.Env[v.name]
+			return replaced
+		})
 	}
-	if dir != "" {
-		quoted, err := c.quote(inRepository(dir))
-		if err != nil {
-			return out, err
-		}
-		fmt.Fprintf(&script, "cd %s\n", quoted)
-	}
-	if python {
-		if strings.Contains(s.Run, "${{") {
-			return out, fmt.Errorf("its Python code uses a GitHub expression")
-		}
-		fmt.Fprintf(&script, "exec python3 -c %s", singleQuote(s.Run))
-	} else {
-		body, err := c.script(s.Run)
-		if err != nil {
-			return out, err
-		}
-		script.WriteString(body)
-	}
-	text := c.scriptHead(script.String()) + strings.TrimRight(script.String(), "\n")
+	text := c.assemble(scriptParts{step: s, index: i, env: env, own: own, condition: condition, body: body})
 	if len(text) > api.SandboxMCPCommandArgMaxBytes {
 		return out, fmt.Errorf("its script has %d bytes, and a step holds %d. Move it to a file in the repository and run that file", len(text), api.SandboxMCPCommandArgMaxBytes)
 	}
@@ -107,18 +98,32 @@ func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
 	return out, nil
 }
 
-// scriptHead starts every script. GitHub sets CI, and tools such as test runners
-// watch files without it. A run without a trigger has no matrix values, and a
-// command must not go on with empty ones.
-func (c *converter) scriptHead(script string) string {
-	head := "export CI=true\n"
-	for _, name := range slices.Sorted(maps.Values(c.matrix)) {
-		if strings.Contains(script, "${"+name+"}") {
-			head += `: "${` + name + `:?only a trigger sets the matrix values}"` + "\n"
-			c.NeedsTrigger = true
-		}
+// body converts a step's own script, and the change to its directory.
+func (c *converter) body(s step, python bool) (string, error) {
+	c.own = s.Env
+	defer func() { c.own = nil }()
+	dir := s.WorkingDirectory
+	if dir == "" {
+		dir = c.defaults.Run.WorkingDirectory
 	}
-	return head
+	var out strings.Builder
+	if dir != "" {
+		quoted, err := c.quote(inRepository(dir))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&out, "cd %s\n", quoted)
+	}
+	if python {
+		if strings.Contains(s.Run, "${{") {
+			return "", fmt.Errorf("its Python code uses a GitHub expression")
+		}
+		fmt.Fprintf(&out, "exec python3 -c %s", singleQuote(s.Run))
+		return out.String(), nil
+	}
+	script, err := c.script(s.Run)
+	out.WriteString(script)
+	return out.String(), err
 }
 
 // lostIn refuses a step that names a variable without a value: an empty one
@@ -132,12 +137,9 @@ func (c *converter) lostIn(s step) error {
 	return nil
 }
 
-// stepEnv returns the variables in scope, the step's own last.
+// stepEnv returns the step's own variables.
 func (c *converter) stepEnv(s step) ([]variable, error) {
-	env := slices.DeleteFunc(slices.Clone(c.env), func(v variable) bool {
-		_, own := s.Env[v.name]
-		return own
-	})
+	var env []variable
 	for _, name := range sortedKeys(s.Env) {
 		if !validVariable(name) {
 			return nil, fmt.Errorf("%q is not a valid variable name", name)
@@ -145,6 +147,11 @@ func (c *converter) stepEnv(s step) ([]variable, error) {
 		value, err := c.quote(string(s.Env[name]))
 		if err != nil {
 			return nil, fmt.Errorf("its variable %s: %w", name, err)
+		}
+		for _, v := range env { // Exported before this one, so its old value is gone.
+			if strings.Contains(value, "${"+v.name+"}") {
+				return nil, fmt.Errorf("its variables %s and %s use each other", v.name, name)
+			}
 		}
 		if err := c.matrixClash(name, value); err != nil {
 			return nil, err
@@ -158,41 +165,34 @@ var variablePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func validVariable(name string) bool { return variablePattern.MatchString(name) }
 
-func stepCondition(condition string) (string, error) {
-	condition = strings.TrimSpace(condition)
-	if inner, ok := strings.CutPrefix(condition, "${{"); ok {
-		condition = strings.TrimSpace(strings.TrimSuffix(inner, "}}"))
-	}
-	switch strings.ReplaceAll(condition, " ", "") {
-	case "", "success()", "true":
-		return "", nil
-	case "always()", "!cancelled()", "success()||failure()", "failure()||success()":
-		return api.SandboxJobIfAlways, nil
-	case "failure()":
-		return api.SandboxJobIfFailure, nil
-	}
-	return "", fmt.Errorf("its condition %q is not supported", condition)
-}
-
 var githubFiles = regexp.MustCompile(`GITHUB_[A-Z_]+|RUNNER_[A-Z_]+`)
 
 // checkScript names what a script expects of a GitHub runner.
 func (c *converter) checkScript(label, script string) {
 	var seen []string
 	for _, name := range githubFiles.FindAllString(script, -1) {
-		if !slices.Contains(seen, name) {
+		if !isSet(name) && !slices.Contains(seen, name) {
 			seen = append(seen, name)
 		}
 	}
 	if len(seen) > 0 {
 		c.note("%s uses %s, which a sandbox does not set", label, strings.Join(seen, ", "))
 	}
+	if strings.Contains(script, "::set-output") {
+		c.note("%s uses ::set-output, which is not supported. Write to the file $GITHUB_OUTPUT", label)
+	}
+	if names(script, "GITHUB_STEP_SUMMARY") {
+		c.note("%s writes a summary, which is not shown anywhere", label)
+	}
+	if regexp.MustCompile(`(?m)(^|[;&|(]\s*|\s)git\s+(log|diff|describe|rev-parse|rev-list|show|fetch|merge-base|tag|status|ls-files)\b`).MatchString(script) {
+		c.note("%s uses git. The sandbox has the repository's files without its Git history", label)
+	}
 	if regexp.MustCompile(`\bapt(-get)?\b`).MatchString(script) {
 		c.note("%s uses apt. The default sandbox is Alpine Linux: use \"sudo apk add\", or a template built from Ubuntu", label)
 	}
 }
 
-func (c *converter) convertAction(label string, s step) {
+func (c *converter) convertAction(i int, label string, s step) {
 	action, _, _ := strings.Cut(s.Uses, "@")
 	switch action {
 	case "actions/checkout":
@@ -219,11 +219,11 @@ func (c *converter) convertAction(label string, s step) {
 			c.note("%s: restore-keys is not converted. Only an exact key restores the cache", label)
 		}
 	case "actions/upload-artifact":
-		if err := c.convertArtifact(s); err != nil {
+		if err := c.refused[i]; err != nil { // readSteps converted it.
 			c.note("%s is left out: %v", label, err)
 			return
 		}
-		if condition, err := stepCondition(string(s.If)); s.If != "" && (err != nil || condition != api.SandboxJobIfAlways) {
+		if status, rest, err := c.condition(string(s.If)); s.If != "" && (err != nil || status != api.SandboxJobIfAlways || !rest.known) {
 			c.note("%s: its condition %q is not converted. Every job whose steps ran saves the directory", label, s.If)
 		}
 	default:
@@ -263,19 +263,27 @@ func (c *converter) convertCache(s step) error {
 }
 
 func (c *converter) convertArtifact(s step) error {
+	dirs, err := artifactDirs(s)
+	if err != nil {
+		return err
+	}
+	return c.accept(func(spec *api.CreateSandboxJobRequest) { spec.Artifacts = append(spec.Artifacts, dirs...) })
+}
+
+func artifactDirs(s step) ([]string, error) {
 	dirs := lines(string(s.With["path"]))
 	for i, dir := range dirs {
 		dir, err := repositoryPath(dir)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// A name such as .next is a directory, and out.txt is not.
 		if strings.ContainsAny(dir, "*?[]!") || path.Ext(strings.TrimPrefix(path.Base(dir), ".")) != "" {
-			return fmt.Errorf("a sandbox saves whole directories, not %s", dir)
+			return nil, fmt.Errorf("a sandbox saves whole directories, not %s", dir)
 		}
 		dirs[i] = dir
 	}
-	return c.accept(func(spec *api.CreateSandboxJobRequest) { spec.Artifacts = append(spec.Artifacts, dirs...) })
+	return dirs, nil
 }
 
 var workspacePrefix = regexp.MustCompile(`^\$\{\{\s*github\.workspace\s*\}\}(/|$)`)
