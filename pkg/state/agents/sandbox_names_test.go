@@ -85,7 +85,7 @@ func startSource(t *testing.T, pool *pgxpool.Pool, s *agents.Store) (sb agents.S
 	}
 	var capture string
 	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version, mem_bytes, vmstate_bytes, purpose, uploaded_at)
-		VALUES (gen_random_uuid(), $1, $2, 'node', 'mem', 'vmstate', '1.10.0', 1, 1, 'checkpoint', now()) RETURNING id::text`, sb.ID, account).Scan(&capture); err != nil {
+		VALUES (gen_random_uuid(), $1, $2, 'node', 'snap/sandbox-session-x/captures/c/v2/mem', 'snap/sandbox-session-x/captures/c/v2/vmstate', '1.10.0', 1, 1, 'checkpoint', now()) RETURNING id::text`, sb.ID, account).Scan(&capture); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, capture_id, state, ready_at, kind, preset, ram_mb, network_mode)
