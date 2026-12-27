@@ -68,7 +68,11 @@ crash, every new AI call failed, although systemd had it back within seconds.
 
 - **vmmd waits.** It looks for a gateway for up to 10 seconds
   (`relaywire.DialWindow`). It has not sent the preamble yet, so no gateway has
-  seen the request and trying again cannot repeat or charge it twice.
+  seen the request and trying again cannot repeat or charge it twice. An app
+  that gives up meanwhile is noticed, and its request is dropped rather than
+  sent late. A request over 256 KiB (`outboundRelayReadAhead`) hides that.
+- **Waiting is bounded.** At most 32 of an instance's 64 relay streams wait, and
+  256 on a node. The others get the 503 at once. Rehearsal calls never wait.
 - **vmmd can switch.** `FAAS_VMMD_OUTBOUND_RELAY_TARGET` takes several targets,
   separated by commas, in order of preference. A target that fails is tried last
   for 10 seconds; then one connection tests it and the others return once it

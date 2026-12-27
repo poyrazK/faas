@@ -172,3 +172,19 @@ func TestDialerFailsOverAndReturns(t *testing.T) {
 		}
 	})
 }
+
+func TestDialNowTriesEachGatewayOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := &fakeGateway{}, &fakeGateway{}
+		a.fail(errRefused)
+		b.fail(errRefused)
+		d, _ := newTestDialer(t, a, b)
+		begin := time.Now()
+		if _, err := d.DialNow(t.Context()); !errors.Is(err, errRefused) || time.Since(begin) != 0 {
+			t.Fatalf("err = %v after %s", err, time.Since(begin))
+		}
+		if a.dials.Load() != 1 || b.dials.Load() != 1 {
+			t.Fatalf("dialed %d and %d times", a.dials.Load(), b.dials.Load())
+		}
+	})
+}

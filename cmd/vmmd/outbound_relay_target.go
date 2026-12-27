@@ -28,7 +28,7 @@ type outboundRelayDialer func(context.Context) (net.Conn, error)
 // node-identity outboundd-client leaf; plaintext TCP is refused. An empty
 // target disables the relay, and guest connections are closed at once. One
 // bad target disables it too, so a typo cannot hide behind a working one.
-func outboundRelayTarget(getenv func(string) string, log *slog.Logger) (outboundRelayDialer, error) {
+func outboundRelayTarget(getenv func(string) string, log *slog.Logger) (*relaywire.Dialer, error) {
 	configured := strings.TrimSpace(getenv("FAAS_VMMD_OUTBOUND_RELAY_TARGET"))
 	if configured == "" {
 		return nil, nil
@@ -47,17 +47,13 @@ func outboundRelayTarget(getenv func(string) string, log *slog.Logger) (outbound
 		}
 		gateways = append(gateways, relaywire.Gateway{Name: target, Dial: dial})
 	}
-	dialer, err := relaywire.NewDialer(gateways, func(gateway string, err error) {
+	return relaywire.NewDialer(gateways, func(gateway string, err error) {
 		if err != nil {
 			log.Warn("outbound relay: gateway is not answering", "gateway", gateway, "err", err)
 			return
 		}
 		log.Info("outbound relay: gateway answers again", "gateway", gateway)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return dialer.Dial, nil
 }
 
 func outboundRelayGateway(getenv func(string) string, target string) (outboundRelayDialer, error) {

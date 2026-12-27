@@ -85,7 +85,7 @@ func TestOutboundRelayUnixTargetDialsTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := dial(context.Background())
+	conn, err := dial.Dial(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

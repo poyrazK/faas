@@ -67,20 +67,14 @@ func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
 	defer cancel()
 	var last error
 	for {
-		waiting := false
-		for _, i := range d.order(time.Now()) {
-			conn, err := d.attempt(ctx, i)
-			if err == nil {
-				return conn, nil
-			}
-			if ctx.Err() != nil && last != nil {
-				return nil, last // the earlier failure says more than the deadline
-			}
-			last = fmt.Errorf("relay gateway %s: %w", d.gateways[i].Name, err)
-			var untrusted *tls.CertificateVerificationError
-			waiting = waiting || !errors.As(err, &untrusted)
+		conn, retry, err := d.pass(ctx)
+		if err == nil {
+			return conn, nil
 		}
-		if !waiting {
+		if ctx.Err() == nil || last == nil {
+			last = err // an earlier failure says more than the deadline
+		}
+		if !retry {
 			return nil, last
 		}
 		select {
@@ -89,6 +83,28 @@ func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
 		case <-time.After(dialRetryEvery):
 		}
 	}
+}
+
+// DialNow tries every gateway once.
+func (d *Dialer) DialNow(ctx context.Context) (net.Conn, error) {
+	conn, _, err := d.pass(ctx)
+	return conn, err
+}
+
+// pass tries every gateway once; retry is whether another pass can help.
+func (d *Dialer) pass(ctx context.Context) (conn net.Conn, retry bool, last error) {
+	for _, i := range d.order(time.Now()) {
+		conn, err := d.attempt(ctx, i)
+		if err == nil {
+			return conn, false, nil
+		}
+		if last == nil || ctx.Err() == nil {
+			last = fmt.Errorf("relay gateway %s: %w", d.gateways[i].Name, err)
+		}
+		var untrusted *tls.CertificateVerificationError
+		retry = retry || !errors.As(err, &untrusted)
+	}
+	return nil, retry, last
 }
 
 func (d *Dialer) attempt(ctx context.Context, i int) (net.Conn, error) {
