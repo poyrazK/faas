@@ -65,6 +65,7 @@ native_e2e_phase_files() {
       project_progressive_concurrent_metal_test.go \
       project_rollback_retention_metal_test.go \
       project_release_secrets_metal_test.go \
+      project_release_start_metal_test.go \
       queue_push_parallel_metal_test.go \
       dev_loop_metal_test.go \
       dev_watch_metal_test.go \

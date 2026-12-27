@@ -703,3 +703,22 @@ func TestCodeRunStreamFallsBackForAnOlderGuest(t *testing.T) {
 		t.Fatalf("guest requests = %+v", seen)
 	}
 }
+
+// The guest applies a command's output cap, but it runs the customer's code
+// as root: the gateway must not buffer whatever a guest sends.
+func TestExecBuffersNoMoreThanTheOutputCap(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, placed()),
+		strings.NewReader(`{"cmd":"echo hi","max_output_bytes":8}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	var got sandboxdata.ExecResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	// The fake guest ignores the cap and sends the whole command line.
+	if got.Stdout != "/bin/sh " || !got.OutputTruncated {
+		t.Fatalf("stdout = %q, truncated %v; want the first 8 bytes, truncated", got.Stdout, got.OutputTruncated)
+	}
+}
