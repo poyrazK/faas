@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -137,6 +139,44 @@ func waitLoaded(t *testing.T, v *SandboxVolumes, sandbox string) {
 			t.Fatal("the volume did not finish loading")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The journal of a loading volume is replayed by the real e2fsck, with no
+// terminal and without loading the rest.
+func TestReplayJournalOfALoadingVolume(t *testing.T) {
+	for _, tool := range []string{"mkfs.ext4", "e2fsck"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(err)
+		}
+	}
+	node := NewSandboxVolumes(t.TempDir())
+	path, err := node.Path(backupAccount, backupSandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mkfs.ext4", "-q", "-F", path, "64M").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.WriteFile(path+volumeLoadingSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run, args := node.run, ""
+	node.run = func(ctx context.Context, name string, a ...string) ([]byte, error) {
+		args = strings.Join(a, " ")
+		return run(ctx, name, a...)
+	}
+	for _, loading := range []bool{true, false} {
+		if err := node.ReplayJournal(context.Background(), backupAccount, backupSandbox); err != nil {
+			t.Fatalf("loading %v: %v", loading, err)
+		}
+		if strings.Contains(args, "journal_only") != loading {
+			t.Fatalf("loading %v: e2fsck %s", loading, args)
+		}
+		_ = os.Remove(path + volumeLoadingSuffix)
 	}
 }
 

@@ -305,10 +305,10 @@ func (v *SandboxVolumes) ReplayJournal(ctx context.Context, accountID, sandboxID
 		return err
 	}
 	args := []string{"-p", "-f", path}
-	if v.loader.at(path) != nil {
+	if v.Loading(accountID, sandboxID) {
 		// A full check reads the metadata of the whole volume, which would
 		// be downloaded first. The journal alone makes it consistent.
-		args = []string{"-E", "journal_only", path}
+		args = []string{"-p", "-E", "journal_only", path}
 	}
 	if out, err := v.run(ctx, "e2fsck", args...); err != nil {
 		var exit *exec.ExitError
