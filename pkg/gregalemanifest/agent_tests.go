@@ -19,10 +19,13 @@ type AgentTestConfig struct {
 	// Inputs is the run's inputs, or the path of a JSON file that holds them.
 	Inputs any `yaml:"inputs,omitempty"`
 	// Checkout is the commit the run starts from, as owner/repo@commit.
-	Checkout   string                  `yaml:"checkout,omitempty"`
-	Expect     []AgentTestExpectConfig `yaml:"expect,omitempty"`
-	AllowTools []string                `yaml:"allow_tools,omitempty"`
-	Advisory   bool                    `yaml:"advisory,omitempty"`
+	Checkout string `yaml:"checkout,omitempty"`
+	// PullRequest is the number of the pull request the run is about, in the
+	// checkout's repository.
+	PullRequest int64                   `yaml:"pull_request,omitempty"`
+	Expect      []AgentTestExpectConfig `yaml:"expect,omitempty"`
+	AllowTools  []string                `yaml:"allow_tools,omitempty"`
+	Advisory    bool                    `yaml:"advisory,omitempty"`
 
 	// inputs is what Inputs holds once its file is read (ResolveAgents).
 	inputs json.RawMessage
@@ -79,6 +82,12 @@ func (t *AgentTestConfig) validate(a *AgentConfig) error {
 	}
 	if _, err := t.checkout(); err != nil {
 		return err
+	}
+	if t.PullRequest < 0 {
+		return errors.New("pull_request must be the number of a pull request")
+	}
+	if t.PullRequest > 0 && t.Checkout == "" {
+		return errors.New("pull_request needs checkout, the commit of the pull request to test with")
 	}
 	for _, tool := range t.AllowTools {
 		if !a.usable(tool) {
@@ -176,7 +185,7 @@ func (a *AgentConfig) AgentTests() ([]api.AgentTest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tests.%s: %w", t.Name, err)
 		}
-		out = append(out, api.AgentTest{Name: t.Name, Inputs: t.inputs, Checkout: checkout, Expect: expect,
+		out = append(out, api.AgentTest{Name: t.Name, Inputs: t.inputs, Checkout: checkout, PullRequest: t.PullRequest, Expect: expect,
 			AllowTools: slices.Sorted(slices.Values(t.AllowTools)), Advisory: t.Advisory})
 	}
 	return out, nil

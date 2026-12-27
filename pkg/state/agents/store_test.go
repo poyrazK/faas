@@ -268,6 +268,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
+		// ADR-20261225073835: a run's claim reads the mission task it works on.
+		"20261227143718200_agent_mission_task_records.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql",
@@ -275,6 +277,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
+		// ADR-20261226103000: OpenTelemetry destinations and their queue.
+		"20261227143748100_sandbox_telemetry_export.sql",
 		// ADR-20261226090000: browser recipes and the runs that repeat them.
 		"20261226161953100_sandbox_browser_recipes.sql",
 		// ADR-20261226110000: batches and schedules of browser runs.

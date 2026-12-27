@@ -76,7 +76,14 @@ func TestAddPullRequest(t *testing.T) {
 			if tc.files == 0 {
 				return
 			}
-			var file pullRequestFile
+			var file struct {
+				Number          int64  `json:"number"`
+				Title           string `json:"title"`
+				Description     string `json:"description"`
+				HeadSHA         string `json:"head_sha"`
+				Diff            string `json:"diff"`
+				CheckoutMatches bool   `json:"checkout_matches"`
+			}
 			if err := json.Unmarshal(added[0].Content, &file); err != nil || added[0].Path != "pull_request.json" || file.Diff != tc.state ||
 				file.Title != "Fix it" || file.Description != "why" || file.Number != 7 || file.HeadSHA != tc.pr.HeadSHA || file.CheckoutMatches != (tc.pr.HeadSHA == commit) {
 				t.Fatalf("%s %+v %v", added[0].Path, file, err)
@@ -85,6 +92,16 @@ func TestAddPullRequest(t *testing.T) {
 				t.Fatalf("diff %+v", added[1])
 			}
 		})
+	}
+
+	// A test case and a replay keep the commit they name.
+	for trigger, exact := range map[string]bool{api.AgentRunTriggerTest: true, api.AgentRunTriggerDev: true, "api": false} {
+		c, f := claim, &fakePullRequests{pr: pr}
+		c.Trigger = trigger
+		(&Agentd{log: slog.New(slog.DiscardHandler)}).WithPullRequests(f).addPullRequest(context.Background(), c, &agentrunproto.Request{})
+		if f.query.HeadSHA != commit || f.query.ExactHead != exact {
+			t.Fatalf("%s: query %+v", trigger, f.query)
+		}
 	}
 
 	// Another repository's checkout says nothing about the pull request's

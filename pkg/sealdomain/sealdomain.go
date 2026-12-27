@@ -213,6 +213,8 @@ var registry = []Spec{
 		cols("alert_channel_stand_downs", "pagerduty_target_sealed"),
 		cols("notification_channels", "target_sealed"),
 		cols("analytics_export_destinations", "secret_sealed"),
+		// ADR-20261226103000: OTLP headers, sealed by apid, opened by meterd to deliver.
+		cols("sandbox_telemetry_destinations", "headers_sealed"),
 		cols("mcp_readiness_pagerduty_policies", "integration_key_sealed"),
 		cols("mcp_readiness_fallback_policies", "integration_key_sealed", "webhook_secret_sealed"),
 	)},
