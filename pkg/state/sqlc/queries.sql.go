@@ -64615,14 +64615,15 @@ func (q *Queries) LockAnomalyAlertEnvironment(ctx context.Context, db DBTX, arg 
 
 const lockAppConfigAccount = `-- name: LockAppConfigAccount :one
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE) owner_account ON true
 WHERE n.id = $1::uuid
-FOR UPDATE OF n
+FOR NO KEY UPDATE OF n
 `
 
 // App UPDATE triggers lock their parent account. Acquire it before the app
 // row so account/app foreign-key writers cannot form a reverse lock cycle.
 // The parent is a resource namespace (#4882), locked after any account row.
+// FOR NO KEY UPDATE for the reason LockTrafficPolicyAccount gives.
 func (q *Queries) LockAppConfigAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, lockAppConfigAccount, accountID)
 	var id pgtype.UUID
@@ -70994,14 +70995,18 @@ func (q *Queries) LockTrafficDeploymentApp(ctx context.Context, db DBTX, deploym
 
 const lockTrafficPolicyAccount = `-- name: LockTrafficPolicyAccount :one
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE NOWAIT) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE NOWAIT) owner_account ON true
 WHERE n.id = $1::uuid
-FOR UPDATE OF n NOWAIT
+FOR NO KEY UPDATE OF n NOWAIT
 `
 
 // Acquire before app/FK locks so different apps and shared presets serialize.
 // Owners are resource namespaces (#4882): an organization has no account row,
 // so the namespace row is the lock, after an account's own row when one exists.
+// FOR NO KEY UPDATE, not FOR UPDATE: a request journal insert takes KEY SHARE
+// on its app and then the namespace, so a mutation that held the namespace and
+// waited for the app deadlocked with it, over and over under steady traffic
+// (ADR-20261223170000). Every other mutation still conflicts.
 func (q *Queries) LockTrafficPolicyAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, lockTrafficPolicyAccount, accountID)
 	var id pgtype.UUID
