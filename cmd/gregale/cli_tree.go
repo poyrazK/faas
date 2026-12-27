@@ -539,6 +539,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
+	// ADR-20261218233807 am. 11: checks on pull requests that change a package.
+	{"agent package check delete", "agent-contexts package git checks off"},
+	{"agent package check", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
 	{"agent context version list", "agent-contexts versions"},
 	{"agent context outcome set", "agent-contexts runs outcome"},
