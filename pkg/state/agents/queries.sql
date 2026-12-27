@@ -649,7 +649,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
+  r.github_repository, r.github_number, r.github_installation_id, r.trigger, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
@@ -4286,7 +4286,7 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
        COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes,
-       COALESCE(t.merge_result,false)::boolean AS merge_result
+       COALESCE(t.merge_result,false)::boolean AS merge_result, COALESCE(t.skip_failure_email,false)::boolean AS skip_failure_email
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -4298,18 +4298,18 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result,skip_failure_email)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[],
         sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests),
         sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz,
-        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow),sqlc.arg(changes)::jsonb,sqlc.arg(merge_result))
+        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow),sqlc.arg(changes)::jsonb,sqlc.arg(merge_result),sqlc.arg(skip_failure_email))
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
     matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes,
-    merge_result=excluded.merge_result, updated_at=now();
+    merge_result=excluded.merge_result, skip_failure_email=excluded.skip_failure_email, updated_at=now();
 
 -- name: DeleteSandboxJobTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
@@ -4530,6 +4530,78 @@ UPDATE sandbox_job_pull_request_runs SET
     recorded_at=CASE WHEN recheck AND stop_reason<>'' THEN now() ELSE recorded_at END,
     stop_reason='', claim=NULL, next_at=now(), updated_at=now()
 WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state<>'done';
+
+-- name: RecordSandboxJobBranchHealth :execrows
+-- Compares each push branch and schedule that had a run in the last day with its
+-- newest commit whose runs have all ended, and records a change with the email it
+-- is due. One failed combination fails the commit. A commit that was replaced,
+-- cancelled or changed none of the paths says nothing. A schedule whose last slot
+-- could not start is failing too. The first pass needs no row. An email that was
+-- already tried may have arrived, so its change stands until it settles.
+WITH branches AS (
+ SELECT DISTINCT account_id, name, repository_id, event, branch FROM sandbox_job_pull_request_runs
+ WHERE state='done' AND updated_at>now()-interval '1 day' AND branch<>''
+), commits AS (
+ SELECT r.account_id, r.name, r.repository_id, r.event, r.branch, r.head_sha, max(r.recorded_at) AS recorded_at, max(r.updated_at) AS ended_at,
+   bool_or(r.result IN ('failure','timed_out','action_required')) AS failed
+ FROM branches b JOIN sandbox_job_pull_request_runs r ON r.account_id=b.account_id AND r.name=b.name AND r.repository_id=b.repository_id
+   AND r.event=b.event AND r.pull_number=0 AND r.branch=b.branch
+ GROUP BY r.account_id, r.name, r.repository_id, r.event, r.branch, r.head_sha
+ HAVING bool_and(r.state='done') AND (bool_or(r.result IN ('failure','timed_out','action_required'))
+   OR bool_and(r.result='success') AND bool_or(r.reason<>'paths_unchanged'))
+), latest AS (
+ SELECT DISTINCT ON (account_id, name, repository_id, event, branch) * FROM commits
+ ORDER BY account_id, name, repository_id, event, branch, recorded_at DESC, head_sha
+), verdicts AS (
+ SELECT l.account_id, l.name, l.repository_id, l.event, l.branch, l.head_sha, l.ended_at, l.failed
+ FROM latest l JOIN sandbox_job_pull_request_triggers t ON t.account_id=l.account_id AND t.name=l.name AND t.repository_id=l.repository_id
+ WHERE NOT t.skip_failure_email AND CASE WHEN l.event='push' THEN l.branch=ANY(t.push_branches)
+   ELSE l.branch=t.schedule_branch AND NOT (t.schedule_error<>'' AND t.schedule_try_at=t.schedule_next_at) END
+ UNION ALL
+ SELECT t.account_id, t.name, t.repository_id, 'schedule', t.schedule_branch, '', now(), true
+ FROM sandbox_job_pull_request_triggers t
+ WHERE NOT t.skip_failure_email AND t.schedule_cron<>'' AND t.schedule_error NOT IN ('','account_inactive') AND t.schedule_try_at=t.schedule_next_at
+)
+INSERT INTO sandbox_job_branch_health AS h (account_id,name,repository_id,event,branch,head_sha,state,notice)
+SELECT v.account_id, v.name, v.repository_id, v.event, v.branch, v.head_sha, CASE WHEN v.failed THEN 'failing' ELSE 'passing' END, 'pending'
+FROM verdicts v LEFT JOIN sandbox_job_branch_health o ON o.account_id=v.account_id AND o.name=v.name AND o.repository_id=v.repository_id
+  AND o.event=v.event AND o.branch=v.branch
+WHERE CASE WHEN v.failed THEN o.state IS DISTINCT FROM 'failing' ELSE o.state='failing' AND v.ended_at>o.changed_at END
+ON CONFLICT (account_id,name,repository_id,event,branch) DO UPDATE SET state=excluded.state, head_sha=excluded.head_sha, changed_at=now(),
+  notice=CASE WHEN excluded.state='failing' OR h.notice='sent' THEN 'pending' ELSE 'none' END,
+  due_at=CASE WHEN excluded.state='failing' THEN GREATEST(now(),h.failing_notice_at+make_interval(secs=>sqlc.arg(spacing_seconds)::int)) ELSE now() END,
+  attempts=0, subject='', body=''
+WHERE h.state<>excluded.state AND NOT (h.notice='pending' AND h.attempts>0);
+
+-- name: ClaimSandboxJobBranchNotice :one
+WITH due AS (
+ SELECT account_id, name, repository_id, event, branch FROM sandbox_job_branch_health
+ WHERE notice='pending' AND due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_job_branch_health h SET attempts=h.attempts+1, due_at=now()+make_interval(secs=>sqlc.arg(claim_seconds)::int)
+FROM due d JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
+WHERE h.account_id=d.account_id AND h.name=d.name AND h.repository_id=d.repository_id AND h.event=d.event AND h.branch=d.branch
+RETURNING h.account_id::text AS account_id, h.name, h.repository_id, t.repository, h.event, h.branch, h.head_sha, h.state, h.changed_at, h.attempts, h.subject, h.body,
+  t.schedule_error, (t.skip_failure_email OR t.repository_id<>h.repository_id)::boolean AS skip;
+
+-- name: ListSandboxJobBranchFailures :many
+SELECT r.matrix, r.workflow, r.result::text AS result, r.reason, COALESCE(r.job_id::text,'')::text AS job_id, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id
+FROM sandbox_job_pull_request_runs r
+WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.name=sqlc.arg(name) AND r.repository_id=sqlc.arg(repository_id) AND r.event=sqlc.arg(event)
+  AND r.pull_number=0 AND r.branch=sqlc.arg(branch) AND r.head_sha=sqlc.arg(head_sha) AND r.result IN ('failure','timed_out','action_required')
+ORDER BY r.matrix;
+
+-- name: SaveSandboxJobBranchNotice :execrows
+UPDATE sandbox_job_branch_health SET subject=sqlc.arg(subject), body=sqlc.arg(body)
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name) AND repository_id=sqlc.arg(repository_id) AND event=sqlc.arg(event)
+  AND branch=sqlc.arg(branch) AND changed_at=sqlc.arg(changed_at)::timestamptz AND attempts=sqlc.arg(attempts)::int AND notice='pending';
+
+-- name: FinishSandboxJobBranchNotice :execrows
+-- A pending result is another try after the delay.
+UPDATE sandbox_job_branch_health SET notice=sqlc.arg(notice), due_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::int),
+  failing_notice_at=CASE WHEN sqlc.arg(notice)::text='sent' AND state='failing' THEN now() ELSE failing_notice_at END
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name) AND repository_id=sqlc.arg(repository_id) AND event=sqlc.arg(event)
+  AND branch=sqlc.arg(branch) AND changed_at=sqlc.arg(changed_at)::timestamptz AND attempts=sqlc.arg(attempts)::int AND notice='pending';
 
 -- name: PruneSandboxJobPullRequestRuns :exec
 -- A record outlives its job, and GitHub's redeliveries when it had no job.
@@ -7119,7 +7191,7 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id;
 -- ADR-20261223230500 §6: a session a one-call run opened ends with the run.
 -- A queued one has no VM, so it closes here.
 UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
-  outcome_message = 'the browser run that opened this session ended', closed_at = now(), updated_at = now()
+  outcome_message = 'the run that opened this session ended', closed_at = now(), updated_at = now()
  WHERE sb.state = 'queued' AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
    WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'));
 
@@ -7128,7 +7200,7 @@ UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
 -- session_ids narrows the pass to the sessions a replica holds; empty is
 -- every live session.
 UPDATE sandbox_sessions sb SET close_requested_at = now(), close_reason_code = 'run_ended',
-  close_reason_message = 'the browser run that opened this session ended', updated_at = now()
+  close_reason_message = 'the run that opened this session ended', updated_at = now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting', 'ready', 'frozen')
  AND (cardinality(sqlc.arg(session_ids)::text[]) = 0 OR sb.id = ANY(sqlc.arg(session_ids)::text[]::uuid[]))
  AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r

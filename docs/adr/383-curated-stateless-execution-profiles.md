@@ -1,6 +1,6 @@
 # ADR-383: Curated dependency profiles for stateless executions
 
-- **Status:** accepted
+- **Status:** accepted; amendment 1 (2026-12-27): production on AWS evidence
 - **Date:** 2026-09-30
 - **Decision:** Add immutable, platform-built dependency profiles to disposable Runs.
 - **Why:** Agents need numerical and tabular tools without installing dependencies on each run.
@@ -71,3 +71,16 @@ allocation. Measure total shared-base residency, cold/warm startup latency, and
 peak guest memory on native x86_64 Linux KVM before enabling production.
 `make test-metal` and `make leakcheck` remain release gates. Local interpreter
 tests and cross-compilation do not establish VM isolation or performance.
+
+## Amendment 1 (2026-12-27): production on AWS evidence, measured after the rollout
+
+The owner accepted the virtualized AWS test host's evidence for turning
+`python-data-v1` on in production, as for the code-runs beta (ADR-171 amendment
+10). The [`python-data` cohort](../ops/evidence/20261224-run-data-warm-template/README.md)
+passed there with no leaks: 0.2–0.4 s restored, 2–6 s cold.
+
+The bare-metal numbers this ADR asked for beforehand are taken on the production
+nodes right after the rollout instead: cold and restored latency, peak guest
+memory and shared-base residency. If data runs fail or do not fit the default
+shape there, `faas_code_runs_python_data` goes back to `false`. General
+availability still needs the bare-metal numbers.

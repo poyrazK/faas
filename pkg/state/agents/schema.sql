@@ -1242,10 +1242,32 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     workflow text NOT NULL DEFAULT '',
     changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
     merge_result boolean NOT NULL DEFAULT false,
+    skip_failure_email boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
 );
+
+-- Whether a trigger's push branch or schedule passes, and the email about it.
+CREATE TABLE sandbox_job_branch_health (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    repository_id bigint NOT NULL CHECK (repository_id > 0),
+    event text NOT NULL CHECK (event IN ('push','schedule')),
+    branch text NOT NULL CHECK (branch <> ''),
+    head_sha text NOT NULL,
+    state text NOT NULL CHECK (state IN ('failing','passing')),
+    changed_at timestamptz NOT NULL DEFAULT now(),
+    notice text NOT NULL CHECK (notice IN ('none','pending','sent','skipped','failed')),
+    due_at timestamptz NOT NULL DEFAULT now(),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    subject text NOT NULL DEFAULT '',
+    body text NOT NULL DEFAULT '',
+    failing_notice_at timestamptz,
+    PRIMARY KEY (account_id, name, repository_id, event, branch),
+    FOREIGN KEY (account_id, name) REFERENCES sandbox_job_pull_request_triggers(account_id, name) ON DELETE CASCADE
+);
+CREATE INDEX sandbox_job_branch_health_due_idx ON sandbox_job_branch_health (due_at) WHERE notice = 'pending';
 
 CREATE TABLE sandbox_job_pull_request_runs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

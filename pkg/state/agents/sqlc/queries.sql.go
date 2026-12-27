@@ -6543,6 +6543,57 @@ func (q *Queries) ClaimSandboxJob(ctx context.Context, db DBTX, arg ClaimSandbox
 	return i, err
 }
 
+const claimSandboxJobBranchNotice = `-- name: ClaimSandboxJobBranchNotice :one
+WITH due AS (
+ SELECT account_id, name, repository_id, event, branch FROM sandbox_job_branch_health
+ WHERE notice='pending' AND due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_job_branch_health h SET attempts=h.attempts+1, due_at=now()+make_interval(secs=>$1::int)
+FROM due d JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
+WHERE h.account_id=d.account_id AND h.name=d.name AND h.repository_id=d.repository_id AND h.event=d.event AND h.branch=d.branch
+RETURNING h.account_id::text AS account_id, h.name, h.repository_id, t.repository, h.event, h.branch, h.head_sha, h.state, h.changed_at, h.attempts, h.subject, h.body,
+  t.schedule_error, (t.skip_failure_email OR t.repository_id<>h.repository_id)::boolean AS skip
+`
+
+type ClaimSandboxJobBranchNoticeRow struct {
+	AccountID     string
+	Name          string
+	RepositoryID  int64
+	Repository    string
+	Event         string
+	Branch        string
+	HeadSha       string
+	State         string
+	ChangedAt     pgtype.Timestamptz
+	Attempts      int32
+	Subject       string
+	Body          string
+	ScheduleError string
+	Skip          bool
+}
+
+func (q *Queries) ClaimSandboxJobBranchNotice(ctx context.Context, db DBTX, claimSeconds int32) (ClaimSandboxJobBranchNoticeRow, error) {
+	row := db.QueryRow(ctx, claimSandboxJobBranchNotice, claimSeconds)
+	var i ClaimSandboxJobBranchNoticeRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.Name,
+		&i.RepositoryID,
+		&i.Repository,
+		&i.Event,
+		&i.Branch,
+		&i.HeadSha,
+		&i.State,
+		&i.ChangedAt,
+		&i.Attempts,
+		&i.Subject,
+		&i.Body,
+		&i.ScheduleError,
+		&i.Skip,
+	)
+	return i, err
+}
+
 const claimSandboxJobPullRequestCheck = `-- name: ClaimSandboxJobPullRequestCheck :one
 WITH open_run AS (
  SELECT id FROM sandbox_job_pull_request_runs WHERE state<>'done'
@@ -7400,7 +7451,7 @@ func (q *Queries) CloseQueuedSandboxSessionsOfEndedRuns(ctx context.Context, db 
 
 const closeQueuedSessionsOfEndedOneCallRuns = `-- name: CloseQueuedSessionsOfEndedOneCallRuns :execrows
 UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
-  outcome_message = 'the browser run that opened this session ended', closed_at = now(), updated_at = now()
+  outcome_message = 'the run that opened this session ended', closed_at = now(), updated_at = now()
  WHERE sb.state = 'queued' AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
    WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'))
 `
@@ -12328,6 +12379,44 @@ func (q *Queries) FinishSandboxBrowserChallenge(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const finishSandboxJobBranchNotice = `-- name: FinishSandboxJobBranchNotice :execrows
+UPDATE sandbox_job_branch_health SET notice=$1, due_at=now()+make_interval(secs=>$2::int),
+  failing_notice_at=CASE WHEN $1::text='sent' AND state='failing' THEN now() ELSE failing_notice_at END
+WHERE account_id=$3::text::uuid AND name=$4 AND repository_id=$5 AND event=$6
+  AND branch=$7 AND changed_at=$8::timestamptz AND attempts=$9::int AND notice='pending'
+`
+
+type FinishSandboxJobBranchNoticeParams struct {
+	Notice       string
+	DelaySeconds int32
+	AccountID    string
+	Name         string
+	RepositoryID int64
+	Event        string
+	Branch       string
+	ChangedAt    pgtype.Timestamptz
+	Attempts     int32
+}
+
+// A pending result is another try after the delay.
+func (q *Queries) FinishSandboxJobBranchNotice(ctx context.Context, db DBTX, arg FinishSandboxJobBranchNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSandboxJobBranchNotice,
+		arg.Notice,
+		arg.DelaySeconds,
+		arg.AccountID,
+		arg.Name,
+		arg.RepositoryID,
+		arg.Event,
+		arg.Branch,
+		arg.ChangedAt,
+		arg.Attempts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishSandboxJobPullRequestRun = `-- name: FinishSandboxJobPullRequestRun :execrows
 UPDATE sandbox_job_pull_request_runs SET
     state=CASE WHEN recheck AND stop_reason<>'' THEN 'waiting' ELSE 'done' END,
@@ -13045,7 +13134,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
+  r.github_repository, r.github_number, r.github_installation_id, r.trigger, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
@@ -13090,6 +13179,7 @@ type GetAgentRunClaimRow struct {
 	GithubRepository            pgtype.Text
 	GithubNumber                pgtype.Int8
 	GithubInstallationID        pgtype.Int8
+	Trigger                     string
 	CapabilityPolicy            []byte
 	RecordContent               bool
 	HasMemory                   bool
@@ -13137,6 +13227,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.GithubRepository,
 		&i.GithubNumber,
 		&i.GithubInstallationID,
+		&i.Trigger,
 		&i.CapabilityPolicy,
 		&i.RecordContent,
 		&i.HasMemory,
@@ -14098,7 +14189,7 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
        COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes,
-       COALESCE(t.merge_result,false)::boolean AS merge_result
+       COALESCE(t.merge_result,false)::boolean AS merge_result, COALESCE(t.skip_failure_email,false)::boolean AS skip_failure_email
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -14126,6 +14217,7 @@ type GetSandboxJobTriggerRow struct {
 	Workflow         string
 	Changes          []byte
 	MergeResult      bool
+	SkipFailureEmail bool
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -14148,6 +14240,7 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.Workflow,
 		&i.Changes,
 		&i.MergeResult,
+		&i.SkipFailureEmail,
 	)
 	return i, err
 }
@@ -22959,6 +23052,66 @@ func (q *Queries) ListSandboxEgressProxies(ctx context.Context, db DBTX, account
 	return items, nil
 }
 
+const listSandboxJobBranchFailures = `-- name: ListSandboxJobBranchFailures :many
+SELECT r.matrix, r.workflow, r.result::text AS result, r.reason, COALESCE(r.job_id::text,'')::text AS job_id, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id
+FROM sandbox_job_pull_request_runs r
+WHERE r.account_id=$1::text::uuid AND r.name=$2 AND r.repository_id=$3 AND r.event=$4
+  AND r.pull_number=0 AND r.branch=$5 AND r.head_sha=$6 AND r.result IN ('failure','timed_out','action_required')
+ORDER BY r.matrix
+`
+
+type ListSandboxJobBranchFailuresParams struct {
+	AccountID    string
+	Name         string
+	RepositoryID int64
+	Event        string
+	Branch       string
+	HeadSha      string
+}
+
+type ListSandboxJobBranchFailuresRow struct {
+	Matrix        string
+	Workflow      string
+	Result        string
+	Reason        string
+	JobID         string
+	WorkflowRunID string
+}
+
+func (q *Queries) ListSandboxJobBranchFailures(ctx context.Context, db DBTX, arg ListSandboxJobBranchFailuresParams) ([]ListSandboxJobBranchFailuresRow, error) {
+	rows, err := db.Query(ctx, listSandboxJobBranchFailures,
+		arg.AccountID,
+		arg.Name,
+		arg.RepositoryID,
+		arg.Event,
+		arg.Branch,
+		arg.HeadSha,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxJobBranchFailuresRow{}
+	for rows.Next() {
+		var i ListSandboxJobBranchFailuresRow
+		if err := rows.Scan(
+			&i.Matrix,
+			&i.Workflow,
+			&i.Result,
+			&i.Reason,
+			&i.JobID,
+			&i.WorkflowRunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxJobDefinitions = `-- name: ListSandboxJobDefinitions :many
 WITH active AS (
  SELECT d.name, max(d.revision)::int AS revision FROM sandbox_job_definitions d
@@ -28265,18 +28418,18 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result,skip_failure_email)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
         $7::text[],$8,
         $9,$10,$11,$12::timestamptz,$12::timestamptz,
-        $13::jsonb,$14,$15::jsonb,$16)
+        $13::jsonb,$14,$15::jsonb,$16,$17)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
     matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes,
-    merge_result=excluded.merge_result, updated_at=now()
+    merge_result=excluded.merge_result, skip_failure_email=excluded.skip_failure_email, updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -28296,6 +28449,7 @@ type PutSandboxJobTriggerParams struct {
 	Workflow         string
 	Changes          []byte
 	MergeResult      bool
+	SkipFailureEmail bool
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -28316,6 +28470,7 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.Workflow,
 		arg.Changes,
 		arg.MergeResult,
+		arg.SkipFailureEmail,
 	)
 	return err
 }
@@ -29312,6 +29467,57 @@ func (q *Queries) RecordSandboxForkVolumeVersion(ctx context.Context, db DBTX, a
 		arg.VersionID,
 		arg.NodeID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxJobBranchHealth = `-- name: RecordSandboxJobBranchHealth :execrows
+WITH branches AS (
+ SELECT DISTINCT account_id, name, repository_id, event, branch FROM sandbox_job_pull_request_runs
+ WHERE state='done' AND updated_at>now()-interval '1 day' AND branch<>''
+), commits AS (
+ SELECT r.account_id, r.name, r.repository_id, r.event, r.branch, r.head_sha, max(r.recorded_at) AS recorded_at, max(r.updated_at) AS ended_at,
+   bool_or(r.result IN ('failure','timed_out','action_required')) AS failed
+ FROM branches b JOIN sandbox_job_pull_request_runs r ON r.account_id=b.account_id AND r.name=b.name AND r.repository_id=b.repository_id
+   AND r.event=b.event AND r.pull_number=0 AND r.branch=b.branch
+ GROUP BY r.account_id, r.name, r.repository_id, r.event, r.branch, r.head_sha
+ HAVING bool_and(r.state='done') AND (bool_or(r.result IN ('failure','timed_out','action_required'))
+   OR bool_and(r.result='success') AND bool_or(r.reason<>'paths_unchanged'))
+), latest AS (
+ SELECT DISTINCT ON (account_id, name, repository_id, event, branch) account_id, name, repository_id, event, branch, head_sha, recorded_at, ended_at, failed FROM commits
+ ORDER BY account_id, name, repository_id, event, branch, recorded_at DESC, head_sha
+), verdicts AS (
+ SELECT l.account_id, l.name, l.repository_id, l.event, l.branch, l.head_sha, l.ended_at, l.failed
+ FROM latest l JOIN sandbox_job_pull_request_triggers t ON t.account_id=l.account_id AND t.name=l.name AND t.repository_id=l.repository_id
+ WHERE NOT t.skip_failure_email AND CASE WHEN l.event='push' THEN l.branch=ANY(t.push_branches)
+   ELSE l.branch=t.schedule_branch AND NOT (t.schedule_error<>'' AND t.schedule_try_at=t.schedule_next_at) END
+ UNION ALL
+ SELECT t.account_id, t.name, t.repository_id, 'schedule', t.schedule_branch, '', now(), true
+ FROM sandbox_job_pull_request_triggers t
+ WHERE NOT t.skip_failure_email AND t.schedule_cron<>'' AND t.schedule_error NOT IN ('','account_inactive') AND t.schedule_try_at=t.schedule_next_at
+)
+INSERT INTO sandbox_job_branch_health AS h (account_id,name,repository_id,event,branch,head_sha,state,notice)
+SELECT v.account_id, v.name, v.repository_id, v.event, v.branch, v.head_sha, CASE WHEN v.failed THEN 'failing' ELSE 'passing' END, 'pending'
+FROM verdicts v LEFT JOIN sandbox_job_branch_health o ON o.account_id=v.account_id AND o.name=v.name AND o.repository_id=v.repository_id
+  AND o.event=v.event AND o.branch=v.branch
+WHERE CASE WHEN v.failed THEN o.state IS DISTINCT FROM 'failing' ELSE o.state='failing' AND v.ended_at>o.changed_at END
+ON CONFLICT (account_id,name,repository_id,event,branch) DO UPDATE SET state=excluded.state, head_sha=excluded.head_sha, changed_at=now(),
+  notice=CASE WHEN excluded.state='failing' OR h.notice='sent' THEN 'pending' ELSE 'none' END,
+  due_at=CASE WHEN excluded.state='failing' THEN GREATEST(now(),h.failing_notice_at+make_interval(secs=>$1::int)) ELSE now() END,
+  attempts=0, subject='', body=''
+WHERE h.state<>excluded.state AND NOT (h.notice='pending' AND h.attempts>0)
+`
+
+// Compares each push branch and schedule that had a run in the last day with its
+// newest commit whose runs have all ended, and records a change with the email it
+// is due. One failed combination fails the commit. A commit that was replaced,
+// cancelled or changed none of the paths says nothing. A schedule whose last slot
+// could not start is failing too. The first pass needs no row. An email that was
+// already tried may have arrived, so its change stands until it settles.
+func (q *Queries) RecordSandboxJobBranchHealth(ctx context.Context, db DBTX, spacingSeconds int32) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxJobBranchHealth, spacingSeconds)
 	if err != nil {
 		return 0, err
 	}
@@ -31142,7 +31348,7 @@ func (q *Queries) RequestSandboxSnapshotDelete(ctx context.Context, db DBTX, arg
 
 const requestSessionsCloseOfEndedOneCallRuns = `-- name: RequestSessionsCloseOfEndedOneCallRuns :many
 UPDATE sandbox_sessions sb SET close_requested_at = now(), close_reason_code = 'run_ended',
-  close_reason_message = 'the browser run that opened this session ended', updated_at = now()
+  close_reason_message = 'the run that opened this session ended', updated_at = now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting', 'ready', 'frozen')
  AND (cardinality($1::text[]) = 0 OR sb.id = ANY($1::text[]::uuid[]))
  AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
@@ -35057,6 +35263,42 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 		arg.JobID,
 		arg.Token,
 		arg.CancelRequested,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const saveSandboxJobBranchNotice = `-- name: SaveSandboxJobBranchNotice :execrows
+UPDATE sandbox_job_branch_health SET subject=$1, body=$2
+WHERE account_id=$3::text::uuid AND name=$4 AND repository_id=$5 AND event=$6
+  AND branch=$7 AND changed_at=$8::timestamptz AND attempts=$9::int AND notice='pending'
+`
+
+type SaveSandboxJobBranchNoticeParams struct {
+	Subject      string
+	Body         string
+	AccountID    string
+	Name         string
+	RepositoryID int64
+	Event        string
+	Branch       string
+	ChangedAt    pgtype.Timestamptz
+	Attempts     int32
+}
+
+func (q *Queries) SaveSandboxJobBranchNotice(ctx context.Context, db DBTX, arg SaveSandboxJobBranchNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSandboxJobBranchNotice,
+		arg.Subject,
+		arg.Body,
+		arg.AccountID,
+		arg.Name,
+		arg.RepositoryID,
+		arg.Event,
+		arg.Branch,
+		arg.ChangedAt,
+		arg.Attempts,
 	)
 	if err != nil {
 		return 0, err

@@ -77,6 +77,9 @@ type Handler struct {
 	// JobSchedulesAllowed reports whether the account may still use sandbox
 	// jobs when a schedule is due. Nil allows every account.
 	JobSchedulesAllowed func(state.Account) bool
+	// JobFailureMail emails an account when a saved job starts to fail on a push
+	// branch or on its schedule; nil sends nothing.
+	JobFailureMail *JobFailureMail
 	// JobPullRequest reads a pull request's current state from GitHub.
 	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.

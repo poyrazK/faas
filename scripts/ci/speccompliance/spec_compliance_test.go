@@ -691,6 +691,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"POST /v1/desktop-runs":                                               true, // ADR-20261215080439 amendment 7, dark behind FAAS_SANDBOX_DESKTOP_RUNS
 	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
 	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
 	"GET /v1/browser-recipes":                                             true,
@@ -3534,6 +3535,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		}
 		dtos[schemaName] = audienceDTOs[goName]
 	}
+
+	// adr: 20261225170000 — a function's image lives with its validation.
+	imageDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "function_image.go")})
+	if err != nil {
+		t.Fatalf("scan function image DTOs: %v", err)
+	}
+	if imageDTOs["FunctionImage"] == nil {
+		t.Fatal("missing function image DTO FunctionImage")
+	}
+	dtos["FunctionImage"] = imageDTOs["FunctionImage"]
 
 	var missingInSpec []string
 	for name := range dtos {

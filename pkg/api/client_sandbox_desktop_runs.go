@@ -16,6 +16,14 @@ func (c *Client) StartSandboxDesktopRun(ctx context.Context, sandboxID string, r
 	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/runs", req, &out)
 }
 
+// StartSandboxDesktopOneCallRun opens a desktop session with a run, which
+// closes it when it ends (ADR-20261215080439 amendment 7); the answer is the
+// queued run. Read and cancel it by its SandboxID.
+func (c *Client) StartSandboxDesktopOneCallRun(ctx context.Context, req SandboxDesktopOneCallRunRequest) (SandboxDesktopRun, error) {
+	var out SandboxDesktopRun
+	return out, c.do(ctx, "POST", "/v1/desktop-runs", req, &out)
+}
+
 // StartSandboxBrowserRun opens a browser session with a run, which closes it
 // when it ends (ADR-20261223230500 §6); the answer is the queued run. Read
 // and cancel it by its SandboxID, as a desktop run.

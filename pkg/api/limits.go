@@ -14710,6 +14710,14 @@ const (
 	SandboxJobPullRequestRecordDays            = 7
 	SandboxJobPullRequestClaimSeconds          = 30
 	SandboxJobPullRequestInfrastructureRetries = 1
+	// The email about a push branch or a schedule that starts to fail: how often
+	// apid looks for changes, the least time between two such emails for one
+	// branch, how long an attempt may take, and the attempts before it gives up.
+	SandboxJobFailureEmailCheckSeconds   = 60
+	SandboxJobFailureEmailSpacingSeconds = 6 * 3600
+	SandboxJobFailureEmailClaimSeconds   = 300
+	SandboxJobFailureEmailRetrySeconds   = 60
+	SandboxJobFailureEmailAttemptsMax    = 5
 	// Their GitHub Checks: how old an ended run may be to get its first one,
 	// the least time between two updates, and the attempts before githubd
 	// gives up while GitHub is down or when it refuses the Check.
@@ -19607,6 +19615,16 @@ func FunctionExecutionLeaseDuration(plan Plan, foreground time.Duration) time.Du
 // whose setting is above one; the adapter then advertises that many slots
 // per worker.
 const FunctionConcurrencyEnv = "FAAS_FUNCTION_CONCURRENCY"
+
+// A function's image in code (ADR-20261225170000): the system packages and
+// commands a function may add to its runtime's base, on every plan. The app
+// layer limit bounds what they add.
+const (
+	FunctionImageMaxPackages     = 64
+	FunctionImagePackageMaxBytes = 128
+	FunctionImageMaxCommands     = 32
+	FunctionImageCommandMaxBytes = 4096
+)
 
 // FunctionWorkflowEnv marks a workflow function's build
 // (ADR-20261113120824 amendment 1): its adapter answers every request that is
