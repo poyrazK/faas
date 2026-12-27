@@ -121,6 +121,14 @@ func missionJSON(v agentstore.MissionView) ([]byte, error) {
 
 var errMissionArgs = errors.New("invalid mission arguments")
 
+func missionTitle(text string) (string, error) {
+	title := strings.TrimSpace(text)
+	if title == "" || len(title) > api.AgentMissionTitleMaxBytes || !utf8.ValidString(title) || strings.ContainsRune(title, 0) {
+		return "", fmt.Errorf("%w: title must be 1-%d bytes of text", errMissionArgs, api.AgentMissionTitleMaxBytes)
+	}
+	return title, nil
+}
+
 func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentstore.MissionStart, error) {
 	var args struct {
 		Title         string `json:"title"`
@@ -140,9 +148,9 @@ func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentsto
 		return in, fmt.Errorf("%w: budget_cents is required, 1-%d", errMissionArgs, api.AgentMissionMaxBudgetCents)
 	}
 	in.BudgetCents = args.BudgetCents
-	title := strings.TrimSpace(args.Title)
-	if title == "" || len(title) > api.AgentMissionTitleMaxBytes || !utf8.ValidString(title) || strings.ContainsRune(title, 0) {
-		return in, fmt.Errorf("%w: title must be 1-%d bytes of text", errMissionArgs, api.AgentMissionTitleMaxBytes)
+	title, err := missionTitle(args.Title)
+	if err != nil {
+		return in, err
 	}
 	pick := func(v *int, def, max int, name string) (int, error) {
 		if v == nil {
@@ -153,7 +161,6 @@ func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentsto
 		}
 		return *v, nil
 	}
-	var err error
 	l := agentstore.MissionLimits{AllowRevisits: args.AllowRevisits}
 	if l.MaxDepth, err = pick(args.MaxDepth, api.AgentMissionDefaultDepth, api.AgentMissionMaxDepth, "max_depth"); err != nil {
 		return in, err
