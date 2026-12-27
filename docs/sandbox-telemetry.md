@@ -19,7 +19,7 @@ Authorization: Basic <token>
 Then add the endpoint:
 
 ```sh
-gregale sandbox telemetry add grafana \
+gregale sandbox telemetry create grafana \
   --endpoint https://otlp-gateway.example.com/otlp \
   --headers-file headers.txt
 ```
@@ -91,7 +91,7 @@ twice.
 ```sh
 gregale sandbox telemetry update grafana --headers-file headers.txt
 gregale sandbox telemetry update grafana --disable
-gregale sandbox telemetry rm grafana
+gregale sandbox telemetry delete grafana
 ```
 
 `--headers-file` replaces all headers. If you change `--endpoint`, give the
