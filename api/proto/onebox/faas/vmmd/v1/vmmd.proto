@@ -3324,6 +3324,10 @@ message RestoreExecutionRequest {
   // (ADR-20261224160000); empty boots the guest without a network. A request
   // with names restores only a snapshot that is not networkless.
   repeated string egress_allow = 14;
+  // startup_cpu_boost lets a Run below one CPU use one full CPU while it
+  // starts and shortly after (ADR-171 amendment 14). A vmmd from before the
+  // field ignores it and the Run keeps its own quota throughout.
+  bool startup_cpu_boost = 15;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network

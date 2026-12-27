@@ -479,3 +479,33 @@ metric.
 **Unchanged.** vmmd still checks the kernel and base a template was captured
 with on every restore (ADR-510). A template is written once under its own key,
 in a tree only vmmd writes.
+
+## Amendment 14 (2026-12-27): a small Run starts on a full CPU
+
+The default Run has a quarter of a CPU. Its first moments (reading the restored
+memory, starting the interpreter, running a short script) are all CPU work, so
+the quota stretched a Run that needs 0.2 s of CPU to over a second. Apps already
+get a start-up boost; Runs did not, because the boost ended at an app's
+readiness check and a Run has none.
+
+**Decision.**
+
+1. A Run below one CPU may use one full CPU while its VM starts and for a short
+   time after: 1 s once a restored VM is ready, or 2 s from the start of a cold
+   VM, whose guest boots in that time. The times are `ExecutionRestoredCPUBoost`
+   and `ExecutionColdBootCPUBoost` in `pkg/api/limits.go`. vmmd then puts the
+   Run's own quota back, and kills the VM if it cannot.
+2. schedd decides and asks for it (`startup_cpu_boost` on `RestoreExecution`),
+   and books the extra CPU in the node ledger for 5 s. The ledger's CPU count
+   steers placement and refuses nothing, as for apps.
+3. Off by default: `faas_code_runs_startup_cpu_boost` on compute nodes
+   (`FAAS_EXECUTION_STARTUP_CPU_BOOST` on schedd). A vmmd without the field
+   ignores it.
+4. Only disposable Runs get it. Sandbox sessions, agent runs, data repair and
+   template captures keep their quotas.
+
+**Billing is unchanged**: memory times running seconds, with no CPU charge. A
+short Run can finish within one billed second instead of two, which lowers its
+price.
+
+**Evidence.** @@EVIDENCE@@
