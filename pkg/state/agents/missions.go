@@ -437,7 +437,7 @@ func (s *Store) SweepMissions(ctx context.Context, now time.Time) error {
 
 // admitMissionHandoff checks a member thread's handoff against its
 // mission, under the account handoff lock and the mission row lock.
-func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.AgentMissionThread, route sqlc.AgentHandoffRouteRow, recipient string, priceCents int64, now time.Time) error {
+func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.AgentMissionThread, route sqlc.AgentHandoffRouteRow, recipient string, priceMillicents int64, now time.Time) error {
 	m, err := s.q.LockAgentMission(ctx, tx, member.MissionID)
 	if err != nil {
 		return err
@@ -458,12 +458,12 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	}
 	// A paid handoff reserves its price now (slice 3c): recorded spend
 	// plus every open or charged price plus this one must fit the budget.
-	if priceCents > 0 && !member.Outside && m.BudgetCents > 0 {
+	if priceMillicents > 0 && !member.Outside && m.BudgetCents > 0 {
 		priced, err := s.missionPriceMillicents(ctx, tx, m.ID, now)
 		if err != nil {
 			return err
 		}
-		if after := saturatingAdd(saturatingAdd(m.SpentMillicents, priced), priceCents*api.MillicentsPerCent); after > m.BudgetCents*api.MillicentsPerCent {
+		if after := saturatingAdd(saturatingAdd(m.SpentMillicents, priced), priceMillicents); after > m.BudgetCents*api.MillicentsPerCent {
 			return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(after/api.MillicentsPerCent))
 		}
 	}

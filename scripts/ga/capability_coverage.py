@@ -422,6 +422,8 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Service marketplace (ADR-20261224104108).
+    (r"^/v1/market/|^service-marketplace$|^market([-_]|$)|market-subscriptions", "Service marketplace"),
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
     (r"^customer-360$|^customer-health$|^customer-outreach$|^upgrade-signals$|^tenant[-_]refusals$|^platform[-_]tenant[-_](health(_days)?|refusal_days|upgrade_signals)$|^customer[-_]outreach[-_](settings|keys|messages|opt[-_]outs)$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
@@ -450,6 +452,10 @@ PRIORITY_RULES = [
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
+    # ADR-20261225190000: preview, while the release diff is beta.
+    (r"release-notes?|^release_note", "Release notes: commits"),
+    # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
+    (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
     (r"release-report", "Release report: releases"),
     (r"^rollback-with-database$", "Rollback to a named revision"),
     (r"^releases-diff$", "Affected-workload preview"),

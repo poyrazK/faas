@@ -4,8 +4,8 @@ package main
 // instances get version-7 adoption blocks. With adopt_running_vms on,
 // startup adopts every survivor whose block proves ownership before serving
 // anything; refused survivors stay quarantined as before. Otherwise startup
-// kills the agent runs the last vmmd lost, classifies every record in a
-// background dry run and changes nothing else.
+// ends the agent runs and sandbox sessions the last vmmd lost, classifies
+// every record in a background dry run and changes nothing else.
 
 import (
 	"context"
@@ -108,7 +108,7 @@ func startAdoption(ctx context.Context, mgr *fcvm.Manager, writeRecords, adopt b
 		return report, nil
 	}
 	if !adopting {
-		endLostAgentRuns(ctx, mgr, log)
+		endLostGuests(ctx, mgr, log)
 	}
 	go func() {
 		started := time.Now()
@@ -122,15 +122,15 @@ func startAdoption(ctx context.Context, mgr *fcvm.Manager, writeRecords, adopt b
 	return report, nil
 }
 
-// endLostAgentRuns runs only without adoption. A vmmd that should adopt but may
+// endLostGuests runs only without adoption. A vmmd that should adopt but may
 // not claim its node leaves every survivor alone: another vmmd may own them.
-func endLostAgentRuns(ctx context.Context, mgr *fcvm.Manager, log *slog.Logger) {
-	ended, err := mgr.EndLostAgentRuns(ctx)
+func endLostGuests(ctx context.Context, mgr *fcvm.Manager, log *slog.Logger) {
+	ended, err := mgr.EndLostGuests(ctx)
 	for _, instance := range ended {
-		log.Info("vmmd: killed an agent run whose stream ended", "instance", instance)
+		log.Info("vmmd: killed an agent run or sandbox session whose stream ended", "instance", instance)
 	}
 	if err != nil {
-		log.Warn("vmmd: an agent run of the previous vmmd may still be running", "err", err)
+		log.Warn("vmmd: an agent run or sandbox session of the previous vmmd was not fully removed", "err", err)
 	}
 }
 

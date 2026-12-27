@@ -67,6 +67,10 @@ type Steps struct {
 	// Copy creates a live deployment of the source's artifact in production
 	// that takes no traffic.
 	Copy func(ctx context.Context, source state.Deployment) (state.Deployment, error)
+	// Retired tells the scheduler that a copy ended. Its instances would
+	// otherwise hold the app's slots until the reaper finds them, and a start
+	// retried right away could not boot its copies.
+	Retired func(ctx context.Context, member state.ProjectReleaseMember)
 	// Guard applies the checks a published release's members must pass.
 	Guard func(ctx context.Context, members []state.ProjectReleaseMember) *api.Problem
 	// Challenge authorizes one deployment's probe and returns its token.
@@ -495,11 +499,7 @@ func (s Service) settle(ctx context.Context, project state.Project, copied state
 		s.Steps.Warn("project release start cleanup skipped", "project_id", project.ID, "err", err)
 		return state.ProjectReleaseSet{}, problem
 	}
-	for _, member := range members {
-		if err := s.Store.MarkDeploymentSuperseded(ctx, member.DeploymentID); err != nil {
-			s.Steps.Warn("project release start could not retire a copy", "deployment_id", member.DeploymentID, "err", err)
-		}
-	}
+	s.retire(ctx, members)
 	for _, b := range made.databases {
 		copied.Bindings = append(copied.Bindings, b.id)
 	}
@@ -518,6 +518,25 @@ func (s Service) settle(ctx context.Context, project state.Project, copied state
 		s.Steps.Warn("project release start could not remove copied values and bindings", "project_id", project.ID, "err", err)
 	}
 	return state.ProjectReleaseSet{}, problem
+}
+
+// retire ends the copies a failed start made, a few at a time so one busy app
+// does not use up the cleanup time of the others.
+func (s Service) retire(ctx context.Context, members []state.ProjectReleaseMember) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, checkParallel)
+	for _, member := range members {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if err := s.Store.MarkDeploymentSuperseded(ctx, member.DeploymentID); err != nil {
+				s.Steps.Warn("project release start could not retire a copy", "deployment_id", member.DeploymentID, "err", err)
+				return
+			}
+			s.Steps.Retired(ctx, member)
+		})
+	}
+	wg.Wait()
 }
 
 func sameMembers(a, b []state.ProjectReleaseMember) bool {

@@ -416,6 +416,12 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	if keys, err := c.s.ConversationFiles(c.ctx, conv.ID); err != nil || len(keys) != 1 || keys[0] != "agents/outputs/a" {
 		t.Fatalf("files %v %v", keys, err)
 	}
+	learned := func(runID, text string) {
+		c.exec(`INSERT INTO agent_run_memories (account_id, agent_id, body, state, source_run_id, expires_at)
+			SELECT account_id, agent_id, $2, 'active', id, now() + interval '1 day' FROM agent_runs WHERE id=$1`, runID, text)
+	}
+	learned(claim.RunID, "SECRETWORD")
+	c.exec(`INSERT INTO agent_run_memory_jobs (run_id, account_id) VALUES ($1, $2)`, claim.RunID, c.account)
 	if err := c.s.RemoveConversation(c.ctx, ended[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -426,6 +432,8 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		"runs":       `SELECT count(*) FROM agent_runs r WHERE r::text LIKE '%SECRETWORD%' OR r.inputs <> '{}'`,
 		"outputs":    `SELECT count(*) FROM agent_run_outputs`,
 		"timelines":  `SELECT count(*) FROM agent_run_timelines`,
+		"memories":   `SELECT count(*) FROM agent_run_memories`,
+		"jobs":       `SELECT count(*) FROM agent_run_memory_jobs`,
 		"messages":   `SELECT count(*) FROM agent_conversation_messages`,
 		"workspaces": `SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now()`,
 	} {
@@ -440,6 +448,17 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	c.exec(`UPDATE agent_conversations SET expires_at=now() - interval '1 second'`)
 	if ended, err := c.s.EndedConversations(c.ctx); err != nil || len(ended) != 1 || ended[0].ID != other.ID {
 		t.Errorf("expired %+v %v", ended, err)
+	}
+}
+
+// adr: 20261224211500 — a turn takes no checkpoints, or a removed
+// conversation would leave its files behind.
+func TestConversationTurnsTakeNoCheckpoints(t *testing.T) {
+	c := openConversations(t)
+	c.exec(`UPDATE agent_versions SET keep_workspace=true, checkpoints=true`)
+	c.start("hello")
+	if claim := c.claim(); !claim.KeepWorkspace || claim.Checkpoints || claim.ConversationID == "" {
+		t.Fatalf("claim keeps %v, checkpoints %v, conversation %q", claim.KeepWorkspace, claim.Checkpoints, claim.ConversationID)
 	}
 }
 

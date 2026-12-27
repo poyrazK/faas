@@ -1149,7 +1149,8 @@ gregale mcp serve --transport stdio --tools core,sandbox --allow-writes
 A typical loop:
 
 1. `gregale_create_sandbox` starts a session and waits up to 20 seconds for it
-   to be ready.
+   to be ready. With `name` and `get_or_create` it returns the account's open
+   session of that name instead, if there is one.
    To import source from a connected GitHub repository, give `checkout` with
    `repository` (`owner/name`) and optionally `ref` and `installation_id`.
    The receipt includes the resolved commit and `checkout.workdir`. The workspace
@@ -1194,6 +1195,10 @@ A typical loop:
    changed in both answers `applied: false` with the `conflicts` and changes
    nothing; pick a side with `on_conflict` `from` or `to`. That decides only
    what does not merge, unless `no_merge` is given.
+   `gregale_compare_sandbox_forks` helps to choose among forks: it lists what
+   each fork of `source_sandbox_id` changed and which files several of them
+   changed, and with `shell`, such as `npm test`, how that command ended in
+   each.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,

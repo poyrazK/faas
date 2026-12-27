@@ -79,12 +79,12 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 		h.execStream(w, r, c, req)
 		return
 	}
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := newCappedOutput(req.MaxOutputBytes), newCappedOutput(req.MaxOutputBytes)
 	raw, prob := h.call(r.Context(), c, req, nil, func(frameType uint32, chunk []byte) error {
 		if frameType == sandboxproto.FrameStderr {
-			stderr.Write(chunk)
+			stderr.write(chunk)
 		} else {
-			stdout.Write(chunk)
+			stdout.write(chunk)
 		}
 		return nil
 	})
@@ -92,8 +92,40 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, prob)
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, execResponse(raw, stdout.Bytes(), stderr.Bytes()))
+	res := execResponse(raw, stdout.buf.Bytes(), stderr.buf.Bytes())
+	res.OutputTruncated = res.OutputTruncated || stdout.truncated || stderr.truncated
+	httpkit.WriteJSON(w, http.StatusOK, res)
 }
+
+// cappedOutput keeps a command's output for a buffered answer, up to the
+// command's output cap per stream. The guest applies the cap too, but the
+// guest runs the customer's code as root: this process routes every app on
+// the node, and must not hold whatever a guest chooses to send.
+type cappedOutput struct {
+	buf       bytes.Buffer
+	max, kept int64
+	truncated bool
+}
+
+func newCappedOutput(max int64) *cappedOutput {
+	if largest := int64(api.SandboxExecOutputMaxBytes[len(api.SandboxExecOutputMaxBytes)-1]); max <= 0 || max > largest {
+		max = largest
+	}
+	return &cappedOutput{max: max}
+}
+
+// count takes n more bytes against the cap and reports how many fit.
+func (o *cappedOutput) count(n int) int {
+	if room := o.max - o.kept; int64(n) > room {
+		o.truncated = true
+		n = int(room)
+	}
+	o.kept += int64(n)
+	return n
+}
+
+// write keeps what of chunk still fits.
+func (o *cappedOutput) write(chunk []byte) { o.buf.Write(chunk[:o.count(len(chunk))]) }
 
 // execStream answers a foreground command as server-sent events: stdout and
 // stderr as they arrive, then one result event.

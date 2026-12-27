@@ -114,7 +114,8 @@ that wait. The conversation goes on with the next message.
 A conversation is kept for 30 days after its last message.
 `DELETE /v1/agent-conversations/{id}` ends it sooner. Both delete its messages,
 and its runs' prompts, inputs, outputs, files, logs and timelines. The runs' usage
-stays for your bill.
+stays for your bill. `DELETE` also removes what an agent with memory first learned in
+the conversation; expiry keeps those facts.
 
 ## What the agent remembers
 

@@ -54,3 +54,9 @@ func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []s
 	}
 	return tok
 }
+
+// SameExplainer and CleanSuggestedPrompt are for their tests.
+var (
+	SameExplainer        = sameExplainer
+	CleanSuggestedPrompt = cleanSuggestedPrompt
+)
