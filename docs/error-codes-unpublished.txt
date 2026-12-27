@@ -17,6 +17,7 @@
 agent_*
 deployment_agent_tests_*
 issue_explanation_*
+issue_fix_*
 sandbox_*
 browser_*
 desktop_profile_*
