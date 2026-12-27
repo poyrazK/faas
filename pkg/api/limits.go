@@ -4577,6 +4577,15 @@ const (
 	OutboundAICallMaxSeconds       = 1800
 	OutboundAIStreamIdleSeconds    = 600
 	OutboundAILeaseRenewMinSeconds = 15
+	// Calls of a lost gateway host (ADR-20261223121730 amendment 2): every
+	// SweepSeconds, up to Batch billable calls whose lease expired
+	// GraceSeconds ago settle at their reservation. The grace lets a host
+	// that is only slow finish. One that cannot be settled stops counting
+	// against the caps after GiveUpSeconds.
+	OutboundAILostCallSweepSeconds  = 30
+	OutboundAILostCallGraceSeconds  = 60
+	OutboundAILostCallGiveUpSeconds = 3600
+	OutboundAILostCallBatch         = 200
 	// OutboundAIPublicHeaderTimeoutSeconds caps the wait for response
 	// headers of a call through the AI gateway's public host, which runs
 	// behind Cloudflare's 100-second wait for an origin's response, so the
@@ -25604,6 +25613,66 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	}
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
+
+// Service marketplace (ADR-20261224104108). Amounts are USD millicents:
+// 100,000 is $1.00.
+const (
+	// MarketMaxCallMillicents bounds what one call can cost ($100).
+	MarketMaxCallMillicents = 10_000_000
+	// MarketMaxUnitsPerCall bounds a per-unit listing's max_units_per_call.
+	MarketMaxUnitsPerCall = 1_000_000_000
+	// MarketToolsPerListing bounds the tools an MCP listing sells.
+	MarketToolsPerListing = 64
+	// MarketMaxMonthlyLimitMillicents bounds a subscription's monthly limit
+	// ($100,000).
+	MarketMaxMonthlyLimitMillicents = 10_000_000_000
+	// MarketMaxCreditMillicents bounds one grant of test credit ($10,000).
+	MarketMaxCreditMillicents = 1_000_000_000
+	// MarketFeeBasisPointsDefault is Gregale's fee until an operator sets
+	// market_fee_basis_points: a placeholder of 15%.
+	MarketFeeBasisPointsDefault = 1500
+	MarketFeeBasisPointsMax     = 5000
+	// MarketListingsPerAccount and MarketSubscriptionsPerOrg bound one
+	// publisher's listings and one organization's enabled services.
+	MarketListingsPerAccount  = 50
+	MarketSubscriptionsPerOrg = 100
+	// MarketExampleMaxBytes bounds a listing's input schema, example input
+	// and example output, each.
+	MarketExampleMaxBytes = 16 << 10
+	// MarketSweepInterval is how often lost reservations are released, and
+	// MarketSweepBatch how many one pass takes.
+	MarketSweepInterval = time.Minute
+	// MarketReservationTTL is how long a call may hold its reservation. A
+	// call that runs longer is free.
+	MarketReservationTTL = 2 * time.Hour
+	// MarketJobTTL is how long a call holds its reservation for a background
+	// job without a deadline, and MarketJobGrace how long past a deadline.
+	MarketJobTTL   = 24 * time.Hour
+	MarketJobGrace = time.Hour
+	// MarketMCPAnswerMaxBytes bounds an MCP service's JSON answer, or one
+	// event of a stream: the gateway reads it before the buyer gets it.
+	MarketMCPAnswerMaxBytes = 4 << 20
+	// MarketCatalogPageMax bounds one catalog search and MarketCallListMax
+	// one list of calls. A service shows its success rate and latency over
+	// MarketMeasureWindow once it had MarketMeasuredCallsMin calls in it.
+	MarketCatalogPageMax   = 50
+	MarketCallListMax      = 100
+	MarketMeasureWindow    = 30 * 24 * time.Hour
+	MarketMeasuredCallsMin = 100
+	// MarketExampleWait is how long publishing waits for the example call.
+	MarketExampleWait = 60 * time.Second
+	// MarketPublishTimeout is how long a client waits for a publication.
+	MarketPublishTimeout = MarketExampleWait + 30*time.Second
+	// MarketStoreTimeout bounds one marketplace read or write on the request
+	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
+	// routes that answer only marketplace calls.
+	MarketStoreTimeout     = 5 * time.Second
+	MarketPaidRouteRefresh = 10 * time.Second
+	MarketSweepBatch       = 500
+	// MarketPriceRiseNotice is how long buyers who already use a service
+	// keep its price after a rise.
+	MarketPriceRiseNotice = 14 * 24 * time.Hour
+)
 
 // Gregale-supplied AI models: the largest monthly allowance a plan can
 // include and the largest single operator credit grant (USD 1,000 and

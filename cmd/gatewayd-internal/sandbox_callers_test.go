@@ -138,7 +138,7 @@ func TestSandboxForwarderIsShared(t *testing.T) {
 	if f == nil || f.MaxConns != api.SandboxPrivateConnsPerPeer {
 		t.Fatalf("forwarder = %+v", f)
 	}
-	if newServiceTCPSandboxes(runDeps{pool: new(pgxpool.Pool), nodeCache: &nodeCache{}}, struct{ state.Store }{}) != nil {
+	if newServiceTCPSandboxes(runDeps{pool: new(pgxpool.Pool), nodeCache: &nodeCache{}}, state.NewMemStore()) != nil {
 		t.Fatal("apps got a forwarder of their own")
 	}
 }
