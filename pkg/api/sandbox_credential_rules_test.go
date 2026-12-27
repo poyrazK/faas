@@ -66,11 +66,26 @@ func TestValidateSandboxCredentialUses(t *testing.T) {
 		"forward to an address": {api.SandboxCredential{Use: "forward", Secret: secret, Hosts: []string{"api.example.com"}, URL: "https://10.0.0.1"}, false},
 		"forward by header": {api.SandboxCredential{Use: "forward", Secret: secret, Hosts: []string{"api.example.com"}, URL: "https://proxy.example.net",
 			Allow: []api.SandboxCredentialRule{{Headers: map[string]string{"X-A": "b"}}}}, false},
-		"url without forward": {api.SandboxCredential{Env: "T", Secret: secret, Hosts: []string{"api.example.com"}, URL: "https://proxy.example.net"}, false},
+		"rules": {api.SandboxCredential{Use: "rules", Hosts: []string{"api.example.com"}, Allow: []api.SandboxCredentialRule{{Methods: []string{"GET"}}}}, true},
+		"rules with a value": {api.SandboxCredential{Use: "rules", Value: "value-0001", Hosts: []string{"api.example.com"},
+			Allow: []api.SandboxCredentialRule{{Methods: []string{"GET"}}}}, false},
+		"rules with a secret": {api.SandboxCredential{Use: "rules", Secret: secret, Hosts: []string{"api.example.com"},
+			Allow: []api.SandboxCredentialRule{{Methods: []string{"GET"}}}}, false},
+		"rules without a rule": {api.SandboxCredential{Use: "rules", Hosts: []string{"api.example.com"}}, false},
+		"rules without a host": {api.SandboxCredential{Use: "rules", Allow: []api.SandboxCredentialRule{{Methods: []string{"GET"}}}}, false},
+		"url without forward":  {api.SandboxCredential{Env: "T", Secret: secret, Hosts: []string{"api.example.com"}, URL: "https://proxy.example.net"}, false},
 	} {
 		p := api.ValidateSandboxCredentials([]api.SandboxCredential{tc.c.WithDefaults()})
 		if (p == nil) != tc.ok {
 			t.Errorf("%s: problem = %v, want accepted %v", name, p, tc.ok)
 		}
+	}
+}
+
+// The docs show customers this computation: it must not change.
+func TestSandboxForwardSignature(t *testing.T) {
+	got := api.SandboxForwardSignature("forward-key-1", "id-1", "1766836800", "sb-1", "POST", "https://api.stripe.com/v1/refunds?x=1")
+	if want := "v1=3fdc8b19cab37a989ae806ea4a6a0b2f99c996eebeea66549bdcf21345fb90af"; got != want {
+		t.Errorf("signature = %s, want %s", got, want)
 	}
 }

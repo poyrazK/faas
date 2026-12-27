@@ -720,6 +720,8 @@ func run(args []string) (status int) {
 		return cmdSandboxConnector(args[1:])
 	case "sandbox-preview-policy":
 		return cmdSandboxPreviewPolicy(args[1:])
+	case "sandbox-telemetry":
+		return cmdSandboxTelemetry(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-egress-addresses":

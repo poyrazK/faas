@@ -23641,6 +23641,35 @@ type SandboxStorageSweep struct {
 	SweptAt pgtype.Timestamptz
 }
 
+type SandboxTelemetryDestination struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Endpoint      string
+	HeaderNames   []string
+	HeadersSealed []byte
+	Signals       []string
+	Enabled       bool
+	StartedTotal  int64
+	DroppedTotal  int64
+	LeaseUntil    pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	FailingSince  pgtype.Timestamptz
+	LastSuccessAt pgtype.Timestamptz
+	LastError     string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type SandboxTelemetryOutbox struct {
+	ID            int64
+	DestinationID pgtype.UUID
+	Kind          string
+	Payload       []byte
+	ObservedAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
 type SandboxTemplate struct {
 	ID            pgtype.UUID

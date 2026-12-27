@@ -38,15 +38,27 @@ func (e *Engine) AdmitExecution(ctx context.Context, request ExecutionRestoreReq
 	if err != nil {
 		return nil, fmt.Errorf("sched: admit execution %s: resolve node %s: %w", request.ID, request.NodeID, err)
 	}
-	if err := e.ledger.Admit(Request{
+	admission := Request{
 		Instance: request.ID, Plan: request.Plan, Kind: KindExecution,
 		RAMMB: request.MemSizeMiB, VCPU: request.VcpuCount, CPUMillicores: request.CPUMillicores,
 		NodeID: request.NodeID, NodeCeilingMB: limits.ceilingMB,
 		VCPUBudget: limits.vcpuBudget, CPUBudgetMillicores: limits.cpuBudgetMillicores,
-	}); err != nil {
+	}
+	reserveExecutionCPUBoost(&admission, request, time.Now())
+	if err := e.ledger.Admit(admission); err != nil {
 		return nil, fmt.Errorf("sched: admit execution %s: %w", request.ID, err)
 	}
 	return func() { e.ledger.Release(request.ID) }, nil
+}
+
+// reserveExecutionCPUBoost books the extra CPU a boosted Run may use while it
+// starts (ADR-171 amendment 14).
+func reserveExecutionCPUBoost(admission *Request, request ExecutionRestoreRequest, now time.Time) {
+	if !request.StartupCPUBoost {
+		return
+	}
+	admission.CPUStartupBoostMillicores = startupCPUBoostQuota(request.CPUMillicores)
+	admission.CPUStartupBoostUntil = now.Add(api.ExecutionCPUBoostReservation)
 }
 
 // admitExecution reserves the run's machine, waiting for node memory until ctx

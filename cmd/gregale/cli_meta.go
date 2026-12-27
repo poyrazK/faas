@@ -6262,6 +6262,12 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Save a job file as a definition's next revision", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "file", Short: "version 1 JSON job definition without a source", Value: "PATH", Req: true},
 				}, Examples: []string{"gregale sandbox job definition set ci --file sandbox-job.json"}},
+				{Name: "import", Short: "Turn a GitHub Actions job into a job file, and list what does not carry over", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
+					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
+					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO"},
 					{Name: "ref", Short: "branch, tag or commit", Value: "REF"},
@@ -7095,6 +7101,32 @@ var cliCommands = []cliCommand{
 					{Name: "quiet", Short: "do not print a line for each connection", Bool: true},
 				},
 				Examples: []string{"gregale sandbox connector run --service orders-db=10.0.3.7:5432 --service wiki=wiki.corp:80"}},
+		},
+	},
+	{
+		// ADR-20261226103000.
+		Name:    "sandbox-telemetry",
+		DocSlug: "sandbox-telemetry",
+		Short:   "Send sandbox metrics and events to your OpenTelemetry endpoint",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List destinations, their last delivery and error"},
+			{Name: "add", Short: "Add an OTLP/HTTP endpoint", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "endpoint", Short: "the https base URL of an OTLP/HTTP receiver; /v1/metrics and /v1/logs are appended", Value: "URL"},
+				{Name: "headers-file", Short: "a file of request headers, one \"Name: value\" per line, or - for stdin", Value: "FILE"},
+				{Name: "signal", Short: "what to send: metrics or logs (repeatable; default both)", Value: "SIGNAL"},
+			}, Notes: []string{"Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.",
+				"Gregale sends OTLP over HTTP with protobuf, once a minute. Records an endpoint does not take within an hour are dropped and counted."},
+				Examples: []string{"gregale sandbox telemetry create grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt",
+					"gregale sandbox telemetry create collector --endpoint https://otel.example.com --signal metrics"}},
+			{Name: "update", Short: "Change, pause or resume a destination", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "endpoint", Short: "the new https base URL; give the headers again with it", Value: "URL"},
+				{Name: "headers-file", Short: "replace every header from a file of \"Name: value\" lines, or - for stdin", Value: "FILE"},
+				{Name: "no-headers", Short: "remove every header", Bool: true},
+				{Name: "signal", Short: "replace what is sent: metrics or logs (repeatable)", Value: "SIGNAL"},
+				{Name: "enable", Short: "send again", Bool: true},
+				{Name: "disable", Short: "stop sending and drop what is waiting", Bool: true},
+			}, Examples: []string{"gregale sandbox telemetry update grafana --headers-file - < headers.txt", "gregale sandbox telemetry update grafana --disable"}},
+			{Name: subRm, Short: "Delete a destination and what is waiting for it", Positionals: []string{"<name>"}},
 		},
 	},
 	{

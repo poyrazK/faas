@@ -62,7 +62,7 @@ type BrokerCredential struct {
 	Query       []string `json:"query,omitempty"`
 	// Name is what a refusal calls the credential: its variable, or its use.
 	Name string `json:"name,omitempty"`
-	// Use is npm or forward, or empty for one swapped by placeholder. Allow
+	// Use is npm, forward or rules, or empty for one swapped by placeholder. Allow
 	// are its rules and URL a forward's service (ADR-20261224200000).
 	Use   string                      `json:"use,omitempty"`
 	Allow []api.SandboxCredentialRule `json:"allow,omitempty"`
@@ -91,6 +91,18 @@ type BrokerSpec struct {
 	CACertPEM   string             `json:"ca_cert_pem"`
 	CAKeyPEM    string             `json:"ca_key_pem"`
 	Credentials []BrokerCredential `json:"credentials"`
+}
+
+// brokered is how many credentials the gateway must answer that it brokers:
+// all but the marker, which is not one.
+func (s *BrokerSpec) brokered() int {
+	n := 0
+	for _, c := range s.Credentials {
+		if c.Requires == "" {
+			n++
+		}
+	}
+	return n
 }
 
 // Broker is a registration's parsed broker.
@@ -143,7 +155,11 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 			return nil, fmt.Errorf("%w: credential %d: bad or repeated placeholder", ErrBadBroker, i)
 		}
 		seen[c.Placeholder] = true
-		if !api.ValidSandboxCredentialValue(c.Value) {
+		if c.Use == api.SandboxCredentialUseRules {
+			if c.Value != "" || len(c.Allow) == 0 {
+				return nil, fmt.Errorf("%w: credential %d: rules have no value, and at least one rule", ErrBadBroker, i)
+			}
+		} else if !api.ValidSandboxCredentialValue(c.Value) {
 			return nil, fmt.Errorf("%w: credential %d: a value is %d to %d bytes of printable ASCII", ErrBadBroker, i,
 				api.SandboxCredentialValueMinBytes, BrokerValueMaxBytes)
 		}
@@ -199,7 +215,7 @@ func checkRequestRules(c BrokerCredential, marked bool) error {
 		return errors.New("a marker comes first")
 	case c.needsRequestRules() && !marked:
 		return errors.New("rules, npm and forwards need the marker")
-	case c.Use != "" && c.Use != api.SandboxCredentialUseNPM && c.Use != api.SandboxCredentialUseForward:
+	case c.Use != "" && c.Use != api.SandboxCredentialUseNPM && c.Use != api.SandboxCredentialUseForward && c.Use != api.SandboxCredentialUseRules:
 		return fmt.Errorf("unknown use %q", c.Use)
 	case (c.Use == api.SandboxCredentialUseForward) != (c.URL != ""), c.URL != "" && !api.ValidSandboxForwardURL(c.URL):
 		return errors.New("a forward, and only one, has an https URL")
