@@ -34,7 +34,9 @@ func (c *shareClone) publish() (bool, error) {
 	if err := c.sync(); err != nil {
 		return false, err
 	}
-	// The lock keeps this process's installs and evictions out between the
+	swapGate.Lock()
+	defer swapGate.Unlock()
+	// The cache lock keeps this process's installs and evictions out between the
 	// checks and the swap. The check after the swap covers other processes.
 	c.cache.mu.Lock()
 	defer c.cache.mu.Unlock()

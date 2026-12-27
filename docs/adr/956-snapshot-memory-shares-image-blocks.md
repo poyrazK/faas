@@ -190,9 +190,11 @@
     5. Only a node cache's own copy is swapped. A local parent's file is the
        artifact itself, identified by inode elsewhere, so a node with a
        local parent no longer shares.
-    6. vmmd binds the file it opened into the jail, not the file its name
-       holds by then. A restore that opened an entry just before a swap
-       copies it, as after any replacement (ADR-425).
+    6. vmmd opens an image and then bind-mounts it by name into the jail, so
+       a swap waits for a bind in progress and a bind for a swap
+       (`storage.HoldSwaps`). Both run in vmmd, and each takes milliseconds.
+       A restore that opened an entry just before a swap copies it, as after
+       any replacement (ADR-425).
     7. The cache's eviction owner removes clones a crash left when it starts.
   - **Consequences.**
     - The original's blocks are freed when the last VM restored from it

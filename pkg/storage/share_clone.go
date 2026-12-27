@@ -29,6 +29,18 @@ var errShareBusy = errors.New("storage: file is already being shared")
 // passes never use one clone name.
 var shareClones sync.Map
 
+// swapGate is held for writing while a pass swaps a clone in.
+var swapGate sync.RWMutex
+
+// HoldSwaps keeps every sharing pass of this process from swapping a cached
+// file until the returned function is called. A caller that needs one path to
+// name the same file twice, such as an open and a bind mount, holds it for
+// that short time only. It must not be called again while held.
+func HoldSwaps() (release func()) {
+	swapGate.RLock()
+	return swapGate.RUnlock
+}
+
 // shareClone is a private clone of a cached file, beside it on disk.
 type shareClone struct {
 	cache  *LocalCacheBackend

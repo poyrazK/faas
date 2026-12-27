@@ -6,6 +6,7 @@ package fcvm
 // and from one that shares runs with another memory file (amendment 2026-10-31).
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -371,15 +372,6 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	ctx := t.Context()
 	const instance, layerKey = "memswap", "apps/memswap/dep.ext4"
-	image, err := os.Open(layer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = cache.Put(ctx, layerKey, image)
-	_ = image.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
 	snap := &Snapshot{
 		FCVersion: fcVersion, StorageKey: "snap/memswap/mem", VMStateStorageKey: "snap/memswap/vmstate",
 		VMStatePath: filepath.Join(work, "vmstate"),
@@ -395,6 +387,11 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 		t.Fatalf("park: %v", err)
 	}
 	memPath := storage.CacheFileForKey(cache.Root(), snap.StorageKey)
+	// The guest kernel's text is in every capture, so an image that holds it
+	// gives every pass something to share.
+	if err := cache.Put(ctx, layerKey, bytes.NewReader(fileRange(t, memPath, 16<<20, 1<<20))); err != nil {
+		t.Fatal(err)
+	}
 	stop, stopped, swaps := make(chan struct{}), make(chan struct{}), 0
 	go func() {
 		defer close(stopped)
@@ -436,5 +433,85 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	t.Logf("%d swaps during the wakes", swaps)
 	if swaps == 0 {
 		t.Fatal("no pass swapped the memory file; is TMPDIR on XFS with reflink=1?")
+	}
+}
+
+func fileRange(t *testing.T, path string, offset, size int64) []byte {
+	t.Helper()
+	f, err := os.Open(path) //nolint:forbidigo // test-owned snapshot file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	data := make([]byte, size)
+	if _, err := f.ReadAt(data, offset); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// TestMetalBindWhileMemoryIsShared binds a cached file again and again while
+// passes keep swapping it (ADR-956, amendment 2026-12-27). A bind opens the
+// file and then mounts it by name, and both must be the same file.
+func TestMetalBindWhileMemoryIsShared(t *testing.T) {
+	v, _, _, root := metalAssetFixture(t)
+	store, err := storage.NewLocalStorageBackend(filepath.Join(root, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := storage.NewLocalCacheBackend(pathlessStore{store}, filepath.Join(root, "cache"), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const memKey, layerKey = "snap/bindswap/mem", "apps/bindswap/dep.ext4"
+	content := make([]byte, 256<<10)
+	for i := range content {
+		content[i] = byte(i>>12) + 1
+	}
+	for _, key := range []string{memKey, layerKey} {
+		if err := cache.Put(t.Context(), key, bytes.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, jail := storage.CacheFileForKey(cache.Root(), memKey), filepath.Join(root, "jail")
+	if err := os.Mkdir(jail, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stop, stopped, swaps := make(chan struct{}), make(chan struct{}), 0
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = unix.Removexattr(source, "user.faas.memory-shared")
+			got, err := storage.NewMemoryShareIndex().ShareSnapshotMemory(t.Context(), cache, memKey, []string{layerKey})
+			if err != nil {
+				t.Errorf("pass: %v", err)
+				return
+			}
+			if got.SharedBytes > 0 {
+				swaps++
+			}
+		}
+	}()
+	binds := 0
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); binds++ {
+		if _, err := v.bindImage(jail, source, "image", idLive, 0o044, true); err != nil {
+			t.Errorf("bind %d: %v", binds, err)
+			break
+		}
+		if err := v.unmountBindMounts(idLive); err != nil {
+			t.Errorf("unmount %d: %v", binds, err)
+			break
+		}
+	}
+	close(stop)
+	<-stopped
+	t.Logf("%d binds during %d swaps", binds, swaps)
+	if swaps == 0 {
+		t.Fatal("no pass swapped the file; is TMPDIR on XFS with reflink=1?")
 	}
 }

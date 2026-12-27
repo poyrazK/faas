@@ -6491,6 +6491,8 @@ func (v *JailerVMM) bindImageForOwner(ctx context.Context, owner nativeLaunchRec
 	if err != nil {
 		return "", err
 	}
+	// The mount below resolves src again and must find the file opened here.
+	defer storage.HoldSwaps()()
 	sourceFile, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err
@@ -6532,11 +6534,8 @@ func (v *JailerVMM) bindImageForOwner(ctx context.Context, owner nativeLaunchRec
 		v.mu.Unlock()
 		return "", err
 	}
-	// Mount from the file opened here: a retained handle may have been opened
-	// through a guest's own mount namespace, which cannot be bound from.
-	opened := sourceFile
 	if handle != sourceFile {
-		defer func() { _ = opened.Close() }()
+		_ = sourceFile.Close()
 		sourceFile = handle
 	}
 	keepSourceFile = true
@@ -6573,7 +6572,7 @@ func (v *JailerVMM) bindImageForOwner(ctx context.Context, owner nativeLaunchRec
 			return "", err
 		}
 	}
-	if output, err := bindOpenedFile(opened, src, dst); err != nil {
+	if output, err := bindFileMount(src, dst); err != nil {
 		return "", fmt.Errorf("bind image: %w (%s)", err, output)
 	}
 	mount, err := resourceMountAt(dst)
