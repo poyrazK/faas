@@ -11,6 +11,11 @@
 // is offered to signed-in visitors only. Look records up by user.id, never by
 // an ID from the input: the visitor could ask for someone else's.
 //
+// A tool with public: true is also offered to other AI apps, if the agent has an
+// MCP address (README.md). They call it directly, so check the input: no model
+// of yours has seen it. They learn only that a call failed, not the message of
+// a thrown error: return text for what they should read.
+//
 //   {
 //     name: "my_orders",
 //     description: "List the visitor's own recent orders and their status.",
