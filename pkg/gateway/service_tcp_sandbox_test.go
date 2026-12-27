@@ -27,7 +27,8 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 			}
 			switch address.String() {
 			case "198.19.128.1":
-				return SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node-b", InstanceID: "vm"}, true, nil
+				return SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node-b", InstanceID: "vm",
+					CallerAccountID: "acct", CallerPlan: api.PlanPro}, true, nil
 			case "198.19.128.2":
 				return SandboxSessionTarget{}, false, ErrServiceTCPTargetUnavailable
 			case "198.19.128.3":
@@ -67,6 +68,38 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 	}
 	if _, reason := h.serve(t, "stranger", "198.19.128.1:80"); reason != "unknown_caller" {
 		t.Errorf("an unknown caller: %q", reason)
+	}
+}
+
+// An app's connections to sessions count toward its account's private TCP
+// limit as well as its own, whichever account the session is in.
+func TestServiceTCPProxySandboxesCountTowardTheCallersAccount(t *testing.T) {
+	h := newTCPTestHarness(t)
+	h.proxy.cfg.SessionsPerAccount = func(plan api.Plan) int {
+		if plan != api.PlanPro {
+			t.Errorf("limit of plan %q", plan)
+		}
+		return 1
+	}
+	target := SandboxSessionTarget{SandboxID: "sbx", AccountID: "member", NodeID: "node", InstanceID: "vm", CallerAccountID: "founder", CallerPlan: api.PlanPro}
+	inner := ""
+	h.proxy.cfg.Sandboxes = &ServiceTCPSandboxes{
+		Resolve: func(context.Context, string, string, netip.Addr) (SandboxSessionTarget, bool, error) {
+			return target, true, nil
+		},
+		Forward: func(context.Context, net.Conn, Target) error {
+			if inner == "" {
+				inner = "open"
+				_, inner = h.serve(t, "caller", "198.19.128.1:80")
+			}
+			return nil
+		},
+	}
+	if outcome, reason := h.serve(t, "caller", "198.19.128.1:80"); outcome != "success" || inner != "account_limit" {
+		t.Fatalf("first %q %q, second refused with %q", outcome, reason, inner)
+	}
+	if outcome, reason := h.serve(t, "caller", "198.19.128.1:80"); outcome != "success" {
+		t.Fatalf("after they closed: %q %q", outcome, reason)
 	}
 }
 

@@ -581,7 +581,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 				return h.problem(acct, "sandbox.snapshot.restore", err)
 			}
 			if snapshot.RequiresAppRead {
-				if !a.AppReadAllowed || a.TenantID != "" {
+				if !a.AppReadAllowed || !snapshot.UsableIn(a.TenantID) {
 					return linkedAppAccessDenied()
 				}
 				return protectedSandboxPullAlways()

@@ -6,6 +6,9 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -25,6 +28,10 @@ func (f sandboxAccessFake) AppByID(_ context.Context, id string) (state.App, err
 		return state.App{}, state.ErrNotFound
 	}
 	return f.app, nil
+}
+
+func (f sandboxAccessFake) AccountByID(_ context.Context, id string) (state.Account, error) {
+	return state.Account{ID: id, Plan: api.PlanPro}, nil
 }
 
 func (f sandboxAccessFake) DeploymentByID(_ context.Context, id string) (state.Deployment, error) {
@@ -70,6 +77,8 @@ func TestSandboxCallerTarget(t *testing.T) {
 	session := agentstore.SandboxCallerTarget{SandboxID: "sbx", AccountID: "acct", Address: address, State: agentstore.SandboxReady, NodeID: "node", Instance: "vm"}
 	paused := session
 	paused.State, paused.NodeID, paused.Instance = "paused", "", ""
+	lapsed := session
+	lapsed.NodeID, lapsed.Instance = "", ""
 	with := func(a state.App, change func(*state.App)) state.App { change(&a); return a }
 	deployments := []state.Deployment{{ID: "prod", AppID: "app", Scope: "production"}, {ID: "stage", AppID: "app", Scope: "staging"},
 		{ID: "qa", AppID: "app", Scope: "qa"}, {ID: "foreign", AppID: "other"}}
@@ -89,6 +98,7 @@ func TestSandboxCallerTarget(t *testing.T) {
 		{name: "app opened nothing", deployment: "prod", app: with(app, func(a *state.App) { a.Manifest = state.AppManifest{} }), target: session},
 		{name: "deleted app", deployment: "prod", app: with(app, func(a *state.App) { a.Status = state.AppDeleted }), target: session},
 		{name: "paused", deployment: "prod", environment: state.DefaultEnvScope, app: app, target: paused, failed: true, err: gateway.ErrServiceTCPTargetUnavailable},
+		{name: "lapsed lease", deployment: "prod", environment: state.DefaultEnvScope, app: app, target: lapsed, failed: true, err: gateway.ErrServiceTCPTargetUnavailable},
 		{name: "moved to another account", deployment: "prod", environment: state.DefaultEnvScope, app: with(app, func(a *state.App) { a.AccountID = "other" }), target: session},
 		{name: "member", deployment: "prod", environment: state.DefaultEnvScope, app: company, target: session, role: state.OrgRoleViewer, ok: true},
 		{name: "member who cannot read apps", deployment: "prod", environment: state.DefaultEnvScope, app: company, target: session, role: state.OrgRoleBilling},
@@ -111,8 +121,24 @@ func TestSandboxCallerTarget(t *testing.T) {
 		if ok != tc.ok || (err != nil) != tc.failed || tc.err != nil && !errors.Is(err, tc.err) || asked != tc.environment {
 			t.Errorf("%s: %+v %v %v, asked for %q", tc.name, got, ok, err, asked)
 		}
-		if ok && got != (gateway.SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node", InstanceID: "vm"}) {
+		if ok && got != (gateway.SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node", InstanceID: "vm",
+			CallerAccountID: tc.app.AccountID, CallerPlan: api.PlanPro}) {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
+	}
+}
+
+// adr: 20261225075804 §4 — connections into a session from apps and from
+// other sessions on a node share one limit.
+func TestSandboxForwarderIsShared(t *testing.T) {
+	if newSandboxForwarder(runDeps{}) != nil {
+		t.Fatal("a forwarder without a node cache")
+	}
+	f := newSandboxForwarder(runDeps{nodeCache: &nodeCache{}})
+	if f == nil || f.MaxConns != api.SandboxPrivateConnsPerPeer {
+		t.Fatalf("forwarder = %+v", f)
+	}
+	if newServiceTCPSandboxes(runDeps{pool: new(pgxpool.Pool), nodeCache: &nodeCache{}}, struct{ state.Store }{}) != nil {
+		t.Fatal("apps got a forwarder of their own")
 	}
 }

@@ -17,6 +17,9 @@ type SandboxServiceCaller struct {
 	AccountID string
 	// TenantID is the session's platform tenant, empty for the account's own.
 	TenantID string
+	// AppAccountID holds the app, another account than the session's for an
+	// organization's app. Suspending either ends the call.
+	AppAccountID string
 }
 
 // trustedSandboxCallerContextKey marks a request whose X-Faas-Caller-Sandbox
@@ -40,10 +43,11 @@ func (p *ServiceProxy) ServeSandboxCall(w http.ResponseWriter, r *http.Request, 
 	if trafficFenceOff(p.trafficFenceFlags, caller.AccountID) {
 		markTrafficFenceOff(r, p.metrics, "managed_service")
 	}
-	if enrollTrafficScopes(w, r, p.trafficRevocations,
-		trafficrevocation.Scope{Kind: "account", ID: caller.AccountID},
-		trafficrevocation.Scope{Kind: "app", ID: target.AppID},
-		trafficrevocation.Scope{Kind: "deployment", ID: deploymentID}) {
+	scopes := []trafficrevocation.Scope{{Kind: "account", ID: caller.AccountID}, {Kind: "app", ID: target.AppID}, {Kind: "deployment", ID: deploymentID}}
+	if caller.AppAccountID != "" && caller.AppAccountID != caller.AccountID {
+		scopes = append(scopes, trafficrevocation.Scope{Kind: "account", ID: caller.AppAccountID})
+	}
+	if enrollTrafficScopes(w, r, p.trafficRevocations, scopes...) {
 		return
 	}
 	if p.admitRuntime != nil {

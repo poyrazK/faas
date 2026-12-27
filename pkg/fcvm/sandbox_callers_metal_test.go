@@ -112,7 +112,8 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 			if paused.Load() {
 				return gateway.SandboxSessionTarget{}, false, gateway.ErrServiceTCPTargetUnavailable
 			}
-			return gateway.SandboxSessionTarget{SandboxID: sessionID, AccountID: account, NodeID: "node-1", InstanceID: session}, true, nil
+			return gateway.SandboxSessionTarget{SandboxID: sessionID, AccountID: account, NodeID: "node-1", InstanceID: session,
+				CallerAccountID: account, CallerPlan: api.PlanPro}, true, nil
 		},
 		Forward: forwarder.ServeConn,
 	}

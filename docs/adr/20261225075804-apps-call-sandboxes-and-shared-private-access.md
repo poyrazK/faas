@@ -41,7 +41,8 @@ code may connect to sandboxes. Both are needed. The app connects to
 - **Connection.** The proxy names the calling instance by its source address,
   reads its deployment's environment, and checks both sides again. It then uses
   `port_connect` on the session's node, as a group's connections do. A session
-  that is not `ready` or `frozen` is refused.
+  that is not `ready` or `frozen`, or whose machine has stopped renewing its
+  lease, is refused. One past its end no longer has a name.
 - **Ports.** All but 25, 53, 465 and 587, and 443, 10080 and 10081, which the
   service address block gives to the HTTP service proxy.
 - **Caller identity.** The session sees a TCP connection and no caller.
@@ -59,6 +60,10 @@ be in the account that has the tenant.
 - A suspended tenant's sessions lose access.
 - Such a session has the protection of any session with app access: using it
   needs app read access, so a sandbox-only key cannot reach an app through it.
+- What it saves is protected too. A snapshot or a profile records the tenant
+  whose session saved it: that tenant's sessions and the account's own can use
+  it, another tenant's cannot. A profile that also holds a protected save of
+  the account's own, or of another tenant, is the account's own from then on.
 
 ### 3. Organizations
 
@@ -71,11 +76,16 @@ not change.
 - The gateway checks the session owner's membership and role on every request
   and every connection. Leaving the organization, or losing the role, ends
   access at the next one. An open TCP connection lasts until it closes.
+- Suspending the account that holds the app ends the calls to it, as suspending
+  the session's own account does.
 
 ### 4. Limits
 
 In `pkg/api/limits.go`: 20 callers per session, 512 connections from one app to
-sessions on a node, and 256 into one session from a node.
+sessions on a node, and 256 into one session from a node, from apps and other
+sessions together. An app's connections also count toward its account's private
+TCP limit on the node (`ServiceTCPSessionsPerAccount`), which bounds an account
+with many apps.
 
 ### 5. Rollout
 

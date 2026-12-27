@@ -249,7 +249,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261225075804: apps that connect to sessions.
-		"20261227072946100_sandbox_private_callers.sql",
+		"20261227072946100_sandbox_private_callers.sql", "20261227072946200_sandbox_protected_save_tenants.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -1,12 +1,16 @@
 package agents_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -323,6 +327,7 @@ func TestSandboxPrivateCallers(t *testing.T) {
 		{"revoked key", `UPDATE api_keys SET status='revoked'`, `UPDATE api_keys SET status='active'`},
 		{"deleted app", `UPDATE apps SET status='deleted' WHERE slug='billing'`, `UPDATE apps SET status='active' WHERE slug='billing'`},
 		{"transferred app", `UPDATE apps SET org_id='` + testOrg + `' WHERE slug='billing'`, `UPDATE apps SET org_id='` + privatePersonal + `' WHERE slug='billing'`},
+		{"past its end", `UPDATE sandbox_sessions SET expires_at=now()-interval '1 second'`, `UPDATE sandbox_sessions SET expires_at=now()+interval '1 hour'`},
 		{"closing", `UPDATE sandbox_sessions SET close_requested_at=now()`, `UPDATE sandbox_sessions SET close_requested_at=NULL`},
 	} {
 		if _, err := pool.Exec(ctx, tc.change); err != nil {
@@ -334,6 +339,13 @@ func TestSandboxPrivateCallers(t *testing.T) {
 		if _, err := pool.Exec(ctx, tc.undo); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A lapsed lease no longer says where the session runs; its name still answers.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dial(privateAppID, "default", first.ID); err != nil || !got.Address.IsValid() || got.NodeID != "" || got.Instance != "" {
+		t.Errorf("a lapsed lease: %+v, %v", got, err)
 	}
 
 	// Once every address was used, one that an ended session held is taken
@@ -356,5 +368,164 @@ func TestSandboxPrivateCallers(t *testing.T) {
 	var refused *agents.SandboxPrivateAppError
 	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Private: callers(api.SandboxPrivateCaller{App: "foreign", Environment: "default"})})); !errors.As(err, &refused) || refused.Field != "private.callers" {
 		t.Errorf("another account's app: %v", err)
+	}
+}
+
+// adr: 20261225075804 §1 — an address is found past any run of taken ones, and
+// refused only when none is free.
+func TestSandboxCallerAddressesPastTakenRuns(t *testing.T) {
+	pool, s := privateFixture(t)
+	ctx := t.Context()
+	caller := &api.SandboxPrivate{Callers: []api.SandboxPrivateCaller{{App: "billing", Environment: "default"}}}
+	// Old apps of the account hold every address but the last two.
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (account_id, slug, service_address_index)
+		SELECT $1, 'old-' || i, i FROM generate_series($2::integer, $3::integer) AS i`, account, api.SandboxAddressIndexMin, api.ServiceAddressIndexMax-2); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[int]bool{}
+	for range 2 {
+		sb := admitSandbox(t, s, agents.SandboxAdmission{Private: caller})
+		got, err := s.ResolveSandboxCaller(ctx, agents.SandboxCallerDial{AppID: privateAppID, Environment: "default", SandboxID: sb.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index, _ := api.ServiceAddressIndexOf(got.Address)
+		seen[index] = true
+	}
+	if !seen[api.ServiceAddressIndexMax] || !seen[api.ServiceAddressIndexMax-1] {
+		t.Fatalf("got addresses %v", seen)
+	}
+	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Private: caller})); err == nil {
+		t.Fatal("a session took an address with none free")
+	}
+	// An app deleted more than a day ago gives its address up.
+	if _, err := pool.Exec(ctx, `UPDATE apps SET status='deleted', deleted_at=now()-interval '25 hours' WHERE slug='old-40000'`); err != nil {
+		t.Fatal(err)
+	}
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Private: caller})
+	got, err := s.ResolveSandboxCaller(ctx, agents.SandboxCallerDial{AppID: privateAppID, Environment: "default", SandboxID: sb.ID})
+	if index, _ := api.ServiceAddressIndexOf(got.Address); err != nil || index != 40000 {
+		t.Fatalf("after a deletion: index %d, %v", index, err)
+	}
+}
+
+// adr: 20261225075804 §1 — members of an organization who name the same apps
+// in different orders do not deadlock.
+func TestSandboxPrivateCallersInAnyOrder(t *testing.T) {
+	pool, s := privateFixture(t)
+	seedCompanyApp(t, pool)
+	const second = "acme-web"
+	var secondID string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO apps (account_id, slug, org_id) VALUES ($1, $2, $3) RETURNING id::text`, other, second, testOrg).Scan(&secondID); err != nil {
+		t.Fatal(err)
+	}
+	callers := []api.SandboxPrivateCaller{{App: companyOrgApps, Environment: "default"}, {App: second, Environment: "default"}}
+	reversed := []api.SandboxPrivateCaller{callers[1], callers[0]}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i := range 40 {
+		// Two accounts: creations of one account already wait for each other.
+		a := sandboxAdmission(agents.SandboxAdmission{Private: &api.SandboxPrivate{Callers: callers}, ReadableOrgApps: []string{companyAppID, secondID}})
+		if i%2 == 1 {
+			a.AccountID, a.Private = other, &api.SandboxPrivate{Callers: reversed}
+		}
+		wg.Go(func() {
+			if _, err := s.CreateSandbox(ctx, a); err != nil {
+				t.Errorf("session %d: %v", i, err)
+			}
+		})
+	}
+	wg.Wait()
+	if reversed[0].App != second {
+		t.Error("admission reordered the request")
+	}
+}
+
+// adr: 20261225075804 §2 — what a tenant's session with app access saves is
+// for that tenant's sessions and the account's own, no other tenant's.
+func TestProtectedSavesOfTenants(t *testing.T) {
+	pool, s := privateFixture(t)
+	ctx := t.Context()
+	const rival = "12345678-7777-7777-7777-777777777777"
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, rival, account); err != nil {
+		t.Fatal(err)
+	}
+	app := &api.SandboxPrivate{Apps: []api.SandboxPrivateApp{{App: "billing", Environment: "default"}}}
+	for _, tc := range []struct {
+		name, savedBy string
+		allowed       map[string]bool
+	}{
+		{"a tenant's", tenant, map[string]bool{"": true, tenant: true, rival: false}},
+		{"the account's own", "", map[string]bool{"": true, tenant: false, rival: false}},
+	} {
+		profile := func(mode string) *agents.BrowserProfileClaim {
+			return &agents.BrowserProfileClaim{Name: "p-" + tc.savedBy, Mode: mode, Max: 5}
+		}
+		writer := admitSandbox(t, s, agents.SandboxAdmission{Private: app, TenantID: tc.savedBy, Browser: true, BrowserProfile: profile(agents.BrowserProfileReadWrite)})
+		snap, err := reserve(t, s, writer.ID, 100, 1<<20, time.Now().Add(time.Hour)) //nolint:contextcheck // the helper uses its own context.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CompleteSandboxSnapshot(ctx, snap.ID, 50, digest); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.SandboxSnapshot(ctx, account, snap.ID); err != nil || !got.RequiresAppRead || got.AppReadTenantID != tc.savedBy {
+			t.Fatalf("%s snapshot: %+v, %v", tc.name, got, err)
+		}
+		// Admitted before the save, so only the read can refuse the rival.
+		early := admitSandbox(t, s, agents.SandboxAdmission{Private: app, TenantID: rival, Browser: true, BrowserProfile: profile(agents.BrowserProfileReadOnly)})
+		saveProfile(t, s, writer)
+		if got, err := s.SessionBrowserProfile(ctx, early.ID); err != nil || !got.RestoreDenied {
+			t.Errorf("%s profile, a tenant admitted before the save: %+v, %v", tc.name, got, err)
+		}
+		for who, allowed := range tc.allowed {
+			for what, a := range map[string]agents.SandboxAdmission{
+				"snapshot": {WorkspaceSnapshotID: snap.ID},
+				"profile":  {Browser: true, BrowserProfile: profile(agents.BrowserProfileReadOnly)},
+			} {
+				a.TenantID, a.AppReadAllowed = who, true
+				sb, err := s.CreateSandbox(ctx, sandboxAdmission(a))
+				if allowed != (err == nil) || !allowed && !errors.Is(err, agents.ErrSandboxAppReadRequired) {
+					t.Errorf("%s %s used by %q: %v, want allowed %v", tc.name, what, who, err, allowed)
+				}
+				if err != nil || what != "profile" {
+					continue
+				}
+				if got, err := s.SessionBrowserProfile(ctx, sb.ID); err != nil || got.RestoreDenied {
+					t.Errorf("%s profile read by %q: %+v, %v", tc.name, who, got, err)
+				}
+			}
+		}
+	}
+
+	// Once the account's own app session saves into a tenant's profile, it may
+	// hold the account's data, and the tenant loses it.
+	shared := &agents.BrowserProfileClaim{Name: "p-" + tenant, Mode: agents.BrowserProfileReadWrite, Max: 5}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	saveProfile(t, s, admitSandbox(t, s, agents.SandboxAdmission{Private: app, Browser: true, BrowserProfile: shared}))
+	a := sandboxAdmission(agents.SandboxAdmission{Browser: true, TenantID: tenant, AppReadAllowed: true,
+		BrowserProfile: &agents.BrowserProfileClaim{Name: "p-" + tenant, Mode: agents.BrowserProfileReadOnly, Max: 5}})
+	if _, err := s.CreateSandbox(ctx, a); !errors.Is(err, agents.ErrSandboxAppReadRequired) {
+		t.Errorf("a profile with the account's own data, used by a tenant: %v", err)
+	}
+}
+
+// saveProfile completes one save of the session's profile.
+func saveProfile(t *testing.T, s *agents.Store, sb agents.Sandbox) {
+	t.Helper()
+	profile, err := s.SessionBrowserProfile(t.Context(), sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := s.ReserveBrowserProfileSave(t.Context(), agents.BrowserProfileSaveReservation{SaveID: uuid.NewString(), AccountID: account,
+		ProfileID: profile.ProfileID, SandboxID: sb.ID, MaxBytes: 100, QuotaBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteBrowserProfileSave(t.Context(), save.ID, sb.ID, 50, digest, []byte("sealed")); err != nil {
+		t.Fatal(err)
 	}
 }

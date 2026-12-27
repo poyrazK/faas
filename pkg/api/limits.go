@@ -25203,8 +25203,8 @@ const (
 // in the database for SandboxPrivateLookupsPerNode calls at once, so sessions
 // cannot take its connection pool from public traffic. A session lets at most
 // SandboxPrivateCallersMax app environments call it, and one app has at most
-// SandboxCallerConnsPerApp connections to sessions from a node
-// (ADR-20261225075804).
+// SandboxCallerConnsPerApp connections to sessions from a node, within its
+// account's ServiceTCPSessionsPerAccount (ADR-20261225075804).
 const (
 	SandboxPrivateAppsMax           = 20
 	SandboxPrivateCallersMax        = 20

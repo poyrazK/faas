@@ -1,10 +1,13 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -40,7 +43,13 @@ func (s *Store) insertSandboxPrivate(ctx context.Context, tx pgx.Tx, a SandboxAd
 			return &SandboxPrivateAppError{App: app.App}
 		}
 	}
-	for _, caller := range a.Private.Callers {
+	// Each caller locks its app's row until commit. One order for every session
+	// keeps two members who name the same apps from waiting for each other.
+	callers := slices.Clone(a.Private.Callers)
+	slices.SortFunc(callers, func(x, y api.SandboxPrivateCaller) int {
+		return cmp.Or(strings.Compare(x.App, y.App), strings.Compare(x.Environment, y.Environment))
+	})
+	for _, caller := range callers {
 		if err := s.insertSandboxCaller(ctx, tx, a, id, caller); err != nil {
 			return err
 		}
@@ -65,36 +74,30 @@ func (s *Store) insertSandboxPrivate(ctx context.Context, tx pgx.Tx, a SandboxAd
 	return nil
 }
 
-// sandboxCallerAddressTries bounds the addresses tried for one caller. An
-// app's addresses are handed out in turn, so one is taken only by a session
-// that outlived 32,000 others or by an app older than the split of the block.
-const sandboxCallerAddressTries = 64
-
 // insertSandboxCaller lets an app environment connect to a new session, at an
 // address of its own.
 func (s *Store) insertSandboxCaller(ctx context.Context, tx pgx.Tx, a SandboxAdmission, id string, caller api.SandboxPrivateCaller) error {
-	for range sandboxCallerAddressTries {
-		next, err := s.q.LockSandboxCallerApp(ctx, tx, sqlc.LockSandboxCallerAppParams{Slug: caller.App, AccountID: a.AccountID,
-			ReadableOrgApps: a.ReadableOrgApps, MinIndex: api.SandboxAddressIndexMin, MaxIndex: api.ServiceAddressIndexMax})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &SandboxPrivateAppError{App: caller.App, Field: "private.callers"}
-		}
-		if err != nil {
-			return fmt.Errorf("choose sandbox caller address: %w", err)
-		}
-		if _, err := s.q.FreeSandboxCallerAddress(ctx, tx, sqlc.FreeSandboxCallerAddressParams{AppID: next.AppID, AddressIndex: next.NextIndex}); err != nil {
-			return fmt.Errorf("free sandbox caller address: %w", err)
-		}
-		n, err := s.q.InsertSandboxPrivateCaller(ctx, tx, sqlc.InsertSandboxPrivateCallerParams{SessionID: id, AppID: next.AppID,
-			Environment: caller.Environment, AddressIndex: next.NextIndex, IssuerKeyID: a.CLIAppIssuerKeyID, IssuedByAccountSession: a.CLIAppIssuerKeyID == ""})
-		if err != nil {
-			return fmt.Errorf("grant sandbox caller: %w", err)
-		}
-		if n > 0 {
-			return nil
-		}
+	appID, err := s.q.LockSandboxCallerApp(ctx, tx, sqlc.LockSandboxCallerAppParams{Slug: caller.App, AccountID: a.AccountID,
+		ReadableOrgApps: a.ReadableOrgApps, MaxIndex: api.ServiceAddressIndexMax})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &SandboxPrivateAppError{App: caller.App, Field: "private.callers"}
 	}
-	return fmt.Errorf("grant sandbox caller: app %q has no free address in %d tries", caller.App, sandboxCallerAddressTries)
+	if err != nil {
+		return fmt.Errorf("lock sandbox caller: %w", err)
+	}
+	index, err := s.q.TakeSandboxCallerAddress(ctx, tx, sqlc.TakeSandboxCallerAddressParams{AppID: appID,
+		MinIndex: api.SandboxAddressIndexMin, MaxIndex: api.ServiceAddressIndexMax})
+	if err != nil {
+		return fmt.Errorf("choose an address for sandbox caller %q: %w", caller.App, err)
+	}
+	if _, err := s.q.FreeSandboxCallerAddress(ctx, tx, sqlc.FreeSandboxCallerAddressParams{AppID: appID, AddressIndex: index}); err != nil {
+		return fmt.Errorf("free sandbox caller address: %w", err)
+	}
+	if err := s.q.InsertSandboxPrivateCaller(ctx, tx, sqlc.InsertSandboxPrivateCallerParams{SessionID: id, AppID: appID,
+		Environment: caller.Environment, AddressIndex: index, IssuerKeyID: a.CLIAppIssuerKeyID, IssuedByAccountSession: a.CLIAppIssuerKeyID == ""}); err != nil {
+		return fmt.Errorf("grant sandbox caller: %w", err)
+	}
+	return nil
 }
 
 // sandboxPrivate reads a session's private access, nil for none.
@@ -190,7 +193,8 @@ type SandboxCallerDial struct {
 	SandboxID          string
 }
 
-// SandboxCallerTarget is the session such a dial reaches.
+// SandboxCallerTarget is the session such a dial reaches. NodeID and Instance
+// are empty without a running placement.
 type SandboxCallerTarget struct {
 	SandboxID, AccountID    string
 	Address                 netip.Addr

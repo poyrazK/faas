@@ -52,6 +52,9 @@ type AppQuery struct{ AppID, SandboxID, AccountID, TenantID, Environment string 
 type AppCall struct {
 	Target       gateway.ServiceTarget
 	DeploymentID string
+	// AppAccountID holds the app; for an organization's app it is not the
+	// session's account.
+	AppAccountID string
 	// tenantID is the calling session's platform tenant.
 	tenantID string
 }
@@ -223,7 +226,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stripCallerHeaders(r.Header)
-	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: call.tenantID}, call)
+	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: call.tenantID, AppAccountID: call.AppAccountID}, call)
 }
 
 // admitApp checks both sides' access for one request, or answers the refusal.

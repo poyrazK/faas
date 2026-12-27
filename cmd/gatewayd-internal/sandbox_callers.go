@@ -91,7 +91,16 @@ func (c sandboxCallers) target(ctx context.Context, callerAppID, callerDeploymen
 	if t.State != agentstore.SandboxReady && t.State != agentstore.SandboxFrozen || t.NodeID == "" || t.Instance == "" {
 		return gateway.SandboxSessionTarget{}, false, fmt.Errorf("%w: sandbox session %s is %s", gateway.ErrServiceTCPTargetUnavailable, t.SandboxID, t.State)
 	}
-	return gateway.SandboxSessionTarget{SandboxID: t.SandboxID, AccountID: t.AccountID, NodeID: t.NodeID, InstanceID: t.Instance}, true, nil
+	app, err := c.store.AppByID(ctx, callerAppID)
+	if err != nil {
+		return gateway.SandboxSessionTarget{}, false, fmt.Errorf("sandbox caller: load app: %w", err)
+	}
+	account, err := c.store.AccountByID(ctx, app.AccountID)
+	if err != nil {
+		return gateway.SandboxSessionTarget{}, false, fmt.Errorf("sandbox caller: load the app's account: %w", err)
+	}
+	return gateway.SandboxSessionTarget{SandboxID: t.SandboxID, AccountID: t.AccountID, NodeID: t.NodeID, InstanceID: t.Instance,
+		CallerAccountID: account.ID, CallerPlan: account.Plan}, true, nil
 }
 
 // addresses answers service DNS for session names. A paused session keeps its
@@ -110,15 +119,24 @@ func (c sandboxCallers) addresses(nodeName string, booting bootingServiceAddress
 	}
 }
 
+// newSandboxForwarder carries every private connection into a sandbox session
+// from this node, from other sessions and from apps, so one limit per session
+// covers both. It is nil without a node cache.
+func newSandboxForwarder(deps runDeps) *sandboxtcp.Forwarder {
+	if deps.nodeCache == nil {
+		return nil
+	}
+	return &sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}
+}
+
 // newServiceTCPSandboxes wires the service TCP proxy to sandbox sessions, nil
 // without a database pool.
 func newServiceTCPSandboxes(deps runDeps, store state.Store) *gateway.ServiceTCPSandboxes {
 	callers, ok := newSandboxCallers(deps, store)
-	if !ok || deps.nodeCache == nil {
+	if !ok || deps.sandboxForwarder == nil {
 		return nil
 	}
-	return &gateway.ServiceTCPSandboxes{Resolve: callers.target,
-		Forward: (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}).ServeConn}
+	return &gateway.ServiceTCPSandboxes{Resolve: callers.target, Forward: deps.sandboxForwarder.ServeConn}
 }
 
 func newSandboxCallers(deps runDeps, store state.Store) (sandboxCallers, bool) {

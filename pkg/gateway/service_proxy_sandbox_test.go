@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/trafficrevocation"
 )
 
 func TestServeSandboxCallNamesTheSession(t *testing.T) {
@@ -54,6 +55,32 @@ func TestServeSandboxCallNamesTheSession(t *testing.T) {
 	}
 	if !guestReceivesFaasHeader(got.Context(), api.SandboxCallerHeader) {
 		t.Fatal("the caller header stops at the guest boundary")
+	}
+}
+
+// Suspending the account that holds an organization's app stops a member's
+// session calling it, as suspending the member's own does.
+func TestServeSandboxCallStopsForEitherAccount(t *testing.T) {
+	for _, revoked := range []string{"", "member", "founder"} {
+		store := &gatewaySecurityStore{}
+		if revoked != "" {
+			store.set(trafficrevocation.Scope{Kind: "account", ID: revoked}, 1, true)
+		}
+		reached := false
+		proxy := NewServiceProxy(ServiceProxyConfig{
+			Provider: &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: "app-billing", Endpoints: []ServiceEndpoint{
+				{InstanceID: "i", NodeID: "node-a", Port: 8080, DeploymentID: "dep"}}}},
+			TrafficRevocations: trafficrevocation.New(store),
+			Forward: func(Target) http.Handler {
+				return http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+			},
+		})
+		rec := httptest.NewRecorder()
+		proxy.ServeSandboxCall(rec, httptest.NewRequest(http.MethodGet, "http://billing.internal/", nil),
+			SandboxServiceCaller{SandboxID: "sbx", AccountID: "member", AppAccountID: "founder"}, ServiceTarget{AppID: "app-billing"}, "dep")
+		if reached != (revoked == "") {
+			t.Errorf("revoked %q: reached the app %v, answered %d %s", revoked, reached, rec.Code, rec.Body)
+		}
 	}
 }
 

@@ -389,12 +389,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 	}
 	if a.WorkspaceSnapshotID != "" {
-		protected, err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID)
+		protected, forTenant, err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID)
 		if err != nil {
 			return "", err
 		}
-		// A protected snapshot is the account's own, never a tenant's.
-		if protected && a.TenantID != "" {
+		// A protected snapshot is the account's own, or also the tenant's
+		// whose session saved it.
+		if protected && a.TenantID != "" && a.TenantID != forTenant {
 			return "", ErrSandboxAppReadRequired
 		}
 		requiresAppRead = requiresAppRead || protected

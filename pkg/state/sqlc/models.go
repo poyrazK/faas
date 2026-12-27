@@ -22415,6 +22415,7 @@ type SandboxBrowserProfile struct {
 	ExpiryNoticeAt  pgtype.Timestamptz
 	ExpiryMailAfter pgtype.Timestamptz
 	ExpiryMailedAt  pgtype.Timestamptz
+	AppReadTenantID pgtype.UUID
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -23555,6 +23556,7 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+	AppReadTenantID   pgtype.UUID
 }
 
 type SavedAccountCohort struct {

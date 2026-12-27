@@ -22384,6 +22384,7 @@
     "table": "sandbox_workspace_snapshots",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",
@@ -29741,6 +29742,7 @@
     "table": "sandbox_browser_profiles",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",

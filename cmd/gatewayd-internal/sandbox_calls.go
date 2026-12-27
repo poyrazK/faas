@@ -19,7 +19,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
-	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -41,7 +40,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
 			services.ServeSandboxCall(w, r, caller, call.Target, call.DeploymentID)
 		},
-		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}).ServeConn,
+		Peer:    deps.sandboxForwarder.ServeConn,
 		PeerUID: connPeerUID,
 		Grace:   drain.DrainGrace,
 		Log:     log,
@@ -126,7 +125,7 @@ func newSandboxCallApp(store state.Store) func(ctx context.Context, q sandboxcal
 			resolved.AccountStatus == string(state.AccountSuspended) || resolved.AccountStatus == string(state.AccountDeletedPending) {
 			return sandboxcalls.AppCall{}, sandboxcalls.ErrAppUnavailable
 		}
-		return sandboxcalls.AppCall{Target: sandboxCallServiceTarget(app, resolved, deployment.Scope), DeploymentID: deployment.ID}, nil
+		return sandboxcalls.AppCall{Target: sandboxCallServiceTarget(app, resolved, deployment.Scope), DeploymentID: deployment.ID, AppAccountID: app.AccountID}, nil
 	}
 }
 

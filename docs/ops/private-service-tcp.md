@@ -79,7 +79,7 @@ The rejection reasons are a closed set:
 | `authorization_unavailable` | The service policy check itself failed. |
 | `call_scope` | The target grants this caller only method/path scopes, which raw TCP cannot honour. |
 | `undeclared_port` | The target did not declare that TCP port. |
-| `account_limit` | `ServiceTCPSessionsPerAccount` was reached for the account's plan on this node, or `SandboxCallerConnsPerApp` for an app's connections to sandbox sessions. |
+| `account_limit` | `ServiceTCPSessionsPerAccount` was reached for the account's plan on this node, or `SandboxCallerConnsPerApp` for an app's connections to sandbox sessions, which count toward both. |
 | `global_limit` | `ServiceTCPSessionsPerNodeMax` was reached on this node. |
 | `release` | The caller's project release graph could not route the call. |
 | `wake_queue_full`, `wake_failed`, `no_replica` | A parked target could not be woken within 30 s. |

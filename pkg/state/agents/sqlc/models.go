@@ -1287,6 +1287,7 @@ type App struct {
 	Status              string
 	SandboxTemplate     bool
 	ServiceAddressIndex pgtype.Int4
+	DeletedAt           pgtype.Timestamptz
 }
 
 type AppWebhook struct {
@@ -1618,6 +1619,7 @@ type SandboxBrowserProfile struct {
 	ExpiryMailAfter   pgtype.Timestamptz
 	ExpiryMailedAt    pgtype.Timestamptz
 	Kind              string
+	AppReadTenantID   pgtype.UUID
 }
 
 type SandboxBrowserProfileSafe struct {
@@ -2643,6 +2645,7 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+	AppReadTenantID   pgtype.UUID
 }
 
 type ScenarioTestActionPolicy struct {

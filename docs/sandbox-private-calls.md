@@ -103,6 +103,9 @@ ID in `X-Faas-Platform-Tenant-Id`, and a sandbox cannot set or change it. Use it
 to return only that tenant's data. The apps must be in the account that has the
 tenant.
 
+Snapshots and profiles saved by such a session can be used by that tenant's
+sessions and by your own, not by another tenant's.
+
 ## Connect sandboxes to each other
 
 Give sessions the same group, and each its own name:
@@ -133,6 +136,7 @@ psql -h db.sandbox.internal -U postgres
 | Apps a session can name to call | 20 |
 | Apps a session can let in | 20 |
 | Open connections from one app to sandboxes, on one machine | 512 |
+| Open private TCP connections of your apps, to apps and sandboxes, on one machine | Free 16, Hobby 64, Pro 256, Scale 1,024 |
 | Sessions in a group | 32 |
 | Open private connections per session | 48 |
 | Open private connections into one session, from one machine | 256 |

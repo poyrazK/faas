@@ -971,7 +971,8 @@ CREATE TABLE sandbox_workspace_snapshots (
  created_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
  requires_app_read boolean NOT NULL DEFAULT false,
- unpacked_bytes bigint
+ unpacked_bytes bigint,
+ app_read_tenant_id uuid
 );
 CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
  WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;
@@ -991,7 +992,8 @@ CREATE TABLE sandbox_browser_profiles (
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
  expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
- kind text NOT NULL DEFAULT 'browser'
+ kind text NOT NULL DEFAULT 'browser',
+ app_read_tenant_id uuid
 );
 CREATE TABLE sandbox_browser_profile_saves (
  id uuid PRIMARY KEY,
@@ -1101,7 +1103,8 @@ CREATE TABLE apps (
  slug text NOT NULL,
  status text NOT NULL,
  sandbox_template boolean NOT NULL DEFAULT false,
- service_address_index integer
+ service_address_index integer,
+ deleted_at timestamptz
 );
 CREATE TABLE deployments (
  id uuid NOT NULL,

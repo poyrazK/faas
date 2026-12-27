@@ -14,6 +14,10 @@ import (
 // SandboxSessionTarget is a running sandbox session an app may connect to.
 type SandboxSessionTarget struct {
 	SandboxID, AccountID, NodeID, InstanceID string
+	// CallerAccountID and CallerPlan are the calling app's. Its account's
+	// private TCP sessions bound these connections too.
+	CallerAccountID string
+	CallerPlan      api.Plan
 }
 
 // ServiceTCPSandboxes carries apps' connections to the sandbox sessions that
@@ -51,11 +55,16 @@ func (p *ServiceTCPProxy) serveSandbox(ctx context.Context, conn net.Conn, sessi
 		return true, "", "reserved_port", nil
 	}
 	session.Bind(target.AccountID)
-	release, ok := p.accounts.acquire("sandboxes of "+callerAppID, api.SandboxCallerConnsPerApp)
+	releaseAccount, ok := p.accounts.acquire(target.CallerAccountID, p.cfg.SessionsPerAccount(target.CallerPlan))
 	if !ok {
 		return true, "", "account_limit", nil
 	}
-	defer release()
+	defer releaseAccount()
+	releaseApp, ok := p.accounts.acquire("sandboxes of "+callerAppID, api.SandboxCallerConnsPerApp)
+	if !ok {
+		return true, "", "account_limit", nil
+	}
+	defer releaseApp()
 	err = sandboxes.Forward(ctx, conn, Target{AppID: target.SandboxID, NodeID: target.NodeID, InstanceID: target.InstanceID, Port: int(dst.Port())})
 	if err != nil {
 		return true, "error", "", err
