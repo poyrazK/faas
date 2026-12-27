@@ -129,7 +129,7 @@ func (s *Sandboxes) pumpDesktopRuns(ctx context.Context) {
 	// here, so it does not bill until the sweep, which also covers sessions
 	// no replica holds.
 	if _, err := store.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil {
-		s.log.Warn("agentd: close sessions of ended browser runs", "err", err)
+		s.log.Warn("agentd: close sessions of ended one-call runs", "err", err)
 	}
 	runs, err := store.SandboxDesktopRunsToAct(ctx, ids)
 	if err != nil {
