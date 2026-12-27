@@ -525,6 +525,19 @@ session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
 
+`TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
+with `gregale sandbox session create --name --get-or-create` twice and gets the
+same one, has a plain create refuse the taken name, extends it with `session
+update --lifetime`, closes it, and gets a new session under the name.
+
+`TestSandboxRequestRules` (ADR-20261224200000 §3) lets a session only GET one
+host it holds no credential for, sees another method refused with 403 and plain
+HTTP closed, then changes and clears the rules while it runs.
+`TestSandboxForwardRule` (§6) sends a session's requests to the shared probe and
+checks the signature as the docs say; a service that does not exist gives a
+502. Both skip while credential rules are off. Not covered: npm tokens and
+model credentials.
+
 `TestSandboxPreviewAllowlist` (ADR-20261224140700, full tier) serves a page in
 a session, limits its port to every address and gets the page, limits it to an
 address nobody has and gets 404 with the right token, exposes the port again

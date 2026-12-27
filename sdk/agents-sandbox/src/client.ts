@@ -243,15 +243,17 @@ export type GregaleSandboxCredentialRule = {
 export type GregaleSandboxCredential = {
   /**
    * What the credential is for: a header or query value when omitted, a
-   * package registry's reads (`npm`), one AI integration (`model`), or
-   * requests sent on to your own service (`forward`) (ADR-20261224200000).
+   * package registry's reads (`npm`), one AI integration (`model`),
+   * requests sent on to your own service (`forward`), or no value at all,
+   * only the requests `allow` lets reach the hosts (`rules`)
+   * (ADR-20261224200000).
    */
-  use?: 'npm' | 'model' | 'forward';
+  use?: 'npm' | 'model' | 'forward' | 'rules';
   /** The guest variable that holds the placeholder; needed without use. */
   env?: string;
   /** Where the value may go: api.example.com, or *.example.com. */
   hosts?: string[];
-  /** A secret group value; give this or value. */
+  /** A secret group value; give this or value, and neither with use 'rules'. */
   secret?: { group: string; key: string };
   /** The value itself, sealed at once and never returned. */
   value?: string;

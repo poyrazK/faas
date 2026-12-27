@@ -261,12 +261,12 @@ type mcpSandboxCredential struct {
 	Env string `json:"env,omitempty" jsonschema:"Variable the session sees, holding the placeholder, e.g. OPENAI_API_KEY (a brokered credential)"`
 	// Use, Name and TOTP make a browser's or desktop's typed credential
 	// (ADR-20261124075005 amendment 27).
-	Use     string   `json:"use,omitempty" jsonschema:"broker (default) npm (a token sent with npm package reads; no env, hosts default registry.npmjs.org), model (one AI gateway integration: sets the SDK's base URL and key variables; the secret is an access token), or type: a browser's or preset desktop's typed credential, which gregale_sandbox_browser_type_secret or gregale_act_sandbox_desktop's type_secret types by name into a field of a page on its hosts, without anyone seeing the value"`
+	Use     string   `json:"use,omitempty" jsonschema:"broker (default) npm (a token sent with npm package reads; no env, hosts default registry.npmjs.org), model (one AI gateway integration: sets the SDK's base URL and key variables; the secret is an access token), rules (no value, group or key: only the requests allow names reach the hosts), or type: a browser's or preset desktop's typed credential, which gregale_sandbox_browser_type_secret or gregale_act_sandbox_desktop's type_secret types by name into a field of a page on its hosts, without anyone seeing the value"`
 	Name    string   `json:"name,omitempty" jsonschema:"A typed credential's name, e.g. crm-password: lower-case letters, digits, - and _"`
 	TOTP    bool     `json:"totp,omitempty" jsonschema:"A typed credential whose value is a TOTP seed (base32): type_secret types its current 6-digit code"`
 	Hosts   []string `json:"hosts,omitempty" jsonschema:"Hosts the value may go to, e.g. api.openai.com or *.example.com; for a typed credential, the sites whose pages it may be typed into"`
-	Group   string   `json:"group" jsonschema:"Secret group that holds the value"`
-	Key     string   `json:"key" jsonschema:"Key of the value in the secret group"`
+	Group   string   `json:"group,omitempty" jsonschema:"Secret group that holds the value; needed except with use rules"`
+	Key     string   `json:"key,omitempty" jsonschema:"Key of the value in the secret group; needed except with use rules"`
 	Headers []string `json:"headers,omitempty" jsonschema:"Request headers the placeholder is swapped in besides Authorization, e.g. x-api-key"`
 	Query   []string `json:"query,omitempty" jsonschema:"Query parameters the placeholder is swapped in"`
 	// Allow and Integration are ADR-20261224200000's. An agent cannot ask
@@ -787,11 +787,15 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 			if c.Use == api.SandboxCredentialUseForward {
 				return nil, invalid("invalid_argument", "a forward is set with the CLI or the API, not here")
 			}
-			if c.Group == "" || c.Key == "" {
-				return nil, invalid("invalid_argument", "each credential names a secret group and key; values are never given here")
+			cred := api.SandboxCredential{Use: c.Use, Name: c.Name, TOTP: c.TOTP, Env: c.Env, Hosts: c.Hosts,
+				Headers: c.Headers, Query: c.Query, Allow: c.Allow, Integration: c.Integration}
+			if !cred.HasNoValue() || c.Group != "" || c.Key != "" {
+				if c.Group == "" || c.Key == "" {
+					return nil, invalid("invalid_argument", "each credential names a secret group and key; values are never given here")
+				}
+				cred.Secret = &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}
 			}
-			req.Credentials = append(req.Credentials, api.SandboxCredential{Use: c.Use, Name: c.Name, TOTP: c.TOTP, Env: c.Env, Hosts: c.Hosts,
-				Headers: c.Headers, Query: c.Query, Allow: c.Allow, Integration: c.Integration, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
+			req.Credentials = append(req.Credentials, cred)
 		}
 	}
 	if a.IdempotencyKey != "" && !api.ValidSandboxJobKey(a.IdempotencyKey) {
