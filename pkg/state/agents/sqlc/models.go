@@ -1064,12 +1064,47 @@ type AgentRunEventContent struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type AgentRunFailureExplanation struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	GroupID       string
+	Version       int32
+	Untrusted     bool
+	HadContent    bool
+	InputsCleared bool
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID
 	AppID        pgtype.UUID
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunMemory struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentID     pgtype.UUID
+	TenantID    pgtype.UUID
+	Body        string
+	State       string
+	SourceRunID pgtype.UUID
+	Replaces    pgtype.UUID
+	DecidedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
+type AgentRunMemoryJob struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	Attempts     int32
+	ClaimedUntil pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 }
 
@@ -1202,6 +1237,7 @@ type AgentVersion struct {
 	CapabilityPolicy      []byte
 	RecordContent         bool
 	KeepWorkspace         bool
+	Memory                []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte

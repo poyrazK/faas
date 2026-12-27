@@ -164,6 +164,12 @@ func jsonList(raw json.RawMessage) []json.RawMessage {
 	return list[:min(len(list), explanationItems)]
 }
 
+// CleanExplanationText is s as an answer shows it: without control or
+// invisible characters, redacted and at most about limit bytes.
+func CleanExplanationText(s string, limit int) string {
+	return explanationText()(s, limit)
+}
+
 // explanationText drops control and invisible characters before it redacts:
 // one inside a key would hide the key from the redactor.
 func explanationText() func(string, int) string {
