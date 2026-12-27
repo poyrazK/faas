@@ -36,6 +36,15 @@ is off by default. Deploy schedd first, because schedd keeps Free runs behind
 paid ones and to 8 live runs across the fleet. Turning it off refuses Free at
 once; admitted runs finish.
 
+## A full CPU at the start of small runs
+
+`faas_code_runs_startup_cpu_boost` (`FAAS_EXECUTION_STARTUP_CPU_BOOST` on schedd,
+compute nodes) lets runs below one CPU use one full CPU while they start and
+shortly after (ADR-171 amendment 14). It is off by default. Release vmmd first;
+an older one ignores the request. vmmd logs `startup CPU boost tail complete`
+with the run's id when it puts the run's own quota back. Runs that end sooner log
+nothing.
+
 ## Runs that reach named hosts
 
 `faas_code_runs_network_allowlist` (`FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED`
