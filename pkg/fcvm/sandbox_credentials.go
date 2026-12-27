@@ -55,9 +55,6 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	if req.Network != api.SandboxNetworkWeb && req.Network != api.SandboxNetworkRegistries {
 		return nil, errors.New("fcvm: only a web or registries session brokers credentials")
 	}
-	if !m.agentEgressOn() || m.agentEgress.cfg.Proxy == nil || len(m.hostIdentities) == 0 {
-		return nil, fmt.Errorf("%w: no agent egress proxy or fleet identity", ErrCredentialBrokerUnsupported)
-	}
 	namespace, plain, err := m.openSandboxCredentialsBlob(req)
 	if err != nil {
 		return nil, err
@@ -73,6 +70,9 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 			return nil, fmt.Errorf("%w: the sealed credentials hold none", ErrCredentialBrokerUnsupported)
 		}
 		return nil, nil
+	}
+	if !m.agentEgressOn() || m.agentEgress.cfg.Proxy == nil {
+		return nil, fmt.Errorf("%w: no agent egress proxy", ErrCredentialBrokerUnsupported)
 	}
 	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM}
 	env := make(map[string]string, len(sealed.Credentials))

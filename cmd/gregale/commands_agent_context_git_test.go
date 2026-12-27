@@ -1,6 +1,8 @@
 package main_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -42,6 +44,57 @@ func TestAgentContextBindToAHostedAgent(t *testing.T) {
 	for _, args := range [][]string{{"--agent", "pr-triage", "--app", "web"}, {"--app", "web"}, {}} {
 		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "context", "bind", "frontend@live"}, args...)...); code != 1 {
 			t.Errorf("bind %v = %d, want a usage error", args, code)
+		}
+	}
+}
+
+func TestAgentPackageGitChecks(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	file := filepath.Join(t.TempDir(), "suite.yaml")
+	if err := os.WriteFile(file, []byte("checkpoint: base\nrun: [./agent.sh]\ntasks:\n  - {name: dialog, prompt: Add a dialog.}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set := []string{"agent", "package", "git", "checks", "set", "frontend", "--file", file}
+	code, out := runAgentContextCLI(t, srv, append(set, "--max-cost", "2.50")...)
+	if code != 0 || !strings.Contains(out, "1 tasks x 3 trials") || !strings.Contains(out, "may use $2.50") || !strings.Contains(out, "failure    #12@abcdef0  50% passed") {
+		t.Fatalf("set: %d %q", code, out)
+	}
+	for _, bad := range []string{"0", "0.001", "1000000", "x"} {
+		if code, _ := runAgentContextCLI(t, srv, append(set, "--max-cost", bad)...); code != 1 {
+			t.Errorf("--max-cost %s = %d, want an error", bad, code)
+		}
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "git", "checks", "show", "frontend", "c-1"); code != 0 ||
+		!strings.Contains(out, "acme/shop#12@abcdef0") || !strings.Contains(out, "after   failed    dialog") {
+		t.Fatalf("show: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "git", "checks", "off", "frontend"); code != 0 || !strings.Contains(out, "no longer get a check") {
+		t.Fatalf("off: %d %q", code, out)
+	}
+	for _, args := range [][]string{{}, {"show"}, {"set", "frontend"}, {"off", "frontend", "extra"}} {
+		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "package", "git", "checks"}, args...)...); code != 1 {
+			t.Errorf("checks %v = %d, want a usage error", args, code)
+		}
+	}
+}
+
+func TestAgentPackageSemantic(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "semantic", "enable", "frontend", "--integration", "int-1", "--model", "embedder"); code != 0 ||
+		f.query != "int-1|embedder" || !strings.Contains(out, "0 of 3 files") {
+		t.Fatalf("enable: %d %q (%s)", code, out, f.query)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "semantic", "status", "frontend"); code != 1 || !strings.Contains(out, "2 of 3 files") || !strings.Contains(out, "call_failed") {
+		t.Fatalf("status with a failure: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "semantic", "disable", "frontend"); code != 0 || f.query != "deleted" || !strings.Contains(out, "keywords only") {
+		t.Fatalf("disable: %d %q", code, out)
+	}
+	for _, args := range [][]string{{"enable", "frontend"}, {"enable", "frontend", "--model", "m"}, {"bogus", "frontend"}, {"status"}} {
+		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "package", "semantic"}, args...)...); code != 1 {
+			t.Errorf("%v exits %d", args, code)
 		}
 	}
 }

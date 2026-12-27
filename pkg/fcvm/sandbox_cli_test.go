@@ -2,6 +2,7 @@ package fcvm
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,11 +20,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
 
 type sandboxCLITestStore struct {
 	identity string
+	signs    bool
 	app      agentstore.SandboxCLIApp
 	revoked  bool
 	noLogs   bool
@@ -41,6 +44,10 @@ func (s *sandboxCLITestStore) SandboxIdentityBinding(_ context.Context, accountI
 		return "", agentstore.ErrNotFound
 	}
 	return s.identity, nil
+}
+
+func (s *sandboxCLITestStore) SandboxSigningAllowed(_ context.Context, accountID, sandboxID, nodeID, instance string) (bool, error) {
+	return s.signs && !s.revoked && accountID == "account" && sandboxID == "sandbox" && nodeID == "node" && instance == "instance", nil
 }
 
 func (s *sandboxCLITestStore) LiveDeploymentForScope(_ context.Context, id, scope string) (state.Deployment, error) {
@@ -173,8 +180,38 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	if got := call(lease, `{"command":"identity-token","audience":"`+strings.Repeat("a", sandboxproto.CLIMaxAudienceBytes)+`"}`); got.IdentityToken == nil {
 		t.Fatalf("the longest audience: %+v", got)
 	}
+	// adr: 20261226130000
+	sign := `{"command":"sign-request","authority":"shop.example.com"}`
+	if got := call(lease, sign); got.SignedRequest != nil || !strings.Contains(got.Error, "signed_requests") {
+		t.Fatalf("signed for a session that did not ask: %+v", got)
+	}
+	store.signs = true
+	if got := call(lease, sign); got.SignedRequest != nil || !strings.Contains(got.Error, "not configured") {
+		t.Fatalf("signed without a key: %+v", got)
+	}
+	signer, err := webbotauth.New(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), "https://api.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.UseSandboxRequestSigner(signer)
+	if got := call(lease, sign); got.Error != "" || got.SignedRequest == nil || got.SignedRequest.Agent != `"https://api.example.com"` ||
+		!strings.HasPrefix(got.SignedRequest.Input, "sig1=") || got.SignedRequest.ExpiresIn != 120 {
+		t.Fatalf("sign: %+v", got)
+	}
+	if got := call(lease, `{"command":"sign-request","authority":"localhost"}`); got.SignedRequest != nil || got.Error == "" {
+		t.Fatalf("signed for a host that is not public: %+v", got)
+	}
+	for _, bad := range []string{`{"command":"sign-request"}`, `{"command":"sign-request","authority":"a.com","limit":1}`,
+		`{"command":"sign-request","authority":"` + strings.Repeat("a", 261) + `"}`, `{"command":"whoami","authority":"a.com"}`} {
+		if got := call(lease, bad); got.Error != "protocol" {
+			t.Fatalf("accepted %s: %+v", bad, got)
+		}
+	}
 	stale := lease
 	stale.processGeneration--
+	if got := call(stale, sign); got.SignedRequest != nil {
+		t.Fatalf("signed for an old Firecracker process: %+v", got)
+	}
 	if got := call(stale, mint); got.IdentityToken != nil {
 		t.Fatalf("minted for an old Firecracker process: %+v", got)
 	}
@@ -182,6 +219,9 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 		t.Fatalf("accepted old Firecracker process: %+v", got)
 	}
 	store.revoked = true
+	if got := call(lease, sign); got.SignedRequest != nil {
+		t.Fatalf("signed for a revoked binding: %+v", got)
+	}
 	if got := call(lease, mint); got.IdentityToken != nil || got.Error == "" {
 		t.Fatalf("minted for a revoked binding: %+v", got)
 	}
@@ -198,6 +238,10 @@ func (f sandboxCLIBindingFunc) SandboxCLIBinding(ctx context.Context, _, _, _, _
 
 func (f sandboxCLIBindingFunc) SandboxIdentityBinding(context.Context, string, string, string, string) (string, error) {
 	return "", agentstore.ErrNotFound
+}
+
+func (f sandboxCLIBindingFunc) SandboxSigningAllowed(context.Context, string, string, string, string) (bool, error) {
+	return false, nil
 }
 
 type sandboxIdentitySignerFunc func(account, sandbox, identity, audience string) (workloadidentity.Token, error)

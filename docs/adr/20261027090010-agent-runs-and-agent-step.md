@@ -546,7 +546,7 @@ Free is 0 for every limit. Values are per plan as Hobby / Pro / Scale.
 |---|---|---|
 | `AgentsPerAccount` | 10 / 50 / 200 | Agent definitions |
 | `AgentVersionsPerAgent` | 50 / 200 / 1,000 | Immutable versions kept per agent |
-| `AgentRunConcurrentPerAccount` | 2 / 5 / 20 | Matches the plans' concurrent-instance ceilings |
+| `AgentRunConcurrentPerAccount` | 5 / 20 / 50 | Raised from 2 / 5 / 20, with a memory cap beside it (ADR-20261226180000) |
 | `AgentRunQueuedPerAccount` | 20 / 100 / 1,000 | The per-account queue bound of §5 |
 | `AgentRunTimeoutMaxSec` | 300 / 1,800 / 3,600 | Matches `JobTaskTimeoutSec` |
 | `AgentRunRAMMBMax` | 1,024 / 2,048 / 4,096 | Hobby is above `JobRAMMB`, because Node-based harnesses do not fit 512 MB |

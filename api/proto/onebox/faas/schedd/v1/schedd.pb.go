@@ -4287,8 +4287,10 @@ type SandboxRunStart struct {
 	// (its apps' and its group's wildcard); empty for no private access. They
 	// grant nothing: gatewayd-internal checks each connection.
 	PrivateDomains []string `protobuf:"bytes,50,rep,name=private_domains,json=privateDomains,proto3" json:"private_domains,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// ADR-20261226130000: the browser signs its requests as Gregale; relayed to vmmd.
+	BrowserSignedRequests bool `protobuf:"varint,51,opt,name=browser_signed_requests,json=browserSignedRequests,proto3" json:"browser_signed_requests,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4627,6 +4629,13 @@ func (x *SandboxRunStart) GetPrivateDomains() []string {
 		return x.PrivateDomains
 	}
 	return nil
+}
+
+func (x *SandboxRunStart) GetBrowserSignedRequests() bool {
+	if x != nil {
+		return x.BrowserSignedRequests
+	}
+	return false
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -13793,7 +13802,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa7\x0f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xdf\x0f\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -13844,7 +13853,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\rnamed_volumes\x18& \x03(\v2,.onebox.faas.schedd.v1.SandboxRunNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12#\n" +
 	"\rstatic_egress\x180 \x01(\tR\fstaticEgress\x12'\n" +
-	"\x0fprivate_domains\x182 \x03(\tR\x0eprivateDomains\"\xcb\x01\n" +
+	"\x0fprivate_domains\x182 \x03(\tR\x0eprivateDomains\x126\n" +
+	"\x17browser_signed_requests\x183 \x01(\bR\x15browserSignedRequests\"\xcb\x01\n" +
 	"\x15SandboxRunNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

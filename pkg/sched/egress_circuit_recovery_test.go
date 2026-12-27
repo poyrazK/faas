@@ -171,3 +171,136 @@ func TestEgressApplierCommitsBeforeVersionedFanout(t *testing.T) {
 		t.Fatalf("durable fanout error=%v snapshot=%v", err, router.seen)
 	}
 }
+
+func openHistory(now time.Time, ok bool, ups ...sched.EgressUpstream) []sched.EgressCircuitCandidate {
+	var out []sched.EgressCircuitCandidate
+	for _, up := range ups {
+		for _, c := range circuitHistory(up, now) {
+			c.OK = ok
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestEgressLoopReleasesRecoveredUpstreamWhileAnotherNameIsGone(t *testing.T) {
+	gone := sched.EgressUpstream{AppID: "app", Hash: "aaaa", Host: "gone.example", Port: 5432}
+	back := sched.EgressUpstream{AppID: "app", Hash: "bbbb", Host: "back.example", Port: 5432}
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	history := openHistory(now, false, gone, back)
+	l, b, applier, clock := loopFixture(t, func(context.Context) ([]sched.EgressCircuitCandidate, error) { return history, nil })
+	*clock = now
+	nxdomain := false
+	(*b.Resolve()) = func(_ context.Context, host string) ([]string, error) {
+		if host == back.Host {
+			return []string{"203.0.113.2"}, nil
+		}
+		if nxdomain {
+			return nil, errors.New("no such host")
+		}
+		return []string{"203.0.113.1"}, nil
+	}
+	if err := l.Tick(t.Context()); err != nil || len(applier.last()) != 2 {
+		t.Fatalf("both circuits should be open: %v %v", applier.last(), err)
+	}
+	nxdomain = true
+	for range 4 {
+		now = now.Add(30 * time.Second)
+		*clock = now
+		history = append(history,
+			sched.EgressCircuitCandidate{Upstream: gone, Sampled: now},
+			sched.EgressCircuitCandidate{Upstream: back, Sampled: now, OK: true})
+		_ = l.Tick(t.Context())
+	}
+	if got := applier.last(); len(got) != 1 || got[0].Addr.String() != "203.0.113.1" {
+		t.Fatalf("targets = %v, want only the dead upstream's last known address", got)
+	}
+}
+
+func TestEgressLoopNeverRejectsAnAddressAHealthyUpstreamUses(t *testing.T) {
+	dead := sched.EgressUpstream{AppID: "app", Hash: "aaaa", Host: "dead.example", Port: 5432}
+	fine := sched.EgressUpstream{AppID: "app", Hash: "bbbb", Host: "fine.example", Port: 5432}
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	history := append(openHistory(now, false, dead), openHistory(now, true, fine)...)
+	l, b, applier, clock := loopFixture(t, func(context.Context) ([]sched.EgressCircuitCandidate, error) { return history, nil })
+	*clock = now
+	(*b.Resolve()) = func(_ context.Context, host string) ([]string, error) {
+		if host == dead.Host {
+			return []string{"203.0.113.1", "203.0.113.2"}, nil
+		}
+		return []string{"203.0.113.1"}, nil
+	}
+	if err := l.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := applier.last(); len(got) != 1 || got[0].Addr.String() != "203.0.113.2" {
+		t.Fatalf("targets = %v, want only the address the healthy upstream does not use", got)
+	}
+}
+
+func TestEgressLoopOpensWhenTwoScopesHaveDifferentPolicies(t *testing.T) {
+	up := testUpstream()
+	four, one := 4, 1
+	other := up
+	up.MinSamples, other.MinSamples = &four, &one
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	history := openHistory(now, false, up, other)
+	l, _, applier, clock := loopFixture(t, func(context.Context) ([]sched.EgressCircuitCandidate, error) { return history, nil })
+	*clock = now
+	if err := l.Tick(t.Context()); err != nil || len(applier.last()) != 0 {
+		t.Fatalf("opened on three samples; the stricter scope asked for four: %v %v", applier.last(), err)
+	}
+	now = now.Add(30 * time.Second)
+	*clock = now
+	history = append(history, sched.EgressCircuitCandidate{Upstream: other, Sampled: now}, sched.EgressCircuitCandidate{Upstream: up, Sampled: now})
+	if err := l.Tick(t.Context()); err != nil || len(applier.last()) != 1 {
+		t.Fatalf("circuit did not open on the fourth sample: %v %v", applier.last(), err)
+	}
+}
+
+func TestEgressLoopOpensWhenMoreSamplesAreAskedForThanTheDefaultWindowHolds(t *testing.T) {
+	for _, samples := range []int{1, 3, 4, 5, 10, 60, 200} {
+		up := testUpstream()
+		up.MinSamples = &samples
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		var history []sched.EgressCircuitCandidate
+		l, _, applier, clock := loopFixture(t, func(context.Context) ([]sched.EgressCircuitCandidate, error) { return history, nil })
+		for n := 1; n <= samples; n++ {
+			now = now.Add(30 * time.Second)
+			*clock = now
+			history = append(history, sched.EgressCircuitCandidate{Upstream: up, Sampled: now})
+			if err := l.Tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if open := len(applier.last()) == 1; open != (n == samples) {
+				t.Fatalf("min_samples %d: open = %v after %d failed probes", samples, open, n)
+			}
+		}
+	}
+}
+
+func TestEgressLoopBoundsASilentNameServer(t *testing.T) {
+	dead := sched.EgressUpstream{AppID: "app-a", Hash: "aaaa", Host: "silent.example", Port: 5432}
+	other := sched.EgressUpstream{AppID: "app-b", Hash: "bbbb", Host: "db.example", Port: 5432}
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	history := openHistory(now, false, dead, other)
+	l, b, applier, clock := loopFixture(t, func(context.Context) ([]sched.EgressCircuitCandidate, error) { return history, nil })
+	*clock = now
+	(*b.Resolve()) = func(ctx context.Context, host string) ([]string, error) {
+		if host == dead.Host {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return []string{"203.0.113.2"}, nil
+	}
+	started := time.Now()
+	if err := l.Tick(t.Context()); err == nil {
+		t.Fatal("a lookup that never answered was reported as success")
+	}
+	if took := time.Since(started); took > 10*time.Second {
+		t.Fatalf("pass took %s", took)
+	}
+	if len(applier.last()) != 1 {
+		t.Fatalf("targets = %v, want the other app enforced", applier.last())
+	}
+}

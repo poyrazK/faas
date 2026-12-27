@@ -124,6 +124,12 @@ Option 3, as `gregale environment release-sets start <project>`:
   switch commits. A sync saved for `default` just after
   the switch is removed again with 409. A sync that already writes
   `production` stops the plan.
+- The copy and the switch write several apps in one transaction while those
+  apps serve requests. They, and every traffic or app settings change, lock the
+  account and app rows `FOR NO KEY UPDATE`: the gateway's request journal checks
+  its foreign keys on the same rows, and with `FOR UPDATE` each waited for the
+  other until the change gave up. Writers still exclude one another. Deleting
+  one app keeps the full lock on it.
 - It cannot be undone. Deactivating a release set needs an older weighted
   `production` deployment, which the first release does not have. The command
   says so before it starts.
