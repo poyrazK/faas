@@ -14204,6 +14204,10 @@ var (
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
 
+	// SandboxTelemetryDestinationsMax bounds the OpenTelemetry destinations
+	// an account sends sandbox metrics and events to (ADR-20261226103000).
+	SandboxTelemetryDestinationsMax = [4]int{0, 1, 3, 10}
+
 	// AgentEgressHandshakeMaxAgeSec bounds how old the agent tunnel's latest
 	// WireGuard handshake may be when a sandbox session boots on it
 	// (ADR-20261117185346 §3). WireGuard rekeys every two minutes while
@@ -15954,9 +15958,16 @@ const (
 	ExecutionCPUMillicoresDefault           = 250
 	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
 	ExecutionEphemeralDiskDefaultMB         = 64
-	ExecutionOutputDefaultBytes             = 256 << 10
-	ExecutionOutputMinBytes                 = 1 << 10
-	ExecutionOutputHardMaxBytes             = 16 << 20
+	// A Run below one CPU may use one full CPU while its VM starts and for
+	// this long afterwards (ADR-171 amendment 14): from the end of a restore,
+	// or from the start of a cold VM, whose guest boots in that time.
+	ExecutionStartupCPUBoost = time.Second
+	// schedd counts the extra CPU in the node ledger for this long: a slow
+	// start plus the boost. The count only steers placement.
+	ExecutionCPUBoostReservation = 5 * time.Second
+	ExecutionOutputDefaultBytes  = 256 << 10
+	ExecutionOutputMinBytes      = 1 << 10
+	ExecutionOutputHardMaxBytes  = 16 << 20
 	// Artifact metadata and base64 content share the existing output budget.
 	ExecutionArtifactMaxFiles       = 8
 	ExecutionArtifactMaxPathBytes   = 256
@@ -25808,4 +25819,17 @@ const (
 	// SnapshotSealedKeyMaxBytes bounds a sealed snapshot capture key, as
 	// snapshots_sealed_key_check does.
 	SnapshotSealedKeyMaxBytes = 4<<10 + SealedHybridOverheadBytes
+)
+
+// Sandbox telemetry export (ADR-20261226103000).
+const (
+	// SandboxTelemetryHeadersMax bounds a destination's request headers and
+	// SandboxTelemetryHeadersMaxBytes their JSON.
+	SandboxTelemetryHeadersMax      = 10
+	SandboxTelemetryHeadersMaxBytes = 8 << 10
+	// SandboxTelemetryRetentionSec is how long an undelivered row waits
+	// before it is dropped.
+	SandboxTelemetryRetentionSec = 3600
+	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
+	SandboxTelemetryErrorMaxBytes = 512
 )
