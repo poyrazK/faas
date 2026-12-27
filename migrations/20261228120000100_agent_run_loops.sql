@@ -1,8 +1,9 @@
 -- filename: 20261228120000100_agent_run_loops.sql
 -- migration-compat: expand
 -- ADR-20261222121500 amendment 5: a run that keeps making the same tool calls
--- is marked, and its version may have it stopped. The type CHECK is added NOT
--- VALID and 20261228120000200 validates it.
+-- is marked, and its version may have it stopped. The loop_limit
+-- CHECK is added NOT VALID; 20261228120000200 validates it and lets the
+-- timeline hold loop_detected events.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -28,12 +29,6 @@ COMMENT ON TABLE agent_run_loops IS
 
 -- +goose StatementBegin
 DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_run_events'::regclass AND conname = 'agent_run_events_type_check'
-     AND position('loop_detected' IN pg_get_constraintdef(oid)) > 0) THEN
-  ALTER TABLE agent_run_events DROP CONSTRAINT IF EXISTS agent_run_events_type_check;
-  ALTER TABLE agent_run_events ADD CONSTRAINT agent_run_events_type_check CHECK (type IN ('state', 'boot', 'cancel_requested', 'output',
-    'tool_started', 'tool_finished', 'tool_refused', 'approval_requested', 'approval_closed', 'tainted', 'model_call', 'loop_detected')) NOT VALID;
- END IF;
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_versions'::regclass AND conname = 'agent_versions_loop_limit_check') THEN
   ALTER TABLE agent_versions ADD CONSTRAINT agent_versions_loop_limit_check CHECK (loop_limit BETWEEN 5 AND 100) NOT VALID;
  END IF;
@@ -51,7 +46,6 @@ $grants$;
 -- +goose StatementEnd
 
 -- +goose Down
--- The wider type CHECK stays: events that use it may exist.
 SET LOCAL lock_timeout = '5s';
 DROP TABLE IF EXISTS agent_run_loops;
 ALTER TABLE agent_versions DROP COLUMN IF EXISTS loop_limit;

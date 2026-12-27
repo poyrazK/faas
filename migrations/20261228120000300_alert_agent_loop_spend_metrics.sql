@@ -7,8 +7,9 @@
 -- production, with the webhook action and gt or gte.
 --
 -- Each CHECK is replaced online: a widened copy is added NOT VALID and
--- validated, then takes the old one's name in one step. Every step commits
--- on its own and is guarded, so a rerun after a partial failure converges.
+-- validated, the old one is replaced by the same text NOT VALID and validated,
+-- and the copy is dropped. Every step commits on its own and is guarded, so a
+-- rerun after a partial failure converges.
 -- +goose NO TRANSACTION
 
 -- +goose Up
@@ -29,13 +30,17 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DO $$ BEGIN
- IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_new_chk') THEN
-  ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_name_chk;
-  ALTER TABLE alert_rules RENAME CONSTRAINT alert_rules_agent_name_new_chk TO alert_rules_agent_name_chk;
- END IF;
+DO $$ DECLARE wide text;
+BEGIN
+ SELECT pg_get_constraintdef(oid) INTO wide FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_new_chk';
+ IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_chk'
+     AND position('agent_run_loops' in pg_get_constraintdef(oid)) > 0) THEN RETURN; END IF;
+ ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_name_chk;
+ EXECUTE format('ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_agent_name_chk %s NOT VALID', wide);
 END $$;
 -- +goose StatementEnd
+ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_agent_name_chk;
+ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_name_new_chk;
 -- +goose StatementBegin
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_metrics_new_chk') OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_metrics_chk' AND convalidated
@@ -52,13 +57,17 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DO $$ BEGIN
- IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_metrics_new_chk') THEN
-  ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_metrics_chk;
-  ALTER TABLE alert_rules RENAME CONSTRAINT alert_rules_agent_metrics_new_chk TO alert_rules_agent_metrics_chk;
- END IF;
+DO $$ DECLARE wide text;
+BEGIN
+ SELECT pg_get_constraintdef(oid) INTO wide FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_metrics_new_chk';
+ IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_metrics_chk'
+     AND position('agent_run_loops' in pg_get_constraintdef(oid)) > 0) THEN RETURN; END IF;
+ ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_metrics_chk;
+ EXECUTE format('ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_agent_metrics_chk %s NOT VALID', wide);
 END $$;
 -- +goose StatementEnd
+ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_agent_metrics_chk;
+ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_metrics_new_chk;
 -- +goose StatementBegin
 DO $$ DECLARE base text;
 BEGIN
@@ -77,13 +86,17 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DO $$ BEGIN
- IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_new_chk') THEN
-  ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_metric_chk;
-  ALTER TABLE alert_rules RENAME CONSTRAINT alert_rules_metric_new_chk TO alert_rules_metric_chk;
- END IF;
+DO $$ DECLARE wide text;
+BEGIN
+ SELECT pg_get_constraintdef(oid) INTO wide FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_new_chk';
+ IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_chk'
+     AND position('agent_run_loops' in pg_get_constraintdef(oid)) > 0) THEN RETURN; END IF;
+ ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_metric_chk;
+ EXECUTE format('ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_metric_chk %s NOT VALID', wide);
 END $$;
 -- +goose StatementEnd
+ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_metric_chk;
+ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_metric_new_chk;
 RESET lock_timeout;
 
 -- +goose Down
