@@ -1778,14 +1778,17 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   code is typed. It refuses a page on another site, a plain `http:` page and
   a field that is not a text or password box.
 
-Instead of driving every step itself, an agent can hand the desktop a
+Instead of driving every step itself, an agent can hand a desktop a
 goal (ADR-20261215080439; off until the platform enables it):
 `gregale_start_sandbox_desktop_run` with `goal`, an Anthropic or OpenAI AI
 gateway `integration_id`, a `model` that takes computer use (such as
 `claude-sonnet-5-5`, or an OpenAI model with the computer tool), an optional JSON `schema` for the answer and
 `max_steps` (default 40). Gregale runs the computer-use loop through that
 integration, whose provider bills it, and answers at once with the queued
-run. `gregale_get_sandbox_desktop_run` waits up to 25 seconds for the run's
+run. With `sandbox_id` it works on that session; without, it opens a desktop
+that closes when the run ends, its files with it, shaped by `resolution`, `desktop_profile`,
+`credentials` (stored logins it may type and never sees) and `record`.
+`gregale_get_sandbox_desktop_run`, given the run's `sandbox_id` and id, waits up to 25 seconds for the run's
 state to change; call it again while the run is active. A run that needs a
 person is `waiting_for_person`, with the reason and how to open the desktop,
 and goes on once they hand back (or fails after 30 minutes). It ends

@@ -34,12 +34,7 @@ func (h *Handler) CreateBrowserRun(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, p)
 		return
 	}
-	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, sb.ID, id)
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.run.get", err))
-		return
-	}
-	httpkit.WriteJSON(w, http.StatusAccepted, RunView(run, nil))
+	h.answerOneCallRun(w, r, store, acct, sb.ID, id)
 }
 
 // startBrowserRun opens the session and its run for r's caller; item, when
