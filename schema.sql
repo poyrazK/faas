@@ -32363,6 +32363,26 @@ $$;
 
 
 --
+-- Name: queue_agent_trace_export(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_agent_trace_export() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    INSERT INTO agent_trace_exports (destination_id, run_id, ready_at)
+    SELECT d.id, NEW.id, now() + interval '15 seconds'
+      FROM agent_trace_destinations d
+     WHERE d.account_id = NEW.account_id AND d.enabled
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: queue_release_event_routing_recovery_notice(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -41475,6 +41495,9 @@ CREATE TABLE public.agent_conversations (
     expires_at timestamp with time zone NOT NULL,
     deleted_at timestamp with time zone,
     version_fixed boolean DEFAULT false NOT NULL,
+    customer_started boolean DEFAULT false NOT NULL,
+    customer_files_id uuid,
+    offer_revision integer,
     CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
     CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
     CONSTRAINT agent_conversations_checkout_installation_id_check CHECK ((checkout_installation_id > 0)),
@@ -41517,6 +41540,42 @@ CREATE TABLE public.agent_customer_emails (
     CONSTRAINT agent_customer_emails_email_check CHECK ((char_length(email) <= 254)),
     CONSTRAINT agent_customer_emails_notices_sent_check CHECK ((notices_sent >= 0)),
     CONSTRAINT agent_customer_emails_runs_check CHECK ((runs = ANY (ARRAY['scheduled'::text, 'all'::text])))
+);
+
+
+--
+-- Name: agent_customer_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_files (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    sha256 text NOT NULL,
+    bytes bigint NOT NULL,
+    files jsonb NOT NULL,
+    ready_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_customer_files_bytes_check CHECK ((bytes >= 1)),
+    CONSTRAINT agent_customer_files_files_check CHECK (((jsonb_typeof(files) = 'array'::text) AND (jsonb_array_length(files) >= 1))),
+    CONSTRAINT agent_customer_files_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: agent_customer_limit_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_limit_events (
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    limit_name text NOT NULL,
+    agent text DEFAULT ''::text NOT NULL,
+    period_start date NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_limit_events_agent_check CHECK ((char_length(agent) <= 64)),
+    CONSTRAINT agent_customer_limit_events_limit_name_check CHECK (((char_length(limit_name) >= 1) AND (char_length(limit_name) <= 64)))
 );
 
 
@@ -43304,10 +43363,16 @@ CREATE TABLE public.agent_offer_revisions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     trial_runs integer DEFAULT 0 NOT NULL,
     connections json,
+    files text DEFAULT 'none'::text NOT NULL,
+    chat boolean DEFAULT false NOT NULL,
+    chat_pricing text DEFAULT 'message'::text NOT NULL,
+    chat_messages_max integer,
     CONSTRAINT agent_offer_revisions_ai_markup_basis_points_check CHECK (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))),
+    CONSTRAINT agent_offer_revisions_chat_pricing_check CHECK ((((chat_pricing = 'message'::text) AND (chat_messages_max IS NULL)) OR ((chat_pricing = 'conversation'::text) AND chat AND (pricing_model = 'per_run'::text) AND (chat_messages_max IS NOT NULL) AND ((chat_messages_max >= 1) AND (chat_messages_max <= 10000))))),
     CONSTRAINT agent_offer_revisions_compute_millicents_per_gb_hour_check CHECK (((compute_millicents_per_gb_hour >= 0) AND (compute_millicents_per_gb_hour <= 10000000))),
     CONSTRAINT agent_offer_revisions_connections_check CHECK (((json_typeof(connections) = 'array'::text) AND (octet_length((connections)::text) <= 8192))),
     CONSTRAINT agent_offer_revisions_description_check CHECK ((char_length(description) <= 2000)),
+    CONSTRAINT agent_offer_revisions_files_check CHECK ((files = ANY (ARRAY['none'::text, 'optional'::text, 'required'::text]))),
     CONSTRAINT agent_offer_revisions_input_schema_check CHECK (((json_typeof(input_schema) = 'object'::text) AND (octet_length((input_schema)::text) <= 65536))),
     CONSTRAINT agent_offer_revisions_model_key_check CHECK ((model_key = ANY (ARRAY['seller'::text, 'customer'::text]))),
     CONSTRAINT agent_offer_revisions_price_millicents_check CHECK (((price_millicents >= 0) AND (price_millicents <= 1000000000))),
@@ -43335,7 +43400,9 @@ CREATE TABLE public.agent_offers (
     latest_revision integer DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    managed_version integer,
     CONSTRAINT agent_offers_latest_revision_check CHECK ((latest_revision >= 1)),
+    CONSTRAINT agent_offers_managed_version_check CHECK ((managed_version >= 1)),
     CONSTRAINT agent_offers_state_check CHECK ((state = ANY (ARRAY['active'::text, 'withdrawn'::text])))
 );
 
@@ -43808,6 +43875,7 @@ CREATE TABLE public.agent_run_charge_queue (
     run_id uuid NOT NULL,
     max_millicents bigint NOT NULL,
     trial boolean DEFAULT false NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_run_charge_queue_max_millicents_check CHECK ((max_millicents >= 0))
 );
 
@@ -43844,12 +43912,13 @@ CREATE TABLE public.agent_run_charges (
     reason text NOT NULL,
     finished_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_run_charges_ai_cost_millicents_check CHECK ((ai_cost_millicents >= 0)),
     CONSTRAINT agent_run_charges_amount_millicents_check CHECK ((amount_millicents >= 0)),
     CONSTRAINT agent_run_charges_compute_mb_ms_check CHECK ((compute_mb_ms >= 0)),
     CONSTRAINT agent_run_charges_free_check CHECK (((reason = ANY (ARRAY['succeeded'::text, 'unsuccessful'::text])) OR (amount_millicents = 0))),
     CONSTRAINT agent_run_charges_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
-    CONSTRAINT agent_run_charges_reason_v2_chk CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
+    CONSTRAINT agent_run_charges_reason_v3_chk CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text, 'conversation'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
 );
 
 
@@ -44507,6 +44576,48 @@ CREATE TABLE public.agent_task_charges (
 
 
 --
+-- Name: agent_trace_destinations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_destinations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    preset text DEFAULT ''::text NOT NULL,
+    endpoint text NOT NULL,
+    auth text DEFAULT 'none'::text NOT NULL,
+    auth_header text DEFAULT ''::text NOT NULL,
+    secret_group text DEFAULT ''::text NOT NULL,
+    secret_key text DEFAULT ''::text NOT NULL,
+    headers jsonb DEFAULT '{}'::jsonb NOT NULL,
+    include_content boolean DEFAULT false NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    sent_total bigint DEFAULT 0 NOT NULL,
+    dropped_total bigint DEFAULT 0 NOT NULL,
+    lease_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    failing_since timestamp with time zone,
+    last_success_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_trace_destinations_chk CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048) AND (auth = ANY (ARRAY['none'::text, 'bearer'::text, 'basic'::text, 'header'::text])) AND ((auth = 'header'::text) = (auth_header <> ''::text)) AND ((auth = 'none'::text) = (secret_group = ''::text)) AND ((secret_group = ''::text) = (secret_key = ''::text)) AND (jsonb_typeof(headers) = 'object'::text) AND (sent_total >= 0) AND (dropped_total >= 0) AND (char_length(last_error) <= 512)))
+);
+
+
+--
+-- Name: agent_trace_exports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_exports (
+    destination_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    ready_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: agent_undo_records; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44567,6 +44678,7 @@ CREATE TABLE public.agent_versions (
     rollout jsonb,
     memory jsonb,
     checkpoints boolean DEFAULT false NOT NULL,
+    offer json,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -44576,6 +44688,7 @@ CREATE TABLE public.agent_versions (
     CONSTRAINT agent_versions_harness_run_check CHECK ((cardinality(harness_run) <= 64)),
     CONSTRAINT agent_versions_image_run_check CHECK (((harness_image IS NULL) OR (cardinality(harness_run) >= 1))),
     CONSTRAINT agent_versions_model_integrations_check CHECK ((jsonb_typeof(model_integrations) = 'object'::text)),
+    CONSTRAINT agent_versions_offer_check CHECK ((json_typeof(offer) = 'object'::text)),
     CONSTRAINT agent_versions_prompt_template_check CHECK (((octet_length(prompt_template) >= 1) AND (octet_length(prompt_template) <= 65536))),
     CONSTRAINT agent_versions_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
     CONSTRAINT agent_versions_result_schema_check CHECK (((result_schema IS NULL) OR (jsonb_typeof(result_schema) = 'object'::text))),
@@ -48590,9 +48703,10 @@ CREATE TABLE public.app_webhooks (
     previous_secret_sealed bytea DEFAULT '\x'::bytea NOT NULL,
     previous_secret_expires_at timestamp with time zone,
     data_change_filter jsonb,
+    customer_owned boolean DEFAULT false NOT NULL,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 11) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -87905,6 +88019,30 @@ ALTER TABLE ONLY public.agent_customer_emails
 
 
 --
+-- Name: agent_customer_files agent_customer_files_archive_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_files
+    ADD CONSTRAINT agent_customer_files_archive_key UNIQUE (account_id, sha256);
+
+
+--
+-- Name: agent_customer_files agent_customer_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_files
+    ADD CONSTRAINT agent_customer_files_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_customer_limit_events agent_customer_limit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_limit_events
+    ADD CONSTRAINT agent_customer_limit_events_pkey PRIMARY KEY (tenant_id, limit_name, agent, period_start);
+
+
+--
 -- Name: agent_customer_schedules agent_customer_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88798,6 +88936,30 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_task_charges
     ADD CONSTRAINT agent_task_charges_pkey PRIMARY KEY (handoff_id);
+
+
+--
+-- Name: agent_trace_destinations agent_trace_destinations_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_destinations
+    ADD CONSTRAINT agent_trace_destinations_account_id_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: agent_trace_destinations agent_trace_destinations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_destinations
+    ADD CONSTRAINT agent_trace_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_trace_exports agent_trace_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_exports
+    ADD CONSTRAINT agent_trace_exports_pkey PRIMARY KEY (destination_id, run_id);
 
 
 --
@@ -108416,6 +108578,13 @@ CREATE INDEX agent_conversations_agent_idx ON public.agent_conversations USING b
 
 
 --
+-- Name: agent_conversations_customer_files_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_customer_files_idx ON public.agent_conversations USING btree (customer_files_id) WHERE (customer_files_id IS NOT NULL);
+
+
+--
 -- Name: agent_conversations_dedupe_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -108441,6 +108610,27 @@ CREATE INDEX agent_conversations_tenant_idx ON public.agent_conversations USING 
 --
 
 CREATE INDEX agent_customer_emails_account_idx ON public.agent_customer_emails USING btree (account_id, count_day);
+
+
+--
+-- Name: agent_customer_files_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_files_expires_idx ON public.agent_customer_files USING btree (expires_at);
+
+
+--
+-- Name: agent_customer_files_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_files_tenant_idx ON public.agent_customer_files USING btree (tenant_id);
+
+
+--
+-- Name: agent_customer_limit_events_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_limit_events_account_idx ON public.agent_customer_limit_events USING btree (account_id, tenant_id);
 
 
 --
@@ -109270,6 +109460,13 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 
 
 --
+-- Name: agent_run_charges_conversation_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_run_charges_conversation_key ON public.agent_run_charges USING btree (conversation_id) WHERE ((conversation_id IS NOT NULL) AND (reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text])));
+
+
+--
 -- Name: agent_run_charges_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -109627,6 +109824,34 @@ CREATE INDEX agent_task_charges_mission_idx ON public.agent_task_charges USING b
 
 
 --
+-- Name: agent_trace_destinations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_destinations_due_idx ON public.agent_trace_destinations USING btree (next_attempt_at) WHERE enabled;
+
+
+--
+-- Name: agent_trace_exports_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_exports_created_idx ON public.agent_trace_exports USING btree (created_at);
+
+
+--
+-- Name: agent_trace_exports_ready_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_exports_ready_idx ON public.agent_trace_exports USING btree (destination_id, ready_at);
+
+
+--
+-- Name: agent_trace_exports_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_exports_run_idx ON public.agent_trace_exports USING btree (run_id);
+
+
+--
 -- Name: agent_undo_records_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -109638,6 +109863,13 @@ CREATE INDEX agent_undo_records_created_idx ON public.agent_undo_records USING b
 --
 
 CREATE INDEX agent_undo_records_key_created_idx ON public.agent_undo_records USING btree (key_id, created_at DESC, id DESC);
+
+
+--
+-- Name: agent_versions_offer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_versions_offer_idx ON public.agent_versions USING btree (agent_id) WHERE (offer IS NOT NULL);
 
 
 --
@@ -111339,6 +111571,13 @@ CREATE UNIQUE INDEX app_webhooks_account_target_uniq ON public.app_webhooks USIN
 --
 
 CREATE UNIQUE INDEX app_webhooks_app_target_uniq ON public.app_webhooks USING btree (app_id, target_url);
+
+
+--
+-- Name: app_webhooks_customer_owned_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX app_webhooks_customer_owned_idx ON public.app_webhooks USING btree (platform_tenant_id) WHERE customer_owned;
 
 
 --
@@ -125749,6 +125988,13 @@ CREATE TRIGGER agent_run_outputs_blank_erased BEFORE INSERT ON public.agent_run_
 
 
 --
+-- Name: agent_runs agent_runs_queue_trace_export; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_runs_queue_trace_export AFTER UPDATE ON public.agent_runs FOR EACH ROW WHEN (((new.finished_at IS NOT NULL) AND (old.finished_at IS NULL))) EXECUTE FUNCTION public.queue_agent_trace_export();
+
+
+--
 -- Name: agent_runs agent_runs_record_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -135553,6 +135799,22 @@ ALTER TABLE ONLY public.agent_customer_emails
 
 
 --
+-- Name: agent_customer_limit_events agent_customer_limit_events_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_limit_events
+    ADD CONSTRAINT agent_customer_limit_events_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_limit_events agent_customer_limit_events_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_limit_events
+    ADD CONSTRAINT agent_customer_limit_events_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_customer_schedules agent_customer_schedules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -136830,6 +137092,30 @@ ALTER TABLE ONLY public.agent_task_charges
 
 ALTER TABLE ONLY public.agent_task_charges
     ADD CONSTRAINT agent_task_charges_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_destinations agent_trace_destinations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_destinations
+    ADD CONSTRAINT agent_trace_destinations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_exports agent_trace_exports_destination_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_exports
+    ADD CONSTRAINT agent_trace_exports_destination_id_fkey FOREIGN KEY (destination_id) REFERENCES public.agent_trace_destinations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_exports agent_trace_exports_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_exports
+    ADD CONSTRAINT agent_trace_exports_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
