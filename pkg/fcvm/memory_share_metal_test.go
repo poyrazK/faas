@@ -387,9 +387,15 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 		t.Fatalf("park: %v", err)
 	}
 	memPath := storage.CacheFileForKey(cache.Root(), snap.StorageKey)
-	// The guest kernel's text is in every capture, so an image that holds it
-	// gives every pass something to share.
-	if err := cache.Put(ctx, layerKey, bytes.NewReader(readFileRange(t, memPath, 16<<20, 1<<20))); err != nil {
+	// Later captures keep most of the first one's memory, so an image that
+	// holds the first gives every pass something to share.
+	first, err := os.Open(memPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cache.Put(ctx, layerKey, first)
+	_ = first.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	stop, stopped, passes, swaps := make(chan struct{}), make(chan struct{}), 0, 0
@@ -407,10 +413,7 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 				t.Errorf("pass: %v", err)
 				return
 			}
-			if passes++; passes <= 5 {
-				_, layerCached, layerErr := cache.LocalPath(layerKey)
-				t.Logf("pass %d: %+v; layer cached: %v, %v", passes, got, layerCached, layerErr)
-			}
+			passes++
 			if got.SharedBytes > 0 && !got.Skipped {
 				swaps++
 			}
@@ -438,20 +441,6 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	if swaps == 0 {
 		t.Fatal("no pass swapped the memory file; is TMPDIR on XFS with reflink=1?")
 	}
-}
-
-func readFileRange(t *testing.T, path string, offset, size int64) []byte {
-	t.Helper()
-	f, err := os.Open(path) //nolint:forbidigo // test-owned snapshot file.
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	data := make([]byte, size)
-	if _, err := f.ReadAt(data, offset); err != nil {
-		t.Fatal(err)
-	}
-	return data
 }
 
 // TestMetalBindWhileMemoryIsShared binds a cached file again and again while
