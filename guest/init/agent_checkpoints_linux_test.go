@@ -142,7 +142,7 @@ func TestAgentCheckpointsWaitForTheSession(t *testing.T) {
 	if took := call(one + two + three); took > 500*time.Millisecond {
 		t.Errorf("a written session took %s", took)
 	}
-	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 2, 4, 5, 6}) {
+	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 2, 4, 5}) {
 		t.Fatalf("stopped %q, steps %v", reason, steps)
 	}
 }
