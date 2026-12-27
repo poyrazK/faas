@@ -1,0 +1,42 @@
+name: claude-handoff-format
+
+# `gregale sandbox handoff` copies Claude Code's conversation files, whose
+# format is not a public interface (ADR-20261227143703). This hands one from
+# the version pinned in images/agent-base to the newest release and back, and
+# the other way round, against a local stand-in for the model API. A new
+# release can break it without a change here, so it also runs nightly.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/claude-handoff-format.yml
+      - images/agent-base/package.json
+      - scripts/ci/claude_handoff_roundtrip.mjs
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  roundtrip:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Install the pinned and the newest Claude Code
+        run: |
+          pinned=$(node -p "require('./images/agent-base/package.json').dependencies['@anthropic-ai/claude-code']")
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/pinned" "@anthropic-ai/claude-code@$pinned"
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/newest" @anthropic-ai/claude-code@latest
+      - name: Hand a conversation over in both directions
+        run: node scripts/ci/claude_handoff_roundtrip.mjs "$RUNNER_TEMP/pinned/node_modules/.bin/claude" "$RUNNER_TEMP/newest/node_modules/.bin/claude"
