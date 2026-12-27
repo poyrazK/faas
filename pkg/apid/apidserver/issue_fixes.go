@@ -20,8 +20,7 @@ func (s *server) registerIssueFixRoutes(mux *http.ServeMux) {
 	const base = "/v1/apps/{slug}/issues/{issue_id}/fixes"
 	mux.HandleFunc("POST "+base, s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createIssueFix)))))
 	mux.HandleFunc("GET "+base, s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listIssueFixes)))
-	// MFA as for the files of an agent run: the diff is the repository's source.
-	mux.HandleFunc("GET "+base+"/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getIssueFix))))
+	mux.HandleFunc("GET "+base+"/{id}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueFix)))
 	mux.HandleFunc("POST "+base+"/{id}/pull-request", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.openIssueFixPullRequest))))
 }
 

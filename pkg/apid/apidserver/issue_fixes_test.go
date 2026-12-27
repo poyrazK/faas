@@ -48,19 +48,21 @@ func TestIssueFixesNeedTheirCapability(t *testing.T) {
 	}
 }
 
-// A fix's diff is private source, so reading one needs the second factor, as
-// reading the files of an agent run does.
-func TestReadingAnIssueFixNeedsMFA(t *testing.T) {
+// A fix's diff is private source: a session that still has to pass MFA reads
+// neither the list nor a fix.
+func TestReadingIssueFixesNeedsMFA(t *testing.T) {
 	e := apidserver.SetupWithMFA(t, api.PlanPro, false, false)
 	_, _, _ = e.GenerateEnrolledAccount(t)
-	cookie := e.MfaIssueWithPending(t, true)
 	const path = "/v1/apps/shop/issues/00000000-0000-4000-8000-0000000000aa/fixes"
-	for route, refused := range map[string]bool{path + "/00000000-0000-4000-8000-0000000000bb": true, path: false} {
-		req, w := httptest.NewRequest(http.MethodGet, route, nil), httptest.NewRecorder()
-		req.AddCookie(cookie)
-		(*e.H()).ServeHTTP(w, req)
-		if got := strings.Contains(w.Body.String(), `"`+api.CodeMFARequired+`"`); got != refused {
-			t.Errorf("GET %s answered %d %s", route, w.Code, w.Body)
+	for _, pending := range []bool{true, false} {
+		cookie := e.MfaIssueWithPending(t, pending)
+		for _, route := range []string{path, path + "/00000000-0000-4000-8000-0000000000bb"} {
+			req, w := httptest.NewRequest(http.MethodGet, route, nil), httptest.NewRecorder()
+			req.AddCookie(cookie)
+			(*e.H()).ServeHTTP(w, req)
+			if got := strings.Contains(w.Body.String(), `"`+api.CodeMFARequired+`"`); got != pending {
+				t.Errorf("pending %t: GET %s answered %d %s", pending, route, w.Code, w.Body)
+			}
 		}
 	}
 }

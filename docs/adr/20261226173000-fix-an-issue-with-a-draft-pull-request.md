@@ -23,7 +23,7 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 - `POST /v1/apps/{slug}/issues/{issue_id}/fixes` with `{explanation_id}` answers 202. One fix runs per issue; a second request while one is unfinished answers 200 with that one. `IssueFixesPerDay` bounds an account.
 - `GET .../fixes/{id}` returns the state, the summary, `changes_sha256`, the changed files with their diff, and the pull request once it exists. `GET .../fixes` lists the newest ten without digest and files, because each diff downloads the repository.
 - `POST .../fixes/{id}/pull-request` with `{changes_sha256}` opens it. The digest must be the one the reader was shown, or the request is refused with `issue_fix_changed`. Asking again returns the same pull request.
-- Starting a fix and opening a pull request need deploy-write scope and MFA. Listing needs read scope. Reading one needs read scope and MFA, as the files of an agent run do, because its diff is the repository's source.
+- Starting a fix and opening a pull request need deploy-write scope and MFA. Reading needs read scope. As everywhere, a session that still has to pass MFA reaches none of them.
 - CLI: `gregale debug issue fix start`, `list`, `get` and `open-pr`. `open-pr` prints the diff and asks for confirmation; `--yes` needs `--changes-sha256`.
 
 ## The run
