@@ -475,6 +475,35 @@ func TestMarketCallsSkipTheResponseCache(t *testing.T) {
 	}
 }
 
+// A paid call is no browser tab: old tab protection must neither move it to
+// another release nor send it to the publisher's app twice.
+func TestMarketCallsSkipOldTabProtection(t *testing.T) {
+	served, listed := 0, 0
+	gw, store, b := marketServer(t, marketCallKeyRow, func(w http.ResponseWriter, _ *http.Request) {
+		served++
+		_, _ = w.Write([]byte("ok"))
+	})
+	store.method = http.MethodGet
+	b.app.OldTabProtection, b.app.RevisionPinTTLSeconds = true, 3600
+	h, ok := gw.Config.Handler.(*Handler)
+	if !ok {
+		t.Fatal("not the gateway's handler")
+	}
+	h.WithOldTabReleases(func(context.Context, string, string) ([]string, error) {
+		listed++
+		return nil, nil
+	})
+	path := "/acme/summary?" + nextDeploymentQuery + "=7d0f1c52-6f0c-4f0e-8a53-0d4c9a1f3b11"
+	r := marketRequest(t, gw, http.MethodGet, "market.apps.dom", path)
+	r.Header.Set("Sec-Fetch-Dest", "script")
+	if resp, body, err := send(t, r); err != nil || resp.StatusCode != http.StatusOK || body != "ok" {
+		t.Fatalf("got %d %q, %v", resp.StatusCode, body, err)
+	}
+	if served != 1 || listed != 0 {
+		t.Fatalf("the app served %d of 1 paid call; its releases were read %d times", served, listed)
+	}
+}
+
 // The forwarders pass the marketplace's headers to the guest only on a
 // request the market host stamped.
 func TestForwardersPassOnlyStampedMarketHeaders(t *testing.T) {

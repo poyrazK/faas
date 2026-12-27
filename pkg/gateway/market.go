@@ -148,13 +148,15 @@ func (h *Handler) serveMarket(w http.ResponseWriter, r *http.Request) bool {
 	}
 	defer call.finish()
 	call.w = w
+	// serveRequest, not ServeHTTP: a paid call is no browser tab, and old tab
+	// protection could ask the publisher's app several times for one call.
 	if call.mcp == nil {
-		h.ServeHTTP(call, call.request(r, h.appsSuffix))
+		h.serveRequest(call, call.request(r, h.appsSuffix))
 		call.returned = true
 		return true
 	}
 	answer := &marketMCPWriter{call: call}
-	h.ServeHTTP(answer, call.request(r, h.appsSuffix))
+	h.serveRequest(answer, call.request(r, h.appsSuffix))
 	call.returned = true
 	answer.end()
 	return true
