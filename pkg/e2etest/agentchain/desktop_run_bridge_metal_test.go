@@ -133,6 +133,8 @@ type desktopRunEvalRequest struct {
 	waiting            func(reason string) error
 	// runID is a run that already exists, such as a one-call run.
 	runID string
+	// think stands in for the whole of outboundd's turn (TestMetalBrowserRecipes).
+	think func(c agentstore.ClaimedSandboxDesktopRun) error
 }
 
 type scriptedCall struct {
@@ -168,7 +170,7 @@ type desktopRunEvalResult struct {
 func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequest) (desktopRunEvalResult, error) {
 	res := desktopRunEvalResult{AgentdSteps: os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS") == "1"}
 	key := cmp.Or(req.key, os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY"))
-	if key == "" && req.Script == nil && req.OpenAIScript == nil && req.turn == nil {
+	if key == "" && req.Script == nil && req.OpenAIScript == nil && req.turn == nil && req.think == nil {
 		return res, errors.New("set FAAS_E2E_ANTHROPIC_API_KEY for hosted runs")
 	}
 	if req.Model == "" {
@@ -229,7 +231,9 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			res.ActS = append(res.ActS, time.Since(acting).Seconds())
 		}
 		called := time.Now()
-		if req.OpenAIScript != nil {
+		if req.think != nil {
+			err = req.think(c)
+		} else if req.OpenAIScript != nil {
 			err = scriptedOpenAIDesktopRunTurn(ctx, d.agents, c, req.OpenAIScript)
 		} else if req.turn != nil {
 			err = scriptedBrowserRunTurn(ctx, d.agents, c, req.turn)
