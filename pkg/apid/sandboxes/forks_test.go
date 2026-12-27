@@ -86,3 +86,21 @@ func TestFork(t *testing.T) {
 		t.Fatalf("a fork by another account = %d %+v", code, p)
 	}
 }
+
+// adr: 20261227150000 — forks take a private copy of a volume their source
+// writes only where the operator turned that on.
+func TestForkOfAWriterFollowsItsSwitch(t *testing.T) {
+	f := newFixture(t)
+	f.h.Persistent = true
+	src, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent"}`)
+	for i := range f.store.sessions {
+		f.store.sessions[i].State = agentstore.SandboxReady
+	}
+	for _, on := range []bool{false, true} {
+		f.h.ForkWrittenVolumes = on
+		var got api.ForkSandboxResponse
+		if code := f.call(t, f.h.Fork, pro(), http.MethodPost, "", `{}`, src.ID, &got); code != http.StatusAccepted || f.store.forkWriters != on {
+			t.Fatalf("switch %v: fork = %d, allow writers %v", on, code, f.store.forkWriters)
+		}
+	}
+}
