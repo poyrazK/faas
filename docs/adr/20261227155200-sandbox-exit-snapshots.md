@@ -61,7 +61,7 @@ All are expand-only. No earlier release writes them.
 
 ## Consequences
 
-- An end takes as long as the guest sync and a reflink, typically well under a second more; the upload runs afterwards. The session's concurrency slot is held meanwhile.
+- An end takes as long as the guest sync and a reflink, 0.2 to 1.5 s on the nested-KVM test box; the upload runs afterwards. The session's concurrency slot is held meanwhile.
 - A checkpoint may have no memory. Starting from one always boots cold.
 - Everything on the disk is kept, including a secret a process wrote there. The docs say so.
 

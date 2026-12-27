@@ -133,6 +133,10 @@ func TestExitSnapshotIsKeptAsACheckpoint(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_checkpoints SET expires_at=now()-interval '1 second' WHERE id=$1`, k.ID); err != nil {
 		t.Fatal(err)
 	}
+	// A capture younger than a minute is left alone.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_session_captures SET created_at=now()-interval '2 minutes' WHERE id=$1`, captureID); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the expired snapshot's objects deleted", func() bool {
 		if err := sbx.SweepOnce(ctx); err != nil {
 			t.Fatal(err)
