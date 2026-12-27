@@ -26,6 +26,9 @@ type SandboxJobTrigger struct {
 	Matrix SandboxJobMatrix `json:"matrix,omitempty" jsonschema:"Environment variables with the values each one takes, such as {\"NODE\": [\"20\", \"22\"]}. Runs one job per combination, at most 16, each with its own GitHub Check. Values are public in the Check names."`
 	// Workflow runs a pipeline of saved definitions instead of this one alone.
 	Workflow string `json:"workflow,omitempty" jsonschema:"Run this stored workflow of sandbox stages instead of the definition alone. It belongs to the app in the definition's workflow binding. Stages of the trigger's repository test the commit. Not with matrix."`
+	// Changes skips a commit that touches none of the job's files. Its Check
+	// passes, so a required one does not block the pull request.
+	Changes *SandboxChanges `json:"changes,omitempty" jsonschema:"Run on a pull request or a push only when it changes a file that matches include, or any file when include is empty, and no exclude pattern. Patterns match whole paths, such as web/** or **/*.md. A skipped commit gets a passing Check. Does not apply to the schedule. Not with workflow, whose stages have their own changes."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -39,6 +42,17 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if prob := t.Matrix.Validate(); prob != nil {
 		return prob
+	}
+	if t.Changes != nil {
+		if t.Workflow != "" {
+			return ErrValidation("a trigger with a workflow takes no changes: set them on the workflow's stages")
+		}
+		if t.SkipPullRequests && len(t.PushBranches) == 0 {
+			return ErrValidation("changes do not apply to a schedule and need pull requests or push_branches")
+		}
+		if err := t.Changes.validate(); err != nil {
+			return ErrValidation(err.Error())
+		}
 	}
 	if t.Workflow != "" {
 		if len(t.Matrix) > 0 {
