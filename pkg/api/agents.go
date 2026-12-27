@@ -907,10 +907,58 @@ func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
-	return NewProblem(status, CodeAgentLimit, "Agent limit reached",
-		fmt.Sprintf("The %s plan allows %s of %d; this request needs %d.", plan, limit, max, observed)).
+	title := "Agent limit reached"
+	if strings.HasPrefix(limit, "Sandbox") {
+		title = "Sandbox limit reached"
+	}
+	return NewProblem(status, CodeAgentLimit, title, agentLimitDetail(plan, limit, max, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(docsBase + "/plans")
+}
+
+// agentLimitWords says a limit in a customer's words: what the plan allows
+// (with the limit's value), the feature when the plan has none of it, and,
+// for a limit counted against what the account already holds, what is held
+// now. A limit without an entry is named by its limits.go entry alone.
+var agentLimitWords = map[string]struct{ allows, feature, held string }{
+	"AgentRunQueuedPerAccount":     {allows: "%d sandboxes and agent runs waiting to start", held: "%d are waiting now; try again when one starts"},
+	"AgentRunConcurrentPerAccount": {allows: "%d sandboxes and agent runs at once", feature: "sandboxes or agent runs"},
+	"AgentRunsPerDay":              {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
+	"AgentRunRAMMBMax":             {allows: "%d MB of memory for a sandbox or agent run"},
+	"AgentRunTimeoutMaxSec":        {allows: "an agent run of %d seconds"},
+	"AgentsPerAccount":             {allows: "%d agents", feature: "agents"},
+	"SandboxMaxLifetimeSec":        {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
+	"SandboxPersistentMax":         {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},
+	"SandboxForkMax":               {allows: "%d forks in one request", feature: "forks"},
+	"SandboxBatchCreateMax":        {allows: "%d sandboxes in one request", feature: "batch creates"},
+	"SandboxExposedPortsMax":       {allows: "%d exposed ports on a sandbox", feature: "exposed ports"},
+	"SandboxTCPPublicPortsMax":     {allows: "%d public TCP ports", feature: "public TCP ports"},
+	"SandboxExecTimeoutMaxSec":     {allows: "a command timeout of %d seconds"},
+	"SandboxTemplatesMax":          {allows: "%d sandbox templates", feature: "sandbox templates"},
+	"SandboxCheckpointsMax":        {allows: "%d checkpoints", feature: "checkpoints"},
+	"SandboxToolsMax":              {allows: "%d sandbox tools", feature: "sandbox tools"},
+	"SandboxNamedVolumesMax":       {allows: "%d volumes", feature: "volumes"},
+	"SandboxVolumeMaxGB":           {allows: "a volume of %d GB", feature: "volumes"},
+	"SandboxEgressProxiesMax":      {allows: "%d egress proxies", feature: "egress proxies"},
+	"SandboxBrowserProfilesMax":    {allows: "%d browser profiles", feature: "browser profiles"},
+	"SandboxDesktopEnabled":        {feature: "desktop sandboxes"},
+	"SandboxIdentity":              {feature: "sandbox identities"},
+	"SandboxBrokeredCredentials":   {feature: "brokered credentials"},
+	"SandboxStaticEgressShared":    {feature: "a shared static egress address"},
+	"SandboxStaticEgressDedicated": {feature: "a dedicated static egress address"},
+}
+
+func agentLimitDetail(plan Plan, limit string, max, observed int) string {
+	w, known := agentLimitWords[limit]
+	switch {
+	case known && max == 0 && w.feature != "":
+		return fmt.Sprintf("The %s plan does not include %s (limit %s).", plan, w.feature, limit)
+	case known && w.allows != "" && w.held != "":
+		return fmt.Sprintf("The %s plan allows "+w.allows+", and "+w.held+" (limit %s).", plan, max, observed, limit)
+	case known && w.allows != "":
+		return fmt.Sprintf("The %s plan allows "+w.allows+"; this request needs %d (limit %s).", plan, max, observed, limit)
+	}
+	return fmt.Sprintf("The %s plan allows %s of %d; this request needs %d.", plan, limit, max, observed)
 }
 
 // ErrAgentSandboxCap refuses a session past an agent connection's own cap,
