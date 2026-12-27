@@ -414,17 +414,6 @@ func wholeWord(s string, from, to int) bool {
 	return !cutsStart && !cutsEnd
 }
 
-// render fills s's placeholders. It is one pass, so a value that looks like
-// a placeholder stays as it is.
-func render(s string, values map[string]string) string {
-	pairs := make([]string, 0, len(values)*6)
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		v := values[name]
-		pairs = append(pairs, "{{"+name+"}}", v, "{{"+name+":query}}", url.QueryEscape(v), "{{"+name+":path}}", url.PathEscape(v))
-	}
-	return strings.NewReplacer(pairs...).Replace(s)
-}
-
 // Recipe is a saved run: its goal, first page and steps, with placeholders
 // for its inputs.
 type Recipe struct {
@@ -450,9 +439,9 @@ func (r Recipe) Abstract(values map[string]string) (out Recipe, unused string) {
 
 // Render is r for one run, its placeholders filled with values.
 func (r Recipe) Render(values map[string]string) Recipe {
-	out := r.mapped(func(s string, _ bool) string { return render(s, values) },
-		func(s string) string { return controlName(render(s, values)) })
-	out.Goal = render(r.Goal, values)
+	out := r.mapped(func(s string, _ bool) string { return api.FillSandboxBrowserRunInputs(s, values) },
+		func(s string) string { return controlName(api.FillSandboxBrowserRunInputs(s, values)) })
+	out.Goal = api.FillSandboxBrowserRunInputs(r.Goal, values)
 	return out
 }
 

@@ -22,7 +22,7 @@ import (
 // swaps; a typed one (Use type, ADR-20261124075005 amendment 27 §2) is
 // typed into a desktop's focused field on one of Hosts, never swapped.
 type SandboxCredential struct {
-	// Use is broker (the default) or type.
+	// Use is broker (the default), type, npm, model or forward.
 	Use string `json:"use,omitempty"`
 	// Env is the variable the guest sees, holding the placeholder; only a
 	// brokered credential has one.
@@ -43,6 +43,14 @@ type SandboxCredential struct {
 	// placeholder is swapped in besides Authorization.
 	Headers []string `json:"headers,omitempty"`
 	Query   []string `json:"query,omitempty"`
+	// Allow narrows a brokered credential to the requests of these rules; a
+	// request to its hosts that no rule allows is refused with 403
+	// (ADR-20261224200000 §3). For a forward it chooses the requests.
+	Allow []SandboxCredentialRule `json:"allow,omitempty"`
+	// Integration is a model credential's AI integration (§5).
+	Integration string `json:"integration,omitempty"`
+	// URL is where a forward sends its requests (§6).
+	URL string `json:"url,omitempty"`
 }
 
 // SandboxCredentialSecret is a secret group value.
@@ -64,6 +72,10 @@ type SandboxCredentialView struct {
 	Headers     []string `json:"headers,omitempty"`
 	Query       []string `json:"query,omitempty"`
 	Placeholder string   `json:"placeholder,omitempty"`
+	// Allow, Integration and URL are the request's (ADR-20261224200000).
+	Allow       []SandboxCredentialRule `json:"allow,omitempty"`
+	Integration string                  `json:"integration,omitempty"`
+	URL         string                  `json:"url,omitempty"`
 	// Registry is a project registry credential's registry
 	// (ADR-20261207161113 §12), whose source is project:<slug>.
 	Registry string `json:"registry,omitempty"`
@@ -116,6 +128,15 @@ type SandboxSealedCredential struct {
 	// Docker config under DockerRegistry.
 	DockerRegistry string `json:"docker_registry,omitempty"`
 	DockerUsername string `json:"docker_username,omitempty"`
+	// Requires is set on the marker that comes first in a set a node must
+	// know SandboxRequestRulesFeature to run; it has no other field.
+	Requires string `json:"requires,omitempty"`
+	// Use, Allow and URL are the request's npm or forward use, rules and
+	// forward URL. Vars are plain variables the guest gets with it.
+	Use   string                  `json:"use,omitempty"`
+	Allow []SandboxCredentialRule `json:"allow,omitempty"`
+	URL   string                  `json:"url,omitempty"`
+	Vars  map[string]string       `json:"vars,omitempty"`
 }
 
 // SandboxRegistryCredentials names a project's stored private-registry
@@ -298,8 +319,16 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 	seen, names := map[string]bool{}, map[string]bool{}
 	for i, c := range creds {
 		at := fmt.Sprintf("credentials[%d]", i)
-		if c.Use != "" && c.Use != SandboxCredentialUseBroker && c.Use != SandboxCredentialUseType {
-			return ErrValidation(at + ".use must be broker or type")
+		special := false
+		switch c.Use {
+		case "", SandboxCredentialUseBroker, SandboxCredentialUseType:
+			if c.Integration != "" || c.URL != "" {
+				return ErrValidation(at + ": integration goes with use model, and url with use forward")
+			}
+		case SandboxCredentialUseNPM, SandboxCredentialUseModel, SandboxCredentialUseForward:
+			special = true
+		default:
+			return ErrValidation(at + ".use must be broker, type, npm, model or forward")
 		}
 		if c.Typed() {
 			if p := validateSandboxTypedCredential(at, c, names); p != nil {
@@ -307,18 +336,18 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 			}
 			continue
 		}
-		if c.Name != "" || c.TOTP {
-			return ErrValidation(at + ": name and totp go with use type")
+		if special {
+			if p := validateSandboxSpecialCredential(at, c); p != nil {
+				return p
+			}
+		} else if p := validateSandboxCredentialEnv(at, c, seen); p != nil {
+			return p
 		}
-		if !sandboxCredentialEnvPattern.MatchString(c.Env) || sandboxCredentialReservedEnv[strings.ToUpper(c.Env)] ||
-			strings.HasPrefix(strings.ToUpper(c.Env), "GREGALE_") {
-			return ErrValidation(at + ".env must be an environment variable name the platform does not set")
+		c = c.WithDefaults()
+		if p := ValidateSandboxCredentialRules(at+".allow", c.Allow); p != nil {
+			return p
 		}
-		if seen[c.Env] {
-			return ErrValidation(at + ".env repeats another credential's")
-		}
-		seen[c.Env] = true
-		if len(c.Hosts) == 0 || len(c.Hosts) > SandboxCredentialHostsMax {
+		if c.Use != SandboxCredentialUseModel && (len(c.Hosts) == 0 || len(c.Hosts) > SandboxCredentialHostsMax) {
 			return ErrValidation(fmt.Sprintf("%s.hosts takes 1 to %d hosts; it has %d", at, SandboxCredentialHostsMax, len(c.Hosts))).
 				WithLimit(int64(SandboxCredentialHostsMax), int64(len(c.Hosts))).WithDocs(SandboxCredentialsDocsURL)
 		}
@@ -357,6 +386,23 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 	return nil
 }
 
+// validateSandboxCredentialEnv checks a brokered credential's variable and
+// notes it in seen.
+func validateSandboxCredentialEnv(at string, c SandboxCredential, seen map[string]bool) *Problem {
+	if c.Name != "" || c.TOTP {
+		return ErrValidation(at + ": name and totp go with use type")
+	}
+	if !sandboxCredentialEnvPattern.MatchString(c.Env) || sandboxCredentialReservedEnv[strings.ToUpper(c.Env)] ||
+		strings.HasPrefix(strings.ToUpper(c.Env), "GREGALE_") {
+		return ErrValidation(at + ".env must be an environment variable name the platform does not set")
+	}
+	if seen[c.Env] {
+		return ErrValidation(at + ".env repeats another credential's")
+	}
+	seen[c.Env] = true
+	return nil
+}
+
 // validateSandboxTypedCredential checks a typed credential (amendment 27
 // §2): a name, sites, one value source, and no broker fields.
 func validateSandboxTypedCredential(at string, c SandboxCredential, names map[string]bool) *Problem {
@@ -367,8 +413,8 @@ func validateSandboxTypedCredential(at string, c SandboxCredential, names map[st
 		return ErrValidation(at + ".name repeats another typed credential's")
 	}
 	names[c.Name] = true
-	if c.Env != "" || len(c.Headers) > 0 || len(c.Query) > 0 {
-		return ErrValidation(at + ": a typed credential takes no env, headers or query; it is typed, never swapped")
+	if c.Env != "" || len(c.Headers) > 0 || len(c.Query) > 0 || len(c.Allow) > 0 {
+		return ErrValidation(at + ": a typed credential takes no env, headers, query or allow; it is typed, never swapped")
 	}
 	if len(c.Hosts) == 0 || len(c.Hosts) > SandboxCredentialHostsMax {
 		return ErrValidation(fmt.Sprintf("%s.hosts takes 1 to %d sites; it has %d", at, SandboxCredentialHostsMax, len(c.Hosts))).

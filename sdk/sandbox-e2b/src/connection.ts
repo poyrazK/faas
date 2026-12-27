@@ -7,6 +7,9 @@ import { SandboxError, SandboxNotFoundError, TimeoutError, VolumeVersionBehindEr
 /** A session as the API shows it. */
 export type SandboxView = {
   id: string;
+  name?: string;
+  /** A get_or_create answered with a session that was already open. */
+  reused?: boolean;
   state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   /** ephemeral or persistent (ADR-20261122132055). */
   kind?: 'ephemeral' | 'persistent';
@@ -111,6 +114,11 @@ export class Connection {
       await sleep(delay);
       delay = Math.min(delay * 2, 2_000);
     }
+  }
+
+  /** A token the data plane takes, for a call that names this session in its body. */
+  async token(): Promise<string> {
+    return this.#token_();
   }
 
   async #token_(): Promise<string> {

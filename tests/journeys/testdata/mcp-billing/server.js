@@ -66,4 +66,6 @@ http
         : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no such method" } });
     });
   })
-  .listen(process.env.PORT || 8080);
+  .listen(process.env.PORT || 8080, function () {
+    console.log(`listening on ${this.address().port}`);
+  });

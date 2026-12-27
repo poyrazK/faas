@@ -365,6 +365,7 @@ type MemStore struct {
 	discoveredAPIRoutes                        map[string]DiscoveredAPIRoute
 	discoveryReceipts                          map[string]struct{}
 	revisionPins                               map[string]time.Time
+	releaseNoteSummaries                       []ReleaseNoteSummary
 	imagePreparations                          map[string]ImagePreparation
 	deploymentActivationMu                     sync.Mutex
 	deploymentActivationLocks                  map[string]*deploymentActivationLock
@@ -757,6 +758,7 @@ type MemStore struct {
 	analyticsDashboards  map[string]AnalyticsDashboard
 
 	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	deploymentTrafficChanges             []memDeploymentTrafficChange
 	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
 	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/cronexpr"
@@ -38,14 +40,14 @@ const (
 	SandboxBrowserRunBatchFinished = "finished"
 )
 
-// SandboxBrowserRunBatch is a batch; its items only on GET …/{id}.
+// SandboxBrowserRunBatch is a batch; a list has it without run and items.
 type SandboxBrowserRunBatch struct {
 	ID    string `json:"id"`
 	State string `json:"state"`
 	// Schedule started the batch; empty for one a caller posted.
 	Schedule    string                       `json:"schedule,omitempty"`
 	Runs        SandboxBrowserRunBatchCounts `json:"runs"`
-	Run         json.RawMessage              `json:"run"`
+	Run         json.RawMessage              `json:"run,omitempty"`
 	CreatedAt   time.Time                    `json:"created_at"`
 	CancelledAt *time.Time                   `json:"cancelled_at,omitempty"`
 	Items       []SandboxBrowserRunBatchItem `json:"items,omitempty"`
@@ -147,6 +149,19 @@ func ValidateSandboxBrowserRunBatchInputs(inputs []map[string]string, maxItems i
 		}
 	}
 	return ""
+}
+
+// FillSandboxBrowserRunInputs fills s's placeholders: {{name}} with the value
+// as it is, {{name:query}} and {{name:path}} with it encoded for that part of
+// a URL. It is one pass, so a value that looks like a placeholder stays as it
+// is.
+func FillSandboxBrowserRunInputs(s string, values map[string]string) string {
+	pairs := make([]string, 0, len(values)*6)
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		v := values[name]
+		pairs = append(pairs, "{{"+name+"}}", v, "{{"+name+":query}}", url.QueryEscape(v), "{{"+name+":path}}", url.PathEscape(v))
+	}
+	return strings.NewReplacer(pairs...).Replace(s)
 }
 
 // NextSandboxBrowserRun is the schedule's normalised timezone and its first

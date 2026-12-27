@@ -563,6 +563,44 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 	t.Logf("scripted run, agentd steps %t: %d actions, act per turn %.2v s, %.1f s in all", res.AgentdSteps, res.Actions, res.ActS, res.AgentS)
 }
 
+// runOneCallDesktopRun opens a desktop and its run in one call (amendment
+// 7). The first turn asks for the screen as soon as the session is ready,
+// as a model does, and the session closes with the run.
+func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
+	t.Helper()
+	raw, err := d.http(ctx, http.MethodPost, "/v1/desktop-runs", map[string]any{"goal": "write a file", "model": "scripted",
+		"integration_id": makeOneCallIntegration(t, ctx, d, "one-call-desktop"), "resolution": "1280x800", "network": map[string]any{"mode": "none"}},
+		http.StatusAccepted)
+	var run api.SandboxDesktopRun
+	if err != nil || json.Unmarshal(raw, &run) != nil || run.SandboxID == "" {
+		t.Fatalf("one-call desktop run: %v %s", err, raw)
+	}
+	in := func(v any) json.RawMessage {
+		raw, _ := json.Marshal(v)
+		return raw
+	}
+	script := [][]scriptedCall{
+		{{Name: "screenshot"}},
+		{{Name: "key", Input: in(map[string]string{"text": "ctrl+alt+t"})}, {Name: "screenshot"}},
+	}
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: run.SandboxID, runID: run.ID, Script: script, TimeoutS: 420})
+	steps, _ := d.agents.SandboxDesktopRunSteps(ctx, run.ID)
+	if err != nil || res.State != api.SandboxDesktopRunSucceeded || len(steps) != len(script) {
+		t.Fatalf("one-call desktop run: %v %+v (%d steps)", err, res, len(steps))
+	}
+	for i, st := range steps {
+		for _, r := range st.Results {
+			if r.IsError || r.Member == "screenshot" && r.ShotSeq == 0 {
+				t.Errorf("turn %d: %s answered %+v", i, r.Member, r)
+			}
+		}
+	}
+	if closed := waitSandboxClosed(t, ctx, d, run.SandboxID); closed != "run_ended" {
+		t.Errorf("the desktop closed as %q, want run_ended", closed)
+	}
+	t.Logf("one-call desktop run: %.1f s with the desktop's start, act per turn %.2v s", res.AgentS, res.ActS)
+}
+
 // desktopStoreAction runs one desktop action the way agentd's runs do: the
 // sandboxes API leaves a desktop's actions to its agent.
 func desktopStoreAction(ctx context.Context, d *desktopTool, session, key, kind string,

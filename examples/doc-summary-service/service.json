@@ -1,0 +1,25 @@
+{
+  "app": "doc-summary",
+  "kind": "route",
+  "content": {
+    "title": "Document summary",
+    "summary": "Summarizes a long document. Send its text, or an https link to it.",
+    "category": "documents",
+    "data_statement": "The document goes to Anthropic's API to be summarized. This service stores neither the document nor the summary, and logs neither.",
+    "method": "POST",
+    "path": "/summarize",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "description": "The document" },
+        "url": { "type": "string", "format": "uri", "description": "An https link to a text, Markdown, HTML or JSON document, instead of text" },
+        "max_words": { "type": "integer", "minimum": 20, "maximum": 1000, "default": 200 }
+      }
+    },
+    "example_input": {
+      "text": "The supplier delivers the machine by 1 May 2027. The buyer pays $40,000 within 30 days of delivery. Either side may end the contract with 60 days' notice.",
+      "max_words": 40
+    }
+  },
+  "price": { "model": "unit", "millicents": 200, "unit": "page", "max_units_per_call": 200 }
+}

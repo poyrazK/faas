@@ -3301,10 +3301,9 @@ WHERE account_id = $1
 -- data_upstreams_dedupe_uniq on (app_id, scope,
 -- deployment_scope, kind, host, port) per ADR-098 amendment
 -- (issue #954 / 00281_data_upstreams_deployment_scope.sql).
--- On conflict: bump last_seen_at; refresh last_rtt_ms /
--- last_probed_at / declared_region / deployment_scope
--- from EXCLUDED so a re-classification re-stamps the
--- deployment overlay on the latest observation. id is
+-- On conflict: bump last_seen_at and keep a known
+-- declared_region. last_rtt_ms / last_probed_at belong to
+-- meterd's probe loop, so naming an upstream again keeps them. id is
 -- caller-supplied (uuidv7) so the row identity is stable
 -- across the dedupe-merge.
 INSERT INTO data_upstreams (
@@ -3320,10 +3319,7 @@ INSERT INTO data_upstreams (
 )
 ON CONFLICT (app_id, scope, deployment_scope, kind, host, port) DO UPDATE SET
     source          = EXCLUDED.source,
-    declared_region = EXCLUDED.declared_region,
-    last_rtt_ms     = EXCLUDED.last_rtt_ms,
-    last_probed_at  = EXCLUDED.last_probed_at,
-    deployment_scope = EXCLUDED.deployment_scope,
+    declared_region = COALESCE(EXCLUDED.declared_region, data_upstreams.declared_region),
     last_seen_at    = now()
 RETURNING id;
 
@@ -3350,11 +3346,14 @@ RETURNING id;
 SELECT
     id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
     host_redacted_hash, coalesce(declared_region, ''),
-    last_rtt_ms, last_probed_at, last_seen_at, created_at
+    last_rtt_ms, last_probed_at, last_seen_at, created_at,
+    circuit_breaker_enabled, circuit_breaker_failure_threshold,
+    circuit_breaker_min_samples, circuit_breaker_open_seconds
 FROM data_upstreams
 WHERE app_id = sqlc.arg('app_id')::uuid
   AND (sqlc.arg('cursor_deployment_scope')::text IS NULL OR sqlc.arg('cursor_deployment_scope')::text = ''
        OR deployment_scope = sqlc.arg('cursor_deployment_scope')::text)
+  AND (sqlc.arg('cursor_scope')::text = '' OR scope = sqlc.arg('cursor_scope')::text)
   AND (sqlc.arg('cursor_created_at')::timestamptz IS NULL
        OR (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz,
                               sqlc.arg('cursor_id')::uuid))
@@ -3370,7 +3369,9 @@ LIMIT sqlc.arg('page_limit')::int;
 SELECT
     id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
     host_redacted_hash, coalesce(declared_region, ''),
-    last_rtt_ms, last_probed_at, last_seen_at, created_at
+    last_rtt_ms, last_probed_at, last_seen_at, created_at,
+    circuit_breaker_enabled, circuit_breaker_failure_threshold,
+    circuit_breaker_min_samples, circuit_breaker_open_seconds
 FROM data_upstreams
 WHERE id = $1;
 
@@ -3394,11 +3395,41 @@ DELETE FROM data_upstreams WHERE id = $1;
 -- partitions wholesale.
 INSERT INTO data_upstream_probes (
     id, host_redacted_hash, region, kind, sampled_at, rtt_ms,
-    ok, error_class, probe_node
+    ok, error_class, probe_node, port
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9
+    $7, $8, $9, $10
 );
+
+-- name: StampDataUpstreamProbeSuccess :exec
+-- The last successful sample, kept on every upstream row naming the target.
+-- An upstream that never had one is not reachable from the prober (a database
+-- that only accepts the app's address, say), so its failures prove nothing
+-- and never open a circuit.
+UPDATE data_upstreams
+SET last_rtt_ms = sqlc.arg('rtt_ms')::integer, last_probed_at = sqlc.arg('sampled_at')::timestamptz
+WHERE host_redacted_hash = sqlc.arg('host_redacted_hash') AND port = sqlc.arg('port')
+  AND (last_probed_at IS NULL OR last_probed_at < sqlc.arg('sampled_at')::timestamptz);
+
+-- name: LockAppForDataUpstreams :one
+-- Serializes the per-app upstream and breaker counts with the write that
+-- follows them.
+SELECT id FROM apps WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE;
+
+-- name: CountOtherDataUpstreams :one
+-- The rows an insert would join. Zero when it replaces one: that adds nothing,
+-- also for an app over the cap after a downgrade.
+SELECT count(*)::integer FROM data_upstreams
+WHERE data_upstreams.app_id = sqlc.arg('app_id')
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.app_id = sqlc.arg('app_id')
+      AND same.scope = sqlc.arg('scope')::text AND same.deployment_scope = sqlc.arg('deployment_scope')::text
+      AND same.kind = sqlc.arg('kind')::text AND same.host = sqlc.arg('host')::text AND same.port = sqlc.arg('port')::integer);
+
+-- name: CountOtherEnabledEgressCircuitBreakers :one
+-- The breakers one more would join. Zero when this one is already on.
+SELECT count(*)::integer FROM data_upstreams
+WHERE data_upstreams.app_id = $1 AND data_upstreams.circuit_breaker_enabled
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.id = $2 AND same.circuit_breaker_enabled);
 
 -- name: ListDataUpstreamProbesByHostRegion :many
 -- schedd's wake-side read path (PR-B/C). Returns the
@@ -3421,16 +3452,8 @@ ORDER BY sampled_at DESC
 LIMIT $4;
 
 -- name: PruneDataUpstreamProbesOlderThan :exec
--- Retention purge. The meterd cron calls this
--- hourly with `cutoff = now() - interval '30 days'`
--- (matches the §12 prom_retention_days:15 floor +
--- a 2× safety margin). The partition pruning on
--- sampled_at makes this O(affected partitions),
--- not O(table size). The PR-C partition creator
--- DROPs whole partitions for ranges entirely older
--- than cutoff; this query handles the partial-
--- partition tail (rows in the default partition or
--- the current month that are older than cutoff).
+-- Retention purge, hourly from meterd (api.UpstreamProbeRetention). Samples
+-- all live in the default partition: meterd's login has no DDL to add others.
 DELETE FROM data_upstream_probes WHERE sampled_at < $1;
 
 -- Issue #757 / ADR-0NN — Trigger primitive (event-source mappings).
@@ -8132,6 +8155,8 @@ WHERE catalog_key = sqlc.arg(catalog_key) AND state = 'ready';
 -- ADR-570: replay actual recent probe history after restart. Keep unprobed
 -- opted-in upstreams as NULL samples so retirement differs from no evidence.
 -- Collapse region verdicts sharing one probe timestamp conservatively.
+-- An upstream the prober never reached has no samples here: see
+-- StampDataUpstreamProbeSuccess.
 SELECT
     u.app_id,
     u.host_redacted_hash,
@@ -8145,7 +8170,9 @@ SELECT
 FROM data_upstreams u
 LEFT JOIN data_upstream_probes p
     ON p.host_redacted_hash = u.host_redacted_hash
+   AND p.port = u.port
    AND p.sampled_at >= $1
+   AND u.last_probed_at IS NOT NULL
 WHERE u.circuit_breaker_enabled
 GROUP BY u.app_id, u.host_redacted_hash, u.host, u.port,
     u.circuit_breaker_failure_threshold, u.circuit_breaker_min_samples,
@@ -11862,10 +11889,14 @@ SELECT octet_length(sqlc.arg(payload)::jsonb::text)::bigint;
 -- Acquire before app/FK locks so different apps and shared presets serialize.
 -- Owners are resource namespaces (#4882): an organization has no account row,
 -- so the namespace row is the lock, after an account's own row when one exists.
+-- FOR NO KEY UPDATE, not FOR UPDATE: a request journal insert takes KEY SHARE
+-- on its app and then the namespace, so a mutation that held the namespace and
+-- waited for the app deadlocked with it, over and over under steady traffic
+-- (ADR-20261223170000). Every other mutation still conflicts.
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE NOWAIT) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE NOWAIT) owner_account ON true
 WHERE n.id = sqlc.arg(account_id)::uuid
-FOR UPDATE OF n NOWAIT;
+FOR NO KEY UPDATE OF n NOWAIT;
 
 -- name: LockTrafficCapacitySnapshot :exec
 -- LOCK takes no data snapshot. Exclude the RowShare locks acquired by the
@@ -12689,10 +12720,11 @@ SELECT account_id FROM apps WHERE id=sqlc.arg(app_id)::uuid FOR UPDATE;
 -- App UPDATE triggers lock their parent account. Acquire it before the app
 -- row so account/app foreign-key writers cannot form a reverse lock cycle.
 -- The parent is a resource namespace (#4882), locked after any account row.
+-- FOR NO KEY UPDATE for the reason LockTrafficPolicyAccount gives.
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE) owner_account ON true
 WHERE n.id = sqlc.arg(account_id)::uuid
-FOR UPDATE OF n;
+FOR NO KEY UPDATE OF n;
 
 -- name: ReadTrafficDeletionAccountStatus :one
 SELECT status FROM accounts WHERE id=sqlc.arg(account_id)::uuid;

@@ -1029,6 +1029,23 @@ type AgentRunChargeWaiver struct {
 	RunID pgtype.UUID
 }
 
+type AgentRunCheckpoint struct {
+	RunID       pgtype.UUID
+	Attempt     int32
+	Step        int32
+	AccountID   pgtype.UUID
+	Status      string
+	StorageKey  string
+	Sha256      string
+	SizeBytes   int64
+	HasSession  bool
+	ImageKey    pgtype.Text
+	ImageSha256 pgtype.Text
+	ImageBytes  pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
 type AgentRunContext struct {
 	RunID            pgtype.UUID
 	AccountID        pgtype.UUID
@@ -1044,6 +1061,7 @@ type AgentRunContinuation struct {
 	AccountID pgtype.UUID
 	FromRunID pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+	FromStep  pgtype.Int4
 }
 
 type AgentRunEvent struct {
@@ -1064,12 +1082,47 @@ type AgentRunEventContent struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type AgentRunFailureExplanation struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	GroupID       string
+	Version       int32
+	Untrusted     bool
+	HadContent    bool
+	InputsCleared bool
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID
 	AppID        pgtype.UUID
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunMemory struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentID     pgtype.UUID
+	TenantID    pgtype.UUID
+	Body        string
+	State       string
+	SourceRunID pgtype.UUID
+	Replaces    pgtype.UUID
+	DecidedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
+type AgentRunMemoryJob struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	Attempts     int32
+	ClaimedUntil pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 }
 
@@ -1138,17 +1191,18 @@ type AgentRunUsage struct {
 }
 
 type AgentRunWorkspace struct {
-	RunID          pgtype.UUID
-	AccountID      pgtype.UUID
-	Status         string
-	Reason         pgtype.Text
-	StorageKey     pgtype.Text
-	Sha256         pgtype.Text
-	SizeBytes      pgtype.Int8
-	HasSession     bool
-	CreatedAt      pgtype.Timestamptz
-	ExpiresAt      pgtype.Timestamptz
-	ConversationID pgtype.UUID
+	RunID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Status             string
+	Reason             pgtype.Text
+	StorageKey         pgtype.Text
+	Sha256             pgtype.Text
+	SizeBytes          pgtype.Int8
+	HasSession         bool
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	CheckpointsStopped pgtype.Text
+	ConversationID     pgtype.UUID
 }
 
 type AgentSandboxSpend struct {
@@ -1202,6 +1256,8 @@ type AgentVersion struct {
 	CapabilityPolicy      []byte
 	RecordContent         bool
 	KeepWorkspace         bool
+	Memory                []byte
+	Checkpoints           bool
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
@@ -1854,6 +1910,23 @@ type SandboxJob struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SandboxJobBranchHealth struct {
+	AccountID       pgtype.UUID
+	Name            string
+	RepositoryID    int64
+	Event           string
+	Branch          string
+	HeadSha         string
+	State           string
+	ChangedAt       pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	Subject         string
+	Body            string
+	FailingNoticeAt pgtype.Timestamptz
+}
+
 type SandboxJobCacheEntry struct {
 	AccountID    pgtype.UUID
 	CacheKey     string
@@ -1924,6 +1997,7 @@ type SandboxJobPullRequestRun struct {
 	Matrix              string
 	Workflow            string
 	WorkflowRunID       pgtype.UUID
+	Forced              bool
 	State               string
 	Result              pgtype.Text
 	Reason              string
@@ -1957,6 +2031,9 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleError    string
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
+	MergeResult      bool
+	SkipFailureEmail bool
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }
@@ -2234,6 +2311,9 @@ type SandboxSession struct {
 	NetworkIpv6                 bool
 	StaticEgress                pgtype.Text
 	LifetimeSec                 pgtype.Int4
+	Name                        pgtype.Text
+	ExpiringAt                  pgtype.Timestamptz
+	ExpiringReason              pgtype.Text
 }
 
 type SandboxSessionBilling struct {

@@ -27,7 +27,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/agents":
-			_ = json.NewEncoder(w).Encode(api.AgentList{Items: []api.Agent{{Name: api.IssueExplainerAgentPrefix + "x"}, {Name: "managed", AppID: "app-1"}, {Name: "triage"}}})
+			_ = json.NewEncoder(w).Encode(api.AgentList{Items: []api.Agent{{Name: api.IssueExplainerAgentPrefix + "x"}, {Name: api.FailureExplainerAgentPrefix + "x"}, {Name: "managed", AppID: "app-1"}, {Name: "triage"}}})
 		case "/v1/agents/triage":
 			_ = json.NewEncoder(w).Encode(agent)
 		case "/v1/outbound/integrations":
@@ -127,6 +127,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
 		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
+		"checkpoints":   func(a *api.Agent) { a.Version.Checkpoints = true },
 		"int-8": func(a *api.Agent) {
 			a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "billing", Integration: "int-8", Path: "/mcp", Tools: []api.AgentConnectionTool{{Name: "lookup"}}}}}
 		},

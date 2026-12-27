@@ -915,6 +915,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			go background.Staggered(ctx, background.StartSpread, func() { orgpurge.Run(ctx, purge, srv.audit, srv.log) })
 		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.claim.RunExpiry(ctx) })
+		// ADR-20261224104108: lost marketplace calls give their
+		// reservation back.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runMarketSweep(ctx) })
 		// ADR-20261111140000: complimentary accounts return to Free at
 		// their end date.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runComplimentaryExpiry(ctx) })
@@ -2000,6 +2003,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	srv.configureMarket(deps.pool)
 	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
 	srv.configureTenantConnections(deps.pool)
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
@@ -2569,6 +2573,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//      deployments.
 	//   3. FAIL — boot refuses, as for the recovery-code key below. A
 	//      zero key would make every audit email hash reversible.
+	if path := deps.getenv("FAAS_HOST_HASH_SALT_PATH"); path != "" {
+		secretbox.SetHostHashSaltPath(path)
+	}
 	auditHMACKey, err := loadOrGenerateAuditHMACKey(deps.getenv, log)
 	if err != nil {
 		return fmt.Errorf("apid: load or generate audit HMAC key: %w", err)

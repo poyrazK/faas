@@ -211,8 +211,11 @@ func TestObserveReleaseDecidesSyntheticChecks(t *testing.T) {
 		return state.RunnableSyntheticCheck{SyntheticCheck: state.SyntheticCheck{AccountID: account, AppID: "app"}}
 	}
 	ctx := context.Background()
-	if releaseFor(t, store, nil).Synthetic(ctx, check(proAccount)) {
-		t.Error("a preview capability must stay off until released")
+	if !releaseFor(t, store, nil).Synthetic(ctx, check(proAccount)) {
+		t.Error("a beta capability must be on by default")
+	}
+	if releaseFor(t, store, map[string]platformflags.Definition{"synthetic-checks": {Enabled: false}}).Synthetic(ctx, check(proAccount)) {
+		t.Error("a switched-off capability must stay off")
 	}
 	released := releaseFor(t, store, map[string]platformflags.Definition{"synthetic-checks": on})
 	if !released.Synthetic(ctx, check(proAccount)) {
@@ -237,8 +240,11 @@ func TestObserveReleaseDecidesSLORollups(t *testing.T) {
 	store := observeReleaseFake{accounts: releaseAccounts()}
 	def := func(account string) state.SLO { return state.SLO{AccountID: account, AppID: "app"} }
 	ctx := context.Background()
-	if releaseFor(t, store, nil).SLO(ctx, def(proAccount)) {
-		t.Error("a preview capability must stay off until released")
+	if !releaseFor(t, store, nil).SLO(ctx, def(proAccount)) {
+		t.Error("a beta capability must be on by default")
+	}
+	if releaseFor(t, store, map[string]platformflags.Definition{"custom-slos": {Enabled: false}}).SLO(ctx, def(proAccount)) {
+		t.Error("a switched-off capability must stay off")
 	}
 	released := releaseFor(t, store, map[string]platformflags.Definition{"custom-slos": on})
 	if !released.SLO(ctx, def(proAccount)) || !released.SLO(ctx, def(pastDueAccount)) {
