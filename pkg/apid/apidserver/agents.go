@@ -43,6 +43,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	h.IssueFixGitHub = s.issueFixGitHub()
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
 		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {

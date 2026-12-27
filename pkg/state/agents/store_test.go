@@ -346,7 +346,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
-	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
 	"20261227122333100_agent_run_checkpoints.sql"}
 
 func spec() agents.VersionSpec {
