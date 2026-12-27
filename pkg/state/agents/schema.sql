@@ -1238,6 +1238,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
     workflow text NOT NULL DEFAULT '',
     changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
+    merge_result boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
