@@ -10451,3 +10451,122 @@ DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
 
 -- name: DeleteAgentConversation :exec
 DELETE FROM agent_conversations WHERE id=sqlc.arg(conversation_id)::text::uuid;
+
+-- name: CountSandboxTelemetryDestinations :one
+SELECT count(*)::integer AS n FROM sandbox_telemetry_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: CreateSandboxTelemetryDestination :one
+INSERT INTO sandbox_telemetry_destinations (id, account_id, name, endpoint, header_names, headers_sealed, signals)
+VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(endpoint)::text,
+        sqlc.arg(header_names)::text[], sqlc.narg(headers_sealed)::bytea, sqlc.arg(signals)::text[])
+RETURNING id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, failing_since, last_success_at, last_error, created_at, updated_at;
+
+-- name: ListSandboxTelemetryDestinations :many
+SELECT id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, failing_since, last_success_at, last_error, created_at, updated_at
+  FROM sandbox_telemetry_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: UpdateSandboxTelemetryDestination :one
+-- A changed destination is tried at once and starts with a clean error, so
+-- the next minute says whether the change works.
+UPDATE sandbox_telemetry_destinations SET
+    endpoint=coalesce(sqlc.narg(endpoint)::text, endpoint),
+    signals=coalesce(sqlc.narg(signals)::text[], signals),
+    enabled=coalesce(sqlc.narg(enabled)::boolean, enabled),
+    header_names=CASE WHEN sqlc.arg(set_headers)::boolean THEN sqlc.arg(header_names)::text[] ELSE header_names END,
+    headers_sealed=CASE WHEN sqlc.arg(set_headers)::boolean THEN sqlc.narg(headers_sealed)::bytea ELSE headers_sealed END,
+    next_attempt_at=now(), failing_since=NULL, last_error='', updated_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid
+RETURNING id::text AS id, name, endpoint, header_names, signals, enabled, dropped_total, failing_since, last_success_at, last_error, created_at, updated_at;
+
+-- name: ClearUnwantedSandboxTelemetry :exec
+-- What waited for a destination its owner turned off, or for a signal it no
+-- longer takes, is not sent later.
+DELETE FROM sandbox_telemetry_outbox o USING sandbox_telemetry_destinations d
+ WHERE d.id=o.destination_id AND d.id=sqlc.arg(id)::text::uuid
+   AND (NOT d.enabled OR (o.kind='metric' AND NOT 'metrics'=ANY(d.signals)) OR (o.kind='event' AND NOT 'logs'=ANY(d.signals)));
+
+-- name: DeleteSandboxTelemetryDestination :execrows
+DELETE FROM sandbox_telemetry_destinations WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: RecordSandboxTelemetryReading :execrows
+-- One row per enabled destination of the session's account that takes
+-- metrics; none for an account without one (ADR-20261226103000 §2).
+INSERT INTO sandbox_telemetry_outbox (destination_id, kind, payload, observed_at)
+SELECT d.id, 'metric', sqlc.arg(reading)::jsonb || jsonb_build_object('sandbox_id', s.id::text, 'kind', s.kind, 'preset', s.preset, 'labels', s.labels),
+       sqlc.arg(observed_at)::timestamptz
+  FROM sandbox_sessions s
+  JOIN sandbox_telemetry_destinations d ON d.account_id=s.account_id AND d.enabled AND 'metrics'=ANY(d.signals)
+ WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
+   FOR KEY SHARE OF d SKIP LOCKED;
+
+-- name: ExpireSandboxTelemetry :execrows
+-- Rows past their retention are dropped and counted, whether or not their
+-- destination is being tried; a start still counts as one. Every writer locks
+-- the destination before its rows, so none deadlocks with another; one that
+-- is locked now is left for the next pass.
+WITH held AS MATERIALIZED (
+    SELECT id FROM sandbox_telemetry_destinations
+     WHERE id IN (SELECT destination_id FROM sandbox_telemetry_outbox WHERE created_at < sqlc.arg(before)::timestamptz)
+       FOR NO KEY UPDATE SKIP LOCKED
+), gone AS (
+    DELETE FROM sandbox_telemetry_outbox o USING held
+     WHERE o.destination_id=held.id AND o.created_at < sqlc.arg(before)::timestamptz RETURNING o.destination_id, o.kind
+), per AS (
+    SELECT destination_id, count(*) FILTER (WHERE kind<>'start') AS dropped, count(*) FILTER (WHERE kind='start') AS started
+      FROM gone GROUP BY destination_id
+)
+UPDATE sandbox_telemetry_destinations d SET dropped_total=d.dropped_total+per.dropped, started_total=d.started_total+per.started
+  FROM per WHERE per.destination_id=d.id;
+
+-- name: ClaimSandboxTelemetryDestinations :many
+-- Due destinations of accounts in good standing, leased to the caller, with
+-- the sandboxes each account runs now. Destinations that keep failing are
+-- claimed apart, so their timeouts never delay the others. NO KEY UPDATE lets
+-- a session's change queue its event meanwhile.
+WITH due AS (
+    SELECT d.id FROM sandbox_telemetry_destinations d
+      JOIN accounts a ON a.id=d.account_id AND a.status NOT IN ('suspended','deleted_pending') AND a.abuse_hold_at IS NULL
+     WHERE d.enabled AND d.next_attempt_at<=now() AND (d.lease_until IS NULL OR d.lease_until<now())
+       AND (d.failing_since IS NOT NULL)=sqlc.arg(failing)::boolean
+     ORDER BY d.next_attempt_at LIMIT sqlc.arg(max_rows)::integer FOR NO KEY UPDATE OF d SKIP LOCKED
+)
+UPDATE sandbox_telemetry_destinations d SET lease_until=now()+sqlc.arg(lease_seconds)::double precision*interval '1 second'
+  FROM due, accounts a
+ WHERE d.id=due.id AND a.id=d.account_id
+RETURNING d.id::text AS id, a.plan, d.endpoint, d.headers_sealed, d.signals, d.created_at, d.lease_until, now()::timestamptz AS claimed_at, d.failing_since,
+  (SELECT count(*) FROM sandbox_sessions s WHERE s.account_id=d.account_id AND s.state IN ('ready','frozen'))::bigint AS running;
+
+-- name: CountSandboxTelemetryStarts :one
+-- Moves the queued starts into the destination's total, once, and returns it.
+WITH held AS MATERIALIZED (
+    SELECT id FROM sandbox_telemetry_destinations WHERE id=sqlc.arg(id)::text::uuid FOR NO KEY UPDATE
+), gone AS (
+    DELETE FROM sandbox_telemetry_outbox o USING held WHERE o.destination_id=held.id AND o.kind='start' RETURNING 1
+)
+UPDATE sandbox_telemetry_destinations d SET started_total=d.started_total+(SELECT count(*) FROM gone)
+  FROM held WHERE d.id=held.id RETURNING d.started_total;
+
+-- name: SandboxTelemetryRows :many
+SELECT id, kind, payload, observed_at FROM sandbox_telemetry_outbox
+ WHERE destination_id=sqlc.arg(destination_id)::text::uuid AND kind=sqlc.arg(kind)::text ORDER BY id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: AckSandboxTelemetryDestination :one
+-- Counts what a request dropped while the lease is the caller's, and says
+-- whether the destination is still as it was claimed.
+UPDATE sandbox_telemetry_destinations SET dropped_total=dropped_total+sqlc.arg(dropped)::bigint
+ WHERE id=sqlc.arg(id)::text::uuid AND lease_until=sqlc.arg(lease_until)::timestamptz
+RETURNING (enabled AND updated_at<=sqlc.arg(claimed_at)::timestamptz)::boolean AS unchanged;
+
+-- name: DeleteSandboxTelemetryRows :exec
+DELETE FROM sandbox_telemetry_outbox WHERE destination_id=sqlc.arg(destination_id)::text::uuid AND id=ANY(sqlc.arg(ids)::bigint[]);
+
+-- name: SettleSandboxTelemetryDestination :execrows
+-- Only the lease's holder settles. A destination edited meanwhile keeps its earlier
+-- next_attempt_at, so the edit is tried at once.
+UPDATE sandbox_telemetry_destinations SET lease_until=NULL,
+    next_attempt_at=CASE WHEN updated_at>sqlc.arg(claimed_at)::timestamptz THEN next_attempt_at
+                         ELSE now()+sqlc.arg(retry_seconds)::double precision*interval '1 second' END,
+    last_success_at=CASE WHEN sqlc.arg(succeeded)::boolean THEN now() ELSE last_success_at END,
+    failing_since=CASE WHEN sqlc.arg(succeeded)::boolean OR updated_at>sqlc.arg(claimed_at)::timestamptz THEN NULL ELSE coalesce(failing_since, now()) END,
+    last_error=CASE WHEN updated_at>sqlc.arg(claimed_at)::timestamptz THEN last_error ELSE sqlc.arg(last_error)::text END
+ WHERE id=sqlc.arg(id)::text::uuid AND lease_until=sqlc.arg(lease_until)::timestamptz;
