@@ -17,7 +17,7 @@ import (
 	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
-// An agent calls route services only. A GET service gets its input as query
+// An agent calls no MCP services yet. A GET service gets its input as query
 // parameters.
 func TestAgentCallsByKind(t *testing.T) {
 	h := newHandler(t)
@@ -36,7 +36,6 @@ func TestAgentCallsByKind(t *testing.T) {
 	for name, content := range map[string]string{
 		market.KindRoute: `{"title":"Rates","summary":"Rates","method":"GET","path":"/rates","data_statement":"None."}`,
 		market.KindMCP:   `{"title":"Docs","summary":"Docs","path":"/mcp","tools":["read"],"data_statement":"None."}`,
-		market.KindAgent: `{"title":"Review","summary":"Review","skill":"review","data_statement":"None."}`,
 	} {
 		p, err := h.Store.Publish(t.Context(), marketstore.Publication{AccountID: seller, App: "docs", Name: name, Kind: name, Content: []byte(content),
 			Price: market.Price{Model: market.PerCall, Millicents: 1000}}, time.Now())
@@ -50,8 +49,7 @@ func TestAgentCallsByKind(t *testing.T) {
 	if _, err := h.Store.GrantCredit(t.Context(), uuid.NewString(), buyer, "", "test", 10_000); err != nil {
 		t.Fatal(err)
 	}
-	// An app without an organization buys for its owner's personal one.
-	agent := apidmarket.Buyer{AccountID: buyer}
+	agent := apidmarket.Buyer{AccountID: buyer, OrgID: org}
 	refusal := func(service, input string) string {
 		t.Helper()
 		_, _, err := h.AgentCall(t.Context(), agent, uuid.NewString(), service, json.RawMessage(input))
@@ -60,9 +58,6 @@ func TestAgentCallsByKind(t *testing.T) {
 			t.Fatalf("%s %s: %v", service, input, err)
 		}
 		return refused.Reason
-	}
-	if got := refusal("acme/agent", ""); !strings.Contains(got, `gregale_handoff: agent "docs", skill "review"`) {
-		t.Error(got)
 	}
 	if got := refusal("acme/mcp", ""); !strings.Contains(got, "cannot call yet") {
 		t.Error(got)

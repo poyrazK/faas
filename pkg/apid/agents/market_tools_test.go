@@ -17,6 +17,7 @@ import (
 	apidmarket "github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/market"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
@@ -258,6 +259,20 @@ func TestMarketCallToolRefusals(t *testing.T) {
 		if text := f.call(t, "worker", "market_call", call, bad); !strings.HasPrefix(text, "gregale_market_call: ") {
 			t.Fatalf("%s: %s", call, text)
 		}
+	}
+	// An agent is handed work instead.
+	if _, err := f.store.CreateListing(t.Context(), agentstore.ListingIn{AccountID: partnerAccount, App: "partner", Public: true, MaxConcurrent: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: partnerAccount, App: "partner", Name: "review", Kind: market.KindAgent, Skill: "review",
+		Content: []byte(`{"title":"Review","skill":"review"}`), Price: market.Price{Model: market.PerCall, Millicents: pagePrice}}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if text := f.call(t, "worker", "market_call", "agent", map[string]any{"service": "partner-co/review"}); !strings.Contains(text, `gregale_handoff: agent "partner", skill "review"`) {
+		t.Fatal(text)
+	}
+	if text := f.call(t, "worker", "market_search", "agent-look", map[string]any{"service": "partner-co/review"}); !strings.Contains(text, `"call_with":"gregale_handoff"`) {
+		t.Fatal(text)
 	}
 	// A job that could not start releases its reservation.
 	f.refuse = &apidmarket.Refused{Reason: "The service takes no more work now."}
