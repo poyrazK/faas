@@ -6206,6 +6206,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--cli-app` | grant the guest CLI read-only access to this personal app |  |
 | `--identity <NAME>` | let processes in the session mint OIDC tokens for this identity name |  |
 | `--private-app <APP[@ENV]>` | let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable) |  |
+| `--connector <NAME:SERVICE[,SERVICE]>` | let the session reach these services of a connector at SERVICE.NAME.connector.internal (repeatable) |  |
 | `--private-group <GROUP>` | join the sessions of this group; each reaches the others at NAME.sandbox.internal |  |
 | `--private-name <NAME>` | with --private-group: this session&#39;s name in the group |  |
 | `--capture-bodies` | the browser also keeps response and request bodies in its network capture |  |
@@ -6237,6 +6238,7 @@ OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_A
 gregale sandbox session create --docker
 gregale sandbox session create --private-app orders@staging
 gregale sandbox session create --private-group eval-7 --private-name db
+gregale sandbox session create --connector office:orders-db,wiki
 gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405
 gregale sandbox session create --network web --browser --device iphone-15
 gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
@@ -7917,6 +7919,57 @@ gregale sandbox egress address list --json
 ```
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
+### sandbox connector
+
+Let sandbox sessions reach services of your own network
+
+#### sandbox connector list
+
+List connectors, whether each runs and what it serves
+
+`gregale sandbox connector list`
+
+#### sandbox connector create
+
+Create a connector and print its token once
+
+`gregale sandbox connector create <name>`
+
+Examples:
+
+```sh
+gregale sandbox connector create office
+```
+
+Paid plans only. Keep the token like a password: whoever holds it can answer your sessions&#39; connections.
+
+#### sandbox connector delete
+
+Delete a connector and close its connections
+
+`gregale sandbox connector delete <name>`
+
+#### sandbox connector run
+
+Run a connector inside your network until interrupted
+
+`gregale sandbox connector run [--service <NAME=HOST:PORT>]... [--quiet]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--service <NAME=HOST:PORT>` | a service sessions may reach (repeatable) |  |
+| `--quiet` | do not print a line for each connection |  |
+
+Examples:
+
+```sh
+gregale sandbox connector run --service orders-db=10.0.3.7:5432 --service wiki=wiki.corp:80
+```
+
+Reads the token from GREGALE_CONNECTOR_TOKEN and needs no login. It only dials out over HTTPS and connects sessions to the services listed here, never to another address.
+
+Run it in a few places at once for redundancy; connections spread over them.
 
 ### sandbox preview
 

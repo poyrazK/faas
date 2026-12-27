@@ -716,6 +716,8 @@ func run(args []string) (status int) {
 		return cmdSandboxBrowser(args[1:])
 	case "sandbox-preview-domains":
 		return cmdSandboxPreviewDomains(args[1:])
+	case "sandbox-connector":
+		return cmdSandboxConnector(args[1:])
 	case "sandbox-preview-policy":
 		return cmdSandboxPreviewPolicy(args[1:])
 	case "sandbox-egress-policy":

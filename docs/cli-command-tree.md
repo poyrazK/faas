@@ -142,6 +142,7 @@ touch them. The tables below map each earlier name.
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
+| `gregale sandbox-connector` | `gregale sandbox connector` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-dev` | `gregale sandbox dev` |
 | `gregale sandbox-egress-addresses` | `gregale sandbox egress address` |

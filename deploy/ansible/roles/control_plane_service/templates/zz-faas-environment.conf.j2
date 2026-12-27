@@ -25,6 +25,11 @@ Environment=FAAS_SANDBOX_PRIVATE_APPS=1
 # ADR-20261223130000 §5: sandboxes of a named group reach each other.
 Environment=FAAS_SANDBOX_PRIVATE_GROUPS=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_connectors | default(false) | bool) %}
+# ADR-20261226073706 §6: connectors to a customer's own network. bridged gets
+# the same switch in dev-bridge.env.
+Environment=FAAS_SANDBOX_CONNECTORS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) %}
 # ADR-20261112121456 §3, §6: admit sandbox network.mode web; egress leaves
 # from the agent-pool node's address.

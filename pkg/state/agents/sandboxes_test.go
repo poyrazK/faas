@@ -23,7 +23,7 @@ func admitSandbox(t *testing.T, s *agents.Store, a agents.SandboxAdmission) agen
 }
 
 func sandboxAdmission(a agents.SandboxAdmission) agents.SandboxAdmission {
-	if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps) > 0 {
+	if a.CLIApp != "" || a.Private != nil && (len(a.Private.Apps) > 0 || len(a.Private.Connectors) > 0) {
 		a.AppReadAllowed = true
 	}
 	if a.AccountID == "" {

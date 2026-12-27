@@ -48,6 +48,7 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{writer, http.MethodDelete, "/v1/sandbox-snapshots/00000000-0000-4000-8000-0000000000cc", true},
 		{writer, http.MethodDelete, "/v1/browser-profiles/work", true},
 		{writer, http.MethodPost, "/v1/sandbox-egress-proxies", true},
+		{writer, http.MethodPost, "/v1/sandbox-connectors", true},
 		{writer, http.MethodPost, "/v1/sandbox-jobs", true},
 		{writer, http.MethodPost, "/v1/sandbox-pipelines/check", true},
 		{reader, http.MethodPost, "/v1/sandbox-pipelines/check", false},

@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
@@ -18,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
+	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -27,6 +30,9 @@ import (
 // sandboxCallsSocketMode keeps the socket to this service's user and group.
 // vmmd is root; the server also checks the peer's uid.
 const sandboxCallsSocketMode = 0o600
+
+// sandboxTicketTimeout bounds the access check of a connection to a connector.
+const sandboxTicketTimeout = 5 * time.Second
 
 // startSandboxCalls serves sandbox sessions' private connections until ctx
 // ends (ADR-20261223130000 §3). It returns drain, which stops accepting and
@@ -40,6 +46,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 			services.ServeSandboxCall(w, r, caller, call.Target, call.DeploymentID)
 		},
 		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}).ServeConn,
+		Service: newSandboxServiceCall(agentstore.New(deps.pool), apidBase(deps.apidLoopback)),
 		PeerUID: connPeerUID,
 		Grace:   drain.DrainGrace,
 		Log:     log,
@@ -67,6 +74,45 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 			return drainCtx.Err()
 		}
 	}
+}
+
+// sandboxConnectorTickets writes a ticket for one connection of a session.
+type sandboxConnectorTickets interface {
+	AuthorizeSandboxConnectorDial(ctx context.Context, d agentstore.SandboxPrivateDial, ticketSHA256 []byte) error
+}
+
+// newSandboxServiceCall carries a session's connection to a connector's
+// service (ADR-20261226073706 §3): it checks access and writes a ticket in one
+// statement, then redeems the ticket at the relay behind apid.
+func newSandboxServiceCall(store sandboxConnectorTickets, apid string) func(context.Context, net.Conn, agentstore.SandboxPrivateDial, func()) error {
+	return func(ctx context.Context, conn net.Conn, d agentstore.SandboxPrivateDial, checked func()) error {
+		base, err := url.Parse(apid)
+		if err != nil || base.Host == "" {
+			return errors.New("the API address of the connector relay is not valid")
+		}
+		ticket, err := sandboxconnector.NewTicket()
+		if err != nil {
+			return err
+		}
+		lookup, cancel := context.WithTimeout(ctx, sandboxTicketTimeout)
+		err = store.AuthorizeSandboxConnectorDial(lookup, d, sandboxconnector.Hash(ticket))
+		cancel()
+		checked()
+		if err != nil {
+			return err
+		}
+		return sandboxconnector.Connect(ctx, base, ticket, conn)
+	}
+}
+
+// apidBase is the control plane's API address as this node reaches it.
+func apidBase(configured string) string {
+	for _, v := range []string{configured, os.Getenv("FAAS_APID_LOOPBACK")} {
+		if v != "" {
+			return v
+		}
+	}
+	return "http://127.0.0.1:8081"
 }
 
 // listenSandboxCalls opens the socket, or takes the one the previous
