@@ -376,6 +376,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerSandboxDesktop(s, m)
 	registerSandboxDesktopRuns(s, m)
 	registerSandboxBrowserRuns(s, m)
+	registerSandboxBrowserBatches(s, m)
 	registerSandboxBrowser(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
