@@ -48,7 +48,9 @@ func (f *fixStore) ReserveDevSource(context.Context, string, agentstore.RunSourc
 func (f *fixStore) Agent(context.Context, string, string) (agentstore.Agent, agentstore.Version, error) {
 	return agentstore.Agent{ID: "agent-1", Name: "triage", LatestVersion: 2}, agentstore.Version{Version: 2}, nil
 }
-func (f *fixStore) CompleteDevSource(context.Context, string, string) error { return errors.New("unused") }
+func (f *fixStore) CompleteDevSource(context.Context, string, string) error {
+	return errors.New("unused")
+}
 func (f *fixStore) SweepDevSources(context.Context, string, time.Time, int, agentstore.DevSourceRemover) (int, error) {
 	return 0, errors.New("unused")
 }
