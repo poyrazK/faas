@@ -169,11 +169,18 @@ type shareRun struct {
 }
 
 // shareMemoryPages shares every page of memPath found in the indexes, trying
-// them in order, and returns the bytes the kernel reports shared.
+// them in order, and returns the bytes the kernel reports shared. Nothing may
+// be reading memPath (share_clone.go).
 func shareMemoryPages(ctx context.Context, memPath string, indexes ...*blockIndex) (int64, error) {
-	mem, err := os.OpenFile(memPath, os.O_RDWR, 0) //nolint:forbidigo // cache-owned memory file; FIDEDUPERANGE never changes its bytes.
+	shared, _, err := shareMemoryRanges(ctx, memPath, indexes...)
+	return shared, err
+}
+
+// shareMemoryRanges is shareMemoryPages, and also returns the shared ranges.
+func shareMemoryRanges(ctx context.Context, memPath string, indexes ...*blockIndex) (int64, []interval, error) {
+	mem, err := os.OpenFile(memPath, os.O_RDWR, 0) //nolint:forbidigo // the pass's own clone of a cached memory file.
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { _ = mem.Close() }()
 	s := pageSharer{ctx: ctx, mem: mem, open: map[*blockIndex]map[int32]*os.File{}}
@@ -206,7 +213,7 @@ func shareMemoryPages(ctx context.Context, memPath string, indexes ...*blockInde
 	if err == nil {
 		err = s.flush(run)
 	}
-	return s.shared, err
+	return s.shared, s.ranges, err
 }
 
 type pageSharer struct {
@@ -214,6 +221,7 @@ type pageSharer struct {
 	mem    *os.File
 	open   map[*blockIndex]map[int32]*os.File
 	shared int64
+	ranges []interval // of mem, as shared
 }
 
 // source opens an indexed image, or returns nil when it was replaced or
@@ -283,6 +291,7 @@ func (s *pageSharer) dedupe(src *os.File, srcOff, dstOff, length int64) (bool, e
 	info := req.Info[0]
 	if info.Status == unix.FILE_DEDUPE_RANGE_SAME {
 		s.shared += int64(info.Bytes_deduped)
+		s.ranges = append(s.ranges, interval{start: dstOff, end: dstOff + int64(info.Bytes_deduped)})
 		return true, nil
 	}
 	return false, nil

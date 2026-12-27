@@ -59,6 +59,8 @@ type Registry struct {
 
 	mu   sync.Mutex
 	regs map[netip.Addr]Registration
+	// conns are the open connections of each VM (conns.go).
+	conns map[netip.Addr]map[*vmConn]struct{}
 
 	// LocalAddr reports whether an address is on one of the gateway's own
 	// interfaces. A registration's dedicated egress address must be: vmmd
@@ -73,7 +75,8 @@ func NewRegistry(slices Slices, ttl time.Duration, now func() time.Time) *Regist
 	if now == nil {
 		now = time.Now
 	}
-	return &Registry{slices: slices, ttl: ttl, now: now, regs: map[netip.Addr]Registration{}}
+	return &Registry{slices: slices, ttl: ttl, now: now, regs: map[netip.Addr]Registration{},
+		conns: map[netip.Addr]map[*vmConn]struct{}{}}
 }
 
 // ErrNotYourSlice refuses a peer that registers an address outside its own
@@ -88,7 +91,9 @@ var ErrEgressNotLocal = errors.New("the dedicated egress address is not on the g
 // Register adds or renews addr's registration on behalf of peer, the
 // node's tunnel address. A node registers only its own slice's VMs, never
 // its own address. egress, when valid, is the dedicated address the VM
-// leaves from; it must be a public IPv4 address on the gateway.
+// leaves from; it must be a public IPv4 address on the gateway. A new
+// broker cuts the VM's open connections to the hosts it or the last one
+// brokers.
 func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker,
 	egress netip.Addr) (Registration, error) {
 	node, ok := r.slices.nodeOf(addr)
@@ -118,7 +123,11 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, 
 	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl), Upstream: upstream,
 		Broker: broker, Egress: egress}
 	r.regs[addr] = reg
+	stale := r.staleConns(addr, broker)
 	r.mu.Unlock()
+	for _, c := range stale {
+		c.cut()
+	}
 	return reg, nil
 }
 

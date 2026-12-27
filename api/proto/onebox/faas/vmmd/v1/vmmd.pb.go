@@ -12789,9 +12789,13 @@ type RestoreExecutionRequest struct {
 	// egress_allow holds the domain names an allowlist Run may reach
 	// (ADR-20261224160000); empty boots the guest without a network. A request
 	// with names restores only a snapshot that is not networkless.
-	EgressAllow   []string `protobuf:"bytes,14,rep,name=egress_allow,json=egressAllow,proto3" json:"egress_allow,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EgressAllow []string `protobuf:"bytes,14,rep,name=egress_allow,json=egressAllow,proto3" json:"egress_allow,omitempty"`
+	// startup_cpu_boost lets a Run below one CPU use one full CPU while it
+	// starts and shortly after (ADR-171 amendment 14). A vmmd from before the
+	// field ignores it and the Run keeps its own quota throughout.
+	StartupCpuBoost bool `protobuf:"varint,15,opt,name=startup_cpu_boost,json=startupCpuBoost,proto3" json:"startup_cpu_boost,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RestoreExecutionRequest) Reset() {
@@ -12920,6 +12924,13 @@ func (x *RestoreExecutionRequest) GetEgressAllow() []string {
 		return x.EgressAllow
 	}
 	return nil
+}
+
+func (x *RestoreExecutionRequest) GetStartupCpuBoost() bool {
+	if x != nil {
+		return x.StartupCpuBoost
+	}
+	return false
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
@@ -29859,7 +29870,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\fR\x04body\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfd\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa9\x04\n" +
 	"\x17RestoreExecutionRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29880,7 +29891,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\vlease_token\x18\f \x01(\tR\n" +
 	"leaseToken\x128\n" +
 	"\x18outbound_integration_ids\x18\r \x03(\tR\x16outboundIntegrationIds\x12!\n" +
-	"\fegress_allow\x18\x0e \x03(\tR\vegressAllow\"\xff\x01\n" +
+	"\fegress_allow\x18\x0e \x03(\tR\vegressAllow\x12*\n" +
+	"\x11startup_cpu_boost\x18\x0f \x01(\bR\x0fstartupCpuBoost\"\xff\x01\n" +
 	"\x18RestoreExecutionResponse\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1b\n" +
 	"\tlease_uid\x18\x02 \x01(\x05R\bleaseUid\x127\n" +
