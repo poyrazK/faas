@@ -714,6 +714,9 @@ type OutboundAIRequestContent struct {
 const (
 	OutboundAIUserHeader    = "X-Gregale-AI-User"
 	OutboundAISessionHeader = "X-Gregale-AI-Session"
+	// AgentRunStepHeader numbers an agent run's model call. guest-init sets
+	// it, and the gateway records and removes it (ADR-20261224211500).
+	AgentRunStepHeader = "X-Gregale-Agent-Run-Step"
 	// OutboundAIUserOverflow aggregates end users beyond the per-day cap.
 	// No header value can name it.
 	OutboundAIUserOverflow = "~other"

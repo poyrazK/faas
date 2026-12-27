@@ -19,7 +19,7 @@ const (
 	agentContextNeedsUsage     = "usage: gregale agent context needs <list|answer|dismiss> [args]"
 	agentContextAnswerUsage    = "usage: gregale agent context needs respond <topic> --context NAME --path PATH (--answer TEXT | --answer-file FILE)"
 	agentContextProposeUsage   = "usage: gregale agent package proposals create <name> (--correction TEXT | --correction-file FILE) [--run KEY] [--path PATH] [--draft-with INTEGRATION_ID --model MODEL [--no-wait]]"
-	agentContextProposalsUsage = "usage: gregale agent package proposals <list|show|promote|discard|open-pr> <name> [<id>]"
+	agentContextProposalsUsage = "usage: gregale agent package proposals <list|show|promote|discard|submit> <name> [<id>]"
 )
 
 func cmdAgentContextNeeds(args []string) int {
