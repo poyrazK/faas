@@ -253,5 +253,16 @@ The file format is not a public interface. Three guards:
    the call fails and nothing runs unattended by mistake. Nothing offers the
    field to customers until gatewayd-internal does, behind its own switch.
 
+9. **The API.** `keep_awake: {spend_limit_cents, quiet_ms}` on `exec`. apid
+   signs the plan's run limit and the hourly price into the session's token
+   only while `FAAS_SANDBOX_KEEP_AWAKE` is 1, and the gateway refuses the field
+   without them. `timeout_ms` may shorten the run and never lengthens it.
+10. **The CLI.** `session exec --background --keep-awake --spend-limit USD`, and
+    `handoff --spend-limit USD`, which also sets a quiet time of five minutes.
+    Both print the hourly price first. The limit belongs to one start of Claude
+    Code: `attach` does not renew it by itself, and takes `--spend-limit` when
+    it has to start Claude Code again. Without the option a handoff works as
+    before.
+
 Built in two steps: guest-init and vmmd first, then the API, the limit, the CLI
 and `handoff`.

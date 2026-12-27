@@ -857,7 +857,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					ev = refused
 					// The VM runs on, and the pause cut the hold.
 					if act.hasAwake.Load() {
-						s.keepAwake(instance, act)
+						s.keepAwake(instance, act) //nolint:contextcheck // the hold outlives this stream message; act.done and a pause end it
 					}
 					break
 				}

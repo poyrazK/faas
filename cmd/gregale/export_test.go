@@ -3923,11 +3923,29 @@ func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
 
 // StartSandboxHandoffTerminal answers the started terminal's handle.
 func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
-	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80})
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, 0)
 	if err != nil {
 		return "", err
 	}
 	return terminal.handle, nil
+}
+
+// StartUnattendedSandboxHandoffTerminal answers whether the terminal keeps
+// the sandbox running.
+func StartUnattendedSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord, spendCents int64) (bool, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, spendCents)
+	return err == nil && terminal.awake, err
+}
+
+var (
+	ParseSandboxSpendLimit = parseSandboxSpendLimit
+	SandboxKeepAwakePrice  = sandboxKeepAwakePrice
+)
+
+// ParseSandboxExecKeepAwake answers the keep_awake part and the timeout.
+func ParseSandboxExecKeepAwake(args []string) (*api.SandboxKeepAwake, int64, error) {
+	_, req, err := parseSandboxExec(args)
+	return req.KeepAwake, req.TimeoutMillis, err
 }
 
 // EnsureSandboxHandoffConversation is what attach does before it starts
