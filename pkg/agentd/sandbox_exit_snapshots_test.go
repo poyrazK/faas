@@ -105,7 +105,11 @@ func TestExitSnapshotIsKeptAsACheckpoint(t *testing.T) {
 		if err := sbx.SweepOnce(ctx); err != nil {
 			t.Fatal(err)
 		}
-		return checkpoint(t, store, k.ID).State == agentstore.SandboxCheckpointReady
+		got, err := store.SandboxCheckpoint(ctx, account, k.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.State == agentstore.SandboxCheckpointReady
 	})
 
 	// A session from it boots the disk cold.
