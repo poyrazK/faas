@@ -3603,6 +3603,7 @@ var cliCommands = []cliCommand{
 			{Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"advance"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"summary"}, Position: 1, Role: cliCompletionDeploymentID},
+			{Path: []string{"notes"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"timeline"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "start"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "status"}, Position: 1, Role: cliCompletionDeploymentID},
@@ -3712,6 +3713,15 @@ var cliCommands = []cliCommand{
 				{Name: "rollout", Value: "balanced", Short: "start a comparison repair at 1% and gate advancement on its original GET"},
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
+			}},
+			{Name: "notes", Short: "Show the commits, pull requests and changes a release brought", Notes: []string{"Commits need the project's GitHub repository to be connected.", "--summary sends the commit subjects to an AI model and spends the account's AI allowance."}, Examples: []string{"gregale release notes v42 --app my-api", "gregale release notes v42 --app my-api --markdown", "gregale release notes v42 --app my-api --summary"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "against", Value: "ID|vN", Short: "release to start from (default: the release that served before it)"},
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "markdown", Bool: true, Short: "print Markdown for a changelog or a GitHub release"},
+				{Name: "summary", Bool: true, Short: "ask an AI model for a short summary of the commits"},
+				{Name: "regenerate", Bool: true, Short: "with --summary, write a new summary when one exists"},
+				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
+				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
 			}},
 			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
@@ -6513,6 +6523,11 @@ var cliCommands = []cliCommand{
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
 			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
+			{Name: "compare", Short: "Show what each fork of a session changed, and how a program ends in each", Positionals: []string{"<source-id>", "[<fork-id>...]", "[-- <program> [args...]]"}, Flags: []cliFlag{
+				{Name: "dir", Short: "directory to compare, and to run the program in (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+				{Name: "timeout", Short: "with a program: stop it after this long (default: the plan's longest)", Value: "D"},
+			}, Notes: []string{"Each fork's changes are those a transfer would bring to the source, counted from the state the two last had in common; with no forks named, the source's running forks are compared. Nothing is changed. With a program after --, such as the tests, it runs in every fork at once, in --dir, after the comparison; what it writes stays in the fork. A program that fails is part of the answer: the exit code is 1 only when a fork could not be compared or its program not run. With --json each fork holds the end of the program's output, up to 48 KiB of each stream."},
+				Examples: []string{"gregale sandbox session compare $SOURCE_ID", "gregale sandbox session compare $SOURCE_ID $FORK_1 $FORK_2 --dir /workspace/app -- npm test"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
@@ -7411,6 +7426,24 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent adopt pr-triage --app shop"}},
+			{Name: "failures", Short: "Group an agent's failed runs by how they failed", Positionals: []string{"<agent>"},
+				Notes: []string{"A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted."},
+				Flags: []cliFlag{
+					{Name: "days", Short: "days to look back, 1 to 30 (default 7)", Value: "N"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent failure list pr-triage", "gregale agent failure list pr-triage --days 30"}},
+			{Name: "failures-explain", Short: "Ask a model why a group of runs fails", Positionals: []string{"<agent>", "<group>"},
+				Notes: []string{"It starts an agent run without tools that reads some of the failed runs. Your own model provider bills it, up to $0.50.", "A suggested prompt is shown for review and never applied."},
+				Flags: []cliFlag{
+					{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"},
+					{Name: "wait", Short: "wait for the answer", Bool: true},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent failure explain pr-triage 3f2a9c1d5e6b7a80 --wait"}},
+			{Name: "failures-explanations", Short: "Show the explanations of a group of failed runs", Positionals: []string{"<agent>", "<group>"},
+				Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+				Examples: []string{"gregale agent failure explanation list pr-triage 3f2a9c1d5e6b7a80"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
@@ -8477,6 +8510,14 @@ var cliCommands = []cliCommand{
 				{Name: "get", Short: "Show a saved insight, its schedule and last scheduled run", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 				{Name: "run", Short: "Run a saved insight now, or export it as CSV", Positionals: []string{"<key>"}, Flags: append(insightCohortMetaScope(),
 					cliFlag{Name: "format", Short: "table (default), json or csv", Value: "FORMAT"})},
+				{Name: "compare", Short: "Compare a saved funnel before and after a deploy", Positionals: []string{"<key>"}, Notes: []string{
+					"Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too."}, Examples: []string{
+					"gregale insight saved compare checkout-conv --app web --project shop",
+					"gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "app", Short: "the app whose deploy to compare around", Value: "SLUG", Req: true},
+					cliFlag{Name: "deployment", Short: "deployment ID (default the app's latest deploy)", Value: "ID"},
+					cliFlag{Name: "segment-property", Short: "break the change down by this property of the first step's event", Value: "KEY"},
+					cliFlag{Name: "save", Short: "save the result to Release reviews", Bool: true})},
 				{Name: "delete", Short: "Delete a saved insight; its digests and alert stop", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 			}},
 			{Name: "keys", Short: "Create ingest keys to send events from any backend or browser", Notes: []string{

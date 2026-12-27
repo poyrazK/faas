@@ -11889,10 +11889,14 @@ SELECT octet_length(sqlc.arg(payload)::jsonb::text)::bigint;
 -- Acquire before app/FK locks so different apps and shared presets serialize.
 -- Owners are resource namespaces (#4882): an organization has no account row,
 -- so the namespace row is the lock, after an account's own row when one exists.
+-- FOR NO KEY UPDATE, not FOR UPDATE: a request journal insert takes KEY SHARE
+-- on its app and then the namespace, so a mutation that held the namespace and
+-- waited for the app deadlocked with it, over and over under steady traffic
+-- (ADR-20261223170000). Every other mutation still conflicts.
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE NOWAIT) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE NOWAIT) owner_account ON true
 WHERE n.id = sqlc.arg(account_id)::uuid
-FOR UPDATE OF n NOWAIT;
+FOR NO KEY UPDATE OF n NOWAIT;
 
 -- name: LockTrafficCapacitySnapshot :exec
 -- LOCK takes no data snapshot. Exclude the RowShare locks acquired by the
@@ -12716,10 +12720,11 @@ SELECT account_id FROM apps WHERE id=sqlc.arg(app_id)::uuid FOR UPDATE;
 -- App UPDATE triggers lock their parent account. Acquire it before the app
 -- row so account/app foreign-key writers cannot form a reverse lock cycle.
 -- The parent is a resource namespace (#4882), locked after any account row.
+-- FOR NO KEY UPDATE for the reason LockTrafficPolicyAccount gives.
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE) owner_account ON true
 WHERE n.id = sqlc.arg(account_id)::uuid
-FOR UPDATE OF n;
+FOR NO KEY UPDATE OF n;
 
 -- name: ReadTrafficDeletionAccountStatus :one
 SELECT status FROM accounts WHERE id=sqlc.arg(account_id)::uuid;

@@ -1,0 +1,59 @@
+# See what a release brought
+
+`gregale release notes` lists the commits, pull requests and authors of a
+release, and what else changed since the release before it.
+
+```bash
+gregale release notes v42 --app my-api
+gregale release notes v42 --app my-api --against v38   # start from another release
+gregale release notes v42 --app my-api --markdown      # for a changelog or a GitHub release
+```
+
+The same notes are at `GET /v1/deployments/{id}/release-notes`.
+
+## What the notes contain
+
+- **Pull requests and commits**, newest first, up to 250. A pull request is
+  recognized by GitHub's own squash and merge messages: `Add gift cards (#12)`
+  and `Merge pull request #12 from …`.
+- **Authors**, by GitHub login or commit author name. Email addresses are
+  never shown.
+- **No longer included:** commits the earlier release had and this one does
+  not, as after a rollback.
+- **Changes:** the summary line of
+  [`gregale release diff`](releases-diff.md): code, configuration keys,
+  packages, runtime settings and the release command.
+
+Commits need both releases to come from the GitHub repository connected to the
+app's project. Otherwise the notes say why the commits are missing and show the
+other changes.
+
+## Add an AI summary
+
+```bash
+gregale release notes v42 --app my-api --summary
+```
+
+A model writes two to four sentences for the people who use your app. This
+happens only when you ask, and needs permission to deploy.
+
+- **Cost:** it uses a model Gregale supplies and is paid from your
+  [AI allowance](ai-gateway.md), then your credit. The cheapest suitable model
+  is chosen; name another with `--model`.
+- **Your own provider key:** pass `--integration <id> --model <name>`. Your
+  provider bills the call.
+- **What the model reads:** commit subjects, pull request titles and the
+  one-line list of changes. It gets no code, variable names, secrets or author
+  names.
+- **Limits:** 5, 20, 100 or 500 summaries a day on Free, Hobby, Pro or Scale.
+  A summary that could not be started within an hour fails and does not count.
+
+The summary is kept with the release. `--regenerate`, or naming another
+`--model` or `--integration`, writes a new one; the notes show the earlier one
+until the new one is ready. It is written by AI, so read it before you publish
+it.
+
+## Related
+
+- [See what a release changes](releases-diff.md)
+- [Releases](releases.md)

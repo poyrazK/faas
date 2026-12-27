@@ -179,6 +179,8 @@ func callerName(caller string, apps map[string]string) string {
 		return "Browser extractions"
 	case "sandbox_desktop_run":
 		return "Desktop runs"
+	case "agent_memory":
+		return "Agent memory"
 	}
 	return caller
 }
