@@ -32,11 +32,17 @@ func (s *Store) pipelineCapacity(ctx context.Context, db sqlc.DBTX, account stri
 	c.Live, c.Queued = int(load.Live), int(q.Queued)
 	c.ConcurrentLimit = api.AgentRunConcurrentPerAccount[plan.PlanIndex()]
 	c.QueueLimit = api.AgentRunQueuedPerAccount[plan.PlanIndex()]
+	c.MemoryLimitMB = api.AgentRunMemoryMBPerAccount[plan.PlanIndex()]
+	if c.MemoryMB, err = s.liveMemoryMB(ctx, db, account, plan); err != nil {
+		return c, err
+	}
 	switch {
 	case c.Queued >= c.QueueLimit:
 		c.Pressure = "queue_full"
 	case c.Live >= c.ConcurrentLimit:
 		c.Pressure = "concurrency_limit"
+	case !memoryFits(plan, c.MemoryMB, api.AgentRunRAMMBMin):
+		c.Pressure = "memory_limit"
 	case c.Live+max(0, c.Queued-int(q.Held)) >= c.ConcurrentLimit:
 		c.Pressure = "backlog"
 	default:
@@ -45,16 +51,23 @@ func (s *Store) pipelineCapacity(ctx context.Context, db sqlc.DBTX, account stri
 	return c, nil
 }
 
-// SandboxConcurrencyFull reports whether the account's live runs and
-// sessions are at its plan's concurrency, so agentd leaves its queued
-// sessions waiting.
-func (s *Store) SandboxConcurrencyFull(ctx context.Context, account string) (bool, error) {
+// SandboxCapacityFull reports whether the account's live runs and sessions
+// leave no room in its plan's concurrency or memory for a session of ramMB,
+// so agentd leaves it queued.
+func (s *Store) SandboxCapacityFull(ctx context.Context, account string, ramMB int) (bool, error) {
 	load, err := s.q.AccountAgentLoad(ctx, s.pool, account)
 	if err != nil {
 		return false, fmt.Errorf("read account load: %w", err)
 	}
 	plan := api.Plan(load.Plan)
-	return plan.Valid() && int(load.Live) >= api.AgentRunConcurrentPerAccount[plan.PlanIndex()], nil
+	if !plan.Valid() {
+		return false, nil
+	}
+	if int(load.Live) >= api.AgentRunConcurrentPerAccount[plan.PlanIndex()] {
+		return true, nil
+	}
+	used, err := s.liveMemoryMB(ctx, s.pool, account, plan)
+	return err == nil && !memoryFits(plan, used, ramMB), err
 }
 
 // SandboxPipelineCapacity reads a bounded recent sample only when a caller

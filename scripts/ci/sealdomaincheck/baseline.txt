@@ -49,6 +49,8 @@ plain agent_approval_requests.body_sha256
 plain agent_context_blobs.body
 # ADR-20261218233807 §5: per-account HMAC key for segment digests; the outbound recorder (not apid) uses it, so no account seal domain. It only hides digests from other accounts, and captured segment text sits plain beside it.
 plain agent_context_digest_keys.key
+# ADR-20261218233807 amendment 13: embeddings of context files, which sit plain in agent_context_blobs, and of search queries.
+plain agent_context_embeddings.vectors
 plain agent_conversation_tokens.token_hash
 # ADR-20261222164500 amendment 8: a public image on the page the seller's customers open.
 plain agent_seller_pages.logo
@@ -92,6 +94,7 @@ plain cli_auth_codes.token_hash
 plain cli_auth_codes.verifier_hash
 plain consumer_keys.hashed_secret
 plain customer_operation_webhook_receipts.body_sha256
+plain customer_outreach_messages.stop_token_hash
 plain data_api_inspection_executions.stdout_sha256
 plain deploy_tokens.token_sha256
 plain deployment_openapi_docs.doc_sha256

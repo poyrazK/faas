@@ -11,12 +11,43 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // StagingPrefix names guest-init's staging directories at the workspace
 // root. They are never synced, whatever the patterns say.
 const StagingPrefix = ".gregale-sync-"
+
+// folderStagePrefix starts the name of a folder snapshot being unpacked
+// (ADR-20261225190000).
+const folderStagePrefix = ".gregale-folder-"
+
+// FolderStageName names the workspace-root directory a folder snapshot is
+// unpacked in before it is renamed into place. It holds the time the unpack
+// began, so a later one can tell a stage that was left behind.
+func FolderStageName(began time.Time, id string) string {
+	return folderStagePrefix + strconv.FormatInt(began.Unix(), 10) + "-" + id
+}
+
+// FolderStageBegan reports whether name is one FolderStageName made, and
+// when its unpack began.
+func FolderStageBegan(name string) (time.Time, bool) {
+	rest, ok := strings.CutPrefix(name, folderStagePrefix)
+	if !ok {
+		return time.Time{}, false
+	}
+	began, id, ok := strings.Cut(rest, "-")
+	if !ok || !isUUID(id) {
+		return time.Time{}, false
+	}
+	at, err := strconv.ParseInt(began, 10, 64)
+	if err != nil || at < 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(at, 0), true
+}
 
 // DefaultIgnore are the patterns every sync starts from, before the tree's
 // own .gitignore and .gregaleignore files: dependency installs and caches a
@@ -169,6 +200,9 @@ func (m *Matcher) ignoredOne(parts []string, isDir bool) bool {
 	// .git, so a pull that kept it would write into the repository.
 	if strings.EqualFold(name, ".git") || isStagingName(name) ||
 		(len(parts) == 1 && (strings.HasPrefix(name, StagingPrefix) || (m.reserved != "" && name == m.reserved))) {
+		return true
+	}
+	if _, stage := FolderStageBegan(name); stage && len(parts) == 1 {
 		return true
 	}
 	ignored := false
