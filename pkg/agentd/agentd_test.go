@@ -114,6 +114,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
+		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 		"20261225193535100_agent_run_restarts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
@@ -248,7 +249,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261224200000: session names and the expiry warning.
-		"20261227014337100_sandbox_names_and_expiring.sql", "20261227014337400_sandbox_names_open_index.sql",
+		"20261227073835100_sandbox_names_and_expiring.sql", "20261227073835400_sandbox_names_open_index.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

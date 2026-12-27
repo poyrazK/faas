@@ -1,4 +1,4 @@
--- filename: 20261227014337400_sandbox_names_open_index.sql
+-- filename: 20261227073835400_sandbox_names_open_index.sql
 -- migration-compat: expand
 -- A name is unique among the account's sessions that have not ended and were
 -- not asked to close (ADR-20261224200000 §1), so it is free again as soon as

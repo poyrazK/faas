@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -101,6 +102,16 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 			return deployments[i], err
 		}
 		return state.Deployment{}, err
+	}
+	steps.Retired = func(ctx context.Context, member state.ProjectReleaseMember) {
+		payload, err := json.Marshal(map[string]string{"kind": "release_start", "status": string(state.DeploySuperseded),
+			"app_id": member.AppID, "deployment_id": member.DeploymentID, "to": member.DeploymentID})
+		if err == nil {
+			err = s.notif.Notify(ctx, db.NotifyDeploymentChanged, string(payload))
+		}
+		if err != nil {
+			s.log.WarnContext(ctx, "apid: notify retired release copy; the reaper drains it", "deployment_id", member.DeploymentID, "err", err)
+		}
 	}
 	steps.Guard = func(ctx context.Context, members []state.ProjectReleaseMember) *api.Problem {
 		if problem := s.releaseSetMembersGuardProblem(ctx, "production", false, members); problem != nil {
