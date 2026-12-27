@@ -62,6 +62,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE outbound_admission_leases (lease_id uuid PRIMARY KEY, ai_call jsonb);
 		CREATE TABLE outbound_ai_settlements (lease_id uuid PRIMARY KEY);
 		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
+		CREATE TABLE agent_missions (id uuid PRIMARY KEY);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');`); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +86,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 		"20261226074231400_agent_customer_schedules.sql",
 		"20261225144905100_agent_run_results.sql",
+		// ADR-20261225073835: a run's claim reads the mission task it works on.
+		"20261227143718200_agent_mission_task_records.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql"} {
