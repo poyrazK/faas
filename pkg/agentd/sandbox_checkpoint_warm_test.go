@@ -63,4 +63,8 @@ func TestCheckpointStartOutcome(t *testing.T) {
 			t.Errorf("%s/%s = %s, want %s", tc.node, tc.method, got, tc.want)
 		}
 	}
+	claim.DiskOnly = true
+	if got := checkpointStartOutcome(claim, warm, "n1", "COLD_BOOT"); got != checkpointStartDiskOnly {
+		t.Errorf("a disk-only start = %s, want %s", got, checkpointStartDiskOnly)
+	}
 }

@@ -54,6 +54,7 @@ import type { CreateDatabaseSwitchRequest } from '../models/CreateDatabaseSwitch
 import type { CreateDeploymentRequest } from '../models/CreateDeploymentRequest.js';
 import type { CreateReleaseFreezeRequest } from '../models/CreateReleaseFreezeRequest.js';
 import type { CreateReleaseGateRequest } from '../models/CreateReleaseGateRequest.js';
+import type { CreateReleaseNotesSummaryRequest } from '../models/CreateReleaseNotesSummaryRequest.js';
 import type { DatabaseRestoreSwitchPreview } from '../models/DatabaseRestoreSwitchPreview.js';
 import type { DatabaseSwitch } from '../models/DatabaseSwitch.js';
 import type { DatabaseSwitchList } from '../models/DatabaseSwitchList.js';
@@ -147,8 +148,11 @@ import type { ReleaseEventRoutingRetryBatchRequest } from '../models/ReleaseEven
 import type { ReleaseFreeze } from '../models/ReleaseFreeze.js';
 import type { ReleaseFreezeStatus } from '../models/ReleaseFreezeStatus.js';
 import type { ReleaseGate } from '../models/ReleaseGate.js';
+import type { ReleaseNotes } from '../models/ReleaseNotes.js';
+import type { ReleaseNotesSummary } from '../models/ReleaseNotesSummary.js';
 import type { ReleaseOutcomeCheck } from '../models/ReleaseOutcomeCheck.js';
 import type { ReleaseRebuildLookup } from '../models/ReleaseRebuildLookup.js';
+import type { ReleaseReport } from '../models/ReleaseReport.js';
 import type { ReleaseTimeline } from '../models/ReleaseTimeline.js';
 import type { RepairSubmissionApply } from '../models/RepairSubmissionApply.js';
 import type { RepairSubmissionReport } from '../models/RepairSubmissionReport.js';
@@ -180,6 +184,46 @@ import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class DeploymentsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * Count production releases, failed releases and the time to recover.
+   * Counts releases by when they first took production traffic, and compares the period with the same number of days before it. A failed release was rolled back, or aborted after it took traffic.
+   * @returns ReleaseReport The report.
+   * @throws ApiError
+   */
+  public static getReleaseReport({
+    app,
+    days = 30,
+  }: {
+    /**
+     * Report on one app. The default covers every app of the account.
+     */
+    app?: string,
+    /**
+     * Days in the period.
+     */
+    days?: number,
+  }): CancelablePromise<ReleaseReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/release-report',
+      query: {
+        'app': app,
+        'days': days,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
   /**
    * List deploy work left in progress, with the step that continues each item.
    * Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
@@ -5334,6 +5378,139 @@ export class DeploymentsService {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List what a release brought.
+   * Returns the commits, pull requests and authors since the release before it, and the release diff. Commits need the project's GitHub repository to be connected; otherwise commits_known is false and commits_note says why.
+   * @returns ReleaseNotes The release notes.
+   * @throws ApiError
+   */
+  public static getReleaseNotes({
+    id,
+    against,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Start from this release of the app instead of the one that served before.
+     */
+    against?: string,
+  }): CancelablePromise<ReleaseNotes> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/release-notes',
+      path: {
+        'id': id,
+      },
+      query: {
+        'against': against,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a release's newest AI summary.
+   * @returns ReleaseNotesSummary The newest summary, which may still be written.
+   * @throws ApiError
+   */
+  public static getReleaseNotesSummary({
+    id,
+    against,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * The earlier release the summary starts from.
+     */
+    against?: string,
+  }): CancelablePromise<ReleaseNotesSummary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/release-notes/summary',
+      path: {
+        'id': id,
+      },
+      query: {
+        'against': against,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Ask an AI model to summarize a release's commits.
+   * Sends commit subjects and pull request titles to a model. A Gregale-supplied model is paid from the account's AI allowance; integration_id uses the account's own provider key. An unfinished summary is returned instead of starting another.
+   * @returns ReleaseNotesSummary The summary that exists already.
+   * @throws ApiError
+   */
+  public static createReleaseNotesSummary({
+    id,
+    idempotencyKey,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+    requestBody?: CreateReleaseNotesSummaryRequest,
+  }): CancelablePromise<ReleaseNotesSummary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/release-notes/summary',
+      path: {
+        'id': id,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `There are no commits to summarize, or they cannot be read.`,
+        422: `No usable AI model was named.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

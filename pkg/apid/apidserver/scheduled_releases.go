@@ -513,6 +513,8 @@ func (s *server) scheduleCanary(ctx context.Context, acct state.Account, app sta
 		if required {
 			return nil, api.ErrReleaseApprovalCanaryRequired(app.Slug)
 		}
+	} else if p := s.trafficIngressProblem(ctx, app, d, 1); p != nil {
+		return nil, p
 	}
 	return spec, nil
 }

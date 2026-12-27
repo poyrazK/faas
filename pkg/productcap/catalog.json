@@ -248,6 +248,7 @@
         "agents pull",
         "agents replay",
         "agents capture",
+        "agents export",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
@@ -1132,6 +1133,27 @@
       ]
     },
     {
+      "id": "browser-runs",
+      "name": "Browser runs",
+      "category": "runtime",
+      "description": "Hand a web page a goal in one call and let a hosted model work it in a browser session that closes with the run, through the account's Anthropic or OpenAI integration. Needs apid's FAAS_SANDBOX_BROWSER_RUNS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223230500-sandbox-browser-runs",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
+      "parent": "agents",
+      "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
+        "=/v1/browser-runs"
+      ],
+      "cli": [
+        "sandbox-browser run",
+        "sandbox-browser runs"
+      ]
+    },
+    {
       "id": "bucket-access-grants",
       "name": "Bucket access grants",
       "category": "data",
@@ -1604,6 +1626,17 @@
       "routes": [
         "/v1/platform-tenant-self/health"
       ]
+    },
+    {
+      "id": "customer-outreach",
+      "name": "Customer outreach",
+      "category": "account",
+      "description": "Email customers when a trial ends, a statement is overdue, their plan is too small or their health drops, through your Gregale Auth app, as drafts to approve or automatically.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
+      "parent": "customer-360"
     },
     {
       "id": "customer-support",
@@ -2089,7 +2122,6 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
-        "=/v1/browser-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
@@ -4682,6 +4714,24 @@
       ]
     },
     {
+      "id": "old-tab-protection",
+      "name": "Old tab protection",
+      "category": "delivery",
+      "description": "Browser tabs opened before a deploy keep loading their release's scripts, styles and images, and in Next.js its page data and server actions, for up to 7 days.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/old-browser-tabs",
+      "acceptance_test": "pkg/gateway/old_tabs_test.go::TestOldTabGetsItsFilesFromItsRelease",
+      "settings": [
+        "app.old_tab_protection"
+      ],
+      "parent": "progressive-rollouts"
+    },
+    {
       "id": "openapi-contract-preview",
       "name": "OpenAPI contract preview",
       "category": "edge",
@@ -6075,6 +6125,48 @@
       ],
       "cli": [
         "release-gates"
+      ]
+    },
+    {
+      "id": "release-notes",
+      "name": "Release notes",
+      "category": "delivery",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-notes",
+      "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
+      "routes": [
+        "/v1/deployments/{}/release-notes"
+      ],
+      "cli": [
+        "release notes"
+      ]
+    },
+    {
+      "id": "release-report",
+      "name": "Release report",
+      "category": "delivery",
+      "description": "See how often you release to production, how many releases were taken back and how fast.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-report",
+      "acceptance_test": "pkg/apid/apidserver/release_report_test.go::TestReleaseReportAPI",
+      "routes": [
+        "/v1/release-report"
+      ],
+      "cli": [
+        "release report"
       ]
     },
     {

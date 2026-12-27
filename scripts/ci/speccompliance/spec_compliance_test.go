@@ -692,6 +692,18 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
 	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
+	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
+	"GET /v1/browser-recipes":                                             true,
+	"GET /v1/browser-recipes/{name}":                                      true,
+	"DELETE /v1/browser-recipes/{name}":                                   true,
+	"POST /v1/browser-run-batches":                                        true, // ADR-20261226110000, dark behind FAAS_SANDBOX_BROWSER_BATCHES
+	"GET /v1/browser-run-batches":                                         true,
+	"GET /v1/browser-run-batches/{id}":                                    true,
+	"POST /v1/browser-run-batches/{id}/cancel":                            true,
+	"PUT /v1/browser-run-schedules/{name}":                                true,
+	"GET /v1/browser-run-schedules":                                       true,
+	"GET /v1/browser-run-schedules/{name}":                                true,
+	"DELETE /v1/browser-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -835,13 +847,21 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-packages/{name}/proposals/{id}":                     true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/promote":            true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/discard":            true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request":       true,
 	"POST /v1/agent-context-packages/{name}/evaluations":                       true,
 	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
 	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
 	"PUT /v1/agent-context-packages/{name}/git":                                true,
+	"PUT /v1/agent-context-packages/{name}/semantic-search":                    true,
 	"GET /v1/agent-context-packages/{name}/git":                                true,
+	"GET /v1/agent-context-packages/{name}/semantic-search":                    true,
 	"DELETE /v1/agent-context-packages/{name}/git":                             true,
+	"DELETE /v1/agent-context-packages/{name}/semantic-search":                 true,
 	"POST /v1/agent-context-packages/{name}/git/sync":                          true,
+	"PUT /v1/agent-context-packages/{name}/git/checks":                         true,
+	"GET /v1/agent-context-packages/{name}/git/checks":                         true,
+	"DELETE /v1/agent-context-packages/{name}/git/checks":                      true,
+	"GET /v1/agent-context-packages/{name}/git/checks/{id}":                    true,
 	"PUT /v1/agent-context-packages/{name}/canary":                             true,
 	"GET /v1/agent-context-packages/{name}/canary":                             true,
 	"DELETE /v1/agent-context-packages/{name}/canary":                          true,
@@ -1145,6 +1165,7 @@ var routeExclude = map[string]bool{
 
 	// Sandbox workflows remain under the internal agents capability.
 	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"POST /v1/sandboxes/{id}/folders":                              true,
 	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
 	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
 	"GET /v1/sandbox-job-definitions":                              true,
@@ -1787,6 +1808,8 @@ var schemaSpecOnly = map[string]bool{
 	"ReleaseRetentionTarget": true, "RetentionAlertAccount": true, "RetentionAlertAccountsPage": true, "RetentionAlertCohort": true,
 	"RetentionAlertFollowUp": true, "RetentionAlertSegment": true, "RetentionAlertSegmentCounts": true, "RetentionAlertSegments": true,
 	"RetentionAlertSnapshot": true, "RetentionFollowUpBaseline": true, "RetentionFollowUpProgress": true, "RetentionReleaseAccountsRequest": true,
+	"DeploymentTrafficChange": true, "DeploymentTrafficChangeList": true, "InsightFunnelDeploymentComparison": true,
+	"FunnelDeploymentComparisonEvidence": true, "FunnelDeploymentComparisonPreview": true,
 	"RetentionReleaseEvidence": true, "SaveFunnelReleaseComparisonRequest": true, "SaveReleaseRecoveryRetentionSnapshotRequest": true,
 	"SaveRetentionFollowUpRequest": true, "SavedFunnelReleaseComparisonPreview": true, "SavedInsightChannel": true, "SetReleaseRecoveryFixRequest": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
@@ -2135,6 +2158,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -2939,6 +2963,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseGatesFile),
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
+		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_change_timeline.go"),

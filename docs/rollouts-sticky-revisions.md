@@ -66,5 +66,6 @@ together.
 
 ## Related
 
+- [Keep tabs opened before a deploy working](old-browser-tabs.md)
 - [Choose how a release reaches traffic](rollouts-canary-ladders.md)
 - [Keep one user on one revision](rollouts.md#keep-one-user-on-one-revision)

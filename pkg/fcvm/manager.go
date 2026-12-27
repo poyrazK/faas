@@ -1051,6 +1051,8 @@ type Manager struct {
 	// sandboxIdentitySigner is set once at startup, after the vsock
 	// receivers are registered.
 	sandboxIdentitySigner atomic.Pointer[SandboxIdentitySigner]
+	// sandboxRequestSigner is set the same way (ADR-20261226130000).
+	sandboxRequestSigner atomic.Pointer[SandboxRequestSigner]
 
 	mu   sync.Mutex
 	live map[string]*Instance
@@ -4284,7 +4286,8 @@ type WakeRequest struct {
 	// WakeSandbox sets it for a session capture without a workspace volume.
 	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
-	// plan's workspace (WakeSandbox sets it).
+	// plan's workspace (WakeSandbox sets it), or an agent run's disk
+	// (WakeAgentRun sets it).
 	sandboxLayerBytes int64
 	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
 	// its own capture or a warm one; its restore tracks dirty pages for

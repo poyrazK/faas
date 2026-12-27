@@ -1,40 +1,25 @@
-// Package meter — ADR-098 §D1.b / §D2 TCP+TLS probe (PR-C).
+// Package meter — the ADR-098 upstream probe.
 //
-// upstream_probe.go is the per-(host, region) TCP+TLS dial
-// implementation. The probe is the data-plane input to schedd's
-// chooser bias (PR-D): every 30 s, meterd dials every captured
-// (host_redacted_hash, region) tuple and writes one
-// data_upstream_probes row carrying the RTT + outcome class. The
-// metric surface (C8) and the chooser bias (C6) consume the
-// same row shape.
+// Every 30 s meterd opens a TCP connection to every declared upstream and
+// writes one data_upstream_probes row: whether it opened, how long that took,
+// and why not. schedd reads the rows for placement (ADR-098 §D3) and for the
+// egress circuit breaker (ADR-201 §3).
 //
-// §11 load-bearing claim: the probe MUST use crypto/tls.Dial,
-// NEVER net/http.Get. http.Get sends a plaintext HTTP/1.1
-// request line + headers that include the Host: header with
-// the plaintext hostname — both visible in any tcpdump
-// capture. The TLS handshake (snakeoil or real cert) leaks only
-// the SNI name, which is identical to the dial target. The
-// metric labels carry the host_redacted_hash + the kind + the
-// region — never the plaintext host. A regression that swaps
-// in net/http.Get would (a) trip the §11 secret rule (the
-// Host: header IS the plaintext host), (b) write a probe that
-// completes in <1ms on any TCP-reachable port (the TLS
-// handshake is the load-bearing latency signal), and (c)
-// silently miss endpoints that close the TCP connection
-// before sending an HTTP response.
+// The probe stops at the TCP connection (ADR-20261226140000). Most of the
+// kinds it covers do not speak TLS first (Postgres, Redis, MongoDB, Kafka),
+// and the ones that do may use a private CA only the app trusts, so a failed
+// handshake says nothing about the database. An open circuit rejects TCP
+// connections, so that is what the probe measures.
 //
-// The probe is fail-soft: a single failed dial is logged at
-// Debug + observed via OpsMetrics but never aborts the loop.
-// The loop's only failure mode is the per-(host, region)
-// iteration cap (UpstreamProbeMaxConcurrent = 64) and the
-// SQL INSERT path — both surfaced via the meterd_data_upstream_*
-// metrics.
+// Hostnames come from customers and meterd runs on the control plane, so the
+// dialer refuses any address that is not globally reachable, checked after
+// DNS on every connection. The plaintext host reaches nothing but the dial:
+// rows, logs and metrics carry host_redacted_hash (§11).
 
 package meter
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -48,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/publicdest"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -57,32 +43,20 @@ import (
 // data_upstream_probes.error_class and the §12 prom label
 // (`meterd_data_upstream_probes_total{outcome}`).
 //
-// Outcome classes:
-//
-//   - ok              — TCP+TLS handshake completed within
-//     ProbeTimeoutMs.
-//   - timeout         — context / dial timeout exceeded.
-//   - refused         — TCP RST received (server actively
-//     refused the connection).
-//   - tls_handshake   — TCP completed but TLS handshake
-//     failed (cert mismatch, expired,
-//     unsupported version).
-//   - dns             — DNS lookup failed.
-//   - unreachable     — Network unreachable / no route to
-//     host (EHOSTUNREACH on the dial).
+// "ok" is an opened TCP connection. The SQL vocabulary also has
+// tls_handshake, which older rows carry and the probe no longer writes.
 type UpstreamProbeOutcome string
 
 const (
-	UpstreamProbeOutcomeOK           UpstreamProbeOutcome = "ok"
-	UpstreamProbeOutcomeTimeout      UpstreamProbeOutcome = "timeout"
-	UpstreamProbeOutcomeRefused      UpstreamProbeOutcome = "refused"
-	UpstreamProbeOutcomeTLSHandshake UpstreamProbeOutcome = "tls_handshake"
-	UpstreamProbeOutcomeDNS          UpstreamProbeOutcome = "dns"
-	UpstreamProbeOutcomeUnreachable  UpstreamProbeOutcome = "unreachable"
+	UpstreamProbeOutcomeOK          UpstreamProbeOutcome = "ok"
+	UpstreamProbeOutcomeTimeout     UpstreamProbeOutcome = "timeout"
+	UpstreamProbeOutcomeRefused     UpstreamProbeOutcome = "refused"
+	UpstreamProbeOutcomeDNS         UpstreamProbeOutcome = "dns"
+	UpstreamProbeOutcomeUnreachable UpstreamProbeOutcome = "unreachable"
 )
 
-// DefaultProbeTimeout is the per-dial timeout (TCP connect +
-// TLS handshake). 3 s is short enough that the probe loop
+// DefaultProbeTimeout is the per-dial timeout (name lookup and
+// TCP connect). 3 s is short enough that the probe loop
 // completes within the 30 s UpstreamProbeInterval for
 // UpstreamProbeMaxConcurrent = 64 hosts in flight.
 const DefaultProbeTimeout = 3 * time.Second
@@ -92,9 +66,9 @@ const DefaultProbeTimeout = 3 * time.Second
 // panel's resolution.
 const DefaultUpstreamProbeInterval = 30 * time.Second
 
-// DefaultUpstreamPartitionCreateInterval is the partition
-// cron cadence. Matches the retention cron's 1 h default.
-const DefaultUpstreamPartitionCreateInterval = 1 * time.Hour
+// DefaultUpstreamProbeRetentionInterval is how often samples older than
+// api.UpstreamProbeRetention are deleted.
+const DefaultUpstreamProbeRetentionInterval = 1 * time.Hour
 
 // Probe is the per-(host, region) dial driver. Constructed
 // once at meterd boot; Run blocks until ctx cancels.
@@ -130,8 +104,7 @@ type Probe struct {
 	// host_redacted_hash + kind + region + outcome).
 	Log *slog.Logger
 
-	// Timeout is the per-dial timeout (TCP connect + TLS
-	// handshake). Default DefaultProbeTimeout.
+	// Timeout is the per-dial timeout. Default DefaultProbeTimeout.
 	Timeout time.Duration
 
 	// MaxConcurrent is the in-flight cap. Defaults to
@@ -139,11 +112,8 @@ type Probe struct {
 	// enforced via a buffered channel.
 	MaxConcurrent int
 
-	// Dialer overrides the net.Dialer. Tests inject a fake
-	// dialer to drive outcome-classification paths
-	// deterministically. Production uses the default
-	// (net.Dialer{Timeout: Timeout}) wrapped in a TLS
-	// handshake.
+	// Dialer overrides the dialer in tests. Production dials
+	// public addresses only (pkg/publicdest).
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// enabled is a runtime kill-switch. The probe object stays wired while
@@ -163,7 +133,7 @@ type Probe struct {
 //   - InsertDataUpstreamProbe writes one probe row per
 //     (host_redacted_hash, region, kind, sampled_at).
 //   - PruneDataUpstreamProbesOlderThan is the retention
-//     purge called by the partition cron.
+//     purge (Probe.Prune).
 //
 // The probe uses pkg/state.DataUpstreamTarget directly so a
 // type assertion in cmd/meterd is unnecessary — pgstore.go
@@ -219,19 +189,8 @@ func (p *Probe) SetEnabled(enabled bool) *Probe {
 	return p
 }
 
-// Run is the per-tick probe driver. It walks the dedup'd
-// target set, fans out up to MaxConcurrent dials, and writes
-// one probe row per (host, region) tuple. Returns the count
-// of rows written + the first per-target error (logged at
-// Debug; the loop continues).
-//
-// The §11 invariant: this method NEVER holds the plaintext
-// host in any local variable that escapes into a log call.
-// The targets slice carries host_redacted_hash + kind + port;
-// the dial target is "<hash>:<port>" — never the plaintext
-// hostname. The dialer's net.Conn.RemoteAddr() is the
-// resolved IP, not the hostname; slog fields carry the IP
-// hash, not the literal.
+// Run probes every distinct target once, up to MaxConcurrent at a time, and
+// writes one row each. It returns the rows written and the first insert error.
 func (p *Probe) Run(ctx context.Context) (int, error) {
 	if p != nil && p.gateSet.Load() && !p.enabled.Load() {
 		return 0, nil
@@ -269,6 +228,7 @@ func (p *Probe) Run(ctx context.Context) (int, error) {
 				Ok:               result.OK,
 				ErrorClass:       errorClassToPgtype(result.ErrorClass),
 				ProbeNode:        pgtypeText(result.ProbeNode),
+				Port:             pgtype.Int4{Int32: int32(result.Port), Valid: result.Port > 0},
 			}); err != nil {
 				mu.Lock()
 				if firstErr == nil {
@@ -289,39 +249,20 @@ func (p *Probe) Run(ctx context.Context) (int, error) {
 	return written, firstErr
 }
 
-// ProbeOnce runs a single dial + TLS handshake against the
-// target. The result is the per-row payload
-// data_upstream_probes writes. The probe is TCP-only
-// followed by a TLS handshake (crypto/tls.Dial): there's no
-// HTTP GET — the §11 secret rule is the reason. The TLS
-// handshake round-trips exactly one ClientHello → ServerHello
-// → Finished pair; the time between is the RTT signal
-// schedd consumes.
-//
-// Dial order: TCP connect → TLS handshake. A TLS handshake
-// failure (cert mismatch, expired, unsupported version)
-// surfaces as UpstreamProbeOutcomeTLSHandshake. A DNS
-// failure surfaces as UpstreamProbeOutcomeDNS. A TCP RST
-// surfaces as UpstreamProbeOutcomeRefused. A context timeout
-// surfaces as UpstreamProbeOutcomeTimeout.
-//
-// Cert verification: the probe runs with real cert validation
-// (no InsecureSkipVerify). ADR-052 §Rejected alternatives flagged
-// InsecureSkipVerify=true as CodeQL alert #58 — production code
-// must not bypass cert trust. The probe outcome distinguishes:
-//   - ok            — handshake completed AND cert chain trusted
-//   - tls_handshake — handshake completed but cert validation failed
-//     (cert mismatch, expired, unknown CA)
-//
-// Both are useful signals for schedd's chooser bias (C6): an
-// endpoint with cert issues is still latency-relevant; schedd
-// just doesn't bias toward it. The customer's TLS client is
-// the trust boundary per ADR-098 §11.
-//
-// ServerName is empty; the probe doesn't care about the SNI
-// match (we're not validating cert trust against a specific
-// name — we're measuring latency). The SNI remains the dial
-// target's host hash, not the plaintext host.
+// Prune deletes samples past retention. Like Run it does nothing while the
+// runtime gate is off.
+func (p *Probe) Prune(ctx context.Context) error {
+	if p.gateSet.Load() && !p.enabled.Load() {
+		return nil
+	}
+	if err := p.Store.PruneDataUpstreamProbesOlderThan(ctx, p.Now().UTC().Add(-api.UpstreamProbeRetention)); err != nil {
+		return fmt.Errorf("meter: upstream probe retention: %w", err)
+	}
+	return nil
+}
+
+// ProbeOnce opens and closes one TCP connection to the target. The result is
+// the row data_upstream_probes gets; RTTMs is the time until it opened.
 func (p *Probe) ProbeOnce(ctx context.Context, tgt state.DataUpstreamTarget) ProbeResult {
 	res := ProbeResult{
 		HostRedactedHash: tgt.HostRedactedHash,
@@ -333,56 +274,27 @@ func (p *Probe) ProbeOnce(ctx context.Context, tgt state.DataUpstreamTarget) Pro
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
-
-	// The probe dials the PLAINTEXT host (carried in
-	// tgt.Host). The §11 secret rule is preserved by the
-	// surrounding code: the plaintext host NEVER appears
-	// in metric labels, audit emit, pg_notify payload, or
-	// log lines. The probe is the one place where the
-	// plaintext is needed (to resolve the dial), and
-	// `tgt.Host` is dropped on the floor as soon as
-	// ProbeOnce returns.
-	addr := net.JoinHostPort(tgt.Host, strconv.Itoa(tgt.Port))
-	dialer := p.dialerOrDefault()
-	rawConn, err := dialer(dialCtx, "tcp", addr)
+	// tgt.Host is the plaintext host. It goes to the dialer and nowhere
+	// else; a dial error can carry it, so only its class is kept.
+	started := time.Now()
+	conn, err := p.dialerOrDefault()(dialCtx, "tcp", net.JoinHostPort(tgt.Host, strconv.Itoa(tgt.Port)))
 	if err != nil {
 		res.ErrorClass = classifyDialError(err)
 		return res
 	}
-	// The probe is the TLS handshake. crypto/tls.Dial returns
-	// once the handshake completes (or fails). The
-	// handshake is the load-bearing RTT signal — an HTTP
-	// GET would add another round-trip and surface the
-	// plaintext Host: header.
-	//
-	// The dialed plaintext host is captured in
-	// data_upstreams.host (bytea column) and dropped on the
-	// floor after the handshake — it never reaches the metric
-	// surface, the audit kind, the pg_notify payload, or any
-	// slog line (ADR-098 §11 invariant).
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	tlsConn := tls.Client(rawConn, tlsConfig)
-	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
-		_ = tlsConn.Close()
-		res.ErrorClass = classifyDialError(err)
-		return res
-	}
-	rttMs := int(time.Since(res.SampledAt) / time.Millisecond)
+	rttMs := int(time.Since(started) / time.Millisecond)
+	_ = conn.Close()
 	res.OK = true
 	res.RTTMs = &rttMs
-	_ = tlsConn.Close()
 	return res
 }
 
 // dialerOrDefault returns the dialer the probe uses.
-// Production uses net.Dialer{Timeout: p.Timeout}; tests
-// override p.Dialer.
 func (p *Probe) dialerOrDefault() func(ctx context.Context, network, addr string) (net.Conn, error) {
 	if p.Dialer != nil {
 		return p.Dialer
 	}
-	d := &net.Dialer{Timeout: p.Timeout}
-	return d.DialContext
+	return publicdest.NewDialer().DialContext
 }
 
 // classifyDialError maps the dial / handshake error to the
@@ -404,9 +316,6 @@ func classifyDialError(err error) *UpstreamProbeOutcome {
 	case isRefusedErr(err):
 		s := UpstreamProbeOutcomeRefused
 		return &s
-	case isTLSHandshakeErr(err):
-		s := UpstreamProbeOutcomeTLSHandshake
-		return &s
 	case isUnreachableErr(err, msg):
 		s := UpstreamProbeOutcomeUnreachable
 		return &s
@@ -422,7 +331,7 @@ func classifyDialError(err error) *UpstreamProbeOutcome {
 // *net.OpError with a syscall.Errno, which we inspect.
 func isDNSError(err error) bool {
 	var dns *net.DNSError
-	if errors.As(err, &dns) {
+	if errors.As(err, &dns) && !dns.IsTimeout {
 		// dns.Err is the underlying error from the resolver
 		// (string-typed); dns.Name is the lookup name. A
 		// lookup failure has either Err set OR an empty
@@ -433,10 +342,8 @@ func isDNSError(err error) bool {
 }
 
 func isTimeoutErr(err error) bool {
-	if t, ok := err.(interface{ Timeout() bool }); ok && t.Timeout() {
-		return true
-	}
-	return false
+	var t interface{ Timeout() bool }
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &t) && t.Timeout())
 }
 
 func isRefusedErr(err error) bool {
@@ -446,10 +353,6 @@ func isRefusedErr(err error) bool {
 		_ = errors.As(op.Err, &sys)
 	}
 	return err != nil && containsErrno(err, "refused")
-}
-
-func isTLSHandshakeErr(err error) bool {
-	return err != nil && (errStringContains(err, "tls: ") || errStringContains(err, "handshake"))
 }
 
 func isUnreachableErr(err error, msg string) bool {
@@ -477,13 +380,6 @@ func containsErrno(err error, want string) bool {
 		}
 		return false
 	}
-}
-
-func errStringContains(err error, sub string) bool {
-	if err == nil {
-		return false
-	}
-	return contains(err.Error(), sub)
 }
 
 func contains(s, sub string) bool {

@@ -566,7 +566,10 @@ func testManagedDataRepairHTTPJourney(t *testing.T, scheduled, named, validateDr
 		// apply in CP, then obtain durable closure from this exact source.
 		failBeforeApply.Store(false)
 		loseApply.Store(false)
-		check(action("apply"), 503)
+		// The caller learns the reason; only the phase stays uncertain.
+		if w := action("apply"); w.Code != 409 || !strings.Contains(w.Body.String(), "repair_conflict") {
+			t.Fatalf("row conflict: %d %s", w.Code, w.Body.String())
+		}
 		load(do("GET", base+"/"+id, reader, nil))
 		if current.Operation.DataRepair.Phase != api.DataRepairUnknown || current.Plan.AppliedAt != nil {
 			t.Fatal("row conflict did not preserve uncertain outcome")
@@ -964,12 +967,20 @@ func testManagedDataRepairHTTPJourney(t *testing.T, scheduled, named, validateDr
 		}
 		failBeforeApply.Store(false)
 		loseApply.Store(false)
-		check(action("apply"), 503)
+		check(action("apply"), 409)
 		var bad, human, restored, receipts int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE category='bad'),count(*) FILTER(WHERE category='human'),count(*) FILTER(WHERE category='original'),(SELECT count(*) FROM gregale_repair.operations WHERE id=$1) FROM products`, id).Scan(&bad, &human, &restored, &receipts); err != nil || bad != 459 || human != 41 || restored != 0 || receipts != 0 {
 			t.Fatal("stale hosted apply committed a partial correction", bad, human, restored, receipts, err)
 		}
 		return
+	}
+	// An unreachable source before the first attempt sent nothing.
+	sourceUnavailable.Store(true)
+	check(action("apply"), 503)
+	sourceUnavailable.Store(false)
+	load(do("GET", base+"/"+id, reader, nil))
+	if current.Operation.DataRepair.Phase != api.DataRepairApproved || applyCalls.Load() != 0 {
+		t.Fatal("an unsent apply left an uncertain outcome", current.Operation.DataRepair.Phase)
 	}
 	w = action("apply")
 	check(w, 503)
