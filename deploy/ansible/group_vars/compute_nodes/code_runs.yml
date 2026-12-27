@@ -50,3 +50,13 @@ faas_execution_template_shapes:
   - runtime: node24
     memory_mb: 512
     ephemeral_disk_mb: 512
+  # NumPy and pandas, captured already imported (ADR-171 amendment 12): the
+  # default Run shape and the 256 MB one docs/run-extensions.md shows.
+  - profile: python-data-v1
+    runtime: python313
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - profile: python-data-v1
+    runtime: python313
+    memory_mb: 256
+    ephemeral_disk_mb: 64

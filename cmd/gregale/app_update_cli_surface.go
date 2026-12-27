@@ -40,6 +40,7 @@ var updateAppRequestCLISurfaces = map[string]updateAppCLISurface{
 	"stop_signal":                          {Path: "gregale.yaml lifecycle.stop_signal"},
 	"request_timeout_s":                    {Path: "gregale app <slug> --request-timeout", AppFlags: []string{"request-timeout"}},
 	"function_concurrency":                 {Path: "gregale app <slug> --function-concurrency / gregale.yaml functions[].concurrency", AppFlags: []string{"function-concurrency"}},
+	"function_image":                       {Path: "gregale.yaml functions[].image or a handler's image config (set by gregale deploy)"},
 	"function_callables":                   {Path: "gregale.yaml functions[] siblings + functions[].calls (set by gregale deploy)"},
 	"function_input_schema":                {Path: "gregale.yaml functions[].input (set by gregale deploy)"},
 	"request_rate_limit_rps":               {Path: "gregale app <slug> --request-rate-limit-rps", AppFlags: []string{"request-rate-limit-rps"}},
