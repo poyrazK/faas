@@ -131,7 +131,7 @@ function subject(token) {
   }
 }
 
-// approve asks the visitor. It shows the values the page will get, not the
+// approve asks the visitor. It shows the values the tool will get, not the
 // agent's description of them.
 function approve(tool, input) {
   return new Promise((resolve) => {
@@ -177,7 +177,9 @@ async function pageTool(name) {
   }
 }
 
-async function runCall(turn, { id, name, input }) {
+async function runCall(turn, { id, name, input, approve: asks, title }) {
+  // This one runs on the server, once the visitor has said yes.
+  if (asks) return { approved: await approve({ title }, input) };
   // Saved before it runs: the tool may leave this page, and then it must not
   // run again on the next one.
   if (turn.started.includes(id)) return { content: "The page changed while this ran, so it has probably finished. Do not run it again unless the visitor asks." };
@@ -299,12 +301,16 @@ if (window.parent !== window) {
   });
 }
 render();
+// The visitor reloaded while the agent waited for their answer.
+if (window.parent === window && chat.turn) work(null);
 // The visitor may already be chatting when this answers, so it only adds to
 // the page.
 fetch("/config.json").then((r) => r.json()).then((c) => {
   config = c;
   if (c.color) document.documentElement.style.setProperty("--accent", c.color);
   document.title = $("name").textContent = c.name;
+  $("notice").textContent = c.notice ?? "";
+  $("notice").hidden = !c.notice;
   // What was shown before this answer has no links yet.
   for (const el of document.querySelectorAll(".msg.agent")) write(el, el.textContent);
   if (c.greeting) $("log").prepend(show("agent", c.greeting));

@@ -36,6 +36,11 @@ type fakeWebAgentAPI struct {
 	canonical string
 	// restart is how a restart ends (default: completed).
 	restart string
+	// buckets, crons and objects hold the agent's saved questions.
+	buckets []api.ObjectBucket
+	crons   []api.CreateCronRequest
+	objects map[string]string
+	noBind  bool // a plan without bucket bindings
 }
 
 func (f *fakeWebAgentAPI) serve(t *testing.T) {
@@ -80,7 +85,7 @@ func (f *fakeWebAgentAPI) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(api.OutboundAIPriceCatalogResponse{})
 	case call == "GET /v1/account":
-		_ = json.NewEncoder(w).Encode(map[string]string{"id": "11111111-1111-4111-8111-111111111111", "plan": f.plan})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "11111111-1111-4111-8111-111111111111", "plan": f.plan, "email": "owner@example.test", "email_verified": true})
 	case call == "POST /v1/apps":
 		var req api.CreateAppRequest
 		_ = json.Unmarshal(raw, &req)
@@ -147,6 +152,7 @@ func (f *fakeWebAgentAPI) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &req)
 		f.secrets[path[3]] = req.Value
 		w.WriteHeader(http.StatusNoContent)
+	case f.handleInbox(w, r, call, path, raw):
 	default:
 		_, _ = w.Write([]byte("{}"))
 	}

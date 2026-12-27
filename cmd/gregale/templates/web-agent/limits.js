@@ -15,6 +15,7 @@ export const limits = {
   pageToolChars: 20_000,
   pageResultChars: 20_000,
   concurrentPerVisitor: 2,
+  handoffsPerHour: 20, // chats handed to your team, from all visitors together
   mcpCallsPerMinute: 120, // from one address; an AI app may serve many people from one
   mcpConcurrent: 10,
 };
