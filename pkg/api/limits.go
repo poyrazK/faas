@@ -15924,11 +15924,9 @@ const (
 	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
 	ExecutionEphemeralDiskDefaultMB         = 64
 	// A Run below one CPU may use one full CPU while its VM starts and for
-	// this long afterwards (ADR-171 amendment 14). A restored VM is ready at
-	// once, so its second is the caller's code. A cold VM still has to boot
-	// its guest, so its time counts from the VM's start.
-	ExecutionRestoredCPUBoost = time.Second
-	ExecutionColdBootCPUBoost = 2 * time.Second
+	// this long afterwards (ADR-171 amendment 14): from the end of a restore,
+	// or from the start of a cold VM, whose guest boots in that time.
+	ExecutionStartupCPUBoost = time.Second
 	// schedd counts the extra CPU in the node ledger for this long: a slow
 	// start plus the boost. The count only steers placement.
 	ExecutionCPUBoostReservation = 5 * time.Second

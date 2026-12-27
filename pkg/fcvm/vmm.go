@@ -310,7 +310,7 @@ const StartupCPUBoostTailDuration = 10 * time.Second
 // restoredCPUBoostTail is how long a restored VM keeps its boost once ready.
 func restoredCPUBoostTail(l Lease) time.Duration {
 	if l.executionCPUBoost {
-		return api.ExecutionRestoredCPUBoost
+		return api.ExecutionStartupCPUBoost
 	}
 	return StartupCPUBoostTailDuration
 }
@@ -1743,7 +1743,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if skipReady && trackColdBootCPU {
 		// No readiness wait ends a Run's boost, so it counts from the VM's
 		// start and covers the guest's boot.
-		v.scheduleStartupCPUBoostTail(ctx, l, workloads, coldBootCPU, configWrittenAt, api.ExecutionColdBootCPUBoost)
+		v.scheduleStartupCPUBoostTail(ctx, l, workloads, coldBootCPU, configWrittenAt, api.ExecutionStartupCPUBoost)
 	}
 	if breakdown != nil {
 		breakdown.ChrootMs = chrootReadyAt.Sub(bootStartedAt).Milliseconds()

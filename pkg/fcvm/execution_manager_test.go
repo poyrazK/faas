@@ -327,7 +327,7 @@ func TestManagerWakeExecutionCarriesTheStartupCPUBoost(t *testing.T) {
 		}
 		want := StartupCPUBoostTailDuration
 		if boost {
-			want = api.ExecutionRestoredCPUBoost
+			want = api.ExecutionStartupCPUBoost
 		}
 		if inst.Lease.executionCPUBoost != boost || inst.Lease.CPUMillicores != 250 || restoredCPUBoostTail(inst.Lease) != want {
 			t.Fatalf("boost %t: lease = %+v", boost, inst.Lease)

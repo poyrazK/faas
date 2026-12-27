@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey; amendment 14 (2026-12-27): small Runs start on a full CPU, off by default
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -490,11 +490,10 @@ readiness check and a Run has none.
 
 **Decision.**
 
-1. A Run below one CPU may use one full CPU while its VM starts and for a short
-   time after: 1 s once a restored VM is ready, or 2 s from the start of a cold
-   VM, whose guest boots in that time. The times are `ExecutionRestoredCPUBoost`
-   and `ExecutionColdBootCPUBoost` in `pkg/api/limits.go`. vmmd then puts the
-   Run's own quota back, and kills the VM if it cannot.
+1. A Run below one CPU may use one full CPU while its VM starts and for one
+   second after (`ExecutionStartupCPUBoost` in `pkg/api/limits.go`): from the
+   end of a restore, or from the start of a cold VM, whose guest boots in that
+   time. vmmd then puts the Run's own quota back, and kills the VM if it cannot.
 2. schedd decides and asks for it (`startup_cpu_boost` on `RestoreExecution`),
    and books the extra CPU in the node ledger for 5 s. The ledger's CPU count
    steers placement and refuses nothing, as for apps.
@@ -508,4 +507,16 @@ readiness check and a Run has none.
 short Run can finish within one billed second instead of two, which lowers its
 price.
 
-**Evidence.** @@EVIDENCE@@
+**Evidence.** AWS nested-KVM test box, 2026-12-27: a one-line node24 Run, 256 MB,
+ten runs per row, median admission to finish. The box was shared, so compare the
+rows, not the absolute times.
+
+| Run | No boost | 1 s | 1.5 s | 2 s | Full-CPU Run |
+|---|---|---|---|---|---|
+| 250 millicores, restored | 2,323 ms | 1,228 ms | - | - | 1,273 ms |
+| 250 millicores, cold boot | 3,546 ms | 1,767 ms | 1,894 ms | 1,799 ms | 1,895 ms |
+
+CPU time stayed at about 0.2 s in every row, and the restored Run went from two
+billed seconds to one. `TestSourceNetworkAllowlistMetal` watches `cpu.max` on
+the host and shows a Run going back to its quarter while its code still runs,
+restored and cold; the leak check was clean.
