@@ -55,7 +55,7 @@ func (b *PostgresBackend) ClaimAgentContextEvaluation(ctx context.Context) (Agen
 		 WHERE res.account_id = $1 AND res.root_package_id = $2 AND res.root_version = $3
 		   AND run.account_id = $1 AND turn.content_kept AND turn.integration_id = log.integration_id
 		   AND log.status BETWEEN 200 AND 299
-		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract')
+		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract', 'agent_memory')
 		   AND NOT content.request_truncated AND NOT content.response_truncated
 		 ORDER BY turn.created_at DESC, run.id, turn.n DESC
 		 LIMIT $4`, accountID, packageID, job.BaseVersion, api.AgentContextEvaluationTurnsScanned)

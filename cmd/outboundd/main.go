@@ -262,6 +262,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		if largeResultsEnabled(os.Getenv) {
+			if capabilities.Results, err = outbound.NewAgentToolResults(ops.Registry()); err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			log.Info("capability gateway: large results are kept and shortened")
+		}
+		if agentMemoryEnabled() {
+			capabilities.Memory = agentRuns
+			log.Info("capability gateway: agent memory is on")
+		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
 				return fmt.Errorf("outboundd: %w", err)
@@ -362,6 +372,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// model through this daemon's handler.
 	if sandboxExtractEnabled(os.Getenv) {
 		startSandboxExtractWorker(ctx, pool, handler, log)
+	}
+	// ADR-20261224201500: facts finished agent runs teach their agent.
+	if err := startAgentMemoryWorker(ctx, ops, backend, handler, log); err != nil {
+		return err
 	}
 	if sandboxDesktopRunEnabled(os.Getenv) {
 		startSandboxDesktopRunWorker(ctx, pool, handler, log)
