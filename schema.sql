@@ -43209,7 +43209,7 @@ CREATE TABLE public.agent_mission_work (
     cancelled_at timestamp with time zone,
     CONSTRAINT agent_mission_work_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
     CONSTRAINT agent_mission_work_depth_check CHECK (((depth >= 0) AND (depth <= 8))),
-    CONSTRAINT agent_mission_work_kind_check CHECK ((kind = ANY (ARRAY['job'::text, 'run'::text, 'task'::text, 'pipeline'::text, 'sandbox'::text]))),
+    CONSTRAINT agent_mission_work_kinds_check CHECK ((kind = ANY (ARRAY['job'::text, 'run'::text, 'task'::text, 'pipeline'::text, 'sandbox'::text, 'market'::text]))),
     CONSTRAINT agent_mission_work_refs_check CHECK ((cardinality(refs) <= 16)),
     CONSTRAINT agent_mission_work_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'started'::text, 'released'::text]))),
     CONSTRAINT agent_mission_work_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
