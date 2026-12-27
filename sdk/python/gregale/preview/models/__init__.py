@@ -3104,6 +3104,7 @@ from .flag_variant import FlagVariant
 from .flags_bundle import FlagsBundle
 from .flags_config import FlagsConfig
 from .flags_config_groups import FlagsConfigGroups
+from .function_image import FunctionImage
 from .funnel_alert_history_entry import FunnelAlertHistoryEntry
 from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransition
 from .funnel_alert_history_page import FunnelAlertHistoryPage
@@ -3287,6 +3288,8 @@ from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesIt
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
+from .hosted_agent_run_checkpoints_stopped import HostedAgentRunCheckpointsStopped
 from .hosted_agent_run_event import HostedAgentRunEvent
 from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
@@ -12574,6 +12577,7 @@ __all__ = (
     "FlagsConfig",
     "FlagsConfigGroups",
     "FlagVariant",
+    "FunctionImage",
     "FunnelAlertHistoryEntry",
     "FunnelAlertHistoryEntryTransition",
     "FunnelAlertHistoryPage",
@@ -12750,6 +12754,8 @@ __all__ = (
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
     "HostedAgentRunCheckout",
+    "HostedAgentRunCheckpoints",
+    "HostedAgentRunCheckpointsStopped",
     "HostedAgentRunEvent",
     "HostedAgentRunEventContent",
     "HostedAgentRunEventData",

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +46,9 @@ type modelCallEvent struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	// Step numbers the call as guest-init counted it, for a run with
+	// checkpoints. The guest names it, so it is a label only.
+	Step int32 `json:"step,omitempty"`
 	// The rest is ADR-20261222121500 amendment 2. The event is written when
 	// the call ends, so it started DurationMillis earlier.
 	DurationMillis    int64 `json:"duration_ms,omitempty"`
@@ -118,6 +123,25 @@ func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, 
 	}
 }
 
+type agentRunStepKey struct{}
+
+// takeAgentRunStep moves the step header of an agent run's model call to the
+// request's context, so no provider sees it.
+func takeAgentRunStep(r *http.Request) *http.Request {
+	raw := r.Header.Get(api.AgentRunStepHeader)
+	r.Header.Del(api.AgentRunStepHeader)
+	step, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || step < 1 {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), agentRunStepKey{}, int32(step)))
+}
+
+func agentRunStep(ctx context.Context) int32 {
+	step, _ := ctx.Value(agentRunStepKey{}).(int32)
+	return step
+}
+
 // noteModelCall records a run's settled model call at the cost its spend cap
 // was charged. The call's content is kept only when the run's version records
 // it. cached: the response cache answered.
@@ -132,7 +156,7 @@ func (h *Handler) noteModelCall(ctx context.Context, integration Integration, st
 	event := modelCallEvent{Provider: string(integration.AIProvider), Model: safetext.Truncate(model, runEventModelMax),
 		Outcome: string(settled.outcome), InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0),
 		FirstByteMillis: settled.timeToFirstByte.Milliseconds(), CachedInputTokens: usage.CachedInputTokens, Cached: cached,
-		ToolCalls: settled.runToolCalls}
+		ToolCalls: settled.runToolCalls, Step: agentRunStep(ctx)}
 	if !started.IsZero() {
 		event.DurationMillis = max(time.Since(started).Milliseconds(), 0)
 	}

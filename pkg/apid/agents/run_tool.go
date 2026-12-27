@@ -157,6 +157,9 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	if h.workerPools() != nil {
 		go h.runWorkerPools(ctx)
 	}
+	if h.missionWorkerStore() != nil {
+		go h.runMissionWorkers(ctx)
+	}
 	if h.handoffStore() != nil {
 		h.runA2AOutside(ctx)
 	}

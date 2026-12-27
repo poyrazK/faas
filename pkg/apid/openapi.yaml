@@ -131428,6 +131428,7 @@ components:
         idle_timeout_s: { type: [integer, "null"] }
         request_timeout_s: { type: integer, minimum: 0, maximum: 30, description: "Configured per-app request wall-clock timeout in seconds; 0 means the plan/type default." }
         function_concurrency: { type: integer, minimum: 0, maximum: 80, description: "Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy." }
+        function_image: { $ref: '#/components/schemas/FunctionImage' }
         function_callables: { type: object, additionalProperties: { type: string }, description: "Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped into the guest as GREGALE_FUNCTIONS on the next deploy." }
         function_input_schema: {type: object, additionalProperties: true, description: "JSON Schema an SDK functions client's calls to this function are checked against; a call whose body does not match is refused with 422 function_input_invalid. Set from the function's input in gregale.yaml by CLI deploys."}
         min_instances: { type: integer }
@@ -136928,6 +136929,8 @@ components:
           minimum: 0
           maximum: 80
           description: "Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy."
+        function_image:
+          $ref: '#/components/schemas/FunctionImage'
         function_callables:
           type: [object, "null"]
           additionalProperties: { type: string }
@@ -137938,6 +137941,21 @@ components:
           minimum: 0
           example: 1.0
 
+    FunctionImage:
+      type: object
+      additionalProperties: false
+      description: "What a function adds to its runtime's base image. Packages install first, then the commands run in order, as root in the build, before the function's source is copied in."
+      properties:
+        packages:
+          type: array
+          maxItems: 64
+          items: { type: string, maxLength: 128 }
+          description: "System packages of the runtime's distribution: Debian on node24 and python312, Alpine on node22 and go124-alpine, Wolfi on python313. An entry may pin the distribution's version as name=version."
+        run:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 4096 }
+          description: "Shell commands, one image layer each."
     AfterRestoreHook:
       description: "Optional loopback callback that must succeed after snapshot restore, or after a frozen instance resumes, before the instance becomes ready."
       type: object
@@ -163671,6 +163689,18 @@ components:
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
+        tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
+        checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
+
+    HostedAgentRunCheckpoints:
+      description: The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its agent version sets `checkpoints`.
+      type: object
+      required: [steps]
+      properties:
+        steps: { type: array, items: { type: integer, minimum: 0 }, description: "Model calls, numbered from 1; 0 is the run's start." }
+        stopped: { type: string, enum: [max_steps, too_large, timeout, failed], description: "Why the run took no more checkpoints before it ended." }
+        expires_at: { type: string, format: date-time, description: "When the steps are deleted." }
 
     HostedAgentRunWorkspace:
       description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.
@@ -179774,7 +179804,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -179974,7 +180004,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }

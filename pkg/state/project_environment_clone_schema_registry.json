@@ -16541,6 +16541,7 @@
   {
     "table": "outbound_admission_leases",
     "columns": [
+      "ai_call",
       "ai_end_user",
       "ai_platform_tenant_id",
       "ai_reserved_cost_millicents",
@@ -21593,6 +21594,26 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_branch_health",
+    "columns": [
+      "account_id",
+      "attempts",
+      "body",
+      "branch",
+      "changed_at",
+      "due_at",
+      "event",
+      "failing_notice_at",
+      "head_sha",
+      "name",
+      "notice",
+      "repository_id",
+      "state",
+      "subject"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_definitions",
     "columns": [
       "account_id",
@@ -21674,6 +21695,7 @@
       "schedule_next_at",
       "schedule_timezone",
       "schedule_try_at",
+      "skip_failure_email",
       "skip_pull_requests",
       "updated_at",
       "workflow"
@@ -21873,6 +21895,8 @@
       "egress_deny",
       "egress_proxy_id",
       "expires_at",
+      "expiring_at",
+      "expiring_reason",
       "fork_capture_id",
       "fork_local_refused_at",
       "fork_requested_at",
@@ -21895,6 +21919,7 @@
       "lifetime_sec",
       "locale",
       "max_actions",
+      "name",
       "network_applied_revision",
       "network_credentials_update",
       "network_ipv6",
@@ -26309,6 +26334,7 @@
       "agent_id",
       "ai_budget_millicents",
       "capability_policy",
+      "checkpoints",
       "created_at",
       "deliveries",
       "harness_image",
@@ -27592,6 +27618,7 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "checkpoints_stopped",
       "conversation_id",
       "created_at",
       "expires_at",
@@ -27611,7 +27638,28 @@
       "account_id",
       "created_at",
       "from_run_id",
+      "from_step",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_checkpoints",
+    "columns": [
+      "account_id",
+      "attempt",
+      "created_at",
+      "expires_at",
+      "has_session",
+      "image_bytes",
+      "image_key",
+      "image_sha256",
+      "run_id",
+      "sha256",
+      "size_bytes",
+      "status",
+      "step",
+      "storage_key"
     ],
     "kind": "operational"
   },
@@ -31312,7 +31360,13 @@
       "root_thread",
       "spend_checked_at",
       "spent_millicents",
+      "started_by",
+      "started_key",
+      "started_name",
       "state",
+      "task_posts",
+      "task_seq",
+      "tasks",
       "title",
       "topics"
     ],
@@ -31843,5 +31897,122 @@
       "provider_ref"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "agent_mission_participants",
+    "columns": [
+      "account_id",
+      "added_by",
+      "app_id",
+      "id",
+      "joined_at",
+      "key_principal",
+      "kind",
+      "mission_id",
+      "name",
+      "removed_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_tasks",
+    "columns": [
+      "assignee_id",
+      "attempts",
+      "brief",
+      "claim_hash",
+      "claim_number",
+      "claimed_by",
+      "created_at",
+      "created_by",
+      "created_by_name",
+      "finished_at",
+      "labels",
+      "lease_until",
+      "mission_id",
+      "needs",
+      "number",
+      "result",
+      "result_schema",
+      "state",
+      "title",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_claims",
+    "columns": [
+      "claim_number",
+      "claimed_at",
+      "ended_at",
+      "mission_id",
+      "number",
+      "outcome",
+      "participant",
+      "participant_id",
+      "reported_millicents",
+      "run_budget_millicents",
+      "run_id",
+      "run_open"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_messages",
+    "columns": [
+      "author",
+      "author_id",
+      "author_kind",
+      "body",
+      "created_at",
+      "kind",
+      "mission_id",
+      "number",
+      "redacted_at",
+      "redacted_by",
+      "seq",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_subscriptions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "due_seq",
+      "due_state",
+      "due_task",
+      "endpoint_id",
+      "issued_at",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "labels",
+      "mission_id",
+      "next_attempt_at",
+      "notified_seq",
+      "states",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_workers",
+    "columns": [
+      "account_id",
+      "agent",
+      "created_at",
+      "labels",
+      "max_runs",
+      "mission_id",
+      "next_attempt_at",
+      "participant_id",
+      "stopped_reason"
+    ],
+    "kind": "operational"
   }
 ]

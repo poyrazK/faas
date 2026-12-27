@@ -40,7 +40,7 @@ import (
 //
 // Include private Python module filenames, which directory embedding omits.
 //
-//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth coding-agent agent-stateless-node agent-team-node agent-seller-node agent-infinity-rust flags-node
+//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth coding-agent agent-stateless-node agent-team-node agent-seller-node agent-chat-node agent-infinity-rust flags-node
 //go:embed rest-api-postgres-python/runtime/*.py object-storage-python object-storage-python/runtime/*.py
 //go:embed web-watch
 //go:embed web-agent
@@ -142,6 +142,7 @@ var Names = []string{
 	"agent-stateless-node",
 	"agent-team-node",
 	"agent-seller-node",
+	"agent-chat-node",
 	"agent-infinity-rust",
 	"flags-node",
 	"web-watch",
@@ -156,8 +157,9 @@ var Names = []string{
 // application Auth, a dark launch (ADR-1190) that `gregale auth create`
 // materializes. agent-stateless-node and agent-infinity-rust scaffold a
 // stateless agent, behind the internal agents capability (ADR-20261030125501);
-// agent-team-node scaffolds several on one mission (ADR-20261218143724), and
-// agent-seller-node sells one to customers (ADR-20261222164500).
+// agent-team-node scaffolds several on one mission (ADR-20261218143724),
+// agent-seller-node sells one to customers (ADR-20261222164500), and
+// agent-chat-node is a chat page for one (ADR-20261224213000).
 // coding-agent needs the internal sandbox capability to run its checks.
 // pr-reviewer declares agents in gregale.yaml, behind the internal
 // agents-as-code capability (ADR-20261223120000).
@@ -168,7 +170,7 @@ var Names = []string{
 var unlisted = map[string]bool{
 	"coding-agent":        true,
 	"pr-reviewer":         true,
-	"durable-entity-node": true, "auth": true, "agent-stateless-node": true, "agent-team-node": true, "agent-seller-node": true, "agent-infinity-rust": true,
+	"durable-entity-node": true, "auth": true, "agent-stateless-node": true, "agent-team-node": true, "agent-seller-node": true, "agent-chat-node": true, "agent-infinity-rust": true,
 	"customer-operation-export": true, "customer-operation-job-export": true, "customer-operation-workflow-export": true,
 }
 
@@ -200,7 +202,7 @@ var generatedDotfiles = map[string]map[string]string{
 		".gregaleignore":    "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
 	},
 	"web-agent": {
-		".gregale/env.json": "{\"optional\":[\"AGENT_USER_SECRET\"]}\n",
+		".gregale/env.json": "{\"optional\":[\"AGENT_USER_SECRET\",\"SLACK_SIGNING_SECRET\",\"SLACK_BOT_TOKEN\",\"DISCORD_PUBLIC_KEY\"]}\n",
 		".gitignore":        "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
 		".gregaleignore":    "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
 	},
@@ -712,7 +714,7 @@ func CategoryFor(name string) string {
 		return "event-driven"
 	case "s3-uploader", "object-storage-node", "object-storage-python", "slack-bot", "rest-api-postgres", "rest-api-postgres-python", "cron-worker", "webhook-receiver", "secret-reload-node", "customer-platform", "data-api", "data-api-starter", "data-api-teams", "data-api-support-console", "auth":
 		return "stateless-contract"
-	case "ai-chat", "web-agent", "coding-agent", "agent-stateless-node", "agent-team-node", "agent-seller-node", "agent-infinity-rust", "pr-reviewer":
+	case "ai-chat", "web-agent", "coding-agent", "agent-stateless-node", "agent-team-node", "agent-seller-node", "agent-chat-node", "agent-infinity-rust", "pr-reviewer":
 		return "ai"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch":
 		return "mcp"

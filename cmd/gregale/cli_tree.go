@@ -245,6 +245,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	// ADR-20261214102716 §6: a session's request rules.
 	{"sandbox browser rule", "sandbox-browser rules"},
+	// ADR-20261226090000: a recipe is made from a succeeded run.
+	{"sandbox browser recipes create", "sandbox-browser recipes save"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
@@ -534,12 +536,14 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent create", "web-agents create"}, // ADR-20261223163000
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
+	{"agent connect", "web-agents connect"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
+	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
 	{"agent package checks disable", "agent-contexts package git checks off"},
 	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
@@ -556,6 +560,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent run steps", "agents runs steps"}, // ADR-20261224211500
+	{"agent run rewind", "agents runs rewind"},
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
 	{"agent mission list", "agents missions list"}, // ADR-20261218143724
@@ -564,6 +570,39 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission read", "agents missions read"},
 	{"agent mission cancel", "agents missions cancel"},
 	{"agent mission budget", "agents missions budget"},
+	{"agent mission start", "agents missions start"},
+	{"agent mission finish", "agents missions finish"},
+	{"agent mission participants", "agents missions participants"},
+	{"agent mission join", "agents missions join"},
+	{"agent mission invite", "agents missions invite"},
+	{"agent mission worker create", "agents missions worker create"},
+	{"agent mission revoke", "agents missions revoke"},
+	{"agent mission feed", "agents missions feed"},
+	{"agent mission task create", "agents missions task create"},
+	{"agent mission task list", "agents missions task list"},
+	{"agent mission task get", "agents missions task get"},
+	{"agent mission task claim", "agents missions task claim"},
+	{"agent mission task renew", "agents missions task renew"},
+	{"agent mission task comment", "agents missions task comment"},
+	{"agent mission task block", "agents missions task block"},
+	{"agent mission task answer", "agents missions task answer"},
+	{"agent mission task complete", "agents missions task complete"},
+	{"agent mission task fail", "agents missions task fail"},
+	{"agent mission task release", "agents missions task release"},
+	{"agent mission task reopen", "agents missions task reopen"},
+	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task redact", "agents missions task redact"},
+	{"agent mission task run", "agents missions task run"},
+	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000
+	{"agent conversation list", "agents conversations list"},
+	{"agent conversation get", "agents conversations get"},
+	{"agent conversation message list", "agents conversations messages"},
+	{"agent conversation send", "agents conversations send"},
+	{"agent conversation watch", "agents conversations watch"},
+	{"agent conversation stop", "agents conversations stop"},
+	{"agent conversation delete", "agents conversations delete"},
+	{"agent conversation token create", "agents conversations token-create"},
+	{"agent conversation token revoke", "agents conversations token-revoke"},
 	{"agent directory list", "agents directory list"},
 	{"agent directory get", "agents directory get"},
 	{"agent listing create", "agents listings create"},

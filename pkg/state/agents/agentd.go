@@ -54,10 +54,15 @@ type Claim struct {
 	// §7); a zero budget takes the plan's default.
 	Integrations       map[string]string
 	AIBudgetMillicents int64
+	// MissionBudgetMillicents is what the mission had left when the run was
+	// admitted for one of its tasks; 0 for every other run.
+	MissionBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
 	// GitHub is the issue or pull request the run is about, if any.
 	GitHub *GitHubTarget
+	// Trigger is what started the run.
+	Trigger string
 	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
 	// these or a checkout.
 	Source *RunSource
@@ -79,6 +84,7 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
+	Checkpoints   bool
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
 	Continue       *Continuation
@@ -655,6 +661,9 @@ func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason
 	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's live text: %w", err)
 	}
+	if err := s.q.ExpireAgentRunCheckpoints(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("expire the lost attempt's checkpoints: %w", err)
+	}
 	if err := s.q.AppendAgentRunRestartEvent(ctx, tx, sqlc.AppendAgentRunRestartEventParams{RunID: runID, AccountID: accountID,
 		Attempt: attempt, Reason: reason}); err != nil {
 		return false, fmt.Errorf("record the restart: %w", err)
@@ -732,11 +741,12 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	c := Claim{RunID: row.ID, AccountID: row.AccountID, Plan: row.Plan, AgentID: row.AgentID, AgentName: row.AgentName,
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, RAMMB: int(row.RamMb.Int32),
 		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), LostNodeID: row.LostNodeID, Template: row.PromptTemplate, LeaseToken: token,
-		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
+		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64, MissionBudgetMillicents: row.MissionBudgetMillicents,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
+		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}

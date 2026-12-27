@@ -4577,6 +4577,15 @@ const (
 	OutboundAICallMaxSeconds       = 1800
 	OutboundAIStreamIdleSeconds    = 600
 	OutboundAILeaseRenewMinSeconds = 15
+	// Calls of a lost gateway host (ADR-20261223121730 amendment 2): every
+	// SweepSeconds, up to Batch billable calls whose lease expired
+	// GraceSeconds ago settle at their reservation. The grace lets a host
+	// that is only slow finish. One that cannot be settled stops counting
+	// against the caps after GiveUpSeconds.
+	OutboundAILostCallSweepSeconds  = 30
+	OutboundAILostCallGraceSeconds  = 60
+	OutboundAILostCallGiveUpSeconds = 3600
+	OutboundAILostCallBatch         = 200
 	// OutboundAIPublicHeaderTimeoutSeconds caps the wait for response
 	// headers of a call through the AI gateway's public host, which runs
 	// behind Cloudflare's 100-second wait for an origin's response, so the
@@ -14140,6 +14149,16 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxCredentialRulesMax bounds a credential's request rules
+	// (ADR-20261224200000 §3), SandboxCredentialRuleItemsMax a rule's
+	// methods, paths, query parameters and headers each, and
+	// SandboxCredentialRulePathMaxBytes a path or a value. The sealed set's
+	// size bounds them together.
+	SandboxCredentialRulesMax         = 16
+	SandboxCredentialRuleItemsMax     = 8
+	SandboxCredentialRulePathMaxBytes = 256
+	// SandboxForwardURLMaxBytes bounds where a forward sends requests (§6).
+	SandboxForwardURLMaxBytes = 512
 	// SandboxRegistryCredentialsMax bounds the project registry
 	// credentials one Docker session brokers (ADR-20261207161113 §12);
 	// they count toward SandboxCredentialsMax too.
@@ -14498,6 +14517,11 @@ var (
 	// AgentRunWorkspacesKept is how many kept workspaces an account may
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
+	// AgentRunCheckpointsMaxBytes caps all of one run's checkpoints together,
+	// compressed (ADR-20261224211500); past it the run takes no more. They
+	// must fit one input drive. An account keeps those of its newest
+	// AgentRunWorkspacesKept runs.
+	AgentRunCheckpointsMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 
 	// AgentMemoryFactsMax is how many facts an agent keeps for one tenant,
 	// and for the account's own runs (ADR-20261224201500); past it the fact
@@ -14714,6 +14738,14 @@ const (
 	SandboxJobPullRequestRecordDays            = 7
 	SandboxJobPullRequestClaimSeconds          = 30
 	SandboxJobPullRequestInfrastructureRetries = 1
+	// The email about a push branch or a schedule that starts to fail: how often
+	// apid looks for changes, the least time between two such emails for one
+	// branch, how long an attempt may take, and the attempts before it gives up.
+	SandboxJobFailureEmailCheckSeconds   = 60
+	SandboxJobFailureEmailSpacingSeconds = 6 * 3600
+	SandboxJobFailureEmailClaimSeconds   = 300
+	SandboxJobFailureEmailRetrySeconds   = 60
+	SandboxJobFailureEmailAttemptsMax    = 5
 	// Their GitHub Checks: how old an ended run may be to get its first one,
 	// the least time between two updates, and the attempts before githubd
 	// gives up while GitHub is down or when it refuses the Check.
@@ -14892,6 +14924,18 @@ const (
 	AgentMemoryCallTimeoutSeconds = 90
 	AgentMemoryQueryMaxBytes      = 256
 	AgentMemoryMatchesMax         = 20
+	// AgentRunCheckpointsMax caps a run's checkpoints, one per model call,
+	// and AgentRunCheckpointFreezeMaxMillis how long one may stop the
+	// harness; past it the run takes no more (ADR-20261224211500).
+	// AgentRunCheckpointSessionMaxMillis is how long a model call waits for
+	// the harness to write its session; past it that call has none.
+	AgentRunCheckpointsMax             = 500
+	AgentRunCheckpointFreezeMaxMillis  = 2000
+	AgentRunCheckpointSessionMaxMillis = 1000
+	// AgentRunCheckpointOverlapMaxMillis is how long a model call waits for
+	// the one before it to end; past it they overlap, and it gets no
+	// checkpoint.
+	AgentRunCheckpointOverlapMaxMillis = 100
 	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
 	// after its last message and holds AgentConversationMessagesMax messages,
 	// replies included; AgentConversationQueuedMax may wait behind a running
@@ -15306,6 +15350,40 @@ const (
 	AgentMissionParkedResumeBatch  = 32
 	AgentMissionParkedLeaseSeconds = 60
 	AgentMissionParkedAttempts     = 10
+	// Mission tasks (ADR-20261225073835). A task is one unit of max_jobs and
+	// counts toward AgentMissionWorkPerMinute; its messages share
+	// AgentMissionPostsMax with the mission's channel.
+	AgentMissionParticipantsMax     = 64
+	AgentMissionTaskBriefMaxBytes   = 16 << 10
+	AgentMissionTaskLabelsMax       = 8
+	AgentMissionTaskLabelMaxBytes   = 128
+	AgentMissionTaskNeedsMax        = 16
+	AgentMissionTaskSchemaMaxBytes  = 16 << 10
+	AgentMissionTaskMessageMaxChars = 10000 // a result's JSON too
+	AgentMissionTaskPlanMax         = 50
+	AgentMissionTaskAttempts        = 5
+	AgentMissionTaskDefaultLease    = 300  // seconds
+	AgentMissionTaskMinLease        = 30   // seconds
+	AgentMissionTaskMaxLease        = 3600 // seconds
+	AgentMissionTaskPageSize        = 100
+	AgentMissionFeedMaxWaitSeconds  = 25
+	// The feed shows a mission event once it is this old, so one that
+	// commits late is never skipped.
+	AgentMissionFeedSettleSeconds = 2
+	// The most one claim may report as its own cost.
+	AgentMissionReportedMaxCents = 1_000_000
+	// Hosted agents that take tasks (slice 3). A claim is held for the
+	// lease and renewed at a third of it, so a control plane that is down
+	// for a few minutes loses none. A worker refused for a passing reason,
+	// such as a full run queue, tries again after the retry time.
+	AgentMissionWorkerRunsMax      = 16
+	AgentMissionWorkerLeaseSeconds = 900
+	AgentMissionWorkerHoldSeconds  = 10
+	AgentMissionWorkerRetrySeconds = 300
+	AgentMissionWorkerBatch        = 16
+	AgentMissionWorkerRunBatch     = 64
+	// What a run is told of its task, within AgentRunPromptMaxBytes.
+	AgentMissionWorkerPromptBytes = 60 << 10
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act
@@ -15644,6 +15722,10 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// SandboxExpiringWarnSec is how long before an ephemeral session ends
+	// sandbox.expiring is published (ADR-20261224200000 §2); a session with
+	// a shorter idle timeout is warned at half of it.
+	SandboxExpiringWarnSec = 60
 	// SandboxRunningSqueezeSec is how often vmmd squeezes the balloon of a
 	// sandbox session that keeps running, when FAAS_SANDBOX_FREEZE_RECLAIM
 	// is on (ADR-20261205174347 §5.1). A session with a call in flight never
@@ -19595,6 +19677,16 @@ func FunctionExecutionLeaseDuration(plan Plan, foreground time.Duration) time.Du
 // whose setting is above one; the adapter then advertises that many slots
 // per worker.
 const FunctionConcurrencyEnv = "FAAS_FUNCTION_CONCURRENCY"
+
+// A function's image in code (ADR-20261225170000): the system packages and
+// commands a function may add to its runtime's base, on every plan. The app
+// layer limit bounds what they add.
+const (
+	FunctionImageMaxPackages     = 64
+	FunctionImagePackageMaxBytes = 128
+	FunctionImageMaxCommands     = 32
+	FunctionImageCommandMaxBytes = 4096
+)
 
 // FunctionWorkflowEnv marks a workflow function's build
 // (ADR-20261113120824 amendment 1): its adapter answers every request that is

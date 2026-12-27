@@ -64,6 +64,10 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
+	// model call and runs go back to one (ADR-20261224211500). Off until every
+	// agentd, schedd, vmmd and agent guest runs a release that takes them.
+	AgentRunCheckpoints = "agent_run_checkpoints"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -107,6 +111,12 @@ const (
 	// AgentMissionChannel lists and runs the mission channel tools
 	// (ADR-20261218143724 §4) for the accounts it releases.
 	AgentMissionChannel = "agent_mission_channel"
+	// AgentMissionTasks lets a mission start without a hosted agent and
+	// gives it participants and tasks (ADR-20261225073835 slices 1 and 2).
+	AgentMissionTasks = "agent_mission_tasks"
+	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
+	// (ADR-20261225073835 slice 3).
+	AgentMissionWorkers = "agent_mission_workers"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -367,6 +377,15 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224201500",
 		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunCheckpoints,
+		Label: "Rewind agent runs",
+		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with run checkpoints, and agentd has FAAS_AGENTD_RUN_CHECKPOINTS=1: otherwise no checkpoint is kept.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224211500",
+		Parent:    AgentRunWorkspaces,
 	},
 	{
 		Key:   AgentConversationTurns,
@@ -713,6 +732,26 @@ var catalog = []Spec{
 		ADR:         "ADR-20261218143724",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionTasks,
+		Label:       "Agent mission tasks",
+		Description: "Start a mission from the API or CLI without a hosted agent, add people, API keys and hosted apps to it, and give them numbered tasks to claim, discuss and settle (gregale agent mission start, join, invite, task). People in the mission's organization read it; an agent's key sees only missions it was added to. Agents report the cost of work outside Gregale, which counts toward the budget and is never billed. Needs agent_missions too. Off, the routes do not exist and missions are read per account; stored tasks are kept with their mission, and its cancel still ends them.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionWorkers,
+		Label:       "Hosted agents as mission workers",
+		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
 	},

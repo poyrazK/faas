@@ -63,10 +63,18 @@ var cliTreeVerbs = []string{
 	"undo",
 	// deny: refuse a hosted agent run's call (ADR-20261027090016 amendment 2).
 	"deny",
+	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
+	"rewind",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
 	"search",
+	// `agent mission task`: whoever claims a task holds it for a lease, and
+	// renews, releases or blocks it with a question a person answers. redact
+	// removes a message's text (ADR-20261225073835).
+	"claim", "renew", "release", "block", "comment", "answer", "redact",
+	// `agent mission finish` is the tool gregale_finish_mission.
+	"finish",
 	// `market unpublish` and `market refund` (ADR-20261224104108).
 	"unpublish", "refund",
 }
@@ -97,6 +105,8 @@ var cliTreeReadNouns = []string{
 	// `agent tests` shows a deployment's agent test cases; `agent test` runs
 	// them (ADR-20261223120000).
 	"tests",
+	// `agent mission participants` and `feed` (ADR-20261225073835).
+	"participants", "feed",
 }
 
 // Rule 6: hyphens only inside these compound words.

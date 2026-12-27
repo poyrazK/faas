@@ -83,6 +83,16 @@ visitor before each one, unless you mark it `readOnly`:
 user, and your tools in `tools.js` can then look up that person's own records.
 The README in your agent's directory covers both.
 
+**Use it in other places.** The same agent, with the same knowledge and caps,
+answers in Slack and Discord, and gives Claude, ChatGPT, Cursor and other AI
+apps what it knows ([how each one works](add-agent-to-site.md#slack)):
+
+```bash
+gregale agent connect slack
+gregale agent connect discord
+gregale agent connect mcp
+```
+
 **Keep it up to date.** New CLI versions bring a newer agent. In the agent's
 directory:
 

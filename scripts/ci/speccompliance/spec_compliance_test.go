@@ -691,6 +691,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"POST /v1/desktop-runs":                                               true, // ADR-20261215080439 amendment 7, dark behind FAAS_SANDBOX_DESKTOP_RUNS
 	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
 	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
 	"GET /v1/browser-recipes":                                             true,
@@ -740,6 +741,19 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-missions/{id}/cancel":                                 true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"POST /v1/agent-missions/{id}/budget":                                 true, // ADR-20261218143724 slice 1c, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/posts":                                   true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-missions":                                             true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/finish":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/participants":                            true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/participants":                           true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/participants/{name}":                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks":                                   true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks":                                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}":                          true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/messages":                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace
@@ -3456,6 +3470,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",
+		"AgentRunCheckpoints":           "HostedAgentRunCheckpoints",
 		"AgentRunEvent":                 "HostedAgentRunEvent",
 		"AgentRunEventList":             "HostedAgentRunEventList",
 		"AgentRunEventContent":          "HostedAgentRunEventContent",
@@ -3538,6 +3553,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		}
 		dtos[schemaName] = audienceDTOs[goName]
 	}
+
+	// adr: 20261225170000 — a function's image lives with its validation.
+	imageDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "function_image.go")})
+	if err != nil {
+		t.Fatalf("scan function image DTOs: %v", err)
+	}
+	if imageDTOs["FunctionImage"] == nil {
+		t.Fatal("missing function image DTO FunctionImage")
+	}
+	dtos["FunctionImage"] = imageDTOs["FunctionImage"]
 
 	var missingInSpec []string
 	for name := range dtos {
