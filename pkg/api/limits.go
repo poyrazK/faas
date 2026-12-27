@@ -15927,9 +15927,16 @@ const (
 	ExecutionCPUMillicoresDefault           = 250
 	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
 	ExecutionEphemeralDiskDefaultMB         = 64
-	ExecutionOutputDefaultBytes             = 256 << 10
-	ExecutionOutputMinBytes                 = 1 << 10
-	ExecutionOutputHardMaxBytes             = 16 << 20
+	// A Run below one CPU may use one full CPU while its VM starts and for
+	// this long afterwards (ADR-171 amendment 14): from the end of a restore,
+	// or from the start of a cold VM, whose guest boots in that time.
+	ExecutionStartupCPUBoost = time.Second
+	// schedd counts the extra CPU in the node ledger for this long: a slow
+	// start plus the boost. The count only steers placement.
+	ExecutionCPUBoostReservation = 5 * time.Second
+	ExecutionOutputDefaultBytes  = 256 << 10
+	ExecutionOutputMinBytes      = 1 << 10
+	ExecutionOutputHardMaxBytes  = 16 << 20
 	// Artifact metadata and base64 content share the existing output budget.
 	ExecutionArtifactMaxFiles       = 8
 	ExecutionArtifactMaxPathBytes   = 256
