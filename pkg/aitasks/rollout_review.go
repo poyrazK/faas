@@ -69,11 +69,12 @@ func (s *Store) BeginCall(ctx context.Context, k Scope, task string) (Dispatch, 
 }
 
 // Record completion separately from provider charges. A crash between
-// admission and settlement leaves an explicit blocker, never free traffic.
+// admission and settlement leaves an explicit blocker, never free traffic,
+// until CloseLostCalls closes the call with its spend marked uncertain.
 func (s *Store) FinishCall(ctx context.Context, k Scope, d Dispatch, status, admitted int) error {
 	return s.withRollout(ctx, k, measured(d.Arm), func(tx pgx.Tx, r Rollout) error {
 		cmd, err := tx.Exec(ctx, `UPDATE outbound_ai_rollout_calls SET status=CASE WHEN $4::int<>(SELECT count(*) FROM outbound_ai_rollout_charges WHERE call_id=$2) THEN 599 ELSE $3::int END,finished_at=clock_timestamp()
- WHERE rollout_id=$1 AND id=$2 AND finished_at IS NULL`, k.ID, d.ID, status, admitted)
+ WHERE rollout_id=$1 AND id=$2 AND (finished_at IS NULL OR status=$5)`, k.ID, d.ID, status, admitted, statusHostLost)
 		if err != nil || cmd.RowsAffected() == 0 {
 			return err
 		}
@@ -91,10 +92,10 @@ func (s *Store) FinishCall(ctx context.Context, k Scope, d Dispatch, status, adm
 		err = tx.QueryRow(ctx, `SELECT count(*) FROM (
  SELECT c.status,c.finished_at-c.started_at AS elapsed, c.id FROM outbound_ai_rollout_calls c
  JOIN outbound_ai_rollout_tasks t USING(rollout_id,task_id)
- WHERE c.rollout_id=$1 AND t.arm=$2 AND c.finished_at IS NOT NULL ORDER BY c.finished_at DESC LIMIT 10
+ WHERE c.rollout_id=$1 AND t.arm=$2 AND c.finished_at IS NOT NULL AND c.status<>$4 ORDER BY c.finished_at DESC LIMIT 10
  ) z WHERE status NOT BETWEEN 200 AND 299 OR elapsed > ($3::bigint * interval '1 millisecond')
  OR EXISTS(SELECT FROM outbound_ai_rollout_charges b WHERE b.call_id=z.id AND (b.uncertain OR b.failed))
- OR NOT EXISTS(SELECT FROM outbound_ai_rollout_charges b WHERE b.call_id=z.id)`, k.ID, d.Arm, r.Config.MaxP95MS).Scan(&bad)
+ OR NOT EXISTS(SELECT FROM outbound_ai_rollout_charges b WHERE b.call_id=z.id)`, k.ID, d.Arm, r.Config.MaxP95MS, statusHostLost).Scan(&bad)
 		if err != nil || bad < 3 {
 			return err
 		}
@@ -133,7 +134,7 @@ func measuredTasks(ctx context.Context, tx pgx.Tx, id string, out *Review) ([]Ta
 	rows, err := tx.Query(ctx, `WITH calls AS (
  SELECT c.id,c.task_id, c.finished_at IS NULL AS pending,count(b.lease_id) AS charges,
  coalesce(sum(b.attempts),0) AS attempts,count(*) FILTER(WHERE b.failed) AS failed,
- coalesce(sum(b.cost_millicents),0) AS spend, (coalesce(bool_or(b.uncertain),true) OR c.status=599) AS uncertain,
+ coalesce(sum(b.cost_millicents),0) AS spend, (coalesce(bool_or(b.uncertain),true) OR c.status IN(599,-1)) AS uncertain,
  bool_or(b.target_position>1) AS fallback
  FROM outbound_ai_rollout_calls c LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id
  WHERE c.rollout_id=$1 GROUP BY c.id)

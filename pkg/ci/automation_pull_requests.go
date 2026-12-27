@@ -20,6 +20,11 @@ type PullRequestState struct {
 	HeadRepository, BaseRepository     string
 	HeadRepositoryID, BaseRepositoryID int64
 	MergeCommitSHA                     string // Set only when GitHub confirms the pull request was merged.
+	// TestMergeSHA is the commit GitHub made to try the merge of an open pull
+	// request into its base branch, and Conflict says that merge failed. Neither
+	// is set while GitHub still works it out.
+	TestMergeSHA string
+	Conflict     bool
 }
 
 type AutomationPullRequestVerifier func(context.Context, GitHubBinding, int) (PullRequestState, error)

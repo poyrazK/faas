@@ -81,6 +81,7 @@ application idempotency when retrying an uncertain `COMMIT`.
 
 ## Related
 
+- [Handle several requests in one function call](functions-batching.md)
 - [Concurrent requests per worker](functions.md#concurrent-requests-per-worker)
 - [Database requests and cancellation](functions.md#database-requests-and-cancellation)
 - [Handler API](handler-api.md)

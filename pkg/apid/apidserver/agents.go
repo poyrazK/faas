@@ -57,7 +57,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
-		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys).WithMarketReleased(s.marketReleased)
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
@@ -80,6 +80,23 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			return false
 		}
 		return s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(acct, app))
+	}
+	h.MissionTasksReleased = func(r *http.Request, acct state.Account) bool {
+		return s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct))
+	}
+	h.MissionTaskToolsReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissionTasks, appFlagSubject(acct, app))
+	}
+	h.MissionWorkerAccount = func(ctx context.Context, accountID string) (state.Account, bool, error) {
+		acct, err := s.store.AccountByID(ctx, accountID)
+		if errors.Is(err, state.ErrNotFound) {
+			return acct, false, nil
+		}
+		return acct, err == nil && acct.Active() && s.agentStepsAllowed(acct) && s.platformFlagEnabled(platformflags.AgentMissionWorkers, acct), err
 	}
 	// ADR-20261218143724 §2: the agent directory has its own flag.
 	h.DirectoryReleased = func(ctx context.Context, acct state.Account, appID string) bool {
@@ -259,6 +276,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
+	// ADR-20261224211500: likewise their checkpoints, and going back to one.
+	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
 	if conversations, ok := h.Store.(agents.ConversationStore); ok {
 		h.Conversations = conversations
 	}
@@ -319,6 +339,15 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 	return s.agentAPI, true
 }
 
+// agentRoute serves an agent route of the configured handler.
+func (s *server) agentRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
 // agentMissionRoute serves an owner mission route once the agent_missions
 // flag is on for the account and the organization the request acts under
 // (ADR-20261218143724 slice 1b). Before that the routes do not exist.
@@ -332,6 +361,24 @@ func (s *server) agentMissionRoute(serve func(*agents.Handler, http.ResponseWrit
 			serve(h, w, r, acct)
 		}
 	}
+}
+
+// agentMissionTaskRoute serves a mission task route once the
+// agent_mission_tasks flag is on too (ADR-20261225073835).
+func (s *server) agentMissionTaskRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentMissionRoute(func(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "mission tasks are not available for this account"))
+			return
+		}
+		serve(h, w, r, acct)
+	})
+}
+
+// startAgentMission starts a mission in the organization the request acts
+// under.
+func startAgentMission(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h.StartMission(w, r, acct, requestOrgID(r))
 }
 
 // agentDirectoryRoute serves an owner directory route once the
@@ -541,6 +588,24 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunEvents(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailures(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailures(w, r, acct)
+	}
+}
+
+func (s *server) explainAgentFailure(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ExplainFailure(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailureExplanations(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailureExplanations(w, r, acct)
 	}
 }
 

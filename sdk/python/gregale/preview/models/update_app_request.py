@@ -140,6 +140,7 @@ if TYPE_CHECKING:
     from ..models.app_deploy_settings_condition import AppDeploySettingsCondition
     from ..models.before_checkpoint_hook import BeforeCheckpointHook
     from ..models.declared_route import DeclaredRoute
+    from ..models.function_image import FunctionImage
     from ..models.pre_auth_rate_limit_config import PreAuthRateLimitConfig
     from ..models.profiling_config import ProfilingConfig
     from ..models.public_auth_block import PublicAuthBlock
@@ -287,6 +288,9 @@ class UpdateAppRequest:
     function_concurrency: int | None | Unset = UNSET
     """Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per
     worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy."""
+    function_image: FunctionImage | Unset = UNSET
+    """What a function adds to its runtime's base image. Packages install first, then the commands run in order, as
+    root in the build, before the function's source is copied in."""
     function_callables: None | Unset | UpdateAppRequestFunctionCallablesType0 = UNSET
     """Replaces the names a function's typed client may call and their app slugs; {} clears them. Takes effect on
     the next deploy as GREGALE_FUNCTIONS. Function apps only."""
@@ -338,6 +342,10 @@ class UpdateAppRequest:
     change."""
     revision_pin_ttl_seconds: int | None | Unset = UNSET
     """Set the revision pin window in seconds; zero disables future retention. Omit for no change."""
+    old_tab_protection: bool | None | Unset = UNSET
+    """Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for
+    revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for
+    no change."""
     release_policy: (
         None
         | Unset
@@ -670,6 +678,10 @@ class UpdateAppRequest:
         else:
             function_concurrency = self.function_concurrency
 
+        function_image: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.function_image, Unset):
+            function_image = self.function_image.to_dict()
+
         function_callables: dict[str, Any] | None | Unset
         if isinstance(self.function_callables, Unset):
             function_callables = UNSET
@@ -791,6 +803,12 @@ class UpdateAppRequest:
             revision_pin_ttl_seconds = UNSET
         else:
             revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
+
+        old_tab_protection: bool | None | Unset
+        if isinstance(self.old_tab_protection, Unset):
+            old_tab_protection = UNSET
+        else:
+            old_tab_protection = self.old_tab_protection
 
         release_policy: None | str | Unset
         if isinstance(self.release_policy, Unset):
@@ -1043,6 +1061,8 @@ class UpdateAppRequest:
             field_dict["request_timeout_s"] = request_timeout_s
         if function_concurrency is not UNSET:
             field_dict["function_concurrency"] = function_concurrency
+        if function_image is not UNSET:
+            field_dict["function_image"] = function_image
         if function_callables is not UNSET:
             field_dict["function_callables"] = function_callables
         if function_input_schema is not UNSET:
@@ -1079,6 +1099,8 @@ class UpdateAppRequest:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1146,6 +1168,7 @@ class UpdateAppRequest:
         from ..models.app_deploy_settings_condition import AppDeploySettingsCondition
         from ..models.before_checkpoint_hook import BeforeCheckpointHook
         from ..models.declared_route import DeclaredRoute
+        from ..models.function_image import FunctionImage
         from ..models.pre_auth_rate_limit_config import PreAuthRateLimitConfig
         from ..models.profiling_config import ProfilingConfig
         from ..models.public_auth_block import PublicAuthBlock
@@ -1714,6 +1737,13 @@ class UpdateAppRequest:
 
         function_concurrency = _parse_function_concurrency(d.pop("function_concurrency", UNSET))
 
+        _function_image = d.pop("function_image", UNSET)
+        function_image: FunctionImage | Unset
+        if isinstance(_function_image, Unset):
+            function_image = UNSET
+        else:
+            function_image = FunctionImage.from_dict(_function_image)
+
         def _parse_function_callables(data: object) -> None | Unset | UpdateAppRequestFunctionCallablesType0:
             if data is None:
                 return data
@@ -1949,6 +1979,15 @@ class UpdateAppRequest:
             return cast(int | None | Unset, data)
 
         revision_pin_ttl_seconds = _parse_revision_pin_ttl_seconds(d.pop("revision_pin_ttl_seconds", UNSET))
+
+        def _parse_old_tab_protection(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        old_tab_protection = _parse_old_tab_protection(d.pop("old_tab_protection", UNSET))
 
         def _parse_release_policy(
             data: object,
@@ -2353,6 +2392,7 @@ class UpdateAppRequest:
             retry_policy=retry_policy,
             request_timeout_s=request_timeout_s,
             function_concurrency=function_concurrency,
+            function_image=function_image,
             function_callables=function_callables,
             function_input_schema=function_input_schema,
             request_rate_limit_rps=request_rate_limit_rps,
@@ -2371,6 +2411,7 @@ class UpdateAppRequest:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             min_instances=min_instances,

@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
 var (
@@ -186,6 +187,13 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// Memory has the version's runs remember (ADR-20261224201500); nil is
+	// off.
+	Memory *api.AgentMemory `json:",omitempty"`
+	// Checkpoints also keeps the workspace before each model call, so a
+	// follow-up run may go back to one. Needs KeepWorkspace. omitempty keeps
+	// the digest of the versions stored before it.
+	Checkpoints bool `json:",omitempty"`
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`
@@ -229,8 +237,13 @@ type Run struct {
 	Context      *RunContext
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
-	ContinuedFrom     string
+	ContinuedFrom string
+	// ContinuedFromStep is the step of that run it went back to; nil: it
+	// continues from the end (ADR-20261224211500).
+	ContinuedFromStep *int
 	Workspace         *Workspace
+	// NoResult: it succeeded without a result.json or an output file.
+	NoResult          bool
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -294,6 +307,9 @@ type Admission struct {
 	// (ADR-20261223080000). Its version, tenant, checkout and delivery
 	// target come from that run, and its inputs too unless Inputs is set.
 	ContinueFrom string
+	// FromStep takes that run back to one of its checkpoints; nil continues
+	// from its end (ADR-20261224211500).
+	FromStep *int
 	// FollowUp continues the last run of the same version about the same
 	// GitHub target and commit, if its workspace is kept
 	// (ADR-20261225190000). Without one the run starts afresh.
@@ -310,6 +326,12 @@ type Admission struct {
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
 	Issue *IssueLink
+	// MissionTask links a run to the mission task claim it works on
+	// (ADR-20261225073835 §5).
+	MissionTask *MissionTaskLink
+	// Failure links a run to the failure group it explains
+	// (ADR-20261224201600).
+	Failure *FailureLink
 	// Customer is set when the tenant starts the run itself, with its own
 	// token (ADR-20261222164500 §7).
 	Customer *CustomerStart
@@ -354,6 +376,10 @@ type Store struct {
 	payloads agentpayload.Keys
 	pool     *pgxpool.Pool
 	q        *sqlc.Queries
+	// market charges for skills sold on the marketplace.
+	market *marketstore.Store
+	// marketReleased: see WithMarketReleased.
+	marketReleased func(ctx context.Context, accountID string) bool
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
 	// chainHash: see WithA2AChainHash.
@@ -391,8 +417,17 @@ func (s *Store) WithSandboxEphemeralDetach(on bool) *Store {
 	return s
 }
 
+// WithMarketReleased names the accounts that may buy and sell on the
+// marketplace; without it every account may. Startup only.
+func (s *Store) WithMarketReleased(released func(ctx context.Context, accountID string) bool) *Store {
+	s.marketReleased = released
+	return s
+}
+
 // New returns a store over pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, q: sqlc.New()} }
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool, q: sqlc.New(), market: marketstore.New(pool)}
+}
 
 // CreateAgent creates an agent with its first version.
 func (s *Store) CreateAgent(ctx context.Context, accountID, name, description string, spec VersionSpec, maxAgents int) (Agent, Version, error) {
@@ -511,6 +546,12 @@ func (s *Store) versionParams(ctx context.Context, tx pgx.Tx, accountID string, 
 			return none, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var memory []byte
+	if spec.Memory != nil {
+		if memory, err = json.Marshal(spec.Memory); err != nil {
+			return none, fmt.Errorf("encode memory: %w", err)
+		}
+	}
 	var rollout []byte
 	if spec.Rollout != nil {
 		if rollout, err = json.Marshal(spec.Rollout); err != nil {
@@ -528,6 +569,7 @@ func (s *Store) versionParams(ctx context.Context, tx pgx.Tx, accountID string, 
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
+		Checkpoints: spec.Checkpoints, Memory: memory,
 		Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	}, nil
 }
@@ -676,7 +718,8 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if _, err := s.q.MarkAgentDeleted(ctx, tx, sqlc.MarkAgentDeletedParams{AgentID: agent.ID, AccountID: accountID}); err != nil {
 			return fmt.Errorf("delete agent: %w", err)
 		}
-		return nil
+		_, err = s.forget(ctx, tx, accountID, agent.ID, MemoryTenant{})
+		return err
 	})
 }
 
@@ -708,12 +751,27 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			}
 		}
 		if a.ContinueFrom != "" {
+			if a.FromStep != nil {
+				if from.available, err = s.checkpointAvailable(ctx, tx, a); err != nil {
+					return err
+				}
+			}
 			if err := from.apply(&a); err != nil {
 				return err
 			}
 		}
 		if a.Issue != nil {
 			active, err := s.checkIssueRun(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			if active != "" {
+				id, existing = active, true
+				return nil
+			}
+		}
+		if a.Failure != nil {
+			active, err := s.checkFailureRun(ctx, tx, a)
 			if err != nil {
 				return err
 			}
@@ -773,7 +831,7 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
@@ -1134,6 +1192,13 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	var memory *api.AgentMemory
+	if len(row.Memory) > 0 {
+		memory = &api.AgentMemory{}
+		if err := json.Unmarshal(row.Memory, memory); err != nil {
+			return Version{}, fmt.Errorf("decode memory: %w", err)
+		}
+	}
 	return Version{
 		Version: int(row.Version),
 		VersionSpec: VersionSpec{
@@ -1141,7 +1206,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ResultSchema: row.ResultSchema,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1177,7 +1242,11 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
-	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
+	run.ContinuedFrom, run.Workspace, run.NoResult = row.ContinuedFrom, workspaceFrom(row), row.NoResult
+	if row.ContinuedFromStep.Valid {
+		step := int(row.ContinuedFromStep.Int32)
+		run.ContinuedFromStep = &step
+	}
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

@@ -116,6 +116,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("registries_egress", j.egress)
 	s.check("idle_freeze_and_thaw", j.freezeAndThaw)
 	s.check("persist_and_restore_workspace", j.persistAndRestore)
+	s.check("folder_save_and_mount", j.folderMount)
 	s.check("private_preview_port", j.previewPort)
 	s.check("file_links", j.fileLinks)
 	s.check("workspace_sync", j.workspaceSync)
@@ -501,6 +502,50 @@ func (j *sandboxJourney) persistAndRestore(t *testing.T) {
 		t.Errorf("the restored session reads %q (exit %d), want persisted", out.Stdout, out.ExitCode)
 	}
 	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+second, nil, j.key)
+}
+
+// folderMount saves one folder and mounts it in a second session as a private
+// copy (ADR-20261225190000): links and modes survive, a write in the copy does
+// not reach a second mount, and a directory that holds files is refused.
+func (j *sandboxJourney) folderMount(t *testing.T) {
+	j.mustRun(t, "", "mkdir -p /workspace/deps/bin && echo saved > /workspace/deps/lib.txt && chmod 750 /workspace/deps/lib.txt && ln -sf ../lib.txt /workspace/deps/bin/lib && echo other > /workspace/outside.txt")
+	res := j.data(http.MethodPost, j.id, j.token, "/workspace:persist", nil, map[string]any{"path": "/workspace/deps"})
+	if res.err == nil && problemCode(res.body) == "sandbox_unsupported" {
+		t.Skipf("persisted workspaces are switched off on this installation: %s", tail(string(res.body), 300))
+	}
+	var snap struct {
+		SnapshotID string `json:"snapshot_id"`
+	}
+	if res.err != nil || res.status/100 != 2 || json.Unmarshal(res.body, &snap) != nil || snap.SnapshotID == "" {
+		t.Fatalf("save the folder: %s", j.tg.redact(res.String()))
+	}
+	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandbox-snapshots/"+snap.SnapshotID, nil, j.key) })
+	second := j.createSession(t, map[string]any{})
+	defer j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+second, nil, j.key)
+	token := j.waitReady(t, second)
+	mount := func(path string) httpResult {
+		return j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+second+"/folders",
+			map[string]any{"snapshot_id": snap.SnapshotID, "path": path}, j.key)
+	}
+	if res := mount("/workspace/a/deps"); res.err != nil || res.status != http.StatusCreated {
+		t.Fatalf("mount the folder: %s", j.tg.redact(res.String()))
+	}
+	got := j.mustRunIn(t, second, token, "cd /workspace/a/deps && cat bin/lib && stat -c %a lib.txt && ls /workspace && echo changed > lib.txt")
+	if strings.Join(strings.Fields(got), " ") != "saved 750 a" {
+		t.Errorf("the mounted folder reads %q, want its file through the link, mode 750 and nothing else in /workspace", got)
+	}
+	if res := mount("/workspace/b"); res.err != nil || res.status != http.StatusCreated {
+		t.Fatalf("mount the folder again: %s", j.tg.redact(res.String()))
+	}
+	if got := j.mustRunIn(t, second, token, "cat /workspace/b/lib.txt"); got != "saved" {
+		t.Errorf("a second mount reads %q after a write in the first, want saved", got)
+	}
+	if res := mount("/workspace/b"); problemCode(res.body) != "sandbox_directory_not_empty" {
+		t.Errorf("mount over files: %s, want sandbox_directory_not_empty", j.tg.redact(res.String()))
+	}
+	if got := j.mustRunIn(t, second, token, "ls -A /workspace"); strings.Join(strings.Fields(got), " ") != "a b" {
+		t.Errorf("/workspace holds %q after a refused mount, want a and b", got)
+	}
 }
 
 // previewPort: a private port answers through its preview URL with its

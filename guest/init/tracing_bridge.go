@@ -228,6 +228,12 @@ func tracingEnvAtPaths(env []string, cfg *api.TracingConfig, nodePath, pythonPat
 	env = setEnvValue(env, "OTEL_TRACES_EXPORTER", "otlp")
 	env = setEnvValue(env, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", api.TraceLocalEndpoint+api.TraceLocalTracesPath)
 	env = setEnvValue(env, "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+	// Send before an idle VM is paused, not up to 5 s later.
+	for _, key := range []string{"OTEL_BSP_SCHEDULE_DELAY", "OTEL_BLRP_SCHEDULE_DELAY"} {
+		if !hasEnvKey(env, key) {
+			env = setEnvValue(env, key, strconv.Itoa(api.TraceFlushDelayMillis))
+		}
+	}
 	// The bootstraps start an SDK only when this is set.
 	env = setEnvValue(env, "FAAS_TRACING_ENABLED", "1")
 	switch {

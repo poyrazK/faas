@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,10 +36,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/miekg/dns"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/desktoprun"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -415,6 +418,46 @@ const (
 		`o.textContent=document.title='in:'+v.length+':'+[...v].reduce((n,c)=>n+c.charCodeAt(0),0)}</script>`
 )
 
+// serveOneCallDNS answers example.com on the tenant bridge, where
+// gatewayd-internal's web-session resolver listens in production; this test runs
+// no gatewayd. A mock rule answers only a name the session can resolve
+// (ADR-20261214102716), and nothing connects to the address.
+func serveOneCallDNS(t *testing.T) {
+	t.Helper()
+	addr := net.JoinHostPort(netns.DefaultHostBridgeIP.String(), strconv.Itoa(netns.SandboxWebDNSPort))
+	packet, err := net.ListenPacket("udp", addr)
+	if err != nil {
+		t.Fatalf("serve the guests' DNS: %v", err)
+	}
+	server := &dns.Server{PacketConn: packet, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		res := new(dns.Msg)
+		res.SetReply(req)
+		if q := req.Question; len(q) != 1 || !strings.EqualFold(q[0].Name, "example.com.") {
+			res.Rcode = dns.RcodeNameError
+		} else if q[0].Qtype == dns.TypeA {
+			res.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+				A: net.IPv4(192, 0, 2, 10)}}
+		}
+		_ = w.WriteMsg(res)
+	})}
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() { _ = packet.Close() })
+}
+
+// makeOneCallIntegration is an Anthropic integration for apid to find; the
+// test plays the model, so nothing is called through it.
+func makeOneCallIntegration(t *testing.T, ctx context.Context, d *desktopTool, name string) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := d.h.Pool.Exec(ctx, `INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst,
+		max_in_flight, request_timeout_ms, enabled, provider_auth_mode, allowed_methods, allowed_path_prefixes, credential_source, owner_kind, ai_provider)
+		VALUES ($1, $2, $3, 'https://api.example.com', sha256(convert_to($3, 'UTF8')), 1, 1, 1, 1000, true, 'managed', ARRAY['POST']::text[],
+		ARRAY['/v1']::text[], 'customer_sealed', 'customer', 'anthropic')`, id, d.account, name); err != nil {
+		t.Fatalf("make an AI integration: %v", err)
+	}
+	return id
+}
+
 // runOneCallBrowserRun opens a session and its run in one call (§6), signs in
 // with a typed credential, and checks that the session closed with the run
 // and that its recording is stored encrypted and reads back
@@ -422,13 +465,7 @@ const (
 func runOneCallBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, root, view string) {
 	t.Helper()
 	const password = "one-call-&<9"
-	integration := uuid.NewString()
-	if _, err := d.h.Pool.Exec(ctx, `INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst,
-		max_in_flight, request_timeout_ms, enabled, provider_auth_mode, allowed_methods, allowed_path_prefixes, credential_source, owner_kind, ai_provider)
-		VALUES ($1, $2, $3, 'https://api.example.com', sha256(convert_to($3, 'UTF8')), 1, 1, 1, 1000, true, 'managed', ARRAY['POST']::text[],
-		ARRAY['/v1']::text[], 'customer_sealed', 'customer', 'anthropic')`, integration, d.account, "one-call-"+view); err != nil {
-		t.Fatalf("make an AI integration: %v", err)
-	}
+	integration := makeOneCallIntegration(t, ctx, d, "one-call-"+view)
 	raw, err := d.http(ctx, http.MethodPost, "/v1/browser-runs", map[string]any{"start_url": oneCallPageURL, "goal": "sign in", "view": view,
 		"integration_id": integration, "model": "scripted", "record": true,
 		"credentials": []map[string]any{{"use": "type", "name": "shop", "hosts": []string{"example.com"}, "value": password}},
@@ -589,7 +626,7 @@ func TestMetalBrowserRun(t *testing.T) {
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_AGENTD_SANDBOXES=1", "FAAS_AGENTD_SANDBOX_WORKSPACES=1",
 		"FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1",
 		"FAAS_SANDBOX_BROWSER=1", "FAAS_SANDBOX_BROWSER_ACTIONS_API=1", "FAAS_SANDBOX_BROWSER_LIVE=1", "FAAS_SANDBOX_BROWSER_HELP=1",
-		"FAAS_SANDBOX_BROWSER_REQUEST_RULES=1", "FAAS_SANDBOX_BROWSER_TYPE_SECRET=1", "FAAS_SANDBOX_BROWSER_RECORDING=1",
+		"FAAS_SANDBOX_BROWSER_REQUEST_RULES=1", "FAAS_SANDBOX_CREDENTIALS=1", "FAAS_SANDBOX_BROWSER_TYPE_SECRET=1", "FAAS_SANDBOX_BROWSER_RECORDING=1",
 		"FAAS_SANDBOX_BROWSER_RECORDING_SEALED=1",
 		"FAAS_SANDBOX_BROWSER_RUNS=1", "FAAS_AGENTD_SANDBOX_BROWSER_RUNS=1")
 	pool := pgtest.OpenMigrated(t)
@@ -620,6 +657,7 @@ func TestMetalBrowserRun(t *testing.T) {
 	if _, err := d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+id, nil, http.StatusOK); err != nil {
 		t.Errorf("close the session: %v", err)
 	}
+	serveOneCallDNS(t)
 	for _, view := range api.SandboxBrowserRunViews {
 		runOneCallBrowserRun(t, ctx, d, root, view)
 	}

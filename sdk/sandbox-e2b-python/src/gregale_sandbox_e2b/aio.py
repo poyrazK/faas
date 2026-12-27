@@ -21,12 +21,13 @@ import concurrent.futures
 import functools
 import inspect
 import threading
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Union
 
 from .commands import CommandHandle, Commands, Pty
 from .filesystem import WatchHandle
 from .sandbox import CheckpointInfo, Sandbox, SandboxPaginator, _kill_quietly
 from .syncwatch import SyncWatch
+from .template import Template
 from .volume import Volume
 
 # Commands followed with wait() hold a thread each until they end, so the
@@ -82,8 +83,10 @@ async def _call(fn: Callable[..., Any], *args: Any, on_cancel: Optional[Callable
 
 
 def _close_started(result: Any) -> None:
-    """Closes the sessions a cancelled create, create_many or fork started."""
-    _kill_quietly(result if isinstance(result, list) else [result])
+    """Closes the sessions a cancelled create, create_many or fork started,
+    never one get_or_create found open."""
+    started = result if isinstance(result, list) else [result]
+    _kill_quietly([s for s in started if not getattr(s, "_reused", False)])
 
 
 def _wrap(value: Any) -> Any:
@@ -218,12 +221,21 @@ class AsyncSandbox(_AsyncProxy):
         return self._sync.sandbox_id
 
     @classmethod
-    async def create(cls, template: Optional[str] = None, **opts: Any) -> "AsyncSandbox":
+    async def create(cls, template: Union[str, Template, None] = None, **opts: Any) -> "AsyncSandbox":
         """Creates a session and waits until it runs; Sandbox.create's options."""
         return cls._of(await _call(Sandbox.create, template, on_cancel=_close_started, **opts))
 
     @classmethod
-    async def create_many(cls, count: int, template: Optional[str] = None, **opts: Any) -> List["AsyncSandbox"]:
+    async def get_or_create(cls, name: str, template: Union[str, Template, None] = None, **opts: Any) -> "AsyncSandbox":
+        """Gregale only: the open session of this name, or a new one; Sandbox.get_or_create."""
+        return cls._of(await _call(Sandbox.get_or_create, name, template, on_cancel=_close_started, **opts))
+
+    async def set_lifetime(self, lifetime: float) -> None:
+        """Gregale only: moves the session's end; Sandbox.set_lifetime."""
+        await _call(self._sync.set_lifetime, lifetime)
+
+    @classmethod
+    async def create_many(cls, count: int, template: Union[str, Template, None] = None, **opts: Any) -> List["AsyncSandbox"]:
         """Gregale only: count sessions alike in one request; Sandbox.create_many."""
         return [cls._of(s) for s in await _call(Sandbox.create_many, count, template, on_cancel=_close_started, **opts)]
 
@@ -332,3 +344,23 @@ class AsyncVolume:
     @staticmethod
     async def delete(name: str, **opts: Any) -> bool:
         return await _call(Volume.delete, name, **opts)
+
+
+class AsyncTemplate(Template):
+    """Template's builder, with its API calls as coroutines."""
+
+    @staticmethod
+    async def build(template: Template, name: str, **opts: Any) -> Dict[str, Any]:  # type: ignore[override]
+        return await _call(Template.build, template, name, **opts)
+
+    @staticmethod
+    async def list(**opts: Any) -> List[Dict[str, Any]]:  # type: ignore[override]
+        return await _call(Template.list, **opts)
+
+    @staticmethod
+    async def exists(name: str, **opts: Any) -> bool:  # type: ignore[override]
+        return await _call(Template.exists, name, **opts)
+
+    @staticmethod
+    async def delete(name: str, **opts: Any) -> bool:  # type: ignore[override]
+        return await _call(Template.delete, name, **opts)

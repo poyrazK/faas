@@ -64,8 +64,12 @@ type SandboxStore interface {
 	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
 	SweepableSandboxSnapshots(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableSandboxSnapshot, error)
 	RecordSandboxUsage(ctx context.Context, id, token string, u agentstore.SandboxUsage) (bool, error)
+	RecordSandboxTelemetry(ctx context.Context, id, token string, r agentstore.SandboxReading) (int, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
+	// WarnSandboxExpiring publishes sandbox.expiring once per end
+	// (ADR-20261224200000 §2).
+	WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error
 	// Persistent sessions (ADR-20261122132055).
 	BeginSandboxPause(ctx context.Context, id, token string) error
 	CancelSandboxPause(ctx context.Context, id, token string, frozen bool) error
@@ -417,6 +421,9 @@ type session struct {
 	inFlight     int
 	lastActivity time.Time
 	lease        agentstore.SandboxLease
+	// warnedEnds are the ends sandbox.expiring was last published for, by
+	// reason.
+	warnedEnds map[string]time.Time
 	// end is the decided terminal state and outcome, once there is one.
 	end *sessionEnd
 	// persists maps each workspace persist's request to the snapshot
@@ -597,11 +604,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
-		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
-		BrowserPaymentFrames: claim.Browser && claim.PaymentFrames,
-		BrowserDialogs:       sandboxDialogs(claim),
-		BrowserRequestRules:  sandboxRequestRules(claim),
-		Docker:               claim.Docker,
+		BrowserCaptureBodies:  claim.Browser && claim.CaptureBodies,
+		BrowserPaymentFrames:  claim.Browser && claim.PaymentFrames,
+		BrowserSignedRequests: claim.Browser && claim.SignedRequests,
+		BrowserDialogs:        sandboxDialogs(claim),
+		BrowserRequestRules:   sandboxRequestRules(claim),
+		Docker:                claim.Docker,
 	}
 	if start.PrivateDomains, err = s.store.SandboxPrivateDomains(ctx, claim.ID); err != nil {
 		s.log.Warn("agentd: sandbox start waits for its private access", "sandbox_id", claim.ID, "err", err)
@@ -964,7 +972,13 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
 				if ss.claim.CheckpointID != "" {
-					s.metrics.checkpointStarted(checkpointStartOutcome(ss.claim, ss.warmth, placed.GetNodeId(), ev.GetBooted().GetMethod()))
+					outcome := checkpointStartOutcome(ss.claim, ss.warmth, placed.GetNodeId(), ev.GetBooted().GetMethod())
+					s.metrics.checkpointStarted(outcome)
+					if outcome == forkCold {
+						// vmmd's journal on the node has the reason, under the instance.
+						s.log.Warn("agentd: checkpoint start cold-booted instead of restoring", "sandbox_id", ss.claim.ID,
+							"checkpoint_id", ss.claim.CheckpointID, "node", placed.GetNodeId(), "instance", placed.GetInstance())
+					}
 				}
 				source := sandboxStartSource(ss.claim)
 				if ss.warmth.Tool {
@@ -1175,6 +1189,9 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			}
 			continue
 		}
+		if ready {
+			s.warnExpiring(ctx, ss, now, idle, lease)
+		}
 		switch {
 		case !now.Before(lease.ExpiresAt):
 			if ss.decide(agentstore.SandboxExpired, sandboxOutcomeLifetime, "the session reached its lifetime") {
@@ -1188,6 +1205,58 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			sendFreeze()
 		}
 	}
+}
+
+// warnExpiring publishes sandbox.expiring once an ephemeral session's end is
+// near (ADR-20261224200000 §2): its lifetime, and its idle timeout when that
+// comes first. A call or a longer lifetime moves the end, which is then
+// warned about again.
+func (s *Sandboxes) warnExpiring(ctx context.Context, ss *session, now time.Time, idle time.Duration, lease agentstore.SandboxLease) {
+	for _, e := range expiringEnds(now, idle, lease) {
+		ss.mu.Lock()
+		// The idle end is recomputed from a clock each tick, so the same end
+		// is one within a second of it.
+		known := ss.end != nil || e.at.Sub(ss.warnedEnds[e.reason]).Abs() < time.Second
+		ss.mu.Unlock()
+		if known {
+			continue
+		}
+		if err := s.store.WarnSandboxExpiring(ctx, ss.claim.ID, ss.claim.LeaseToken, e.reason, e.at); err != nil {
+			// The next tick tries again; the session's end does not wait for it.
+			s.log.Warn("agentd: warn of a sandbox's end", "sandbox_id", ss.claim.ID, "err", err)
+			return
+		}
+		ss.mu.Lock()
+		if ss.warnedEnds == nil {
+			ss.warnedEnds = map[string]time.Time{}
+		}
+		ss.warnedEnds[e.reason] = e.at
+		ss.mu.Unlock()
+	}
+}
+
+// expiringEnd is one end a session is near, and its outcome.
+type expiringEnd struct {
+	at     time.Time
+	reason string
+}
+
+// expiringEnds are the session's ends that are due a warning. A near idle end
+// does not hide the lifetime's: each call moves the first, never the second.
+// An idle end past the lifetime cannot happen.
+func expiringEnds(now time.Time, idle time.Duration, lease agentstore.SandboxLease) []expiringEnd {
+	const warn = api.SandboxExpiringWarnSec * time.Second
+	var out []expiringEnd
+	near := func(at time.Time, ahead time.Duration, reason string) {
+		if left := at.Sub(now); left > 0 && left <= ahead {
+			out = append(out, expiringEnd{at, reason})
+		}
+	}
+	near(lease.ExpiresAt, warn, sandboxOutcomeLifetime)
+	if t := lease.IdleTimeout; t > 0 && now.Add(t-idle).Before(lease.ExpiresAt) {
+		near(now.Add(t-idle), min(warn, t/2), sandboxOutcomeIdle)
+	}
+	return out
 }
 
 // pauseTimeout is how long agentd waits for a pause: longer for a session
@@ -1764,11 +1833,14 @@ func (s *Sandboxes) checkpointWarmth(ctx context.Context, claim agentstore.Sandb
 
 // checkpointStartOutcome is how a session from a checkpoint started:
 // restored on the capture's node, on a warm node, on another node from the
-// shared store, or cold-booted.
+// shared store, booted from the disk alone because the start asked for that,
+// or cold-booted because its memory did not restore.
 func checkpointStartOutcome(claim agentstore.SandboxClaim, w agentstore.SandboxCheckpointWarmth, node, method string) string {
 	switch outcome := forkStartOutcome(claim, node, method); {
 	case outcome == forkRemote && slices.Contains(w.Nodes, node):
 		return checkpointStartWarm
+	case outcome == forkCold && claim.DiskOnly:
+		return checkpointStartDiskOnly
 	default:
 		return outcome
 	}
@@ -1815,7 +1887,8 @@ func (s *Sandboxes) recordUsage(ctx context.Context, ss *session, u *scheddpb.Ag
 	usage := agentstore.SandboxUsage{Usage: agentstore.Usage{Method: int(u.GetMethod()), Samples: int(u.GetSamples()),
 		ExpectedSamples: int(u.GetExpectedSamples()), MeasuredMillis: u.GetMeasuredMs(), PausedMillis: u.GetPausedMs(),
 		PrivateMBMillis: u.GetPrivateMbMs(), UnpausedPrivateMBMillis: u.GetUnpausedPrivateMbMs(), BillableMBMillis: u.GetBillableMbMs(),
-		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot()}, FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal()}
+		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot()}, FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal(),
+		Reattached: ss.claim.Reattach != nil}
 	ss.mu.Lock()
 	prev := ss.usage
 	if usage.MeasuredMillis >= prev.MeasuredMillis {
@@ -1827,6 +1900,23 @@ func (s *Sandboxes) recordUsage(ctx context.Context, ss *session, u *scheddpb.Ag
 	}
 	if _, err := s.store.RecordSandboxUsage(ctx, ss.claim.ID, ss.claim.LeaseToken, usage); err != nil {
 		s.log.Warn("agentd: record sandbox usage", "sandbox_id", ss.claim.ID, "err", err)
+	}
+	s.recordTelemetry(ctx, ss, u.GetReading())
+}
+
+// recordTelemetry queues the session's reading for the account's
+// OpenTelemetry destinations, if it has any (ADR-20261226103000 §2). A
+// failed write loses one minute's reading, never the session.
+func (s *Sandboxes) recordTelemetry(ctx context.Context, ss *session, r *scheddpb.SandboxReading) {
+	if r == nil {
+		return
+	}
+	if _, err := s.store.RecordSandboxTelemetry(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxReading{At: r.GetAt().AsTime(),
+		StartedAt: r.GetStartedAt().AsTime(), CPUPercent: r.GetCpuPercent(), CPUPeakPercent: r.GetCpuPeakPercent(), VCPUs: int(r.GetVcpus()),
+		MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(), DiskUsedBytes: r.GetDiskUsedBytes(),
+		DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes(),
+		CPUMissing: r.GetCpuMissing(), MemoryMissing: r.GetMemoryMissing()}); err != nil {
+		s.log.Warn("agentd: record sandbox telemetry", "sandbox_id", ss.claim.ID, "err", err)
 	}
 }
 

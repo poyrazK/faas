@@ -147,6 +147,14 @@ faas_workload_identity_key_path: /etc/faas/secrets/workload-identity.key
 faas_workload_identity_kid_path: /etc/faas/secrets/workload-identity.kid
 faas_workload_identity_issuer: ""
 
+# ADR-20261226130000: the key that signs browser sessions' requests
+# (tasks/browser_signing.yml). The same controller-side directory goes to
+# control_plane_service and vmmd_service; empty keeps an operator-placed key.
+# An empty agent keeps the default, https://api.gregale.dev.
+faas_browser_signing_source_dir: ""
+faas_browser_signing_key_path: /etc/faas/secrets/browser-signing.key
+faas_browser_signing_agent: ""
+
 # ADR 20261029202403 amendment 1: the attach credential ring (interactive attach tokens vmmd checks; apid issues them with the same ring),
 # an operator-local file from `gregalectl credentials keygen`. Empty
 # removes it. Set keyed writes only once every holder runs the release

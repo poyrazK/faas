@@ -101,3 +101,13 @@ func (p *Proxy) egressFor(vm netip.Addr, dst netip.Addr) netip.Addr {
 	}
 	return p.addressFor(vm)
 }
+
+// egress4For is the IPv4 address reg's VM leaves from: its dedicated one, or
+// its shared one. A forward's service is reached over IPv4 whatever family
+// the sandbox used (upstreamAddr).
+func (p *Proxy) egress4For(reg Registration) netip.Addr {
+	if reg.Egress.IsValid() {
+		return reg.Egress
+	}
+	return p.addressFor(reg.Addr)
+}

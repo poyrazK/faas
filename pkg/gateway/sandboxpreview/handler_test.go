@@ -233,6 +233,35 @@ func TestPublicPortAnswersAnyoneWithoutPlatformHeaders(t *testing.T) {
 	}
 }
 
+// The guest's server gets the client address gatewayd-public pinned, never
+// one the caller wrote.
+func TestPreviewPassesTheTrueClientAddress(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, host(8080, sandboxID), "/", "X-Forwarded-For", "203.0.113.7", "X-Real-Ip", "9.9.9.9",
+		"True-Client-Ip", "9.9.9.9", "Forwarded", "for=9.9.9.9", "X-Client-Ip", "9.9.9.9")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	got := <-f.seen
+	if xff := got.Header.Values("X-Forwarded-For"); len(xff) != 1 || xff[0] != "203.0.113.7" || got.Header.Get("X-Real-Ip") != "203.0.113.7" {
+		t.Fatalf("client address headers = %v", got.Header)
+	}
+	for _, name := range []string{"True-Client-Ip", "Forwarded", "X-Client-Ip"} {
+		if v := got.Header.Get(name); v != "" {
+			t.Errorf("the caller's %s reached the guest: %q", name, v)
+		}
+	}
+
+	// Without a pinned address the guest is told none, not the caller's.
+	rec = f.do(t, host(8080, sandboxID), "/", "X-Real-Ip", "9.9.9.9")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	if got = <-f.seen; got.Header.Get("X-Real-Ip") != "" || got.Header.Get("X-Forwarded-For") != "" {
+		t.Fatalf("an unpinned request carried a client address: %v", got.Header)
+	}
+}
+
 func TestPrivatePortNeedsItsToken(t *testing.T) {
 	f := newFixture(t)
 	h := host(3000, sandboxID)

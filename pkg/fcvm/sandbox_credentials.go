@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
@@ -55,9 +56,6 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	if req.Network != api.SandboxNetworkWeb && req.Network != api.SandboxNetworkRegistries {
 		return nil, errors.New("fcvm: only a web or registries session brokers credentials")
 	}
-	if !m.agentEgressOn() || m.agentEgress.cfg.Proxy == nil || len(m.hostIdentities) == 0 {
-		return nil, fmt.Errorf("%w: no agent egress proxy or fleet identity", ErrCredentialBrokerUnsupported)
-	}
 	namespace, plain, err := m.openSandboxCredentialsBlob(req)
 	if err != nil {
 		return nil, err
@@ -74,14 +72,27 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 		}
 		return nil, nil
 	}
+	if !m.agentEgressOn() || m.agentEgress.cfg.Proxy == nil {
+		return nil, fmt.Errorf("%w: no agent egress proxy", ErrCredentialBrokerUnsupported)
+	}
 	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM}
 	env := make(map[string]string, len(sealed.Credentials))
 	var dockerAuths []sandboxproto.DockerAuth
-	for _, c := range sealed.Credentials {
+	for i, c := range sealed.Credentials {
+		if c.Requires != "" {
+			if i > 0 || c.Requires != api.SandboxRequestRulesFeature {
+				return nil, fmt.Errorf("%w: the credentials need %q", ErrCredentialBrokerUnsupported, c.Requires)
+			}
+			// The proxy must know the rules too (ADR-20261224200000 §7).
+			spec.Credentials = append(spec.Credentials, agentproxy.RequestRulesMarker())
+			continue
+		}
+		// An npm token, a forward and rules leave nothing in the guest.
+		hidden := c.Use == api.SandboxCredentialUseNPM || c.Use == api.SandboxCredentialUseForward || c.Use == api.SandboxCredentialUseRules
 		// A registry credential has no variable: its placeholder goes into
 		// the Docker config instead.
 		registry := c.DockerRegistry != ""
-		if !api.ValidSandboxCredentialPlaceholder(c.Placeholder) || registry == (c.Env != "") || registry && c.DockerUsername == "" {
+		if !api.ValidSandboxCredentialPlaceholder(c.Placeholder) || !hidden && registry == (c.Env != "") || hidden && (registry || c.Env != "") || registry && c.DockerUsername == "" {
 			return nil, fmt.Errorf("%w: a credential has no placeholder, or not exactly one of a variable and a registry login", ErrCredentialBrokerUnsupported)
 		}
 		value := c.Value
@@ -97,11 +108,16 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 		if registry {
 			dockerAuths = append(dockerAuths, sandboxproto.DockerAuth{Registry: c.DockerRegistry, Username: c.DockerUsername,
 				Placeholder: c.Placeholder, Hosts: c.Hosts})
-		} else {
+		} else if !hidden {
 			env[c.Env] = c.Placeholder
 		}
+		maps.Copy(env, c.Vars)
+		name := c.Env
+		if name == "" {
+			name = c.Use + c.DockerRegistry
+		}
 		spec.Credentials = append(spec.Credentials, agentproxy.BrokerCredential{Placeholder: c.Placeholder, Value: value,
-			Hosts: c.Hosts, Headers: c.Headers, Query: c.Query})
+			Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Name: name, Use: c.Use, Allow: c.Allow, URL: c.URL})
 	}
 	// Check here what the proxy would refuse, so a bad blob fails before boot.
 	if _, err := agentproxy.NewBroker(*spec, nil); err != nil {

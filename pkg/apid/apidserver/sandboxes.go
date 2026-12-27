@@ -122,6 +122,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
 		// and vmmd carry them and the agent base image has help_status.
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
+		// ADR-20261226090000 §6: recipes are on once outboundd plays them.
+		BrowserRecipes: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECIPES")) == "1",
+		// ADR-20261226110000 §6: batches and schedules, once every apid runs
+		// a release that starts them.
+		BrowserBatches: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_BATCHES")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
@@ -135,6 +140,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261214102716 §8: request rules are on once vmmd and the
 		// agent base image carry them.
 		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
+		// ADR-20261226130000: signed requests are on once vmmd has the signing
+		// key, the agent base image signs, and the directory is registered.
+		BrowserSigning: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_SIGNING")) == "1",
 		// ADR-20261128180713 rollout: the live view is on once vmmd starts
 		// the browser's live server and gateways name the preview mode.
 		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
@@ -182,9 +190,24 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, agentproxy.UpstreamURLMaxBytes)
 		},
+		// ADR-20261226103000 rollout: telemetry destinations are on once
+		// meterd sends to them. meterd opens the alerting domain.
+		Telemetry:            strings.TrimSpace(getenv("FAAS_SANDBOX_TELEMETRY")) == "1",
+		CheckTelemetryEgress: resolveAndCheckEgress,
+		SealTelemetryHeaders: func(namespace string, plain []byte) ([]byte, error) {
+			recipients, err := alertingCredentialRecipients()
+			if err != nil {
+				return nil, err
+			}
+			return secretbox.SealBytesTo(recipients, namespace, plain, api.SandboxTelemetryHeadersMaxBytes)
+		},
 		// ADR-20261208174206 rollout: brokered credentials are on once
 		// agentproxyd, vmmd, schedd and agentd carry them.
 		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",
+		// ADR-20261224200000 rollout: request rules, npm, model and forward
+		// credentials are on once agentproxyd and vmmd carry them.
+		CredentialRules:  strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIAL_RULES")) == "1",
+		ModelIntegration: s.sandboxModelIntegration,
 		// ADR-20261124075005 amendment 27: typed credentials and
 		// type_secret, and request_help, once meterd, agentd, vmmd and the
 		// desktop image carry them.
@@ -276,6 +299,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.TriggerRepository = s.resolveTriggerRepository
 	h.JobPullRequest = s.sandboxJobPullRequest
 	h.JobSchedulesAllowed = s.agentStepsAllowed
+	h.JobFailureMail = s.sandboxJobFailureMail()
+	h.BrowserRunsAllowed = s.browserRunsAllowed
+	h.BrowserRunCaller = s.browserRunCaller
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout

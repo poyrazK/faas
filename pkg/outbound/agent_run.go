@@ -182,6 +182,7 @@ type admittedAgentRunCall struct {
 	integration Integration
 	plan        *aiCallPlan
 	ai          *aiRequest
+	lost        *aiLostCall
 	leaseID     string
 	timeout     time.Duration
 	metricID    string
@@ -208,6 +209,7 @@ func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWrite
 		if ceiling, capped := capAgentRunOutput(r, call, decision); capped {
 			if decision, err = h.holdAgentRunSpend(ctx, call, call.plan.reserve.cost); err == nil && decision.Granted {
 				w.Header().Set(AIOutputCappedHeader, strconv.FormatInt(ceiling, 10))
+				h.lowerLostReservation(ctx, call)
 			}
 		}
 	}

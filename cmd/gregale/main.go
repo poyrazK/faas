@@ -716,6 +716,8 @@ func run(args []string) (status int) {
 		return cmdSandboxBrowser(args[1:])
 	case "sandbox-preview-policy":
 		return cmdSandboxPreviewPolicy(args[1:])
+	case "sandbox-telemetry":
+		return cmdSandboxTelemetry(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-egress-addresses":
@@ -822,6 +824,9 @@ func run(args []string) (status int) {
 	case "channels":
 		// ADR-749: Slack, PagerDuty and email alert destinations.
 		return cmdChannels(args[1:])
+	case "market":
+		// ADR-20261224104108: the service marketplace.
+		return cmdMarket(args[1:])
 	case "dashboards":
 		// ADR-20261022173833: saved custom dashboards.
 		return cmdDashboards(args[1:])

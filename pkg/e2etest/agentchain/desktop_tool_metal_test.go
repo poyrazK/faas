@@ -295,7 +295,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	env := append(ageKeyEnv(t), "FAAS_STORAGE_BACKEND=local", "FAAS_STORAGE_ROOT="+root, "FAAS_SESSION_KEY="+hex.EncodeToString(key),
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
-		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
+		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_DESKTOP_RUNS=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
 		// Runs read their screenshots from the artifact store, as on the control plane.
 		"FAAS_AGENTD_SANDBOX_WORKSPACES=1",
 		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"),
@@ -395,6 +395,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	}
 	runScriptedDesktopRun(t, ctx, d)
 	runScriptedOpenAIDesktopRun(t, ctx, d)
+	runOneCallDesktopRun(t, ctx, d)
 	if addr := os.Getenv("FAAS_E2E_DESKTOP_BRIDGE"); addr != "" {
 		serveDesktopBridge(t, ctx, d, addr)
 		return

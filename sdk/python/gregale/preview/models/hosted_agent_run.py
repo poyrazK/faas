@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.hosted_agent_outcome import HostedAgentOutcome
     from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
+    from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
     from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -48,12 +49,23 @@ class HostedAgentRun:
     finished_at: datetime.datetime | Unset = UNSET
     outcome: HostedAgentOutcome | Unset = UNSET
     """How a finished hosted run ended."""
+    no_result: bool | Unset = UNSET
+    """The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's
+    runs, which answer with a reply."""
     usage: HostedAgentRunUsage | Unset = UNSET
     """What a hosted run has used so far. Only reading one run returns it."""
     continued_from: UUID | Unset = UNSET
     """The finished run this run continues."""
     workspace: HostedAgentRunWorkspace | Unset = UNSET
     """Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`."""
+    continued_from_step: int | Unset = UNSET
+    """The step of `continued_from` this run went back to. Absent when it continues from that run's end."""
+    tool_calls_after_step: int | Unset = UNSET
+    """Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when
+    that run's timeline cannot tell."""
+    checkpoints: HostedAgentRunCheckpoints | Unset = UNSET
+    """The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its
+    agent version sets `checkpoints`."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -113,6 +125,8 @@ class HostedAgentRun:
         if not isinstance(self.outcome, Unset):
             outcome = self.outcome.to_dict()
 
+        no_result = self.no_result
+
         usage: dict[str, Any] | Unset = UNSET
         if not isinstance(self.usage, Unset):
             usage = self.usage.to_dict()
@@ -124,6 +138,14 @@ class HostedAgentRun:
         workspace: dict[str, Any] | Unset = UNSET
         if not isinstance(self.workspace, Unset):
             workspace = self.workspace.to_dict()
+
+        continued_from_step = self.continued_from_step
+
+        tool_calls_after_step = self.tool_calls_after_step
+
+        checkpoints: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.checkpoints, Unset):
+            checkpoints = self.checkpoints.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -162,12 +184,20 @@ class HostedAgentRun:
             field_dict["finished_at"] = finished_at
         if outcome is not UNSET:
             field_dict["outcome"] = outcome
+        if no_result is not UNSET:
+            field_dict["no_result"] = no_result
         if usage is not UNSET:
             field_dict["usage"] = usage
         if continued_from is not UNSET:
             field_dict["continued_from"] = continued_from
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
+        if continued_from_step is not UNSET:
+            field_dict["continued_from_step"] = continued_from_step
+        if tool_calls_after_step is not UNSET:
+            field_dict["tool_calls_after_step"] = tool_calls_after_step
+        if checkpoints is not UNSET:
+            field_dict["checkpoints"] = checkpoints
 
         return field_dict
 
@@ -175,6 +205,7 @@ class HostedAgentRun:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.hosted_agent_outcome import HostedAgentOutcome
         from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
+        from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
         from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -260,6 +291,8 @@ class HostedAgentRun:
         else:
             outcome = HostedAgentOutcome.from_dict(_outcome)
 
+        no_result = d.pop("no_result", UNSET)
+
         _usage = d.pop("usage", UNSET)
         usage: HostedAgentRunUsage | Unset
         if isinstance(_usage, Unset):
@@ -280,6 +313,17 @@ class HostedAgentRun:
             workspace = UNSET
         else:
             workspace = HostedAgentRunWorkspace.from_dict(_workspace)
+
+        continued_from_step = d.pop("continued_from_step", UNSET)
+
+        tool_calls_after_step = d.pop("tool_calls_after_step", UNSET)
+
+        _checkpoints = d.pop("checkpoints", UNSET)
+        checkpoints: HostedAgentRunCheckpoints | Unset
+        if isinstance(_checkpoints, Unset):
+            checkpoints = UNSET
+        else:
+            checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
 
         hosted_agent_run = cls(
             id=id,
@@ -302,9 +346,13 @@ class HostedAgentRun:
             cancel_requested_at=cancel_requested_at,
             finished_at=finished_at,
             outcome=outcome,
+            no_result=no_result,
             usage=usage,
             continued_from=continued_from,
             workspace=workspace,
+            continued_from_step=continued_from_step,
+            tool_calls_after_step=tool_calls_after_step,
+            checkpoints=checkpoints,
         )
 
         hosted_agent_run.additional_properties = d

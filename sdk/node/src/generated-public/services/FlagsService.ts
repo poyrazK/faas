@@ -19,6 +19,7 @@ import type { CreateAnalyticsIngestKeyRequest } from '../models/CreateAnalyticsI
 import type { CreateReleaseRecoveryRequest } from '../models/CreateReleaseRecoveryRequest.js';
 import type { CreateReleaseRecoveryValidationCohortRequest } from '../models/CreateReleaseRecoveryValidationCohortRequest.js';
 import type { CreateReleaseRecoveryValidationRequest } from '../models/CreateReleaseRecoveryValidationRequest.js';
+import type { DeploymentTrafficChangeList } from '../models/DeploymentTrafficChangeList.js';
 import type { FeatureFlagKillResponse } from '../models/FeatureFlagKillResponse.js';
 import type { FeatureFlagVersion } from '../models/FeatureFlagVersion.js';
 import type { FlagDecision } from '../models/FlagDecision.js';
@@ -44,6 +45,7 @@ import type { FlagRolloutPromotionRequest } from '../models/FlagRolloutPromotion
 import type { FlagsBundle } from '../models/FlagsBundle.js';
 import type { FunnelAlertHistoryPage } from '../models/FunnelAlertHistoryPage.js';
 import type { FunnelAlertSnapshot } from '../models/FunnelAlertSnapshot.js';
+import type { FunnelDeploymentComparisonPreview } from '../models/FunnelDeploymentComparisonPreview.js';
 import type { FunnelReleaseComparisonPending } from '../models/FunnelReleaseComparisonPending.js';
 import type { FunnelReleaseComparisonPreview } from '../models/FunnelReleaseComparisonPreview.js';
 import type { FunnelReleaseMonitorResponse } from '../models/FunnelReleaseMonitorResponse.js';
@@ -5928,6 +5930,196 @@ export class FlagsService {
     });
   }
   /**
+   * List recent deploys in the environment that a saved funnel can be compared around.
+   * The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag.
+   * @returns DeploymentTrafficChangeList Recent deploys, newest first.
+   * @throws ApiError
+   */
+  public static listDeploymentTrafficChanges({
+    slug,
+    environment,
+    app,
+    deployment,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Only deploys of this app (slug).
+     */
+    app?: string,
+    /**
+     * Only the entries of this deployment ID.
+     */
+    deployment?: string,
+  }): CancelablePromise<DeploymentTrafficChangeList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/deployment-changes',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'app': app,
+        'deployment': deployment,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Compare the saved funnel before and after a deploy.
+   * Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change.
+   * @returns FunnelDeploymentComparisonPreview The before-and-after funnel and any overlapping deploys.
+   * @returns FunnelReleaseComparisonPending The first full entry day after the deploy still has time to convert.
+   * @throws ApiError
+   */
+  public static compareFunnelDeployment({
+    slug,
+    environment,
+    key,
+    change,
+    segmentProperty,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change}).
+     */
+    key: string,
+    /**
+     * Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change}).
+     */
+    change: string,
+    /**
+     * Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change}).
+     */
+    segmentProperty?: string,
+  }): CancelablePromise<FunnelDeploymentComparisonPreview | FunnelReleaseComparisonPending> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+        'change': change,
+      },
+      query: {
+        'segment_property': segmentProperty,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save the displayed deploy comparison to Release reviews.
+   * Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change}).
+   * @returns AnalyticsReleaseReview The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change}).
+   * @throws ApiError
+   */
+  public static saveFunnelDeploymentComparison({
+    slug,
+    environment,
+    key,
+    change,
+    requestBody,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change}).
+     */
+    key: string,
+    /**
+     * Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change}).
+     */
+    change: string,
+    requestBody: SaveFunnelReleaseComparisonRequest,
+  }): CancelablePromise<AnalyticsReleaseReview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+        'change': change,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * List recently observed product events in a company project.
    * Lists event names and their latest occurrence in the last seven days for the selected project environment (GET /insights/event-catalog in a company project).
    * @returns any Observation window and event names, newest first (GET /insights/event-catalog in a company project).
@@ -9762,6 +9954,214 @@ export class FlagsService {
         'environment': environment,
         'key': key,
         'activation': activation,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List recent deploys in the environment that a saved funnel can be compared around in a company project.
+   * The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag in a company project.
+   * @returns DeploymentTrafficChangeList Recent deploys, newest first in a company project.
+   * @throws ApiError
+   */
+  public static orgListDeploymentTrafficChanges({
+    organization,
+    slug,
+    environment,
+    app,
+    deployment,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Only deploys of this app (slug) in a company project.
+     */
+    app?: string,
+    /**
+     * Only the entries of this deployment ID in a company project.
+     */
+    deployment?: string,
+  }): CancelablePromise<DeploymentTrafficChangeList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/deployment-changes',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'app': app,
+        'deployment': deployment,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Compare the saved funnel before and after a deploy in a company project.
+   * Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change in a company project.
+   * @returns FunnelDeploymentComparisonPreview The before-and-after funnel and any overlapping deploys in a company project.
+   * @returns FunnelReleaseComparisonPending The first full entry day after the deploy still has time to convert in a company project.
+   * @throws ApiError
+   */
+  public static orgCompareFunnelDeployment({
+    organization,
+    slug,
+    environment,
+    key,
+    change,
+    segmentProperty,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).
+     */
+    key: string,
+    /**
+     * Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).
+     */
+    change: string,
+    /**
+     * Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).
+     */
+    segmentProperty?: string,
+  }): CancelablePromise<FunnelDeploymentComparisonPreview | FunnelReleaseComparisonPending> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+        'change': change,
+      },
+      query: {
+        'segment_property': segmentProperty,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save the displayed deploy comparison to Release reviews in a company project.
+   * Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).
+   * @returns AnalyticsReleaseReview The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).
+   * @throws ApiError
+   */
+  public static orgSaveFunnelDeploymentComparison({
+    organization,
+    slug,
+    environment,
+    key,
+    change,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).
+     */
+    key: string,
+    /**
+     * Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).
+     */
+    change: string,
+    requestBody: SaveFunnelReleaseComparisonRequest,
+  }): CancelablePromise<AnalyticsReleaseReview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+        'change': change,
       },
       body: requestBody,
       mediaType: 'application/json',

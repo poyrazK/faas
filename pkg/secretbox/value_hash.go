@@ -15,7 +15,7 @@
 //     IdentityFingerprint (kid.go) — identity-of-sealer marker,
 //     age-1... recipient fingerprint. Per-host. Travels on every
 //     secret row.
-//   - /etc/faas/secrets/host_hash_salt
+//   - /var/lib/faas/host_hash_salt
 //     HostHashSalt (host_hash.go) — §11 barrier salt for hashing
 //     plaintext host names into host_redacted_hash. Per-cluster.
 //     The salt is one-way (rotation would orphan every existing

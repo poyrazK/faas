@@ -1258,6 +1258,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		RequestTimeoutS:     a.Manifest.RequestTimeoutS,
 		FunctionConcurrency: a.Manifest.FunctionConcurrency,
 		FunctionCallables:   a.Manifest.FunctionCallables,
+		FunctionImage:       a.Manifest.FunctionImage,
 		FunctionInputSchema: a.Manifest.FunctionInputSchema,
 		// Issue #559: platform-advertised per-VM concurrency cap
 		// for the customer's plan. Distinct from MaxConcurrency
@@ -1318,6 +1319,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 			VersionAffinityCookie:        a.Manifest.VersionAffinityCookie,
 			VersionAffinityManagedCookie: a.Manifest.VersionAffinityManagedCookie,
 			RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
+			OldTabProtection:             a.Manifest.OldTabProtection,
 			ReleasePolicy:                a.Manifest.ReleasePolicy,
 			ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		},
@@ -1349,6 +1351,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		VersionAffinityCookie:        a.Manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: a.Manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             a.Manifest.OldTabProtection,
 		ReleasePolicy:                api.EffectiveReleasePolicy(a.Manifest.ReleasePolicy),
 		ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		// ADR-093: per-route observability opt-in (DB round-trip).
