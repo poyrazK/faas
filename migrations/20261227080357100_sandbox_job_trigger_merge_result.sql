@@ -1,4 +1,4 @@
--- filename: 20261226153000100_sandbox_job_trigger_merge_result.sql
+-- filename: 20261227080357100_sandbox_job_trigger_merge_result.sql
 -- migration-compat: expand
 -- ADR-20261223224611 amendment 7: a trigger may test a pull request as merged
 -- into its base branch.
