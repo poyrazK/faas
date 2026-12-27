@@ -32,6 +32,9 @@ type SandboxJobTrigger struct {
 	// MergeResult tests what the pull request's base branch would be after the
 	// merge, not the head commit alone.
 	MergeResult bool `json:"merge_result,omitempty" jsonschema:"Test each pull request as merged into its base branch instead of its head commit alone. A pull request with merge conflicts fails its Check. A later change of the base branch does not run the job again. Not with skip_pull_requests or workflow."`
+	// SkipFailureEmail turns off the email about a push branch or a schedule that
+	// starts to fail, and the one when it passes again.
+	SkipFailureEmail bool `json:"skip_failure_email,omitempty" jsonschema:"Do not email the account when the job starts to fail on a push branch or on its schedule, or when it passes again. Pull requests never send an email."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -48,6 +51,9 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if t.MergeResult && (t.SkipPullRequests || t.Workflow != "") {
 		return ErrValidation("merge_result needs pull requests and does not go with a workflow")
+	}
+	if t.SkipFailureEmail && len(t.PushBranches) == 0 && t.Schedule == nil {
+		return ErrValidation("skip_failure_email needs push_branches or a schedule: pull requests send no email")
 	}
 	if t.Changes != nil {
 		if t.Workflow != "" {

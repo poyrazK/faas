@@ -72,17 +72,10 @@ func sandboxBrowserRunRequest(req *api.SandboxBrowserRunRequest, f sandboxBrowse
 	if len(page) > 0 {
 		req.StartURL = page[0]
 	}
-	if f.profile == "" && f.profileMode != "" {
-		return fmt.Errorf("--profile-mode needs --profile")
-	}
-	if f.profile != "" {
-		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: f.profile, Mode: f.profileMode}
-	}
-	if f.lifetime < 0 {
-		return fmt.Errorf("--lifetime must be positive")
-	}
-	req.LifetimeS = int((f.lifetime + time.Second - 1) / time.Second)
 	var err error
+	if req.BrowserProfile, req.LifetimeS, err = sandboxRunSession(f.profile, f.profileMode, f.lifetime); err != nil {
+		return err
+	}
 	if req.Labels, err = sandboxSessionLabels(f.labels); err != nil {
 		return err
 	}
@@ -155,7 +148,7 @@ func cmdSandboxBrowserRun(args []string) int {
 		return printErr("Could not start the run", err)
 	}
 	if f.noWait {
-		return printSandboxBrowserRunQueued(run)
+		return printSandboxOneCallRunQueued(run, "browser")
 	}
 	// Named at once, so a caller who stops waiting can still find the run.
 	_, _ = fmt.Fprintf(os.Stderr, "Run %s on session %s\n", run.ID, run.SandboxID)
@@ -166,16 +159,6 @@ func cmdSandboxBrowserRun(args []string) int {
 		_, _ = fmt.Fprintf(os.Stderr, "The model took over recipe %s at step %d of %d: %s\n", r.Name, r.StoppedAtStep, r.Steps, r.Reason)
 	}
 	return printSandboxDesktopRunEnd(run)
-}
-
-// printSandboxBrowserRunQueued prints a run nobody waits for and how to
-// read it: its session is one the caller did not name.
-func printSandboxBrowserRunQueued(run api.SandboxDesktopRun) int {
-	code := printSandboxDesktopRun(run)
-	if !jsonOutput {
-		_, _ = fmt.Fprintf(os.Stderr, "Read it with: gregale sandbox browser runs get %s %s\n", run.SandboxID, run.ID)
-	}
-	return code
 }
 
 // cmdSandboxBrowserRuns reads and cancels a run. It lists none: a session

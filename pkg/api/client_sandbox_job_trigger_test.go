@@ -35,6 +35,8 @@ func TestSandboxJobTriggerValidate(t *testing.T) {
 		{"merge result", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, MergeResult: true}, true},
 		{"merge result without pull requests", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, MergeResult: true}, false},
 		{"merge result with a workflow", SandboxJobTrigger{Repository: "acme/api", Workflow: "ci", MergeResult: true}, false},
+		{"no failure email", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipFailureEmail: true}, true},
+		{"no failure email for pull requests", SandboxJobTrigger{Repository: "acme/api", SkipFailureEmail: true}, false},
 		{"no paths", SandboxJobTrigger{Repository: "acme/api", Changes: &SandboxChanges{}}, false},
 		{"bad path", SandboxJobTrigger{Repository: "acme/api", Changes: &SandboxChanges{Include: []string{"/web"}}}, false},
 		{"paths on a schedule alone", SandboxJobTrigger{Repository: "acme/api", SkipPullRequests: true, Schedule: &SandboxJobSchedule{Cron: "0 3 * * *", Branch: "main"},
