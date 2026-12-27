@@ -790,7 +790,8 @@ func (s *Store) ConversationFiles(ctx context.Context, id string) ([]string, err
 // workspaces expire at once (ADR-20261224213000 §9).
 func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) error {
 	return s.locked(ctx, c.AccountID, func(tx pgx.Tx) error {
-		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
+		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
+			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
 			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
 			if err := erase(ctx, tx, c.ID); err != nil {
 				return fmt.Errorf("remove conversation %s: %w", c.ID, err)

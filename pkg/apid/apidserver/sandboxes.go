@@ -193,6 +193,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261208174206 rollout: brokered credentials are on once
 		// agentproxyd, vmmd, schedd and agentd carry them.
 		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",
+		// ADR-20261224200000 rollout: request rules, npm, model and forward
+		// credentials are on once agentproxyd and vmmd carry them.
+		CredentialRules:  strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIAL_RULES")) == "1",
+		ModelIntegration: s.sandboxModelIntegration,
 		// ADR-20261124075005 amendment 27: typed credentials and
 		// type_secret, and request_help, once meterd, agentd, vmmd and the
 		// desktop image carry them.
@@ -284,6 +288,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.TriggerRepository = s.resolveTriggerRepository
 	h.JobPullRequest = s.sandboxJobPullRequest
 	h.JobSchedulesAllowed = s.agentStepsAllowed
+	h.JobFailureMail = s.sandboxJobFailureMail()
 	h.BrowserRunsAllowed = s.browserRunsAllowed
 	h.BrowserRunCaller = s.browserRunCaller
 	h.PipelineHead = s.resolveCIAutomationHead

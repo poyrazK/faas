@@ -2,3 +2,7 @@
 # with group_vars/compute_nodes/code_runs.yml, after the release-mode evidence
 # passes and with the owner's approval.
 faas_code_runs_enabled: true
+# NumPy and pandas (`--profile python-data-v1`) for every plan with code runs.
+# Both compute nodes logged "imaged: run profile ready" on rc.423 (2026-12-26).
+# Rollback: set to false; apid then answers 501 for the profile.
+faas_code_runs_python_data: true

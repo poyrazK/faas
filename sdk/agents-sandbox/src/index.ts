@@ -35,7 +35,23 @@ export {
   type GregaleDesktopRunAction,
   type GregaleDesktopRunOptions,
   type GregaleDesktopRunState,
+  type GregaleRunRecipe,
   type RunWaitOptions,
 } from './desktop-runs.js';
-export { BrowserRuns, type GregaleBrowserRunCredential, type GregaleBrowserRunOptions } from './browser-runs.js';
+export { DesktopOneCallRuns, type GregaleDesktopOneCallRunOptions } from './desktop-one-call-runs.js';
+export {
+  BrowserBatches,
+  BrowserRecipes,
+  BrowserRuns,
+  BrowserSchedules,
+  type GregaleBrowserBatch,
+  type GregaleBrowserBatchItem,
+  type GregaleBrowserGoalRunOptions,
+  type GregaleBrowserRecipe,
+  type GregaleBrowserRecipeRunOptions,
+  type GregaleBrowserRunCredential,
+  type GregaleBrowserRunOptions,
+  type GregaleBrowserRunSession,
+  type GregaleBrowserSchedule,
+} from './browser-runs.js';
 export { DEFAULT_API_BASE, GregaleApiError, type ApiOptions, type Problem, type SandboxPortView, type SandboxView } from './api.js';

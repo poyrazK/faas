@@ -590,6 +590,33 @@ type AgentContextCanary struct {
 	DecidedAt                pgtype.Timestamptz
 }
 
+type AgentContextCheck struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Package           string
+	InstallationID    int64
+	Repository        string
+	PrNumber          int32
+	CommitSha         string
+	InputsDigest      string
+	ScratchPackageID  pgtype.UUID
+	SuiteID           pgtype.UUID
+	State             string
+	Conclusion        string
+	Title             string
+	Summary           string
+	Result            []byte
+	MaxCostMillicents int64
+	CostMillicents    int64
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	Seq               int64
+	DeliveredSeq      int64
+	CheckRunID        int64
+	DeliveryAttempts  int32
+	DeliverAfter      pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.
 type AgentContextDigestKey struct {
 	AccountID pgtype.UUID
@@ -668,6 +695,7 @@ type AgentContextGitSource struct {
 	SyncedAt       pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Checks         []byte
 }
 
 type AgentContextGitSync struct {
@@ -728,6 +756,7 @@ type AgentContextPackage struct {
 	NextVersion         int32
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	CheckOf             pgtype.Text
 }
 
 type AgentContextPackageVersion struct {
@@ -1994,6 +2023,24 @@ type AgentRunChargeWaiver struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261224211500: a run's workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.
+type AgentRunCheckpoint struct {
+	RunID       pgtype.UUID
+	Attempt     int32
+	Step        int32
+	AccountID   pgtype.UUID
+	Status      string
+	StorageKey  string
+	Sha256      string
+	SizeBytes   int64
+	HasSession  bool
+	ImageKey    pgtype.Text
+	ImageSha256 pgtype.Text
+	ImageBytes  pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
 // ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
 type AgentRunContext struct {
 	RunID            pgtype.UUID
@@ -2011,6 +2058,8 @@ type AgentRunContinuation struct {
 	AccountID pgtype.UUID
 	FromRunID pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+	// ADR-20261224211500: the checkpoint the run starts from; NULL starts from the end of from_run_id.
+	FromStep pgtype.Int4
 }
 
 // ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.
@@ -2033,6 +2082,19 @@ type AgentRunEventContent struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+// ADR-20261224201600: the group of failed runs an agent run explains.
+type AgentRunFailureExplanation struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	GroupID       string
+	Version       int32
+	Untrusted     bool
+	HadContent    bool
+	InputsCleared bool
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
@@ -2040,6 +2102,32 @@ type AgentRunIssue struct {
 	AppID        pgtype.UUID
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
+// ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
+type AgentRunMemory struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentID     pgtype.UUID
+	TenantID    pgtype.UUID
+	Body        string
+	State       string
+	SourceRunID pgtype.UUID
+	Replaces    pgtype.UUID
+	DecidedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+	Search      interface{}
+}
+
+// ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run's end; deleted once read.
+type AgentRunMemoryJob struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	Attempts     int32
+	ClaimedUntil pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 }
 
@@ -2126,6 +2214,8 @@ type AgentRunWorkspace struct {
 	CreatedAt      pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
 	ConversationID pgtype.UUID
+	// ADR-20261224211500: why the run kept no further checkpoints before it ended.
+	CheckpointsStopped pgtype.Text
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
@@ -2233,6 +2323,8 @@ type AgentVersion struct {
 	Tests            []byte
 	ResultSchema     []byte
 	Rollout          []byte
+	Memory           []byte
+	Checkpoints      bool
 }
 
 type AgentWebhookReceipt struct {
@@ -10103,6 +10195,7 @@ type FunnelReleaseComparisonReview struct {
 	ReportName    string
 	CreatedAt     pgtype.Timestamptz
 	Snapshot      []byte
+	ChangeID      pgtype.UUID
 }
 
 type FunnelReleaseMonitor struct {
@@ -13848,6 +13941,118 @@ type ManagedValkeyCacheSample struct {
 	Reset            bool
 }
 
+type MarketBalance struct {
+	AccountID          pgtype.UUID
+	BalanceMillicents  int64
+	ReservedMillicents int64
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type MarketCall struct {
+	ID                 pgtype.UUID
+	SubscriptionID     pgtype.UUID
+	ListingID          pgtype.UUID
+	BuyerAccountID     pgtype.UUID
+	PublisherAccountID pgtype.UUID
+	ListingRevision    int32
+	PriceRevision      int32
+	FeeBasisPoints     int32
+	Tool               string
+	Month              pgtype.Date
+	State              string
+	Outcome            string
+	ReservedMillicents int64
+	ChargedMillicents  int64
+	Units              int64
+	Metered            bool
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	SettledAt          pgtype.Timestamptz
+}
+
+type MarketCallJob struct {
+	CallID       pgtype.UUID
+	InvocationID pgtype.UUID
+	Meters       []byte
+	CreatedAt    pgtype.Timestamptz
+}
+
+type MarketLedgerEntry struct {
+	ID                  pgtype.UUID
+	Kind                string
+	CallID              pgtype.UUID
+	ListingID           pgtype.UUID
+	BuyerAccountID      pgtype.UUID
+	PublisherAccountID  pgtype.UUID
+	BuyerMillicents     int64
+	PublisherMillicents int64
+	FeeMillicents       int64
+	CreditMillicents    int64
+	Livemode            bool
+	Reason              string
+	CreatedBy           pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+}
+
+type MarketListing struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Name          string
+	Kind          string
+	State         string
+	StateReason   string
+	Revision      int32
+	PriceRevision int32
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type MarketListingRevision struct {
+	ListingID pgtype.UUID
+	Revision  int32
+	Content   []byte
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type MarketPriceRevision struct {
+	ListingID      pgtype.UUID
+	Revision       int32
+	Price          []byte
+	FeeBasisPoints int32
+	ExistingFrom   pgtype.Timestamptz
+	CreatedBy      pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
+type MarketPublisher struct {
+	AccountID   pgtype.UUID
+	Handle      string
+	DisplayName string
+	CreatedAt   pgtype.Timestamptz
+}
+
+type MarketSubscription struct {
+	ID                     pgtype.UUID
+	ListingID              pgtype.UUID
+	BuyerAccountID         pgtype.UUID
+	BuyerOrgID             pgtype.UUID
+	JoinedPriceRevision    int32
+	MonthlyLimitMillicents int64
+	CreatedBy              pgtype.UUID
+	CreatedAt              pgtype.Timestamptz
+	EndedAt                pgtype.Timestamptz
+	AllowanceID            pgtype.UUID
+}
+
+type MarketSubscriptionMonth struct {
+	SubscriptionID     pgtype.UUID
+	Month              pgtype.Date
+	ReservedMillicents int64
+	ChargedMillicents  int64
+}
+
 type McpBridgeLease struct {
 	Bridge    string
 	Holder    string
@@ -16126,6 +16331,8 @@ type OutboundAdmissionLease struct {
 	AiTags                   []string
 	AiTraceID                pgtype.Text
 	AiPlatformTenantID       pgtype.UUID
+	// ADR-20261223121730 amendment 2: the caller, model, estimated usage and canary call of a billable AI call. outboundd settles an expired lease that has it at its reservation.
+	AiCall []byte
 }
 
 type OutboundAdmissionState struct {
@@ -20816,6 +21023,22 @@ type ReleaseGateProbeResult struct {
 	Failures     int32
 }
 
+type ReleaseNoteSummary struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	DeploymentID  pgtype.UUID
+	BaselineID    pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Facts         string
+	Status        string
+	Summary       string
+	ErrorCode     string
+	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 type ReleaseOutcomeCheck struct {
 	TaskID       pgtype.UUID
 	AccountID    pgtype.UUID
@@ -22646,6 +22869,23 @@ type SandboxJob struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SandboxJobBranchHealth struct {
+	AccountID       pgtype.UUID
+	Name            string
+	RepositoryID    int64
+	Event           string
+	Branch          string
+	HeadSha         string
+	State           string
+	ChangedAt       pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	Subject         string
+	Body            string
+	FailingNoticeAt pgtype.Timestamptz
+}
+
 type SandboxJobCacheEntry struct {
 	AccountID    pgtype.UUID
 	CacheKey     string
@@ -22730,6 +22970,7 @@ type SandboxJobPullRequestRun struct {
 	Matrix              string
 	Workflow            string
 	WorkflowRunID       pgtype.UUID
+	Forced              bool
 }
 
 type SandboxJobPullRequestTrigger struct {
@@ -22751,6 +22992,9 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleError    string
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
+	MergeResult      bool
+	SkipFailureEmail bool
 }
 
 type SandboxJobSecret struct {
@@ -23076,6 +23320,9 @@ type SandboxSession struct {
 	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
 	RecordKeySealed       []byte
 	BrowserSignedRequests bool
+	Name                  pgtype.Text
+	ExpiringAt            pgtype.Timestamptz
+	ExpiringReason        pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

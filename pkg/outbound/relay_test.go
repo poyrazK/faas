@@ -114,7 +114,7 @@ func relayPost(path, extraHeaders string) string {
 
 func TestRelayAttributesRequestsToTheConnectionApp(t *testing.T) {
 	f := startRelayFixture(t)
-	spoofed := "Authorization: Bearer placeholder\r\n" + AppHeader + ": app-2\r\n" + WorkloadIdentityHeader + ": forged\r\n"
+	spoofed := "Authorization: Bearer placeholder\r\n" + AppHeader + ": app-2\r\n" + WorkloadIdentityHeader + ": forged\r\n" + api.AgentRunStepHeader + ": 3\r\n"
 	resp, err := f.relayDo(t, f.assertion(t, workloadidentity.OutboundRelayAudience), relayPost("/i/openai/v1/chat/completions", spoofed))
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestRelayAttributesRequestsToTheConnectionApp(t *testing.T) {
 		t.Fatalf("relay response = %d %q", resp.StatusCode, body)
 	}
 	got := <-f.headers
-	if got.Get("Authorization") != "Bearer sk-openai" || got.Get(AppHeader) != "" || got.Get(WorkloadIdentityHeader) != "" {
+	if got.Get("Authorization") != "Bearer sk-openai" || got.Get(AppHeader) != "" || got.Get(WorkloadIdentityHeader) != "" || got.Get(api.AgentRunStepHeader) != "" {
 		t.Fatalf("provider headers = %v", got)
 	}
 }

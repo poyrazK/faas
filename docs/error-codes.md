@@ -3096,7 +3096,7 @@ HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, R
 
 ### `outbound_ai_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable · AI integrations unavailable
 
 ### `outbound_ai_user_invalid`
 
@@ -4831,6 +4831,18 @@ See [Application companions](companions.md#changing-the-proxy).
 ### `release_not_parked`
 
 HTTP 409 Conflict · Release cannot be scheduled
+
+### `release_notes_commits_unavailable`
+
+HTTP 409 Conflict · No commits to summarize
+
+### `release_notes_model_required`
+
+HTTP 422 Unprocessable Entity · AI model needed
+
+### `release_notes_summary_limit`
+
+HTTP 429 Too Many Requests · Daily summary limit reached
 
 ### `release_outcome_uncertain`
 

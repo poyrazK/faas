@@ -50,6 +50,9 @@ A section shows as unknown when its history is gone: configuration history
 keeps the last 100 revisions per scope, and image releases have no build
 SBOM.
 
+For the commits, pull requests and authors behind the code change, use
+[release notes](release-notes.md).
+
 ## Follow one release
 
 Every release has a page at `/dashboard/releases/<id>`. The terminal shows the

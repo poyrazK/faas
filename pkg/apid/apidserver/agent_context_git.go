@@ -16,9 +16,15 @@ import (
 // follow (ADR-20261218233807 amendment 10). Every replica runs it; leases
 // keep them apart.
 func (s *server) runAgentContextGitSync(ctx context.Context) {
-	if w := s.agentContextGitWorker(); w != nil {
-		w.Run(ctx)
+	w := s.agentContextGitWorker()
+	if w == nil {
+		return
 	}
+	if checks, ok := s.agentContexts.Store.(agentcontextsapi.CheckStore); ok {
+		w.Checks = checks
+		go agentcontextsapi.RunChecks(ctx, checks, s.log)
+	}
+	w.Run(ctx)
 }
 
 // agentContextGitWorker is nil where the store or githubd cannot serve it.

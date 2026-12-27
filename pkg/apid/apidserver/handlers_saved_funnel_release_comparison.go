@@ -22,14 +22,8 @@ func (s *server) savedFunnelRelease(w http.ResponseWriter, r *http.Request, acct
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
-	report, err := store.GetSavedInsight(ctx, scope.env.ID, r.PathValue("key"))
-	if err != nil {
-		writeSavedInsightError(w, err)
-		return funnelReleaseScope{}, false
-	}
-	saved := insights.SavedRequest(report)
-	if saved.Funnel == nil {
-		writeSavedInsightError(w, state.ErrNotFound)
+	reportID, saved, ok := savedFunnelForComparison(ctx, w, store, scope.env.ID, r.PathValue("key"))
+	if !ok {
 		return funnelReleaseScope{}, false
 	}
 	history, ok := s.store.(state.ProjectReleaseActivationEventStore)
@@ -43,13 +37,30 @@ func (s *server) savedFunnelRelease(w http.ResponseWriter, r *http.Request, acct
 		return funnelReleaseScope{}, false
 	}
 	funnel := *saved.Funnel
-	// Period comparisons use a single cohort and an optional entry property.
-	funnel.By, funnel.ComparisonCohort = "", ""
 	return funnelReleaseScope{
-		insightsScope: scope, reportID: report.ID, activation: activation,
+		insightsScope: scope, reportID: reportID, activation: activation,
 		report: insights.FunnelReleaseCaptureReport{Name: saved.Name, Query: funnel},
 		query:  api.InsightFunnelPeriodRequest{Funnel: funnel, RangeDays: saved.RangeDays},
 	}, true
+}
+
+// savedFunnelForComparison loads a saved funnel as a period comparison reads
+// it: with a single cohort and no breakdown.
+func savedFunnelForComparison(ctx context.Context, w http.ResponseWriter, store state.SavedInsightStore, environmentID, key string) (string, api.SavedInsightRequest, bool) {
+	report, err := store.GetSavedInsight(ctx, environmentID, key)
+	if err != nil {
+		writeSavedInsightError(w, err)
+		return "", api.SavedInsightRequest{}, false
+	}
+	saved := insights.SavedRequest(report)
+	if saved.Funnel == nil {
+		writeSavedInsightError(w, state.ErrNotFound)
+		return "", api.SavedInsightRequest{}, false
+	}
+	funnel := *saved.Funnel
+	funnel.By, funnel.ComparisonCohort = "", ""
+	saved.Funnel = &funnel
+	return report.ID, saved, true
 }
 
 func (s *server) getSavedFunnelReleaseComparison(w http.ResponseWriter, r *http.Request, acct state.Account) {
