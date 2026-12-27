@@ -1,0 +1,5 @@
+{
+  "name": "journey-old-tab-web",
+  "private": true,
+  "scripts": { "start": "node server.js" }
+}

@@ -288,6 +288,7 @@ import "embed"
 //go:embed object-storage-troubleshooting.md
 //go:embed object-storage-upload-routes.md
 //go:embed object-storage-upload-triggers.md
+//go:embed old-browser-tabs.md
 //go:embed operations.md
 //go:embed outbound-integrations.md
 //go:embed pgbouncer-prepared-statements.md
@@ -741,6 +742,7 @@ var Shipped = []ShippedPage{
 	{Slug: "object-storage-troubleshooting", File: "object-storage-troubleshooting.md"},
 	{Slug: "object-storage-upload-routes", File: "object-storage-upload-routes.md"},
 	{Slug: "object-storage-upload-triggers", File: "object-storage-upload-triggers.md"},
+	{Slug: "old-browser-tabs", File: "old-browser-tabs.md"},
 	{Slug: "operations", File: "operations.md", Capabilities: []string{"operation-approvals", "operation-artifacts", "operation-children", "operation-concurrency", "operation-effects", "operation-milestones", "operation-recovery", "operation-schedules", "operation-signals", "operations"}},
 	{Slug: "outbound-integrations", File: "outbound-integrations.md"},
 	{Slug: "pgbouncer-prepared-statements", File: "pgbouncer-prepared-statements.md"},
