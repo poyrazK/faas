@@ -3465,6 +3465,8 @@ type Querier interface {
 	// message, an email since recent_since (which an ending trial ignores), or
 	// one of the same trigger since trigger_since. Of a message being sent it is
 	// not yet known whether it arrives, so it counts. message_id is left out.
+	// failed_recent is one of the same trigger that failed since failed_since,
+	// unless its app has a newer key.
 	GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg GetCustomerOutreachBlocksParams) (GetCustomerOutreachBlocksRow, error)
 	GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (CustomerOutreachMessage, error)
 	// Holds the trigger's mode until commit, so turning it off waits for the

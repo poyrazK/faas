@@ -541,6 +541,21 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// TraceRun reads a run with its usage, for an export of its trace.
+func (h *Handler) TraceRun(ctx context.Context, accountID, runID string) (api.AgentRun, error) {
+	run, err := h.Store.Run(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	totals, err := h.Store.RunTotals(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	out := runJSON(run)
+	out.Usage = usageJSON(totals)
+	return out, nil
+}
+
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's
 // result.json, output file manifest and log tail (ADR-20261027090010 §8). A run still
 // in progress has none yet; one that ended without any returns empty

@@ -139,7 +139,7 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	identity := AgentRunIdentity{AccountID: account, RunID: run.ID}
 	labelled := &http.Request{Header: http.Header{api.AgentRunStepHeader: {"4"}}}
 	h.noteModelCall(withRelayPrincipal(takeAgentRunStep(labelled.WithContext(ctx)).Context(), relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
-		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12, nil)
+		time.Now(), settledAIUsage{usage: AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, outcome: AIUsageOutcomeKnown}, 12, false)
 	types := []string{api.AgentRunEventToolStarted, api.AgentRunEventToolFinished, api.AgentRunEventToolRefused,
 		api.AgentRunEventApprovalRequested, api.AgentRunEventApprovalClosed, api.AgentRunEventTainted}
 	for _, eventType := range types {

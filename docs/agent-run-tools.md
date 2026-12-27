@@ -170,6 +170,97 @@ what a model call cost. They never hold prompts, tool arguments, results or
 output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
 model spend and cap, model and tool calls, boot time and peak memory.
 
+The CLI reads the same timeline:
+
+```bash
+gregale agent run list --agent pr-triage --state failed
+gregale agent run get "$RUN_ID"               # outcome, spend and calls
+gregale agent run trace "$RUN_ID" --follow    # every step, until the run ends
+```
+
+To see a finished run in your own tracing tool, export it as one OpenTelemetry
+trace. Its trace ID is the run ID without dashes, and exporting twice gives the
+same spans:
+
+```bash
+gregale agent run trace "$RUN_ID" --otlp |
+  curl -H "Content-Type: application/json" --data-binary @- "$OTLP_ENDPOINT/v1/traces"
+```
+
+The export has names, times, tokens and cost, and no recorded content.
+
+Agents read it over MCP with `gregale_list_agent_runs` and
+`gregale_get_agent_run_trace`, in the opt-in `sandbox` toolset.
+
+A tool call that goes through Gregale has events of its own. Tools the harness
+runs inside its own machine, such as shell commands and file edits, are part of
+the `model_call` events instead:
+
+| Field of a `model_call` | Meaning |
+|---|---|
+| `duration_ms`, `first_byte_ms` | how long the call and its first byte took; the event's time is the call's end |
+| `cached_input_tokens` | input the provider read from its prompt cache |
+| `cached` | Gregale's response cache answered, at no cost |
+| `tool_calls` | `id` and `name` of each tool the model called |
+| `tool_results` | `id` of each result the harness sent back, with `error` when it marked the tool as failed |
+| `thread` | calls with the same value belong to one conversation, so a subagent's calls stand apart |
+
+A result has the ID of the call it answers. The tool ran between the two model
+calls, which gives the longest it can have taken. At most 16 tools of each are
+listed, Gemini results may have no ID, and only the Anthropic and Bedrock
+formats mark failures. A harness that shortens its history starts a new `thread`.
+
+### Send every run to your tracing tool
+
+A telemetry destination receives each finished run as one OpenTelemetry trace,
+within about a minute. Keep the tool's API key in a
+[secret group](secret-groups.md) and name it as `GROUP/KEY`:
+
+```bash
+gregale secret-group create observability
+printf 'HONEYCOMB_KEY=%s\n' "$HONEYCOMB_KEY" | gregale secret-group set observability --from-stdin
+gregale agent telemetry create honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
+gregale agent telemetry list
+```
+
+| Preset | `--region` | `--project` | The secret |
+|---|---|---|---|
+| `braintrust` | `us` (default), `eu` | needed | API key |
+| `grafana` | your stack's, such as `prod-us-east-0` | | `INSTANCE_ID:TOKEN` |
+| `honeycomb` | `us` (default), `eu` | | ingest API key |
+| `langfuse` | `eu` (default), `us`, `jp`, `hipaa` | the project ID | secret key (`sk-lf-…`) |
+| `langsmith` | `us` (default), `eu`, `apac` | optional | API key |
+
+Any other OTLP/HTTP receiver with a public HTTPS address works by its base URL,
+to which Gregale adds `/v1/traces`. The secret is sent as a bearer token unless
+`--auth` says `basic` or `header`:
+
+```bash
+gregale agent telemetry create collector --endpoint https://otel.example.com \
+  --secret observability/OTEL_KEY --auth header --auth-header X-Api-Key
+```
+
+A destination receives steps, times, tokens and cost. With `--content` it also
+receives [what a run read and wrote](#record-what-a-run-read-and-wrote), for
+versions that record it. Gregale cannot delete what your tool has received.
+
+Runs that finished before you added the destination are not sent. While the
+endpoint fails, Gregale retries for 24 hours and `list` shows the last error. A
+run the endpoint refuses is dropped and counted. A run can arrive twice, with
+the same trace and span IDs. A trace has at most the run's first 5,000 events;
+a longer one has `gregale.agent_run.steps_truncated` on its first span.
+
+### Compare an agent's versions
+
+```bash
+gregale agent stats pr-triage --days 30
+```
+
+It shows each version's success rate, model spend per successful run and time,
+and which tools fail. Runs that a person cancelled or that Gregale ended do not
+count against a version. It covers the latest 5,000 finished runs of up to 90
+days, and tools the latest 100 runs. Over MCP, use `gregale_get_agent_stats`.
+
 ### Record what a run read and wrote
 
 Set `"record_content": true` on an agent version to also keep the content of its
@@ -182,6 +273,8 @@ runs. Events with `has_content` then have it at
 | `tool_finished` | | its result |
 | `model_call` | the messages added since the model's last answer | the answer and its tool calls |
 | `output` | | the text the harness printed |
+
+`gregale agent run trace "$RUN_ID" --content` prints it below each event.
 
 It is off by default, and versions are immutable: create a new version to turn
 it on or off. Anyone who can read the run can read its content.
@@ -402,6 +495,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
 | All checkpoints of a run, compressed (`AgentRunCheckpointsMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
+| Telemetry destinations (`AgentTelemetryDestinationsMax`) | 0 | 1 | 3 | 10 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
 | Recorded content of the last day's runs, in MiB (`AgentRunContentDayMaxBytes`) | 0 | 32 | 256 | 1,024 |
 | Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |
