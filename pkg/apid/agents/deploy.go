@@ -67,7 +67,7 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a),
-		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace}
+		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, Checkpoints: a.Checkpoints}
 	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}

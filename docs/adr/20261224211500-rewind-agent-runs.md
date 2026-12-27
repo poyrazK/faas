@@ -24,6 +24,7 @@ has exited.
    results to its session. A rewind to step N restores the files and the
    conversation from just before call N was answered. That answer and
    everything after it is gone, and the new prompt is the next message.
+   Only calls of the main conversation can be gone back to (amendment 1).
 2. **Rewinding is continuing from a step.** `continue_from` takes an optional
    `from_step`. It is a new run with its own VM, budget and timeline, under
    every rule of ADR-20261223080000 (version, tenant, checkout, GitHub target
@@ -134,7 +135,7 @@ Since 2026-12-25 it goes through the public API, and also checks the listed step
 step numbers in the timeline and `tool_calls_after_step`. It found that a call made
 just as the last one ended got no checkpoint; such a call now waits up to 100 ms.
 
-Not covered: parallel model calls, and a real model.
+Not covered: a real model. Parallel model calls are in amendment 1.
 
 ## Consequences
 
@@ -179,22 +180,59 @@ Not covered: parallel model calls, and a real model.
 - **CLI:** `gregale agent run steps` and `gregale agent run rewind`. The second asks only
   when there are tool calls to show or the timeline cannot tell; `--yes` skips it.
 - **Refused:** `checkpoints` without `keep_workspace` or with an own command, and either
-  field while the flag is off. `gregale agent pull` refuses a version with checkpoints,
-  because gregale.yaml has no setting for them yet.
+  field while the flag is off. `checkpoints` in gregale.yaml follows the same rules, and
+  `gregale agent pull` writes it. Dev, test and replay runs drop it with `keep_workspace`.
 - **Rollout:** outboundd first, then the order of ADR-20261223080000, then the flag. An
   older outboundd passes the header on to the provider.
 
 ## Open questions
 
-- A harness that runs subagents makes model calls in parallel, and "the last
-  session" may then be a subagent's. A call made while another is still open after
-  100 ms (`AgentRunCheckpointOverlapMaxMillis`) is counted
-  as a step but gets no checkpoint; what it changed is in the next one.
 - Changing an earlier prompt instead of adding a message means editing each
   harness's session format. Not planned.
 
+## Amendment 1 (2026-12-27): runs with subagents
+
+Subagents call the model in parallel. Until now a call made while another was open got
+no checkpoint, and so a run with subagents had few steps or none; and a call that
+happened to be alone got one even if it was a subagent's.
+
+**What the harnesses do.** The three pinned versions worked with two subagents at once,
+against a stand-in model. The files and `session_paths` were copied at each of the 56
+model calls, and the harness resumed from each copy:
+
+- All 56 resumed the **main** conversation, never a subagent's. Claude Code keeps
+  subagent sessions in a directory of their own, and Codex and OpenCode record a
+  session's parent.
+- A subagent call without a result is shown to the main agent as interrupted (Claude
+  Code, OpenCode) or its wait as aborted (Codex). Claude Code also names its unfinished
+  background subagents. OpenCode's and Claude Code's subagents do not go on by themselves.
+- A **second harness that the agent starts itself**, such as `opencode run` in a shell,
+  has an equal session. A copy made during its calls resumed that one instead. Copies
+  made at the main conversation's own calls resumed the right one.
+
+**Decision.** Only calls of the main conversation get a checkpoint, however many others
+are open.
+
+- `conversation_headers` in `presets.json` names the request headers that say which
+  conversation a call belongs to. The run's first model call names the main one.
+  A harness that stops sending them has every call treated as the main one's.
+- Every model call is still numbered, so the timeline and `from_step` agree. A
+  subagent's calls are missing from `checkpoints.steps`, like any without a checkpoint,
+  and take none of the run's 500 or of its size.
+- The whole harness is frozen for the copy, subagents too, so their files are as they
+  were at one moment.
+- `AgentRunCheckpointOverlapMaxMillis` is gone, and so is the wait it bounded.
+- **Tool calls after a step** include those a subagent finished while the main call was
+  open. `model_call` events are written at the end of a call, so this uses their
+  `duration_ms` (ADR-20261222121500 amendment 2). Without it such calls are left out.
+
+`TestMetalAgentRunRewind` now also goes back to every step of a run with two subagents,
+for each preset.
+
 ## Rejected
 
+- **Subagent calls as steps.** The new prompt goes to the main agent, which is then in
+  the middle of waiting. Its own next call holds the same files.
 - **Memory snapshots per step.** They carry stale connections and a CPU and
   Firecracker version, and cost the run's RAM each time.
 - **Harness hooks** (Claude Code's `PostToolUse` and its own checkpoints).

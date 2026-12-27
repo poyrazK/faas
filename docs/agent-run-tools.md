@@ -278,7 +278,8 @@ A run that took a wrong turn early can be taken back to that point instead of
 being continued from its end. Set `"checkpoints": true` next to
 `"keep_workspace": true` on an agent version. Gregale then keeps the files and
 the conversation as they were before each model call. It works with a preset
-harness and its own command only.
+harness and its own command only. In `gregale.yaml`, write `checkpoints: true` and
+`keep_workspace: true` on the [agent](agents-as-code.md).
 
 List the steps of a finished run, then start a new run from one of them:
 
@@ -311,8 +312,11 @@ includes what the agent did with commands inside its own machine.
 
 - Steps 0 and 1 have no conversation yet, so the harness starts a new one with
   your prompt. Step 0 is the run's start.
-- A model call made while another one is open gets no step to go back to; nor does one whose
-  results the harness has not written to its session within a second.
+- The model calls of subagents are no steps to go back to. What a subagent changed is
+  part of the main agent's next step. A subagent still at work at the step you go back
+  to does not go on: its files so far are there, and the main agent can start it again.
+- A call whose results the harness has not written to its session within a second is no
+  step either.
 - Each model call waits while its changes are copied, usually about a tenth of a
   second.
 - The turns of a [conversation](agent-conversations.md) take none.

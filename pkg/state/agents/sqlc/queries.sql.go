@@ -7869,13 +7869,15 @@ func (q *Queries) CountAgentMissionParkedCalls(ctx context.Context, db DBTX, mis
 
 const countAgentRunToolCallsAfterStep = `-- name: CountAgentRunToolCallsAfterStep :one
 SELECT (at.seq IS NOT NULL AND t.dropped = 0)::boolean AS known,
-  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > at.seq)::bigint AS calls
+  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished'
+    AND (e.seq > at.seq OR e.created_at >= at.began))::bigint AS calls
  FROM agent_run_timelines t
- LEFT JOIN LATERAL (SELECT m.seq FROM agent_run_events m
+ LEFT JOIN LATERAL (SELECT m.seq, m.created_at - coalesce((m.data->>'duration_ms')::bigint, 0) * interval '1 millisecond' AS began
+   FROM agent_run_events m
    WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint >= $1::integer
     AND m.seq > coalesce((SELECT max(l.seq) FROM agent_run_events l
       WHERE l.run_id=t.run_id AND l.type='state' AND (l.data->>'attempt')::integer > 1), 0)
-   ORDER BY m.seq LIMIT 1) at ON true
+   ORDER BY began, m.seq LIMIT 1) at ON true
  WHERE t.run_id=$2::text::uuid AND t.account_id=$3::text::uuid
 `
 
@@ -7892,7 +7894,9 @@ type CountAgentRunToolCallsAfterStepRow struct {
 
 // The tool calls a run finished after a step's model call. known is false
 // when its timeline does not have that call, or left events out. An attempt
-// that was lost does not count: the run started again.
+// that was lost does not count: the run started again. A model call is noted
+// when it ends, so with duration_ms the tool calls that a subagent finished
+// while it was open count too.
 func (q *Queries) CountAgentRunToolCallsAfterStep(ctx context.Context, db DBTX, arg CountAgentRunToolCallsAfterStepParams) (CountAgentRunToolCallsAfterStepRow, error) {
 	row := db.QueryRow(ctx, countAgentRunToolCallsAfterStep, arg.Step, arg.RunID, arg.AccountID)
 	var i CountAgentRunToolCallsAfterStepRow

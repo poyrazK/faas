@@ -93,42 +93,69 @@ func (h agentRunHistory) steps() []agentRunStep {
 	for _, step := range h.run.Checkpoints.Steps {
 		out = append(out, agentRunStep{Step: step, Tools: []string{}})
 	}
-	var current *agentRunStep
-	for _, e := range h.events {
+	calls := h.modelCalls()
+	for i := range out {
+		for _, c := range calls {
+			if c.step == out[i].Step {
+				out[i].At, out[i].Model = &c.ended, c.model
+			}
+		}
+	}
+	for n, e := range h.events {
 		var d agentRunEventData
-		if json.Unmarshal(e.Data, &d) != nil {
+		if e.Type != api.AgentRunEventToolFinished || json.Unmarshal(e.Data, &d) != nil {
 			continue
 		}
-		switch e.Type {
-		case api.AgentRunEventModelCall:
-			current = nil
-			if i := slices.IndexFunc(out, func(s agentRunStep) bool { return s.Step == d.Step }); d.Step > 0 && i >= 0 {
-				at := e.At
-				current = &out[i]
-				current.At, current.Model = &at, d.Model
-			}
-		case api.AgentRunEventToolFinished:
-			if current != nil {
-				current.Tools = append(current.Tools, d.Tool)
+		// The tool belongs to the last step whose model call it came after.
+		for i := range slices.Backward(out) {
+			if slices.ContainsFunc(calls, func(c agentRunModelCall) bool { return c.step == out[i].Step && c.before(n, e) }) {
+				out[i].Tools = append(out[i].Tools, d.Tool)
+				break
 			}
 		}
 	}
 	return out
 }
 
-// toolsAfter are the tool calls that finished after step's model call. known
-// is false when the timeline does not have that call or left events out.
-func (h agentRunHistory) toolsAfter(step int) (calls []api.AgentRunEvent, known bool) {
-	for _, e := range h.events {
+// agentRunModelCall is a numbered model call of the timeline, which notes it
+// when it ends.
+type agentRunModelCall struct {
+	step, index  int
+	model        string
+	began, ended time.Time
+}
+
+// before reports whether e, the timeline's nth event, came after the call
+// began. A subagent's tools may finish while the call is still open.
+func (c agentRunModelCall) before(n int, e api.AgentRunEvent) bool {
+	return n > c.index || !e.At.Before(c.began)
+}
+
+func (h agentRunHistory) modelCalls() []agentRunModelCall {
+	var out []agentRunModelCall
+	for i, e := range h.events {
 		var d agentRunEventData
-		switch {
-		case e.Type == api.AgentRunEventModelCall && !known:
-			known = json.Unmarshal(e.Data, &d) == nil && d.Step > 0 && d.Step >= step
-		case e.Type == api.AgentRunEventToolFinished && known:
+		if e.Type == api.AgentRunEventModelCall && json.Unmarshal(e.Data, &d) == nil && d.Step > 0 {
+			out = append(out, agentRunModelCall{step: d.Step, index: i, model: d.Model, ended: e.At, began: e.At.Add(-time.Duration(d.DurationMS) * time.Millisecond)})
+		}
+	}
+	return out
+}
+
+// toolsAfter are the tool calls that finished after step's model call began.
+// known is false when the timeline does not have that call or left events out.
+func (h agentRunHistory) toolsAfter(step int) (calls []api.AgentRunEvent, known bool) {
+	later := slices.DeleteFunc(h.modelCalls(), func(c agentRunModelCall) bool { return c.step < step })
+	if len(later) == 0 {
+		return nil, false
+	}
+	first := slices.MinFunc(later, func(a, b agentRunModelCall) int { return a.began.Compare(b.began) })
+	for n, e := range h.events {
+		if e.Type == api.AgentRunEventToolFinished && first.before(n, e) {
 			calls = append(calls, e)
 		}
 	}
-	return calls, known && !h.dropped
+	return calls, !h.dropped
 }
 
 func cmdAgentRunSteps(args []string) int {

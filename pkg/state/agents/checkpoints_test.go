@@ -274,6 +274,13 @@ func TestToolCallsAfterStep(t *testing.T) {
 	event("model_call", `{"step":3}`) // call 2 never got an answer
 	event("tool_finished", `{}`)
 	check(map[int]int64{0: 2, 1: 2, 2: 1, 3: 1, 4: -1})
+	// Step 4 was open while a subagent took step 5 and finished two calls.
+	time.Sleep(20 * time.Millisecond)
+	event("tool_finished", `{}`)
+	event("model_call", `{"step":5,"duration_ms":2}`)
+	event("tool_finished", `{}`)
+	event("model_call", `{"step":4,"duration_ms":15}`)
+	check(map[int]int64{1: 4, 3: 3, 4: 2})
 	if got, err := s.ToolCallsAfterStep(ctx, uuid.NewString(), run, 1); err != nil || got != nil {
 		t.Errorf("another account counted %v %v", got, err)
 	}
