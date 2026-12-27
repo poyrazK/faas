@@ -29,7 +29,7 @@ func TestPublishMarketListingOutlastsTheExampleCall(t *testing.T) {
 	if !ok {
 		t.Fatal("not the client's own transport")
 	}
-	if long, ok := built.longAnswer.(*http.Transport); !ok || long.ResponseHeaderTimeout != MarketPublishTimeout {
+	if long, ok := built.longAnswer.(*http.Transport); !ok || long.ResponseHeaderTimeout < max(MarketPublishTimeout, IssueFixClientTimeout) {
 		t.Fatalf("header wait %+v", built.longAnswer)
 	}
 	c.http.Transport = agentReasonTransport{
