@@ -1,0 +1,302 @@
+package agents_test
+
+// ADR-20261224104108 amendment 1, against migrated Postgres: a hosted thread
+// finds a service and calls it within its organization's limit.
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	apidmarket "github.com/onebox-faas/faas/pkg/apid/market"
+	"github.com/onebox-faas/faas/pkg/market"
+	"github.com/onebox-faas/faas/pkg/state"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
+)
+
+type fakeMarket struct {
+	*apidmarket.Handler
+	inUse bool
+}
+
+func (m *fakeMarket) InUse() bool { return m.inUse }
+
+const pagePrice = 100_000 // $1.00
+
+// shopFixture sells a $1.00 route of the partner's app to the calling
+// thread's organization. answer plays the service.
+type shopFixture struct {
+	*eventFixture
+	org    string
+	s      *marketstore.Store
+	jobs   []apidmarket.Job
+	answer func(jobID string)
+	refuse error
+}
+
+func newShop(t *testing.T, limit int64) *shopFixture {
+	t.Helper()
+	f, org := newCrossAccountFixture(t)
+	payer(t, f, org)
+	ctx := t.Context()
+	shop := &shopFixture{eventFixture: f, org: org, s: marketstore.New(f.pool)}
+	if _, err := shop.s.CreatePublisher(ctx, partnerAccount, "partner-co", "Partner"); err != nil {
+		t.Fatal(err)
+	}
+	listed := shop.publish(t, "summary", `{"title":"Summary","summary":"Summarizes a document.","category":"documents","method":"POST","path":"/summarize",
+		"data_statement":"Nothing is stored.","input_schema":{"type":"object"},"example_input":{"text":"Hi"}}`)
+	if limit > 0 {
+		if _, err := shop.s.Subscribe(ctx, listed, callbackAccount, org, "", limit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := shop.s.GrantCredit(ctx, uuid.NewString(), callbackAccount, "", "test", 10*pagePrice); err != nil {
+		t.Fatal(err)
+	}
+	shop.answer = func(id string) { shop.finish(t, id, "completed", `{"summary":"Short."}`) }
+	h := &apidmarket.Handler{Store: shop.s, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return f.now },
+		StartJob: func(ctx context.Context, job apidmarket.Job) (string, error) {
+			if shop.refuse != nil {
+				return "", shop.refuse
+			}
+			id := uuid.NewSHA1(uuid.Nil, []byte(job.CallID)).String()
+			shop.jobs = append(shop.jobs, job)
+			return id, job.Attach(ctx, id)
+		},
+		WaitJob: func(_ context.Context, id string) {
+			if shop.answer != nil {
+				shop.answer(id)
+			}
+		}}
+	f.h.Market = h
+	f.h.MarketBuyer = func(_ context.Context, acct state.Account, _ string) (apidmarket.Buyer, error) {
+		return apidmarket.Buyer{AccountID: acct.ID, OrgID: org}, nil
+	}
+	return shop
+}
+
+func (f *shopFixture) publish(t *testing.T, name, content string) string {
+	t.Helper()
+	p, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: partnerAccount, App: "partner", Name: name, Kind: market.KindRoute,
+		Content: []byte(content), Price: market.Price{Model: market.PerCall, Millicents: pagePrice}, FeeBasisPoints: 1500}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.ListingID
+}
+
+func (f *shopFixture) finish(t *testing.T, id, state, result string) {
+	t.Helper()
+	f.sql(t, `INSERT INTO invocations (id, app_id, account_id, source, state, result, due_at) VALUES ($1,$2,$3,'async_invoke',$4,$5,now())
+		ON CONFLICT (id) DO UPDATE SET state=excluded.state, result=excluded.result`, id, partnerApp, partnerAccount, state, result)
+}
+
+func (f *shopFixture) balance(t *testing.T, want marketstore.Balance) {
+	t.Helper()
+	if got, err := f.s.Balance(t.Context(), callbackAccount); err != nil || got != want {
+		t.Fatalf("balance %+v, want %+v (%v)", got, want, err)
+	}
+}
+
+type marketReply struct {
+	CallID     string          `json:"call_id"`
+	State      string          `json:"state"`
+	Charged    int64           `json:"charged_millicents"`
+	Answer     json.RawMessage `json:"answer"`
+	AnswerPart string          `json:"answer_part"`
+	Next       int             `json:"next_offset"`
+	Untrusted  bool            `json:"untrusted"`
+}
+
+func (f *shopFixture) reply(t *testing.T, op, call string, args any) marketReply {
+	t.Helper()
+	text := f.call(t, "worker", op, call, args)
+	var out marketReply
+	if err := json.Unmarshal([]byte(text), &out); err != nil || out.CallID == "" || !out.Untrusted {
+		t.Fatalf("%s: %s", call, text)
+	}
+	return out
+}
+
+func TestMarketSearchTool(t *testing.T) {
+	f := newShop(t, 5*pagePrice)
+	f.publish(t, "extract", `{"title":"Extract","summary":"Reads fields.","method":"POST","path":"/extract","data_statement":"`+strings.Repeat("a", 1900)+`",
+		"input_schema":{"description":"`+strings.Repeat("b", 9000)+`"},"example_input":{"a":1}}`)
+	text := f.call(t, "worker", "market_search", "all", map[string]any{})
+	for _, want := range []string{`"service":"partner-co/summary"`, `"service":"partner-co/extract"`, `"enabled":true,"left_this_month_millicents":500000`,
+		`"enabled":false`, `"call_with":"gregale_market_call"`, `"most_per_call_millicents":100000`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("no %s in %s", want, text)
+		}
+	}
+	if strings.Contains(text, "/summarize") {
+		t.Fatalf("shows the publisher's route: %s", text)
+	}
+	if text := f.call(t, "worker", "market_search", "query", map[string]any{"query": "summarizes"}); strings.Contains(text, "extract") {
+		t.Fatal(text)
+	}
+	if text := f.call(t, "worker", "market_search", "one", map[string]any{"service": "partner-co/summary"}); !strings.Contains(text, `"example_input":{"text":"Hi"}`) ||
+		!strings.Contains(text, "Nothing is stored.") {
+		t.Fatal(text)
+	}
+	if text := f.call(t, "worker", "market_search", "long", map[string]any{"service": "partner-co/extract"}); !strings.Contains(text, `"omitted_too_long":["example_output","example_input","input_schema"]`) {
+		t.Fatal(text)
+	}
+	if text := f.call(t, "worker", "market_search", "none", map[string]any{"service": "partner-co/nothing"}); !strings.Contains(text, "No service has the address") {
+		t.Fatal(text)
+	}
+}
+
+// More services than fit one result come in pages that lose none.
+func TestMarketSearchPages(t *testing.T) {
+	f := newShop(t, 0)
+	for i := range 14 {
+		f.publish(t, "service-"+string(rune('a'+i)), `{"title":"Service","summary":"`+strings.Repeat("s", 280)+`","method":"POST","path":"/x","data_statement":"None."}`)
+	}
+	seen, offset := map[string]bool{}, 0
+	for page := 0; ; page++ {
+		var out struct {
+			Services []struct{ Service string }
+			Next     int `json:"next_offset"`
+		}
+		text := f.call(t, "worker", "market_search", "page-"+string(rune('a'+page)), map[string]any{"offset": offset})
+		if err := json.Unmarshal([]byte(text), &out); err != nil || len(out.Services) == 0 {
+			t.Fatalf("page %d: %s", page, text)
+		}
+		for _, s := range out.Services {
+			seen[s.Service] = true
+		}
+		if offset = out.Next; offset == 0 {
+			break
+		}
+	}
+	if len(seen) != 15 {
+		t.Fatalf("saw %d of 15 services", len(seen))
+	}
+}
+
+func TestMarketCallTool(t *testing.T) {
+	f := newShop(t, 2*pagePrice)
+	args := map[string]any{"service": "partner-co/summary", "input": map[string]any{"text": "A long document"}}
+	first := f.reply(t, "market_call", "one", args)
+	if first.State != "succeeded" || first.Charged != pagePrice || string(first.Answer) != `{"summary":"Short."}` {
+		t.Fatalf("%+v", first)
+	}
+	job := f.jobs[0]
+	if job.Method != "POST" || job.Path != "/summarize" || string(job.Payload) != `{"text":"A long document"}` || job.AccountID != partnerAccount ||
+		job.Headers[api.MarketCallHeader] != first.CallID || job.Headers[api.MarketSubscriptionHeader] == "" || len(job.Headers) != 3 {
+		t.Fatalf("job %+v", job)
+	}
+	// The same tool call never pays twice.
+	if again := f.reply(t, "market_call", "one", args); again.CallID != first.CallID || len(f.jobs) != 1 {
+		t.Fatalf("repeated: %+v, %d jobs", again, len(f.jobs))
+	}
+	f.balance(t, marketstore.Balance{Balance: 9 * pagePrice})
+
+	// A refused input is free, and the agent learns why.
+	f.answer = func(id string) { f.finish(t, id, "failed", `{"error":"text is empty"}`) }
+	if bad := f.reply(t, "market_call", "bad", args); bad.State != "failed" || bad.Charged != 0 || !strings.Contains(string(bad.Answer), "text is empty") {
+		t.Fatalf("%+v", bad)
+	}
+	f.balance(t, marketstore.Balance{Balance: 9 * pagePrice})
+
+	// A slow answer is read later and only then paid.
+	f.answer = nil
+	slow := f.reply(t, "market_call", "slow", args)
+	if slow.State != "running" || slow.Charged != 0 {
+		t.Fatalf("%+v", slow)
+	}
+	f.balance(t, marketstore.Balance{Balance: 9 * pagePrice, Reserved: pagePrice})
+	// Its reservation fills the limit.
+	if text := f.call(t, "worker", "market_call", "over", args); !strings.Contains(text, "monthly limit") || len(f.jobs) != 3 {
+		t.Fatalf("%d jobs: %s", len(f.jobs), text)
+	}
+	long := strings.Repeat("é\"", 6000)
+	raw, _ := json.Marshal(long)
+	f.finish(t, uuid.NewSHA1(uuid.Nil, []byte(slow.CallID)).String(), "completed", string(raw))
+	var got strings.Builder
+	for i, offset := 0, 0; ; i++ {
+		part := f.reply(t, "market_result", "read-"+uuid.NewString(), map[string]any{"call_id": slow.CallID, "offset": offset})
+		if part.State != "succeeded" || part.Charged != pagePrice || i > 50 {
+			t.Fatalf("%+v", part)
+		}
+		got.WriteString(part.AnswerPart)
+		if offset = part.Next; offset == 0 {
+			break
+		}
+	}
+	if got.String() != long {
+		t.Fatalf("read %d of %d bytes", got.Len(), len(long))
+	}
+	f.balance(t, marketstore.Balance{Balance: 8 * pagePrice})
+	if text := f.call(t, "worker", "market_result", "foreign", map[string]any{"call_id": uuid.NewString()}); !strings.Contains(text, "made no marketplace call") {
+		t.Fatal(text)
+	}
+}
+
+func TestMarketCallToolRefusals(t *testing.T) {
+	f := newShop(t, 0)
+	args := map[string]any{"service": "partner-co/summary"}
+	if text := f.call(t, "worker", "market_call", "off", args); !strings.Contains(text, "gregale market enable partner-co/summary") {
+		t.Fatal(text)
+	}
+	l, err := f.s.Listing(t.Context(), "partner-co", "summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Subscribe(t.Context(), l.ID, callbackAccount, f.org, "", 5*pagePrice); err != nil {
+		t.Fatal(err)
+	}
+	for call, bad := range map[string]any{"no-service": map[string]any{}, "address": map[string]any{"service": "summary"},
+		"input": map[string]any{"service": "partner-co/summary", "input": "text"}, "extra": map[string]any{"service": "partner-co/summary", "org": f.org}} {
+		if text := f.call(t, "worker", "market_call", call, bad); !strings.HasPrefix(text, "gregale_market_call: ") {
+			t.Fatalf("%s: %s", call, text)
+		}
+	}
+	// A job that could not start releases its reservation.
+	f.refuse = &apidmarket.Refused{Reason: "The service takes no more work now."}
+	if text := f.call(t, "worker", "market_call", "busy", args); text != f.refuse.Error() {
+		t.Fatal(text)
+	}
+	f.balance(t, marketstore.Balance{Balance: 10 * pagePrice})
+	f.h.MarketBuyer = func(context.Context, state.Account, string) (apidmarket.Buyer, error) {
+		return apidmarket.Buyer{}, errors.New("no database")
+	}
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "worker"})
+	inv := invocation(token, "worker", "down", args)
+	inv["operation"] = "gregale_market_call"
+	if code := f.invokeAs(t, inv, &f.caller); code < 500 {
+		t.Fatalf("a failed lookup answered %d", code)
+	}
+	if code := f.invoke(t, inv); code != 401 {
+		t.Fatalf("callback alone: %d", code)
+	}
+}
+
+// Paid calls of a mission's threads count against its budget.
+func TestMarketCallMissionBudget(t *testing.T) {
+	f := newShop(t, 9*pagePrice)
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
+	args := map[string]any{"service": "partner-co/summary", "input": map[string]any{"text": "x"}}
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Audit", "budget_cents": 250}), "open")
+	for _, call := range []string{"one", "two"} {
+		if text := f.call(t, "root", "market_call", call, args); !strings.Contains(text, `"state":"succeeded"`) {
+			t.Fatalf("%s: %s", call, text)
+		}
+	}
+	replies := len(f.inbox.messages)
+	f.call(t, "root", "market_call", "three", args)
+	if len(f.jobs) != 2 || len(f.inbox.messages) != replies {
+		t.Fatalf("a third $1.00 call passed a $2.50 budget: %d jobs", len(f.jobs))
+	}
+	if text := f.call(t, "root", "get_mission", "look", map[string]any{}); !strings.Contains(text, `"budget_cents":250`) {
+		t.Fatal(text)
+	}
+	f.balance(t, marketstore.Balance{Balance: 8 * pagePrice})
+}

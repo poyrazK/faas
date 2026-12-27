@@ -328,12 +328,18 @@ SELECT c.id::text AS id, h.state FROM market_calls c JOIN agent_handoffs h ON h.
  AND (sqlc.arg(call_id)::text='' OR c.id::text=sqlc.arg(call_id)::text) ORDER BY c.expires_at LIMIT sqlc.arg(max_calls);
 
 -- name: MissionSpend :many
--- What a mission's own account paid or reserved for sold skills, by the
--- receiving agent. Its outside members pay for their own.
+-- What a mission's own account paid or reserved here, by the app that did
+-- the work: handoffs to sold skills, and services its members called. Its
+-- outside members pay for their own.
+WITH paid AS (
+ SELECT t.handoff_id AS call_id, t.app_id, m.account_id AS payer FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id
+  WHERE t.mission_id=sqlc.arg(mission_id)::text::uuid AND t.handoff_id IS NOT NULL
+ UNION
+ SELECT ref::uuid, NULL::uuid, NULL::uuid FROM agent_mission_work w, unnest(w.refs) AS ref
+  WHERE w.mission_id=sqlc.arg(mission_id)::text::uuid AND w.kind='market' AND w.state='started')
 SELECT COALESCE(a.slug,'')::text AS app, sum(CASE WHEN c.state='reserved' THEN c.reserved_millicents WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
- FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id JOIN market_calls c ON c.id=t.handoff_id AND c.buyer_account_id=m.account_id
- LEFT JOIN apps a ON a.id=t.app_id
- WHERE t.mission_id=sqlc.arg(mission_id)::text::uuid GROUP BY 1 ORDER BY 1;
+ FROM paid JOIN market_calls c ON c.id=paid.call_id AND (paid.payer IS NULL OR c.buyer_account_id=paid.payer)
+ LEFT JOIN market_listings l ON l.id=c.listing_id LEFT JOIN apps a ON a.id=COALESCE(paid.app_id,l.app_id) GROUP BY 1 ORDER BY 1;
 
 -- name: SearchListings :many
 -- With q empty every service matches. The most used come first.

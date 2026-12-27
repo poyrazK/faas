@@ -26,17 +26,27 @@ func (h *Handler) SearchServices(w http.ResponseWriter, r *http.Request, _ state
 		api.WriteProblem(w, api.ErrValidation("q takes up to 200 bytes, category up to 63 and kind is route, mcp or agent"))
 		return
 	}
-	entries, err := h.Store.Search(r.Context(), search, h.now())
+	services, err := h.search(r.Context(), search)
 	if err != nil {
 		h.problem(w, "service", err)
 		return
 	}
-	out := api.MarketServiceList{Items: make([]api.MarketService, 0, len(entries))}
+	httpkit.WriteJSON(w, http.StatusOK, api.MarketServiceList{Items: services})
+}
+
+// search returns the services that match and whose publisher is in the
+// release.
+func (h *Handler) search(ctx context.Context, q marketstore.Search) ([]api.MarketService, error) {
+	entries, err := h.Store.Search(ctx, q, h.now())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.MarketService, 0, len(entries))
 	released := map[string]bool{}
 	for _, e := range entries {
 		on, seen := released[e.AccountID]
 		if !seen {
-			on = h.released(r.Context(), e.AccountID)
+			on = h.released(ctx, e.AccountID)
 			released[e.AccountID] = on
 		}
 		if !on {
@@ -44,12 +54,11 @@ func (h *Handler) SearchServices(w http.ResponseWriter, r *http.Request, _ state
 		}
 		service, err := h.serviceAPI(e.Listing, e.Measures)
 		if err != nil {
-			h.problem(w, "service", err)
-			return
+			return nil, err
 		}
-		out.Items = append(out.Items, service)
+		out = append(out, service)
 	}
-	httpkit.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // GetService handles GET /v1/market/services/{publisher}/{name}.
@@ -62,17 +71,21 @@ func (h *Handler) GetService(w http.ResponseWriter, r *http.Request, _ state.Acc
 		h.problem(w, "service", err)
 		return
 	}
-	measures, err := h.Store.Measures(r.Context(), []string{l.ID}, h.now())
-	if err != nil {
-		h.problem(w, "service", err)
-		return
-	}
-	out, err := h.serviceAPI(l, measures[l.ID])
+	out, err := h.measured(r.Context(), l)
 	if err != nil {
 		h.problem(w, "service", err)
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// measured is the service with how its calls went lately.
+func (h *Handler) measured(ctx context.Context, l marketstore.Listing) (api.MarketService, error) {
+	measures, err := h.Store.Measures(ctx, []string{l.ID}, h.now())
+	if err != nil {
+		return api.MarketService{}, err
+	}
+	return h.serviceAPI(l, measures[l.ID])
 }
 
 func (h *Handler) serviceAPI(l marketstore.Listing, m marketstore.Measures) (api.MarketService, error) {

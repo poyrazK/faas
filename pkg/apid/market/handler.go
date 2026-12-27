@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,6 +41,13 @@ type Handler struct {
 	// Try runs one request on the account's app, as a background call that
 	// costs no buyer anything, and returns what went wrong with it.
 	Try func(ctx context.Context, acct state.Account, app string, req api.InvokeRequest) *api.Problem
+	// StartJob stores a paid call as a background job of the service's app
+	// and returns the job's ID. The same call starts one job.
+	StartJob func(ctx context.Context, job Job) (string, error)
+	// WaitJob returns when the job ended, or after a while.
+	WaitJob func(ctx context.Context, id string)
+	// inUse is whether any service was ever listed, as the last sweep saw.
+	inUse atomic.Bool
 }
 
 var (
@@ -455,9 +463,15 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, acct state
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Sweep releases reservations whose call never settled. Replicas may run it
+// Sweep settles ended jobs, releases reservations whose call never settled and
+// notes whether the marketplace is in use. Replicas may run it
 // at the same time.
 func (h *Handler) Sweep(ctx context.Context) {
+	if used, err := h.Store.HostInUse(ctx); err != nil {
+		h.Log.Warn("check whether the marketplace is in use", "err", err)
+	} else {
+		h.inUse.Store(used)
+	}
 	// Before the release, so a job that has just ended is charged.
 	if _, err := h.Store.SettleJobs(ctx, h.now(), api.MarketSweepBatch); err != nil {
 		h.Log.Warn("settle marketplace jobs", "err", err)

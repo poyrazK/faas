@@ -25755,6 +25755,13 @@ const (
 	// MarketPriceRiseNotice is how long buyers who already use a service
 	// keep its price after a rise.
 	MarketPriceRiseNotice = 14 * 24 * time.Hour
+	// A hosted agent's gregale_market_call waits up to MarketAgentCallWait
+	// for its answer; a longer call is read with gregale_market_result. The
+	// service has MarketAgentCallDeadline to answer.
+	MarketAgentCallWait     = 20 * time.Second
+	MarketAgentCallDeadline = 15 * time.Minute
+	// MarketAgentSearchPage bounds the services in one search result.
+	MarketAgentSearchPage = 10
 )
 
 // Gregale-supplied AI models: the largest monthly allowance a plan can

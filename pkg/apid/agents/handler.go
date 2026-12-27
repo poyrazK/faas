@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -165,6 +166,11 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
+	// Market finds and calls marketplace services for hosted agents, and
+	// MarketBuyer is who an app's agents call them for (ADR-20261224104108
+	// amendment 1). Nil leaves the market tools off.
+	Market      Market
+	MarketBuyer func(ctx context.Context, acct state.Account, appID string) (market.Buyer, error)
 	// MissionsReleased decides the agent_missions platform flag
 	// (ADR-20261218143724). Nil leaves the mission tools off.
 	MissionsReleased MissionsReleasedFunc

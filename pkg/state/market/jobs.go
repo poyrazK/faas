@@ -107,6 +107,8 @@ type Call struct {
 	CreatedAt                time.Time
 	SettledAt                *time.Time
 	Result                   []byte
+	// Refusal is what the app answered to a call that failed. It is free.
+	Refusal []byte
 }
 
 // Call returns one of the organization's calls. It first settles a job or a
@@ -133,8 +135,11 @@ func (s *Store) Call(ctx context.Context, orgID, callID string, now time.Time) (
 	}
 	out := Call{ID: r.ID, Outcome: r.Outcome, Running: r.State == "reserved", Refunded: r.State == "refunded", Units: r.Units,
 		ChargedMillicents: r.ChargedMillicents, CreatedAt: r.CreatedAt.Time, SettledAt: timePtr(r.SettledAt)}
-	if r.Outcome == string(market.Succeeded) {
+	switch r.Outcome {
+	case string(market.Succeeded):
 		out.Result = r.Result
+	case string(market.Failed):
+		out.Refusal = r.Result
 	}
 	return out, nil
 }

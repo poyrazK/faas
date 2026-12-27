@@ -10,6 +10,7 @@ CREATE TABLE agent_listings (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_
 CREATE TABLE agent_allowances (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, org_id uuid NOT NULL, listing_id uuid NOT NULL, approval text NOT NULL, created_by uuid, revoked_at timestamptz);
 CREATE TABLE agent_handoffs (id uuid PRIMARY KEY, state text NOT NULL, recipient_app text NOT NULL, finished_at timestamptz);
 CREATE TABLE agent_mission_threads (mission_id uuid NOT NULL, app_id uuid NOT NULL, handoff_id uuid);
+CREATE TABLE agent_mission_work (mission_id uuid NOT NULL, kind text NOT NULL, state text NOT NULL, refs text[] NOT NULL);
 CREATE TABLE agent_missions (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
 CREATE TABLE IF NOT EXISTS market_publishers (
