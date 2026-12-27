@@ -240,6 +240,9 @@ postgres_database_task_unsupported
 plan_limit_secret_syncs
 secret_sync_*
 
+# Service marketplace (internal, ADR-20261224104108).
+market_*
+
 # AI models Gregale supplies (dark, ADR-20261223123851).
 gregale_models_unavailable
 gregale_model_*

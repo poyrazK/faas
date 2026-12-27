@@ -1,4 +1,4 @@
--- filename: 20261227074508100_agent_trace_destinations.sql
+-- filename: 20261227093832100_agent_trace_destinations.sql
 -- migration-compat: expand
 
 -- ADR-20261222121500 amendment 4: an account's OpenTelemetry destinations for

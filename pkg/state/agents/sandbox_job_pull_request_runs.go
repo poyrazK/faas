@@ -39,6 +39,13 @@ const (
 	SandboxJobPullRequestGitHubUnavailable = "github_unavailable"
 	SandboxJobPullRequestNoCapacity        = "no_capacity"
 	SandboxJobPullRequestBranchDeleted     = "branch_deleted"
+	// SandboxJobPullRequestPathsUnchanged is the reason of a success that ran no
+	// job: the commit changes none of the trigger's paths.
+	SandboxJobPullRequestPathsUnchanged = "paths_unchanged"
+	// SandboxJobPullRequestMergeConflict and SandboxJobPullRequestMergeUnknown
+	// keep a trigger that tests the merge result from running.
+	SandboxJobPullRequestMergeConflict = "merge_conflict"
+	SandboxJobPullRequestMergeUnknown  = "merge_unknown"
 
 	SandboxJobEventPullRequest = "pull_request"
 	SandboxJobEventPush        = "push"
@@ -46,12 +53,14 @@ const (
 )
 
 // repeatablePullRequestReasons stopped a run before it tested the commit, so a
-// later event for the same commit starts it over.
+// later event for the same commit starts it over. A pull request's changes
+// depend on its base branch, which an event may have changed.
 var repeatablePullRequestReasons = []string{
 	SandboxJobPullRequestSuperseded, SandboxJobPullRequestClosed, SandboxJobPullRequestDraft, SandboxJobPullRequestBaseBranch,
 	SandboxJobPullRequestTriggerRemoved, SandboxJobPullRequestDisabled, SandboxJobPullRequestDefinitionSecrets,
 	SandboxJobPullRequestRunLimit, SandboxJobPullRequestGitHubUnavailable, SandboxJobPullRequestNoCapacity,
-	SandboxJobPullRequestBranchDeleted,
+	SandboxJobPullRequestBranchDeleted, SandboxJobPullRequestPathsUnchanged,
+	SandboxJobPullRequestMergeConflict, SandboxJobPullRequestMergeUnknown,
 }
 
 // SandboxJobPullRequestEvent is a verified delivery for an account's
@@ -105,6 +114,9 @@ type SandboxJobPullRequestRun struct {
 	RepositoryID          int64
 	InstallationID        int64
 	HeadSHA               string
+	// MergeSHA is the commit to test in place of HeadSHA, or empty. The worker
+	// sets it before it starts a job; it is not stored.
+	MergeSHA string
 	// Matrix is the combination this run tests, or empty.
 	Matrix string
 	// Workflow is the stored workflow this run starts instead of one job, and
@@ -113,7 +125,9 @@ type SandboxJobPullRequestRun struct {
 	State, Reason, StopReason string
 	JobID                     string
 	// Recheck asks a running run to read its pull request again.
-	Recheck  bool
+	Recheck bool
+	// Forced is set for a run that a person started over.
+	Forced   bool
 	Attempts int
 	Age      time.Duration
 	claim    string
@@ -264,8 +278,18 @@ func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPu
 		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
 		Event:                     row.Event, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
 		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, Matrix: row.Matrix, Workflow: row.Workflow, WorkflowRunID: row.WorkflowRunID, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
-		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
+		JobID: row.JobID, Recheck: row.Recheck, Forced: row.Forced, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
 	}, nil
+}
+
+// SandboxJobPushBaseline returns the newest commit on a push's branch that
+// passed the run's job with this revision of its definition, or an empty string.
+func (s *Store) SandboxJobPushBaseline(ctx context.Context, run SandboxJobPullRequestRun, revision int) (string, error) {
+	sha, err := s.q.GetSandboxJobPushBaseline(ctx, s.pool, sqlc.GetSandboxJobPushBaselineParams{ID: run.RunID, Revision: int32(revision)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return sha, err
 }
 
 func pullRequestRunWrite(rows int64, err error) error {

@@ -1652,6 +1652,52 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		Name:    "market",
+		DocSlug: "market",
+		Short:   "Find, call and sell services on the marketplace",
+		Subcommands: []cliSub{
+			{Name: "search", Short: "Find services by text, category or kind", Positionals: []string{"[text]"}, Flags: []cliFlag{
+				{Name: "category", Short: "service category", Value: "NAME"},
+				{Name: "kind", Short: "kind of service", ClosedSet: []string{"route", "mcp", "agent"}},
+			}, Examples: []string{"gregale market search summary"}},
+			{Name: "get", Short: "Show a service's price, measurements and data statement", Positionals: []string{"<publisher/service>"}, Examples: []string{"gregale market get acme/doc-summary"}},
+			{Name: "enable", Short: "Enable a service for an organization, or change its monthly limit", Positionals: []string{"<publisher/service>"}, Flags: []cliFlag{
+				{Name: "limit", Short: "most the organization pays for this service in a month, in US dollars", Value: "USD", Req: true},
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+				{Name: "yes", Short: "accept the service's data statement and price", Bool: true},
+			}, Examples: []string{"gregale market enable acme/doc-summary --limit 5 --yes"}},
+			{Name: "disable", Short: "Stop using a service", Positionals: []string{"<publisher/service>"}, Flags: []cliFlag{
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+			}},
+			{Name: "call", Short: "Call an enabled route service with your own key", Positionals: []string{"<publisher/service>"}, Flags: []cliFlag{
+				{Name: "data", Short: "JSON request body, or @FILE", Value: "JSON"},
+				{Name: "wait", Short: "wait for a background call's result", Bool: true},
+				{Name: "timeout", Short: "longest wait (default 10m)", Value: "DURATION"},
+			}, Examples: []string{"gregale market call acme/doc-summary --data @document.json --wait"}},
+			{Name: "calls", Short: "List the newest calls to an enabled service, or to your own", Positionals: []string{"<service>"}, Flags: []cliFlag{
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+				{Name: "sales", Short: "list the calls to your own service", Bool: true},
+			}, Examples: []string{"gregale market calls acme/doc-summary", "gregale market calls doc-summary --sales"}},
+			{Name: "usage", Short: "Show this month's spend for each service, and your balance", Flags: []cliFlag{
+				{Name: "org", Short: "buying organization (default: your personal one)", Value: "SLUG"},
+			}},
+			{Name: "publisher", Short: "Show your publisher name, or choose it once", Positionals: []string{"[handle]"}, Flags: []cliFlag{
+				{Name: "name", Short: "publisher name that buyers see", Value: "NAME"},
+			}, Examples: []string{"gregale market publisher acme --name 'Acme'"}},
+			{Name: "publish", Short: "Sell a route, MCP tools or an agent skill of your app, or update it", Positionals: []string{"<service>"}, Flags: []cliFlag{
+				{Name: "file", Short: "JSON file with app, kind, content and price", Value: "PATH", Req: true},
+			}, Examples: []string{"gregale market publish doc-summary --file service.json"}},
+			{Name: "unpublish", Short: "Stop new calls to your service", Positionals: []string{"<service>"}},
+			{Name: "listings", Short: "List the services you sell"},
+			{Name: "earnings", Short: "Show a month's earnings, net of refunds", Flags: []cliFlag{
+				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
+			}},
+			{Name: "refund", Short: "Return the whole price of a call to your service", Positionals: []string{"<call-id>"}, Flags: []cliFlag{
+				{Name: "reason", Short: "why the call is refunded", Value: "TEXT", Req: true},
+			}},
+		},
+	},
+	{
 		Name:    "dashboards",
 		DocSlug: "dashboards",
 		Short:   "Save dashboards that combine metrics, log counts and SLOs across apps",
@@ -6238,10 +6284,13 @@ var cliCommands = []cliCommand{
 					{Name: "schedule-branch", Short: "branch that the schedule tests", Value: "BRANCH"},
 					{Name: "timezone", Short: "IANA timezone of the schedule (default UTC)", Value: "ZONE"},
 					{Name: "no-pull-requests", Short: "do not run on pull requests", Bool: true},
+					{Name: "merge-result", Short: "test pull requests as merged into their base branch", Bool: true},
+					{Name: "paths", Short: "run only when a pull request or push changes a file that matches", Value: "PATTERN", Repeatable: true},
+					{Name: "paths-ignore", Short: "do not count changes to files that match", Value: "PATTERN", Repeatable: true},
 					{Name: "matrix", Short: "run one job per value of this environment variable, for every combination", Value: "NAME=VALUE,VALUE", Repeatable: true},
 					{Name: "workflow", Short: "run this stored workflow of sandbox stages instead of the definition alone", Value: "NAME"},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main", "gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4", "gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main", "gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4", "gregale sandbox job trigger set web --repo acme/api --paths \"web/**\" --paths-ignore \"**/*.md\"", "gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci"}},
 				{Name: "delete", Short: "Stop running a definition on its own", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
