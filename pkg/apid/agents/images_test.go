@@ -36,6 +36,16 @@ type fakeImageStore struct {
 	images map[string]agentstore.Image
 	taken  bool // another request records the image first
 	builds []string
+	// evictable is how many images can make room, and evicted how many did.
+	evictable, evicted int
+}
+
+func (f *fakeImageStore) EvictImage(ctx context.Context, accountID string, _ time.Time, remove agentstore.ImageRemover) (bool, error) {
+	if f.evicted == f.evictable {
+		return false, nil
+	}
+	f.evicted++
+	return true, remove(ctx, accountID, "app-old")
 }
 
 func (f *fakeImageStore) Image(_ context.Context, _, digest string) (agentstore.Image, error) {
@@ -65,14 +75,42 @@ func (f *fakeImageStore) SweepImages(context.Context, time.Time, int, agentstore
 }
 
 // buildApps records what the handler asks of the build apps.
-type buildApps struct{ created, built, deleted, narrowed []string }
+type buildApps struct {
+	created, built, deleted, narrowed []string
+	// full refuses a new app until one is deleted.
+	full bool
+}
+
+// agentPackage is the archive of an agent's package folder.
+func agentPackage(t *testing.T) string {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "package.tar.gz")
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, file := range []string{"package.json", "package-lock.json", "agent.ts"} {
+		if err := tw.WriteHeader(&tar.Header{Name: file, Mode: 0o644, Size: 2}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close(), os.WriteFile(name, buf.Bytes(), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
 
 func (b *buildApps) handler(t *testing.T, store *fakeImageStore) *agents.Handler {
 	t.Helper()
 	h := newHandler(&store.fakeStore)
 	h.Store = store
 	h.ImageBuilds = agents.ImageBuilds{
-		CreateApp: func(context.Context, state.Account) (string, *api.Problem) {
+		CreateApp: func(_ context.Context, acct state.Account) (string, *api.Problem) {
+			if b.full {
+				return "", api.ErrAgentLimit(acct.Plan, "AgentImagesPerAccount", 1, 2)
+			}
 			b.created = append(b.created, "app-new")
 			return "app-new", nil
 		},
@@ -84,7 +122,7 @@ func (b *buildApps) handler(t *testing.T, store *fakeImageStore) *agents.Handler
 			return "dep-1", nil
 		},
 		DeleteApp: func(_ context.Context, _, appID string) error {
-			b.deleted = append(b.deleted, appID)
+			b.deleted, b.full = append(b.deleted, appID), false
 			return nil
 		},
 		Narrow: func(archive, dir, _ string) error {

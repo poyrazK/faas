@@ -19,8 +19,12 @@ const (
 	NodeImage = "node:24-bookworm-slim"
 	// BundlePath and DefinitionPath are where an image has the bundle and the
 	// agent's settings.
-	BundlePath     = "/opt/gregale-agent/agent.mjs"
-	DefinitionPath = "/opt/gregale-agent/definition.json"
+	BundlePath     = imageDir + "/agent.mjs"
+	DefinitionPath = imageDir + "/definition.json"
+	imageDir       = "/opt/gregale-agent"
+	// PromptTemplate gives the runner a run's prompt as it is; the inputs are
+	// in a file of their own.
+	PromptTemplate = "{{prompt}}"
 	// InputDirEnv and WorkDirEnv replace /input and /work outside a run.
 	InputDirEnv = "GREGALE_AGENT_INPUT_DIR"
 	WorkDirEnv  = "GREGALE_AGENT_WORK_DIR"
@@ -57,6 +61,9 @@ func Entry(file string) string {
 	}
 	return fmt.Sprintf("import agent from %s;\nimport { hostAgent } from %q;\nhostAgent(agent);\n", quoted, hostModule)
 }
+
+// RunCommand runs the agent once in its image.
+func RunCommand() []string { return []string{"node", BundlePath, "run"} }
 
 // BundleArgs are the bundler's arguments, run in the package's folder.
 func BundleArgs(out string) []string {

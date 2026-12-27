@@ -189,6 +189,9 @@ type VersionSpec struct {
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`
+	// Code is set for a version whose settings come from its build
+	// (ADR-20261226200000 §3). Only a deploy sets it.
+	Code *AgentCode `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -443,79 +446,90 @@ func (s *Store) AddVersion(ctx context.Context, accountID, name string, spec Ver
 // addVersion inserts the agent's next version; digest is empty for one made
 // through the API.
 func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec, digest string) (Agent, Version, error) {
+	params, err := s.versionParams(ctx, tx, accountID, spec)
+	if err != nil {
+		return Agent{}, Version{}, err
+	}
 	next, err := s.q.BumpAgentVersion(ctx, tx, sqlc.BumpAgentVersionParams{AgentID: agent.ID, AccountID: accountID})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("bump agent version: %w", err)
 	}
-	models, err := json.Marshal(nonNilModels(spec.Harness.Models))
-	if err != nil {
-		return Agent{}, Version{}, fmt.Errorf("encode harness models: %w", err)
-	}
-	if spec.CapabilityPolicy.Lists(api.AgentCapabilityWebSearch) {
-		if err := s.checkSearch(ctx, tx, accountID, spec.CapabilityPolicy.Web); err != nil {
-			return Agent{}, Version{}, err
-		}
-	}
-	if err := s.checkConnections(ctx, tx, accountID, spec.CapabilityPolicy.Connections()); err != nil {
-		return Agent{}, Version{}, err
-	}
-	if err := s.checkIntegrations(ctx, tx, accountID, spec.Integrations); err != nil {
-		return Agent{}, Version{}, err
-	}
-	integrations, err := json.Marshal(nonNilModels(spec.Integrations))
-	if err != nil {
-		return Agent{}, Version{}, fmt.Errorf("encode model integrations: %w", err)
-	}
-	if err := s.resolveDeliveryBuckets(ctx, tx, accountID, spec.Deliveries); err != nil {
-		return Agent{}, Version{}, err
-	}
-	deliveries, err := json.Marshal(nonNilDeliveries(spec.Deliveries))
-	if err != nil {
-		return Agent{}, Version{}, fmt.Errorf("encode deliveries: %w", err)
-	}
-	var policy []byte
-	if spec.CapabilityPolicy != nil {
-		if policy, err = json.Marshal(spec.CapabilityPolicy); err != nil {
-			return Agent{}, Version{}, fmt.Errorf("encode capability policy: %w", err)
-		}
-	}
-	triggers := []byte("[]")
-	if len(spec.Triggers) > 0 {
-		if triggers, err = json.Marshal(spec.Triggers); err != nil {
-			return Agent{}, Version{}, fmt.Errorf("encode triggers: %w", err)
-		}
-	}
-	tests := []byte("[]")
-	if len(spec.Tests) > 0 {
-		if tests, err = json.Marshal(spec.Tests); err != nil {
-			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
-		}
-	}
-	var rollout []byte
-	if spec.Rollout != nil {
-		if rollout, err = json.Marshal(spec.Rollout); err != nil {
-			return Agent{}, Version{}, fmt.Errorf("encode rollout: %w", err)
-		}
-	}
-	run := spec.Harness.Run
-	if run == nil {
-		run = []string{}
-	}
-	row, err := s.q.InsertAgentVersion(ctx, tx, sqlc.InsertAgentVersionParams{
-		AgentID: agent.ID, Version: next, AccountID: accountID,
-		HarnessPreset: optText(spec.Harness.Preset), HarnessImage: optText(spec.Harness.Image),
-		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
-		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
-		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
-	})
+	params.AgentID, params.Version, params.SpecDigest = agent.ID, next, optText(digest)
+	row, err := s.q.InsertAgentVersion(ctx, tx, params)
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
 	}
 	agent.LatestVersion = int(next)
 	version, err := versionFrom(sqlc.GetAgentVersionRow(row))
 	return agent, version, err
+}
+
+// versionParams checks what a version names and encodes its settings.
+func (s *Store) versionParams(ctx context.Context, tx pgx.Tx, accountID string, spec VersionSpec) (sqlc.InsertAgentVersionParams, error) {
+	none := sqlc.InsertAgentVersionParams{}
+	models, err := json.Marshal(nonNilModels(spec.Harness.Models))
+	if err != nil {
+		return none, fmt.Errorf("encode harness models: %w", err)
+	}
+	if spec.CapabilityPolicy.Lists(api.AgentCapabilityWebSearch) {
+		if err := s.checkSearch(ctx, tx, accountID, spec.CapabilityPolicy.Web); err != nil {
+			return none, err
+		}
+	}
+	if err := s.checkConnections(ctx, tx, accountID, spec.CapabilityPolicy.Connections()); err != nil {
+		return none, err
+	}
+	if err := s.checkIntegrations(ctx, tx, accountID, spec.Integrations); err != nil {
+		return none, err
+	}
+	integrations, err := json.Marshal(nonNilModels(spec.Integrations))
+	if err != nil {
+		return none, fmt.Errorf("encode model integrations: %w", err)
+	}
+	if err := s.resolveDeliveryBuckets(ctx, tx, accountID, spec.Deliveries); err != nil {
+		return none, err
+	}
+	deliveries, err := json.Marshal(nonNilDeliveries(spec.Deliveries))
+	if err != nil {
+		return none, fmt.Errorf("encode deliveries: %w", err)
+	}
+	var policy []byte
+	if spec.CapabilityPolicy != nil {
+		if policy, err = json.Marshal(spec.CapabilityPolicy); err != nil {
+			return none, fmt.Errorf("encode capability policy: %w", err)
+		}
+	}
+	triggers := []byte("[]")
+	if len(spec.Triggers) > 0 {
+		if triggers, err = json.Marshal(spec.Triggers); err != nil {
+			return none, fmt.Errorf("encode triggers: %w", err)
+		}
+	}
+	tests := []byte("[]")
+	if len(spec.Tests) > 0 {
+		if tests, err = json.Marshal(spec.Tests); err != nil {
+			return none, fmt.Errorf("encode tests: %w", err)
+		}
+	}
+	var rollout []byte
+	if spec.Rollout != nil {
+		if rollout, err = json.Marshal(spec.Rollout); err != nil {
+			return none, fmt.Errorf("encode rollout: %w", err)
+		}
+	}
+	run := spec.Harness.Run
+	if run == nil {
+		run = []string{}
+	}
+	return sqlc.InsertAgentVersionParams{
+		AccountID:     accountID,
+		HarnessPreset: optText(spec.Harness.Preset), HarnessImage: optText(spec.Harness.Image),
+		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
+		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
+		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
+		Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
+	}, nil
 }
 
 // resolveDeliveryBuckets requires each bucket delivery's bucket to be the

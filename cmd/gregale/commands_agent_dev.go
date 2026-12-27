@@ -41,10 +41,10 @@ func cmdAgentDev(args []string) int {
 		return 1
 	}
 	if a, ok := localCodeAgent(o); ok {
-		if !o.local {
-			return printErr("Could not start the run", errors.New("agents written in TypeScript run only with --local for now"))
+		if o.local {
+			return cmdAgentDevCode(o, a)
 		}
-		return cmdAgentDevCode(o, a)
+		o.noFiles = true // its files are in its image, as in a release
 	}
 	if o.local {
 		return cmdAgentDevLocal(o)
@@ -118,8 +118,11 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 // inputs, with the offline checks of `gregale agent validate`.
 func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver}
-	if _, err := validateAgentSource(o.dir, api.PlanScale); err != nil {
-		return req, err
+	_, inCode := localCodeAgent(o)
+	if !inCode {
+		if _, err := validateAgentSource(o.dir, api.PlanScale); err != nil {
+			return req, err
+		}
 	}
 	m, ok, err := gregalemanifest.Load(o.dir)
 	if err != nil || !ok {
@@ -129,16 +132,23 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	if i < 0 {
 		return req, fmt.Errorf("gregale.yaml declares no agent named %q", o.name)
 	}
-	prompt, err := os.ReadFile(filepath.Join(o.dir, filepath.FromSlash(m.Agents[i].Prompt)))
-	if err != nil {
-		return req, err
+	if inCode {
+		if _, req.Definition, err = localAgentCode(context.Background(), o.dir, m.Agents[i], api.PlanScale); err != nil {
+			return req, err
+		}
+	} else {
+		prompt, err := os.ReadFile(filepath.Join(o.dir, filepath.FromSlash(m.Agents[i].Prompt)))
+		if err != nil {
+			return req, err
+		}
+		req.Prompt = string(prompt)
 	}
 	// Only this agent leaves the machine, not the rest of the manifest.
 	section, err := yaml.Marshal(map[string]any{"agents": m.Agents[i : i+1]})
 	if err != nil {
 		return req, err
 	}
-	req.Manifest, req.Prompt = string(section), string(prompt)
+	req.Manifest = string(section)
 	if req.Inputs, err = agentDevInputs(o.input); err != nil {
 		return req, err
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionworkflow"
@@ -65,6 +66,9 @@ type AgentConfig struct {
 	// Rollout gives a new version a share of the runs first (§11).
 	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
 
+	// CodeSource is Code in the deployed source (ResolveAgentCode). Never
+	// parsed.
+	CodeSource agentimage.Code `yaml:"-" json:"-"`
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
 }

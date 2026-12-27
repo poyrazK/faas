@@ -95,10 +95,12 @@ func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared 
 			if err != nil {
 				return err
 			}
-			if err := s.resolveNames(ctx, tx, t, &d); err != nil {
-				return err
+			if d.Spec.Code != nil {
+				pins[d.Name], err = s.codeVersion(ctx, tx, t, agent, d.Spec)
+			} else if err = s.resolveNames(ctx, tx, t, &d); err == nil {
+				pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec)
 			}
-			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
+			if err != nil {
 				return err
 			}
 		}
@@ -143,6 +145,9 @@ func (s *Store) deployedAgent(ctx context.Context, tx pgx.Tx, t DeployTarget, d 
 		if slug != "" {
 			return Agent{}, &ManagedError{Agent: d.Name, App: slug}
 		}
+	}
+	if d.Spec.Code != nil {
+		d.Description = agent.Description // known once the image is built
 	}
 	if agent.AppID != appID || !t.Preview && agent.Description != d.Description {
 		if _, err := s.q.ClaimAgentForApp(ctx, tx, sqlc.ClaimAgentForAppParams{AppID: appID, Description: d.Description,
@@ -189,7 +194,7 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 	integrations := make(map[string]string, len(d.Spec.Integrations))
 	for _, provider := range sortedKeys(d.Spec.Integrations) {
 		name := d.Spec.Integrations[provider]
-		ids, err := s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: t.AccountID, Name: name, AiProvider: provider})
+		ids, err := s.modelIntegrations(ctx, tx, t.AccountID, provider, name)
 		if err != nil {
 			return fmt.Errorf("find model integration: %w", err)
 		}
@@ -222,6 +227,15 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 		return err
 	}
 	return s.resolveEndpoints(ctx, tx, t, d)
+}
+
+// modelIntegrations are the provider's integrations of that name, or all when
+// name is empty: an agent in code need not name the only one.
+func (s *Store) modelIntegrations(ctx context.Context, tx pgx.Tx, accountID, provider, name string) ([]string, error) {
+	if name == "" {
+		return s.q.AgentModelIntegrationsOf(ctx, tx, sqlc.AgentModelIntegrationsOfParams{AccountID: accountID, AiProvider: provider})
+	}
+	return s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: accountID, Name: name, AiProvider: provider})
 }
 
 // resolveEndpoints replaces the endpoint each webhook trigger names with the

@@ -113,7 +113,13 @@ func localAgentTests(dir, name, only string) ([]api.AgentTest, error) {
 	if i < 0 {
 		return nil, fmt.Errorf("gregale.yaml declares no agent named %q", name)
 	}
-	cases, err := m.Agents[i].AgentTests()
+	agent := m.Agents[i]
+	if agent.Code != "" {
+		if agent, _, err = localAgentCode(context.Background(), dir, agent, api.PlanScale); err != nil {
+			return nil, err
+		}
+	}
+	cases, err := agent.AgentTests()
 	if err != nil {
 		return nil, err
 	}

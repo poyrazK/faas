@@ -91,10 +91,11 @@ func agentCodeEnv() []string {
 }
 
 // readAgentCode builds a code agent and returns it with the settings of its
-// file, checked as a deploy checks them. The bundle stays in out.
-func readAgentCode(ctx context.Context, dir string, a gregalemanifest.AgentConfig, plan api.Plan, out string) (gregalemanifest.AgentConfig, error) {
+// file, checked as a deploy checks them. The bundle stays in out. It also
+// returns the settings as the build wrote them.
+func readAgentCode(ctx context.Context, dir string, a gregalemanifest.AgentConfig, plan api.Plan, out string) (gregalemanifest.AgentConfig, []byte, error) {
 	if err := bundleAgentCode(ctx, dir, a.Code, out); err != nil {
-		return a, fmt.Errorf("agents.%s: %w", a.Name, err)
+		return a, nil, fmt.Errorf("agents.%s: %w", a.Name, err)
 	}
 	limited, cancel := context.WithTimeout(ctx, api.AgentDefinitionReadSec*time.Second)
 	defer cancel()
@@ -105,14 +106,24 @@ func readAgentCode(ctx context.Context, dir string, a gregalemanifest.AgentConfi
 	raw, err := cmd.Output()
 	switch {
 	case ctx.Err() != nil:
-		return a, ctx.Err()
+		return a, nil, ctx.Err()
 	case limited.Err() != nil:
-		return a, fmt.Errorf("agents.%s: %s took more than %d seconds to import; connect and load data inside a tool, not at the top of the file", a.Name, a.Code, api.AgentDefinitionReadSec)
+		return a, nil, fmt.Errorf("agents.%s: %s took more than %d seconds to import; connect and load data inside a tool, not at the top of the file", a.Name, a.Code, api.AgentDefinitionReadSec)
 	case err != nil:
-		return a, fmt.Errorf("agents.%s: %s cannot be imported: %s", a.Name, a.Code, terminalSafe(strings.TrimSpace(stderr.String())))
+		return a, nil, fmt.Errorf("agents.%s: %s cannot be imported: %s", a.Name, a.Code, terminalSafe(strings.TrimSpace(stderr.String())))
 	}
 	resolved, _, err := gregalemanifest.ParseAgentDefinition(a.Name, a.Code, raw, plan)
-	return resolved, err
+	return resolved, raw, err
+}
+
+// localAgentCode is readAgentCode in a folder that is removed again.
+func localAgentCode(ctx context.Context, dir string, a gregalemanifest.AgentConfig, plan api.Plan) (gregalemanifest.AgentConfig, []byte, error) {
+	tmp, err := os.MkdirTemp("", "gregale-agent-code-*")
+	if err != nil {
+		return a, nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	return readAgentCode(ctx, dir, a, plan, filepath.Join(tmp, "agent.mjs"))
 }
 
 // cmdAgentDevCode runs a code agent once, as a process of this machine.
@@ -129,7 +140,7 @@ func cmdAgentDevCode(o agentDevOptions, a gregalemanifest.AgentConfig) int {
 			return agentLocalReport{}, err
 		}
 		bundle := filepath.Join(run.dir, "agent.mjs")
-		if run.agent, err = readAgentCode(ctx, o.dir, a, api.PlanScale, bundle); err != nil {
+		if run.agent, _, err = readAgentCode(ctx, o.dir, a, api.PlanScale, bundle); err != nil {
 			return agentLocalReport{}, err
 		}
 		run.warnDifferences()

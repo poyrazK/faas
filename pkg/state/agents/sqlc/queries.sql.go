@@ -1392,6 +1392,62 @@ func (q *Queries) AgentCallbacksRevokedAt(ctx context.Context, db DBTX, arg Agen
 	return revoked_at, err
 }
 
+const agentCodeVersionsToDefine = `-- name: AgentCodeVersionsToDefine :many
+SELECT c.agent_id::text AS agent_id,c.version,c.account_id::text AS account_id,c.app_id::text AS app_id,c.scope,c.file,
+  g.name AS agent_name,v.harness_image,i.definition::text AS definition,i.bundle_digest::text AS bundle_digest,c.pending_since
+ FROM agent_code_versions c JOIN agents g ON g.id=c.agent_id AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=c.agent_id AND v.version=c.version
+ JOIN agent_images i ON i.account_id=c.account_id AND v.harness_image='build:sha256:'||i.digest AND i.definition IS NOT NULL
+ WHERE c.state='pending' ORDER BY c.pending_since DESC LIMIT $1::integer
+`
+
+type AgentCodeVersionsToDefineRow struct {
+	AgentID      string
+	Version      int32
+	AccountID    string
+	AppID        string
+	Scope        string
+	File         string
+	AgentName    string
+	HarnessImage pgtype.Text
+	Definition   string
+	BundleDigest string
+	PendingSince pgtype.Timestamptz
+}
+
+// Versions whose image is built and whose settings are not read yet.
+func (q *Queries) AgentCodeVersionsToDefine(ctx context.Context, db DBTX, maxRows int32) ([]AgentCodeVersionsToDefineRow, error) {
+	rows, err := db.Query(ctx, agentCodeVersionsToDefine, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentCodeVersionsToDefineRow{}
+	for rows.Next() {
+		var i AgentCodeVersionsToDefineRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.Version,
+			&i.AccountID,
+			&i.AppID,
+			&i.Scope,
+			&i.File,
+			&i.AgentName,
+			&i.HarnessImage,
+			&i.Definition,
+			&i.BundleDigest,
+			&i.PendingSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentConnectionIntegration = `-- name: AgentConnectionIntegration :one
 SELECT i.allowed_methods, i.allowed_path_prefixes
  FROM outbound_integrations i
@@ -3087,6 +3143,39 @@ func (q *Queries) AgentModelIntegrationsNamed(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
+const agentModelIntegrationsOf = `-- name: AgentModelIntegrationsOf :many
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=$1::text::uuid AND ai_provider=$2::text
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2
+`
+
+type AgentModelIntegrationsOfParams struct {
+	AccountID  string
+	AiProvider string
+}
+
+// The integrations of a provider, for an agent that names none. At most two
+// rows, as above.
+func (q *Queries) AgentModelIntegrationsOf(ctx context.Context, db DBTX, arg AgentModelIntegrationsOfParams) ([]string, error) {
+	rows, err := db.Query(ctx, agentModelIntegrationsOf, arg.AccountID, arg.AiProvider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentOutboundIntegrationsNamed = `-- name: AgentOutboundIntegrationsNamed :many
 SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=$1::text::uuid AND name=$2::text AND ai_provider IS NULL
@@ -3213,8 +3302,10 @@ func (q *Queries) AgentPlatformTarget(ctx context.Context, db DBTX, arg AgentPla
 const agentRolloutPosition = `-- name: AgentRolloutPosition :one
 SELECT coalesce(c.to_version,h.agent_version,0)::integer AS current_version,
  (c.to_version IS NULL AND h.agent_version IS NOT NULL)::boolean AS from_history,
- EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed' AND e.to_version=$1::integer)::boolean AS settled_before,
- EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted' AND b.to_version=$1::integer
+ EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed'
+  AND agent_version_content(g.id,e.to_version)=agent_version_content(g.id,$1::integer))::boolean AS settled_before,
+ EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted'
+  AND agent_version_content(g.id,b.to_version)=agent_version_content(g.id,$1::integer)
   AND b.from_version=c.to_version AND b.started_at>=c.started_at)::boolean AS went_back,
  v.rollout
  FROM agents g
@@ -3244,7 +3335,9 @@ type AgentRolloutPositionRow struct {
 // to_version released: the version that takes all runs now (0: none yet),
 // whether to_version ever did, whether it went back from there, and what its
 // file asks for. Before the agent's first row here, the version that takes
-// the runs is the one of its newest run (from_history).
+// the runs is the one of its newest run (from_history). A version counts as
+// one with the same program and settings, so an unrelated change to the
+// repository starts no rollout (ADR-20261226200000 §3).
 func (q *Queries) AgentRolloutPosition(ctx context.Context, db DBTX, arg AgentRolloutPositionParams) (AgentRolloutPositionRow, error) {
 	row := db.QueryRow(ctx, agentRolloutPosition, arg.Version, arg.AgentID, arg.AccountID)
 	var i AgentRolloutPositionRow
@@ -8302,6 +8395,29 @@ func (q *Queries) CustomerStartSpend(ctx context.Context, db DBTX, tenantID stri
 	return i, err
 }
 
+const defineAgentCodeVersion = `-- name: DefineAgentCodeVersion :execrows
+UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=$1::text,
+  same_as=(SELECT min(o.version) FROM agent_code_versions o WHERE o.agent_id=c.agent_id AND o.state='ready'
+   AND o.bundle_digest=$1::text AND o.app_id=c.app_id AND o.scope=c.scope AND o.version<c.version)
+ WHERE c.agent_id=$2::text::uuid AND c.version=$3::integer AND c.state='pending'
+`
+
+type DefineAgentCodeVersionParams struct {
+	BundleDigest string
+	AgentID      string
+	Version      int32
+}
+
+// Records that the settings of a version are known. same_as is the first
+// version of the agent with the same program and settings.
+func (q *Queries) DefineAgentCodeVersion(ctx context.Context, db DBTX, arg DefineAgentCodeVersionParams) (int64, error) {
+	result, err := db.Exec(ctx, defineAgentCodeVersion, arg.BundleDigest, arg.AgentID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const delaySandboxJobPullRequestCheck = `-- name: DelaySandboxJobPullRequestCheck :execrows
 UPDATE sandbox_job_pull_request_checks
 SET attempts=attempts+1, claim=NULL, next_at=now()+make_interval(secs=>$1::int)
@@ -9053,6 +9169,42 @@ func (q *Queries) DeletedSandboxNamedVolumeCopies(ctx context.Context, db DBTX, 
 	for rows.Next() {
 		var i DeletedSandboxNamedVolumeCopiesRow
 		if err := rows.Scan(&i.VolumeID, &i.AccountID, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deploymentAgentCode = `-- name: DeploymentAgentCode :many
+SELECT g.name AS agent_name,c.state,coalesce(c.error,'')::text AS error
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_code_versions c ON c.agent_id=g.id AND c.version=pin.value::integer AND c.state<>'ready'
+ WHERE d.id=$1::text::uuid ORDER BY g.name
+`
+
+type DeploymentAgentCodeRow struct {
+	AgentName string
+	State     string
+	Error     string
+}
+
+// The versions a deployment pins whose settings are not known.
+func (q *Queries) DeploymentAgentCode(ctx context.Context, db DBTX, deploymentID string) ([]DeploymentAgentCodeRow, error) {
+	rows, err := db.Query(ctx, deploymentAgentCode, deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeploymentAgentCodeRow{}
+	for rows.Next() {
+		var i DeploymentAgentCodeRow
+		if err := rows.Scan(&i.AgentName, &i.State, &i.Error); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -12487,8 +12639,9 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions
- WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions v
+ WHERE v.agent_id=$1::text::uuid AND v.account_id=$2::text::uuid AND v.version=$3::integer
+  AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready')
 `
 
 type GetAgentVersionParams struct {
@@ -14540,6 +14693,7 @@ func (q *Queries) IdleAgentDevSource(ctx context.Context, db DBTX, arg IdleAgent
 const idleAgentImage = `-- name: IdleAgentImage :one
 SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM agent_images i
  WHERE i.last_used_at<$1::timestamptz
+ AND ($2::text::uuid IS NULL OR i.account_id=$2::text::uuid)
  AND NOT EXISTS (SELECT 1 FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=i.account_id AND r.finished_at IS NULL AND v.harness_image='build:sha256:'||i.digest)
  AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
@@ -14548,7 +14702,7 @@ SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM a
   WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
    AND (d.status IN ('pending','building','imaging','snapshot_prepare','snapshotting','live') OR d.status='superseded'
     AND (SELECT count(*) FROM deployments n WHERE n.app_id=d.app_id AND n.deleted_at IS NULL AND n.status IN ('live','superseded')
-     AND n.created_at>d.created_at)<$2::integer))
+     AND n.created_at>d.created_at)<$3::integer))
  AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
   JOIN agent_rollouts o ON o.agent_id=v.agent_id AND o.from_version=v.version AND o.state IN ('running','reverted')
   WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
@@ -14564,6 +14718,7 @@ SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM a
 
 type IdleAgentImageParams struct {
 	UnusedSince         pgtype.Timestamptz
+	AccountID           pgtype.Text
 	RollbackGenerations int32
 }
 
@@ -14579,7 +14734,7 @@ type IdleAgentImageRow struct {
 // the version that takes the runs until another one does: the next rollout
 // starts from it.
 func (q *Queries) IdleAgentImage(ctx context.Context, db DBTX, arg IdleAgentImageParams) (IdleAgentImageRow, error) {
-	row := db.QueryRow(ctx, idleAgentImage, arg.UnusedSince, arg.RollbackGenerations)
+	row := db.QueryRow(ctx, idleAgentImage, arg.UnusedSince, arg.AccountID, arg.RollbackGenerations)
 	var i IdleAgentImageRow
 	err := row.Scan(&i.AccountID, &i.Digest, &i.AppID)
 	return i, err
@@ -15151,6 +15306,33 @@ func (q *Queries) InsertAgentArtifactCopy(ctx context.Context, db DBTX, arg Inse
 		arg.CopyOf,
 		arg.CopyHandoffID,
 		arg.CopiedByAccount,
+	)
+	return err
+}
+
+const insertAgentCodeVersion = `-- name: InsertAgentCodeVersion :exec
+INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file)
+ VALUES ($1::text::uuid,$2::integer,$3::text::uuid,$4::text::uuid,
+  $5::text,$6::text)
+`
+
+type InsertAgentCodeVersionParams struct {
+	AgentID   string
+	Version   int32
+	AccountID string
+	AppID     string
+	Scope     string
+	File      string
+}
+
+func (q *Queries) InsertAgentCodeVersion(ctx context.Context, db DBTX, arg InsertAgentCodeVersionParams) error {
+	_, err := db.Exec(ctx, insertAgentCodeVersion,
+		arg.AgentID,
+		arg.Version,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.File,
 	)
 	return err
 }
@@ -26437,7 +26619,8 @@ INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_vers
  JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer
  CROSS JOIN LATERAL jsonb_array_elements(v.tests) c
  WHERE d.id=$1::text::uuid
-  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id AND p.agent_version=v.version
+  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id
+   AND agent_version_content(g.id,p.agent_version)=agent_version_content(g.id,v.version)
    AND p.case_name=c.value->>'name' AND p.deployment_id<>d.id
    AND (p.state='passed' OR p.state='failed' AND p.advisory))
  ON CONFLICT (deployment_id,agent_id,case_name) DO NOTHING
@@ -26445,7 +26628,8 @@ INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_vers
 
 // Queues the test cases of the versions a deployment pins
 // (ADR-20261223120000 §5). A case that passed for the same version is not
-// run again, nor is an advisory one that failed.
+// run again, nor is an advisory one that failed. The version may also be one
+// with the same program and settings (ADR-20261226200000 §3).
 func (q *Queries) QueueDeploymentAgentTests(ctx context.Context, db DBTX, deploymentID string) error {
 	_, err := db.Exec(ctx, queueDeploymentAgentTests, deploymentID)
 	return err
@@ -27769,6 +27953,29 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 	var recorded int64
 	err := row.Scan(&recorded)
 	return recorded, err
+}
+
+const refuseAgentCodeVersion = `-- name: RefuseAgentCodeVersion :exec
+UPDATE agent_code_versions SET state='failed',error=$1::text
+ WHERE agent_id=$2::text::uuid AND version=$3::integer AND state='pending'
+  AND pending_since=$4::timestamptz
+`
+
+type RefuseAgentCodeVersionParams struct {
+	Error        string
+	AgentID      string
+	Version      int32
+	PendingSince pgtype.Timestamptz
+}
+
+func (q *Queries) RefuseAgentCodeVersion(ctx context.Context, db DBTX, arg RefuseAgentCodeVersionParams) error {
+	_, err := db.Exec(ctx, refuseAgentCodeVersion,
+		arg.Error,
+		arg.AgentID,
+		arg.Version,
+		arg.PendingSince,
+	)
+	return err
 }
 
 const refuseAgentHandoffHold = `-- name: RefuseAgentHandoffHold :one
@@ -29536,6 +29743,22 @@ type RetryAgentA2AOutboundPollParams struct {
 
 func (q *Queries) RetryAgentA2AOutboundPoll(ctx context.Context, db DBTX, arg RetryAgentA2AOutboundPollParams) error {
 	_, err := db.Exec(ctx, retryAgentA2AOutboundPoll, arg.RetryAt, arg.ID, arg.Lease)
+	return err
+}
+
+const retryAgentCodeVersion = `-- name: RetryAgentCodeVersion :exec
+UPDATE agent_code_versions SET state='pending',error=NULL,pending_since=now()
+ WHERE agent_id=$1::text::uuid AND version=$2::integer AND state<>'ready'
+`
+
+type RetryAgentCodeVersionParams struct {
+	AgentID string
+	Version int32
+}
+
+// A deploy that pins a version whose settings were refused, or are awaited.
+func (q *Queries) RetryAgentCodeVersion(ctx context.Context, db DBTX, arg RetryAgentCodeVersionParams) error {
+	_, err := db.Exec(ctx, retryAgentCodeVersion, arg.AgentID, arg.Version)
 	return err
 }
 
@@ -32851,6 +33074,22 @@ func (q *Queries) SetAgentA2AOutboundPoll(ctx context.Context, db DBTX, arg SetA
 	return err
 }
 
+const setAgentDescription = `-- name: SetAgentDescription :exec
+UPDATE agents SET description=$1::text,updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND description<>$1::text
+`
+
+type SetAgentDescriptionParams struct {
+	Description string
+	AgentID     string
+	AccountID   string
+}
+
+func (q *Queries) SetAgentDescription(ctx context.Context, db DBTX, arg SetAgentDescriptionParams) error {
+	_, err := db.Exec(ctx, setAgentDescription, arg.Description, arg.AgentID, arg.AccountID)
+	return err
+}
+
 const setAgentImageBuild = `-- name: SetAgentImageBuild :execrows
 UPDATE agent_images SET deployment_id=$1::text::uuid, last_used_at=now()
  WHERE account_id=$2::text::uuid AND digest=$3::text
@@ -32864,6 +33103,26 @@ type SetAgentImageBuildParams struct {
 
 func (q *Queries) SetAgentImageBuild(ctx context.Context, db DBTX, arg SetAgentImageBuildParams) (int64, error) {
 	result, err := db.Exec(ctx, setAgentImageBuild, arg.DeploymentID, arg.AccountID, arg.Digest)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAgentImageDefinition = `-- name: SetAgentImageDefinition :execrows
+UPDATE agent_images SET definition=$1::text,bundle_digest=$2::text,defined_at=now()
+ WHERE app_id=$3::text::uuid
+`
+
+type SetAgentImageDefinitionParams struct {
+	Definition   string
+	BundleDigest string
+	AppID        string
+}
+
+// What the build of an app that builds an agent's image wrote about the agent.
+func (q *Queries) SetAgentImageDefinition(ctx context.Context, db DBTX, arg SetAgentImageDefinitionParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentImageDefinition, arg.Definition, arg.BundleDigest, arg.AppID)
 	if err != nil {
 		return 0, err
 	}
@@ -34431,6 +34690,65 @@ func (q *Queries) UpdateAgentAllowance(ctx context.Context, db DBTX, arg UpdateA
 		&i.MonthlyLimitCents,
 	)
 	return i, err
+}
+
+const updateAgentVersionSettings = `-- name: UpdateAgentVersionSettings :exec
+UPDATE agent_versions SET harness_run=$1::text[],harness_models=$2::jsonb,
+  prompt_template=$3::text,ram_mb=$4::integer,timeout_sec=$5::integer,
+  model_integrations=$6::jsonb,ai_budget_millicents=$7::bigint,
+  deliveries=$8::jsonb,pause_during_model_calls=$9::boolean,
+  capability_policy=$10::jsonb,record_content=$11::boolean,
+  keep_workspace=$12::boolean,triggers=$13::jsonb,tests=$14::jsonb,
+  result_schema=$15::jsonb,rollout=$16::jsonb
+ WHERE agent_id=$17::text::uuid AND account_id=$18::text::uuid AND version=$19::integer
+`
+
+type UpdateAgentVersionSettingsParams struct {
+	HarnessRun            []string
+	HarnessModels         []byte
+	PromptTemplate        string
+	RamMb                 pgtype.Int4
+	TimeoutSec            int32
+	ModelIntegrations     []byte
+	AiBudgetMillicents    pgtype.Int8
+	Deliveries            []byte
+	PauseDuringModelCalls bool
+	CapabilityPolicy      []byte
+	RecordContent         bool
+	KeepWorkspace         bool
+	Triggers              []byte
+	Tests                 []byte
+	ResultSchema          []byte
+	Rollout               []byte
+	AgentID               string
+	AccountID             string
+	Version               int32
+}
+
+// The settings of a version made before they were known.
+func (q *Queries) UpdateAgentVersionSettings(ctx context.Context, db DBTX, arg UpdateAgentVersionSettingsParams) error {
+	_, err := db.Exec(ctx, updateAgentVersionSettings,
+		arg.HarnessRun,
+		arg.HarnessModels,
+		arg.PromptTemplate,
+		arg.RamMb,
+		arg.TimeoutSec,
+		arg.ModelIntegrations,
+		arg.AiBudgetMillicents,
+		arg.Deliveries,
+		arg.PauseDuringModelCalls,
+		arg.CapabilityPolicy,
+		arg.RecordContent,
+		arg.KeepWorkspace,
+		arg.Triggers,
+		arg.Tests,
+		arg.ResultSchema,
+		arg.Rollout,
+		arg.AgentID,
+		arg.AccountID,
+		arg.Version,
+	)
+	return err
 }
 
 const updateSandboxSessionNetwork = `-- name: UpdateSandboxSessionNetwork :one

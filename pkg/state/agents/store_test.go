@@ -256,6 +256,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225155208100_agent_conversations.sql",
 		// ADR-20261223120000 §11: gradual rollouts. Not at the end, where every branch adds its own.
 		"20261226012107100_agent_rollouts.sql", "20261226012107200_agent_runs_version_idx.sql", "20261226012107300_agent_runs_version_fixed.sql",
+		// ADR-20261226200000 §3: agents written in code.
+		"20261227180000100_agent_code_versions.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).

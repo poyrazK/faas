@@ -62,6 +62,7 @@ SELECT DISTINCT ON (g.name) g.name AS agent_name, coalesce(b.status,'')::text AS
 -- starts from it.
 SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM agent_images i
  WHERE i.last_used_at<sqlc.arg(unused_since)::timestamptz
+ AND (sqlc.narg(account_id)::text::uuid IS NULL OR i.account_id=sqlc.narg(account_id)::text::uuid)
  AND NOT EXISTS (SELECT 1 FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=i.account_id AND r.finished_at IS NULL AND v.harness_image='build:sha256:'||i.digest)
  AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
@@ -145,8 +146,70 @@ INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_i
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions v
+ WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.version=sqlc.arg(version)::integer
+  AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
+
+-- name: InsertAgentCodeVersion :exec
+INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file)
+ VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,sqlc.arg(app_id)::text::uuid,
+  sqlc.arg(scope)::text,sqlc.arg(file)::text);
+
+-- name: RetryAgentCodeVersion :exec
+-- A deploy that pins a version whose settings were refused, or are awaited.
+UPDATE agent_code_versions SET state='pending',error=NULL,pending_since=now()
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND version=sqlc.arg(version)::integer AND state<>'ready';
+
+-- name: SetAgentImageDefinition :execrows
+-- What the build of an app that builds an agent's image wrote about the agent.
+UPDATE agent_images SET definition=sqlc.arg(definition)::text,bundle_digest=sqlc.arg(bundle_digest)::text,defined_at=now()
+ WHERE app_id=sqlc.arg(app_id)::text::uuid;
+
+-- name: AgentCodeVersionsToDefine :many
+-- Versions whose image is built and whose settings are not read yet.
+SELECT c.agent_id::text AS agent_id,c.version,c.account_id::text AS account_id,c.app_id::text AS app_id,c.scope,c.file,
+  g.name AS agent_name,v.harness_image,i.definition::text AS definition,i.bundle_digest::text AS bundle_digest,c.pending_since
+ FROM agent_code_versions c JOIN agents g ON g.id=c.agent_id AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=c.agent_id AND v.version=c.version
+ JOIN agent_images i ON i.account_id=c.account_id AND v.harness_image='build:sha256:'||i.digest AND i.definition IS NOT NULL
+ WHERE c.state='pending' ORDER BY c.pending_since DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DefineAgentCodeVersion :execrows
+-- Records that the settings of a version are known. same_as is the first
+-- version of the agent with the same program and settings.
+UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=sqlc.arg(bundle_digest)::text,
+  same_as=(SELECT min(o.version) FROM agent_code_versions o WHERE o.agent_id=c.agent_id AND o.state='ready'
+   AND o.bundle_digest=sqlc.arg(bundle_digest)::text AND o.app_id=c.app_id AND o.scope=c.scope AND o.version<c.version)
+ WHERE c.agent_id=sqlc.arg(agent_id)::text::uuid AND c.version=sqlc.arg(version)::integer AND c.state='pending';
+
+-- name: UpdateAgentVersionSettings :exec
+-- The settings of a version made before they were known.
+UPDATE agent_versions SET harness_run=sqlc.arg(harness_run)::text[],harness_models=sqlc.arg(harness_models)::jsonb,
+  prompt_template=sqlc.arg(prompt_template)::text,ram_mb=sqlc.narg(ram_mb)::integer,timeout_sec=sqlc.arg(timeout_sec)::integer,
+  model_integrations=sqlc.arg(model_integrations)::jsonb,ai_budget_millicents=sqlc.narg(ai_budget_millicents)::bigint,
+  deliveries=sqlc.arg(deliveries)::jsonb,pause_during_model_calls=sqlc.arg(pause_during_model_calls)::boolean,
+  capability_policy=sqlc.narg(capability_policy)::jsonb,record_content=sqlc.arg(record_content)::boolean,
+  keep_workspace=sqlc.arg(keep_workspace)::boolean,triggers=sqlc.arg(triggers)::jsonb,tests=sqlc.arg(tests)::jsonb,
+  result_schema=sqlc.narg(result_schema)::jsonb,rollout=sqlc.narg(rollout)::jsonb
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
+
+-- name: SetAgentDescription :exec
+UPDATE agents SET description=sqlc.arg(description)::text,updated_at=now()
+ WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND description<>sqlc.arg(description)::text;
+
+-- name: RefuseAgentCodeVersion :exec
+UPDATE agent_code_versions SET state='failed',error=sqlc.arg(error)::text
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND version=sqlc.arg(version)::integer AND state='pending'
+  AND pending_since=sqlc.arg(pending_since)::timestamptz;
+
+-- name: DeploymentAgentCode :many
+-- The versions a deployment pins whose settings are not known.
+SELECT g.name AS agent_name,c.state,coalesce(c.error,'')::text AS error
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_code_versions c ON c.agent_id=g.id AND c.version=pin.value::integer AND c.state<>'ready'
+ WHERE d.id=sqlc.arg(deployment_id)::text::uuid ORDER BY g.name;
 
 -- name: AgentVersionByDigest :one
 SELECT version FROM agent_versions
@@ -176,7 +239,8 @@ SELECT coalesce(max(a.adopted_version),0)::integer AS version FROM agents a
 -- name: QueueDeploymentAgentTests :exec
 -- Queues the test cases of the versions a deployment pins
 -- (ADR-20261223120000 §5). A case that passed for the same version is not
--- run again, nor is an advisory one that failed.
+-- run again, nor is an advisory one that failed. The version may also be one
+-- with the same program and settings (ADR-20261226200000 §3).
 INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_version,agent_name,case_name,advisory)
  SELECT d.id,g.account_id,g.id,v.version,g.name,c.value->>'name',coalesce((c.value->>'advisory')::boolean,false)
  FROM deployments d JOIN apps a ON a.id=d.app_id
@@ -185,7 +249,8 @@ INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_vers
  JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer
  CROSS JOIN LATERAL jsonb_array_elements(v.tests) c
  WHERE d.id=sqlc.arg(deployment_id)::text::uuid
-  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id AND p.agent_version=v.version
+  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id
+   AND agent_version_content(g.id,p.agent_version)=agent_version_content(g.id,v.version)
    AND p.case_name=c.value->>'name' AND p.deployment_id<>d.id
    AND (p.state='passed' OR p.state='failed' AND p.advisory))
  ON CONFLICT (deployment_id,agent_id,case_name) DO NOTHING;
@@ -248,11 +313,15 @@ SELECT coalesce((app_released_agents(sqlc.arg(app_id)::text::uuid,'default')->>s
 -- to_version released: the version that takes all runs now (0: none yet),
 -- whether to_version ever did, whether it went back from there, and what its
 -- file asks for. Before the agent's first row here, the version that takes
--- the runs is the one of its newest run (from_history).
+-- the runs is the one of its newest run (from_history). A version counts as
+-- one with the same program and settings, so an unrelated change to the
+-- repository starts no rollout (ADR-20261226200000 §3).
 SELECT coalesce(c.to_version,h.agent_version,0)::integer AS current_version,
  (c.to_version IS NULL AND h.agent_version IS NOT NULL)::boolean AS from_history,
- EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed' AND e.to_version=sqlc.arg(version)::integer)::boolean AS settled_before,
- EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted' AND b.to_version=sqlc.arg(version)::integer
+ EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed'
+  AND agent_version_content(g.id,e.to_version)=agent_version_content(g.id,sqlc.arg(version)::integer))::boolean AS settled_before,
+ EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted'
+  AND agent_version_content(g.id,b.to_version)=agent_version_content(g.id,sqlc.arg(version)::integer)
   AND b.from_version=c.to_version AND b.started_at>=c.started_at)::boolean AS went_back,
  v.rollout
  FROM agents g
@@ -359,6 +428,13 @@ SELECT coalesce((agents->>sqlc.arg(name)::text)::integer,0)::integer AS version,
 -- At most two rows, enough to tell a missing name from an ambiguous one.
 SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider=sqlc.arg(ai_provider)::text
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
+-- name: AgentModelIntegrationsOf :many
+-- The integrations of a provider, for an agent that names none. At most two
+-- rows, as above.
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND ai_provider=sqlc.arg(ai_provider)::text
   AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
 
 -- name: AgentOutboundIntegrationsNamed :many

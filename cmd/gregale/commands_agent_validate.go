@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path"
-	"path/filepath"
 	"syscall"
 
 	"github.com/onebox-faas/faas/pkg/agentimage"
@@ -136,15 +135,10 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	return report, nil
 }
 
-// validateAgentCode builds a code agent in a folder of its own and reads its
-// settings.
+// validateAgentCode builds a code agent and reads its settings.
 func validateAgentCode(dir string, a gregalemanifest.AgentConfig, plan api.Plan) (gregalemanifest.AgentConfig, error) {
-	tmp, err := os.MkdirTemp("", "gregale-agent-code-*")
-	if err != nil {
-		return a, err
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return readAgentCode(ctx, dir, a, plan, filepath.Join(tmp, "agent.mjs"))
+	resolved, _, err := localAgentCode(ctx, dir, a, plan)
+	return resolved, err
 }

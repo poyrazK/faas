@@ -1050,6 +1050,7 @@ CREATE TABLE deployments (
  created_at timestamptz NOT NULL DEFAULT now(),
  agents jsonb
 );
+CREATE FUNCTION agent_version_content(p_agent uuid, p_version integer) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
 CREATE FUNCTION app_released_deployment(p_app uuid, p_scope text) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
 CREATE FUNCTION app_released_agents(p_app uuid, p_scope text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
 CREATE TABLE inbound_webhook_endpoints (
@@ -2513,7 +2514,24 @@ CREATE TABLE agent_images (
  deployment_id uuid,
  created_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ definition text,
+ bundle_digest text,
+ defined_at timestamptz,
  PRIMARY KEY (account_id, digest)
+);
+CREATE TABLE agent_code_versions (
+ agent_id uuid NOT NULL,
+ version integer NOT NULL,
+ account_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ scope text NOT NULL,
+ file text NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ error text,
+ pending_since timestamptz NOT NULL DEFAULT now(),
+ bundle_digest text,
+ same_as integer,
+ PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_rollouts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

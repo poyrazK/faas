@@ -13,6 +13,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/agenttests"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -50,6 +51,10 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, prob)
 		return
 	}
+	if len(body.Definition) > 0 && (h.CodeAllowed == nil || !h.CodeAllowed(acct)) {
+		api.WriteProblem(w, api.ErrValidation("agents written in TypeScript are not available for this account"))
+		return
+	}
 	declared, prob := h.devAgent(r.PathValue("agent"), body, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -68,7 +73,7 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := h.devImage(r.Context(), acct, declared.Spec, body.BuildSourceSHA256); prob != nil {
+	if prob := h.devImage(r.Context(), acct, declared.Spec, body); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -102,18 +107,8 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 		if m.Agents[i].Name != name {
 			continue
 		}
-		// Test cases run by name (gregale agent test), never with a dev run.
-		m.Agents[i].Tests = nil
-		one := gregalemanifest.Manifest{Agents: m.Agents[i : i+1]}
-		if err := one.ResolveAgents(func(string, int) ([]byte, error) { return []byte(body.Prompt), nil }); err != nil {
-			return invalid(err)
-		}
-		if err := one.ResolveAgentBuilds(map[string]string{one.Agents[0].BuildDir(): body.BuildDigest}); err != nil {
-			return invalid(err)
-		}
-		declared, prob := h.deployedAgent(&one.Agents[0], plan)
+		declared, prob := h.devDeclared(m.Agents[i], body, plan)
 		if prob != nil {
-			prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
 			return agentstore.DeployedAgent{}, prob
 		}
 		declared.Spec.Triggers, declared.Spec.Rollout, declared.Spec.KeepWorkspace = nil, nil, false
@@ -130,6 +125,37 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 	}
 	return agentstore.DeployedAgent{}, api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found",
 		fmt.Sprintf("gregale.yaml declares no agent named %q", name))
+}
+
+// devDeclared reads the agent's settings: from the manifest, or for an agent
+// in code from what its build on the caller's machine wrote. The release
+// reads them again in its own build.
+func (h *Handler) devDeclared(a gregalemanifest.AgentConfig, body api.CreateAgentDevRunRequest, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
+	invalid := func(err error) (agentstore.DeployedAgent, *api.Problem) {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
+	if a.Code != "" {
+		if !agentimage.ValidDigest(body.BuildDigest) || len(body.Definition) == 0 {
+			return invalid(errors.New("an agent in code needs build_digest and definition; update the gregale CLI"))
+		}
+		declared, prob := h.definedAgent(a.Name, a.Code, body.BuildDigest, body.Definition, plan)
+		declared.Spec.Tests = nil
+		return declared, prob
+	}
+	// Test cases run by name (gregale agent test), never with a dev run.
+	a.Tests = nil
+	one := gregalemanifest.Manifest{Agents: []gregalemanifest.AgentConfig{a}}
+	if err := one.ResolveAgents(func(string, int) ([]byte, error) { return []byte(body.Prompt), nil }); err != nil {
+		return invalid(err)
+	}
+	if err := one.ResolveAgentBuilds(map[string]string{one.Agents[0].BuildDir(): body.BuildDigest}); err != nil {
+		return invalid(err)
+	}
+	declared, prob := h.deployedAgent(&one.Agents[0], plan)
+	if prob != nil {
+		prob.Detail = fmt.Sprintf("agents.%s: %s", a.Name, prob.Detail)
+	}
+	return declared, prob
 }
 
 func devAdmission(body api.CreateAgentDevRunRequest) (agentstore.Admission, *api.Problem) {

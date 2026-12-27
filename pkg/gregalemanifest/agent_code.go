@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/onebox-faas/faas/pkg/agentcode"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -69,8 +70,37 @@ func (a *AgentConfig) validateCode() error {
 	if err := agentcode.ValidFile(a.Code); err != nil {
 		return fmt.Errorf("code %w", err)
 	}
-	if other := (AgentConfig{Name: a.Name, Code: a.Code}); !reflect.DeepEqual(*a, other) {
+	if other := (AgentConfig{Name: a.Name, Code: a.Code, CodeSource: a.CodeSource}); !reflect.DeepEqual(*a, other) {
 		return errors.New("an agent with code takes only name and code here; the other settings belong in defineAgent")
+	}
+	return nil
+}
+
+// AgentCodeFiles lists the files of the agents written in code.
+func (m *Manifest) AgentCodeFiles() []string {
+	if m == nil {
+		return nil
+	}
+	var files []string
+	for i := range m.Agents {
+		if file := m.Agents[i].Code; file != "" && !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+// ResolveAgentCode records where the agents of AgentCodeFiles are in the
+// deployed source.
+func (m *Manifest) ResolveAgentCode(codes map[string]agentimage.Code) error {
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		if a.Code == "" {
+			continue
+		}
+		if a.CodeSource = codes[a.Code]; a.CodeSource.Digest == "" {
+			return fmt.Errorf("agents.%s: code %s is not in the source", a.Name, a.Code)
+		}
 	}
 	return nil
 }
@@ -122,7 +152,7 @@ func (d *AgentDefinition) config(name string) (AgentConfig, error) {
 		}
 	}
 	return AgentConfig{Name: name, Description: d.Description,
-		Harness: AgentHarnessConfig{Run: []string{"node", agentcode.BundlePath, "run"}, Models: map[string]string{d.Model.Provider: variable}},
+		Harness: AgentHarnessConfig{Run: agentcode.RunCommand(), Models: map[string]string{d.Model.Provider: variable}},
 		RAMMB:   d.RAMMB, Timeout: d.Timeout, BudgetUSD: d.BudgetUSD, Tools: d.Tools, ToolCalls: d.ToolCalls, Deliver: d.Deliver,
 		RecordContent: d.RecordContent, KeepWorkspace: d.KeepWorkspace, ResultSchema: d.ResultSchema,
 		Triggers: d.Triggers, Tests: d.Tests, Rollout: d.Rollout}, nil

@@ -74,7 +74,10 @@ func (s *server) buildAgentImage(ctx context.Context, acct state.Account, appID 
 			_ = os.Remove(path)
 		}
 	}()
+	var code *agentimage.CodeError
 	switch err := pack(path); {
+	case errors.As(err, &code):
+		return "", api.ErrValidation(err.Error())
 	case errors.Is(err, agentstore.ErrDevSourceMissing):
 		return "", api.NewProblem(422, api.CodeAgentImageMissing, "Agent image missing", "the build folder is not uploaded; upload it and start the run again")
 	case errors.Is(err, agents.ErrImageContext), errors.Is(err, agentimage.ErrNoDockerfile):

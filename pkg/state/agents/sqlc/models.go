@@ -168,6 +168,20 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentCodeVersion struct {
+	AgentID      pgtype.UUID
+	Version      int32
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	Scope        string
+	File         string
+	State        string
+	Error        pgtype.Text
+	PendingSince pgtype.Timestamptz
+	BundleDigest pgtype.Text
+	SameAs       pgtype.Int4
+}
+
 type AgentContext struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -475,6 +489,9 @@ type AgentImage struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	LastUsedAt   pgtype.Timestamptz
+	Definition   pgtype.Text
+	BundleDigest pgtype.Text
+	DefinedAt    pgtype.Timestamptz
 }
 
 type AgentListing struct {
