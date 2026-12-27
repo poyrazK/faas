@@ -35,6 +35,7 @@ type agentSavedTest struct {
 	// PullRequest is the pull request the run was about.
 	PullRequest int64    `json:"pull_request,omitempty"`
 	Files       []string `json:"files"`
+	Warnings    []string `json:"warnings,omitempty"`
 }
 
 // cmdAgentCapture turns a past run into a test case of the local
@@ -66,6 +67,9 @@ func cmdAgentCapture(args []string) int {
 	for _, file := range saved.Files {
 		PrintOK(osStdout, "Wrote %s", terminalSafe(file))
 	}
+	for _, warning := range saved.Warnings {
+		PrintWarn(osStderr, "%s", terminalSafe(warning))
+	}
 	PrintWarn(osStderr, "The inputs are real data from run %s; read %s before you commit it", terminalSafe(saved.RunID), terminalSafe(saved.Files[0]))
 	_, _ = fmt.Fprintf(osStdout, "Run it with `gregale agent test %s --case %s`.\n", terminalSafe(saved.Agent), terminalSafe(saved.Case))
 	return 0
@@ -87,6 +91,16 @@ func saveAgentTest(ctx context.Context, client *Client, o agentCaptureOptions) (
 	}
 	test.Checkout, saved.Checkout = checkout, checkout
 	test.PullRequest, saved.PullRequest = pullRequest, pullRequest
+	if pullRequest > 0 {
+		repository, _, _ := strings.Cut(checkout, "@")
+		warning, err := checkCapturedPullRequest(ctx, repository, pullRequest)
+		if err != nil {
+			return saved, err
+		}
+		if warning != "" {
+			saved.Warnings = append(saved.Warnings, warning)
+		}
+	}
 	edit, exists, err := manifestFileEdit(o.dir, "gregale agent capture edits gregale.yaml or gregale.yml; this project uses gregale.toml, which cannot declare agents")
 	if err != nil {
 		return saved, err
@@ -107,6 +121,22 @@ func saveAgentTest(ctx context.Context, client *Client, o agentCaptureOptions) (
 	}
 	saved.Files = []string{file, filepath.Base(edit.path)}
 	return saved, nil
+}
+
+// checkCapturedPullRequest refuses an issue: a run names both by number, and
+// a test case can only be about a pull request. The run does not say which it
+// was, so GitHub is asked; the case is saved with a warning when it cannot say.
+func checkCapturedPullRequest(ctx context.Context, repository string, number int64) (warning string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, agentExportGitHubTimeout)
+	defer cancel()
+	ok, err := githubUserReader(githubUserToken(ctx)).IsPullRequest(ctx, repository, number)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("GitHub did not say whether %s#%d is a pull request (%v). If it is an issue, remove the case: its run would get no diff", repository, number, err), nil
+	case !ok:
+		return "", fmt.Errorf("the run is about %s#%d, which is an issue; a test case can only be about a pull request. Compare the run with gregale agent replay", repository, number)
+	}
+	return "", nil
 }
 
 // testableRun reads what a test case can say about a run, and refuses a run

@@ -168,7 +168,9 @@ func TestAgentExportCheckout(t *testing.T) {
 // caller's own token reads them.
 func TestAgentExportPullRequest(t *testing.T) {
 	project, commit := exportRepo(t, "        pull_request: 12\n")
-	base, status := strings.Repeat("a", 40), http.StatusOK
+	// A force push replaced the case's commit: the head is another one, and
+	// GitHub does not list the commit any more. The case keeps its diff.
+	base, head, status := strings.Repeat("a", 40), strings.Repeat("b", 40), http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer mine" {
 			t.Errorf("Authorization %q", r.Header.Get("Authorization"))
@@ -176,7 +178,7 @@ func TestAgentExportPullRequest(t *testing.T) {
 		w.WriteHeader(status)
 		switch r.URL.Path {
 		case "/repos/acme/shop/pulls/12":
-			_, _ = io.WriteString(w, `{"title":"Fix","body":"Why","base":{"ref":"main","sha":"`+base+`"},"head":{"sha":"`+commit+`"}}`)
+			_, _ = io.WriteString(w, `{"title":"Fix","body":"Why","base":{"ref":"main","sha":"`+base+`"},"head":{"sha":"`+head+`"}}`)
 		case "/repos/acme/shop/compare/" + base + "..." + commit:
 			_, _ = io.WriteString(w, "+one\n")
 		default:

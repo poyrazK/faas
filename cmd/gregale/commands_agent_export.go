@@ -332,14 +332,8 @@ func addHarborPullRequest(ctx context.Context, files map[string][]byte, c api.Ag
 	ctx, cancel := context.WithTimeout(ctx, agentExportGitHubTimeout)
 	defer cancel()
 	token := githubUserToken(ctx)
-	client := githubpr.Client{HTTP: http.DefaultClient, API: githubAPIBase, Header: func(r *http.Request) {
-		r.Header.Set("Accept", "application/vnd.github+json")
-		r.Header.Set("User-Agent", "gregale-cli")
-		if token != "" {
-			r.Header.Set("Authorization", "Bearer "+token)
-		}
-	}}
-	pr, err := client.Read(ctx, githubpr.Query{Repository: c.Checkout.Repository, Number: c.PullRequest, HeadSHA: c.Checkout.Commit,
+	client := githubUserReader(token)
+	pr, err := client.Read(ctx, githubpr.Query{Repository: c.Checkout.Repository, Number: c.PullRequest, HeadSHA: c.Checkout.Commit, Exact: true,
 		MaxDiffBytes: api.AgentPullRequestDiffMaxBytes})
 	if errors.Is(err, githubpr.ErrNotFound) && token == "" {
 		err = fmt.Errorf("%w; for a private repository, set GH_TOKEN or sign in with gh auth login", err)
@@ -354,6 +348,17 @@ func addHarborPullRequest(ctx context.Context, files map[string][]byte, c api.Ag
 		files["environment/input/"+agentharness.PullRequestDiffFile] = pr.Diff
 	}
 	return nil
+}
+
+// githubUserReader reads pull requests with the caller's token, if any.
+func githubUserReader(token string) githubpr.Client {
+	return githubpr.Client{HTTP: http.DefaultClient, API: githubAPIBase, Header: func(r *http.Request) {
+		r.Header.Set("Accept", "application/vnd.github+json")
+		r.Header.Set("User-Agent", "gregale-cli")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+	}}
 }
 
 // githubUserToken is the caller's own GitHub token, or "" for public access.

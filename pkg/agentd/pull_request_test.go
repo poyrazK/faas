@@ -94,6 +94,16 @@ func TestAddPullRequest(t *testing.T) {
 		})
 	}
 
+	// A test case and a replay keep the commit they name.
+	for trigger, exact := range map[string]bool{api.AgentRunTriggerTest: true, api.AgentRunTriggerDev: true, "api": false} {
+		c, f := claim, &fakePullRequests{pr: pr}
+		c.Trigger = trigger
+		(&Agentd{log: slog.New(slog.DiscardHandler)}).WithPullRequests(f).addPullRequest(context.Background(), c, &agentrunproto.Request{})
+		if f.query.HeadSHA != commit || f.query.ExactHead != exact {
+			t.Fatalf("%s: query %+v", trigger, f.query)
+		}
+	}
+
 	// Another repository's checkout says nothing about the pull request's
 	// commit, and a run without a target never asks.
 	other := claim

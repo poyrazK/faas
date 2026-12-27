@@ -28,11 +28,14 @@ var errDiffTooLarge = errors.New("GitHub refused the diff as too large")
 
 // Query names a pull request and the commit to compare with its base branch.
 // The pull request's current head is used when HeadSHA is empty or not one of
-// its commits; the answer says which was.
+// its commits; the answer says which was. With Exact, HeadSHA is used as it is:
+// a test case keeps the commit it was saved with, and after a force push
+// GitHub no longer lists that commit under the pull request.
 type Query struct {
 	Repository   string
 	Number       int64
 	HeadSHA      string
+	Exact        bool
 	MaxDiffBytes int64
 }
 
@@ -110,7 +113,11 @@ func (c Client) Read(ctx context.Context, q Query) (Diff, error) {
 		return Diff{}, api.ErrSourceRefUnavailable("GitHub returned an unreadable pull request.")
 	}
 	head := pr.Head.SHA
-	if q.HeadSHA != "" && q.HeadSHA != head {
+	switch {
+	case q.HeadSHA == "" || q.HeadSHA == head:
+	case q.Exact:
+		head = q.HeadSHA
+	default:
 		// Another commit's diff would be presented as the pull request's.
 		ours, err := c.HasCommit(ctx, q)
 		if err != nil {
@@ -141,6 +148,22 @@ func (c Client) Read(ctx context.Context, q Query) (Diff, error) {
 	}
 	out.Diff, out.Truncated = diff, truncated
 	return out, nil
+}
+
+// IsPullRequest reports whether number is a pull request, and not an issue:
+// the two share their numbers.
+func (c Client) IsPullRequest(ctx context.Context, repository string, number int64) (bool, error) {
+	raw, _, err := c.get(ctx, fmt.Sprintf("/repos/%s/issues/%d", repository, number), "", jsonMaxBytes)
+	if err != nil {
+		return false, err
+	}
+	var issue struct {
+		PullRequest *struct{} `json:"pull_request"`
+	}
+	if err := json.Unmarshal(raw, &issue); err != nil {
+		return false, api.ErrSourceRefUnavailable("GitHub returned an unreadable issue.")
+	}
+	return issue.PullRequest != nil, nil
 }
 
 // GitHub lists at most 250 commits of a pull request.

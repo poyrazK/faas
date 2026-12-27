@@ -67,7 +67,7 @@ func (c *httpPullRequestDiffs) PullRequestDiff(ctx context.Context, q githubdgrp
 	if err != nil {
 		return githubdgrpc.PullRequestDiff{}, fmt.Errorf("githubd: pull request diff: mint token: %w", err)
 	}
-	out, err := pullRequestReader(c.client, token).Read(ctx, githubpr.Query{Repository: q.Repository, Number: q.Number, HeadSHA: q.HeadSHA, MaxDiffBytes: q.MaxDiffBytes})
+	out, err := pullRequestReader(c.client, token).Read(ctx, githubpr.Query{Repository: q.Repository, Number: q.Number, HeadSHA: q.HeadSHA, Exact: q.ExactHead, MaxDiffBytes: q.MaxDiffBytes})
 	if errors.Is(err, githubpr.ErrNotFound) {
 		return out, status.Error(codes.NotFound, "githubd: "+err.Error())
 	}

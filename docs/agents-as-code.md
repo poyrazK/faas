@@ -193,8 +193,8 @@ gregale agent tests <deployment-id>   # the cases a deployment ran, and their co
 A case can start from a commit: `checkout: acme/shop@<full commit SHA>`. Add
 `pull_request: 12` to make it about a pull request of that repository: the run
 gets the title, description and diff, as it does for a real one. The diff is the
-one at that commit, also after new commits or a merge. Title and description are
-read from GitHub when the case runs.
+one at that commit, also after new commits, a force push or a merge. Title and
+description are read from GitHub when the case runs.
 
 ### Save a run as a test case
 

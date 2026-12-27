@@ -13,13 +13,15 @@ import (
 
 // PullRequestDiffQuery names a pull request and the commit to compare with
 // its base branch. The pull request's current head is used when HeadSHA is
-// empty or not one of its commits; the answer says which was.
+// empty or not one of its commits; the answer says which was. With ExactHead,
+// HeadSHA is used as it is (githubpr.Query.Exact).
 type PullRequestDiffQuery struct {
 	AccountID      string
 	InstallationID int64
 	Repository     string
 	Number         int64
 	HeadSHA        string
+	ExactHead      bool
 	MaxDiffBytes   int64
 }
 
@@ -39,7 +41,7 @@ func (s *Server) GetPullRequestDiff(ctx context.Context, req *githubdpb.GetPullR
 	}
 	start := time.Now()
 	d, err := service.GetPullRequestDiff(ctx, PullRequestDiffQuery{AccountID: req.GetAccountId(), InstallationID: req.GetInstallationId(),
-		Repository: req.GetRepoFullName(), Number: req.GetNumber(), HeadSHA: req.GetHeadSha(), MaxDiffBytes: req.GetMaxDiffBytes()})
+		Repository: req.GetRepoFullName(), Number: req.GetNumber(), HeadSHA: req.GetHeadSha(), ExactHead: req.GetExactHead(), MaxDiffBytes: req.GetMaxDiffBytes()})
 	s.ops.Observe("GetPullRequestDiff", time.Since(start), err)
 	if err != nil {
 		return nil, toStatusErr(err)
@@ -51,7 +53,7 @@ func (s *Server) GetPullRequestDiff(ctx context.Context, req *githubdpb.GetPullR
 // GetPullRequestDiff calls the RPC of the same name.
 func (c *Client) GetPullRequestDiff(ctx context.Context, q PullRequestDiffQuery) (PullRequestDiff, error) {
 	r, err := c.cli.GetPullRequestDiff(ctx, &githubdpb.GetPullRequestDiffRequest{AccountId: q.AccountID, InstallationId: q.InstallationID,
-		RepoFullName: q.Repository, Number: q.Number, HeadSha: q.HeadSHA, MaxDiffBytes: q.MaxDiffBytes})
+		RepoFullName: q.Repository, Number: q.Number, HeadSha: q.HeadSHA, ExactHead: q.ExactHead, MaxDiffBytes: q.MaxDiffBytes})
 	if err != nil {
 		return PullRequestDiff{}, liftErr(err)
 	}

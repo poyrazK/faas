@@ -44,6 +44,9 @@ func (a *Agentd) addPullRequest(ctx context.Context, claim agentstore.Claim, req
 		Number: target.Number, MaxDiffBytes: api.AgentPullRequestDiffMaxBytes}
 	if c := claim.Checkout; c != nil && strings.EqualFold(c.Repository, target.Repository) {
 		q.HeadSHA = c.Commit
+		// A test case, or a replayed run, names the commit on purpose. After a
+		// force push the current head's diff would be another change's.
+		q.ExactHead = claim.Trigger == api.AgentRunTriggerTest || claim.Trigger == api.AgentRunTriggerDev
 	}
 	ctx, cancel := context.WithTimeout(ctx, pullRequestTimeout)
 	defer cancel()

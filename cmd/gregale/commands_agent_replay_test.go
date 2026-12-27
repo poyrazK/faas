@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -157,6 +158,7 @@ func TestAgentCapture(t *testing.T) {
 	run.Checkout = &api.AgentCheckout{Repository: "acme/shop", Commit: savedCommit}
 	run.GitHub = &api.AgentGitHubTarget{Repository: "Acme/shop", Number: 12}
 	f.runs["a"], f.inputs = run, api.AgentRunInputs{Inputs: json.RawMessage(`{"pr":12345678901234567}`)}
+	fakeGitHubIssue(t, http.StatusOK, `{"number":12,"pull_request":{"url":"x"}}`)
 	dir := t.TempDir()
 	writeFile(t, dir, "agents/triage.md", "Triage it.\n")
 	writeFile(t, dir, "gregale.yaml", "# ours\nagents:\n  - name: triage # keep\n    harness: { preset: codex }\n    prompt: agents/triage.md\n")
@@ -193,8 +195,35 @@ func TestAgentCapture(t *testing.T) {
 	}
 }
 
+// fakeGitHubIssue answers what GitHub knows about a number.
+func fakeGitHubIssue(t *testing.T, status int, body string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(strings.ToLower(r.URL.Path), "/repos/acme/shop/issues/") {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	old := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = old })
+	t.Setenv("GH_TOKEN", "mine")
+}
+
+// GitHub cannot always be asked; the case is saved, and says so.
+func TestAgentCaptureUnknownPullRequest(t *testing.T) {
+	fakeGitHubIssue(t, http.StatusNotFound, `{}`)
+	warning, err := checkCapturedPullRequest(t.Context(), "acme/shop", 12)
+	if err != nil || !strings.Contains(warning, "acme/shop#12") {
+		t.Fatalf("%q %v", warning, err)
+	}
+}
+
 // Nothing is written unless the whole case can be.
 func TestAgentCaptureRefusals(t *testing.T) {
+	fakeGitHubIssue(t, http.StatusOK, `{"number":3}`)
 	const manifest = "agents:\n  - name: triage\n    harness: { preset: codex }\n    prompt: agents/triage.md\n"
 	prompt := "its own"
 	for name, tc := range map[string]struct {
@@ -206,6 +235,10 @@ func TestAgentCaptureRefusals(t *testing.T) {
 		"context":   {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Context = "docs" }},
 		"issue": {change: func(_ *fakeReplayAPI, r *api.AgentRun) {
 			r.GitHub = &api.AgentGitHubTarget{Repository: "acme/shop", Number: 3}
+		}},
+		"issue with a checkout": {change: func(_ *fakeReplayAPI, r *api.AgentRun) {
+			r.GitHub = &api.AgentGitHubTarget{Repository: "acme/shop", Number: 3}
+			r.Checkout = &api.AgentCheckout{Repository: "acme/shop", Commit: savedCommit}
 		}},
 		"other repository": {change: func(_ *fakeReplayAPI, r *api.AgentRun) {
 			r.GitHub = &api.AgentGitHubTarget{Repository: "acme/shop", Number: 3}
