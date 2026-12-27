@@ -338,6 +338,10 @@ class UpdateAppRequest:
     change."""
     revision_pin_ttl_seconds: int | None | Unset = UNSET
     """Set the revision pin window in seconds; zero disables future retention. Omit for no change."""
+    old_tab_protection: bool | None | Unset = UNSET
+    """Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for
+    revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for
+    no change."""
     release_policy: (
         None
         | Unset
@@ -792,6 +796,12 @@ class UpdateAppRequest:
         else:
             revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
 
+        old_tab_protection: bool | None | Unset
+        if isinstance(self.old_tab_protection, Unset):
+            old_tab_protection = UNSET
+        else:
+            old_tab_protection = self.old_tab_protection
+
         release_policy: None | str | Unset
         if isinstance(self.release_policy, Unset):
             release_policy = UNSET
@@ -1079,6 +1089,8 @@ class UpdateAppRequest:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1950,6 +1962,15 @@ class UpdateAppRequest:
 
         revision_pin_ttl_seconds = _parse_revision_pin_ttl_seconds(d.pop("revision_pin_ttl_seconds", UNSET))
 
+        def _parse_old_tab_protection(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        old_tab_protection = _parse_old_tab_protection(d.pop("old_tab_protection", UNSET))
+
         def _parse_release_policy(
             data: object,
         ) -> (
@@ -2371,6 +2392,7 @@ class UpdateAppRequest:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             min_instances=min_instances,

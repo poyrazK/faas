@@ -17,37 +17,42 @@ import (
 // anyone who can read the project runs and exports, with optional digests
 // and threshold alerts sent to notification channels.
 
-const insightSavedVerbs = "list|save|get|run|delete"
+const insightSavedVerbs = "list|save|get|run|compare|delete"
 
 type savedInsightFlags struct {
 	project, environment, name, kind, event, measure, interval, unit, by *string
 	window, startEvent, returnEvent, period, digest, alert, format       *string
+	app, deployment, segmentProperty                                     *string
 	days, periods                                                        *int
-	replace                                                              *bool
+	replace, keep                                                        *bool
 	steps, where, channels                                               repeatedFlag
 }
 
 func newSavedInsightFlags(fs *flag.FlagSet) *savedInsightFlags {
 	f := &savedInsightFlags{
-		project:     fs.String("project", "", "project slug"),
-		environment: fs.String("environment", "production", "named project environment"),
-		name:        fs.String("name", "", "save: display name (default the key)"),
-		kind:        fs.String("kind", "", "save: events, funnel or retention"),
-		event:       fs.String("event", "", "save: events: the event"),
-		measure:     fs.String("measure", "", "save: events: events (default) or value"),
-		interval:    fs.String("interval", "", "save: events: day (default) or hour"),
-		unit:        fs.String("unit", "", "save: customer (default) or subject"),
-		by:          fs.String("by", "", "save: breakdown flag:KEY, property:KEY or profile:KEY"),
-		window:      fs.String("window", "", "save: funnel: conversion window, 1h to 720h"),
-		startEvent:  fs.String("start-event", "", "save: retention: the start event"),
-		returnEvent: fs.String("return-event", "", "save: retention: the return event"),
-		period:      fs.String("period", "", "save: retention: day (default) or week"),
-		digest:      fs.String("digest", "", "save: send a daily or weekly digest"),
-		alert:       fs.String("alert", "", "save: alert when the value crosses OP:THRESHOLD, OP one of gt, gte, lt, lte"),
-		format:      fs.String("format", "", "run: table (default), json or csv"),
-		days:        fs.Int("days", 0, "save: cover the last N days (default 7, 28 for retention)"),
-		periods:     fs.Int("periods", 0, "save: retention: periods after the cohort, 1 to 12"),
-		replace:     fs.Bool("replace", false, "save: replace the saved insight with this key"),
+		project:         fs.String("project", "", "project slug"),
+		environment:     fs.String("environment", "production", "named project environment"),
+		name:            fs.String("name", "", "save: display name (default the key)"),
+		kind:            fs.String("kind", "", "save: events, funnel or retention"),
+		event:           fs.String("event", "", "save: events: the event"),
+		measure:         fs.String("measure", "", "save: events: events (default) or value"),
+		interval:        fs.String("interval", "", "save: events: day (default) or hour"),
+		unit:            fs.String("unit", "", "save: customer (default) or subject"),
+		by:              fs.String("by", "", "save: breakdown flag:KEY, property:KEY or profile:KEY"),
+		window:          fs.String("window", "", "save: funnel: conversion window, 1h to 720h"),
+		startEvent:      fs.String("start-event", "", "save: retention: the start event"),
+		returnEvent:     fs.String("return-event", "", "save: retention: the return event"),
+		period:          fs.String("period", "", "save: retention: day (default) or week"),
+		digest:          fs.String("digest", "", "save: send a daily or weekly digest"),
+		alert:           fs.String("alert", "", "save: alert when the value crosses OP:THRESHOLD, OP one of gt, gte, lt, lte"),
+		format:          fs.String("format", "", "run: table (default), json or csv"),
+		days:            fs.Int("days", 0, "save: cover the last N days (default 7, 28 for retention)"),
+		periods:         fs.Int("periods", 0, "save: retention: periods after the cohort, 1 to 12"),
+		app:             fs.String("app", "", "compare: the app whose deploy to compare around"),
+		deployment:      fs.String("deployment", "", "compare: deployment ID (default the app's latest deploy)"),
+		segmentProperty: fs.String("segment-property", "", "compare: break the change down by this entry event property"),
+		keep:            fs.Bool("save", false, "compare: save the result to Release reviews"),
+		replace:         fs.Bool("replace", false, "save: replace the saved insight with this key"),
 	}
 	fs.Var(&f.steps, "step", "save: funnel step event (repeatable, 2 to 6)")
 	fs.Var(&f.where, "where", "save: events: property filter KEY:VALUE (repeatable)")
@@ -87,6 +92,10 @@ func cmdInsightSaved(args []string) int {
 			printCommandValidation(os.Stderr, "gregale %s: %v\n", cliTreeSpellPath("insights saved save"), err)
 			return 1
 		}
+	}
+	if verb == "compare" && *f.app == "" {
+		printCommandValidation(os.Stderr, "gregale %s needs --app, the app whose deploy to compare around\n", cliTreeSpellPath("insights saved compare"))
+		return 1
 	}
 	switch *f.format {
 	case "", "table", "json", "csv":
@@ -163,6 +172,8 @@ func runInsightSaved(ctx context.Context, client *Client, verb string, positiona
 		}
 		printSavedInsightResult(res)
 		return 0
+	case "compare":
+		return runInsightDeployComparison(ctx, client, project, environment, positionals[0], f)
 	case "delete":
 		if err := client.DeleteProjectSavedInsight(ctx, project, environment, positionals[0]); err != nil {
 			return printErr("Saved insight operation failed", err)

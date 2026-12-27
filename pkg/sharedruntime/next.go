@@ -151,8 +151,9 @@ var nextBuildCommands = map[string]bool{
 const nextMinMajor = 15
 
 type nextPackage struct {
-	Scripts      map[string]string `json:"scripts"`
-	Dependencies map[string]string `json:"dependencies"`
+	Scripts         map[string]string `json:"scripts"`
+	Dependencies    map[string]string `json:"dependencies"`
+	DevDependencies map[string]string `json:"devDependencies"`
 }
 
 // nextStartScript returns the standalone server's environment for the

@@ -59,6 +59,10 @@ func lifecycleProblem(plan api.Plan, manifest api.AppManifest, maxConcurrency in
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid revision pin window", fmt.Sprintf("revision_pin_ttl_seconds must be between 0 and %d", api.RevisionPinMaxTTLSeconds))
 	}
+	if manifest.OldTabProtection && manifest.RevisionPinTTLSeconds == 0 {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Old tab protection needs a window",
+			"old_tab_protection keeps old releases reachable for revision_pin_ttl_seconds, so that cannot be 0 while it is on; turn both off, or choose up to 7 days")
+	}
 	if err := manifest.ValidateLifecyclePlan(plan); err != nil {
 		return api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid lifecycle configuration", err.Error())
@@ -181,6 +185,7 @@ func stateManifestFromAPI(manifest api.AppManifest) state.AppManifest {
 		VersionAffinityCookie:        manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             manifest.OldTabProtection,
 		ReleasePolicy:                manifest.ReleasePolicy,
 		ReleaseProbePaths:            manifest.ReleaseProbePaths,
 	}
@@ -236,6 +241,7 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 		VersionAffinityCookie:        manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             manifest.OldTabProtection,
 		ReleasePolicy:                manifest.ReleasePolicy,
 		ReleaseProbePaths:            manifest.ReleaseProbePaths,
 	}
@@ -248,7 +254,7 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 		req.BeforeCheckpoint != nil || req.Warmup != nil || req.Profiling != nil || req.Tracing != nil ||
 		req.WorkerReplicas != nil || req.StopGracePeriodS != nil || req.StopSignal != nil ||
 		req.Favicon != nil || req.RobotsTxt != nil || req.HeadWakes != nil || req.CrawlerPolicy != nil || req.PreAuthRateLimit != nil ||
-		req.HealthPath != nil || req.HealthPathWakes != nil || req.SessionAffinity != nil || req.VersionAffinityCookie != nil || req.VersionAffinityManagedCookie != nil || req.RevisionPinTTLSeconds != nil || req.Ports != nil ||
+		req.HealthPath != nil || req.HealthPathWakes != nil || req.SessionAffinity != nil || req.VersionAffinityCookie != nil || req.VersionAffinityManagedCookie != nil || req.RevisionPinTTLSeconds != nil || req.OldTabProtection != nil || req.Ports != nil ||
 		req.ReleasePolicy != nil || req.ReleaseProbePaths != nil
 	if !changed {
 		return api.AppManifest{}, false
@@ -362,6 +368,12 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 	if req.RevisionPinTTLSeconds != nil {
 		manifest.RevisionPinTTLSeconds = *req.RevisionPinTTLSeconds
 	}
+	if req.OldTabProtection != nil {
+		manifest.OldTabProtection = *req.OldTabProtection
+		if manifest.OldTabProtection && req.RevisionPinTTLSeconds == nil && manifest.RevisionPinTTLSeconds == 0 {
+			manifest.RevisionPinTTLSeconds = api.OldTabProtectionTTLSeconds
+		}
+	}
 	if req.ReleasePolicy != nil {
 		manifest.ReleasePolicy = *req.ReleasePolicy
 	}
@@ -406,6 +418,7 @@ func stateManifestForUpdate(app state.App, req *api.UpdateAppRequest) (*state.Ap
 	updated.VersionAffinityCookie = manifest.VersionAffinityCookie
 	updated.VersionAffinityManagedCookie = manifest.VersionAffinityManagedCookie
 	updated.RevisionPinTTLSeconds = manifest.RevisionPinTTLSeconds
+	updated.OldTabProtection = manifest.OldTabProtection
 	updated.ReleasePolicy = manifest.ReleasePolicy
 	updated.ReleaseProbePaths = manifest.ReleaseProbePaths
 	return &updated, true
