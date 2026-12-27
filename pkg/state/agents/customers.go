@@ -95,6 +95,9 @@ type CustomerStart struct {
 	// Scheduled: one of the tenant's schedules starts the run. Chat: it
 	// answers a message of the tenant's conversation.
 	Scheduled, Chat bool
+	// LaterTurn: the conversation is already open, so it keeps the files it
+	// was opened with, whatever the offer says about files now.
+	LaterTurn bool
 }
 
 // NewCustomerRun is a run a tenant starts itself.

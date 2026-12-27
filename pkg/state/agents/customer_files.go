@@ -137,16 +137,17 @@ func (s *Store) SweepCustomerFiles(ctx context.Context, limit int, remove DevSou
 }
 
 // customerSource is what a customer's run gets of the files it sent, under
-// the offer's rule.
+// the offer's rule. The rule holds when a conversation opens: its later
+// messages cannot bring files.
 func (s *Store) customerSource(ctx context.Context, tx pgx.Tx, a Admission, offer Offer) (*RunSource, error) {
 	id := a.Customer.FilesID
 	if id == "" {
-		if offer.Files == api.AgentOfferFilesRequired {
+		if offer.Files == api.AgentOfferFilesRequired && !a.Customer.LaterTurn {
 			return nil, ErrCustomerFilesRequired
 		}
 		return nil, nil
 	}
-	if !takesFiles(offer.OfferSpec) {
+	if !takesFiles(offer.OfferSpec) && !a.Customer.LaterTurn {
 		return nil, ErrCustomerFilesOff
 	}
 	if !isUUID(id) {

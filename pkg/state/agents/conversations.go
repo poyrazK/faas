@@ -399,7 +399,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		// Only the first turn is a run the rollout gave the version.
 		versionFixed: c.versionFixed || c.lastRunID != ""}
 	if c.CustomerStarted {
-		a.Customer = &CustomerStart{FilesID: c.CustomerFilesID, Chat: true}
+		a.Customer = &CustomerStart{FilesID: c.CustomerFilesID, Chat: true, LaterTurn: t.seq > 1}
 	}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).

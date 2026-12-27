@@ -42,6 +42,19 @@ func TestPgCustomerAgentWebhook(t *testing.T) {
 	if _, err := store.CreatePlatformTenantWebhookIfUnderQuota(ctx, sellers, limits); !errors.As(err, &full) {
 		t.Fatalf("a second webhook of the seller's: %v", err)
 	}
+	// The seller's may name every event there is, each once.
+	sellers.EventFilter = append([]string{state.PlatformTenantStatementFinalizedEvent, state.PlatformTenantHostnameVerifiedEvent,
+		state.PlatformTenantSurfaceCertificateChangedEvent, state.PlatformTenantSurfaceDeploymentChangedEvent, state.PlatformTenantCustomerLinkedEvent,
+		state.PlatformTenantCustomerOffboardedEvent, state.PlatformTenantReconciliationAppliedEvent, state.OperationEffectEvent}, api.CustomerAgentWebhookEvents...)
+	every, err := store.CreatePlatformTenantWebhookIfUnderQuota(ctx, sellers, api.Limits{WebhookPerApp: 5, WebhookPerAccount: 5})
+	if err != nil {
+		t.Fatalf("every event: %v", err)
+	}
+	for last := 9; last <= 11; last++ {
+		if _, err := pool.Exec(ctx, `update app_webhooks set event_filter = event_filter[1:$2::int - 1] || event_filter[1] where id = $1::uuid`, every.ID, last); err == nil {
+			t.Fatalf("the database took a repeated event in place %d", last)
+		}
+	}
 	// A replacement stays one row, with only its new secret.
 	in.URL, in.Events = "https://hooks.example/two", in.Events[:1]
 	second, err := store.PutCustomerAgentWebhook(ctx, account, tenant.ID, in, []byte("two"))

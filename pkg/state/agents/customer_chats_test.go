@@ -220,6 +220,43 @@ func TestCustomerConversations(t *testing.T) {
 	}
 }
 
+// What the offer says about files holds when a conversation opens; a later
+// message cannot bring any, so a change must not end the conversation.
+func TestConversationKeepsItsFilesRule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, after string
+		files         bool
+	}{
+		"files now required": {api.AgentOfferFilesOptional, api.AgentOfferFilesRequired, false},
+		"files now refused":  {api.AgentOfferFilesRequired, api.AgentOfferFilesNone, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, pool := selling(t, 500, agents.PlanAgentSpec{})
+			c := conversationTest{T: t, ctx: context.Background(), pool: pool, s: s, account: account, limits: agents.ConversationPlanLimits(api.PlanPro)}
+			offerWith(t, s, func(o *agents.OfferSpec) { o.Chat, o.Files = true, tc.before })
+			var files string
+			if tc.files {
+				files = sendFiles(t, s, tenant, "bb")
+			}
+			chat, err := openChat(s, tenant, "one", files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.end(c.claim(), agents.StateSucceeded, "hi", false)
+			offerWith(t, s, func(o *agents.OfferSpec) { o.Chat, o.Files = true, tc.after })
+			if _, _, err := s.SendMessage(c.ctx, account, chat.ID, agents.NewMessage{Content: "two", TenantID: tenant}, c.limits); err != nil {
+				t.Fatalf("a later message: %v", err)
+			}
+			if claim := c.claim(); (claim.Source != nil) != tc.files {
+				t.Fatalf("the later turn's files = %+v", claim.Source)
+			}
+			if _, err := openChat(s, tenant, "new", files); err == nil {
+				t.Fatal("a new conversation ignores the offer's rule")
+			}
+		})
+	}
+}
+
 // One price pays for a whole conversation: the first message that succeeds
 // takes it, and the terms it was opened under hold until it ends.
 func TestConversationChargedOnce(t *testing.T) {

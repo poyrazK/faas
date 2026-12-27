@@ -116,13 +116,13 @@
         <label for="message">Your message</label>
         <textarea id="message" required></textarea>
         <p class="muted"><span id="chat-price"></span>Press Ctrl or ⌘ and Enter to send.</p>
-        <p id="chat-problem" class="error" role="alert" hidden></p>
-        <div class="buttons">
-          <button type="submit">Send</button>
-          <button id="chat-stop" type="button" class="quiet" hidden>Stop</button>
-        </div>
+        <button type="submit">Send</button>
       </form>
-      <button id="chat-delete" type="button" class="quiet" hidden>Delete conversation</button>
+      <p id="chat-problem" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button id="chat-stop" type="button" class="quiet" hidden>Stop</button>
+        <button id="chat-delete" type="button" class="quiet" hidden>Delete conversation</button>
+      </div>
       <p id="chat-ends" class="muted"></p>
     </section>
   </div>

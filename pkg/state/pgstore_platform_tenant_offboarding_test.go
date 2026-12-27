@@ -96,6 +96,12 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 			t.Fatal(err)
 		}
 	}
+	// An upload whose archive is still being stored outlives the offboarding
+	// for a moment: swept now, it would leave the archive behind.
+	if _, err := pool.Exec(ctx, `insert into agent_customer_files (account_id, tenant_id, sha256, bytes, files, expires_at)
+		values ($1::uuid, $2::uuid, repeat('ab', 32), 1, '[{"name":"b"}]', now() + interval '1 day')`, accountID, created.Tenant.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	plan, err := store.PlanPlatformTenantOffboarding(ctx, accountID, created.Tenant.ID)
 	if err != nil {
@@ -130,9 +136,14 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 	}
 	var hooks, files string
 	if err := pool.QueryRow(ctx, `select (select string_agg(platform_tenant_id::text, ',') from app_webhooks where account_id = $1::uuid),
-		(select string_agg(tenant_id::text, ',') from agent_customer_files where account_id = $1::uuid and expires_at > now())`, accountID).Scan(&hooks, &files); err != nil ||
+		(select string_agg(tenant_id::text, ',') from agent_customer_files where account_id = $1::uuid and ready_at is not null and expires_at > now())`, accountID).Scan(&hooks, &files); err != nil ||
 		hooks != neighbour.ID || files != neighbour.ID {
 		t.Fatalf("after offboarding, webhooks belong to %s and kept files to %s, want only %s, %v", hooks, files, neighbour.ID, err)
+	}
+	var pendingKept bool
+	if err := pool.QueryRow(ctx, `select expires_at > now() + interval '3 minutes' and expires_at < now() + interval '1 hour'
+		from agent_customer_files where account_id = $1::uuid and ready_at is null`, accountID).Scan(&pendingKept); err != nil || !pendingKept {
+		t.Fatalf("an upload in progress is swept too early or kept too long, %v", err)
 	}
 	tenant, err := store.GetPlatformTenant(ctx, accountID, created.Tenant.ID)
 	if err != nil || tenant.Status != state.PlatformTenantSuspended {

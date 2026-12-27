@@ -714,6 +714,8 @@ inputs, files and a message. It uses the store of ADR-20261224213000.
   - A conversation keeps the offer revision it was opened under, so neither a
     dearer offer nor one that charges each message changes what an open one
     costs. A withdrawn offer, or one without `chat`, still ends it.
+  - The offer's `files` rule holds when a conversation opens. Later messages
+    keep the files it has, or has not, when the seller changes the rule.
   - Every message counts against the limits on starts. A message reserves the
     price until one has succeeded, and nothing after that.
   - The rule is the same for a conversation the seller opens for a customer.

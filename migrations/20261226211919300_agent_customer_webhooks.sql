@@ -35,6 +35,15 @@ BEGIN
         IF widened = definition THEN
             RAISE EXCEPTION 'app_webhooks_scope_chk has an unexpected shape: %', definition;
         END IF;
+        -- A tenant's receiver may name all 11 events, each once.
+        definition := widened;
+        widened := replace(definition, '(cardinality(event_filter) <= 8)', '(cardinality(event_filter) <= 11)'
+            || ' AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8])))'
+            || ' AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9])))'
+            || ' AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))');
+        IF widened = definition THEN
+            RAISE EXCEPTION 'app_webhooks_scope_chk has an unexpected shape: %', definition;
+        END IF;
         ALTER TABLE app_webhooks DROP CONSTRAINT app_webhooks_scope_chk;
         EXECUTE 'ALTER TABLE app_webhooks ADD CONSTRAINT app_webhooks_scope_chk ' || widened || ' NOT VALID';
     END IF;

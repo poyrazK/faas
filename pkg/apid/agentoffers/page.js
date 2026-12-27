@@ -950,7 +950,7 @@
       $("chat-price").textContent = typeof chat.messages_left === "number" ? "" : "Each message is one run. ";
       $("chat-delete").hidden = !may("run");
       $("composer").hidden = !may("run") || full;
-      $("chat-stop").hidden = !working;
+      $("chat-stop").hidden = !may("run") || !working;
       $("chat-ends").textContent = "This conversation is deleted on " + when(chat.expires_at) + (full ? "." : " unless you write again.") +
         (typeof chat.messages_left === "number" ? (full ? " It has no messages left: start another." : " Messages left: " + chat.messages_left + ".") : "");
       show("chat");
