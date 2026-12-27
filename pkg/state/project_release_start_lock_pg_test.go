@@ -113,6 +113,71 @@ func TestPgDeployAccountLockAdmitsJournal(t *testing.T) {
 	})
 }
 
+// Another write to the app that commits after the change took its snapshot,
+// such as an earlier start's cleanup, makes Postgres refuse the change. It must
+// start over, not fail the release start or leave a copy running.
+func TestPgReleaseCopyChangesRetrySerialization(t *testing.T) {
+	ctx, pool := t.Context(), pgtest.OpenMigrated(t)
+	store := state.NewPgStore(pool)
+	f := newReleaseStartFixture(t, store)
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: f.app.ID, Scope: "production", Kind: state.DeploymentKindImage,
+		ImageDigest: f.source.ImageDigest, TrafficPercentExplicit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []struct {
+		name string
+		want state.DeploymentStatus
+		run  func(context.Context) error
+	}{
+		{"mark live", state.DeployLive, func(ctx context.Context) error { return store.MarkDeploymentLiveDark(ctx, dep.ID) }},
+		{"retire", state.DeploySuperseded, func(ctx context.Context) error {
+			return store.UpdateDeploymentStatus(ctx, dep.ID, state.DeploySuperseded, "")
+		}},
+	} {
+		other, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = other.Rollback(context.Background()) }()
+		if tag, err := other.Exec(ctx, `UPDATE app_binding_promotion_revisions SET app_id = app_id WHERE app_id = $1`, f.app.ID); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("hold the app's revision: %v %v", tag, err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- change.run(ctx) }()
+		waitBlocked(t, pool, done)
+		if err := other.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("%s after a concurrent write: %v", change.name, err)
+		}
+		if got, err := store.DeploymentByID(ctx, dep.ID); err != nil || got.Status != change.want {
+			t.Fatalf("%s: status %s %v, want %s", change.name, got.Status, err, change.want)
+		}
+	}
+}
+
+func waitBlocked(t *testing.T, pool *pgxpool.Pool, done <-chan error) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("the change did not meet the concurrent write: %v", err)
+		default:
+		}
+		var blocked bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+	}
+	t.Fatal("the change never waited for the concurrent write")
+}
+
 // TestReleaseTriggersLockAppsWithoutKeyLock keeps the triggers a release fires
 // on FOR NO KEY UPDATE: a later redefinition copied from an older body would
 // bring the deadlock back.
