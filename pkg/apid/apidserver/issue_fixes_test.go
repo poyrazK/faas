@@ -3,8 +3,12 @@ package apidserver_test
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
@@ -41,5 +45,22 @@ func TestIssueFixesNeedTheirCapability(t *testing.T) {
 	res := e.do(t, http.MethodGet, path, nil, nil)
 	if res.Code != http.StatusNotFound || res.Body.String() == e.do(t, http.MethodGet, "/v1/no-such-route", nil, nil).Body.String() {
 		t.Fatalf("released = %d %s", res.Code, res.Body)
+	}
+}
+
+// A fix's diff is private source, so reading one needs the second factor, as
+// reading the files of an agent run does.
+func TestReadingAnIssueFixNeedsMFA(t *testing.T) {
+	e := apidserver.SetupWithMFA(t, api.PlanPro, false, false)
+	_, _, _ = e.GenerateEnrolledAccount(t)
+	cookie := e.MfaIssueWithPending(t, true)
+	const path = "/v1/apps/shop/issues/00000000-0000-4000-8000-0000000000aa/fixes"
+	for route, refused := range map[string]bool{path + "/00000000-0000-4000-8000-0000000000bb": true, path: false} {
+		req, w := httptest.NewRequest(http.MethodGet, route, nil), httptest.NewRecorder()
+		req.AddCookie(cookie)
+		(*e.H()).ServeHTTP(w, req)
+		if got := strings.Contains(w.Body.String(), `"`+api.CodeMFARequired+`"`); got != refused {
+			t.Errorf("GET %s answered %d %s", route, w.Code, w.Body)
+		}
 	}
 }

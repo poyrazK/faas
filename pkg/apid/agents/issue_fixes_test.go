@@ -117,7 +117,7 @@ func (b *archiveBody) Read(p []byte) (int, error) {
 	// One small chunk at a time, as the stream from githubd.
 	n, err := b.Reader.Read(p[:min(len(p), 16)])
 	b.read += int64(n)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		b.read++
 	}
 	return n, err
@@ -145,7 +145,7 @@ func archiveObjects(t *testing.T, archive []byte, paths []string) map[string]str
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return out
 		}
 		if err != nil {

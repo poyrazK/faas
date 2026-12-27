@@ -81,8 +81,8 @@ func readSourceFiles(ctx context.Context, archive io.Reader, want map[string]boo
 			continue
 		}
 		f := sourceFile{mode: agentrunproto.ModeFile}
-		switch {
-		case h.Typeflag == tar.TypeSymlink:
+		switch h.Typeflag {
+		case tar.TypeSymlink:
 			f.mode, f.content = agentrunproto.ModeSymlink, []byte(h.Linkname)
 			id := gitBlob(int64(len(h.Linkname)))
 			_, _ = id.Write(f.content)
@@ -91,7 +91,7 @@ func readSourceFiles(ctx context.Context, archive io.Reader, want map[string]boo
 			id := gitBlob(h.Size)
 			f.large = h.Size > api.AgentRepositoryChangesMaxBytes || kept+h.Size > api.IssueFixSourceMaxBytes
 			if f.large {
-				_, err = io.Copy(id, tr)
+				_, err = io.CopyN(id, tr, h.Size)
 			} else {
 				kept += h.Size
 				f.content, err = io.ReadAll(io.TeeReader(tr, id))
