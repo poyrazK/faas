@@ -6,6 +6,7 @@ package mcpmanagement
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -44,12 +45,13 @@ type browserRecipeSaveArgs struct {
 
 type browserBatchStartArgs struct {
 	browserRunStartArgs
-	Inputs []map[string]string `json:"inputs" jsonschema:"One object for each run, all with the same names. The values fill the recipe's inputs or, without a recipe, {{name}} in goal and start_url"`
+	Inputs []map[string]string `json:"inputs" jsonschema:"One object for each run, all with the same names. The values fill the recipe's inputs or, without a recipe, {{name}} in goal and start_url. In start_url write {{name:path}} or {{name:query}}, which encode the value, unless the value is the whole URL"`
 }
 
 type browserBatchGetArgs struct {
 	BatchID string `json:"batch_id,omitempty" jsonschema:"The batch to read. Leave out to list batches, newest first"`
 	After   int    `json:"after,omitempty" jsonschema:"With batch_id: next_after of the page before"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"With batch_id: at most this many results, 1-100 (default 20). A page has fewer when they are long; next_after says where to go on"`
 	// Schedule filters the list.
 	Schedule string `json:"schedule,omitempty" jsonschema:"Without batch_id: only the runs this schedule started"`
 }
@@ -86,7 +88,14 @@ func registerSandboxBrowserBatches(s *mcp.Server, m *management) {
 			if err := validateSegment(a.BatchID, "batch_id"); err != nil {
 				return nil, err
 			}
-			return m.client.GetSandboxBrowserRunBatch(ctx, a.BatchID, a.After)
+			if a.Limit == 0 {
+				a.Limit = browserBatchPageDefault
+			}
+			if a.After < 0 || a.Limit < 0 || a.Limit > api.SandboxBrowserRunBatchItemsPageMax {
+				return nil, invalid("invalid_argument", "after must be 0 or more and limit 1 to 100")
+			}
+			batch, err := m.client.GetSandboxBrowserRunBatch(ctx, a.BatchID, a.After, a.Limit)
+			return browserBatchThatFits(batch), err
 		})
 	registerTool(s, m, browserScheduleListTool, "List the schedules of browser runs, with each one's next run and why the last due run did not start.", true,
 		func(ctx context.Context, _ struct{}) (any, error) {
@@ -95,6 +104,36 @@ func registerSandboxBrowserBatches(s *mcp.Server, m *management) {
 	if m.sandboxWrites() {
 		registerSandboxBrowserBatchWrites(s, m)
 	}
+}
+
+const (
+	browserBatchPageDefault = 20
+	// browserBatchMaxBytes leaves room under maxResultBytes for what cleaning
+	// a result adds.
+	browserBatchMaxBytes = 100 << 10
+)
+
+// browserBatchThatFits drops the last items of a page over the output bound,
+// and has next_after go on from there. One item always stays.
+func browserBatchThatFits(b api.SandboxBrowserRunBatch) api.SandboxBrowserRunBatch {
+	size := func(v any) int {
+		raw, _ := json.Marshal(v)
+		return len(raw)
+	}
+	items := b.Items
+	b.Items = nil
+	left := browserBatchMaxBytes - size(b)
+	for i, item := range items {
+		if left -= size(item) + 1; left < 0 && i > 0 {
+			b.NextAfter = items[i-1].N
+			break
+		}
+		b.Items = append(b.Items, item)
+	}
+	if left < 0 && len(b.Items) == 1 {
+		b.Run = nil
+	}
+	return b
 }
 
 func registerSandboxBrowserBatchWrites(s *mcp.Server, m *management) {

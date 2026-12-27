@@ -38,11 +38,12 @@ func TestBrowserBatchTools(t *testing.T) {
 		{browserRecipeSaveTool, `{"name":"price","sandbox_id":"s1","run_id":"r1","inputs":{"sku":"41"}}`, `POST /v1/browser-recipes {"name":"price"`},
 		{browserRecipeSaveTool, `{"name":"Price!","sandbox_id":"s1","run_id":"r1"}`, ""},
 		{browserRecipeListTool, `{}`, "GET /v1/browser-recipes "},
-		{browserBatchStartTool, `{"recipe":"price","inputs":[{"sku":"41"},{"sku":"77"}]}`, `POST /v1/browser-run-batches {"run":{`},
+		{browserBatchStartTool, `{"recipe":"price","inputs":[{"sku":"41"},{"sku":"77"}]}`, `POST /v1/browser-run-batches?limit=1 {"run":{`},
 		{browserBatchStartTool, `{"recipe":"price","inputs":[]}`, ""},
-		{browserBatchGetTool, `{"batch_id":"b1","after":100}`, "GET /v1/browser-run-batches/b1?after=100 "},
+		{browserBatchGetTool, `{"batch_id":"b1","after":100}`, "GET /v1/browser-run-batches/b1?after=100&limit=20 "},
+		{browserBatchGetTool, `{"batch_id":"b1","limit":101}`, ""},
 		{browserBatchGetTool, `{"schedule":"morning"}`, "GET /v1/browser-run-batches?schedule=morning "},
-		{browserBatchCancelTool, `{"batch_id":"b1"}`, "POST /v1/browser-run-batches/b1/cancel "},
+		{browserBatchCancelTool, `{"batch_id":"b1"}`, "POST /v1/browser-run-batches/b1/cancel?limit=1 "},
 		{browserScheduleSetTool, `{"name":"morning","cron":"0 9 * * 1-5","timezone":"Europe/Istanbul","recipe":"price"}`, `PUT /v1/browser-run-schedules/morning {"cron":"0 9 * * 1-5"`},
 		{browserScheduleSetTool, `{"name":"morning","cron":"* * * * *","recipe":"price"}`, ""},
 		{browserScheduleListTool, `{}`, "GET /v1/browser-run-schedules "},
@@ -58,6 +59,28 @@ func TestBrowserBatchTools(t *testing.T) {
 			t.Errorf("%s %s was sent: %v", tc.tool, tc.args, got)
 		case tc.want != "" && (res.IsError || len(got) != 1 || !strings.HasPrefix(got[0], tc.want)):
 			t.Errorf("%s %s sent %v, want %s (error %t)", tc.tool, tc.args, got, tc.want, res.IsError)
+		}
+	}
+}
+
+func TestBrowserBatchThatFits(t *testing.T) {
+	page := func(n, bytes int) api.SandboxBrowserRunBatch {
+		b := api.SandboxBrowserRunBatch{ID: "b1", Run: json.RawMessage(`{"goal":"` + strings.Repeat("g", 50<<10) + `"}`), NextAfter: 100}
+		for i := range n {
+			answer := strings.Repeat("a", bytes)
+			b.Items = append(b.Items, api.SandboxBrowserRunBatchItem{N: i + 1, Inputs: json.RawMessage(`{}`), State: "succeeded", Answer: &answer})
+		}
+		return b
+	}
+	for name, tc := range map[string]struct{ n, bytes, items, next int }{
+		"short answers":    {20, 100, 20, 100},
+		"long answers":     {20, 20 << 10, 2, 2},
+		"one large answer": {2, 64 << 10, 1, 1},
+	} {
+		got := browserBatchThatFits(page(tc.n, tc.bytes))
+		raw, _ := json.Marshal(got)
+		if len(got.Items) != tc.items || got.NextAfter != tc.next || len(raw) > maxResultBytes {
+			t.Errorf("%s: %d items, next_after %d, %d bytes", name, len(got.Items), got.NextAfter, len(raw))
 		}
 	}
 }

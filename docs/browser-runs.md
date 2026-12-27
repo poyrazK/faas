@@ -122,11 +122,15 @@ A batch starts one run for each object of `--inputs`. The values fill a
 recipe's inputs or, without a recipe, `{{name}}` in the goal and the page:
 
 ```sh
-gregale sandbox browser batches create "https://shop.example.com/p/{{sku}}" \
+gregale sandbox browser batches create "https://shop.example.com/p/{{sku:path}}" \
   --goal "Read the price of {{sku}}" --inputs '[{"sku":"41"},{"sku":"77"}]' \
   --integration <integration-id> --model claude-sonnet-5-5
 gregale sandbox browser batches get <batch-id>
 ```
+
+In the page's address, write `{{name:path}}` in the path and `{{name:query}}`
+after the `?`. They encode the value, so `AT&T` or `blue mug` stays one value.
+A plain `{{name}}` goes in as it is, for a value that is a whole address.
 
 `--inputs` also takes `@FILE`. Runs over your plan's active-run limit wait for
 a place, up to a day. `batches cancel` ends the waiting and the active ones. A

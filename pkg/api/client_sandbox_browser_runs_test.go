@@ -33,11 +33,21 @@ func TestValidateSandboxBrowserRunCalls(t *testing.T) {
 		}
 	}
 	one := []map[string]string{{"sku": "blue mug/41"}}
+	pages := func(urls ...string) (out []map[string]string) {
+		for _, u := range urls {
+			out = append(out, map[string]string{"page": u})
+		}
+		return out
+	}
 	for name, tc := range map[string]struct {
 		batch SandboxBrowserRunBatchRequest
 		ok    bool
 	}{
-		"placeholders":      {SandboxBrowserRunBatchRequest{Run: goal("https://shop.example.com/p/{{sku}}", "price of {{sku}}"), Inputs: one}, true},
+		"a path":            {SandboxBrowserRunBatchRequest{Run: goal("https://shop.example.com/p/{{sku:path}}", "price of {{sku}}"), Inputs: one}, true},
+		"a query":           {SandboxBrowserRunBatchRequest{Run: goal("https://shop.example.com/?q={{sku:query}}", "price of {{sku}}"), Inputs: one}, true},
+		"not encoded":       {SandboxBrowserRunBatchRequest{Run: goal("https://shop.example.com/p/{{sku}}", "price of {{sku}}"), Inputs: one}, false},
+		"whole pages":       {SandboxBrowserRunBatchRequest{Run: goal("{{page}}", "read it"), Inputs: pages("https://a.example.com/p", "https://b.example.com/")}, true},
+		"a bad second page": {SandboxBrowserRunBatchRequest{Run: goal("{{page}}", "read it"), Inputs: pages("https://a.example.com/p", "shop")}, false},
 		"a recipe":          {SandboxBrowserRunBatchRequest{Run: recipe(SandboxDesktopRunRequest{Recipe: "price"}), Inputs: one}, true},
 		"no inputs":         {SandboxBrowserRunBatchRequest{Run: recipe(SandboxDesktopRunRequest{Recipe: "price"})}, false},
 		"inputs in the run": {SandboxBrowserRunBatchRequest{Run: withInputs, Inputs: one}, false},

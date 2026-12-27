@@ -230,7 +230,8 @@ export class BrowserBatches {
 
   /**
    * Starts a run for each object of `inputs`: the recipe's inputs or, without
-   * one, `{{name}}` in the goal and startUrl.
+   * one, `{{name}}` in the goal and startUrl. In startUrl write `{{name:path}}`
+   * or `{{name:query}}`, which encode the value, unless it is the whole URL.
    */
   async create(run: GregaleBrowserRunOptions, inputs: Record<string, string>[]): Promise<GregaleBrowserBatch> {
     return batchOf(await this.api.control<BatchView>('POST', '/v1/browser-run-batches', { json: { run: runWire(run), inputs } }));

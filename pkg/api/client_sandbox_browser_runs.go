@@ -7,7 +7,6 @@ import (
 	"context"
 	"net/url"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -40,10 +39,19 @@ func (c *Client) DeleteSandboxBrowserRecipe(ctx context.Context, name string) er
 	return c.do(ctx, "DELETE", browserRecipesPath+"/"+url.PathEscape(name), nil, nil)
 }
 
-// CreateSandboxBrowserRunBatch queues a run for each of req's inputs.
+// CreateSandboxBrowserRunBatch queues a run for each of req's inputs. The
+// answer has no items; read them with GetSandboxBrowserRunBatch.
 func (c *Client) CreateSandboxBrowserRunBatch(ctx context.Context, req SandboxBrowserRunBatchRequest) (SandboxBrowserRunBatch, error) {
+	return c.browserRunBatchWithoutItems(ctx, browserRunBatchesPath, req)
+}
+
+// browserRunBatchWithoutItems posts to a route that answers with a page of
+// items, which can be larger than a client reads.
+func (c *Client) browserRunBatchWithoutItems(ctx context.Context, path string, body any) (SandboxBrowserRunBatch, error) {
 	var out SandboxBrowserRunBatch
-	return out, c.do(ctx, "POST", browserRunBatchesPath, req, &out)
+	err := c.do(ctx, "POST", path+"?limit=1", body, &out)
+	out.Items, out.NextAfter = nil, 0
+	return out, err
 }
 
 // ListSandboxBrowserRunBatches lists the newest batches, without their
@@ -57,21 +65,22 @@ func (c *Client) ListSandboxBrowserRunBatches(ctx context.Context, schedule stri
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
-// GetSandboxBrowserRunBatch reads a batch with the page of its items that
-// follows after (NextAfter of the page before, 0 for the first).
-func (c *Client) GetSandboxBrowserRunBatch(ctx context.Context, id string, after int) (SandboxBrowserRunBatch, error) {
-	path := browserRunBatchesPath + "/" + url.PathEscape(id)
+// GetSandboxBrowserRunBatch reads a batch with at most limit of its items that
+// follow after (NextAfter of the page before, 0 for the first). An answer has
+// up to 64 KB, so a small limit keeps a page readable.
+func (c *Client) GetSandboxBrowserRunBatch(ctx context.Context, id string, after, limit int) (SandboxBrowserRunBatch, error) {
+	query := url.Values{"limit": {strconv.Itoa(limit)}}
 	if after > 0 {
-		path += "?after=" + strconv.Itoa(after)
+		query.Set("after", strconv.Itoa(after))
 	}
 	var out SandboxBrowserRunBatch
-	return out, c.do(ctx, "GET", path, nil, &out)
+	return out, c.do(ctx, "GET", browserRunBatchesPath+"/"+url.PathEscape(id)+"?"+query.Encode(), nil, &out)
 }
 
-// CancelSandboxBrowserRunBatch cancels a batch's waiting and active runs.
+// CancelSandboxBrowserRunBatch cancels a batch's waiting and active runs. The
+// answer has no items.
 func (c *Client) CancelSandboxBrowserRunBatch(ctx context.Context, id string) (SandboxBrowserRunBatch, error) {
-	var out SandboxBrowserRunBatch
-	return out, c.do(ctx, "POST", browserRunBatchesPath+"/"+url.PathEscape(id)+"/cancel", nil, &out)
+	return c.browserRunBatchWithoutItems(ctx, browserRunBatchesPath+"/"+url.PathEscape(id)+"/cancel", nil)
 }
 
 // PutSandboxBrowserRunSchedule saves a schedule, over one of the same name.
@@ -120,22 +129,25 @@ func ValidateSandboxBrowserRunCall(r *SandboxBrowserRunRequest) string {
 }
 
 // ValidateSandboxBrowserRunBatchCall is ValidateSandboxBrowserRunCall for a
-// batch, checked with its first inputs. It leaves r as it is.
+// batch, checked with every run's inputs: apid checks only the first before it
+// takes the batch. It leaves r as it is.
 func ValidateSandboxBrowserRunBatchCall(r SandboxBrowserRunBatchRequest) string {
 	if problem := ValidateSandboxBrowserRunBatchInputs(r.Inputs, SandboxBrowserRunItemsWaitingMax[len(SandboxBrowserRunItemsWaitingMax)-1]); problem != "" {
 		return problem
 	}
-	first := r.Run
-	switch {
-	case len(first.Inputs) > 0:
+	if len(r.Run.Inputs) > 0 {
 		return "a batch's inputs go beside run, one object for each run"
-	case first.Recipe != "":
-		first.Inputs = r.Inputs[0]
-	default:
-		for name, value := range r.Inputs[0] {
-			first.Goal = strings.ReplaceAll(first.Goal, "{{"+name+"}}", value)
-			first.StartURL = strings.ReplaceAll(first.StartURL, "{{"+name+"}}", url.QueryEscape(value))
+	}
+	if r.Run.Recipe != "" {
+		return ValidateSandboxBrowserRunCall(&r.Run) // The recipe checks its inputs.
+	}
+	for i, inputs := range r.Inputs {
+		run := r.Run
+		run.Goal = FillSandboxBrowserRunInputs(run.Goal, inputs)
+		run.StartURL = FillSandboxBrowserRunInputs(run.StartURL, inputs)
+		if problem := ValidateSandboxBrowserRunCall(&run); problem != "" {
+			return "inputs[" + strconv.Itoa(i) + "]: " + problem
 		}
 	}
-	return ValidateSandboxBrowserRunCall(&first)
+	return ""
 }

@@ -78,7 +78,7 @@ func cmdSandboxBrowserBatchCreate(args []string) int {
 	var f sandboxBrowserRunFlags
 	fs := newFlagSet("sandbox browser batches create", flag.ContinueOnError)
 	addSandboxBrowserRunFlags(fs, &req.Run, &f)
-	inputs := fs.String("inputs", "", "a JSON array with an object for each run: inline, @FILE, or - for stdin. Their values fill the recipe's inputs, or {{name}} in the goal and the page")
+	inputs := fs.String("inputs", "", "a JSON array with an object for each run: inline, @FILE, or - for stdin. Their values fill the recipe's inputs, or {{name}} in the goal and the page; in a page's address write {{name:path}} or {{name:query}}, which encode the value")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -146,16 +146,20 @@ func cmdSandboxBrowserBatchList(args []string) int {
 	return 0
 }
 
+// sandboxBrowserBatchPage keeps a page of the largest answers under what the
+// API client reads at once.
+const sandboxBrowserBatchPage = 20
+
 // cmdSandboxBrowserBatchGet reads a batch with all its items.
 func cmdSandboxBrowserBatchGet(id string) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	batch, err := client.GetSandboxBrowserRunBatch(context.Background(), id, 0)
+	batch, err := client.GetSandboxBrowserRunBatch(context.Background(), id, 0, sandboxBrowserBatchPage)
 	for err == nil && batch.NextAfter > 0 {
 		var page api.SandboxBrowserRunBatch
-		if page, err = client.GetSandboxBrowserRunBatch(context.Background(), id, batch.NextAfter); err == nil {
+		if page, err = client.GetSandboxBrowserRunBatch(context.Background(), id, batch.NextAfter, sandboxBrowserBatchPage); err == nil {
 			page.Items = append(batch.Items, page.Items...)
 			batch = page
 		}
