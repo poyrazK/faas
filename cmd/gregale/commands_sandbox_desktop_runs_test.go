@@ -88,6 +88,7 @@ func TestSandboxDesktopRunOnASession(t *testing.T) {
 		"a recording of a session": desktopRunArgs("sbx-1", "--record"),
 		"a mode without a profile": desktopRunArgs("--profile-mode", "read_only"),
 		"two sessions":             desktopRunArgs("sbx-1", "sbx-2"),
+		"an empty session":         desktopRunArgs(""),
 		"no goal":                  {"sandbox-desktop", "run", "--integration", testBrowserRunIntegration, "--model", "m"},
 		"a lifetime in the past":   desktopRunArgs("--lifetime", "-5s"),
 	} {

@@ -72,7 +72,8 @@ const desktopRunStartDescription = "Give a desktop a goal and have Gregale run t
 	"the mouse and keyboard until the goal is done. Answers at once with the queued run; follow it with gregale_get_sandbox_desktop_run and the run's sandbox_id and id. " +
 	"For a sign-in, code, CAPTCHA or confirmation the run asks a person and waits (state waiting_for_person, up to 30 minutes). " +
 	"A session takes one run at a time, and other desktop actions are refused while it works. Use this instead of driving " +
-	"gregale_act_sandbox_desktop yourself when the task needs many steps."
+	"gregale_act_sandbox_desktop yourself when the task needs many steps. A desktop the run opens is deleted with its files when it ends: " +
+	"name a session when the goal leaves files you need."
 
 const desktopRunGetDescription = "Read a computer-use run, waiting up to 25 seconds for its state to change: queued, thinking, acting, " +
 	"waiting_for_person (help says what for and how to open the desktop), then succeeded (answer, or data matching the schema), " +

@@ -1756,7 +1756,7 @@ gateway `integration_id`, a `model` that takes computer use (such as
 `max_steps` (default 40). Gregale runs the computer-use loop through that
 integration, whose provider bills it, and answers at once with the queued
 run. With `sandbox_id` it works on that session; without, it opens a desktop
-that closes when the run ends, shaped by `resolution`, `desktop_profile`,
+that closes when the run ends, its files with it, shaped by `resolution`, `desktop_profile`,
 `credentials` (stored logins it may type and never sees) and `record`.
 `gregale_get_sandbox_desktop_run`, given the run's `sandbox_id` and id, waits up to 25 seconds for the run's
 state to change; call it again while the run is active. A run that needs a

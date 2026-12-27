@@ -515,8 +515,10 @@ the queued run. It is ADR-20261223230500 §6 for desktops.
 
 1. **One transaction.** The session is admitted as `POST /v1/sandboxes` with
    preset `desktop` admits it, with the same plan checks, and its run is
-   queued with it: past `SandboxDesktopRunsActiveMax` neither exists. The run
-   waits for the session to be ready.
+   queued with it: past `SandboxDesktopRunsActiveMax` neither exists. The model's
+   first turn is asked for while the desktop starts, and its actions wait for
+   the session to be ready, so a desktop that fails to start can cost one
+   model call.
 2. **The session ends with the run**, whether it succeeds, fails or is
    cancelled: agentd closes it with outcome `run_ended`. It lives as long as
    the plan allows unless `lifetime_s` says less, and otherwise closes when
@@ -525,8 +527,8 @@ the queued run. It is ADR-20261223230500 §6 for desktops.
    without a preview port; a desktop's is ports 6080 and 6081, and a run that
    asks for help needs a person to open one. They are private, as on every
    desktop.
-4. **Session fields.** `resolution`, `desktop_profile`, `network` (`web` by
-   default, or `none`), `locale`, `timezone`, `ram_mb`, `record`,
+4. **Session fields.** `resolution`, `desktop_profile`, `network` (as a
+   session's, `web` by default), `locale`, `timezone`, `ram_mb`, `record`,
    `lifetime_s`, `labels` and typed `credentials`. Brokered credentials are
    refused, as a run cannot use one. So are the browser run's `view`,
    `confirm`, `recipe`, `inputs` and `skip_answer`.

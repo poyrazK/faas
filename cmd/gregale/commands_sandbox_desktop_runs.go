@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -80,7 +81,11 @@ func cmdSandboxDesktopRun(args []string) int {
 	}
 	sandboxID := ""
 	if len(positional) == 1 {
-		sandboxID = positional[0]
+		// A script's empty variable must not open a desktop nobody asked for.
+		if sandboxID = strings.TrimSpace(positional[0]); sandboxID == "" {
+			printCommandValidation(os.Stderr, "the sandbox ID is empty: name a desktop session, or leave the argument out to have the run open one\n")
+			return 1
+		}
 	}
 	if err := sandboxDesktopRunRequest(fs, &req, f, sandboxID != ""); err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)

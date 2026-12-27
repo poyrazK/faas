@@ -12,7 +12,7 @@ provider bills the model calls to your key.
 
 ```sh
 gregale sandbox desktop run \
-  --goal "Export this month's leads and tell me how many there are" \
+  --goal "Open crm.example.com and tell me how many leads are open" \
   --integration <integration-id> --model claude-sonnet-5-5
 ```
 
@@ -20,14 +20,16 @@ The command waits and prints the answer. `--no-wait` prints the queued run and
 returns. `--schema @answer.json` asks for JSON that matches a JSON Schema, and
 `--max-steps` caps the model turns (1 to 100, default 40).
 
-Gregale opens a desktop for the run and closes it when the run ends, so files
-the run leaves on it are gone. These flags shape that desktop:
+Gregale opens a desktop for the run and closes it when the run ends. Files the
+run leaves there are deleted with it, unless you use `--profile`, which saves
+the desktop's home. To collect files, run on
+[a desktop you already have](#run-on-a-desktop-you-already-have). These flags shape that desktop:
 
 | Flag | What it does |
 |---|---|
 | `--resolution 1280x800` | The screen (default 1024x768) |
 | `--network none` | No internet (default `web`) |
-| `--profile work` | Start from a saved [desktop profile](sandbox-migration.md#desktops-and-computer-use), and save it back |
+| `--profile work` | Start from a saved [desktop profile](sandbox-migration.md#desktops-and-computer-use), and save its home back at the end |
 | `--type-credential crm=crm/PASSWORD@crm.example.com` | A login the run may type and never sees |
 | `--record` | Keep a recording |
 | `--lifetime 30m` | End the run and its desktop after this long |
