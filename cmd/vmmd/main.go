@@ -2294,6 +2294,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.ChainStreamInterceptor(vmmdgrpc.CallerPolicyStreamInterceptor()),
 		vmmdgrpc.StreamWorkers(),
 	)...)
+	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,
@@ -2319,7 +2320,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithExecutionFileStorage(storageBackend).
 		WithSandboxWorkspaces(storageBackend).
 		// ADR-20261122132055 §4: persistent sessions' workspace volumes.
-		WithSandboxVolumes(fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot))
+		WithSandboxVolumes(sandboxVolumes).
+		// ADR-20261227150000 §2: how often a named volume writer is backed up.
+		WithSandboxVolumeBackupEvery(cfg.SandboxVolumeBackupEvery)
 	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
@@ -2382,6 +2385,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// reattach, which its first stream to this vmmd is.
 		impl.AdoptSandboxes(ctx)
 	}
+	// After the adoption, which keeps no VM whose volume still loads, and
+	// before the first session is served (ADR-20261227150000).
+	startSandboxVolumeLoads(sandboxVolumes, storageBackend, fdStore, cfg.SandboxVolumeLazyLoad, ops, log)
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.

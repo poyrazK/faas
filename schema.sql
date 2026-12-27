@@ -81715,6 +81715,8 @@ CREATE TABLE public.sandbox_named_volumes (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
+    private_session_id uuid,
+    fork_of_volume_id uuid,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -81726,6 +81728,20 @@ CREATE TABLE public.sandbox_named_volumes (
 --
 
 COMMENT ON TABLE public.sandbox_named_volumes IS 'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
+
+
+--
+-- Name: COLUMN sandbox_named_volumes.private_session_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_named_volumes.private_session_id IS 'ADR-20261227150000: the fork this volume is a private copy for. It is not listed or counted, and is deleted once that session has ended.';
+
+
+--
+-- Name: COLUMN sandbox_named_volumes.fork_of_volume_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_named_volumes.fork_of_volume_id IS 'ADR-20261227150000: the volume the forked session writes, which this one is a copy of.';
 
 
 --
@@ -122719,6 +122735,13 @@ CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_
 
 
 --
+-- Name: sandbox_named_volume_versions_uploading; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volume_versions_uploading ON public.sandbox_named_volume_versions USING btree (created_at) WHERE (state = 'uploading'::text);
+
+
+--
 -- Name: sandbox_named_volume_versions_volume; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -122726,10 +122749,24 @@ CREATE INDEX sandbox_named_volume_versions_volume ON public.sandbox_named_volume
 
 
 --
+-- Name: sandbox_named_volumes_copying; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volumes_copying ON public.sandbox_named_volumes USING btree (copy_from_version_id) WHERE ((copy_from_version_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
 -- Name: sandbox_named_volumes_name; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX sandbox_named_volumes_name ON public.sandbox_named_volumes USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_named_volumes_private; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volumes_private ON public.sandbox_named_volumes USING btree (private_session_id) WHERE ((private_session_id IS NOT NULL) AND (deleted_at IS NULL));
 
 
 --

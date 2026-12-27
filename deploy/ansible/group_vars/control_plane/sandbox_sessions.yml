@@ -32,6 +32,10 @@ faas_sandbox_static_egress: true
 # sandbox_checkpoints / sandbox_named_volumes flag (amendment 2).
 faas_sandbox_checkpoints: true
 faas_sandbox_named_volumes: true
+# ADR-20261227150000 §4: a session that writes named volumes can be forked,
+# each fork with private copies. Turn on only once agentd, schedd and every
+# compute node's vmmd run a release that knows them.
+faas_sandbox_fork_written_volumes: false
 # ADR-20261218142233: sessions published as versioned tools other agents
 # call. apid renders the switch only with checkpoints on, which tools are
 # made of. Owner OK 2026-12-23 (docs/runbooks/SandboxToolsSwitchOn.md); on by

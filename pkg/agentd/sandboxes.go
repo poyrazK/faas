@@ -103,6 +103,15 @@ type SandboxStore interface {
 	ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error
 	PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopyJob, error)
 	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
+	// Private volumes of forks (ADR-20261227150000 §4).
+	RecordSandboxForkVolumeVersions(ctx context.Context, id, token string, c agentstore.SandboxCapture) error
+	UploadingSandboxNamedVolumeVersions(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeUpload, error)
+	StoreSandboxNamedVolumeVersion(ctx context.Context, versionID string, sizeBytes int64, dataChunks int) error
+	AbandonSandboxNamedVolumeVersion(ctx context.Context, versionID string) error
+	SweepSandboxForkVolumes(ctx context.Context) (failed, deleted int, err error)
+	// Chunk collection (ADR-20261227150000 §3).
+	SandboxVolumeAccounts(ctx context.Context) ([]string, error)
+	StoredSandboxVolumeManifests(ctx context.Context, accountID string) ([]agentstore.SandboxNamedVolumeVersionRef, error)
 	// Forks (ADR-20261122132055 §3).
 	RecordSandboxFork(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
 	RequeueSandboxForkElsewhere(ctx context.Context, id, token string) error
@@ -184,9 +193,20 @@ type SandboxConfig struct {
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS). Every agent-run node's
 	// vmmd must know the step first.
 	DesktopRunWaitSteps bool
+	// VolumeBackupEvery is how often a running persistent session's volume
+	// is backed up; api.SandboxVolumeBackupSec unless set, a minute at least
+	// (ADR-20261227150000 §2; FAAS_SANDBOX_VOLUME_BACKUP_SEC).
+	VolumeBackupEvery time.Duration
+	// CollectVolumeChunks deletes the volume chunks no backup names any
+	// more (ADR-20261227150000 §3; FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC). It
+	// must be on before volumes are backed up more often than the default.
+	CollectVolumeChunks bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
+	if c.VolumeBackupEvery <= 0 {
+		c.VolumeBackupEvery = time.Duration(api.SandboxVolumeBackupSec) * time.Second
+	}
 	if c.Concurrency <= 0 {
 		c.Concurrency = api.AgentdSandboxConcurrencyDefault
 	}
@@ -290,6 +310,8 @@ type Sandboxes struct {
 	// claimable wakes the claim loop when a session becomes claimable
 	// (ADR-20261124075005 amendment 21).
 	claimable chan struct{}
+	// copies wakes the loop that fills new named volume copies.
+	copies chan struct{}
 	// desktopRuns is the computer-use runs the replica works now
 	// (sandbox_desktop_runs.go).
 	desktopRuns desktopRuns
@@ -299,7 +321,7 @@ type Sandboxes struct {
 // lease and poll configuration.
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
 	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
-		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1)}
+		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1), copies: make(chan struct{}, 1)}
 }
 
 // Run claims and holds sessions until ctx ends, and sweeps their expired
@@ -308,6 +330,8 @@ func (s *Sandboxes) Run(ctx context.Context) error {
 	go s.sweep(ctx)
 	go s.pumpActions(ctx)
 	go s.ListenRequests(ctx)
+	go s.copyVolumes(ctx)
+	go s.collectVolumeChunks(ctx)
 	slots := make(chan struct{}, s.scfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -645,7 +669,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		start.VolumeNodeId, start.VolumeStoredBackupId = claim.VolumeNodeID, claim.VolumeStoredBackupID
 		start.VolumeSourceSandboxId = claim.ForkOf
 		if persistent {
-			start.VolumeBackupIntervalMs = int64(api.SandboxVolumeBackupSec) * 1000
+			start.VolumeBackupIntervalMs = s.scfg.VolumeBackupEvery.Milliseconds()
 		}
 	}
 	var pinnedSince time.Time

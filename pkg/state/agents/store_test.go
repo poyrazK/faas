@@ -189,6 +189,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261227150000 §4: private volumes of forks.
+		"20261227153000100_sandbox_fork_volumes.sql", "20261227153000200_sandbox_fork_volumes_index.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).

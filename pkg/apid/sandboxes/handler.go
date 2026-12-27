@@ -270,6 +270,11 @@ type Handler struct {
 	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
 	// them. They need Persistent too. Off, they are sandbox_unsupported.
 	NamedVolumes bool
+	// ForkWrittenVolumes is FAAS_SANDBOX_FORK_WRITTEN_VOLUMES: a session
+	// that writes named volumes can be forked, each fork with private copies
+	// (ADR-20261227150000 §4). Set only after agentd, schedd and every
+	// compute node's vmmd know them.
+	ForkWrittenVolumes bool
 	// Tools is FAAS_SANDBOX_TOOLS: the sandbox tool routes and their
 	// publish worker (ADR-20261218142233), once agentd, schedd and vmmd boot
 	// a checkpoint's disk only. They need Checkpoints too. Off, they are

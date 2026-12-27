@@ -125,7 +125,7 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	if src.IsTask || src.CloseRequested || (src.State != SandboxReady && src.State != SandboxFrozen) {
 		return "", ErrSandboxNotCheckpointable
 	}
-	carried, err := s.carriedVolumes(ctx, tx, a.SessionID)
+	carried, _, err := s.carriedVolumes(ctx, tx, a.SessionID, false, false)
 	if err != nil {
 		return "", err
 	}

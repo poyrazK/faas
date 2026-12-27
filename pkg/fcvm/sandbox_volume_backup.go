@@ -50,6 +50,9 @@ type SandboxVolumeBackup struct {
 	Stats    volbackup.Stats
 	// Incremental reports a backup that read only the changed chunks.
 	Incremental bool
+	// Unchanged reports that nothing was stored: the volume is as its last
+	// backup, whose manifest this is (BackupChanged).
+	Unchanged bool
 }
 
 // PendingVolumeBackup is a prepared clone of a volume, not yet uploaded.
@@ -90,7 +93,7 @@ func (v *SandboxVolumes) PrepareBackup(accountID, sandboxID, id string) (*Pendin
 	}
 	clone := path + volumeBackupPendingInfix + id
 	taken := time.Now().UTC()
-	if _, err := storage.CloneFile(clone, path); err != nil {
+	if err := v.cloneVolume(clone, path, id); err != nil {
 		return nil, fmt.Errorf("fcvm: sandbox volume backup: %w", err)
 	}
 	// Best effort: without the mark a resume here restores the backup from
@@ -102,6 +105,29 @@ func (v *SandboxVolumes) PrepareBackup(accountID, sandboxID, id string) (*Pendin
 	return &PendingVolumeBackup{v: v, AccountID: accountID, SandboxID: sandboxID, ID: id, TakenAt: taken, volume: path, clone: clone}, nil
 }
 
+// cloneVolume clones the volume at path for backup id. A volume still
+// loading is cloned with the list of chunks the clone lacks, written first:
+// a clone without it would back those up as zeros.
+func (v *SandboxVolumes) cloneVolume(clone, path, id string) error {
+	tmp := path + ".backup-cloning-" + id
+	missing, loading, err := v.loader.clone(tmp, path)
+	if err == nil && !loading {
+		_, err = storage.CloneFile(clone, path)
+		return err
+	}
+	if err == nil {
+		err = writePartial(path, id, missing)
+	}
+	if err == nil {
+		err = os.Rename(tmp, clone)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		_ = os.Remove(path + volumeBackupPartialInfix + id)
+	}
+	return err
+}
+
 // Upload stores the backup. It may be retried after an error; Discard
 // drops a backup that will never be uploaded.
 func (p *PendingVolumeBackup) Upload(ctx context.Context, store storage.StorageBackend) (SandboxVolumeBackup, error) {
@@ -111,7 +137,11 @@ func (p *PendingVolumeBackup) Upload(ctx context.Context, store storage.StorageB
 	unlock := p.v.lockVolume(p.volume)
 	defer unlock()
 	prev, changed := p.v.lastBackup(p.volume, p.clone)
-	m, st, err := volbackup.Backup(ctx, store, p.AccountID, p.SandboxID, p.ID, p.clone, prev, changed, p.TakenAt)
+	missing, err := readPartial(p.volume, p.ID)
+	if err != nil {
+		return SandboxVolumeBackup{}, fmt.Errorf("fcvm: sandbox volume backup: %w", err)
+	}
+	m, st, err := volbackup.BackupPartial(ctx, store, p.AccountID, p.SandboxID, p.ID, p.clone, prev, changed, missing, p.TakenAt)
 	if err != nil {
 		return SandboxVolumeBackup{}, err
 	}
@@ -122,13 +152,40 @@ func (p *PendingVolumeBackup) Upload(ctx context.Context, store storage.StorageB
 }
 
 // Discard removes the pending clone.
-func (p *PendingVolumeBackup) Discard() { _ = os.Remove(p.clone) }
+func (p *PendingVolumeBackup) Discard() {
+	_ = os.Remove(p.clone)
+	_ = os.Remove(p.volume + volumeBackupPartialInfix + p.ID)
+}
 
 // Backup prepares and uploads backup id of the session's volume.
 func (v *SandboxVolumes) Backup(ctx context.Context, store storage.StorageBackend, accountID, sandboxID, id string) (SandboxVolumeBackup, error) {
 	p, err := v.PrepareBackup(accountID, sandboxID, id)
 	if err != nil {
 		return SandboxVolumeBackup{}, err
+	}
+	b, err := p.Upload(ctx, store)
+	if err != nil {
+		p.Discard()
+	}
+	return b, err
+}
+
+// BackupChanged is Backup, unless nothing was written to the volume since its
+// last backup: a volume backed up every minute would otherwise store a
+// manifest a minute while idle.
+func (v *SandboxVolumes) BackupChanged(ctx context.Context, store storage.StorageBackend, accountID, sandboxID, id string) (SandboxVolumeBackup, error) {
+	p, err := v.PrepareBackup(accountID, sandboxID, id)
+	if err != nil {
+		return SandboxVolumeBackup{}, err
+	}
+	unlock := v.lockVolume(p.volume)
+	prev, changed := v.lastBackup(p.volume, p.clone)
+	unlock()
+	if prev != nil && changed != nil && len(changed) == 0 {
+		if info, err := os.Stat(p.clone); err == nil && info.Size() == prev.SizeBytes {
+			p.Discard()
+			return SandboxVolumeBackup{Manifest: *prev, Incremental: true, Unchanged: true}, nil
+		}
 	}
 	b, err := p.Upload(ctx, store)
 	if err != nil {
@@ -240,6 +297,7 @@ func (v *SandboxVolumes) keepBackupBase(path, clone string, m volbackup.Manifest
 	old, hadOld := localManifest(path)
 	if hadOld && old.CreatedAt.After(m.CreatedAt) {
 		_ = os.Remove(clone)
+		_ = os.Remove(path + volumeBackupPartialInfix + m.ID)
 		return nil
 	}
 	raw, err := json.Marshal(m)
@@ -259,8 +317,20 @@ func (v *SandboxVolumes) keepBackupBase(path, clone string, m volbackup.Manifest
 	}
 	if hadOld && old.ID != m.ID {
 		_ = os.Remove(path + volumeBackupBaseInfix + old.ID)
+		_ = os.Remove(path + volumeBackupPartialInfix + old.ID)
 	}
 	return nil
+}
+
+// keepLoadedBackup records m as the volume's newest backup, for a volume
+// that starts as m and loads on demand: there is no whole clone to keep as
+// its base, so the next backup reads each chunk the volume holds by then.
+func (v *SandboxVolumes) keepLoadedBackup(path string, m volbackup.Manifest) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return writeFileSync(path+volumeBackupManifestSuffix, raw)
 }
 
 // RestoreBackup replaces the session's volume on this node with backup id,
@@ -292,7 +362,15 @@ func (v *SandboxVolumes) RestoreBackupFrom(ctx context.Context, store storage.St
 	}
 	unlock := v.lockVolume(path)
 	defer unlock()
+	v.loader.stop(path)
 	v.dropBackupBase(path)
+	if v.loader != nil {
+		if err := v.placeLazily(accountID, path, "", m); err == nil {
+			return path, nil
+		}
+		// Not gated: restored whole below, as without on-demand loading.
+	}
+	v.dropLoadRecord(path)
 	if err := volbackup.Restore(ctx, store, accountID, m, path); err != nil {
 		return "", err
 	}
@@ -303,6 +381,22 @@ func (v *SandboxVolumes) RestoreBackupFrom(ctx context.Context, store storage.St
 		}
 	}
 	return path, nil
+}
+
+// placeLazily makes path backup m, loading on demand.
+func (v *SandboxVolumes) placeLazily(accountID, path, base string, m volbackup.Manifest) error {
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = v.keepLoadedBackup(path, m)
+	}
+	if err == nil {
+		err = v.loader.loadLazily(accountID, path, base, m.SizeBytes, missingChunks(m))
+	}
+	if err != nil {
+		v.dropBackupBase(path)
+		v.loader.logger().Warn("sandbox: volume not loaded on demand; restoring it whole", "volume", path, "err", err)
+	}
+	return err
 }
 
 // cloneLocalBackup makes path a clone of backup id of sourceID's volume when
@@ -322,8 +416,29 @@ func (v *SandboxVolumes) cloneLocalBackup(accountID, sourceID, path, id string) 
 		if _, statErr := os.Stat(candidate); statErr != nil {
 			continue
 		}
+		v.loader.stop(path)
 		v.dropBackupBase(path)
 		_ = os.Remove(path)
+		v.dropLoadRecord(path)
+		// A clone taken while its volume loaded lacks chunks: this volume
+		// loads them too.
+		missing, err := readPartial(src, id)
+		if err != nil {
+			return false, fmt.Errorf("fcvm: clone sandbox volume backup %s: %w", id, err)
+		}
+		if len(missing) > 0 {
+			if v.loader == nil {
+				continue // the store has it, once uploaded
+			}
+			info, err := os.Stat(candidate)
+			if err != nil {
+				continue
+			}
+			if err := v.loader.loadLazily(accountID, path, candidate, info.Size(), missing); err != nil {
+				return false, fmt.Errorf("fcvm: clone sandbox volume backup %s: %w", id, err)
+			}
+			return true, nil
+		}
 		if _, err := storage.CloneFile(path, candidate); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue // renamed or dropped between the stat and the clone

@@ -30,6 +30,21 @@ func (q *Queries) AbandonObjectImportReservation(ctx context.Context, db DBTX, a
 	return err
 }
 
+const abandonSandboxNamedVolumeVersion = `-- name: AbandonSandboxNamedVolumeVersion :execrows
+UPDATE sandbox_named_volume_versions SET state='deleted', deleted_at=now()
+ WHERE id=$1::text::uuid AND state='uploading'
+`
+
+// An upload that never ended. The forks waiting for it fail
+// (FailSandboxForksWithoutVolumes).
+func (q *Queries) AbandonSandboxNamedVolumeVersion(ctx context.Context, db DBTX, versionID string) (int64, error) {
+	result, err := db.Exec(ctx, abandonSandboxNamedVolumeVersion, versionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const acceptAgentA2AOutbound = `-- name: AcceptAgentA2AOutbound :one
 UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz, recipient_call = $2,
  recipient_issued_at = $1, a2a_remote_state = $3, a2a_poll_at = $4::timestamptz,
@@ -8441,9 +8456,11 @@ func (q *Queries) CountSandboxJobTriggers(ctx context.Context, db DBTX, accountI
 
 const countSandboxNamedVolumes = `-- name: CountSandboxNamedVolumes :one
 SELECT count(*)::bigint FROM sandbox_named_volumes WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+  AND private_session_id IS NULL
 `
 
 // An account's named volumes (SandboxNamedVolumesMax, ADR-20261209094558 §2.6).
+// A fork's private copies are its own, not the account's (ADR-20261227150000 §4).
 func (q *Queries) CountSandboxNamedVolumes(ctx context.Context, db DBTX, accountID string) (int64, error) {
 	row := db.QueryRow(ctx, countSandboxNamedVolumes, accountID)
 	var column_1 int64
@@ -9207,6 +9224,30 @@ type DeleteCustomerScheduleParams struct {
 
 func (q *Queries) DeleteCustomerSchedule(ctx context.Context, db DBTX, arg DeleteCustomerScheduleParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteCustomerSchedule, arg.ID, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteEndedSandboxForkVolumes = `-- name: DeleteEndedSandboxForkVolumes :execrows
+UPDATE sandbox_named_volumes p SET deleted_at=now(), updated_at=now(), writer_session_id=NULL
+ WHERE p.private_session_id IS NOT NULL AND p.deleted_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.id=p.private_session_id
+                    AND (f.closed_at IS NULL OR f.closed_at > now() - interval '1 minute'))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                    WHERE a.volume_id=p.id AND s.closed_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.volume_id=p.id AND k.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes c ON c.copy_from_version_id=x.id
+                    WHERE x.volume_id=p.id AND c.deleted_at IS NULL)
+`
+
+// A fork's private copies go with it; the volume sweeps then delete their
+// versions and node copies. One a live session or checkpoint still reads,
+// or a new volume is being copied from, waits.
+func (q *Queries) DeleteEndedSandboxForkVolumes(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, deleteEndedSandboxForkVolumes)
 	if err != nil {
 		return 0, err
 	}
@@ -11152,6 +11193,27 @@ func (q *Queries) FailSandboxDesktopRunsOfEndedSessions(ctx context.Context, db 
 	return items, nil
 }
 
+const failSandboxForksWithoutVolumes = `-- name: FailSandboxForksWithoutVolumes :execrows
+UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_volume_unavailable',
+  outcome_message='a named volume of the forked session could not be copied', closed_at=now(), updated_at=now()
+ WHERE f.state='queued' AND f.fork_capture_id IS NOT NULL
+   AND EXISTS (SELECT 1 FROM sandbox_named_volumes p LEFT JOIN sandbox_named_volume_versions x ON x.id=p.copy_from_version_id
+                WHERE p.private_session_id=f.id AND p.latest_version_id IS NULL AND p.deleted_at IS NULL
+                  AND (p.copy_from_version_id IS NULL OR x.state='deleted' OR p.created_at < now() - interval '1 hour'))
+`
+
+// A fork whose private copy of a written volume never came does not start:
+// its memory expects that data. No version to copy means the capture's node
+// cloned none (a vmmd from before these forks); an hour is longer than an
+// upload may take.
+func (q *Queries) FailSandboxForksWithoutVolumes(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, failSandboxForksWithoutVolumes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findAgentEventSubscription = `-- name: FindAgentEventSubscription :one
 SELECT h.account_id, h.endpoint_id, h.thread_id, h.issued_at, h.issuer_org, h.issuer_account, h.issuer_revision
  FROM agent_event_subscriptions s JOIN agent_event_webhooks h ON h.id = s.webhook_id
@@ -12500,6 +12562,43 @@ type ForgetAgentMemoryParams struct {
 
 func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgentMemoryParams) (int64, error) {
 	result, err := db.Exec(ctx, forgetAgentMemory, arg.AccountID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const forkSandboxSessionWrittenVolumes = `-- name: ForkSandboxSessionWrittenVolumes :execrows
+WITH src AS MATERIALIZED (
+  SELECT gen_random_uuid() AS id, a.account_id, a.volume_id, a.mount_path, a.position, v.size_gb,
+    CASE WHEN $2::boolean THEN v.latest_version_id END AS version_id
+   FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+   WHERE a.session_id=$3::text::uuid AND a.mode='rw'
+), vol AS (
+  INSERT INTO sandbox_named_volumes (id, account_id, name, size_gb, writer_session_id, private_session_id, fork_of_volume_id,
+    copy_from_version_id)
+  SELECT s.id, s.account_id, 'fork-' || s.id::text, s.size_gb, $1::text::uuid,
+    $1::text::uuid, s.volume_id, s.version_id
+   FROM src s
+  RETURNING id
+)
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT $1::text::uuid, s.id, s.account_id, 'rw', NULL, s.mount_path, s.position
+ FROM src s JOIN vol ON vol.id=s.id
+`
+
+type ForkSandboxSessionWrittenVolumesParams struct {
+	ToSessionID   string
+	Paused        bool
+	FromSessionID string
+}
+
+// A fork of a session that writes named volumes gets a private copy of each
+// (ADR-20261227150000 §4), written at the same drive. A paused source's copies
+// start from its pause's versions; a running one's wait for the versions its
+// fork capture takes (RecordSandboxForkVolumeVersion).
+func (q *Queries) ForkSandboxSessionWrittenVolumes(ctx context.Context, db DBTX, arg ForkSandboxSessionWrittenVolumesParams) (int64, error) {
+	result, err := db.Exec(ctx, forkSandboxSessionWrittenVolumes, arg.ToSessionID, arg.Paused, arg.FromSessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -21075,7 +21174,10 @@ CROSS JOIN LATERAL (SELECT sb.id,sb.account_id,sb.created_at FROM sandbox_sessio
      (sb.template_build_id IS NULL AND d.status='live') OR
      (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
  AND ((sb.forked_from IS NULL AND sb.fork_local_refused_at IS NULL) OR EXISTS (SELECT 1 FROM sandbox_session_captures c
-   WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
+   WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL)))
+ -- A fork's private copies of the volumes its source writes come first.
+ AND (sb.forked_from IS NULL OR NOT EXISTS (SELECT 1 FROM sandbox_named_volumes p
+   WHERE p.private_session_id=sb.id AND p.latest_version_id IS NULL AND p.deleted_at IS NULL)))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
  ORDER BY sb.created_at,sb.id LIMIT 1) h
@@ -23043,7 +23145,7 @@ SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, co
  FROM sandbox_named_volumes v
  LEFT JOIN sandbox_named_volume_versions lv ON lv.id=v.latest_version_id AND lv.state='stored'
  WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
-   AND ($2::text = '' OR v.name=$2::text OR v.id::text=$2::text)
+   AND ($2::text = '' AND v.private_session_id IS NULL OR v.name=$2::text OR v.id::text=$2::text)
  ORDER BY v.created_at DESC, v.id DESC LIMIT $3::integer
 `
 
@@ -23072,7 +23174,8 @@ type ListSandboxNamedVolumesRow struct {
 }
 
 // An account's named volumes, newest first; ref narrows to one by id or
-// name. stored_bytes is the data of the versions kept (§2.6).
+// name, and only a ref finds a fork's private copy (ADR-20261227150000 §4).
+// stored_bytes is the data of the versions kept (§2.6).
 func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg ListSandboxNamedVolumesParams) ([]ListSandboxNamedVolumesRow, error) {
 	rows, err := db.Query(ctx, listSandboxNamedVolumes, arg.AccountID, arg.Ref, arg.MaxRows)
 	if err != nil {
@@ -24061,6 +24164,35 @@ func (q *Queries) ListSandboxTools(ctx context.Context, db DBTX, arg ListSandbox
 	return items, nil
 }
 
+const listSandboxVolumeAccounts = `-- name: ListSandboxVolumeAccounts :many
+SELECT a.account_id::text AS account_id FROM (
+  SELECT DISTINCT account_id FROM sandbox_volume_backups
+  UNION SELECT DISTINCT account_id FROM sandbox_named_volume_versions) a
+ ORDER BY 1
+`
+
+// Accounts that ever stored a volume's backup: chunk collection visits each
+// (ADR-20261227150000 §3).
+func (q *Queries) ListSandboxVolumeAccounts(ctx context.Context, db DBTX) ([]string, error) {
+	rows, err := db.Query(ctx, listSandboxVolumeAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxVolumeBackupIDs = `-- name: ListSandboxVolumeBackupIDs :many
 SELECT b.id::text AS id FROM sandbox_volume_backups b
  WHERE b.session_id=$1::text::uuid AND b.state <> 'deleted'
@@ -24234,6 +24366,40 @@ func (q *Queries) ListSpendCapHeldAccountsWithRunningSandboxSessions(ctx context
 			&i.StoredCapCents,
 			&i.Plan,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoredSandboxVolumeManifests = `-- name: ListStoredSandboxVolumeManifests :many
+SELECT b.session_id::text AS volume_id, b.id::text AS backup_id FROM sandbox_volume_backups b
+ WHERE b.account_id=$1::text::uuid AND b.state='stored'
+UNION ALL
+SELECT x.volume_id::text AS volume_id, x.id::text AS backup_id FROM sandbox_named_volume_versions x
+ WHERE x.account_id=$1::text::uuid AND x.state='stored'
+`
+
+type ListStoredSandboxVolumeManifestsRow struct {
+	VolumeID string
+	BackupID string
+}
+
+// The backups and versions of an account the shared store must hold.
+func (q *Queries) ListStoredSandboxVolumeManifests(ctx context.Context, db DBTX, accountID string) ([]ListStoredSandboxVolumeManifestsRow, error) {
+	rows, err := db.Query(ctx, listStoredSandboxVolumeManifests, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStoredSandboxVolumeManifestsRow{}
+	for rows.Next() {
+		var i ListStoredSandboxVolumeManifestsRow
+		if err := rows.Scan(&i.VolumeID, &i.BackupID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -24881,6 +25047,45 @@ func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX
 			&i.DiskOnly,
 			&i.VolumeBackupID,
 			&i.DeltaChainKeys,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUploadingSandboxNamedVolumeVersions = `-- name: ListUploadingSandboxNamedVolumeVersions :many
+SELECT id::text AS version_id, volume_id::text AS volume_id, account_id::text AS account_id, created_at
+ FROM sandbox_named_volume_versions WHERE state='uploading'
+ ORDER BY created_at LIMIT $1::integer
+`
+
+type ListUploadingSandboxNamedVolumeVersionsRow struct {
+	VersionID string
+	VolumeID  string
+	AccountID string
+	CreatedAt pgtype.Timestamptz
+}
+
+// Versions whose upload agentd has not seen end.
+func (q *Queries) ListUploadingSandboxNamedVolumeVersions(ctx context.Context, db DBTX, maxRows int32) ([]ListUploadingSandboxNamedVolumeVersionsRow, error) {
+	rows, err := db.Query(ctx, listUploadingSandboxNamedVolumeVersions, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUploadingSandboxNamedVolumeVersionsRow{}
+	for rows.Next() {
+		var i ListUploadingSandboxNamedVolumeVersionsRow
+		if err := rows.Scan(
+			&i.VersionID,
+			&i.VolumeID,
+			&i.AccountID,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -28479,7 +28684,10 @@ SELECT sb.id::text AS id,sb.account_id::text AS account_id,sb.ram_mb FROM sandbo
      (sb.template_build_id IS NULL AND d.status='live') OR
      (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
  AND ((sb.forked_from IS NULL AND sb.fork_local_refused_at IS NULL) OR EXISTS (SELECT 1 FROM sandbox_session_captures c
-   WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
+   WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL)))
+ -- A fork's private copies of the volumes its source writes come first.
+ AND (sb.forked_from IS NULL OR NOT EXISTS (SELECT 1 FROM sandbox_named_volumes p
+   WHERE p.private_session_id=sb.id AND p.latest_version_id IS NULL AND p.deleted_at IS NULL)))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
  ORDER BY sb.created_at,sb.id LIMIT 1
@@ -29056,6 +29264,53 @@ func (q *Queries) RecordSandboxDesktopHelp(ctx context.Context, db DBTX, arg Rec
 		arg.SandboxID,
 		arg.LeaseToken,
 		arg.IntervalSec,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxForkVolumeVersion = `-- name: RecordSandboxForkVolumeVersion :execrows
+WITH holder AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v JOIN sandbox_sessions s ON s.id=v.writer_session_id
+   WHERE v.id=$3::text::uuid AND s.id=$1::text::uuid
+     AND s.lease_token=$4::text AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, session_id, node_id, reason, state)
+  SELECT $5::text::uuid, h.id, h.account_id, $1::text::uuid, $6::text,
+    'requested', 'uploading'
+   FROM holder h
+  ON CONFLICT (id) DO NOTHING
+  RETURNING id, volume_id
+)
+UPDATE sandbox_named_volumes p SET copy_from_version_id=x.id, updated_at=now()
+  FROM version x, sandbox_sessions f
+ WHERE p.fork_of_volume_id=x.volume_id AND p.deleted_at IS NULL AND p.latest_version_id IS NULL
+   AND p.copy_from_version_id IS NULL AND f.id=p.private_session_id
+   AND f.forked_from=$1::text::uuid AND f.fork_capture_id=$2::text::uuid
+`
+
+type RecordSandboxForkVolumeVersionParams struct {
+	SessionID  string
+	CaptureID  string
+	VolumeID   string
+	LeaseToken string
+	VersionID  string
+	NodeID     string
+}
+
+// A fork capture cloned a volume its session writes: the clone becomes a
+// version, still uploading, which the private copies of the capture's forks
+// are made from.
+func (q *Queries) RecordSandboxForkVolumeVersion(ctx context.Context, db DBTX, arg RecordSandboxForkVolumeVersionParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxForkVolumeVersion,
+		arg.SessionID,
+		arg.CaptureID,
+		arg.VolumeID,
+		arg.LeaseToken,
+		arg.VersionID,
+		arg.NodeID,
 	)
 	if err != nil {
 		return 0, err
@@ -34059,22 +34314,33 @@ func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, ses
 
 const sandboxSessionVolumeCarry = `-- name: SandboxSessionVolumeCarry :one
 SELECT count(*)::bigint AS attached,
-  count(*) FILTER (WHERE mode <> 'ro' OR version_id IS NULL)::bigint AS uncarried
- FROM sandbox_session_volume_attachments WHERE session_id=$1::text::uuid
+  count(*) FILTER (WHERE a.mode='ro' AND a.version_id IS NULL)::bigint AS uncarried,
+  count(*) FILTER (WHERE a.mode='rw')::bigint AS written,
+  count(*) FILTER (WHERE a.mode='rw' AND (a.pause_version_missing_at IS NOT NULL OR v.latest_version_id IS NULL))::bigint AS written_unstored
+ FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.session_id=$1::text::uuid
 `
 
 type SandboxSessionVolumeCarryRow struct {
-	Attached  int64
-	Uncarried int64
+	Attached        int64
+	Uncarried       int64
+	Written         int64
+	WrittenUnstored int64
 }
 
 // What a fork or checkpoint of the session would carry (ADR-20261209094558
-// §2.5): its attachments, and those it cannot (a writer, or a reader of a
-// volume that had no version).
+// §2.5): its attachments, those it cannot (a reader of a volume that had no
+// version), the volumes it writes, and those of them whose newest state no
+// version holds, which matters once the session is paused.
 func (q *Queries) SandboxSessionVolumeCarry(ctx context.Context, db DBTX, sessionID string) (SandboxSessionVolumeCarryRow, error) {
 	row := db.QueryRow(ctx, sandboxSessionVolumeCarry, sessionID)
 	var i SandboxSessionVolumeCarryRow
-	err := row.Scan(&i.Attached, &i.Uncarried)
+	err := row.Scan(
+		&i.Attached,
+		&i.Uncarried,
+		&i.Written,
+		&i.WrittenUnstored,
+	)
 	return i, err
 }
 
@@ -35949,6 +36215,26 @@ func (q *Queries) StopSandboxSessionForAbuse(ctx context.Context, db DBTX, arg S
 	return account_id, err
 }
 
+const storeSandboxNamedVolumeVersion = `-- name: StoreSandboxNamedVolumeVersion :execrows
+UPDATE sandbox_named_volume_versions SET state='stored', stored_at=now(), size_bytes=$1::bigint,
+  data_chunks=$2::integer
+ WHERE id=$3::text::uuid AND state='uploading'
+`
+
+type StoreSandboxNamedVolumeVersionParams struct {
+	SizeBytes  int64
+	DataChunks int32
+	VersionID  string
+}
+
+func (q *Queries) StoreSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg StoreSandboxNamedVolumeVersionParams) (int64, error) {
+	result, err := db.Exec(ctx, storeSandboxNamedVolumeVersion, arg.SizeBytes, arg.DataChunks, arg.VersionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const storedSandboxNamedVolumeVersion = `-- name: StoredSandboxNamedVolumeVersion :one
 SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
  WHERE id=$1::text::uuid AND volume_id=$2::text::uuid AND state='stored'
@@ -36120,7 +36406,11 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
  WHERE x.state='stored'
    AND (v.deleted_at IS NOT NULL OR (
         x.id IS DISTINCT FROM v.latest_version_id
-    AND x.created_at < now() - make_interval(hours => $1::integer)
+    AND (x.created_at < now() - make_interval(hours => $1::integer)
+      OR x.reason='periodic' AND x.created_at < now() - interval '10 minutes'
+        AND EXISTS (SELECT 1 FROM sandbox_named_volume_versions y WHERE y.volume_id=x.volume_id AND y.state='stored'
+                     AND y.created_at > x.created_at
+                     AND date_bin('10 minutes', y.created_at, 'epoch')=date_bin('10 minutes', x.created_at, 'epoch')))
     AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
                      WHERE a.version_id=x.id AND s.closed_at IS NULL)))
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
@@ -36141,7 +36431,8 @@ type SupersededSandboxNamedVolumeVersionsRow struct {
 }
 
 // Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
-// one a live reader attaches, older than the keep window. A deleted
+// one a live reader attaches, older than the keep window, or a periodic one
+// with a later version in the same ten minutes (ADR-20261227150000 §2). A deleted
 // volume keeps none, but a version a pending copy names stays until the
 // copy is stored.
 func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg SupersededSandboxNamedVolumeVersionsParams) ([]SupersededSandboxNamedVolumeVersionsRow, error) {

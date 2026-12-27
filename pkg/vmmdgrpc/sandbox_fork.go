@@ -105,6 +105,13 @@ func (s *Server) forkSandbox(ctx context.Context, instance string, act *sandboxA
 	if act.volume && s.sandboxVolumes != nil && s.sandboxStorage != nil {
 		spec.Volumes, spec.VolumeBackupID = s.sandboxVolumes, uuid.NewString()
 	}
+	if s.sandboxVolumes != nil && s.sandboxStorage != nil && !f.GetRequireNoSessionEnv() {
+		// A checkpoint's session writes none (ADR-20261209094558 §2.5).
+		for _, w := range act.namedWriters {
+			spec.Volumes = s.sandboxVolumes
+			spec.NamedVolumes = append(spec.NamedVolumes, fcvm.SandboxForkVolume{VolumeID: w.volumeID, VersionID: uuid.NewString()})
+		}
+	}
 	started := time.Now()
 	// A start that cannot restore the capture's memory, or asks for its disk
 	// only, cold boots on the drive alone. A guest that cannot sync is
@@ -123,9 +130,14 @@ func (s *Server) forkSandbox(ctx context.Context, instance string, act *sandboxA
 		s.uploadVolumeBackup(ctx, forked.Volume)
 		volumeBackup = forked.Volume.ID
 	}
+	var named []*vmmdpb.RunSandboxForkVolumeVersion
+	for _, p := range forked.Named {
+		s.uploadVolumeBackup(ctx, p)
+		named = append(named, &vmmdpb.RunSandboxForkVolumeVersion{VolumeId: p.SandboxID, VersionId: p.ID})
+	}
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Forked{Forked: &vmmdpb.RunSandboxForked{
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},
 		VmstateBytes: forked.Info.VMStateBytes, ForkMs: time.Since(started).Milliseconds(), HasBacking: forked.HasBacking,
-		VolumeBackupId: volumeBackup, SessionEnvChecked: f.GetRequireNoSessionEnv()}}}
+		VolumeBackupId: volumeBackup, SessionEnvChecked: f.GetRequireNoSessionEnv(), NamedVersions: named}}}
 }

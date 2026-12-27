@@ -41,6 +41,10 @@ const ChunkBytes = 4 << 20
 // holds one chunk in memory.
 const backupWorkers = 8
 
+// restoreWorkers is how many chunks a restore downloads at once. One at a
+// time, a restore's length was its chunks' round trips added up.
+const restoreWorkers = 16
+
 // manifestVersion is the manifest format.
 const manifestVersion = 1
 
@@ -80,6 +84,14 @@ func ManifestKey(accountID, sandboxID, backupID string) string {
 // differ from it, or with a nil prev the ranges that hold data (the rest are
 // holes). A nil changed reads every chunk.
 func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandboxID, id, path string, prev *Manifest, changed []storage.Range, takenAt time.Time) (Manifest, Stats, error) {
+	return BackupPartial(ctx, store, accountID, sandboxID, id, path, prev, changed, nil, takenAt)
+}
+
+// BackupPartial is Backup of a volume that is still loading
+// (ADR-20261227150000): missing maps each chunk path does not hold yet to
+// the hash the store has it under. Those chunks read as zeros in path, so
+// they are taken from missing and never read.
+func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID, sandboxID, id, path string, prev *Manifest, changed []storage.Range, missing map[int]string, takenAt time.Time) (Manifest, Stats, error) {
 	if err := checkIDs(accountID, sandboxID, id); err != nil {
 		return Manifest{}, Stats{}, err
 	}
@@ -104,6 +116,7 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 	var st Stats
 	var mu sync.Mutex
 	inFlight := map[string]struct{}{}
+	reused := map[string]int{} // chunks the store had, by one index each
 	// Each chunk the backup reads costs the store an existence check and,
 	// for a new chunk, a put. One after another, those round trips were the
 	// whole of a small backup's time, so backupWorkers chunks go at once.
@@ -116,6 +129,10 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 		}
 		start := int64(i) * ChunkBytes
 		end := min(start+ChunkBytes, info.Size())
+		if hash := missing[i]; hash != "" {
+			m.Chunks[i] = hash
+			continue
+		}
 		// A chunk is the same object when it spans the same bytes in both
 		// sizes and nothing in it changed; a grown volume's old short last
 		// chunk is read again.
@@ -157,6 +174,9 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 			}
 			key := ChunkKey(accountID, hash)
 			if exists, supported, err := storage.Exists(gctx, store, key); err == nil && supported && exists {
+				mu.Lock()
+				reused[hash] = i
+				mu.Unlock()
 				return nil
 			}
 			packed := enc.EncodeAll(chunk, nil)
@@ -184,7 +204,46 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 		return Manifest{}, st, fmt.Errorf("volbackup: put manifest: %w", err)
 	}
 	st.BytesUploaded += int64(len(raw))
+	if err := confirmReused(ctx, store, accountID, f, info.Size(), reused, enc); err != nil {
+		return Manifest{}, st, err
+	}
 	return m, st, nil
+}
+
+// confirmReused checks, now that the manifest names them, that the chunks
+// the backup found in the store are still there, and uploads one that a
+// collection deleted meanwhile.
+func confirmReused(ctx context.Context, store storage.StorageBackend, accountID string, f io.ReaderAt, size int64, reused map[string]int, enc *zstd.Encoder) error {
+	if len(reused) == 0 {
+		return nil
+	}
+	if err := awaitFences(ctx, store, accountID); err != nil {
+		return err
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(backupWorkers)
+	for hash, i := range reused {
+		g.Go(func() error {
+			key := ChunkKey(accountID, hash)
+			exists, _, err := storage.Exists(gctx, store, key)
+			if err != nil {
+				return fmt.Errorf("volbackup: confirm chunk %d: %w", i, err)
+			}
+			if exists {
+				return nil
+			}
+			start := int64(i) * ChunkBytes
+			chunk := make([]byte, min(int64(ChunkBytes), size-start))
+			if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
+				return fmt.Errorf("volbackup: read chunk %d: %w", i, err)
+			}
+			if err := store.Put(gctx, key, bytes.NewReader(enc.EncodeAll(chunk, nil))); err != nil {
+				return fmt.Errorf("volbackup: put chunk %d again: %w", i, err)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
 }
 
 // ReadManifest loads backup id of the session's volume.
@@ -264,29 +323,37 @@ func Restore(ctx context.Context, store storage.StorageBackend, accountID string
 	if err := f.Truncate(m.SizeBytes); err != nil {
 		return fmt.Errorf("volbackup: size volume: %w", err)
 	}
-	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(2*ChunkBytes))
+	chunks, err := NewChunkReader(store, accountID)
 	if err != nil {
 		return err
 	}
-	defer dec.Close()
+	defer chunks.Close()
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(restoreWorkers)
 	for i, hash := range m.Chunks {
 		if hash == "" {
 			continue
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		if gctx.Err() != nil {
+			break
 		}
-		chunk, err := readChunk(ctx, store, dec, accountID, hash)
-		if err != nil {
-			return fmt.Errorf("volbackup: chunk %d: %w", i, err)
-		}
-		start := int64(i) * ChunkBytes
-		if want := min(int64(ChunkBytes), m.SizeBytes-start); int64(len(chunk)) != want {
-			return fmt.Errorf("volbackup: chunk %d is %d bytes, want %d", i, len(chunk), want)
-		}
-		if _, err := f.WriteAt(chunk, start); err != nil {
-			return fmt.Errorf("volbackup: write chunk %d: %w", i, err)
-		}
+		g.Go(func() error {
+			start := int64(i) * ChunkBytes
+			chunk, err := chunks.Read(gctx, hash, min(int64(ChunkBytes), m.SizeBytes-start))
+			if err != nil {
+				return fmt.Errorf("volbackup: chunk %d: %w", i, err)
+			}
+			if _, err := f.WriteAt(chunk, start); err != nil {
+				return fmt.Errorf("volbackup: write chunk %d: %w", i, err)
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("volbackup: sync volume: %w", err)
@@ -297,8 +364,36 @@ func Restore(ctx context.Context, store storage.StorageBackend, accountID string
 	return nil
 }
 
-func readChunk(ctx context.Context, store storage.StorageBackend, dec *zstd.Decoder, accountID, hash string) ([]byte, error) {
-	rc, err := store.Get(ctx, ChunkKey(accountID, hash))
+// ErrChunkCorrupt is a chunk whose object does not hold what its hash or
+// its manifest says: reading it again does not help.
+var ErrChunkCorrupt = errors.New("volbackup: chunk is corrupt")
+
+// ChunkReader reads an account's chunks. It is safe for concurrent use.
+type ChunkReader struct {
+	store     storage.StorageBackend
+	accountID string
+	dec       *zstd.Decoder
+}
+
+// NewChunkReader reads accountID's chunks from store. Close it after use.
+func NewChunkReader(store storage.StorageBackend, accountID string) (*ChunkReader, error) {
+	if store == nil || !safeID(accountID) {
+		return nil, fmt.Errorf("volbackup: chunks of account %q need a store and a valid account", accountID)
+	}
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(restoreWorkers), zstd.WithDecoderMaxMemory(2*ChunkBytes))
+	if err != nil {
+		return nil, err
+	}
+	return &ChunkReader{store: store, accountID: accountID, dec: dec}, nil
+}
+
+// Close frees the reader's decoders.
+func (r *ChunkReader) Close() { r.dec.Close() }
+
+// Read returns the chunk stored under hash, checked against it and against
+// size.
+func (r *ChunkReader) Read(ctx context.Context, hash string, size int64) ([]byte, error) {
+	rc, err := r.store.Get(ctx, ChunkKey(r.accountID, hash))
 	if err != nil {
 		return nil, err
 	}
@@ -307,14 +402,28 @@ func readChunk(ctx context.Context, store storage.StorageBackend, dec *zstd.Deco
 	if err != nil {
 		return nil, err
 	}
-	chunk, err := dec.DecodeAll(packed, make([]byte, 0, ChunkBytes))
+	chunk, err := r.dec.DecodeAll(packed, make([]byte, 0, size))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrChunkCorrupt, err)
 	}
 	if sum := sha256.Sum256(chunk); hex.EncodeToString(sum[:]) != hash {
-		return nil, errors.New("hash mismatch")
+		return nil, fmt.Errorf("%w: hash mismatch", ErrChunkCorrupt)
+	}
+	if int64(len(chunk)) != size {
+		return nil, fmt.Errorf("%w: %d bytes, want %d", ErrChunkCorrupt, len(chunk), size)
 	}
 	return chunk, nil
+}
+
+// DataChunks counts the chunks that hold data.
+func (m Manifest) DataChunks() int {
+	n := 0
+	for _, h := range m.Chunks {
+		if h != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // ChunkSet lists the distinct chunk hashes m refers to.

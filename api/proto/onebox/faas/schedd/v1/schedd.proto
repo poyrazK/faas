@@ -1907,6 +1907,14 @@ message SandboxRunForked {
   // session_env_checked: vmmd found the session's environment empty before
   // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
   bool session_env_checked = 9;
+  // named_versions are the versions taken of the named volumes the session
+  // writes, uploading in the background (ADR-20261227150000 §4).
+  repeated SandboxRunForkVolumeVersion named_versions = 10;
+}
+
+message SandboxRunForkVolumeVersion {
+  string volume_id = 1;
+  string version_id = 2;
 }
 
 message SandboxRunForkRefused {

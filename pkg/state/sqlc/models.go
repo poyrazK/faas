@@ -23011,6 +23011,10 @@ type SandboxNamedVolume struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	DeletedAt          pgtype.Timestamptz
+	// ADR-20261227150000: the fork this volume is a private copy for. It is not listed or counted, and is deleted once that session has ended.
+	PrivateSessionID pgtype.UUID
+	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
+	ForkOfVolumeID pgtype.UUID
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.

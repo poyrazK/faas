@@ -169,6 +169,12 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 		act.handingOff = false
 		act.mu.Unlock()
 	}
+	// A volume still loading needs this process: its VM would wait on the
+	// successor, which ends it (ADR-20261227150000).
+	if st.Volume && s.sandboxVolumes.Loading(act.accountID, act.sandboxID) {
+		unfence()
+		return false
+	}
 	if act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
 		unfence()
 		return false
@@ -234,6 +240,9 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		return err
 	}
 	wake := st.Wake
+	if st.Volume && s.sandboxVolumes.Loading(wake.AccountID, wake.SandboxID) {
+		return errors.New("its volume was still loading")
+	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID
 	act.owner = s.claimSandboxActivity(wake.Instance)
