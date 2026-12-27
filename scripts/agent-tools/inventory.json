@@ -182,6 +182,14 @@
     "gregale_mission_read",
     "gregale_mission_subscribe"
   ],
+  "mission-tasks": [
+    "gregale_mission_task_create",
+    "gregale_mission_task_list",
+    "gregale_mission_task_get",
+    "gregale_mission_task_claim",
+    "gregale_mission_task_update",
+    "gregale_mission_task_subscribe"
+  ],
   "directory": [
     "gregale_find_agent"
   ],

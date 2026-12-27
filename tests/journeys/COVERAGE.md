@@ -481,7 +481,11 @@ of a read-only reader carries its version into sessions from both
 `checkpoint start` (no token printed) and `session create --checkpoint`; and
 `checkpoint delete` and `volume delete` clean up. All skip when switched
 off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
-`SandboxNamedVolumesMax`). `TestSandboxAdapters` (full tier) drives the
+`SandboxNamedVolumesMax`). `TestSandboxImages` (full tier) starts sessions
+from public Debian, Ubuntu, Python and Alpine images and checks what differs
+from Docker when it breaks: files keep the dates the image gives them, `/tmp`
+takes hard links and renames and is writable for the session user, a package
+installs, and the image's own program runs. `TestSandboxAdapters` (full tier) drives the
 framework adapters, and through them the E2B shims, by running each one's live
 smoke program (`make sandbox-adapters-smoke ADAPTERS=<adapter>`) with the
 journey's key: `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep
