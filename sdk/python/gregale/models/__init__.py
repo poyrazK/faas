@@ -1981,6 +1981,7 @@ from .flag_variant import FlagVariant
 from .flags_bundle import FlagsBundle
 from .flags_config import FlagsConfig
 from .flags_config_groups import FlagsConfigGroups
+from .function_image import FunctionImage
 from .funnel_alert_history_entry import FunnelAlertHistoryEntry
 from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransition
 from .funnel_alert_history_page import FunnelAlertHistoryPage
@@ -7705,6 +7706,7 @@ __all__ = (
     "FlagsConfig",
     "FlagsConfigGroups",
     "FlagVariant",
+    "FunctionImage",
     "FunnelAlertHistoryEntry",
     "FunnelAlertHistoryEntryTransition",
     "FunnelAlertHistoryPage",
