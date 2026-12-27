@@ -1910,7 +1910,7 @@ var cliCommands = []cliCommand{
 				}},
 			}},
 			{Name: "enroll", Short: "Enroll a declared update-only table", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "table", Value: "TABLE", Req: true, Short: "qualified table"}, {Name: "fields", Value: "COLUMNS", Req: true, Short: "comma-separated repairable columns"}}},
-			{Name: "serve", Short: "Start an authenticated operator executor and review UI", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "scope-file", Value: "PATH", Req: true, Short: "fixed authenticated executor scope"}, {Name: "actor", Value: "NAME", Req: true, Short: "recorded operator identity"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "listen", Value: "ADDRESS", Short: "default 127.0.0.1:8796"}, {Name: "pg-dump", Value: "PATH", Short: "pg_dump executable"}, {Name: "checks-file", Value: "PATH", Short: "reviewed SQL SELECT returning one boolean"}, {Name: "checks-policy-file", Value: "PATH", Short: "version 1 JSON policy containing named SQL checks"}, {Name: "managed-coordinator", Short: "trust the managed API approval actor"}, {Name: "sandbox-image", Value: "IMAGE", Short: "pre-pulled digest-pinned PostgreSQL image"}}},
+			{Name: "serve", Short: "Start an authenticated operator executor and review UI", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "scope-file", Value: "PATH", Req: true, Short: "fixed authenticated executor scope"}, {Name: "actor", Value: "NAME", Req: true, Short: "recorded operator identity"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "listen", Value: "ADDRESS", Short: "default 127.0.0.1:8796"}, {Name: "pg-dump", Value: "PATH", Short: "pg_dump executable"}, {Name: "checks-file", Value: "PATH", Short: "reviewed SQL SELECT returning one boolean"}, {Name: "checks-policy-file", Value: "PATH", Short: "version 1 JSON policy containing named SQL checks"}, {Name: "snapshot-exclude-tables", Value: "TABLES", Short: "comma-separated tables the rehearsal snapshot leaves out"}, {Name: "managed-coordinator", Short: "trust the managed API approval actor"}, {Name: "sandbox-image", Value: "IMAGE", Short: "pre-pulled digest-pinned PostgreSQL image"}}},
 			{Name: "plan", Positionals: []string{"<operation-id>"}, Short: "Prepare an immutable candidate/conflict plan", Flags: []cliFlag{{Name: "repair-operation", Value: "UUID", Short: "saved identity required for hosted preparation"}, {Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}}},
 			{Name: "get", Positionals: []string{"<plan-id>"}, Short: "Inspect a plan and its durable apply receipt", Flags: []cliFlag{{Name: "source", Value: "UUID", Short: "original source for read-only hosted recovery after execution history expires"}, {Name: "environment", Value: "NAME", Short: "configured environment with --source"}, {Name: "customer", Value: "UUID", Short: "configured customer with --source; empty selects account scope"}, {Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}}},
 			{Name: "validate", Positionals: []string{"<plan-id>"}, Short: "Read current drift without changing a saved plan or approval", Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "digest", Value: "SHA256", Req: true, Short: "exact plan digest"}}},
@@ -2449,6 +2449,7 @@ var cliCommands = []cliCommand{
 			{Name: "request-timeout", Group: "Queues and timeouts", Short: "set per-app request timeout in seconds", Value: "SEC"},
 			{Name: "function-concurrency", Group: "Resources and scaling", Short: "set requests one Node/Python function worker serves at once", Value: "N"},
 			{Name: "revision-pin-ttl", Group: "Queues and timeouts", Short: "revision pin lifetime; 0 disables, maximum 168h", Value: "DURATION"},
+			{Name: "old-tab-protection", Group: "Releases", Short: "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl", Bool: true, ClosedSet: []string{"true", "false"}},
 			{Name: "require-signed", Group: "Access and security", Short: "require signed images on deploy", Value: "true|false", ClosedSet: []string{"true", "false"}},
 			{Name: "security-policy", Group: "Access and security", Short: "deploy posture policy", ClosedSet: []string{"off", "warn", "enforce"}},
 			{Name: "basic-user", Group: "Access and security", Short: "basic-auth username (required with --public-auth=basic)", Value: "USER"},
@@ -6637,6 +6638,16 @@ var cliCommands = []cliCommand{
 					{Name: "sync", Short: "Read the branch's newest commit now", Positionals: []string{"<name>"}, Flags: []cliFlag{
 						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
 					}},
+					{Name: "checks", Short: "Run a suite on every pull request that changes the package, as a GitHub check", Subcommands: []cliSub{
+						{Name: "set", Short: "Turn the checks on, or replace the suite", Positionals: []string{"<name>"}, Flags: []cliFlag{
+							{Name: "file", Short: "the suite file: checkpoint and run, or agent, and tasks", Value: "SUITE.yaml", Req: true},
+							{Name: "max-cost", Short: "model cost in USD that all checks of one pull request may use (default 2)", Value: "USD"},
+						}, Notes: []string{
+							"The suite runs for the package before the pull request and for the one it changes to. Only model calls through the Gregale AI gateway count toward --max-cost.",
+						}, Examples: []string{"gregale agent package checks set shop --file suite.yaml --max-cost 5"}},
+						{Name: "show", Short: "Show the settings and newest checks, or one check with its trials", Positionals: []string{"<name>", "[<id>]"}},
+						{Name: "off", Short: "Turn the checks off and cancel those that run", Positionals: []string{"<name>"}},
+					}},
 					{Name: "disconnect", Short: "Stop following the branch; the versions stay", Positionals: []string{"<name>"}},
 				}},
 				{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
@@ -6656,10 +6667,21 @@ var cliCommands = []cliCommand{
 				{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 				}, Examples: []string{"gregale agent package read frontend instructions/ui.md"}},
-				{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
+				{Name: "search", Short: "Search a version's resolution by keyword, and by meaning if it is on", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 					{Name: "limit", Short: "most hits to show", Value: "N"},
+					{Name: "keyword", Short: "use keywords only", Bool: true},
 				}, Examples: []string{"gregale agent package search frontend mobile navigation"}},
+				// ADR-20261218233807 amendment 13.
+				{Name: "semantic", Short: "Search a package by meaning, with your own AI integration", Subcommands: []cliSub{
+					{Name: "enable", Short: "Turn it on and index the live version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "integration", Short: "the ID of an OpenAI or Gemini integration", Value: "INTEGRATION_ID", Req: true},
+						{Name: "model", Short: "the embedding model", Value: "MODEL", Req: true},
+					}, Notes: []string{"The package's files and its searches are sent to that provider, on your key."},
+						Examples: []string{"gregale agent package semantic enable shop --integration 6f1c... --model text-embedding-3-small"}},
+					{Name: "status", Short: "Show how much of the live version is indexed", Positionals: []string{"<name>"}},
+					{Name: "disable", Short: "Search with keywords only", Positionals: []string{"<name>"}},
+				}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
@@ -8460,6 +8482,14 @@ var cliCommands = []cliCommand{
 				{Name: "get", Short: "Show a saved insight, its schedule and last scheduled run", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 				{Name: "run", Short: "Run a saved insight now, or export it as CSV", Positionals: []string{"<key>"}, Flags: append(insightCohortMetaScope(),
 					cliFlag{Name: "format", Short: "table (default), json or csv", Value: "FORMAT"})},
+				{Name: "compare", Short: "Compare a saved funnel before and after a deploy", Positionals: []string{"<key>"}, Notes: []string{
+					"Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too."}, Examples: []string{
+					"gregale insight saved compare checkout-conv --app web --project shop",
+					"gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "app", Short: "the app whose deploy to compare around", Value: "SLUG", Req: true},
+					cliFlag{Name: "deployment", Short: "deployment ID (default the app's latest deploy)", Value: "ID"},
+					cliFlag{Name: "segment-property", Short: "break the change down by this property of the first step's event", Value: "KEY"},
+					cliFlag{Name: "save", Short: "save the result to Release reviews", Bool: true})},
 				{Name: "delete", Short: "Delete a saved insight; its digests and alert stop", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 			}},
 			{Name: "keys", Short: "Create ingest keys to send events from any backend or browser", Notes: []string{

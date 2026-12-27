@@ -674,6 +674,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_HOST_AGE_PUB", Owners: []string{"githubd"}, Source: EnvSourceUnit},
 	{Name: "FAAS_HOST_AGE_RECIPIENT_PATH", Owners: []string{"apid", "vmmd", "shared"}, Source: EnvSourceUnit},
 	{Name: "FAAS_HOST_BRIDGE_CIDR", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "vmmd egress drop-in; same tenant bridge network used by the Ansible nftables policy"},
+	{Name: "FAAS_HOST_HASH_SALT_PATH", Owners: []string{"apid"}, Source: EnvSourceDefault},
 	{Name: "FAAS_HOST_HMAC_KEY_PATH", Owners: []string{"apid", "shared"}, Source: EnvSourceUnit},
 	{Name: "FAAS_HOST_KEY_PATH", Owners: []string{"gatewayd-internal", "gatewayd-public", "vmmd"}, Source: EnvSourceDefault},
 	{Name: "FAAS_HSTS_ENABLED", Owners: []string{"apid", "shared"}, Source: EnvSourceRuntimeConfig},
@@ -1482,7 +1483,7 @@ var EnvContract = []EnvVar{
 	// protection.
 	{Name: "FAAS_UPSTREAM_PROBE", Owners: []string{"meterd", "schedd"}, Source: EnvSourceDefault, Note: "off by design until the §9.A rollout gate (spec)"},
 	{Name: "FAAS_UPSTREAM_PROBE_INTERVAL", Owners: []string{"meterd"}, Source: EnvSourceDefault},
-	{Name: "FAAS_UPSTREAM_PROBE_PARTITION_INTERVAL", Owners: []string{"meterd"}, Source: EnvSourceDefault},
+	{Name: "FAAS_UPSTREAM_PROBE_RETENTION_INTERVAL", Owners: []string{"meterd"}, Source: EnvSourceDefault},
 	{Name: "FAAS_VCPU_BUDGET", Owners: []string{"vmmd"}, Source: EnvSourceDefault},
 	{Name: "FAAS_VMMD_ADOPTION_DRIVE_BASE", Owners: []string{"vmmd"}, Source: EnvSourceDefault, Default: "false", Note: "vmmd restart adoption: true writes each guest's drive layer key into its adoption block so an adopted guest parks a drive delta (overrides vmmd.toml adoption_drive_base; ADR-20261115213230 amendment 1); an older vmmd cannot open a journal holding it, so turn on only once every node and rollback target reads it"},
 	{Name: "FAAS_VMMD_ADOPTION_RECORD", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Default: "false", Note: "vmmd restart adoption: true writes version-7 adoption blocks (overrides vmmd.toml adoption_record); ansible vmmd_adoption_record, default false; turn on only once every node and rollback target reads version 7"},

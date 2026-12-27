@@ -57,6 +57,80 @@ func TestUpgradeParkedDatabase(t *testing.T) {
 	}
 }
 
+func TestUpgradeTriesItsBackupAgain(t *testing.T) {
+	s, _, vmm := newTestScheduler(t, 4096)
+	s.cfg.UpgradeBackupRetry = time.Millisecond
+	vmm.archive = true
+	withMetrics(s)
+	vm := provisionMajor(t, s, 15)
+	vmm.backupFails = upgradeBackupAttempts - 1
+	got, err := s.Upgrade(context.Background(), vm.DatabaseID, 17, uuid.NewString())
+	if err != nil || got.State != StateParked || got.LastBackupAt.IsZero() || testutil.ToFloat64(s.cfg.Metrics.upgradeNoBackup) != 0 {
+		t.Fatalf("after two failed backups = %+v, %v", got, err)
+	}
+}
+
+// Nothing after the upgrade restores without a backup on the new major, and
+// the backup sweep skips parked databases: the database runs until it has one.
+func TestUpgradeWithoutABackupRunsUntilTheSweepStoresOne(t *testing.T) {
+	s, store, vmm := newTestScheduler(t, 4096)
+	s.cfg.UpgradeBackupRetry = time.Millisecond
+	vmm.archive = true
+	withMetrics(s)
+	ctx := context.Background()
+	vm := provisionMajor(t, s, 15)
+	vmm.backupFails = -1
+	got, err := s.Upgrade(ctx, vm.DatabaseID, 17, uuid.NewString())
+	if err != nil || got.State != StateRunning || got.Major != 17 || !got.LastBackupAt.IsZero() || !vmm.running[vm.DatabaseID] {
+		t.Fatalf("an upgrade without a backup = %+v, %v", got, err)
+	}
+	if n := testutil.ToFloat64(s.cfg.Metrics.upgradeNoBackup); n != 1 {
+		t.Fatalf("upgrades without a backup counted %v", n)
+	}
+	idle := func() (int, State) {
+		t.Helper()
+		if err := store.Touch(ctx, vm.DatabaseID, time.Now().Add(-10*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		n, err := s.ParkIdle(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, _ := store.Get(ctx, vm.DatabaseID)
+		return n, now.State
+	}
+	if n, state := idle(); n != 0 || state != StateRunning {
+		t.Fatalf("parked %d without a backup; state %s", n, state)
+	}
+	vmm.backupFails = 0
+	if n, err := s.BackupDue(ctx); err != nil || n != 1 {
+		t.Fatalf("the sweep took %d backups, %v", n, err)
+	}
+	if n, state := idle(); n != 1 || state != StateParked {
+		t.Fatalf("parked %d after the backup; state %s", n, state)
+	}
+}
+
+// A backup that keeps failing does not keep a database running for good.
+func TestUpgradeWithoutABackupParksAfterTheHold(t *testing.T) {
+	s, store, vmm := newTestScheduler(t, 4096)
+	s.cfg.UpgradeBackupRetry = time.Millisecond
+	vmm.archive = true
+	ctx := context.Background()
+	vm := provisionMajor(t, s, 15)
+	vmm.backupFails = -1
+	if _, err := s.Upgrade(ctx, vm.DatabaseID, 17, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	s.awaitingBackup.Store(vm.DatabaseID, time.Now().Add(-time.Second))
+	if err := store.Touch(ctx, vm.DatabaseID, time.Now().Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.ParkIdle(ctx); err != nil || n != 1 {
+		t.Fatalf("parked %d after the hold, %v", n, err)
+	}
+}
+
 func TestUpgradeRunningDatabaseRunsOn(t *testing.T) {
 	s, _, vmm := newTestScheduler(t, 4096)
 	ctx := context.Background()

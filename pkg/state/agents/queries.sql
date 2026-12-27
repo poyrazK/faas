@@ -582,7 +582,9 @@ SELECT h.account_id::text AS account_id FROM heads h
 -- unless it waits for its next try or the account is blocked. customer_room
 -- says whether a run a customer started may still start. Read under the
 -- account's lock, so it sees every claim committed before it.
-SELECT h.id::text AS id FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+SELECT h.id::text AS id, coalesce(h.ram_mb, 0)::integer AS ram_mb, coalesce(h.harness_preset, '')::text AS preset
+ FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at, r.ram_mb, v.harness_preset
+   FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued'
    AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND (sqlc.arg(customer_room)::boolean OR NOT r.customer_started)
@@ -618,6 +620,20 @@ SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS 
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
     FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
  WHERE a.id=sqlc.arg(account_id)::text::uuid;
+
+-- name: AccountAgentMemory :many
+-- The plan RAM the account's live runs and sessions hold, by size
+-- (ADR-20261226180000). ram_mb is 0 for a run sized by its preset's default,
+-- which RunRAMMB resolves. A session that is pausing or resuming holds its
+-- VM's memory too.
+SELECT coalesce(r.ram_mb, 0)::integer AS ram_mb, coalesce(v.harness_preset, '')::text AS preset, true AS is_run, count(*)::integer AS vms
+ FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state IN ('starting','running','delivering')
+ GROUP BY 1,2
+UNION ALL
+SELECT sb.ram_mb, ''::text, false, count(*)::integer FROM sandbox_sessions sb
+ WHERE sb.account_id=sqlc.arg(account_id)::text::uuid AND sb.state IN ('starting','ready','frozen','pausing','resuming')
+ GROUP BY 1;
 
 -- name: StartAgentRun :execrows
 UPDATE agent_runs SET state='starting', lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
@@ -1540,7 +1556,7 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- lock (ListClaimableSandboxSessions). Its own statement keeps a plain
 -- account_id index condition in a cached generic plan. The eligibility
 -- must match ListClaimableSandboxSessions: TestClaimEligibilityMatches.
-SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions sb
+SELECT sb.id::text AS id,sb.account_id::text AS account_id,sb.ram_mb FROM sandbox_sessions sb
  WHERE sb.account_id=sqlc.arg(account_id)::text::uuid
  AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
  AND ((sb.state='queued' AND sb.expires_at > now()

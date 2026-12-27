@@ -24,7 +24,7 @@ func Run() Tool {
 		},
 		DisplayScript: `"Running agent " + args.agent`,
 		Class:         ClassSpawn,
-		Limits:        []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "AgentRunsPerDay", "AgentRunTimeoutMaxSec"},
+		Limits:        []string{"AgentRunConcurrentPerAccount", "AgentRunMemoryMBPerAccount", "AgentRunQueuedPerAccount", "AgentRunsPerDay", "AgentRunTimeoutMaxSec"},
 	}
 }
 

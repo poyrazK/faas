@@ -279,7 +279,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261224200000: session names and the expiry warning.
-		"20261226220338100_sandbox_names_and_expiring.sql", "20261226220338400_sandbox_names_open_index.sql",
+		"20261227014337100_sandbox_names_and_expiring.sql", "20261227014337400_sandbox_names_open_index.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
