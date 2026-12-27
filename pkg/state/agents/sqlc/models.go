@@ -1089,6 +1089,7 @@ type AgentRunAiSpend struct {
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
 	RefusedAt       pgtype.Timestamptz
+	MissionRefusal  pgtype.Text
 }
 
 type AgentRunApproval struct {
@@ -1232,12 +1233,16 @@ type AgentRunFailureExplanation struct {
 }
 
 type AgentRunIssue struct {
-	RunID        pgtype.UUID
-	AccountID    pgtype.UUID
-	AppID        pgtype.UUID
-	IssueID      pgtype.UUID
-	DeploymentID pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
+	RunID             pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	IssueID           pgtype.UUID
+	DeploymentID      pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	Kind              string
+	ExplanationRunID  pgtype.UUID
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
 }
 
 type AgentRunMemory struct {
@@ -1372,6 +1377,37 @@ type AgentTaskCharge struct {
 	Skill           string
 	PriceCents      int64
 	ChargedAt       pgtype.Timestamptz
+}
+
+type AgentTraceDestination struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LeaseUntil     pgtype.Timestamptz
+	NextAttemptAt  pgtype.Timestamptz
+	FailingSince   pgtype.Timestamptz
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentTraceExport struct {
+	DestinationID pgtype.UUID
+	RunID         pgtype.UUID
+	ReadyAt       pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentVersion struct {

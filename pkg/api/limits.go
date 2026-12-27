@@ -13585,6 +13585,33 @@ var (
 	// AgentTestBatch bounds the cases one worker pass handles.
 	AgentTestBatch = 20
 
+	// Agent statistics (ADR-20261222121500 amendment 3) cover the last
+	// AgentStatsDaysDefault days, at most AgentStatsDaysMax, and an agent's
+	// latest AgentStatsRunsMax finished runs. Its tools are read from the
+	// timelines of the latest AgentStatsToolRunsMax, at most
+	// AgentStatsToolRunEventsMax calls of each, and AgentStatsToolsMax listed.
+	AgentStatsDaysDefault      = 7
+	AgentStatsDaysMax          = 90
+	AgentStatsRunsMax          = 5_000
+	AgentStatsToolRunsMax      = 100
+	AgentStatsToolRunEventsMax = 2_000
+	AgentStatsToolsMax         = 50
+
+	// OpenTelemetry export of agent runs (ADR-20261222121500 amendment 4). A
+	// run waits AgentTelemetryRetentionSec for its destination before it is
+	// dropped. AgentTelemetryRunEventsMax bounds the events of one run an
+	// export reads, and AgentTelemetryRequestSpansMax and
+	// AgentTelemetryRequestMaxBytes one request; a longer run takes several.
+	// AgentTelemetryHeadersMax and AgentTelemetryHeadersMaxBytes bound the
+	// plain request headers a destination adds.
+	AgentTelemetryRetentionSec    = 24 * 60 * 60
+	AgentTelemetryRunEventsMax    = 5_000
+	AgentTelemetryRequestSpansMax = 512
+	AgentTelemetryRequestMaxBytes = 1 << 20
+	AgentTelemetryHeadersMax      = 10
+	AgentTelemetryHeadersMaxBytes = 2 << 10
+	AgentTelemetryErrorMaxBytes   = 512
+
 	// AgentRolloutRunsMin and AgentRolloutRunsMax bound the finished runs a
 	// gradual rollout of an agent version waits for (ADR-20261223120000 §11),
 	// AgentRolloutShareMax the percent of runs the new version takes, and
@@ -13653,6 +13680,10 @@ var (
 	// IssueExplanationsPerDay bounds the issue explanations an account starts
 	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
 	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
+
+	// IssueFixesPerDay bounds the issue fixes an account starts per UTC day
+	// (ADR-20261226173000). Each also counts as an agent run.
+	IssueFixesPerDay = [4]int{0, 5, 25, 100}
 
 	// AgentInsightExplanationsPerDay bounds the failure explanations an
 	// account starts per UTC day (ADR-20261224201600). Each also counts as an
@@ -14253,6 +14284,9 @@ var (
 	// SandboxArchiveEntriesMax bounds the entries one workspace archive
 	// unpacks (workspace:hydrate, and a session started from a snapshot).
 	SandboxArchiveEntriesMax = 1_000_000
+	// SandboxHandoffConversationMaxBytes caps the Claude Code conversation
+	// `gregale sandbox handoff` sends (ADR-20261227143703).
+	SandboxHandoffConversationMaxBytes int64 = 256 << 20
 	// SandboxSnapshotPendingSec is how long agentd waits for a reserved
 	// workspace archive before its sweep drops the reservation and deletes
 	// the archive; it outlasts SandboxPersistTimeoutSec.
@@ -14562,6 +14596,10 @@ var (
 	// runs of the last 24 hours may hold before a further run records none
 	// (ADR-20261222121500 amendment 1), by plan.
 	AgentRunContentDayMaxBytes = [4]int64{0, 32 << 20, 256 << 20, 1 << 30}
+
+	// AgentTelemetryDestinationsMax is how many OpenTelemetry destinations an
+	// account's finished agent runs go to (ADR-20261222121500 amendment 4).
+	AgentTelemetryDestinationsMax = [4]int{0, 1, 3, 10}
 
 	// AgentRunAIBudgetDefaultMillicents is one run's model spend cap when its
 	// agent version names none (ADR-20261027090010 Limits: $0.50 / $2 / $5). The AI
@@ -14937,10 +14975,6 @@ const (
 	AgentRunCheckpointsMax             = 500
 	AgentRunCheckpointFreezeMaxMillis  = 2000
 	AgentRunCheckpointSessionMaxMillis = 1000
-	// AgentRunCheckpointOverlapMaxMillis is how long a model call waits for
-	// the one before it to end; past it they overlap, and it gets no
-	// checkpoint.
-	AgentRunCheckpointOverlapMaxMillis = 100
 	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
 	// after its last message and holds AgentConversationMessagesMax messages,
 	// replies included; AgentConversationQueuedMax may wait behind a running
@@ -15400,6 +15434,14 @@ const (
 	AgentMissionSpendRefreshSeconds = 30
 	AgentMissionSpendBatch          = 32
 	AgentMissionAITagKey            = "mission"
+	// The AI gateway refuses a mission's model calls once it reached its
+	// budget or ended (ADR-20261225073835 §6). It reads that state at most
+	// this old, and lets a call through when the read takes too long.
+	AgentMissionStopCacheSeconds      = 5
+	AgentMissionStopCacheEntries      = 10_000
+	AgentMissionStopReadTimeoutMillis = 250
+	// Recording that a run's call was refused has its own time.
+	AgentMissionStopNoteTimeoutMillis = 2_000
 
 	// Mission channel (ADR-20261218143724 §4). A post's body is bounded
 	// after RAP text escaping, so one post always fits a 4 KiB tool result.
@@ -20212,6 +20254,28 @@ const (
 	// a request names none.
 	IssueExplanationIntegrationsMax = 100
 	IssueExplanationRequestMaxBytes = 4 << 10
+)
+
+// Issue fixes (ADR-20261226173000): one capped agent run per request, and a
+// draft pull request once someone has seen its diff.
+const (
+	// IssueFixAIBudgetMillicents caps one run's model spend at $1.00, billed
+	// by the customer's own model provider.
+	IssueFixAIBudgetMillicents = 100_000
+	// IssueFixTimeoutSec is lowered to a plan's AgentRunTimeoutMaxSec.
+	IssueFixTimeoutSec = 600
+	// IssueFixPatchMaxBytes bounds the patches of one answer; a file past it
+	// is listed without one.
+	IssueFixPatchMaxBytes = 4 << 20
+	// IssueFixSourceMaxBytes bounds the old file content held for one diff.
+	IssueFixSourceMaxBytes = 8 << 20
+	// IssueFixGitHubTimeout bounds reading a fix's source or opening its pull
+	// request, below apid's write timeout; a client waits a little longer.
+	IssueFixGitHubTimeout = 3 * time.Minute
+	IssueFixClientTimeout = IssueFixGitHubTimeout + 30*time.Second
+	// IssueFixGitHubMax bounds the fixes one apid replica reads from or opens
+	// on GitHub at once; each download is a whole repository.
+	IssueFixGitHubMax = 8
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).

@@ -2049,6 +2049,8 @@ type AgentRunAiSpend struct {
 	UpdatedAt       pgtype.Timestamptz
 	// ADR-20261224190100: the run's latest model call was refused by its spend cap.
 	RefusedAt pgtype.Timestamptz
+	// ADR-20261225073835: the mission stop that refused the run's latest model call; tagged_ when only the call's tag named the mission. NULL when the run's own cap refused it.
+	MissionRefusal pgtype.Text
 }
 
 // ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.
@@ -2239,6 +2241,12 @@ type AgentRunIssue struct {
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
+	// ADR-20261226173000: whether the run explains the issue or fixes it.
+	Kind string
+	// ADR-20261226173000: the explanation a fix started from.
+	ExplanationRunID  pgtype.UUID
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
 }
 
 // ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
@@ -2413,6 +2421,37 @@ type AgentTaskCharge struct {
 	Skill           string
 	PriceCents      int64
 	ChargedAt       pgtype.Timestamptz
+}
+
+type AgentTraceDestination struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LeaseUntil     pgtype.Timestamptz
+	NextAttemptAt  pgtype.Timestamptz
+	FailingSince   pgtype.Timestamptz
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentTraceExport struct {
+	DestinationID pgtype.UUID
+	RunID         pgtype.UUID
+	ReadyAt       pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentUndoRecord struct {

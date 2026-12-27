@@ -83,6 +83,10 @@ type Handler struct {
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
+	// IssueFixGitHub reads and writes the repositories of issue fixes; nil:
+	// their diffs and pull requests are unavailable (issue_fixes.go).
+	IssueFixGitHub *IssueFixGitHub
+	fixSlots       issueFixSlots
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
 	// InProductionRelease reports whether that app's buckets are in the
@@ -535,6 +539,21 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// TraceRun reads a run with its usage, for an export of its trace.
+func (h *Handler) TraceRun(ctx context.Context, accountID, runID string) (api.AgentRun, error) {
+	run, err := h.Store.Run(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	totals, err := h.Store.RunTotals(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	out := runJSON(run)
+	out.Usage = usageJSON(totals)
+	return out, nil
 }
 
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's

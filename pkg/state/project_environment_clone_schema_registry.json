@@ -27307,7 +27307,11 @@
       "app_id",
       "created_at",
       "deployment_id",
+      "explanation_run_id",
       "issue_id",
+      "kind",
+      "pull_request_number",
+      "pull_request_url",
       "run_id"
     ],
     "kind": "operational"
@@ -27497,6 +27501,7 @@
     "columns": [
       "account_id",
       "calls",
+      "mission_refusal",
       "refused_at",
       "run_id",
       "spent_millicents",
@@ -27610,6 +27615,43 @@
       "attempts",
       "claimed_until",
       "created_at",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_destinations",
+    "columns": [
+      "account_id",
+      "auth",
+      "auth_header",
+      "created_at",
+      "dropped_total",
+      "enabled",
+      "endpoint",
+      "failing_since",
+      "headers",
+      "id",
+      "include_content",
+      "last_error",
+      "last_success_at",
+      "lease_until",
+      "name",
+      "next_attempt_at",
+      "preset",
+      "secret_group",
+      "secret_key",
+      "sent_total",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_exports",
+    "columns": [
+      "created_at",
+      "destination_id",
+      "ready_at",
       "run_id"
     ],
     "kind": "operational"

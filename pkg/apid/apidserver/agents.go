@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	h.IssueFixGitHub = s.issueFixGitHub()
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
 		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
@@ -178,6 +180,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+	s.configureAgentTelemetry(os.Getenv)
 }
 
 func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -517,6 +520,12 @@ func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct 
 func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.Adopt(w, r, acct)
+	}
+}
+
+func (s *server) getAgentStats(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetStats(w, r, acct)
 	}
 }
 

@@ -69,6 +69,7 @@ func TestMetalAgentRunRewind(t *testing.T) {
 	t.Run("limit", func(t *testing.T) { rewindLimit(t, r) })
 	for _, name := range agentpresets.Names() {
 		t.Run(name, func(t *testing.T) { presetRewinds(t, r, name) })
+		t.Run(name+" with subagents", func(t *testing.T) { subagentRewinds(t, r, name) })
 	}
 }
 
@@ -141,14 +142,19 @@ func (k kept) at(t *testing.T, step int) (_ kept, layers int) {
 	return kept{archive: archive}, i + 1
 }
 
-func presetRewinds(t *testing.T, r *rewindRunner, name string) {
+// presetRun runs a preset's harness with checkpoints on, from an earlier run
+// if from is set, and returns what it left, /work's files in its output and
+// the server's log.
+func presetRun(r *rewindRunner, name string) func(t *testing.T, id string, command []string, prompt string, from *kept, layers int) (kept, []string) {
 	preset, _ := agentpresets.Lookup(name)
-	run := func(t *testing.T, id string, command []string, prompt string, from *kept, layers int) (kept, []string) {
+	return func(t *testing.T, id string, command []string, prompt string, from *kept, layers int) (kept, []string) {
+		t.Helper()
 		requests := r.serve(t)
 		args, env := presetCommand(preset, command, prompt, agentrunproto.OutboundRelayEndpoint+"/i/stub")
 		req := workspaceRequest(180, preset.SessionPaths, append([]string{"sh", "-c", `"$@" </dev/null; rc=$?; ls -v /work; exit $rc`, "sh"}, args...)...)
 		req.Env = env
 		askForCheckpoints(&req, preset.SessionResultKey)
+		req.Checkpoints.ConversationHeaders = preset.ConversationHeaders
 		input := ""
 		if from != nil {
 			input = from.continueFrom(t, &req)
@@ -159,9 +165,90 @@ func presetRewinds(t *testing.T, r *rewindRunner, name string) {
 		if out.CheckpointsStopped != "" {
 			t.Fatalf("checkpoints stopped: %s", out.CheckpointsStopped)
 		}
-		return out, slices.DeleteFunc(requests(), func(l string) bool { return !strings.HasPrefix(l, "REQUEST ") })
+		return out, requests()
 	}
-	first, requests := run(t, "agent-rw-"+name, preset.Run, "FIRSTWORD", nil, 0)
+}
+
+// logged is the server's log lines of one kind, without its name.
+func logged(log []string, kind string) (lines []string) {
+	for _, l := range log {
+		if rest, ok := strings.CutPrefix(l, kind+" "); ok {
+			lines = append(lines, rest)
+		}
+	}
+	return lines
+}
+
+// subagentRewinds has a harness work with two subagents at once. Only the
+// main conversation's calls are steps, however many others are open. Going
+// back to each must resume that conversation with the results it had, on the
+// files the subagents had written by then.
+func subagentRewinds(t *testing.T, r *rewindRunner, name string) {
+	preset, _ := agentpresets.Lookup(name)
+	run := presetRun(r, name)
+	first, log := run(t, "agent-rw-team-"+name, preset.Run, "TEAMWORD", nil, 0)
+	results, written := map[int]string{}, map[string]int{} // of the main calls, and the first step that shows a subagent's file
+	overlapped := false
+	for _, line := range logged(log, "TEAM") {
+		fields := strings.SplitN(line, " ", 3)
+		step, err := strconv.Atoi(fields[0])
+		if err != nil {
+			t.Fatalf("the call %q has no step", line)
+		}
+		if fields[1] == "main" {
+			results[step] = fields[2]
+			overlapped = overlapped || len(written) > 0
+			continue
+		}
+		for _, file := range strings.Split(fields[2], ",") {
+			if _, ok := written[file]; !ok && file != "" {
+				written[file] = step
+			}
+		}
+	}
+	if len(written) != 6 || !overlapped {
+		t.Fatalf("the subagents did not work beside the main agent: %q\nstdout %s\nstderr %s", log, first.Stdout, first.Stderr)
+	}
+	var steps []int
+	for _, c := range first.steps[1:] {
+		if _, isMain := results[c.Step]; isMain {
+			steps = append(steps, c.Step)
+		} else if c.Step > 2 { // OpenCode also asks for a title
+			t.Errorf("call %d is a subagent's and has a checkpoint", c.Step)
+		}
+	}
+	if len(steps) != len(results) {
+		t.Fatalf("checkpoints at %v, main calls %v", steps, results)
+	}
+	t.Logf("%s: main calls %v, %s", name, results, first.took)
+	for _, step := range steps {
+		t.Run(fmt.Sprintf("step %d", step), func(t *testing.T) {
+			at, layers := first.at(t, step)
+			next, log := run(t, fmt.Sprintf("agent-rw-team-%s-%d", name, step), preset.Continue, "SECONDWORD", &at, layers)
+			want := strings.TrimSuffix("SECONDWORD,"+results[step], ",")
+			if got := logged(log, "REQUEST"); len(got) == 0 || got[0] != want {
+				t.Fatalf("requests %q, want %q first\nstdout %s\nstderr %s", got, want, next.Stdout, next.Stderr)
+			}
+			files := strings.Fields(string(next.Stdout))
+			for _, file := range []string{"main1", "main2", "main3"} {
+				if slices.Contains(files, file) != slices.Contains(strings.Split(results[step], ","), file) {
+					t.Errorf("%s does not match the conversation: %q", file, files)
+				}
+			}
+			for file, seen := range written {
+				if seen < step && !slices.Contains(files, file) {
+					t.Errorf("%s was written before step %d and is missing: %q", file, step, files)
+				}
+			}
+		})
+	}
+}
+
+func presetRewinds(t *testing.T, r *rewindRunner, name string) {
+	preset, _ := agentpresets.Lookup(name)
+	run := presetRun(r, name)
+	first, log := run(t, "agent-rw-"+name, preset.Run, "FIRSTWORD", nil, 0)
+	requests := logged(log, "REQUEST")
 	if want := conversations("FIRSTWORD", 0, rewindSteps); !slices.Equal(requests, want) {
 		t.Fatalf("requests %q, want %q\nstdout %s\nstderr %s", requests, want, first.Stdout, first.Stderr)
 	}
@@ -185,7 +272,8 @@ func presetRewinds(t *testing.T, r *rewindRunner, name string) {
 	for _, n := range results {
 		t.Run(fmt.Sprintf("after %d results", n), func(t *testing.T) {
 			at, layers := first.at(t, calls-rewindSteps+n)
-			next, requests := run(t, fmt.Sprintf("agent-rw-%s-%d", name, n), preset.Continue, "SECONDWORD", &at, layers)
+			next, log := run(t, fmt.Sprintf("agent-rw-%s-%d", name, n), preset.Continue, "SECONDWORD", &at, layers)
+			requests := logged(log, "REQUEST")
 			if want := conversations("FIRSTWORD,SECONDWORD", n, n); !slices.Equal(requests, want) {
 				t.Fatalf("requests %q, want %q\nstdout %s\nstderr %s", requests, want, next.Stdout, next.Stderr)
 			}
@@ -199,7 +287,7 @@ func presetRewinds(t *testing.T, r *rewindRunner, name string) {
 // results between from and to.
 func conversations(marks string, from, to int) (lines []string) {
 	for n := from; n <= to; n++ {
-		line := "REQUEST " + marks
+		line := marks
 		for i := 1; i <= n; i++ {
 			line += fmt.Sprintf(",call%d", i)
 		}
