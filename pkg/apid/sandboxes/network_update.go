@@ -222,9 +222,13 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		change.ReplaceCredentials = true
 	case body.Network != nil && len(sb.Credentials) > 0:
 		// Kept credentials keep their hosts on a new allow list, and kept
-		// forwards need their service allowed as at create.
+		// forwards need their service allowed as at create. Host rules open
+		// nothing, so a new list that leaves their host out closes it.
 		var hosts, forwards []string
 		for _, c := range sb.Credentials {
+			if c.Use == api.SandboxCredentialUseRules {
+				continue
+			}
 			hosts = append(hosts, c.Hosts...)
 			if c.Use == api.SandboxCredentialUseForward {
 				forwards = append(forwards, c.URL)
@@ -252,17 +256,25 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 // credential keeps. Such a rule was joined in for that credential, or written
 // by the caller; apid cannot tell which, so it neither keeps the host open
 // nor drops a rule the caller wrote: the caller says with network.allow.
+// Host rules never join the list, so they neither leave a rule behind nor
+// keep one.
 func staleCredentialHostRules(allow []string, old, next []api.SandboxCredentialView) *api.Problem {
 	if len(allow) == 0 || len(old) == 0 {
 		return nil
 	}
 	kept := map[string]bool{}
 	for _, c := range next {
+		if c.Use == api.SandboxCredentialUseRules {
+			continue
+		}
 		for _, h := range c.Hosts {
 			kept[api.SandboxCredentialHostRule(h)] = true
 		}
 	}
 	for _, c := range old {
+		if c.Use == api.SandboxCredentialUseRules {
+			continue
+		}
 		for _, h := range c.Hosts {
 			rule := api.SandboxCredentialHostRule(h)
 			if !kept[rule] && slices.Contains(allow, rule) {

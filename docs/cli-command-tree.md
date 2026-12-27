@@ -151,6 +151,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
+| `gregale sandbox-telemetry` | `gregale sandbox telemetry` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale sandbox-tools` | `gregale sandbox tool` |
 | `gregale sandbox-volumes` | `gregale sandbox volume` |
