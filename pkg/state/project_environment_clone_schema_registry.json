@@ -149,6 +149,25 @@
     "kind": "operational"
   },
   {
+    "table": "release_note_summaries",
+    "columns": [
+      "account_id",
+      "baseline_id",
+      "claimed_until",
+      "created_at",
+      "deployment_id",
+      "error_code",
+      "facts",
+      "finished_at",
+      "id",
+      "integration_id",
+      "model",
+      "status",
+      "summary"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_check_grants",
     "columns": [
       "digest",
@@ -6359,6 +6378,7 @@
       "id",
       "kind",
       "ok",
+      "port",
       "probe_node",
       "region",
       "rtt_ms",
@@ -26293,6 +26313,7 @@
       "harness_preset",
       "harness_run",
       "keep_workspace",
+      "memory",
       "model_integrations",
       "pause_during_model_calls",
       "prompt_template",
@@ -27199,6 +27220,21 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_failure_explanations",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "group_id",
+      "had_content",
+      "inputs_cleared",
+      "run_id",
+      "untrusted",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_issues",
     "columns": [
       "account_id",
@@ -27479,6 +27515,36 @@
       "run_id",
       "seq",
       "type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_memories",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "body",
+      "confirmed_at",
+      "created_at",
+      "decided_by",
+      "expires_at",
+      "id",
+      "replaces",
+      "search",
+      "source_run_id",
+      "state",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_memory_jobs",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "run_id"
     ],
     "kind": "operational"
   },
@@ -29062,6 +29128,7 @@
   {
     "table": "funnel_release_comparison_reviews",
     "columns": [
+      "change_id",
       "created_at",
       "environment_id",
       "id",
@@ -30628,9 +30695,40 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_checks",
+    "columns": [
+      "account_id",
+      "check_run_id",
+      "commit_sha",
+      "conclusion",
+      "cost_millicents",
+      "created_at",
+      "deliver_after",
+      "delivered_seq",
+      "delivery_attempts",
+      "finished_at",
+      "id",
+      "inputs_digest",
+      "installation_id",
+      "max_cost_millicents",
+      "package",
+      "pr_number",
+      "repository",
+      "result",
+      "scratch_package_id",
+      "seq",
+      "state",
+      "suite_id",
+      "summary",
+      "title"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_packages",
     "columns": [
       "account_id",
+      "check_of",
       "created_at",
       "description",
       "id",
@@ -30710,6 +30808,7 @@
     "columns": [
       "account_id",
       "branch",
+      "checks",
       "created_at",
       "installation_id",
       "live",

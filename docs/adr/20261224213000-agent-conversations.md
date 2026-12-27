@@ -51,7 +51,9 @@ for **30 days** after the last message; callers are backends **and browsers**.
 9. **Deleting removes the content.** A deleted conversation is gone from the API at
    once. agentd then removes its messages and, from its runs, the prompts, inputs,
    outputs, output files, logs and timelines. The runs stay as rows with their usage,
-   because bills refer to them. Expiry does the same.
+   because bills refer to them. Expiry does the same. What an agent with memory
+   learned in it goes with a deleted conversation, not with an expired one
+   (ADR-20261224201500 §8).
 10. **Browsers get a token for one conversation**: random, stored as a hash, limited in
     time, in messages and to named web origins. It reads, sends, streams and stops under
     `/v1/agent-chat`, and does nothing else. A backend creates the conversation and the
