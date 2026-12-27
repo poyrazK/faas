@@ -1,4 +1,4 @@
--- filename: 20261226230420200_agent_run_checkpoints_validate.sql
+-- filename: 20261227074940200_agent_run_checkpoints_validate.sql
 -- migration-compat: expand
 
 -- +goose Up
