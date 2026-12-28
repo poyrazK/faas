@@ -79,9 +79,11 @@ type conversationFollower struct {
 	status  *api.AgentConversationStatus
 	callID  string
 	draft   string
-	// activity and approvals are what the last events of these kinds said.
-	activity  api.AgentConversationActivity
-	approvals string
+	// activity and approvals are what the last events of these kinds said;
+	// nil before the first. Every stream says both once, as its client may
+	// still show what ended between two streams.
+	activity  *api.AgentConversationActivity
+	approvals *string
 	sent      time.Time
 }
 
@@ -169,12 +171,12 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 		changed = true
 		f.event("activity", a)
 	}
-	if !f.browser && live.PendingApprovals != f.approvals {
+	if !f.browser && (f.approvals == nil || live.PendingApprovals != *f.approvals) {
 		pending, err := f.pendingApprovals(ctx, live)
 		if err != nil {
 			return err
 		}
-		f.approvals, changed = live.PendingApprovals, true
+		f.approvals, changed = &live.PendingApprovals, true
 		f.event("approvals", pending)
 	}
 	if changed {
@@ -192,10 +194,10 @@ func (f *conversationFollower) nextActivity(live agentstore.LiveConversation) (a
 			a.RunID, a.Tool = live.RunID, live.Activity
 		}
 	}
-	if a == f.activity {
+	if f.activity != nil && a == *f.activity {
 		return a, false
 	}
-	f.activity = a
+	f.activity = &a
 	return a, true
 }
 

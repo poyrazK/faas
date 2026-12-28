@@ -71,7 +71,8 @@ curl -N -H "Authorization: Bearer $GREGALE_TOKEN" \
 | `approvals` | Every call that waits for your approval now. An empty list when none does |
 
 A draft is a preview, and the saved reply replaces it. Agents make several model
-calls in one turn, so a draft can start over. A stream closes after 5 minutes.
+calls in one turn, so a draft can start over. Each stream starts with the current
+`state`, `activity` and `approvals`. A stream closes after 5 minutes.
 Reconnect with the last `message` event's ID in `Last-Event-ID` and no message is
 missed.
 

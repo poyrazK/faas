@@ -185,7 +185,7 @@ func TestStreamConversation(t *testing.T) {
 			kinds = append(kinds, strings.TrimSpace(kind))
 		}
 	}
-	if got := strings.Join(kinds, " "); got != "message state draft draft draft message state" {
+	if got := strings.Join(kinds, " "); got != "message state draft activity approvals draft draft message state" {
 		t.Fatalf("events %s\n%s", got, rec.Body)
 	}
 	last := -1
@@ -225,8 +225,8 @@ func TestStreamShowsWork(t *testing.T) {
 		return serve(h.StreamConversation, api.PlanPro, http.MethodGet, "/v1/agent-conversations/x/stream", "", map[string]string{"id": conversationID}).Body.String()
 	}
 	owner := stream(false)
-	for want, n := range map[string]int{`"tool":"mcp__gregale__gregale_browse","kind":"browsing"`: 1, `{"kind":""}`: 1, "event: approvals": 2, `"id":"p1"`: 1,
-		`"id":"p0"`: 0, `"items":[]`: 1, `"waiting_for":"approval"`: 1, "event: draft": 0} {
+	for want, n := range map[string]int{`"tool":"mcp__gregale__gregale_browse","kind":"browsing"`: 1, `{"kind":""}`: 1, "event: approvals": 3, `"id":"p1"`: 1,
+		`"id":"p0"`: 0, `"items":[]`: 2, `"waiting_for":"approval"`: 1, "event: draft": 0} {
 		if got := strings.Count(owner, want); got != n {
 			t.Errorf("owner: %d of %s, want %d in\n%s", got, want, n, owner)
 		}

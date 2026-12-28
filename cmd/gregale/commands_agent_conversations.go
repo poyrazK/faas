@@ -214,7 +214,7 @@ func sendAgentConversation(ctx context.Context, client *Client, f *agentConversa
 // input.
 func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64, canAsk bool) (*api.AgentConversationMessage, int) {
 	w := &agentReplyWaiter{seq: seq, print: agentReplyPrinter{w: osStdout, live: !jsonOutput && stdoutIsTTY()},
-		approvals: agentTurnApprovals{client: client, ask: canAsk && !jsonOutput && stdinIsTTY()},
+		approvals: agentTurnApprovals{client: client, ask: canAsk && !jsonOutput && stdinIsTTY(), answers: make(chan agentApprovalAnswer, 1)},
 		lookup: func(ctx context.Context) (api.AgentConversationMessage, error) {
 			page, err := client.ListAgentConversationMessages(ctx, id, seq-1, 1)
 			if err == nil && len(page.Items) == 0 {
@@ -225,7 +225,8 @@ func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64, 
 			}
 			return page.Items[0], nil
 		}}
-	err := followAgentConversation(ctx, client, id, seq-1, w.event)
+	err := followAgentConversation(ctx, client, id, seq-1, w.approvals.answers, w.event)
+	w.approvals.close()
 	if err != nil {
 		w.print.endLine()
 	}
@@ -274,11 +275,34 @@ type agentReplyWaiter struct {
 	lookup    func(context.Context) (api.AgentConversationMessage, error)
 	print     agentReplyPrinter
 	approvals agentTurnApprovals
+	held      []agentConversationEvent // what came while a question about a call is open
 	end       *api.AgentConversationMessage
 }
 
 func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) (bool, error) {
+	if w.approvals.asked != nil && (e.Draft != nil || e.Activity != nil) {
+		w.held = append(w.held, e)
+		return false, nil
+	}
+	if err := w.take(ctx, e); err != nil || w.end != nil {
+		return w.end != nil, err
+	}
+	if w.approvals.asked == nil {
+		held := w.held
+		w.held = nil
+		for _, e := range held {
+			if err := w.take(ctx, e); err != nil {
+				return false, err
+			}
+		}
+	}
+	return false, nil
+}
+
+func (w *agentReplyWaiter) take(ctx context.Context, e agentConversationEvent) error {
 	switch {
+	case e.Answer != nil:
+		w.approvals.answer(ctx, *e.Answer)
 	case e.Message != nil && e.Message.Role == agentConversationAssistant && e.Message.ReplyTo == w.seq:
 		w.end = e.Message
 	case e.Message != nil && e.Message.Seq == w.seq:
@@ -288,7 +312,7 @@ func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) 
 		// is an event of its own.
 		m, err := w.lookup(ctx)
 		if err != nil {
-			return false, err
+			return err
 		}
 		w.own(m)
 	case e.Draft != nil && w.runID != "" && e.Draft.RunID == w.runID:
@@ -296,10 +320,12 @@ func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) 
 	case e.Activity != nil && (e.Activity.RunID == "" || e.Activity.RunID == w.runID):
 		w.print.activity(*e.Activity)
 	case e.Approvals != nil && w.runID != "":
-		w.print.endLine()
-		w.approvals.show(ctx, w.runID, e.Approvals.Items)
+		if len(e.Approvals.Items) > 0 {
+			w.print.endLine()
+		}
+		w.approvals.show(w.runID, e.Approvals.Items)
 	}
-	return w.end != nil, nil
+	return nil
 }
 
 func (w *agentReplyWaiter) own(m api.AgentConversationMessage) {
@@ -316,6 +342,7 @@ type agentReplyPrinter struct {
 	w     io.Writer
 	live  bool
 	shown string
+	broke bool   // a line end that is not in shown follows it
 	doing string // the line below the text: what the agent does
 }
 
@@ -329,10 +356,11 @@ func (p *agentReplyPrinter) activity(a api.AgentConversationActivity) {
 	if !p.live {
 		return
 	}
-	p.endLine()
 	if a.Kind == "" {
+		p.clearActivity()
 		return
 	}
+	p.endLine()
 	label := agentActivityLabels[a.Kind]
 	if label == "" {
 		label = "Using a tool"
@@ -391,8 +419,14 @@ func (p *agentReplyPrinter) show(text string) {
 	if !ok {
 		p.endLine()
 		more = text
+	} else if p.broke {
+		more = strings.TrimPrefix(more, "\n")
 	}
 	p.shown = text
+	if more == "" {
+		return
+	}
+	p.broke = false
 	parts := strings.Split(more, "\n")
 	for i, part := range parts {
 		parts[i] = terminalSafe(strings.TrimSuffix(part, "\r"))
@@ -402,27 +436,60 @@ func (p *agentReplyPrinter) show(text string) {
 
 func (p *agentReplyPrinter) endLine() {
 	p.clearActivity()
-	if p.shown != "" && !strings.HasSuffix(p.shown, "\n") {
+	if p.shown != "" && !p.broke && !strings.HasSuffix(p.shown, "\n") {
 		_, _ = fmt.Fprintln(p.w)
-		p.shown += "\n"
+		p.broke = true
 	}
 }
 
-// agentTurnApprovals shows each call of a turn that waits for approval once,
-// and asks for the decision when ask is set.
-type agentTurnApprovals struct {
-	client *Client
-	ask    bool
-	seen   map[string]bool
+// next starts another reply on a new line.
+func (p *agentReplyPrinter) next() {
+	p.endLine()
+	p.shown, p.broke = "", false
 }
+
+// agentTurnApprovals shows each call of a turn that waits for approval once,
+// and asks for the decision when ask is set. The answer arrives on answers, so
+// that the stream is read while the question is open.
+type agentTurnApprovals struct {
+	client  *Client
+	ask     bool
+	seen    map[string]bool
+	queue   []api.AgentRunApproval // not shown yet
+	asked   *api.AgentRunApproval  // the open question
+	answers chan agentApprovalAnswer
+	reading bool // a line is being read; a read of a terminal cannot be stopped
+}
+
+// agentApprovalAnswer is a typed line, and the call that was asked about when
+// its read began.
+type agentApprovalAnswer struct{ id, line string }
 
 // show takes the calls that wait now. Those of another run are not shown when
 // runID is set.
-func (t *agentTurnApprovals) show(ctx context.Context, runID string, waiting []api.AgentRunApproval) {
+func (t *agentTurnApprovals) show(runID string, waiting []api.AgentRunApproval) {
+	t.queue = nil
+	open := false
 	for _, a := range waiting {
-		if t.seen[a.ID] || runID != "" && a.RunID != runID {
-			continue
+		if t.asked != nil && a.ID == t.asked.ID {
+			open = true
 		}
+		if !t.seen[a.ID] && (runID == "" || a.RunID == runID) {
+			t.queue = append(t.queue, a)
+		}
+	}
+	if t.asked != nil && !open {
+		_, _ = fmt.Fprintln(osStderr, "\nIt was decided elsewhere, or it expired.")
+		t.asked = nil
+	}
+	t.next()
+}
+
+// next shows the calls in the queue, up to the first it asks about.
+func (t *agentTurnApprovals) next() {
+	for t.asked == nil && len(t.queue) > 0 {
+		a := t.queue[0]
+		t.queue = t.queue[1:]
 		if t.seen == nil {
 			t.seen = map[string]bool{}
 		}
@@ -433,39 +500,72 @@ func (t *agentTurnApprovals) show(ctx context.Context, runID string, waiting []a
 		if a.ArgumentsIncomplete {
 			PrintWarn(osStderr, "The call sends more than this shows. Deny it unless you know what the rest is.")
 		}
-		if !t.ask || !t.decide(ctx, a) {
-			ids := terminalSafe(a.RunID) + " " + terminalSafe(a.ID)
-			_, _ = fmt.Fprintf(osStderr, "  Approve: gregale agent run approve %s\n  Deny:    gregale agent run deny %s\n", ids, ids)
+		if !t.ask {
+			printApprovalCommands(a)
+			continue
 		}
-		if ctx.Err() != nil {
-			return
-		}
+		t.asked = &a
+		t.prompt()
 	}
 }
 
-// decide asks for a decision and sends it. It returns false when the call
-// still waits.
-func (t *agentTurnApprovals) decide(ctx context.Context, a api.AgentRunApproval) bool {
+func printApprovalCommands(a api.AgentRunApproval) {
+	ids := terminalSafe(a.RunID) + " " + terminalSafe(a.ID)
+	_, _ = fmt.Fprintf(osStderr, "  Approve: gregale agent run approve %s\n  Deny:    gregale agent run deny %s\n", ids, ids)
+}
+
+func (t *agentTurnApprovals) prompt() {
 	_, _ = fmt.Fprint(osStderr, "Approve it? [y]es, [n]o, or Enter to decide later: ")
-	answer := make(chan string, 1)
-	go func() { // a read of a terminal cannot be stopped
-		line, _ := readConfirmationLine(osStdin)
-		answer <- strings.ToLower(strings.TrimSpace(line))
+	if t.reading {
+		return
+	}
+	t.reading = true
+	id, in, answers := t.asked.ID, osStdin, t.answers
+	go func() {
+		line, _ := readConfirmationLine(in)
+		answers <- agentApprovalAnswer{id: id, line: strings.ToLower(strings.TrimSpace(line))}
 	}()
-	decision := ""
-	select {
-	case <-ctx.Done():
+}
+
+// answer takes a typed line. One whose read began for an earlier call may
+// have been meant for that call, so it decides nothing.
+func (t *agentTurnApprovals) answer(ctx context.Context, got agentApprovalAnswer) {
+	t.reading = false
+	if t.asked == nil {
+		return
+	}
+	if got.id != t.asked.ID {
+		_, _ = fmt.Fprintln(osStderr, "This is another call than the one before, so please answer again.")
+		t.prompt()
+		return
+	}
+	a := *t.asked
+	t.asked = nil
+	if !t.decide(ctx, a, got.line) {
+		printApprovalCommands(a)
+	}
+	t.next()
+}
+
+// close leaves the line of a question that is still open.
+func (t *agentTurnApprovals) close() {
+	if t.asked != nil {
 		_, _ = fmt.Fprintln(osStderr)
+		t.asked = nil
+	}
+}
+
+// decide sends the decision a line gives. It returns false when the call
+// still waits.
+func (t *agentTurnApprovals) decide(ctx context.Context, a api.AgentRunApproval, line string) bool {
+	decision := ""
+	switch line {
+	case "y", "yes":
+		decision = api.AgentRunApprovalDecisionApprove
+	case "n", "no":
+		decision = api.AgentRunApprovalDecisionDeny
+	default:
 		return false
-	case line := <-answer:
-		switch line {
-		case "y", "yes":
-			decision = api.AgentRunApprovalDecisionApprove
-		case "n", "no":
-			decision = api.AgentRunApprovalDecisionDeny
-		default:
-			return false
-		}
 	}
 	got, err := t.client.DecideAgentRunApproval(ctx, a.RunID, a.ID, api.DecideAgentRunApprovalRequest{Decision: decision})
 	var apiErr *APIError
@@ -489,6 +589,7 @@ type agentConversationEvent struct {
 	Draft     *api.AgentConversationDraft     `json:"draft,omitempty"`
 	Activity  *api.AgentConversationActivity  `json:"activity,omitempty"`
 	Approvals *api.AgentConversationApprovals `json:"approvals,omitempty"`
+	Answer    *agentApprovalAnswer            `json:"-"` // typed here, not from the stream
 }
 
 func parseAgentConversationEvent(e api.Event) (agentConversationEvent, error) {
@@ -516,12 +617,13 @@ func parseAgentConversationEvent(e api.Event) (agentConversationEvent, error) {
 const agentConversationRetries = 5
 
 // followAgentConversation gives on every event after a seq until it reports
-// done. A stream that closes continues after its last message.
-func followAgentConversation(ctx context.Context, client *Client, id string, after int64,
+// done. A stream that closes continues after its last message. Lines that a
+// person types come between the events; answers may be nil.
+func followAgentConversation(ctx context.Context, client *Client, id string, after int64, answers <-chan agentApprovalAnswer,
 	on func(context.Context, agentConversationEvent) (bool, error)) error {
 	failures := 0
 	for {
-		got, done, err := readAgentConversation(ctx, client, id, &after, on)
+		got, done, err := readAgentConversation(ctx, client, id, &after, answers, on)
 		if done || ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -538,16 +640,23 @@ func followAgentConversation(ctx context.Context, client *Client, id string, aft
 			}
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Duration(failures) * time.Second):
+		for retry := time.After(time.Duration(failures) * time.Second); retry != nil; {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case a := <-answers:
+				if done, err := on(ctx, agentConversationEvent{Answer: &a}); done || err != nil {
+					return err
+				}
+			case <-retry:
+				retry = nil
+			}
 		}
 	}
 }
 
 // readAgentConversation reads one stream. got reports that it sent something.
-func readAgentConversation(ctx context.Context, client *Client, id string, after *int64,
+func readAgentConversation(ctx context.Context, client *Client, id string, after *int64, answers <-chan agentApprovalAnswer,
 	on func(context.Context, agentConversationEvent) (bool, error)) (got, done bool, err error) {
 	stream, err := client.StreamAgentConversation(ctx, id, *after)
 	if err != nil {
@@ -560,6 +669,10 @@ func readAgentConversation(ctx context.Context, client *Client, id string, after
 		select {
 		case <-ctx.Done():
 			return got, false, ctx.Err()
+		case a := <-answers:
+			if done, err = on(ctx, agentConversationEvent{Answer: &a}); done || err != nil {
+				return got, done, err
+			}
 		case raw, ok := <-dec.Events():
 			if !ok {
 				if err := <-dec.Errors(); !errors.Is(err, io.EOF) {
@@ -592,7 +705,7 @@ func watchAgentConversation(ctx context.Context, client *Client, f *agentConvers
 		after = int64(conv.MessageCount)
 	}
 	watcher := agentConversationWatcher{print: agentReplyPrinter{w: osStdout, live: stdoutIsTTY()}}
-	err := followAgentConversation(ctx, client, id, after, watcher.event)
+	err := followAgentConversation(ctx, client, id, after, nil, watcher.event)
 	if !jsonOutput {
 		watcher.print.endLine()
 	}
@@ -622,10 +735,9 @@ func (w *agentConversationWatcher) event(ctx context.Context, e agentConversatio
 		if e.Message.State != api.AgentMessageDone {
 			_, _ = fmt.Fprintln(w.print.w, agentMessageEnd(*e.Message))
 		}
-		w.print.shown = ""
+		w.print.next()
 	case e.Message != nil:
-		w.print.endLine()
-		w.print.shown = ""
+		w.print.next()
 		_ = printTerminalSafeLines(w.print.w, "> ", e.Message.Content)
 	case e.State != nil:
 		w.working = e.State.State == api.AgentConversationWorking
@@ -634,8 +746,10 @@ func (w *agentConversationWatcher) event(ctx context.Context, e agentConversatio
 	case e.Activity != nil:
 		w.print.activity(*e.Activity)
 	case e.Approvals != nil:
-		w.print.endLine()
-		w.approvals.show(ctx, "", e.Approvals.Items)
+		if len(e.Approvals.Items) > 0 {
+			w.print.endLine()
+		}
+		w.approvals.show("", e.Approvals.Items)
 	}
 	return false, nil
 }

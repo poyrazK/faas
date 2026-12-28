@@ -149,6 +149,21 @@ func TestAgentConversationCommands(t *testing.T) {
 	}
 }
 
+// What the agent does is shown below the text and does not count as text.
+func TestAgentReplyPrinterActivity(t *testing.T) {
+	var out bytes.Buffer
+	p := agentReplyPrinter{w: &out, live: true}
+	p.draft(api.AgentConversationDraft{Text: "The build ", Reset: true})
+	p.activity(api.AgentConversationActivity{}) // ends another call's; breaks no sentence
+	p.draft(api.AgentConversationDraft{Text: "passed."})
+	p.activity(api.AgentConversationActivity{Kind: api.AgentActivityBrowsing, Tool: "web_fetch"})
+	p.draft(api.AgentConversationDraft{Text: "\n\nAll"})
+	p.reply(api.AgentConversationMessage{Content: "The build passed.\n\nAll good."})
+	if want := "The build passed.\nBrowsing (web_fetch)…\r\x1b[K\nAll good.\n"; out.String() != want {
+		t.Errorf("printed %q, want %q", out.String(), want)
+	}
+}
+
 // On a terminal the reply grows as it is written, and its saved text adds only
 // what the draft did not show.
 func TestAgentReplyPrinter(t *testing.T) {
@@ -186,9 +201,12 @@ func TestAgentReplyPrinter(t *testing.T) {
 // call in the conversation, once; the question comes after the reply.
 func TestAgentConversationApprovalAndQuestion(t *testing.T) {
 	const approval = `{"items":[{"id":"p1","run_id":"r1","tool":"web_fetch","arguments_summary":"{\"url\":\"https://a.example\"}"}]}`
+	// The answer comes while the first stream has closed and the next has not
+	// started.
 	stream := sse("message", 1, `{"seq":1,"role":"user","state":"working","run_id":"r1"}`) +
 		sse("activity", 0, `{"run_id":"r1","tool":"mcp__gregale__web_fetch","kind":"browsing"}`) +
-		sse("approvals", 0, approval) + sse("approvals", 0, approval) + sse("approvals", 0, `{"items":[]}`) +
+		sse("approvals", 0, approval) + sse("approvals", 0, approval)
+	rest := sse("approvals", 0, `{"items":[]}`) +
 		sse("message", 2, `{"seq":2,"role":"assistant","state":"done","content":"Hm.","reply_to":1,"question":{"text":"Which?","choices":["A","B"]}}`)
 	for name, tc := range map[string]struct {
 		input, body, says string
@@ -206,7 +224,7 @@ func TestAgentConversationApprovalAndQuestion(t *testing.T) {
 			}
 			out, calls := conversationAPI(t, map[string][]string{
 				"POST " + conversationMessages:          {`{"seq":1,"role":"user","state":"working","run_id":"r1"}`},
-				"GET /v1/agent-conversations/c1/stream": {stream},
+				"GET /v1/agent-conversations/c1/stream": {stream, rest},
 				"POST /v1/agent-runs/r1/approvals/p1":   {`{"id":"p1","run_id":"r1","state":"` + state + `"}`},
 			})
 			var said bytes.Buffer
@@ -232,5 +250,51 @@ func TestAgentConversationApprovalAndQuestion(t *testing.T) {
 				t.Errorf("printed %q", got)
 			}
 		})
+	}
+}
+
+// adr: 20261224213000 amendment 5 — a question about a call that no longer
+// waits does not hold the reply back, though nobody answers it.
+func TestAgentConversationApprovalEndsElsewhere(t *testing.T) {
+	out, _ := conversationAPI(t, map[string][]string{
+		"POST " + conversationMessages: {`{"seq":1,"role":"user","state":"working","run_id":"r1"}`},
+		"GET /v1/agent-conversations/c1/stream": {sse("message", 1, `{"seq":1,"role":"user","state":"working","run_id":"r1"}`) +
+			sse("approvals", 0, `{"items":[{"id":"p1","run_id":"r1","tool":"web_fetch"}]}`) +
+			sse("draft", 0, `{"run_id":"r1","text":"Hm","reset":true}`) +
+			sse("approvals", 0, `{"items":[]}`) + sse("message", 2, `{"seq":2,"role":"assistant","state":"done","content":"Hm.","reply_to":1}`)},
+	})
+	var said bytes.Buffer
+	in, typed := io.Pipe()
+	tty, oldIn, oldTTY := true, osStdin, testOnlyTTY
+	osStdin, testOnlyTTY, osStderr = in, &tty, &said
+	t.Cleanup(func() { _ = typed.Close(); osStdin, testOnlyTTY = oldIn, oldTTY })
+	if code := cmdAgentConversations([]string{"send", "c1", "hi"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, &said)
+	}
+	if !strings.Contains(said.String(), "decided elsewhere") || out.String() != "Hm.\n" {
+		t.Errorf("said %s\nprinted %q", &said, out)
+	}
+}
+
+// A line that was being typed for one call must not decide the next one.
+func TestAgentApprovalAnswerForAnotherCall(t *testing.T) {
+	_, calls := conversationAPI(t, map[string][]string{"POST /v1/agent-runs/r1/approvals/p2": {`{"id":"p2","run_id":"r1","state":"approved"}`}})
+	client, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, typed := io.Pipe()
+	oldIn := osStdin
+	osStdin = in
+	t.Cleanup(func() { _ = typed.Close(); osStdin = oldIn })
+	approvals := agentTurnApprovals{client: client, ask: true, answers: make(chan agentApprovalAnswer, 1)}
+	approvals.show("r1", []api.AgentRunApproval{{ID: "p1", RunID: "r1"}})
+	approvals.show("r1", []api.AgentRunApproval{{ID: "p2", RunID: "r1"}})
+	for i, want := range []int{0, 1} {
+		_, _ = io.WriteString(typed, "y\n")
+		approvals.answer(t.Context(), <-approvals.answers)
+		if len(*calls) != want {
+			t.Fatalf("answer %d: calls %v", i+1, *calls)
+		}
 	}
 }

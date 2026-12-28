@@ -115,6 +115,20 @@ func TestPostgresConversationTurn(t *testing.T) {
 	if err != nil || live.Draft != "Asked." || live.Activity != "Bash" {
 		t.Fatalf("live %+v %v", live, err)
 	}
+	// A later call that has said nothing yet ends the activity, not the text.
+	if err := a.SaveConversationDraft(ctx, run, uuid.NewString(), turnDraft{}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.FollowConversation(ctx, account, conv.ID)
+	if err != nil || next.Draft != "Asked." || next.CallID != live.CallID || next.Activity != "" {
+		t.Fatalf("after an empty save %+v %v", next, err)
+	}
+	if err := a.SaveConversationDraft(ctx, run, uuid.NewString(), turnDraft{text: "More."}); err != nil {
+		t.Fatal(err)
+	}
+	if next, err = store.FollowConversation(ctx, account, conv.ID); err != nil || next.Draft != "More." || next.CallID == live.CallID {
+		t.Fatalf("after another call spoke %+v %v", next, err)
+	}
 	if err := store.FinishRun(ctx, account, claim.RunID, lease, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "Asked."}}); err != nil {
 		t.Fatal(err)
 	}

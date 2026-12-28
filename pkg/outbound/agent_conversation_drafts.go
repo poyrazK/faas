@@ -203,13 +203,16 @@ func toolName(name string) string {
 }
 
 // SaveConversationDraft implements AgentConversationDrafts. A run that ended
-// writes nothing.
+// writes nothing. A call that has said nothing yet keeps the text of the one
+// before it, so that clients do not see it vanish.
 func (a *PostgresAgentRuns) SaveConversationDraft(ctx context.Context, run AgentRunIdentity, callID string, said turnDraft) error {
 	if _, err := a.pool.Exec(ctx, `
-		INSERT INTO agent_conversation_drafts (run_id, call_id, content, activity)
+		INSERT INTO agent_conversation_drafts AS d (run_id, call_id, content, activity)
 		SELECT run.id, $3::uuid, $4, $5 FROM agent_runs run
 		 WHERE run.id = $1::uuid AND run.lease_token = $2 AND run.state = 'running'
-		ON CONFLICT (run_id) DO UPDATE SET call_id = excluded.call_id, content = excluded.content,
+		ON CONFLICT (run_id) DO UPDATE SET
+		       call_id = CASE WHEN excluded.content = '' THEN d.call_id ELSE excluded.call_id END,
+		       content = CASE WHEN excluded.content = '' THEN d.content ELSE excluded.content END,
 		       activity = excluded.activity, updated_at = now()`,
 		run.RunID, run.LeaseToken, callID, safetext.Truncate(said.text, api.AgentConversationDraftMaxBytes), said.activity); err != nil {
 		return fmt.Errorf("save conversation draft: %w", err)
