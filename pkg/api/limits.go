@@ -14187,6 +14187,15 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// The sandbox traffic log (ADR-20261228185458): a session adds at most
+	// SandboxTrafficHostsPerMinute groups a minute, with traffic to further
+	// hosts under an empty host, and keeps at most SandboxTrafficRefusalsMax
+	// refusals. SandboxTrafficRetentionDays is how long both are kept, and
+	// SandboxTrafficReportSec how often vmmd reports a session's.
+	SandboxTrafficHostsPerMinute = 200
+	SandboxTrafficRefusalsMax    = 1000
+	SandboxTrafficRetentionDays  = [4]int{1, 7, 30, 90}
+	SandboxTrafficReportSec      = 60
 	// SandboxNetworkUpdateWaitSec bounds how long PATCH
 	// /v1/sandboxes/{id}/network waits for the running VM to apply the
 	// change (ADR-20261210094342 §2); past it apid answers

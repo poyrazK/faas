@@ -46,6 +46,9 @@ type Proxy struct {
 	// (ADR-20261117185346 §5).
 	ConnLog *slog.Logger
 	Metrics *Metrics
+	// Traffic counts what each session's node collects for its traffic log;
+	// nil counts nothing.
+	Traffic *Traffic
 	// now is the clock; nil is time.Now.
 	now func() time.Time
 
@@ -83,6 +86,11 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	rec.Source, _ = netip.ParseAddrPort(conn.RemoteAddr().String())
 	rec.Source = netip.AddrPortFrom(rec.Source.Addr().Unmap(), rec.Source.Port())
 	rec.Outcome = p.serve(ctx, conn, &rec)
+	if rec.traffic != nil {
+		p.Traffic.Close(rec.reg, rec.traffic, rec.BytesUp, rec.BytesDown)
+	} else if rec.reg.Addr.IsValid() {
+		p.Traffic.End(rec.reg, rec.Host, int(rec.Dest.Port()), rec.Outcome)
+	}
 	if p.Metrics != nil {
 		p.Metrics.connections.WithLabelValues(rec.Outcome).Inc()
 	}
@@ -108,7 +116,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if !ok {
 		return OutcomeUnregistered
 	}
-	rec.Node, rec.AccountID, rec.SandboxID = reg.Node, reg.AccountID, reg.SandboxID
+	rec.Node, rec.AccountID, rec.SandboxID, rec.reg = reg.Node, reg.AccountID, reg.SandboxID, reg
 	dst, err := p.OriginalDestination(conn)
 	if err != nil {
 		return OutcomeBadDestination
@@ -194,6 +202,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	}
 	defer func() { _ = upstream.Close() }()
 	context.AfterFunc(cut, func() { _ = upstream.Close() })
+	rec.traffic = p.Traffic.Open(reg, host, int(dst.Port()), socketCounters(conn))
 	n, err := upstream.Write(prefix)
 	rec.BytesUp = int64(n)
 	if err != nil {

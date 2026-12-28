@@ -1,11 +1,13 @@
 package agentproxy
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -50,8 +52,29 @@ type RegistrationResponse struct {
 // (ADR-20261117185346 §4). It listens only on the gateway's tunnel address,
 // so a request's source is a WireGuard peer, and a peer registers only
 // addresses in its own node's slice.
-func Handler(reg *Registry) http.Handler {
+//
+// GET /v1/traffic/{addr}?ack=<seq> answers the VM's traffic since the batch
+// ack names; traffic may be nil, which answers 404.
+func Handler(reg *Registry, traffic *Traffic) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/traffic/{addr}", func(w http.ResponseWriter, r *http.Request) {
+		peer, addr, ok := registrationTarget(w, r)
+		if !ok {
+			return
+		}
+		ack, err := strconv.ParseInt(cmp.Or(r.URL.Query().Get("ack"), "0"), 10, 64)
+		if err != nil {
+			http.Error(w, "ack must be a batch's seq", http.StatusBadRequest)
+			return
+		}
+		stored, live := reg.Lookup(addr)
+		if !live || stored.Node != peer || traffic == nil {
+			http.Error(w, "no such registration", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(traffic.Collect(stored, ack))
+	})
 	mux.HandleFunc("PUT /v1/registrations/{addr}", func(w http.ResponseWriter, r *http.Request) {
 		peer, addr, ok := registrationTarget(w, r)
 		if !ok {

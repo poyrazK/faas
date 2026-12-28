@@ -48,6 +48,9 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		return OutcomeBrokerTLS
 	}
 
+	rec.traffic = p.Traffic.Open(reg, host, int(dst.Port()), func() (up, down int64, ok bool) {
+		return counted.read.Load(), counted.written.Load(), true
+	})
 	var outcome atomic.Value
 	outcome.Store(OutcomeAccepted)
 	// The transport dials on its own goroutines, some after this returns:
@@ -125,6 +128,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		d := reg.Broker.decide(r, host)
 		if d.refused != "" {
 			refused.Add(1)
+			p.Traffic.End(reg, host, int(dst.Port()), OutcomeBrokerPlainHTTP)
 			writeNotAllowed(w, r, host, d.refused)
 			return
 		}

@@ -124,9 +124,10 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 		return err
 	}
 	reg := prometheus.NewRegistry()
+	traffic := agentproxy.NewTraffic(trafficKeep, nil)
 	p := &agentproxy.Proxy{Registry: registry, Blocklist: blocklist, Addresses: cfg.addresses, Addresses6: cfg.addresses6,
 		OriginalDestination: origdst.TCP, Dial: dialFrom, PeekTimeout: time.Duration(api.AgentEgressPeekTimeoutSec) * time.Second,
-		ConnLog: log, Metrics: agentproxy.NewMetrics(reg, registry)}
+		ConnLog: log, Traffic: traffic, Metrics: agentproxy.NewMetrics(reg, registry)}
 	p.Configure(agentproxy.Caps{PerVM: api.AgentEgressConnsPerVM, PerAccountDomain: api.AgentEgressConnsPerAccountDomain,
 		PerDomainFleet: api.AgentEgressConnsPerDomainFleet})
 
@@ -145,7 +146,7 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 		go func() { errs <- p.Serve(ctx, ln) }()
 	}
 	servers := []*http.Server{
-		{Addr: cfg.registrationListen, Handler: agentproxy.Handler(registry), ReadHeaderTimeout: 5 * time.Second},
+		{Addr: cfg.registrationListen, Handler: agentproxy.Handler(registry, traffic), ReadHeaderTimeout: 5 * time.Second},
 		{Addr: cfg.metricsListen, Handler: promhttp.HandlerFor(reg, promhttp.HandlerOpts{}), ReadHeaderTimeout: 5 * time.Second},
 	}
 	for _, srv := range servers {
@@ -182,9 +183,14 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 			}
 		case <-sweep.C:
 			registry.Sweep()
+			traffic.Sweep()
 		}
 	}
 }
+
+// trafficKeep is how long a session's traffic waits for a node that stopped
+// collecting it: a few reports missed, or a vmmd restart.
+var trafficKeep = time.Duration(5*api.SandboxTrafficReportSec) * time.Second
 
 func loadBlocklist(b *agentproxy.Blocklist, path string) error {
 	if path == "" {
