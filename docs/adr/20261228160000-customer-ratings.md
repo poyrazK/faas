@@ -43,6 +43,8 @@ from the people who paid.
 
 ## Known limits
 
+- A seller can delete an agent and create it again under the same name. Only the active
+  agent's ratings count, so this starts from zero: it loses the good ones too.
 - A seller can create tenants, charge them on paper and rate through them. Gregale
   does not see the seller's money, so it cannot tell. The page therefore says
   "charged customers" and not "verified buyers".

@@ -26260,7 +26260,7 @@ func (q *Queries) ListCustomerModelIntegrations(ctx context.Context, db DBTX, ar
 
 const listCustomerRatings = `-- name: ListCustomerRatings :many
 SELECT r.id::text AS run_id, r.agent_version, t.id::text AS tenant_id, t.name AS tenant_name, (s.value>=0.5)::boolean AS positive, s.comment, s.updated_at
- FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents a ON a.id=r.agent_id JOIN platform_tenants t ON t.id=r.tenant_id
+ FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents a ON a.id=r.agent_id AND a.state='active' JOIN platform_tenants t ON t.id=r.tenant_id
  WHERE s.account_id=$1::text::uuid AND s.source='customer' AND a.name=$2::text
  ORDER BY s.updated_at DESC, r.id DESC LIMIT $3::integer
 `
@@ -42795,7 +42795,7 @@ func (q *Queries) SummarizeAgentRunDeliveries(ctx context.Context, db DBTX, runI
 const summarizeCustomerRatings = `-- name: SummarizeCustomerRatings :many
 SELECT a.name AS agent_name, count(*)::integer AS customers, count(*) FILTER (WHERE v.value>=0.5)::integer AS positive
  FROM (SELECT DISTINCT ON (r.agent_id, r.tenant_id) r.agent_id, r.tenant_id, s.value
-   FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents n ON n.id=r.agent_id
+   FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents n ON n.id=r.agent_id AND n.state='active'
    WHERE s.account_id=$1::text::uuid AND s.source='customer'
     AND s.updated_at>now()-make_interval(days=>$2::integer)
     AND ($3::text IS NULL OR n.name=$3::text)
@@ -42819,6 +42819,7 @@ type SummarizeCustomerRatingsRow struct {
 
 // One vote for each customer that was charged for the agent: its newest
 // rating. A waived charge still counts, or waiving would remove a rating.
+// A deleted agent's name can be used again, so only the active one counts.
 func (q *Queries) SummarizeCustomerRatings(ctx context.Context, db DBTX, arg SummarizeCustomerRatingsParams) ([]SummarizeCustomerRatingsRow, error) {
 	rows, err := db.Query(ctx, summarizeCustomerRatings, arg.AccountID, arg.WindowDays, arg.Agent)
 	if err != nil {

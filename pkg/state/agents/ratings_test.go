@@ -109,6 +109,18 @@ func TestCustomersRateRuns(t *testing.T) {
 	if got := summary(); got != (agents.RatingSummary{Customers: 1, Positive: 1}) {
 		t.Fatalf("after taking the bad one back: %+v", got)
 	}
+	// A new agent with a deleted one's name starts without its ratings.
+	exec(`UPDATE agents SET state = 'deleted', deleted_at = now() WHERE account_id = $1 AND name = 'triage'`, account)
+	if got := summary(); got.Customers != 0 {
+		t.Fatalf("a deleted agent's ratings count: %+v", got)
+	}
+	if list, err := s.AgentRatings(ctx, account, "triage", 10); err != nil || len(list) != 0 {
+		t.Fatalf("a deleted agent's ratings are listed: %+v, %v", list, err)
+	}
+	exec(`UPDATE agents SET state = 'active', deleted_at = NULL WHERE account_id = $1 AND name = 'triage'`, account)
+	if got := summary(); got.Customers != 1 {
+		t.Fatalf("the active agent's rating is gone: %+v", got)
+	}
 	exec(`UPDATE agent_run_scores SET updated_at = now() - make_interval(days => $1)`, api.AgentRatingWindowDays+1)
 	if got := summary(); got.Customers != 0 {
 		t.Fatalf("an old rating counts: %+v", got)

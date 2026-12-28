@@ -11643,9 +11643,10 @@ DELETE FROM agent_run_scores
 -- name: SummarizeCustomerRatings :many
 -- One vote for each customer that was charged for the agent: its newest
 -- rating. A waived charge still counts, or waiving would remove a rating.
+-- A deleted agent's name can be used again, so only the active one counts.
 SELECT a.name AS agent_name, count(*)::integer AS customers, count(*) FILTER (WHERE v.value>=0.5)::integer AS positive
  FROM (SELECT DISTINCT ON (r.agent_id, r.tenant_id) r.agent_id, r.tenant_id, s.value
-   FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents n ON n.id=r.agent_id
+   FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents n ON n.id=r.agent_id AND n.state='active'
    WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.source='customer'
     AND s.updated_at>now()-make_interval(days=>sqlc.arg(window_days)::integer)
     AND (sqlc.narg(agent)::text IS NULL OR n.name=sqlc.narg(agent)::text)
@@ -11656,6 +11657,6 @@ SELECT a.name AS agent_name, count(*)::integer AS customers, count(*) FILTER (WH
 
 -- name: ListCustomerRatings :many
 SELECT r.id::text AS run_id, r.agent_version, t.id::text AS tenant_id, t.name AS tenant_name, (s.value>=0.5)::boolean AS positive, s.comment, s.updated_at
- FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents a ON a.id=r.agent_id JOIN platform_tenants t ON t.id=r.tenant_id
+ FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents a ON a.id=r.agent_id AND a.state='active' JOIN platform_tenants t ON t.id=r.tenant_id
  WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.source='customer' AND a.name=sqlc.arg(agent)::text
  ORDER BY s.updated_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
