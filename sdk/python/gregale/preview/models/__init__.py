@@ -56,6 +56,8 @@ from .account_sandbox_close_response import AccountSandboxCloseResponse
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_agent_run import AccountTraceAgentRun
+from .account_trace_agent_run_relation import AccountTraceAgentRunRelation
 from .account_trace_invocation import AccountTraceInvocation
 from .account_trace_lookup_error import AccountTraceLookupError
 from .account_trace_lookup_response import AccountTraceLookupResponse
@@ -3287,6 +3289,7 @@ from .hosted_agent_outputs import HostedAgentOutputs
 from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
+from .hosted_agent_run_caller import HostedAgentRunCaller
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
 from .hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
 from .hosted_agent_run_checkpoints_stopped import HostedAgentRunCheckpointsStopped
@@ -3295,6 +3298,13 @@ from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
 from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
+from .hosted_agent_run_fanout import HostedAgentRunFanout
+from .hosted_agent_run_fanout_candidate import HostedAgentRunFanoutCandidate
+from .hosted_agent_run_fanout_candidate_verdict import HostedAgentRunFanoutCandidateVerdict
+from .hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
+from .hosted_agent_run_fanout_member_role import HostedAgentRunFanoutMemberRole
+from .hosted_agent_run_fanout_pick import HostedAgentRunFanoutPick
+from .hosted_agent_run_fanout_picked_by import HostedAgentRunFanoutPickedBy
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
@@ -9617,6 +9627,8 @@ __all__ = (
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
+    "AccountTraceAgentRun",
+    "AccountTraceAgentRunRelation",
     "AccountTraceInvocation",
     "AccountTraceLookupError",
     "AccountTraceLookupResponse",
@@ -12753,6 +12765,7 @@ __all__ = (
     "HostedAgentOutputsDeliveriesItem",
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
+    "HostedAgentRunCaller",
     "HostedAgentRunCheckout",
     "HostedAgentRunCheckpoints",
     "HostedAgentRunCheckpointsStopped",
@@ -12761,6 +12774,13 @@ __all__ = (
     "HostedAgentRunEventData",
     "HostedAgentRunEventList",
     "HostedAgentRunEventType",
+    "HostedAgentRunFanout",
+    "HostedAgentRunFanoutCandidate",
+    "HostedAgentRunFanoutCandidateVerdict",
+    "HostedAgentRunFanoutMember",
+    "HostedAgentRunFanoutMemberRole",
+    "HostedAgentRunFanoutPick",
+    "HostedAgentRunFanoutPickedBy",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
     "HostedAgentRunState",

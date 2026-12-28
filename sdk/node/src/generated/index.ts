@@ -42,6 +42,7 @@ export type { AccountRiskStrike } from './models/AccountRiskStrike.js';
 export type { AccountSandboxCloseAction } from './models/AccountSandboxCloseAction.js';
 export type { AccountSandboxCloseResponse } from './models/AccountSandboxCloseResponse.js';
 export type { AccountSLOResponse } from './models/AccountSLOResponse.js';
+export type { AccountTraceAgentRun } from './models/AccountTraceAgentRun.js';
 export type { AccountTraceInvocation } from './models/AccountTraceInvocation.js';
 export type { AccountTraceLookupError } from './models/AccountTraceLookupError.js';
 export type { AccountTraceLookupResponse } from './models/AccountTraceLookupResponse.js';
@@ -1769,6 +1770,8 @@ export type { HostedAgentRunCheckpoints } from './models/HostedAgentRunCheckpoin
 export type { HostedAgentRunEvent } from './models/HostedAgentRunEvent.js';
 export type { HostedAgentRunEventContent } from './models/HostedAgentRunEventContent.js';
 export type { HostedAgentRunEventList } from './models/HostedAgentRunEventList.js';
+export type { HostedAgentRunFanout } from './models/HostedAgentRunFanout.js';
+export type { HostedAgentRunFanoutCandidate } from './models/HostedAgentRunFanoutCandidate.js';
 export type { HostedAgentRunID } from './models/HostedAgentRunID.js';
 export type { HostedAgentRunList } from './models/HostedAgentRunList.js';
 export type { HostedAgentRunUsage } from './models/HostedAgentRunUsage.js';
