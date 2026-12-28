@@ -2091,7 +2091,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// relay. An unset target, or one whose mTLS material is missing (for
 	// example before the outboundd-client leaf is issued), leaves the relay
 	// closed instead of failing VM hosting; plaintext TCP is never used.
-	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv)
+	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv, log)
 	if relayTargetErr != nil {
 		log.Log(ctx, outboundRelayDisabledLevel(relayTargetErr), "vmmd: outbound relay disabled", "err", relayTargetErr)
 		relayDial = nil
