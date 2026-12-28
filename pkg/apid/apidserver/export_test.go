@@ -62,6 +62,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
@@ -1124,6 +1125,16 @@ func (r *fakeObjectProvider) Objects() *map[string][]byte { return &r.objects }
 
 // Members of googleJWKSVerifier
 func (r *googleJWKSVerifier) JwksURL() *string { return &r.jwksURL }
+
+// StartMarketJob queues an agent's paid marketplace call.
+func (r *server) StartMarketJob(ctx context.Context, job market.Job) (string, error) {
+	return r.startMarketJob(ctx, job)
+}
+
+// MarketBuyer is who an app's hosted agents call services for.
+func (r *server) MarketBuyer(ctx context.Context, acct state.Account, appID string) (market.Buyer, error) {
+	return r.marketBuyer(ctx, acct, appID)
+}
 
 // Members of invocationCompletionWaiter
 func (r *invocationCompletionWaiter) Mu() *sync.Mutex { return &r.mu }
