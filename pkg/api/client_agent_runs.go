@@ -67,6 +67,26 @@ func (c *Client) ListAgentRunApprovals(ctx context.Context, runID string) (Agent
 	return out, c.do(ctx, "GET", "/v1/agent-runs/"+url.PathEscape(runID)+"/approvals", nil, &out)
 }
 
+// ListAgentRunToolCalls lists a run's calls of the tools the account's own
+// code runs, oldest first (ADR-20261227160000 §2).
+func (c *Client) ListAgentRunToolCalls(ctx context.Context, runID string) (AgentRunCallerCallList, error) {
+	var out AgentRunCallerCallList
+	return out, c.do(ctx, "GET", "/v1/agent-runs/"+url.PathEscape(runID)+"/tool-calls", nil, &out)
+}
+
+// ListWaitingAgentToolCalls lists the account's calls that wait for an answer.
+func (c *Client) ListWaitingAgentToolCalls(ctx context.Context) (AgentRunCallerCallList, error) {
+	var out AgentRunCallerCallList
+	return out, c.do(ctx, "GET", "/v1/agent-tool-calls", nil, &out)
+}
+
+// AnswerAgentRunToolCall answers a waiting call. One that has an answer, or
+// that nothing waits for, returns 409 CodeAgentRunToolCallClosed.
+func (c *Client) AnswerAgentRunToolCall(ctx context.Context, runID, callID string, req AnswerAgentRunCallerCallRequest) (AgentRunCallerCall, error) {
+	var out AgentRunCallerCall
+	return out, c.do(ctx, "POST", "/v1/agent-runs/"+url.PathEscape(runID)+"/tool-calls/"+url.PathEscape(callID), req, &out)
+}
+
 // DecideAgentRunApproval approves or denies one pending approval of a run.
 // An approval already decided or expired answers 409
 // CodeAgentRunApprovalClosed.

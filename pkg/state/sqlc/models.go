@@ -979,6 +979,8 @@ type AgentConversationDraft struct {
 	CallID    pgtype.UUID
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Activity  string
+	Question  []byte
 }
 
 // ADR-20261224213000: the messages of a conversation and the replies its runs saved.
@@ -993,6 +995,7 @@ type AgentConversationMessage struct {
 	RunID          pgtype.UUID
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+	Question       []byte
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
@@ -1734,6 +1737,8 @@ type AgentMissionWork struct {
 	CreatedAt       pgtype.Timestamptz
 	CancelAttemptAt pgtype.Timestamptz
 	CancelledAt     pgtype.Timestamptz
+	MarketCallID    pgtype.UUID
+	MaxMillicents   int64
 }
 
 type AgentMissionWorker struct {
@@ -1902,6 +1907,39 @@ type AgentPostgresExport struct {
 	ToolCallID    string
 	RequestSha256 []byte
 	Receipt       []byte
+}
+
+// ADR-20261227160000 §3: prompts a model suggested for an agent, with how their tests ended. prompt is model text.
+type AgentPromptFix struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	AgentID           pgtype.UUID
+	ExplanationRunID  pgtype.UUID
+	GroupID           string
+	BaseVersion       int32
+	Prompt            string
+	Untrusted         bool
+	BudgetMillicents  int64
+	State             string
+	Detail            string
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
+	AppliedVersion    pgtype.Int4
+	DueAt             pgtype.Timestamptz
+	OpeningAt         pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+}
+
+type AgentPromptFixReplay struct {
+	FixID       pgtype.UUID
+	Position    int32
+	PastRunID   pgtype.UUID
+	ReplayRunID pgtype.UUID
+	Capped      bool
+	Verdict     string
+	Changes     int32
+	Detail      string
 }
 
 type AgentPublicPage struct {
@@ -2143,6 +2181,29 @@ type AgentRunCallback struct {
 	IssuedAt       pgtype.Timestamptz
 	DeliveredAt    pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261227160000 §2: the answer to a waiting call, written once by apid and removed when outboundd takes it.
+type AgentRunCallerAnswer struct {
+	CallID     pgtype.UUID
+	AccountID  pgtype.UUID
+	Content    string
+	IsError    bool
+	AnsweredAt pgtype.Timestamptz
+}
+
+// ADR-20261227160000 §2: calls of tools the account's own code runs, written by outboundd. arguments is untrusted agent text, kept only while the call waits.
+type AgentRunCallerCall struct {
+	ID        pgtype.UUID
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	Tool      string
+	Arguments string
+	Tainted   bool
+	Answered  bool
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	ClosedAt  pgtype.Timestamptz
 }
 
 // ADR-20261027090016 amendment 1: capability calls outboundd refused, by policy (denied), exhausted budget (budget) or a tool switched off (disabled).
@@ -23676,6 +23737,8 @@ type SandboxSession struct {
 	Name                  pgtype.Text
 	ExpiringAt            pgtype.Timestamptz
 	ExpiringReason        pgtype.Text
+	// ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan's.
+	PausedRetentionSec pgtype.Int8
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

@@ -515,6 +515,9 @@ CREATE TABLE sandbox_sessions (
  name text,
  expiring_at timestamptz,
  expiring_reason text,
+ -- How long a persistent session stays paused before it ends; NULL is the
+ -- plan's (ADR-20261227171500).
+ paused_retention_sec bigint,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -1219,6 +1222,29 @@ CREATE TABLE agent_run_capability_summaries (
  tainted_at timestamptz,
  taint_source text
 );
+CREATE TABLE agent_run_caller_calls (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id      uuid NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    tool        text NOT NULL CHECK (char_length(tool) BETWEEN 1 AND 64),
+    arguments   text NOT NULL CHECK (octet_length(arguments) <= 65536),
+    tainted     boolean NOT NULL DEFAULT false,
+    answered    boolean NOT NULL DEFAULT false,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    expires_at  timestamptz NOT NULL,
+    closed_at   timestamptz,
+    CHECK (expires_at > created_at),
+    CHECK (NOT answered OR closed_at IS NOT NULL)
+);
+
+CREATE TABLE agent_run_caller_answers (
+    call_id      uuid PRIMARY KEY REFERENCES agent_run_caller_calls(id) ON DELETE CASCADE,
+    account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    content      text NOT NULL CHECK (octet_length(content) <= 262144),
+    is_error     boolean NOT NULL DEFAULT false,
+    answered_at  timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE agent_run_approvals (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
@@ -2312,6 +2338,8 @@ CREATE TABLE agent_mission_work (
     created_at timestamptz NOT NULL,
     cancel_attempt_at timestamptz,
     cancelled_at timestamptz,
+    market_call_id uuid,
+    max_millicents bigint NOT NULL DEFAULT 0,
     UNIQUE (endpoint_id, thread_id, call_id)
 );
 
@@ -2818,7 +2846,9 @@ CREATE TABLE agent_conversation_drafts (
  run_id uuid PRIMARY KEY,
  call_id uuid NOT NULL,
  content text NOT NULL,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ activity text NOT NULL DEFAULT '',
+ question jsonb
 );
 CREATE TABLE agent_conversation_messages (
  conversation_id uuid NOT NULL,
@@ -2831,6 +2861,7 @@ CREATE TABLE agent_conversation_messages (
  run_id uuid,
  error_code text,
  created_at timestamptz NOT NULL DEFAULT now(),
+ question jsonb,
  PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (
@@ -2908,6 +2939,43 @@ CREATE TABLE agent_run_failure_explanations (
  had_content boolean NOT NULL,
  inputs_cleared boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_prompt_fixes (
+    id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id           uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    agent_id             uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    explanation_run_id   uuid NOT NULL,
+    group_id             text NOT NULL CHECK (char_length(group_id) BETWEEN 1 AND 64),
+    base_version         integer NOT NULL CHECK (base_version > 0),
+    prompt               text NOT NULL CHECK (octet_length(prompt) BETWEEN 1 AND 65536),
+    untrusted            boolean NOT NULL,
+    budget_millicents    bigint NOT NULL CHECK (budget_millicents > 0),
+    state                text NOT NULL DEFAULT 'testing'
+        CHECK (state IN ('testing', 'opening', 'ready', 'rejected', 'failed', 'applied')),
+    detail               text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2048),
+    pull_request_number  bigint,
+    pull_request_url     text,
+    applied_version      integer,
+    due_at               timestamptz NOT NULL DEFAULT now(),
+    opening_at           timestamptz,
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    finished_at          timestamptz,
+    CHECK ((finished_at IS NULL) = (state IN ('testing', 'opening')))
+);
+
+CREATE TABLE agent_prompt_fix_replays (
+    fix_id         uuid NOT NULL REFERENCES agent_prompt_fixes(id) ON DELETE CASCADE,
+    position       integer NOT NULL CHECK (position > 0),
+    past_run_id    uuid NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    replay_run_id  uuid REFERENCES agent_runs(id) ON DELETE SET NULL,
+    -- capped: what was left of the fix's budget was less than the run's own.
+    capped         boolean NOT NULL DEFAULT false,
+    verdict        text NOT NULL DEFAULT ''
+        CHECK (verdict IN ('', 'fixed', 'still_fails', 'same', 'changed', 'worse', 'not_judged')),
+    changes        integer NOT NULL DEFAULT 0 CHECK (changes >= 0),
+    detail         text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2048),
+    PRIMARY KEY (fix_id, position)
 );
 
 CREATE TABLE agent_rollouts (

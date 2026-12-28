@@ -116,18 +116,25 @@
       "id": "agent-insights",
       "name": "Agent failure explanations",
       "category": "runtime",
-      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, and suggest a prompt to review.",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, suggest a better prompt, test it on past runs, and open a draft pull request with it.",
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
       "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
       "parent": "agents",
       "routes": [
-        "/v1/agents/{}/failures/{}/explanations"
+        "/v1/agents/{}/failures/{}/explanations",
+        "/v1/agents/{}/failures/{}/fixes",
+        "/v1/agents/{}/fixes",
+        "/v1/agents/{}/fixes/{}",
+        "/v1/agents/{}/fixes/{}/apply"
       ],
       "cli": [
         "agents failures-explain",
-        "agents failures-explanations"
+        "agents failures-explanations",
+        "agents failures-fix",
+        "agents failures-fixes",
+        "agents failures-fix-apply"
       ]
     },
     {
@@ -185,6 +192,7 @@
         "/v1/agent-callbacks",
         "/v1/agent-runs",
         "/v1/agent-telemetry",
+        "/v1/agent-tool-calls",
         "/v1/agent-tools",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",

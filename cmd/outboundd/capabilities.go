@@ -134,6 +134,12 @@ func agentConnectionsEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
 }
 
+// agentCallerToolsEnabled offers runs the tools their account's own code
+// answers (ADR-20261227160000 §2).
+func agentCallerToolsEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
+}
+
 // agentMemoryEnabled reads finished agent runs for facts to remember and
 // lists gregale_search_memory (ADR-20261224201500).
 func agentMemoryEnabled() bool {

@@ -10,7 +10,7 @@ import (
 func TestExecutionPlanLimits(t *testing.T) {
 	want := map[Plan]ExecutionPlanLimits{
 		PlanFree: {
-			Allowed: true, MaxConcurrent: 1, MaxSourceBytes: 64 << 10, MaxInputBytes: 64 << 10,
+			Allowed: true, MaxConcurrent: 1, MaxRunsPerDay: 200, MaxSourceBytes: 64 << 10, MaxInputBytes: 64 << 10,
 			DefaultOutputBytes: 256 << 10, MaxOutputBytes: 1 << 20,
 			DefaultTimeoutMS: 5_000, MaxTimeoutMS: 10_000,
 			DefaultMemoryMB: 128, MaxMemoryMB: 256,

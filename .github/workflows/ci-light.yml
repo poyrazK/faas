@@ -935,6 +935,16 @@ jobs:
           else
             echo "no change to examples/doc-summary-service"
           fi
+      - name: marketplace document extraction example
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^examples/doc-extract-service/' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/doc-extract-service ci --ignore-scripts --no-audit --no-fund
+            npm --prefix examples/doc-extract-service test
+          else
+            echo "no change to examples/doc-extract-service"
+          fi
       # A sandbox for five agent frameworks, each through its real package
       # with a local fake model: no key and no billed call.
       - name: sandbox agent framework examples
@@ -1021,10 +1031,10 @@ jobs:
             # Deadlines sized under -race (gatewayd-internal reached its 754th
             # test at 18m; mcpmanagement's protocol suite and financialfixture's
             # in-test meterd build exceeded 10m). Kept as upper bounds.
-            # pkg/apid/agents and pkg/apid/mailoutbox prepare a database or
-            # schema per test and exceeded 10m on a slow runner.
+            # pkg/apid/agents, pkg/apid/mailoutbox and pkg/state/agents prepare
+            # a database or schema per test and exceeded 10m on a slow runner.
             package_timeout=10m
-            for slow in ./pkg/mcpmanagement ./pkg/e2etest/financialfixture ./pkg/apid/agents ./pkg/apid/mailoutbox; do
+            for slow in ./pkg/mcpmanagement ./pkg/e2etest/financialfixture ./pkg/apid/agents ./pkg/apid/mailoutbox ./pkg/state/agents; do
               if [[ " $PKGS " == *" $slow "* ]]; then package_timeout=18m; fi
             done
             if [[ " $PKGS " == *" ./cmd/gatewayd-internal "* ]]; then package_timeout=24m; fi

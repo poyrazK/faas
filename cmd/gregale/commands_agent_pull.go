@@ -271,6 +271,9 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	if err := pullConnections(out, policy.Connections(), names); err != nil {
 		return err
 	}
+	if err := pullCallerTools(out, policy.CallerTools); err != nil {
+		return err
+	}
 	for _, tool := range policy.Tools {
 		if tool.Name != api.AgentCapabilityWebSearch && !slices.Contains(api.AgentCapabilityTools, tool.Name) {
 			return fmt.Errorf("the tool %s cannot be written to gregale.yaml", tool.Name)
@@ -332,6 +335,20 @@ func pullConnections(out *gregalemanifest.AgentConfig, connections []api.AgentCo
 			connection.Tools = append(connection.Tools, gregalemanifest.AgentConnectionToolConfig{Name: t.Name, ReadOnly: t.ReadOnly, Mode: t.Mode})
 		}
 		out.Connections = append(out.Connections, connection)
+	}
+	return nil
+}
+
+func pullCallerTools(out *gregalemanifest.AgentConfig, tools []api.AgentCallerTool) error {
+	for _, t := range tools {
+		tool := gregalemanifest.AgentCallerToolConfig{Name: t.Name, Description: t.Description, ReadOnly: t.ReadOnly, Trusted: t.Trusted,
+			Mode: t.Mode, Timeout: manifestSeconds(t.TimeoutSec)}
+		if len(t.InputSchema) > 0 {
+			if err := json.Unmarshal(t.InputSchema, &tool.InputSchema); err != nil {
+				return fmt.Errorf("the input schema of its tool %s cannot be written to gregale.yaml: %w", t.Name, err)
+			}
+		}
+		out.CallerTools = append(out.CallerTools, tool)
 	}
 	return nil
 }

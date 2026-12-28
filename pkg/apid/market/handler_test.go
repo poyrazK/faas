@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -30,6 +31,12 @@ const (
 
 func newHandler(t *testing.T) *apidmarket.Handler {
 	t.Helper()
+	h, _ := newHandlerDB(t)
+	return h
+}
+
+func newHandlerDB(t *testing.T) (*apidmarket.Handler, *pgxpool.Pool) {
+	t.Helper()
 	pool := pgtest.Open(t)
 	files, err := fs.Glob(migrations.FS, "*_service_marketplace.sql")
 	if err != nil || len(files) != 1 {
@@ -43,6 +50,7 @@ func newHandler(t *testing.T) *apidmarket.Handler {
 	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY);
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), slug text NOT NULL, status text NOT NULL DEFAULT 'active', route_of_app_id uuid);
 		CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
+		CREATE TABLE agent_handoffs (id uuid PRIMARY KEY, state text NOT NULL, finished_at timestamptz);
 		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_owner_account_id uuid);
 		CREATE TABLE org_memberships (org_id uuid NOT NULL, account_id uuid NOT NULL, removed_at timestamptz);`, up,
 		`INSERT INTO accounts VALUES ('` + seller + `'),('` + buyer + `'); INSERT INTO orgs VALUES ('` + org + `','` + buyer + `');
@@ -51,7 +59,7 @@ func newHandler(t *testing.T) *apidmarket.Handler {
 			t.Fatal(err)
 		}
 	}
-	return &apidmarket.Handler{Store: marketstore.New(pool), Log: slog.New(slog.DiscardHandler), FeeBasisPoints: func() int { return 1500 }}
+	return &apidmarket.Handler{Store: marketstore.New(pool), Log: slog.New(slog.DiscardHandler), FeeBasisPoints: func() int { return 1500 }}, pool
 }
 
 // call serves one request; path holds name=value pairs for the route.
