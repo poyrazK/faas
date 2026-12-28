@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -525,6 +526,7 @@ func (v *SandboxVolumes) dropBackupBase(path string) {
 // beside it but its load's record and log.
 func volumeSideFiles(path string) []string {
 	files, _ := filepath.Glob(path + ".backup*")
-	loading, _ := filepath.Glob(path + volumeLoadingSuffix + "[-.]*")
-	return append(files, loading...)
+	named, _ := filepath.Glob(path + volumeLoadingSuffix + "-*")
+	dotted, _ := filepath.Glob(path + volumeLoadingSuffix + ".*")
+	return slices.Concat(files, named, dotted)
 }
