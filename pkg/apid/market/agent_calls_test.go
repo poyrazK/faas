@@ -92,7 +92,7 @@ func TestAgentCallsByKind(t *testing.T) {
 // A retried call whose job was never stored starts it, or frees its money. A
 // job that was stored runs, even if storing it reported an error.
 func TestAgentCallRetries(t *testing.T) {
-	h := newHandler(t)
+	h, pool := newHandlerDB(t)
 	if _, err := h.Store.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +136,26 @@ func TestAgentCallRetries(t *testing.T) {
 		t.Fatalf("a call that never started: %v", err)
 	}
 	reserved(0)
+	// The job was stored, but the answer to storing it was lost.
+	id = reserve()
+	h.StartJob = func(ctx context.Context, job apidmarket.Job) (string, error) {
+		inv := uuid.NewString()
+		if err := job.Attach(ctx, inv); err != nil {
+			return "", err
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO invocations (id,state) VALUES ($1,'pending')`, inv); err != nil {
+			return "", err
+		}
+		return "", errors.New("connection lost")
+	}
+	if c, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", nil); err != nil || c.State != "running" {
+		t.Fatalf("a stored job: %+v %v", c, err)
+	}
+	reserved(1000)
+	if _, err := h.Store.Settle(t.Context(), id, marketstore.Result{Outcome: market.Platform}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.StartJob = func(context.Context, apidmarket.Job) (string, error) { return "", busy }
 	// As before, but the service was withdrawn meanwhile.
 	id = reserve()
 	if err := h.Store.Unpublish(t.Context(), seller, "rates"); err != nil {

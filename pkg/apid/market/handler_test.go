@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -29,6 +30,12 @@ const (
 )
 
 func newHandler(t *testing.T) *apidmarket.Handler {
+	t.Helper()
+	h, _ := newHandlerDB(t)
+	return h
+}
+
+func newHandlerDB(t *testing.T) (*apidmarket.Handler, *pgxpool.Pool) {
 	t.Helper()
 	pool := pgtest.Open(t)
 	files, err := fs.Glob(migrations.FS, "*_service_marketplace.sql")
@@ -52,7 +59,7 @@ func newHandler(t *testing.T) *apidmarket.Handler {
 			t.Fatal(err)
 		}
 	}
-	return &apidmarket.Handler{Store: marketstore.New(pool), Log: slog.New(slog.DiscardHandler), FeeBasisPoints: func() int { return 1500 }}
+	return &apidmarket.Handler{Store: marketstore.New(pool), Log: slog.New(slog.DiscardHandler), FeeBasisPoints: func() int { return 1500 }}, pool
 }
 
 // call serves one request; path holds name=value pairs for the route.
