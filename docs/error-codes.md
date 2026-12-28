@@ -62,7 +62,7 @@ See [Billing](billing.md#spend-cap), [Cost controls](cost-controls.md).
 
 ### `agent_limit`
 
-HTTP status varies by operation · Many operations send this code; the response's `title` and `detail` name the failure.
+HTTP 403 Forbidden or 429 Too Many Requests or 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `alert_preset_disabled`
 

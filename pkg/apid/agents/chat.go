@@ -341,7 +341,7 @@ func (h *Handler) chatProblem(w http.ResponseWriter, acct state.Account, err err
 		return api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Too many waiting messages",
 			fmt.Sprintf("at most %d messages wait for the agent; send more once it has answered", limit.Max))
 	case errors.As(err, &limit) && strings.HasPrefix(limit.Limit, "AgentConversationFile"):
-		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentLimit, "No room for more files", "this conversation cannot take the file")
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "No room for more files", "this conversation cannot take the file")
 	case errors.Is(err, agentstore.ErrConversationBudget):
 		return api.NewProblem(http.StatusForbidden, api.CodeAgentConversationBudgetReached, "Conversation ended",
 			"this conversation has reached its limit and takes no more messages")
