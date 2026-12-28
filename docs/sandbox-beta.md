@@ -14,7 +14,7 @@ frozen time is free.
 
 If your agent only needs to run one piece of code and read the answer, a
 [code run](executions.md#run-or-sandbox) is simpler: there is no session to
-create or close. Code runs need the Hobby, Pro or Scale plan.
+create or close. Every plan includes code runs.
 
 ## Get access
 

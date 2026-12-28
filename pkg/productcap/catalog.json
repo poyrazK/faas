@@ -2213,6 +2213,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
