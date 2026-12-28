@@ -188,6 +188,13 @@ type SandboxVolumeFileList struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// Upload states.
+const (
+	SandboxVolumeUploadPending = "pending"
+	SandboxVolumeUploadApplied = "applied"
+	SandboxVolumeUploadFailed  = "failed"
+)
+
 // SandboxVolumeUpload is a file on its way into a volume.
 type SandboxVolumeUpload struct {
 	ID        string `json:"id"`
@@ -195,7 +202,7 @@ type SandboxVolumeUpload struct {
 	Path      string `json:"path"`
 	SizeBytes int64  `json:"size_bytes"`
 	SHA256    string `json:"sha256"`
-	// State is pending, applied or failed.
+	// State is SandboxVolumeUploadPending, Applied or Failed.
 	State string `json:"state"`
 	// Version holds the file, once applied.
 	Version string `json:"version,omitempty"`
@@ -216,6 +223,11 @@ func SandboxVolumeUploadPathProblem(p string) string {
 		return "path must name a file from the volume's root, such as /models/weights.bin"
 	case len(p) > 1024 || strings.Count(p, "/") > 32:
 		return "path is longer than 1024 bytes or deeper than 32 directories"
+	}
+	for name := range strings.SplitSeq(p[1:], "/") {
+		if len(name) > 255 {
+			return "a file or directory name is longer than 255 bytes"
+		}
 	}
 	for _, r := range p {
 		if ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._@+-", r); !ok {

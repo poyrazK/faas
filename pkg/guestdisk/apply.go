@@ -106,6 +106,9 @@ func (s *Session) WriteFilesAfter(ctx context.Context, files []File, inspected m
 	if err := s.mkScratchDir(in); err != nil {
 		return err
 	}
+	// The next write of this session starts with an empty directory: these
+	// files are read-only and, in the jail's tmpfs, RAM.
+	defer func() { _ = os.RemoveAll(in) }()
 	var script bytes.Buffer
 	final := make(map[string]written)
 	var order, dirs []string

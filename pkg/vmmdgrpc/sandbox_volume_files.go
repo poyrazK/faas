@@ -88,7 +88,7 @@ func checkVolumeFiles(req *vmmdpb.WriteSandboxVolumeFilesRequest) error {
 		if err := guestdisk.CheckPath(f.GetPath()); err != nil {
 			return err
 		}
-		if f.GetSizeBytes() < 0 || f.GetSizeBytes() > api.SandboxVolumeUploadMaxBytes {
+		if f.GetSizeBytes() < 0 || f.GetSizeBytes() > int64(api.SandboxVolumeUploadMaxBytes) {
 			return errors.New("a file's size is out of range")
 		}
 	}

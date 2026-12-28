@@ -116,6 +116,54 @@ the Agents SDK, `client.createVolume('data', { sizeGb: 10 })` creates it,
 `options.volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro' }]`
 attaches it, and `client.publishVolumeVersion('data')` publishes.
 
+## Go back to an earlier version
+
+```sh
+gregale sandbox volume version list data
+gregale sandbox volume rollback data --to <version>
+```
+
+The version you name becomes the volume's newest one again. The versions in
+between stay, so you can undo a rollback by rolling back to the version that was
+newest before it. The command waits until the rollback is stored; pass
+`--no-wait` to return at once.
+
+A volume can be rolled back while no session writes it. Close or delete the
+writer first (`sandbox_volume_in_use`).
+
+From the API, `POST /v1/sandbox-volumes/data/rollback` with
+`{"version": "<version>"}`. Read the volume until `copy_from_version` is gone.
+
+## Reach a volume's files without a session
+
+```sh
+gregale sandbox volume file list data /models
+gregale sandbox volume file download data /models/config.json
+gregale sandbox volume file upload data config.json /models/config.json
+```
+
+- **List and download** read the volume's newest stored version, or the one you
+  name with `--version`. They work while a session writes the volume, but do not
+  show what it wrote since that version. Run `gregale sandbox volume publish
+  data` first to see it.
+- **Upload** needs a volume no session writes. The file goes into a new version
+  and replaces what was at its path; missing directories are created. The
+  command waits until the file is in the volume. Until then no session can
+  attach the volume read-write.
+- **Limits.** An upload is at most 16 MiB, and its path holds letters, digits
+  and `. _ @ + - /` only. A download is at most 1 GiB. For anything else, and to
+  delete files, use a session that attaches the volume.
+- **Symlinks** are listed with their target and are not followed.
+
+From the API:
+
+| Request | What it does |
+| --- | --- |
+| `GET /v1/sandbox-volumes/data/files:list?path=/models` | Lists a directory, 1,000 entries at a time (`next_cursor`). |
+| `GET /v1/sandbox-volumes/data/files?path=/models/config.json` | Downloads a file. `Range` requests work. `X-Gregale-Volume-Version` names the version. |
+| `PUT /v1/sandbox-volumes/data/files?path=/models/config.json` | Uploads the request body. Answers `202` with an upload. |
+| `GET /v1/sandbox-volumes/data/uploads/<id>` | Reads an upload: `pending`, `applied` with its `version`, or `failed` with the reason. |
+
 ## Manage volumes
 
 ```sh
@@ -129,8 +177,8 @@ gregale sandbox volume delete data
 - A volume grows while no session writes it, and never shrinks.
 - A volume cannot be deleted while a live session attaches it
   (`sandbox_volume_in_use`).
-- Versions younger than 24 hours are kept, with the newest one and any version
-  a session or checkpoint still reads; older ones are removed. Of the
+- A version is kept for 24 hours after a later one replaced it. The newest one
+  and any version a session or checkpoint still reads stay longer. Of the
   automatic backups, only the last of each ten minutes is kept.
 - Stored versions count as sandbox storage. Chunks shared between versions,
   copies and checkpoints count once.

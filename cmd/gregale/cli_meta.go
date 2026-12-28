@@ -6997,6 +6997,22 @@ var cliCommands = []cliCommand{
 				{Name: "no-wait", Short: "ask and return without waiting for the version", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}, Examples: []string{"gregale sandbox volume publish data"}},
+			{Name: "rollback", Short: "Make a volume no session writes one of its stored versions again", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "to", Short: "the stored version (gregale sandbox volume version list)", Value: "VERSION", Req: true},
+				{Name: "no-wait", Short: "return before the rollback is stored", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume rollback data --to VERSION"}},
+			{Name: "files", Short: "List a directory of a volume's stored version, without a session", Positionals: []string{"<name>", "[path]"}, Flags: []cliFlag{
+				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
+			}, Examples: []string{"gregale sandbox volume file list data /models"}},
+			{Name: "download", Short: "Download a file of a volume's stored version, without a session", Positionals: []string{"<name>", "<path>", "[local-file]"}, Flags: []cliFlag{
+				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
+			}, Examples: []string{"gregale sandbox volume file download data /models/config.json",
+				"gregale sandbox volume file download data /results.csv - | head"}},
+			{Name: "upload", Short: "Upload a file to a volume no session writes", Positionals: []string{"<name>", "<local-file>", "<path>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
 			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},

@@ -18,6 +18,9 @@ type sandboxRouter struct {
 	*agentRouter
 	spec     sched.SandboxSpec
 	resident bool
+	// volumeAsked are the nodes asked to write a volume's files; those in
+	// volumeNodes do.
+	volumeAsked, volumeNodes []string
 }
 
 func (r *sandboxRouter) RunSandbox(ctx context.Context, nodeID string, spec sched.SandboxSpec, hooks sched.SandboxHooks, control <-chan sched.SandboxControl) error {

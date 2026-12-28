@@ -22284,6 +22284,27 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_volume_uploads",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "error",
+      "id",
+      "mode",
+      "path",
+      "seq",
+      "sha256",
+      "size_bytes",
+      "state",
+      "updated_at",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_volume_attachments",
     "columns": [
       "account_id",

@@ -1,0 +1,62 @@
+package sched_test
+
+// adr: 20261228053000 §3 — a volume file write goes to the node that held the
+// volume, then to the rest of the agent pool, never outside it.
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/sched"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// WriteSandboxVolumeFiles answers for the nodes in volumeNodes.
+func (r *sandboxRouter) WriteSandboxVolumeFiles(_ context.Context, nodeID string, _ *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	r.volumeAsked = append(r.volumeAsked, nodeID)
+	if !slices.Contains(r.volumeNodes, nodeID) {
+		return nil, errVolumeNode
+	}
+	return &vmmdpb.WriteSandboxVolumeFilesResponse{Stored: true}, nil
+}
+
+var errVolumeNode = errors.New("node is away")
+
+func TestWriteSandboxVolumeFilesPicksItsNode(t *testing.T) {
+	ctx := context.Background()
+	runner, router, _, last, store := sandboxRunnerPoolStoreFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2", "agents-3")
+	write := func(preferred string) (string, error) {
+		router.volumeAsked = nil
+		node, _, err := runner.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: preferred, Request: &vmmdpb.WriteSandboxVolumeFilesRequest{}})
+		return node, err
+	}
+	router.volumeNodes = []string{last}
+	if node, err := write(last); err != nil || node != last || len(router.volumeAsked) != 1 {
+		t.Fatalf("its node = %q, %v after %v", node, err, router.volumeAsked)
+	}
+	// Its node is gone or was never known: another of the pool.
+	if node, err := write("a-node-that-left"); err != nil || node != last {
+		t.Fatalf("another node = %q, %v after %v", node, err, router.volumeAsked)
+	}
+	router.volumeNodes = nil
+	if _, err := write(last); !errors.Is(err, errVolumeNode) || len(router.volumeAsked) != 3 || router.volumeAsked[0] != last {
+		t.Fatalf("no node = %v after %v", err, router.volumeAsked)
+	}
+	nodes, err := store.ListComputeNodes(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if n.Name != "compute-1" {
+			if err := store.NodeSetLifecycle(ctx, n.ID, state.NodeLifecycleActive, state.NodeLifecycleDraining); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := write(last); !errors.Is(err, sched.ErrNoVolumeWriteNode) || len(router.volumeAsked) != 0 {
+		t.Fatalf("with the pool draining = %v after %v", err, router.volumeAsked)
+	}
+}

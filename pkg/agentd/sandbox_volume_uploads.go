@@ -28,10 +28,13 @@ const (
 	volumeUploadWriters = 2
 	// volumeUploadFailed is what an upload says once every try failed.
 	volumeUploadFailed = "the file could not be written; upload it again"
-	// volumeUploadTimeout leaves a node's answer time to be recorded before the
-	// claim runs out.
-	volumeUploadTimeout = api.SandboxVolumeUploadLeaseSec*time.Second - 30*time.Second
 )
+
+// volumeUploadTimeout leaves a node's answer time to be recorded before the
+// claim runs out.
+func volumeUploadTimeout() time.Duration {
+	return time.Duration(api.SandboxVolumeUploadLeaseSec)*time.Second - 30*time.Second
+}
 
 // writeVolumeUploads writes uploads as they are received, until ctx ends.
 func (s *Sandboxes) writeVolumeUploads(ctx context.Context) {
@@ -74,7 +77,7 @@ func (s *Sandboxes) writeVolumeUploadsOnce(ctx context.Context) (bool, error) {
 		req.Files = append(req.Files, &scheddpb.SandboxVolumeFile{UploadId: u.ID, Path: u.Path, Mode: u.Mode, SizeBytes: u.SizeBytes, Sha256: u.SHA256})
 	}
 	started := s.now()
-	wctx, cancel := context.WithTimeout(ctx, volumeUploadTimeout)
+	wctx, cancel := context.WithTimeout(ctx, volumeUploadTimeout())
 	resp, err := s.schedd.WriteSandboxVolumeFiles(wctx, req)
 	cancel()
 	// Recorded even as the replica stops: the version is stored.
