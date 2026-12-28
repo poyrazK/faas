@@ -69,6 +69,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
 			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
 			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
+		CREATE TABLE dead_letter_events (source text NOT NULL, source_id uuid NOT NULL, event_payload jsonb NOT NULL);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
@@ -118,7 +119,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql"} {
+		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+		// ADR-20261227160000.
+		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -44,6 +44,7 @@ const (
 	capabilitySourceBuiltin    = "builtin"
 	capabilitySourceAgentTools = "agent_tools"
 	capabilitySourceConnection = "connection"
+	capabilitySourceCaller     = "caller"
 )
 
 // CapabilityTool is one tool the gateway can execute.
@@ -91,6 +92,8 @@ type CatalogCapabilityTool interface {
 // that names no tool the gateway has.
 func capabilitySource(tool CapabilityTool) string {
 	switch tool.(type) {
+	case *callerTool: // sets its own timeout, as a catalog tool does
+		return capabilitySourceCaller
 	case CatalogCapabilityTool:
 		return capabilitySourceAgentTools
 	case *connectionTool:
@@ -186,6 +189,8 @@ type CapabilityGateway struct {
 	Tools []CapabilityTool
 	// Connections are the MCP servers versions connect to. Nil is off.
 	Connections *AgentConnections
+	// CallerTools keeps the calls the account's own code answers. Nil is off.
+	CallerTools AgentCallerToolStore
 	// Results keeps large results out of the answers (amendment 6). Nil
 	// returns every result whole.
 	Results *AgentToolResults
@@ -300,9 +305,11 @@ func capabilityFailure(name string, err error) string {
 	return name + " is temporarily unavailable"
 }
 
-// tools are the gateway's tools and those of the policy's connections.
+// tools are the gateway's tools, those of the policy's connections, and the
+// policy's caller tools.
 func (g *CapabilityGateway) tools(policy *api.AgentCapabilityPolicy) []CapabilityTool {
-	return append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	out := append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	return append(out, callerTools(g.CallerTools, policy, g.ApprovalPoll)...)
 }
 
 // listed are the tools the run may call: switched on, and allowed or

@@ -27744,6 +27744,71 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_caller_answers",
+    "columns": [
+      "account_id",
+      "answered_at",
+      "call_id",
+      "content",
+      "is_error"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_caller_calls",
+    "columns": [
+      "account_id",
+      "answered",
+      "arguments",
+      "closed_at",
+      "created_at",
+      "expires_at",
+      "id",
+      "run_id",
+      "tainted",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_prompt_fix_replays",
+    "columns": [
+      "capped",
+      "changes",
+      "detail",
+      "fix_id",
+      "past_run_id",
+      "position",
+      "replay_run_id",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_prompt_fixes",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "applied_version",
+      "base_version",
+      "budget_millicents",
+      "created_at",
+      "detail",
+      "due_at",
+      "explanation_run_id",
+      "finished_at",
+      "group_id",
+      "id",
+      "opening_at",
+      "prompt",
+      "pull_request_number",
+      "pull_request_url",
+      "state",
+      "untrusted"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_approvals",
     "columns": [
       "account_id",

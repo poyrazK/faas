@@ -75,6 +75,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
 			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
 			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
+		CREATE TABLE dead_letter_events (source text NOT NULL, source_id uuid NOT NULL, event_payload jsonb NOT NULL);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready',
@@ -354,7 +355,9 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
-	"20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql"}
+	"20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+	// ADR-20261227160000.
+	"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
@@ -465,7 +468,7 @@ func TestVersionConstraints(t *testing.T) {
 		"image without run": {Harness: agents.Harness{Image: "x:1"}, PromptTemplate: "p", TimeoutSec: 10},
 		"odd size":          {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", RAMMB: 700, TimeoutSec: 10},
 		"empty prompt":      {Harness: agents.Harness{Preset: "codex"}, TimeoutSec: 10},
-		"long timeout":      {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", TimeoutSec: 3601},
+		"long timeout":      {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", TimeoutSec: 28_801},
 	} {
 		if _, _, err := s.AddVersion(ctx, account, "triage", v, 10); err == nil {
 			t.Errorf("%s: accepted", name)

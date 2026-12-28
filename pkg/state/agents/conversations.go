@@ -949,7 +949,7 @@ func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) err
 	return s.locked(ctx, c.AccountID, func(tx pgx.Tx) error {
 		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
 			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
-			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
+			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
 			if err := erase(ctx, tx, c.ID); err != nil {
 				return fmt.Errorf("remove conversation %s: %w", c.ID, err)
 			}

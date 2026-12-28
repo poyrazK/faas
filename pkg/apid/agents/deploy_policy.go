@@ -55,6 +55,8 @@ func declaredPolicy(a *gregalemanifest.AgentConfig) *api.AgentCapabilityPolicy {
 		}
 		policy.Data.Connections = append(policy.Data.Connections, connection)
 	}
+	// The manifest was validated, so its caller tools decode.
+	policy.CallerTools, _ = a.AgentCallerTools()
 	return policy
 }
 

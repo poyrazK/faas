@@ -35,19 +35,42 @@ func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabil
 		}
 		out.Tools = append(out.Tools, tool)
 	}
+	out.CallerTools = callerTools(policy, allow)
 	return &out
 }
 
-// connections keeps the connection tools a case may use: those it allows, and
-// read-only ones the policy neither holds for a person nor marks sensitive.
+// usable reports whether a case may use a tool outside the gateway's own: one
+// it allows, or a read-only one the policy neither holds for a person nor
+// marks sensitive.
+func usable(policy *api.AgentCapabilityPolicy, name string, allow []string) bool {
+	switch policy.Mode(name) {
+	case api.AgentCapabilityDeny:
+		return false
+	case api.AgentCapabilityAllow:
+		return slices.Contains(allow, name) || !agenttools.Sensitive(policy, name)
+	}
+	return slices.Contains(allow, name)
+}
+
+// callerTools keeps the caller tools a case may use.
+func callerTools(policy *api.AgentCapabilityPolicy, allow []string) []api.AgentCallerTool {
+	var out []api.AgentCallerTool
+	for _, tool := range policy.CallerTools {
+		if usable(policy, tool.Name, allow) {
+			tool.Mode = api.AgentCapabilityAllow
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// connections keeps the connection tools a case may use.
 func connections(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabilityData {
 	var data api.AgentCapabilityData
 	for _, connection := range policy.Connections() {
 		var tools []api.AgentConnectionTool
 		for _, tool := range connection.Tools {
-			name, mode := connection.ToolName(tool.Name), tool.EffectiveMode()
-			if mode == api.AgentCapabilityDeny || !slices.Contains(allow, name) &&
-				(mode != api.AgentCapabilityAllow || agenttools.Sensitive(policy, name)) {
+			if !usable(policy, connection.ToolName(tool.Name), allow) {
 				continue
 			}
 			tool.Mode = api.AgentCapabilityAllow
