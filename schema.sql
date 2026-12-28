@@ -41580,6 +41580,21 @@ CREATE TABLE public.agent_customer_limit_events (
 
 
 --
+-- Name: agent_customer_logins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_logins (
+    account_id uuid NOT NULL,
+    subject_sha256 text NOT NULL,
+    mailbox_sha256 text NOT NULL,
+    tenant_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_logins_mailbox_sha256_check CHECK ((mailbox_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_customer_logins_subject_sha256_check CHECK ((subject_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_customer_schedules; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41626,6 +41641,22 @@ CREATE TABLE public.agent_customer_settings (
     monthly_spend_millicents bigint,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_customer_settings_monthly_spend_millicents_check CHECK (((monthly_spend_millicents >= 0) AND (monthly_spend_millicents <= '1000000000000'::bigint)))
+);
+
+
+--
+-- Name: agent_customer_standing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_standing (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'trial'::text NOT NULL,
+    stripe_customer text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_standing_state_check CHECK ((state = ANY (ARRAY['trial'::text, 'card'::text, 'approved'::text, 'held'::text]))),
+    CONSTRAINT agent_customer_standing_stripe_customer_check CHECK ((stripe_customer ~ '^cus_[A-Za-z0-9]{1,250}$'::text))
 );
 
 
@@ -43577,6 +43608,23 @@ CREATE VIEW public.agent_pool_attempts AS
 
 
 --
+-- Name: agent_public_pages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_public_pages (
+    account_id uuid NOT NULL,
+    slug text NOT NULL,
+    signup_plan_id uuid,
+    signups_per_day integer NOT NULL,
+    auth_app text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_public_pages_auth_app_check CHECK (((octet_length(auth_app) >= 1) AND (octet_length(auth_app) <= 63))),
+    CONSTRAINT agent_public_pages_signups_per_day_check CHECK (((signups_per_day >= 1) AND (signups_per_day <= 1000))),
+    CONSTRAINT agent_public_pages_slug_check CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$'::text))
+);
+
+
+--
 -- Name: agent_resource_locks_ticket_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -44754,6 +44802,29 @@ CREATE TABLE public.agent_seller_pages (
     CONSTRAINT agent_seller_pages_logo_check CHECK (((octet_length(logo) >= 1) AND (octet_length(logo) <= 262144))),
     CONSTRAINT agent_seller_pages_logo_type_check CHECK ((logo_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text]))),
     CONSTRAINT agent_seller_pages_seller_name_check CHECK ((char_length(seller_name) <= 100))
+);
+
+
+--
+-- Name: agent_signup_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_signup_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    email text NOT NULL,
+    subject_sha256 text NOT NULL,
+    mailbox_sha256 text NOT NULL,
+    new_customer boolean NOT NULL,
+    emailed boolean NOT NULL,
+    link_sha256 text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_signup_links_email_check CHECK (((octet_length(email) >= 3) AND (octet_length(email) <= 254))),
+    CONSTRAINT agent_signup_links_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_signup_links_mailbox_sha256_check CHECK ((mailbox_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_signup_links_subject_sha256_check CHECK ((subject_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
 
 
@@ -88388,6 +88459,22 @@ ALTER TABLE ONLY public.agent_customer_limit_events
 
 
 --
+-- Name: agent_customer_logins agent_customer_logins_mailbox_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_mailbox_key UNIQUE (account_id, mailbox_sha256);
+
+
+--
+-- Name: agent_customer_logins agent_customer_logins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_pkey PRIMARY KEY (account_id, subject_sha256);
+
+
+--
 -- Name: agent_customer_schedules agent_customer_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88409,6 +88496,14 @@ ALTER TABLE ONLY public.agent_customer_settings
 
 ALTER TABLE ONLY public.agent_customer_settings
     ADD CONSTRAINT agent_customer_settings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_customer_standing agent_customer_standing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_standing
+    ADD CONSTRAINT agent_customer_standing_pkey PRIMARY KEY (tenant_id);
 
 
 --
@@ -88908,6 +89003,22 @@ ALTER TABLE ONLY public.agent_postgres_exports
 
 
 --
+-- Name: agent_public_pages agent_public_pages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_public_pages agent_public_pages_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_slug_key UNIQUE (slug);
+
+
+--
 -- Name: agent_queue_calls agent_queue_calls_endpoint_id_thread_id_tool_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89337,6 +89448,22 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_signup_links agent_signup_links_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_signup_links
+    ADD CONSTRAINT agent_signup_links_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: agent_signup_links agent_signup_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_signup_links
+    ADD CONSTRAINT agent_signup_links_pkey PRIMARY KEY (id);
 
 
 --
@@ -109075,6 +109202,20 @@ CREATE INDEX agent_customer_limit_events_account_idx ON public.agent_customer_li
 
 
 --
+-- Name: agent_customer_logins_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_logins_created_idx ON public.agent_customer_logins USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_customer_logins_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_logins_tenant_idx ON public.agent_customer_logins USING btree (account_id, tenant_id);
+
+
+--
 -- Name: agent_customer_schedules_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -110297,6 +110438,20 @@ CREATE INDEX agent_sandbox_task_calls_undelivered_idx ON public.agent_sandbox_ta
 --
 
 CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health USING btree (account_id);
+
+
+--
+-- Name: agent_signup_links_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_signup_links_account_idx ON public.agent_signup_links USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_signup_links_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_signup_links_created_idx ON public.agent_signup_links USING btree (created_at);
 
 
 --
@@ -136354,6 +136509,14 @@ ALTER TABLE ONLY public.agent_customer_limit_events
 
 
 --
+-- Name: agent_customer_logins agent_customer_logins_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_customer_schedules agent_customer_schedules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -136391,6 +136554,14 @@ ALTER TABLE ONLY public.agent_customer_settings
 
 ALTER TABLE ONLY public.agent_customer_settings
     ADD CONSTRAINT agent_customer_settings_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_standing agent_customer_standing_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_standing
+    ADD CONSTRAINT agent_customer_standing_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --
@@ -137023,6 +137194,22 @@ ALTER TABLE ONLY public.agent_pool_workers
 
 ALTER TABLE ONLY public.agent_postgres_exports
     ADD CONSTRAINT agent_postgres_exports_artifact_id_fkey FOREIGN KEY (artifact_id) REFERENCES public.agent_artifacts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_public_pages agent_public_pages_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_public_pages agent_public_pages_signup_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_signup_plan_id_fkey FOREIGN KEY (signup_plan_id) REFERENCES public.platform_tenant_plans(id) ON DELETE SET NULL;
 
 
 --
@@ -137695,6 +137882,14 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_domain_fkey FOREIGN KEY (domain) REFERENCES public.custom_domains(domain) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_signup_links agent_signup_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_signup_links
+    ADD CONSTRAINT agent_signup_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

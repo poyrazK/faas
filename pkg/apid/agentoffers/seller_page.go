@@ -50,7 +50,7 @@ func (s *Service) GetSellerPage(w http.ResponseWriter, r *http.Request, acct sta
 		s.fail(w, acct, "agent_seller_page.get", err)
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, s.sellerPageJSON(page))
+	s.writeSellerPage(w, r, acct, page)
 }
 
 // PutSellerPage handles PUT /v1/account/agent-page.
@@ -72,6 +72,11 @@ func (s *Service) PutSellerPage(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, sellerPageDomain(page.Domain))
 		return
 	}
+	public, prob := s.checkPublicPage(r.Context(), acct, body.Public)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	page, err := store.PutAgentSellerPage(r.Context(), acct.ID, page)
 	if errors.Is(err, state.ErrNotFound) {
 		api.WriteProblem(w, sellerPageDomain(body.Domain))
@@ -82,7 +87,11 @@ func (s *Service) PutSellerPage(w http.ResponseWriter, r *http.Request, acct sta
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_seller_page.saved", acct.ID, map[string]any{"domain": page.Domain, "home_url": page.HomeURL})
-	httpkit.WriteJSON(w, http.StatusOK, s.sellerPageJSON(page))
+	if prob := s.savePublicPage(r.Context(), acct, public); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	s.writeSellerPage(w, r, acct, page)
 }
 
 func sellerPageDomain(domain string) *api.Problem {
@@ -182,7 +191,11 @@ func (s *Service) SelfLogo(w http.ResponseWriter, r *http.Request, acct state.Ac
 		noLogo(w)
 		return
 	}
-	raw, kind, err := store.AgentSellerPageLogo(r.Context(), acct.ID)
+	s.serveLogo(w, r, store, acct.ID)
+}
+
+func (s *Service) serveLogo(w http.ResponseWriter, r *http.Request, store state.AgentSellerPageStore, accountID string) {
+	raw, kind, err := store.AgentSellerPageLogo(r.Context(), accountID)
 	if errors.Is(err, state.ErrNotFound) || err == nil && len(raw) == 0 {
 		noLogo(w)
 		return

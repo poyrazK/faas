@@ -96,8 +96,14 @@ type sandboxActivity struct {
 	// holds are vmmd's own guest reads (live stats' fs_usage,
 	// ADR-20261214155209 §2): they fence a pause like a call but are not
 	// the session's activity.
-	holds     int
-	lastEnded time.Time
+	holds int
+	// awakeCancel is set while a keep_awake command holds the session awake
+	// (sandbox_awake.go): activity, but no fence for a pause. hasAwake: the
+	// guest runs such a command, counting now or not.
+	awakeCancel context.CancelFunc
+	awakeAgain  bool
+	hasAwake    atomic.Bool
+	lastEnded   time.Time
 	// diskKick asks the stats sampler for a disk reading as the last call
 	// in flight ends, carrying the release of the quiet-pause fence end
 	// raised, so the idle ladder cannot pause the VM before the read
@@ -321,6 +327,7 @@ func (a *sandboxActivity) beginPause() bool {
 		return false
 	}
 	a.pausing = true
+	a.cutAwakeLocked()
 	return true
 }
 
@@ -336,6 +343,7 @@ func (a *sandboxActivity) beginCuttingPause(ctx context.Context, wait time.Durat
 		return false
 	}
 	a.pausing = true
+	a.cutAwakeLocked()
 	for call := range a.calls {
 		call.cancel(errSandboxCallCut)
 	}
@@ -429,6 +437,9 @@ func (a *sandboxActivity) report() (*vmmdpb.RunSandboxActivity, bool) {
 	}
 	a.dirty = false
 	out := &vmmdpb.RunSandboxActivity{CallsInFlight: int32(a.inFlight)}
+	if a.awakeCancel != nil {
+		out.CallsInFlight++
+	}
 	if !a.lastEnded.IsZero() {
 		out.LastCallEndedUnixMs = a.lastEnded.UnixMilli()
 	}
@@ -608,6 +619,11 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act.stats = s.startSandboxStats(wake, act, true)
 	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
+	if inst.Method != fcvm.WakeColdBoot && wake.ForkedFrom == "" {
+		// A resumed session may bring a keep_awake command along. A fork's
+		// does not count, also when its guest was not told it is one.
+		s.keepAwake(wake.Instance, act)
+	}
 	defer func() {
 		if !detached {
 			s.endSandboxActivity(wake.Instance, act)
@@ -840,6 +856,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				}
 				if refused != nil {
 					ev = refused
+					// The VM runs on, and the pause cut the hold.
+					if act.hasAwake.Load() {
+						s.keepAwake(instance, act) //nolint:contextcheck // the hold outlives this stream message; act.done and a pause end it
+					}
 					break
 				}
 				// The VM is gone: its last records, then paused, end the

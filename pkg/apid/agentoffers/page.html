@@ -28,8 +28,33 @@
     <button id="open" type="button" hidden></button>
   </section>
 
+  <div id="public" hidden>
+    <section id="signup-section" class="card">
+      <h2>Sign up or sign in</h2>
+      <p id="signup-text" class="muted"></p>
+      <form id="signup">
+        <label for="signup-email">Your email</label>
+        <input id="signup-email" type="email" autocomplete="email" maxlength="254" required>
+        <p id="signup-problem" class="error" role="alert" hidden></p>
+        <button type="submit">Email me a link</button>
+      </form>
+      <p id="signup-sent" role="status" hidden></p>
+      <p id="signup-auth" hidden></p>
+    </section>
+    <section id="public-list">
+      <h2>Agents</h2>
+      <div id="public-agents"></div>
+    </section>
+  </div>
+
   <div id="home" hidden>
     <p id="notice" class="card" role="status" hidden></p>
+    <section id="payment-section" class="card" hidden>
+      <h2>Payment</h2>
+      <p id="payment-text"></p>
+      <p id="payment-problem" class="error" role="alert" hidden></p>
+      <button id="save-card" type="button" hidden></button>
+    </section>
     <section id="connections-section" class="card" hidden>
       <h2>Your accounts</h2>
       <p class="muted">Your agents work on these accounts. You sign in at the provider; neither the seller nor the agent sees your password.</p>

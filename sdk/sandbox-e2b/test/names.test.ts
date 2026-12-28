@@ -11,6 +11,12 @@ class FakeNamed {
   created?: Record<string, unknown>;
   patched?: Record<string, unknown>;
   calls: string[] = [];
+  labels: Record<string, string> = {};
+  /** /workspace/.gregale-workspace, when there is one. */
+  mark?: string;
+  refusePorts = false;
+  onRead?: (reads: number) => void;
+  private reads = 0;
   constructor(private state: string, private reused: boolean, private next = 'ready') {}
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
@@ -18,6 +24,21 @@ class FakeNamed {
     const method = init.method ?? 'GET';
     this.calls.push(`${method} ${url.pathname}`);
     const answer = (status: number) => new Response(JSON.stringify(this.view()), { status, headers: { 'Content-Type': 'application/json' } });
+    if (method === 'GET' && url.pathname === '/v1/sandbox-checkpoints/warm') return Response.json({ id: 'k', name: 'warm', state: 'ready', labels: { team: 'a' } });
+    if (url.pathname === `/v1/sandboxes/${ID}/files`) {
+      assert.equal(url.searchParams.get('path'), '.gregale-workspace');
+      if (method === 'PUT') {
+        this.mark = Buffer.from(await new Response(init.body).arrayBuffer()).toString();
+        return Response.json({ path: '.gregale-workspace', size: this.mark.length });
+      }
+      this.onRead?.(++this.reads);
+      return this.mark === undefined ? Response.json({ code: 'sandbox_entry_not_found', status: 404 }, { status: 404 }) : new Response(this.mark);
+    }
+    if (method === 'POST' && url.pathname.endsWith('/ports')) {
+      return this.refusePorts
+        ? Response.json({ code: 'sandbox_port_limit', status: 409 }, { status: 409 })
+        : Response.json({ port: 3000, url: 'https://p3000.preview.test/', visibility: 'private' }, { status: 201 });
+    }
     if (method === 'POST' && url.pathname === '/v1/sandboxes') {
       this.created = JSON.parse(String(init.body));
       return answer(this.reused ? 200 : 201);
@@ -34,7 +55,7 @@ class FakeNamed {
   view() {
     return {
       id: ID, name: 'triage', reused: this.reused || undefined, state: this.state, kind: 'persistent', preset: 'codex', ram_mb: 1024,
-      network: { mode: 'registries' }, idle_timeout_s: 300, expires_at: '2026-12-25T04:00:00Z', created_at: '2026-12-25T00:00:00Z', labels: {},
+      network: { mode: 'registries' }, idle_timeout_s: 300, expires_at: '2026-12-25T04:00:00Z', created_at: '2026-12-25T00:00:00Z', labels: this.labels,
       ...(this.state === 'ready' ? { token: 'sbx', token_expires_at: new Date(Date.now() + 900_000).toISOString() } : {}),
       ...(this.state === 'failed' ? { outcome_code: 'boot_failed' } : {}),
     };
@@ -56,11 +77,42 @@ test('getOrCreate sends the name and resumes a paused session it finds', async (
   assert.deepEqual(fake.patched, { lifetime_s: 90 });
 });
 
-test('getOrCreate closes only a session it started', async () => {
-  for (const reused of [true, false]) {
+// adr: 20261224200000 amendment 2 — another caller may hold a session as soon
+// as there is nothing left to set up in it.
+test('getOrCreate closes only a session it started and was still setting up', async () => {
+  for (const [reused, ports, closed] of [[true, [3000], false], [false, [], false], [false, [3000], true]] as const) {
     const fake = new FakeNamed('starting', reused, 'failed');
-    await assert.rejects(Sandbox.getOrCreate('triage', opts(fake)));
-    assert.equal(fake.calls.includes(`DELETE /v1/sandboxes/${ID}`), !reused);
+    await assert.rejects(Sandbox.getOrCreate('triage', { ...opts(fake), ports: [...ports] }));
+    assert.equal(fake.calls.includes(`DELETE /v1/sandboxes/${ID}`), closed);
   }
+  const refused = new FakeNamed('starting', false);
+  refused.refusePorts = true;
+  await assert.rejects(Sandbox.getOrCreate('triage', { ...opts(refused), ports: [3000] }));
+  assert.ok(refused.calls.includes(`DELETE /v1/sandboxes/${ID}`));
+  assert.equal(refused.mark, undefined);
   await assert.rejects(Sandbox.getOrCreate('', opts(new FakeNamed('ready', true))), /needs a name/);
+});
+
+test('getOrCreate marks a session it has set up, and waits for one another call is setting up', async () => {
+  const made = new FakeNamed('starting', false);
+  await Sandbox.getOrCreate('triage', { ...opts(made), ports: [3000], checkpoint: 'warm' });
+  const labels = made.created?.labels as Record<string, string>;
+  assert.equal(labels.team, 'a', "the checkpoint's labels are kept");
+  assert.ok(made.mark && made.mark === labels['gregale-workspace']);
+
+  const busy = new FakeNamed('ready', true);
+  busy.labels = { 'gregale-workspace': 'aa' };
+  busy.mark = 'old'; // A checkpoint's or snapshot's own.
+  let seen = 0;
+  busy.onRead = (reads) => {
+    seen = reads;
+    if (reads === 3) busy.mark = 'aa';
+  };
+  await Sandbox.getOrCreate('triage', opts(busy));
+  assert.equal(seen, 3);
+
+  const stuck = new FakeNamed('ready', true);
+  stuck.labels = { 'gregale-workspace': 'aa' };
+  await assert.rejects(Sandbox.getOrCreate('triage', { ...opts(stuck), readyTimeoutMs: 300 }), /still being set up/);
+  assert.ok(!stuck.calls.includes(`DELETE /v1/sandboxes/${ID}`));
 });

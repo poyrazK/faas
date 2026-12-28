@@ -151,6 +151,7 @@ func TestCustomerRefusals(t *testing.T) {
 		{agentstore.ErrPlanExcludesAgent, http.StatusForbidden, api.CodeAgentNotInPlan, true},
 		{agentstore.ErrCustomerStartsPaused, http.StatusConflict, api.CodeAgentStartsPaused, false},
 		{agentstore.ErrTenantSpendHeld, http.StatusPaymentRequired, api.CodeAgentSpendHeld, false},
+		{agentstore.ErrCustomerPaymentRequired, http.StatusPaymentRequired, api.CodeAgentPaymentRequired, false},
 		{agentstore.ErrCustomerStartOff, http.StatusNotFound, api.CodeAgentOfferNotFound, false},
 		{agentstore.ErrNotFound, http.StatusNotFound, api.CodeAgentOfferNotFound, false},
 		{agentstore.ErrDeliveryCheckoutMissing, http.StatusConflict, api.CodeAgentUnavailable, false},
