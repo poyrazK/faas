@@ -39,7 +39,9 @@ type MissionWork struct {
 	Kind     string
 	Queue    string // jobs only
 	Units    int
-	// MaxMillicents is the most a marketplace call can cost.
+	// MarketCallID names a marketplace call before it is made, and
+	// MaxMillicents is the most it can cost.
+	MarketCallID  string
 	MaxMillicents int64
 }
 
@@ -97,12 +99,13 @@ func (s *Store) ReserveMissionWork(ctx context.Context, w MissionWork, now time.
 		var r sqlc.AgentMissionWork
 		if prior.ID.Valid {
 			r, err = s.q.ReserveAgentMissionWorkAgain(ctx, tx, sqlc.ReserveAgentMissionWorkAgainParams{ID: prior.ID,
-				Units: int32(w.Units), CreatedAt: eventTime(now)})
+				Units: int32(w.Units), MaxMillicents: w.MaxMillicents, CreatedAt: eventTime(now)})
 		} else {
 			r, err = s.q.InsertAgentMissionWork(ctx, tx, sqlc.InsertAgentMissionWorkParams{MissionID: member.MissionID, Kind: w.Kind,
 				EndpointID: member.EndpointID, ThreadID: member.ThreadID, CallID: w.CallID, AppID: member.AppID, App: app.Slug,
 				Depth: member.Depth, Lineage: member.Lineage, Units: int32(w.Units), Queue: w.Queue, IssuedAt: eventTime(w.IssuedAt),
-				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision, CreatedAt: eventTime(now)})
+				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision, CreatedAt: eventTime(now),
+				MarketCallID: eventID(w.MarketCallID), MaxMillicents: w.MaxMillicents})
 		}
 		id = r.ID.String()
 		return err

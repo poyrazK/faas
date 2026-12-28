@@ -29,7 +29,7 @@ const (
 // Market is the marketplace as hosted agents use it.
 type Market interface {
 	InUse() bool
-	AgentSearch(ctx context.Context, b market.Buyer, q marketstore.Search) ([]market.AgentService, error)
+	AgentSearch(ctx context.Context, b market.Buyer, q marketstore.Search) ([]market.AgentService, int, error)
 	AgentService(ctx context.Context, b market.Buyer, address string) (market.AgentService, error)
 	AgentQuote(ctx context.Context, b market.Buyer, address string) (int64, error)
 	AgentCall(ctx context.Context, b market.Buyer, callID, address string, input json.RawMessage) (api.MarketCall, []byte, error)
@@ -113,10 +113,12 @@ type marketSummary struct {
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
 	// CallWith is the tool that uses the service.
-	CallWith    string              `json:"call_with,omitempty"`
-	Agent       string              `json:"agent,omitempty"`
-	Skill       string              `json:"skill,omitempty"`
-	Price       api.MarketPrice     `json:"price"`
+	CallWith string          `json:"call_with,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	Skill    string          `json:"skill,omitempty"`
+	Price    api.MarketPrice `json:"price"`
+	// PriceByTool means single tools have prices of their own.
+	PriceByTool bool                `json:"price_differs_by_tool,omitempty"`
 	MostPerCall int64               `json:"most_per_call_millicents"`
 	Measures    *api.MarketMeasures `json:"last_30_days,omitempty"`
 	Enabled     bool                `json:"enabled"`
@@ -126,12 +128,13 @@ type marketSummary struct {
 
 type marketDetail struct {
 	marketSummary
-	Tools         []string        `json:"tools,omitempty"`
-	DataStatement string          `json:"data_statement"`
-	InputSchema   json.RawMessage `json:"input_schema,omitempty"`
-	ExampleInput  json.RawMessage `json:"example_input,omitempty"`
-	ExampleOutput json.RawMessage `json:"example_output,omitempty"`
-	Omitted       []string        `json:"omitted_too_long,omitempty"`
+	Tools         []string         `json:"tools,omitempty"`
+	ToolPrices    map[string]int64 `json:"tool_prices_millicents,omitempty"`
+	DataStatement string           `json:"data_statement"`
+	InputSchema   json.RawMessage  `json:"input_schema,omitempty"`
+	ExampleInput  json.RawMessage  `json:"example_input,omitempty"`
+	ExampleOutput json.RawMessage  `json:"example_output,omitempty"`
+	Omitted       []string         `json:"omitted_too_long,omitempty"`
 }
 
 func summarizeService(s market.AgentService) marketSummary {
@@ -149,6 +152,8 @@ func summarizeService(s market.AgentService) marketSummary {
 		out.Enabled, out.Left, out.Price = true, &left, e.Price
 		out.MostPerCall = pricing.Price(e.Price).Highest()
 	}
+	// Up to 64 prices do not fit a summary.
+	out.PriceByTool, out.Price.Tools = len(out.Price.Tools) > 0, nil
 	return out
 }
 
@@ -179,51 +184,73 @@ func (h *Handler) marketSearch(ctx context.Context, g CallbackToken, inv rapInvo
 		}
 		return describeService(g, inv, s)
 	}
-	found, err := h.Market.AgentSearch(ctx, b, marketstore.Search{Text: args.Query, Category: args.Category})
+	found, next, err := h.Market.AgentSearch(ctx, b, marketstore.Search{Text: args.Query, Category: args.Category, Offset: args.Offset, Limit: api.MarketAgentSearchPage})
 	if err != nil {
 		return "", err
 	}
-	rest := found[min(args.Offset, len(found)):]
-	for n := min(len(rest), api.MarketAgentSearchPage); n >= 0; n-- {
+	return searchPage(g, inv, found, next)
+}
+
+// searchPage is as many of the services as one tool result holds. next is the
+// offset after all of them, or 0 at the end.
+func searchPage(g CallbackToken, inv rapInvocation, found []market.AgentService, next int) (string, error) {
+	for n := len(found); ; n-- {
 		page := struct {
 			Services []marketSummary `json:"services"`
 			Next     int             `json:"next_offset,omitempty"`
-		}{Services: make([]marketSummary, n)}
-		for i, s := range rest[:n] {
+		}{Services: make([]marketSummary, n), Next: next}
+		for i, s := range found[:n] {
 			page.Services[i] = summarizeService(s)
 		}
-		if n < len(rest) {
-			page.Next = args.Offset + n
+		if n < len(found) {
+			page.Next = found[n-1].Next
 		}
-		if text, ok := fits(g, inv, page); ok && (n > 0 || len(rest) == 0) {
+		if text, ok := fits(g, inv, page); ok {
 			return text, nil
 		}
+		if n <= 1 {
+			return "", errors.New("one marketplace service exceeds a tool result")
+		}
 	}
-	return "", errors.New("one marketplace service exceeds a tool result")
 }
 
-// describeService leaves out what makes the answer too long, longest use
-// first: the examples, then the schema, then the data statement's end.
+// describeService leaves out what makes the answer too long: prices of single
+// tools and the example output first. Then it keeps the schema or, if only
+// that fits, the example input.
 func describeService(g CallbackToken, inv rapInvocation, s market.AgentService) (string, error) {
-	d := marketDetail{marketSummary: summarizeService(s), Tools: s.Content.Tools, DataStatement: s.Content.DataStatement,
+	whole := marketDetail{marketSummary: summarizeService(s), Tools: s.Content.Tools, ToolPrices: s.Price.Tools, DataStatement: s.Content.DataStatement,
 		InputSchema: s.Content.InputSchema, ExampleInput: s.Content.ExampleInput, ExampleOutput: s.Content.ExampleOutput}
-	drop := []func(){
-		func() { d.ExampleOutput, d.Omitted = nil, append(d.Omitted, "example_output") },
-		func() { d.ExampleInput, d.Omitted = nil, append(d.Omitted, "example_input") },
-		func() { d.InputSchema, d.Omitted = nil, append(d.Omitted, "input_schema") },
-		func() { d.DataStatement = clip(d.DataStatement, 500) },
-		func() { d.Tools, d.Omitted = nil, append(d.Omitted, "tools") },
+	if s.Enabled != nil && s.Enabled.Available {
+		whole.ToolPrices = s.Enabled.Price.Tools
 	}
-	for i := 0; ; i++ {
-		text, ok := fits(g, inv, d)
-		if ok {
+	const prices, output, input, schema, tools = "tool_prices_millicents", "example_output", "example_input", "input_schema", "tools"
+	for _, omit := range [][]string{nil, {prices}, {prices, output}, {prices, output, input}, {prices, output, schema},
+		{prices, output, input, schema}, {prices, output, input, schema, tools}} {
+		d := whole
+		for _, field := range omit {
+			had := false
+			switch field {
+			case prices:
+				had, d.ToolPrices = len(d.ToolPrices) > 0, nil
+			case output:
+				had, d.ExampleOutput = len(d.ExampleOutput) > 0, nil
+			case input:
+				had, d.ExampleInput = len(d.ExampleInput) > 0, nil
+			case schema:
+				had, d.InputSchema = len(d.InputSchema) > 0, nil
+				d.DataStatement = clip(d.DataStatement, 500)
+			case tools:
+				had, d.Tools = len(d.Tools) > 0, nil
+			}
+			if had {
+				d.Omitted = append(d.Omitted, field)
+			}
+		}
+		if text, ok := fits(g, inv, d); ok {
 			return text, nil
 		}
-		if i == len(drop) {
-			return "", fmt.Errorf("marketplace service %s exceeds a tool result", s.Address)
-		}
-		drop[i]()
 	}
+	return "", fmt.Errorf("marketplace service %s exceeds a tool result", s.Address)
 }
 
 type marketCallArgs struct {
@@ -273,10 +300,11 @@ func (h *Handler) marketCall(ctx context.Context, g CallbackToken, inv rapInvoca
 		return "", err
 	}
 	c, refusal, err := h.Market.AgentCall(ctx, b, marketCallID(g, inv), args.Service, args.Input)
+	// A call that was made is the mission's even if its answer was not read.
+	noteMissionWork(ctx, c.ID)
 	if err != nil {
 		return "", err
 	}
-	noteMissionWork(ctx, c.ID)
 	return describeCall(g, inv, c, refusal, 0)
 }
 

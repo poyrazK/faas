@@ -49,6 +49,8 @@ func refused(format string, args ...any) error { return &Refused{fmt.Sprintf(for
 type AgentService struct {
 	api.MarketService
 	Enabled *api.MarketSubscription
+	// Next is the search offset after this service.
+	Next int
 }
 
 // InUse reports whether any service was ever listed. Until then nothing
@@ -82,25 +84,29 @@ func (h *Handler) enabled(ctx context.Context, orgID string) (map[string]*api.Ma
 	return out, nil
 }
 
-// AgentSearch returns the services that match, most used first.
-func (h *Handler) AgentSearch(ctx context.Context, b Buyer, q marketstore.Search) ([]AgentService, error) {
+// AgentSearch returns up to q.Limit services that match, most used first, and
+// the offset to continue from, or 0 at the end.
+func (h *Handler) AgentSearch(ctx context.Context, b Buyer, q marketstore.Search) ([]AgentService, int, error) {
 	b, err := h.buyer(ctx, b)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	enabled, err := h.enabled(ctx, b.OrgID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	found, err := h.search(ctx, q)
+	found, read, err := h.search(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make([]AgentService, len(found))
 	for i, s := range found {
-		out[i] = AgentService{MarketService: s, Enabled: enabled[s.Address]}
+		out[i] = AgentService{MarketService: s.MarketService, Enabled: enabled[s.Address], Next: s.at + 1}
 	}
-	return out, nil
+	if read < q.Limit {
+		return out, 0, nil
+	}
+	return out, q.Offset + read, nil
 }
 
 // AgentService returns one service.
@@ -173,7 +179,8 @@ func (h *Handler) AgentQuote(ctx context.Context, b Buyer, address string) (int6
 }
 
 // AgentCall calls a route service and waits a while for its answer. Repeating
-// a call ID never pays twice: it returns that call.
+// a call ID never pays twice: it returns that call. An error that comes with a
+// call means the call was made and only its answer could not be read.
 func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address string, input json.RawMessage) (api.MarketCall, []byte, error) {
 	b, err := h.buyer(ctx, b)
 	if err != nil {
@@ -187,10 +194,13 @@ func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address string
 	if err != nil && !errors.Is(err, marketstore.ErrNotFound) {
 		return api.MarketCall{}, nil, err
 	}
-	jobID, err := h.startCall(ctx, b, callID, address, input, repeated)
-	if no := (*Refused)(nil); repeated && errors.As(err, &no) {
-		// The service was withdrawn after the call started.
-		return before.API(), nil, nil
+	// The job keeps the request it was made with, whatever the listing says now.
+	jobID, err := "", marketstore.ErrNotFound
+	if repeated {
+		jobID, err = h.Store.CallJob(ctx, callID)
+	}
+	if errors.Is(err, marketstore.ErrNotFound) {
+		jobID, err = h.startCall(ctx, b, callID, address, input, repeated)
 	}
 	if err != nil {
 		return api.MarketCall{}, nil, err
@@ -198,15 +208,24 @@ func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address string
 	if h.WaitJob != nil {
 		h.WaitJob(ctx, jobID)
 	}
-	return h.AgentResult(ctx, b, callID)
+	c, refusal, err := h.AgentResult(ctx, b, callID)
+	if err != nil {
+		return api.MarketCall{ID: callID, State: "running"}, nil, err
+	}
+	return c, refusal, nil
 }
 
+// startCall reserves the call, unless an earlier attempt did, and stores its
+// job. A call without a job releases its reservation.
 func (h *Handler) startCall(ctx context.Context, b Buyer, callID, address string, input json.RawMessage, reserved bool) (string, error) {
 	o, err := h.offer(ctx, b, address)
-	if err != nil {
-		return "", err
+	var job Job
+	if err == nil {
+		job, err = agentJob(o, callID, input)
 	}
-	job, err := agentJob(o, callID, input)
+	if no := (*Refused)(nil); reserved && errors.As(err, &no) {
+		h.releaseCall(ctx, callID)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -220,16 +239,29 @@ func (h *Handler) startCall(ctx context.Context, b Buyer, callID, address string
 		}
 	}
 	id, err := h.StartJob(ctx, job)
-	if err == nil || reserved {
-		// An earlier attempt may have stored the job, so its call stays open.
-		return id, err
+	if err == nil {
+		return id, nil
 	}
-	free, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.MarketStoreTimeout)
+	// The job may be stored although the request that stored it failed.
+	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.MarketStoreTimeout)
 	defer cancel()
-	if _, serr := h.Store.Settle(free, callID, marketstore.Result{Outcome: market.Platform}, h.now()); serr != nil {
-		h.Log.Warn("release a marketplace call that did not start", "call_id", callID, "err", serr)
+	stored, jerr := h.Store.CallJob(read, callID)
+	switch {
+	case jerr == nil:
+		return stored, nil
+	case errors.Is(jerr, marketstore.ErrNotFound):
+		h.releaseCall(ctx, callID)
 	}
 	return "", err
+}
+
+// releaseCall frees the reservation of a call that did not start.
+func (h *Handler) releaseCall(ctx context.Context, callID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.MarketStoreTimeout)
+	defer cancel()
+	if _, err := h.Store.Settle(ctx, callID, marketstore.Result{Outcome: market.Platform}, h.now()); err != nil {
+		h.Log.Warn("release a marketplace call that did not start", "call_id", callID, "err", err)
+	}
 }
 
 func agentJob(o offer, callID string, input json.RawMessage) (Job, error) {

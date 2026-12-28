@@ -113,7 +113,7 @@ func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv ra
 	}
 	owner := agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID,
 		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion}
-	most := int64(0)
+	most, call := int64(0), ""
 	if kind == agentstore.MissionWorkMarket {
 		var ok bool
 		var err error
@@ -122,9 +122,10 @@ func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv ra
 		} else if !ok {
 			return handle, nil // the tool refuses it, so nothing starts
 		}
+		call = marketCallID(g, inv)
 	}
 	id, err := store.ReserveMissionWork(ctx, agentstore.MissionWork{Owner: owner, IssuedAt: g.IssuedAt, CallID: inv.ID,
-		Kind: kind, Queue: queue, Units: units, MaxMillicents: most}, h.now())
+		Kind: kind, Queue: queue, Units: units, MarketCallID: call, MaxMillicents: most}, h.now())
 	var refusal *agentstore.MissionRefusal
 	switch {
 	case errors.As(err, &refusal):

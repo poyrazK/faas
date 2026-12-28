@@ -464,10 +464,10 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, acct state
 }
 
 // Sweep settles ended jobs, releases reservations whose call never settled and
-// notes whether the marketplace is in use. Replicas may run it
-// at the same time.
+// notes whether the marketplace is in use. Replicas may run it at the same
+// time.
 func (h *Handler) Sweep(ctx context.Context) {
-	if used, err := h.Store.HostInUse(ctx); err != nil {
+	if used, err := h.Store.AnyListed(ctx); err != nil {
 		h.Log.Warn("check whether the marketplace is in use", "err", err)
 	} else {
 		h.inUse.Store(used)

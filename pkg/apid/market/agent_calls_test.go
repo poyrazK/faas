@@ -88,3 +88,61 @@ func TestAgentCallsByKind(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A retried call whose job was never stored starts it, or frees its money. A
+// job that was stored runs, even if storing it reported an error.
+func TestAgentCallRetries(t *testing.T) {
+	h := newHandler(t)
+	if _, err := h.Store.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := h.Store.Publish(t.Context(), marketstore.Publication{AccountID: seller, App: "docs", Name: "rates", Kind: market.KindRoute,
+		Content: []byte(`{"title":"Rates","summary":"Rates","method":"POST","path":"/rates","data_statement":"None."}`),
+		Price:   market.Price{Model: market.PerCall, Millicents: 1000}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Store.Subscribe(t.Context(), p.ListingID, buyer, org, "", 10_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Store.GrantCredit(t.Context(), uuid.NewString(), buyer, "", "test", 10_000); err != nil {
+		t.Fatal(err)
+	}
+	b := apidmarket.Buyer{AccountID: buyer, OrgID: org}
+	reserved := func(want int64) {
+		t.Helper()
+		if got, err := h.Store.Balance(t.Context(), buyer); err != nil || got.Reserved != want {
+			t.Fatalf("%+v, want %d reserved (%v)", got, want, err)
+		}
+	}
+	reserve := func() string {
+		t.Helper()
+		id, now := uuid.NewString(), time.Now()
+		terms, err := h.Store.Terms(t.Context(), org, p.ListingID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Store.Reserve(t.Context(), id, terms, "", now, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		reserved(1000)
+		return id
+	}
+	// The host stopped after it reserved, and now the queue is full.
+	id := reserve()
+	busy := &apidmarket.Refused{Reason: "busy"}
+	h.StartJob = func(context.Context, apidmarket.Job) (string, error) { return "", busy }
+	if _, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", nil); !errors.Is(err, busy) {
+		t.Fatalf("a call that never started: %v", err)
+	}
+	reserved(0)
+	// As before, but the service was withdrawn meanwhile.
+	id = reserve()
+	if err := h.Store.Unpublish(t.Context(), seller, "rates"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", nil); err == nil {
+		t.Fatal("called a withdrawn service")
+	}
+	reserved(0)
+}

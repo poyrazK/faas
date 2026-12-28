@@ -74,6 +74,17 @@ func (q *Queries) AgentOffersSkill(ctx context.Context, db DBTX, arg AgentOffers
 	return column_1, err
 }
 
+const anyListed = `-- name: AnyListed :one
+SELECT EXISTS (SELECT 1 FROM market_listings)::boolean AS listed
+`
+
+func (q *Queries) AnyListed(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, anyListed)
+	var listed bool
+	err := row.Scan(&listed)
+	return listed, err
+}
+
 const balance = `-- name: Balance :one
 SELECT balance_millicents, reserved_millicents FROM market_balances WHERE account_id=$1::text::uuid
 `
@@ -1066,14 +1077,17 @@ func (q *Queries) LockPublisher(ctx context.Context, db DBTX, accountID string) 
 
 const missionSpend = `-- name: MissionSpend :many
 WITH paid AS (
- SELECT t.handoff_id AS call_id, t.app_id, m.account_id AS payer FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id
+ SELECT t.handoff_id AS call_id, t.app_id, m.account_id AS payer, NULL::text AS caller, 0::bigint AS admitted
+  FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id
   WHERE t.mission_id=$1::text::uuid AND t.handoff_id IS NOT NULL
  UNION
- SELECT ref::uuid, NULL::uuid, NULL::uuid FROM agent_mission_work w, unnest(w.refs) AS ref
-  WHERE w.mission_id=$1::text::uuid AND w.kind='market' AND w.state='started')
-SELECT COALESCE(a.slug,'')::text AS app, sum(CASE WHEN c.state='reserved' THEN c.reserved_millicents WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
- FROM paid JOIN market_calls c ON c.id=paid.call_id AND (paid.payer IS NULL OR c.buyer_account_id=paid.payer)
- LEFT JOIN market_listings l ON l.id=c.listing_id LEFT JOIN apps a ON a.id=COALESCE(paid.app_id,l.app_id) GROUP BY 1 ORDER BY 1
+ SELECT w.market_call_id, NULL::uuid, NULL::uuid, w.app, CASE WHEN w.state='reserved' THEN w.max_millicents ELSE 0 END
+  FROM agent_mission_work w WHERE w.mission_id=$1::text::uuid AND w.market_call_id IS NOT NULL)
+SELECT COALESCE(a.slug,paid.caller,'')::text AS app, sum(CASE WHEN c.id IS NULL THEN paid.admitted WHEN c.state='reserved' THEN c.reserved_millicents
+  WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
+ FROM paid LEFT JOIN market_calls c ON c.id=paid.call_id AND (paid.payer IS NULL OR c.buyer_account_id=paid.payer)
+ LEFT JOIN market_listings l ON l.id=c.listing_id LEFT JOIN apps a ON a.id=COALESCE(paid.app_id,l.app_id)
+ WHERE c.id IS NOT NULL OR paid.admitted>0 GROUP BY 1 ORDER BY 1
 `
 
 type MissionSpendRow struct {
@@ -1083,7 +1097,9 @@ type MissionSpendRow struct {
 
 // What a mission's own account paid or reserved here, by the app that did
 // the work: handoffs to sold skills, and services its members called. Its
-// outside members pay for their own.
+// outside members pay for their own. A member's call that is admitted but not
+// yet made counts at its highest price. One statement reads both, so a call
+// made meanwhile is never missed.
 func (q *Queries) MissionSpend(ctx context.Context, db DBTX, missionID string) ([]MissionSpendRow, error) {
 	rows, err := db.Query(ctx, missionSpend, missionID)
 	if err != nil {
@@ -1432,13 +1448,14 @@ SELECT l.id::text AS id, l.account_id::text AS account_id, p.handle, p.display_n
  WHERE l.state='published' AND ($1::text='' OR l.kind=$1::text)
  AND ($2::text='' OR r.content->>'category'=$2::text)
  AND strpos(lower(p.handle||'/'||l.name||' '||COALESCE(r.content->>'title','')||' '||COALESCE(r.content->>'summary','')), lower($3::text))>0
- ORDER BY buyers DESC, p.handle, l.name LIMIT $4
+ ORDER BY buyers DESC, p.handle, l.name LIMIT $5 OFFSET $4
 `
 
 type SearchListingsParams struct {
 	Kind     string
 	Category string
 	Q        string
+	SkipRows int32
 	MaxRows  int32
 }
 
@@ -1461,6 +1478,7 @@ func (q *Queries) SearchListings(ctx context.Context, db DBTX, arg SearchListing
 		arg.Kind,
 		arg.Category,
 		arg.Q,
+		arg.SkipRows,
 		arg.MaxRows,
 	)
 	if err != nil {
@@ -1700,6 +1718,17 @@ func (q *Queries) SoldSkills(ctx context.Context, db DBTX, arg SoldSkillsParams)
 		return nil, err
 	}
 	return items, nil
+}
+
+const storedCallJob = `-- name: StoredCallJob :one
+SELECT i.id::text AS id FROM market_call_jobs j JOIN invocations i ON i.id=j.invocation_id WHERE j.call_id=$1::text::uuid
+`
+
+func (q *Queries) StoredCallJob(ctx context.Context, db DBTX, callID string) (string, error) {
+	row := db.QueryRow(ctx, storedCallJob, callID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const subscriptionTerms = `-- name: SubscriptionTerms :one

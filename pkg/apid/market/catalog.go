@@ -26,24 +26,34 @@ func (h *Handler) SearchServices(w http.ResponseWriter, r *http.Request, _ state
 		api.WriteProblem(w, api.ErrValidation("q takes up to 200 bytes, category up to 63 and kind is route, mcp or agent"))
 		return
 	}
-	services, err := h.search(r.Context(), search)
+	found, _, err := h.search(r.Context(), search)
 	if err != nil {
 		h.problem(w, "service", err)
 		return
 	}
+	services := make([]api.MarketService, len(found))
+	for i, f := range found {
+		services[i] = f.MarketService
+	}
 	httpkit.WriteJSON(w, http.StatusOK, api.MarketServiceList{Items: services})
 }
 
+// foundService is a service and its place among all that match.
+type foundService struct {
+	api.MarketService
+	at int
+}
+
 // search returns the services that match and whose publisher is in the
-// release.
-func (h *Handler) search(ctx context.Context, q marketstore.Search) ([]api.MarketService, error) {
+// release, and how many of any publisher it read.
+func (h *Handler) search(ctx context.Context, q marketstore.Search) ([]foundService, int, error) {
 	entries, err := h.Store.Search(ctx, q, h.now())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	out := make([]api.MarketService, 0, len(entries))
+	out := make([]foundService, 0, len(entries))
 	released := map[string]bool{}
-	for _, e := range entries {
+	for i, e := range entries {
 		on, seen := released[e.AccountID]
 		if !seen {
 			on = h.released(ctx, e.AccountID)
@@ -54,11 +64,11 @@ func (h *Handler) search(ctx context.Context, q marketstore.Search) ([]api.Marke
 		}
 		service, err := h.serviceAPI(e.Listing, e.Measures)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		out = append(out, service)
+		out = append(out, foundService{MarketService: service, at: q.Offset + i})
 	}
-	return out, nil
+	return out, len(entries), nil
 }
 
 // GetService handles GET /v1/market/services/{publisher}/{name}.

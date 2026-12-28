@@ -56,10 +56,11 @@ type AgentMissionThread struct {
 }
 
 type AgentMissionWork struct {
-	MissionID pgtype.UUID
-	Kind      string
-	State     string
-	Refs      []string
+	MissionID     pgtype.UUID
+	App           string
+	State         string
+	MarketCallID  pgtype.UUID
+	MaxMillicents int64
 }
 
 type App struct {

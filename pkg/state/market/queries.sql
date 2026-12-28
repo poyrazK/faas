@@ -246,6 +246,12 @@ SELECT l.app_id::text AS app_id, (r.content->>'method')::text AS method, (r.cont
 -- that is no longer sold. The host does not serve agents.
 SELECT EXISTS (SELECT 1 FROM market_listings WHERE kind<>'agent')::boolean AS in_use;
 
+-- name: AnyListed :one
+SELECT EXISTS (SELECT 1 FROM market_listings)::boolean AS listed;
+
+-- name: StoredCallJob :one
+SELECT i.id::text AS id FROM market_call_jobs j JOIN invocations i ON i.id=j.invocation_id WHERE j.call_id=sqlc.arg(call_id)::text::uuid;
+
 -- name: InsertCallJob :exec
 -- The row is written before the job is stored. A call that ended without
 -- storing its job, because the queue was full, gives the job to the next one.
@@ -330,16 +336,21 @@ SELECT c.id::text AS id, h.state FROM market_calls c JOIN agent_handoffs h ON h.
 -- name: MissionSpend :many
 -- What a mission's own account paid or reserved here, by the app that did
 -- the work: handoffs to sold skills, and services its members called. Its
--- outside members pay for their own.
+-- outside members pay for their own. A member's call that is admitted but not
+-- yet made counts at its highest price. One statement reads both, so a call
+-- made meanwhile is never missed.
 WITH paid AS (
- SELECT t.handoff_id AS call_id, t.app_id, m.account_id AS payer FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id
+ SELECT t.handoff_id AS call_id, t.app_id, m.account_id AS payer, NULL::text AS caller, 0::bigint AS admitted
+  FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id
   WHERE t.mission_id=sqlc.arg(mission_id)::text::uuid AND t.handoff_id IS NOT NULL
  UNION
- SELECT ref::uuid, NULL::uuid, NULL::uuid FROM agent_mission_work w, unnest(w.refs) AS ref
-  WHERE w.mission_id=sqlc.arg(mission_id)::text::uuid AND w.kind='market' AND w.state='started')
-SELECT COALESCE(a.slug,'')::text AS app, sum(CASE WHEN c.state='reserved' THEN c.reserved_millicents WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
- FROM paid JOIN market_calls c ON c.id=paid.call_id AND (paid.payer IS NULL OR c.buyer_account_id=paid.payer)
- LEFT JOIN market_listings l ON l.id=c.listing_id LEFT JOIN apps a ON a.id=COALESCE(paid.app_id,l.app_id) GROUP BY 1 ORDER BY 1;
+ SELECT w.market_call_id, NULL::uuid, NULL::uuid, w.app, CASE WHEN w.state='reserved' THEN w.max_millicents ELSE 0 END
+  FROM agent_mission_work w WHERE w.mission_id=sqlc.arg(mission_id)::text::uuid AND w.market_call_id IS NOT NULL)
+SELECT COALESCE(a.slug,paid.caller,'')::text AS app, sum(CASE WHEN c.id IS NULL THEN paid.admitted WHEN c.state='reserved' THEN c.reserved_millicents
+  WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
+ FROM paid LEFT JOIN market_calls c ON c.id=paid.call_id AND (paid.payer IS NULL OR c.buyer_account_id=paid.payer)
+ LEFT JOIN market_listings l ON l.id=c.listing_id LEFT JOIN apps a ON a.id=COALESCE(paid.app_id,l.app_id)
+ WHERE c.id IS NOT NULL OR paid.admitted>0 GROUP BY 1 ORDER BY 1;
 
 -- name: SearchListings :many
 -- With q empty every service matches. The most used come first.
@@ -351,7 +362,7 @@ SELECT l.id::text AS id, l.account_id::text AS account_id, p.handle, p.display_n
  WHERE l.state='published' AND (sqlc.arg(kind)::text='' OR l.kind=sqlc.arg(kind)::text)
  AND (sqlc.arg(category)::text='' OR r.content->>'category'=sqlc.arg(category)::text)
  AND strpos(lower(p.handle||'/'||l.name||' '||COALESCE(r.content->>'title','')||' '||COALESCE(r.content->>'summary','')), lower(sqlc.arg(q)::text))>0
- ORDER BY buyers DESC, p.handle, l.name LIMIT sqlc.arg(max_rows);
+ ORDER BY buyers DESC, p.handle, l.name LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
 
 -- name: ListingMeasures :many
 -- How the listings' settled calls went. Calls the platform lost say nothing

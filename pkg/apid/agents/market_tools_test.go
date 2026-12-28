@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -68,7 +69,11 @@ func newShop(t *testing.T, limit int64) *shopFixture {
 			}
 			id := uuid.NewSHA1(uuid.Nil, []byte(job.CallID)).String()
 			shop.jobs = append(shop.jobs, job)
-			return id, job.Attach(ctx, id)
+			if err := job.Attach(ctx, id); err != nil {
+				return "", err
+			}
+			shop.finish(t, id, "pending", "null")
+			return id, nil
 		},
 		WaitJob: func(_ context.Context, id string) {
 			if shop.answer != nil {
@@ -146,7 +151,7 @@ func TestMarketSearchTool(t *testing.T) {
 		!strings.Contains(text, "Nothing is stored.") {
 		t.Fatal(text)
 	}
-	if text := f.call(t, "worker", "market_search", "long", map[string]any{"service": "partner-co/extract"}); !strings.Contains(text, `"omitted_too_long":["example_output","example_input","input_schema"]`) {
+	if text := f.call(t, "worker", "market_search", "long", map[string]any{"service": "partner-co/extract"}); !strings.Contains(text, `"omitted_too_long":["input_schema"]`) || !strings.Contains(text, `"example_input":{"a":1}`) {
 		t.Fatal(text)
 	}
 	if text := f.call(t, "worker", "market_search", "none", map[string]any{"service": "partner-co/nothing"}); !strings.Contains(text, "No service has the address") {
@@ -157,8 +162,8 @@ func TestMarketSearchTool(t *testing.T) {
 // More services than fit one result come in pages that lose none.
 func TestMarketSearchPages(t *testing.T) {
 	f := newShop(t, 0)
-	for i := range 14 {
-		f.publish(t, "service-"+string(rune('a'+i)), `{"title":"Service","summary":"`+strings.Repeat("s", 280)+`","method":"POST","path":"/x","data_statement":"None."}`)
+	for i := range 59 {
+		f.publish(t, fmt.Sprintf("service-%02d", i), `{"title":"Service","summary":"`+strings.Repeat("s", 280)+`","method":"POST","path":"/x","data_statement":"None."}`)
 	}
 	seen, offset := map[string]bool{}, 0
 	for page := 0; ; page++ {
@@ -166,7 +171,7 @@ func TestMarketSearchPages(t *testing.T) {
 			Services []struct{ Service string }
 			Next     int `json:"next_offset"`
 		}
-		text := f.call(t, "worker", "market_search", "page-"+string(rune('a'+page)), map[string]any{"offset": offset})
+		text := f.call(t, "worker", "market_search", fmt.Sprintf("page-%d", page), map[string]any{"offset": offset})
 		if err := json.Unmarshal([]byte(text), &out); err != nil || len(out.Services) == 0 {
 			t.Fatalf("page %d: %s", page, text)
 		}
@@ -177,8 +182,49 @@ func TestMarketSearchPages(t *testing.T) {
 			break
 		}
 	}
-	if len(seen) != 15 {
-		t.Fatalf("saw %d of 15 services", len(seen))
+	if len(seen) != 60 {
+		t.Fatalf("saw %d of 60 services", len(seen))
+	}
+}
+
+// Prices of single tools do not fit a summary, and must not break a page.
+func TestMarketSearchManyToolPrices(t *testing.T) {
+	f := newShop(t, 0)
+	price := market.Price{Model: market.PerCall, Millicents: pagePrice, Tools: map[string]int64{}}
+	var tools []string
+	for i := range 64 {
+		name := fmt.Sprintf("%s_%02d", strings.Repeat("t", 60), i)
+		tools, price.Tools[name] = append(tools, name), int64(pagePrice+i)
+	}
+	content, err := json.Marshal(api.MarketServiceContent{Title: "Tools", Summary: "Many tools.", Path: "/mcp", Tools: tools, DataStatement: "None."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: partnerAccount, App: "partner", Name: "a-tools", Kind: market.KindMCP,
+		Content: content, Price: price}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	text := f.call(t, "worker", "market_search", "all", map[string]any{})
+	for _, want := range []string{`"service":"partner-co/a-tools"`, `"service":"partner-co/summary"`, `"price_differs_by_tool":true,"most_per_call_millicents":100063`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("no %s in %s", want, text)
+		}
+	}
+	if text := f.call(t, "worker", "market_search", "one", map[string]any{"service": "partner-co/a-tools"}); !strings.Contains(text, `"omitted_too_long":["tool_prices_millicents"`) {
+		t.Fatal(text)
+	}
+}
+
+// Agents alone make the marketplace worth showing.
+func TestMarketInUseWithAgentsOnly(t *testing.T) {
+	f := newShop(t, 0)
+	h := f.h.Market.(*apidmarket.Handler)
+	f.sql(t, `UPDATE market_listings SET kind='agent'`)
+	if h.InUse() {
+		t.Fatal("in use before a sweep")
+	}
+	if h.Sweep(t.Context()); !h.InUse() {
+		t.Fatal("a listed agent does not show the marketplace")
 	}
 }
 
@@ -214,6 +260,11 @@ func TestMarketCallTool(t *testing.T) {
 		t.Fatalf("%+v", slow)
 	}
 	f.balance(t, marketstore.Balance{Balance: 9 * pagePrice, Reserved: pagePrice})
+	// A retry finds the running job, even after the listing changed.
+	f.publish(t, "summary", `{"title":"Summary","summary":"Summarizes a document.","method":"POST","path":"/v2/summarize","data_statement":"None."}`)
+	if again := f.reply(t, "market_call", "slow", args); again.State != "running" || again.CallID != slow.CallID || len(f.jobs) != 3 {
+		t.Fatalf("%+v, %d jobs", again, len(f.jobs))
+	}
 	// Its reservation fills the limit.
 	if text := f.call(t, "worker", "market_call", "over", args); !strings.Contains(text, "monthly limit") || len(f.jobs) != 3 {
 		t.Fatalf("%d jobs: %s", len(f.jobs), text)
@@ -314,4 +365,62 @@ func TestMarketCallMissionBudget(t *testing.T) {
 		t.Fatal(text)
 	}
 	f.balance(t, marketstore.Balance{Balance: 8 * pagePrice})
+}
+
+// Calls made in parallel cannot pass the budget together: each counts from
+// its admission on, before the marketplace knows of it and while it runs.
+func TestMarketCallsInParallelKeepTheMissionBudget(t *testing.T) {
+	f := newShop(t, 9*pagePrice)
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
+	args := map[string]any{"service": "partner-co/summary"}
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Audit", "budget_cents": 150}), "open")
+	buyer, lookups := f.h.MarketBuyer, 0
+	f.h.MarketBuyer = func(ctx context.Context, acct state.Account, app string) (apidmarket.Buyer, error) {
+		// The first lookup prices the call; the second follows its admission.
+		if lookups++; lookups == 2 {
+			f.call(t, "root", "market_call", "admitted-meanwhile", args)
+		}
+		return buyer(ctx, acct, app)
+	}
+	answer := f.answer
+	f.answer = func(id string) {
+		f.answer = answer
+		f.call(t, "root", "market_call", "running-meanwhile", args)
+		answer(id)
+	}
+	if text := f.call(t, "root", "market_call", "one", args); !strings.Contains(text, `"state":"succeeded"`) {
+		t.Fatal(text)
+	}
+	if lookups < 4 || len(f.jobs) != 1 {
+		t.Fatalf("%d jobs of $1.00 in a $1.50 budget, %d lookups", len(f.jobs), lookups)
+	}
+	f.balance(t, marketstore.Balance{Balance: 9 * pagePrice})
+}
+
+// A paid call counts against its mission even if its answer was not read.
+func TestUnreadMarketCallCountsForTheMission(t *testing.T) {
+	f := newShop(t, 9*pagePrice)
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
+	args := map[string]any{"service": "partner-co/summary"}
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Audit", "budget_cents": 150}), "open")
+	answer := f.answer
+	f.answer = func(id string) {
+		answer(id)
+		f.sql(t, `ALTER TABLE market_calls RENAME TO market_calls_away`)
+	}
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "root"})
+	inv := invocation(token, "root", "one", args)
+	inv["operation"] = "gregale_market_call"
+	if code := f.invokeAs(t, inv, &f.caller); code < 500 {
+		t.Fatalf("an unread answer gave %d", code)
+	}
+	f.sql(t, `ALTER TABLE market_calls_away RENAME TO market_calls`)
+	f.answer = answer
+	f.call(t, "root", "market_call", "two", args)
+	if len(f.jobs) != 1 {
+		t.Fatal("the unread call left room for another")
+	}
+	if text := f.call(t, "root", "market_call", "one", args); !strings.Contains(text, `"state":"succeeded"`) || len(f.jobs) != 1 {
+		t.Fatalf("%d jobs: %s", len(f.jobs), text)
+	}
 }

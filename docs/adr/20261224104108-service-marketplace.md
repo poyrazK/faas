@@ -393,7 +393,9 @@ service and sets its monthly limit. The agent can only spend within it.
   the limit, ledger and refunds are the ones other calls have. The job runs
   once, within 15 minutes.
 - **A retried tool call pays once.** The call ID comes from the thread and the
-  tool call's own ID.
+  tool call's own ID. A retry waits for the job that is already stored, even if
+  the listing changed since. If none was stored and none can be, the
+  reservation is released.
 - **Long calls and answers.** The tool waits 20 seconds. After that the agent
   reads the call with `gregale_market_result`, which also returns a long answer
   in parts. An input is at most a tool call's size, so a large document goes as
@@ -403,8 +405,9 @@ service and sets its monthly limit. The agent can only spend within it.
 - **Edge rules do not apply.** As with other background jobs, the publisher's
   JWT rules, traffic splits and rate limits at the edge are not run.
 - **Mission budgets.** A call from a mission's thread needs room for its highest
-  price in the mission's budget, and its price counts as spent. Two calls that
-  start at the same moment can both fit and pass the budget by one call; the
-  monthly limit still holds.
+  price in the mission's budget. That price counts from the moment the call is
+  admitted, so calls made in parallel cannot pass the budget together. Later
+  the call counts as what it reserved or charged, even if the agent never read
+  the answer.
 - **Release.** The tools are listed once any service was ever listed, and refuse
   accounts outside the `service_marketplace` flag.

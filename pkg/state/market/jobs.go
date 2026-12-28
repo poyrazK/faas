@@ -44,6 +44,16 @@ func (s *Store) JobCall(ctx context.Context, invocationID string) (string, error
 	return id, nil
 }
 
+// CallJob returns the background job that serves a call, or ErrNotFound while
+// none is stored.
+func (s *Store) CallJob(ctx context.Context, callID string) (string, error) {
+	id, err := s.q.StoredCallJob(ctx, s.pool, callID)
+	if err != nil {
+		return "", missing(err, "read the job of a market call")
+	}
+	return id, nil
+}
+
 // ReportJob records what the app reported when it answered a job. The last
 // attempt's report counts.
 func (s *Store) ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error {
