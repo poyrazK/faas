@@ -270,6 +270,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261228030022100_sandbox_preview_domains.sql", "20261228030022200_sandbox_connectors.sql",
 		// ADR-20261227171500: a session's own paused retention.
 		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
+		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
+		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

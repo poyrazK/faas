@@ -8118,7 +8118,7 @@ func (q *Queries) ClaimSandboxCachePolicy(ctx context.Context, db DBTX, accountI
 const claimSandboxDesktopRun = `-- name: ClaimSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), updated_at = now()
  WHERE r.id = (SELECT p.id FROM sandbox_desktop_runs p
-   WHERE p.state IN ('queued', 'thinking')
+   WHERE p.state IN ('queued', 'thinking') AND p.ending IS NULL
    AND (p.claimed_at IS NULL OR p.claimed_at < now() - make_interval(secs => $1::integer))
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
@@ -8126,7 +8126,7 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
   coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
   r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
-  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason, coalesce(r.files_mode, '')::text AS files_mode
 `
 
 type ClaimSandboxDesktopRunRow struct {
@@ -8152,6 +8152,7 @@ type ClaimSandboxDesktopRunRow struct {
 	SkipAnswer       bool
 	ReplayStopStep   int32
 	ReplayStopReason string
+	FilesMode        string
 }
 
 // outboundd's worker claims the run that has waited longest for the model:
@@ -8183,6 +8184,7 @@ func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec 
 		&i.SkipAnswer,
 		&i.ReplayStopStep,
 		&i.ReplayStopReason,
+		&i.FilesMode,
 	)
 	return i, err
 }
@@ -12880,6 +12882,35 @@ func (q *Queries) EndAgentMissionTaskClaim(ctx context.Context, db DBTX, arg End
 	return err
 }
 
+const endHeldSandboxDesktopRun = `-- name: EndHeldSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
+  answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  files = $1::jsonb, files_left_out = $2::integer, files_error = $3::text
+ WHERE id = $4::text::uuid AND state = 'acting' AND ending IS NOT NULL
+RETURNING session_id::text AS session_id
+`
+
+type EndHeldSandboxDesktopRunParams struct {
+	Files        []byte
+	FilesLeftOut int32
+	FilesError   pgtype.Text
+	RunID        string
+}
+
+// ...and agentd ends it as ending says, with the files it stored or why it
+// stored none.
+func (q *Queries) EndHeldSandboxDesktopRun(ctx context.Context, db DBTX, arg EndHeldSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, endHeldSandboxDesktopRun,
+		arg.Files,
+		arg.FilesLeftOut,
+		arg.FilesError,
+		arg.RunID,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
 const endOpenSandboxActions = `-- name: EndOpenSandboxActions :one
 WITH ended AS (
   UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
@@ -13631,6 +13662,44 @@ func (q *Queries) ExpiredCustomerFiles(ctx context.Context, db DBTX) (ExpiredCus
 	return i, err
 }
 
+const expiredSandboxDesktopRunFiles = `-- name: ExpiredSandboxDesktopRunFiles :many
+SELECT id::text AS id, files FROM sandbox_desktop_runs
+ WHERE files IS NOT NULL AND files_deleted_at IS NULL
+ AND finished_at < now() - make_interval(secs => $1::integer)
+ ORDER BY finished_at LIMIT $2::integer
+`
+
+type ExpiredSandboxDesktopRunFilesParams struct {
+	RetentionS int32
+	MaxRows    int32
+}
+
+type ExpiredSandboxDesktopRunFilesRow struct {
+	ID    string
+	Files []byte
+}
+
+// Runs whose kept files are past retention_s, for agentd's sweep to delete.
+func (q *Queries) ExpiredSandboxDesktopRunFiles(ctx context.Context, db DBTX, arg ExpiredSandboxDesktopRunFilesParams) ([]ExpiredSandboxDesktopRunFilesRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxDesktopRunFiles, arg.RetentionS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxDesktopRunFilesRow{}
+	for rows.Next() {
+		var i ExpiredSandboxDesktopRunFilesRow
+		if err := rows.Scan(&i.ID, &i.Files); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
 SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -13770,7 +13839,7 @@ func (q *Queries) ExtendConversationWorkspaces(ctx context.Context, db DBTX, arg
 const failActingSandboxDesktopRun = `-- name: FailActingSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_at = now(),
   error_code = $1::text, error_detail = $2::text
- WHERE id = $3::text::uuid AND state IN ('acting', 'waiting_for_person')
+ WHERE id = $3::text::uuid AND state IN ('acting', 'waiting_for_person') AND ending IS NULL
 RETURNING session_id::text AS session_id
 `
 
@@ -14005,10 +14074,13 @@ func (q *Queries) FailSandboxCheckpoints(ctx context.Context, db DBTX, arg FailS
 }
 
 const failSandboxDesktopRunsOfEndedSessions = `-- name: FailSandboxDesktopRunsOfEndedSessions :many
-UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
-  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the session ended before the run did'
+UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed'), finished_at = now(), updated_at = now(),
+  claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
+  error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
+  error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
- WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
+ WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
  AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
 RETURNING r.id::text AS id, r.session_id::text AS session_id
 `
@@ -14018,7 +14090,9 @@ type FailSandboxDesktopRunsOfEndedSessionsRow struct {
 	SessionID string
 }
 
-// Active runs whose session ended fail (§2).
+// Active runs whose session ended fail (§2). One that was only having its
+// files stored (amendment 8) ends as it was to, without them; so does one an
+// agentd from before that amendment sent back to the model.
 func (q *Queries) FailSandboxDesktopRunsOfEndedSessions(ctx context.Context, db DBTX) ([]FailSandboxDesktopRunsOfEndedSessionsRow, error) {
 	rows, err := db.Query(ctx, failSandboxDesktopRunsOfEndedSessions)
 	if err != nil {
@@ -18717,6 +18791,67 @@ func (q *Queries) HastenStatementInvoiceSync(ctx context.Context, db DBTX, arg H
 	return err
 }
 
+const holdEndingSandboxDesktopRun = `-- name: HoldEndingSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = $1::jsonb, updated_at = now(), claimed_at = NULL,
+  calls = r.calls + $2::integer, input_tokens = r.input_tokens + $3::bigint,
+  output_tokens = r.output_tokens + $4::bigint,
+  cache_read_tokens = r.cache_read_tokens + $5::bigint
+ FROM sandbox_sessions sb
+ WHERE r.id = $6::text::uuid AND r.state = 'thinking' AND r.claimed_at = $7::timestamptz
+ AND r.files_mode IS NOT NULL AND r.steps > 0 AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen')
+ AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id
+`
+
+type HoldEndingSandboxDesktopRunParams struct {
+	Ending          []byte
+	Calls           int32
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
+	RunID           string
+	ClaimedAt       pgtype.Timestamptz
+}
+
+// ADR-20261215080439 amendment 8: a claimed run with an output folder, whose
+// desktop is live, goes to agentd with how it ends and the last call's usage.
+// agentd stores the folder's files and ends the run with them.
+func (q *Queries) HoldEndingSandboxDesktopRun(ctx context.Context, db DBTX, arg HoldEndingSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, holdEndingSandboxDesktopRun,
+		arg.Ending,
+		arg.Calls,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.RunID,
+		arg.ClaimedAt,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
+const holdFailingSandboxDesktopRun = `-- name: HoldFailingSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = $1::jsonb, updated_at = now()
+ FROM sandbox_sessions sb
+ WHERE r.id = $2::text::uuid AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
+ AND r.files_mode IS NOT NULL AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id
+`
+
+type HoldFailingSandboxDesktopRunParams struct {
+	Ending []byte
+	RunID  string
+}
+
+// ...and so does a run agentd itself fails, while its desktop is live.
+func (q *Queries) HoldFailingSandboxDesktopRun(ctx context.Context, db DBTX, arg HoldFailingSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, holdFailingSandboxDesktopRun, arg.Ending, arg.RunID)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
 const holdSandboxBrowserProfile = `-- name: HoldSandboxBrowserProfile :exec
 UPDATE sandbox_browser_profiles SET last_used_at=now(), updated_at=now(),
   writer_session_id=CASE WHEN $1::text='read_write' THEN $2::text::uuid ELSE writer_session_id END
@@ -21956,13 +22091,13 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status')) AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files')) AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN $1::text IN ('desktop_help_status', 'browser_help_status') THEN true
+ AND CASE WHEN $1::text IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files') THEN true
    WHEN $1::text = ANY($4::text[])
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
@@ -21997,7 +22132,8 @@ type InsertSandboxAPIActionRow struct {
 // pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
 // §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
 // desktop_help_status or browser_help_status, which a waiting run polls,
-// counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4). The count is checked in the same statement that takes the seq: two actions
+// counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4), and
+// neither does a run's desktop_run_files (amendment 8). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -22274,16 +22410,16 @@ func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
 
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer, files_mode)
 SELECT sb.id, sb.account_id, $1::text, $2::text,
   $3::text::uuid, $4::text, $5::jsonb,
   $6::integer, $7::jsonb, $8::text, $9::text,
   $10::text, $11::boolean, $12::text, $13::integer,
-  $14::jsonb, $15::boolean
+  $14::jsonb, $15::boolean, $16::text
  FROM sandbox_sessions sb
- WHERE sb.id = $16::text::uuid AND sb.account_id = $17::text::uuid
+ WHERE sb.id = $17::text::uuid AND sb.account_id = $18::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $18::integer
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $19::integer
 ON CONFLICT (session_id, idempotency_key) DO NOTHING
 RETURNING id::text AS id, created_at
 `
@@ -22304,6 +22440,7 @@ type InsertSandboxDesktopRunParams struct {
 	RecipeRevision   pgtype.Int4
 	Replay           []byte
 	SkipAnswer       bool
+	FilesMode        pgtype.Text
 	SessionID        string
 	AccountID        string
 	MaxRuns          int32
@@ -22336,6 +22473,7 @@ func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg Inse
 		arg.RecipeRevision,
 		arg.Replay,
 		arg.SkipAnswer,
+		arg.FilesMode,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxRuns,
@@ -23510,6 +23648,18 @@ func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAg
 	var conversation_id string
 	err := row.Scan(&conversation_id)
 	return conversation_id, err
+}
+
+const keepSandboxDesktopRunFilesInFolder = `-- name: KeepSandboxDesktopRunFilesInFolder :exec
+UPDATE sandbox_desktop_runs SET files_mode = 'folder', updated_at = now()
+ WHERE id = $1::text::uuid AND files_mode = 'downloads'
+`
+
+// agentd could not have the browser download into the output folder: the
+// run's next prompts no longer say that it does.
+func (q *Queries) KeepSandboxDesktopRunFilesInFolder(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, keepSandboxDesktopRunFilesInFolder, runID)
+	return err
 }
 
 const lastAgentRunToFollowUp = `-- name: LastAgentRunToFollowUp :one
@@ -27735,7 +27885,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -27782,6 +27933,10 @@ type ListSandboxDesktopRunsRow struct {
 	SkipAnswer       bool
 	ReplayStopStep   int32
 	ReplayStopReason string
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       string
+	FilesDeletedAt   pgtype.Timestamptz
 }
 
 // The account's session's runs, newest first.
@@ -27828,6 +27983,10 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.SkipAnswer,
 			&i.ReplayStopStep,
 			&i.ReplayStopReason,
+			&i.Files,
+			&i.FilesLeftOut,
+			&i.FilesError,
+			&i.FilesDeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -31325,6 +31484,55 @@ func (q *Queries) LockWaitingPromptFixReplay(ctx context.Context, db DBTX, arg L
 	return position, err
 }
 
+const lostSandboxDesktopRunFiles = `-- name: LostSandboxDesktopRunFiles :many
+SELECT r.id::text AS run_id, r.account_id::text AS account_id, r.session_id::text AS session_id, a.id::text AS action_id
+ FROM sandbox_desktop_runs r
+ JOIN sandbox_actions a ON a.session_id = r.session_id AND a.kind = 'desktop_run_files' AND a.args->>'text' = 'collect'
+ WHERE r.files_mode IS NOT NULL AND r.files IS NULL AND r.files_deleted_at IS NULL
+ AND (r.files_error IS NOT NULL OR r.state = 'cancelled')
+ AND r.finished_at < now() - make_interval(secs => $1::integer)
+ ORDER BY r.finished_at LIMIT $2::integer
+`
+
+type LostSandboxDesktopRunFilesParams struct {
+	AgeS    int32
+	MaxRows int32
+}
+
+type LostSandboxDesktopRunFilesRow struct {
+	RunID     string
+	AccountID string
+	SessionID string
+	ActionID  string
+}
+
+// Runs that ended age_s ago without the answer of the collect that was storing
+// their files: it may have stored some that no run lists.
+func (q *Queries) LostSandboxDesktopRunFiles(ctx context.Context, db DBTX, arg LostSandboxDesktopRunFilesParams) ([]LostSandboxDesktopRunFilesRow, error) {
+	rows, err := db.Query(ctx, lostSandboxDesktopRunFiles, arg.AgeS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LostSandboxDesktopRunFilesRow{}
+	for rows.Next() {
+		var i LostSandboxDesktopRunFilesRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.AccountID,
+			&i.SessionID,
+			&i.ActionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markAgentA2AAnswerDelivered = `-- name: MarkAgentA2AAnswerDelivered :exec
 UPDATE agent_handoffs SET a2a_delivered = $1 WHERE id = $2 AND a2a_delivered < $1 AND a2a_answered >= $1
 `
@@ -31723,6 +31931,15 @@ func (q *Queries) MarkSandboxCheckpointsReady(ctx context.Context, db DBTX) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const markSandboxDesktopRunFilesDeleted = `-- name: MarkSandboxDesktopRunFilesDeleted :exec
+UPDATE sandbox_desktop_runs SET files_deleted_at = now() WHERE id = $1::text::uuid AND files_mode IS NOT NULL
+`
+
+func (q *Queries) MarkSandboxDesktopRunFilesDeleted(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, markSandboxDesktopRunFilesDeleted, runID)
+	return err
 }
 
 const markSandboxForkCaptureUploaded = `-- name: MarkSandboxForkCaptureUploaded :execrows
@@ -39173,7 +39390,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE id = $1::text::uuid AND session_id = $2::text::uuid
  AND account_id = $3::text::uuid
@@ -39219,6 +39437,10 @@ type SandboxDesktopRunRow struct {
 	SkipAnswer       bool
 	ReplayStopStep   int32
 	ReplayStopReason string
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       string
+	FilesDeletedAt   pgtype.Timestamptz
 }
 
 // One run of the account's session.
@@ -39259,6 +39481,10 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.SkipAnswer,
 		&i.ReplayStopStep,
 		&i.ReplayStopReason,
+		&i.Files,
+		&i.FilesLeftOut,
+		&i.FilesError,
+		&i.FilesDeletedAt,
 	)
 	return i, err
 }
@@ -39289,6 +39515,17 @@ func (q *Queries) SandboxDesktopRunIDByKey(ctx context.Context, db DBTX, arg San
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const sandboxDesktopRunKeepsFiles = `-- name: SandboxDesktopRunKeepsFiles :one
+SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs WHERE id = $1::text::uuid AND files IS NOT NULL)::boolean AS keeps
+`
+
+func (q *Queries) SandboxDesktopRunKeepsFiles(ctx context.Context, db DBTX, runID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxDesktopRunKeepsFiles, runID)
+	var keeps bool
+	err := row.Scan(&keeps)
+	return keeps, err
 }
 
 const sandboxDesktopRunSteps = `-- name: SandboxDesktopRunSteps :many
@@ -39335,7 +39572,8 @@ func (q *Queries) SandboxDesktopRunSteps(ctx context.Context, db DBTX, runID str
 
 const sandboxDesktopRunsToAct = `-- name: SandboxDesktopRunsToAct :many
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results,
+  coalesce(r.files_mode, '')::text AS files_mode, (r.ending IS NOT NULL)::boolean AS ending
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY($1::text[]::uuid[])
@@ -39355,6 +39593,8 @@ type SandboxDesktopRunsToActRow struct {
 	View        string
 	Content     []byte
 	Results     []byte
+	FilesMode   string
+	Ending      bool
 }
 
 // agentd's runs to work for the sessions it holds: acting ones, and ones
@@ -39380,6 +39620,8 @@ func (q *Queries) SandboxDesktopRunsToAct(ctx context.Context, db DBTX, sessionI
 			&i.View,
 			&i.Content,
 			&i.Results,
+			&i.FilesMode,
+			&i.Ending,
 		); err != nil {
 			return nil, err
 		}
@@ -41405,7 +41647,7 @@ WITH step AS (
     acted_at = CASE WHEN $1::boolean THEN now() ELSE NULL END
    FROM sandbox_desktop_runs r
    WHERE s.run_id = r.id AND s.n = r.steps AND r.id = $3::text::uuid AND r.steps = $4::integer
-   AND r.state IN ('acting', 'waiting_for_person')
+   AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
   RETURNING s.run_id)
 UPDATE sandbox_desktop_runs r SET updated_at = now(),
   state = CASE WHEN $1::boolean THEN 'thinking' ELSE r.state END,
@@ -44699,7 +44941,7 @@ func (q *Queries) WaitPromptFix(ctx context.Context, db DBTX, arg WaitPromptFixP
 const waitSandboxDesktopRun = `-- name: WaitSandboxDesktopRun :execrows
 UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = $1::text,
   help_asked_at = now(), updated_at = now()
- WHERE id = $2::text::uuid AND state = 'acting' AND steps = $3::integer
+ WHERE id = $2::text::uuid AND state = 'acting' AND steps = $3::integer AND ending IS NULL
 `
 
 type WaitSandboxDesktopRunParams struct {

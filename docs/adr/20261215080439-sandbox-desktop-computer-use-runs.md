@@ -538,3 +538,55 @@ the queued run. It is ADR-20261223230500 §6 for desktops.
 6. **Clients.** `gregale sandbox desktop run` without a sandbox ID,
    `gregale_start_sandbox_desktop_run` without `sandbox_id`, and
    `client.desktopRuns` in the agents SDK.
+
+## Amendment 8 (2026-12-27): files a one-call run leaves
+
+A one-call run (amendment 7) could export a report and lose it: its desktop,
+and every file on it, is deleted when the run ends.
+
+1. **An output folder.** Before the run's first action agentd has vmmd make
+   `/workspace/outputs`, and link the desktop's `~/Downloads` to it so the
+   browser downloads there. A desktop with a saved profile keeps its own
+   Downloads folder: the link would be saved in the profile and point nowhere
+   on its next desktop. The system prompt names the folder and says that only
+   its files outlive the desktop. Runs on a caller's own session are
+   unchanged, prompt included: their files stay on the session. If the link
+   cannot be made after three tries, the run's next prompts say that downloads
+   stay in `~/Downloads`, as with a saved profile.
+2. **The run ends with its files.** When the model is done, outboundd stores
+   how the run ends in `ending` and hands it back `acting`. agentd has vmmd
+   store the folder, then ends the run with the files. So a caller that waits
+   for the end, and the `sandbox.run.finished` event, never see an ended run
+   whose files are still to come, and the desktop cannot close first. A run
+   that took no step has no files and ends at once.
+3. **An answer is never lost to a file.** If the folder cannot be stored, the
+   run ends as it was to, with `files_error`. If the desktop ends meanwhile,
+   the sweep of ended sessions does the same. A run agentd fails itself (the
+   session's action cap, nobody answering a request for help) is held the same
+   way, so it keeps its files too. A run that is cancelled, or whose desktop
+   reaches its lifetime, keeps none; what a collect had already stored for it
+   is deleted by agentd's sweep an hour later.
+4. **What is kept.** At most `SandboxDesktopRunFilesMax` regular files, of
+   `SandboxDesktopRunFilesMaxMB` together, in the order of their paths. Links,
+   empty files, unfinished downloads and names with control characters are
+   left out and counted in `files_left_out`. The guest chooses the names, so
+   the storage keys are numbers and the names live only in the run's row; the
+   size and SHA-256 are the host's own count.
+5. **Reading them.** The run lists `files`, and
+   `GET /v1/sandboxes/{id}/runs/{run_id}/files/{name}` serves one, always as
+   an attachment. agentd deletes the contents
+   `SandboxDesktopRunFilesRetentionDays` after the run ends; the run still
+   lists them.
+6. **The action.** `desktop_run_files` runs in vmmd, so the desktop image does
+   not change. It is not one of `SandboxDesktopActionKinds`: only agentd sends
+   it. It does not count toward the session's actions.
+7. **Rollout.** apid's `FAAS_SANDBOX_DESKTOP_RUN_FILES` decides as a run is
+   recorded, and is off by default. It goes on after agentd, outboundd and
+   every agent-run node's vmmd have the release. An older vmmd refuses the
+   action, and the run ends with `files_error`. A held run that an older
+   agentd sends back to the model is not claimed again, so it costs no call;
+   the sweep ends it.
+
+Agent artifacts (ADR-20261214153100) were not reused: they belong to an agent
+thread and are at most 8 MiB each. A workspace snapshot was not either: it is
+one archive for starting a session, not files to download.

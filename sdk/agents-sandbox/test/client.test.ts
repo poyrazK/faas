@@ -45,7 +45,7 @@ class FakeGregale {
       id: 'run-1', sandbox_id: ID, state, goal: 'export leads', model: 'claude-sonnet-5-5', steps: 2, max_steps: 40,
       usage: { calls: 2, input_tokens: 300, output_tokens: 40, cache_read_tokens: 100 }, created_at: '2026-12-16T00:00:00Z',
       ...(state === 'waiting_for_person' ? { help: { reason: 'sign_in', asked_at: '2026-12-16T00:01:00Z', watch: 'gregale sandbox session watch x' } } : {}),
-      ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z' } : {}),
+      ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z', ...this.runFiles } : {}),
     };
   }
   /** A get_or_create that finds an open session. */
@@ -54,6 +54,8 @@ class FakeGregale {
   /** Runs before each read of the session, as a second client acting meanwhile. */
   onRead?: () => void;
   refuseHydrate = false;
+  /** What a succeeded run says about its files (amendment 8). */
+  runFiles: Record<string, unknown> = {};
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -155,6 +157,9 @@ class FakeGregale {
     if (control && method === 'GET' && path === `${base}/runs/run-1`) {
       this.runQueries.push(url.search);
       return json(200, this.runView(this.runStates.shift() ?? 'succeeded'));
+    }
+    if (control && method === 'GET' && path === `${base}/runs/run-1/files/q4/leads%20%231.csv`) {
+      return new Response('name\nAda\n');
     }
     if (control && method === 'POST' && path === `${base}/runs/run-1/cancel`) {
       return json(200, this.runView('cancelled'));
@@ -1322,6 +1327,23 @@ test('client.desktopRuns.run opens a desktop for the run and long-polls it', asy
   });
   assert.equal(run.state, 'succeeded');
   assert.equal(fake.runQueries.length, 2);
+});
+
+// adr: 20261215080439 amendment 8
+test('client.desktopRuns.readFile reads a file the run left', async () => {
+  const { fake, client } = setup();
+  fake.runStates = ['succeeded'];
+  fake.runFiles = {
+    files: [{ name: 'q4/leads #1.csv', size: 9, sha256: 'sha256:aa', url: '/v1/x' }],
+    files_left_out: 1,
+    files_expire_at: '2026-12-23T00:05:00Z',
+  };
+  const run = await client.desktopRuns.run({ goal: 'export leads', integrationId: 'int-1', model: 'claude-sonnet-5-5' });
+  assert.deepEqual(run.files, [{ name: 'q4/leads #1.csv', size: 9, sha256: 'sha256:aa' }]);
+  assert.equal(run.filesLeftOut, 1);
+  assert.equal(run.filesExpireAt, '2026-12-23T00:05:00Z');
+  const body = await client.desktopRuns.readFile(run, 'q4/leads #1.csv');
+  assert.equal(new TextDecoder().decode(body), 'name\nAda\n');
 });
 
 // adr: 20261215080439 §1, §5, §8
