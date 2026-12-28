@@ -217,8 +217,8 @@ func (h *Handler) ChatFile(w http.ResponseWriter, r *http.Request, acct state.Ac
 // conversationMessage reads the message the path names; one that does not
 // exist has no files.
 func (h *Handler) conversationMessage(r *http.Request, acct state.Account, conversationID string) (agentstore.Message, error) {
-	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
-	if err != nil || seq < 1 {
+	seq, _ := strconv.ParseInt(r.PathValue("seq"), 10, 64) // 0 for no number
+	if seq < 1 {
 		return agentstore.Message{}, nil
 	}
 	found, err := h.conversationStore().ConversationMessages(r.Context(), acct.ID, conversationID, seq-1, 1)
