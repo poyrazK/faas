@@ -167,6 +167,7 @@ CREATE TABLE agent_versions (
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
+ fanout jsonb,
  result_schema jsonb,
  rollout jsonb,
  offer json,
@@ -2698,6 +2699,35 @@ CREATE TABLE agent_conversation_tokens (
  messages_left integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_fanouts (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ spec jsonb NOT NULL,
+ ai_budget_millicents bigint,
+ winner_run_id uuid,
+ picked_by text,
+ reason text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ decided_at timestamptz,
+ workflow_event text
+);
+CREATE TABLE agent_run_fanout_members (
+ run_id uuid PRIMARY KEY,
+ fanout_run_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ role text NOT NULL,
+ ordinal smallint NOT NULL,
+ verdict text,
+ reason text
+);
+CREATE TABLE agent_run_overrides (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ harness_preset text,
+ test_command text,
+ keep_workspace boolean NOT NULL DEFAULT false,
+ models_only boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_conversation_drafts (
  run_id uuid PRIMARY KEY,

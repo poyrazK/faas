@@ -202,6 +202,13 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
 		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
 		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, Checkpoints: v.Checkpoints}
+	if f := v.Fanout; f != nil {
+		fanout, err := pulledFanout(*f)
+		if err != nil {
+			return out, err
+		}
+		out.Fanout = fanout
+	}
 	if len(v.ResultSchema) > 0 {
 		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
 			return out, fmt.Errorf("its result_schema: %w", err)
@@ -229,6 +236,28 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		out.Deliver = append(out.Deliver, delivery)
 	}
 	return out, pullPolicy(&out, v.CapabilityPolicy, names)
+}
+
+// pulledFanout is the fanout section of an agent version.
+func pulledFanout(f api.AgentFanout) (*gregalemanifest.AgentFanoutConfig, error) {
+	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick,
+		BudgetUSD: manifestUSD(f.AIBudgetMillicents)}
+	for _, c := range f.Checks {
+		check := gregalemanifest.AgentTestExpectConfig{Pointer: c.Pointer, Contains: c.Contains, Exists: c.Exists}
+		if len(c.Equals) > 0 {
+			if err := json.Unmarshal(c.Equals, &check.Equals); err != nil {
+				return nil, fmt.Errorf("its fan-out check of %s cannot be read: %w", c.Pointer, err)
+			}
+			if check.Equals == nil {
+				return nil, fmt.Errorf("its fan-out check that %s is null cannot be written to gregale.yaml", c.Pointer)
+			}
+		}
+		out.Checks = append(out.Checks, check)
+	}
+	if j := f.Judge; j != nil {
+		out.Judge = &gregalemanifest.AgentFanoutJudgeConfig{Preset: j.Preset, Instructions: j.Instructions}
+	}
+	return out, nil
 }
 
 func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPolicy, names agentNames) error {

@@ -644,3 +644,19 @@ func TestConversationChangesAreAnnounced(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// adr: 20261224162000 — a turn is one run, whatever its agent's version says.
+func TestConversationTurnsDoNotFanOut(t *testing.T) {
+	c := openConversations(t)
+	c.s.WithRunFanout(anyRunFanout)
+	fanned := spec()
+	fanned.Fanout = &api.AgentFanout{Count: 2, Pick: "cheapest"}
+	if _, _, err := c.s.AddVersion(c.ctx, c.account, "triage", fanned, 10); err != nil {
+		t.Fatal(err)
+	}
+	conversation := c.start("hello")
+	claim := c.claim()
+	if claim.RunID != conversation.RunID || claim.ConversationID != conversation.ID {
+		t.Fatalf("claimed %+v for %+v", claim, conversation)
+	}
+}
