@@ -11004,9 +11004,10 @@ SELECT name, source, rater, value, comment, created_at, updated_at FROM agent_ru
  ORDER BY name, source, rater;
 
 -- name: DeleteAgentRunScore :execrows
--- Without a rater, every score of the name goes, visitors' included.
+-- Without a rater, every score of the name goes, visitors' included. A
+-- customer's rating is not the seller's to delete.
 DELETE FROM agent_run_scores WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
- AND name=sqlc.arg(name)::text AND (sqlc.narg(rater)::text IS NULL OR rater=sqlc.narg(rater)::text);
+ AND source<>'customer' AND name=sqlc.arg(name)::text AND (sqlc.narg(rater)::text IS NULL OR rater=sqlc.narg(rater)::text);
 
 -- name: CountAgentRunScoreTokens :one
 SELECT count(*)::integer AS n FROM agent_run_score_tokens WHERE run_id=sqlc.arg(run_id)::text::uuid AND expires_at>now();
@@ -11375,17 +11376,17 @@ UPDATE agent_offers SET managed_version=sqlc.narg(managed_version)::integer, upd
 SELECT pg_advisory_xact_lock(hashtextextended('agent-signups:' || sqlc.arg(account_id)::text, 0));
 
 -- name: GetAgentPublicPage :one
-SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, updated_at
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, show_ratings, updated_at
  FROM agent_public_pages
  WHERE (sqlc.narg(account_id)::text IS NOT NULL AND account_id=sqlc.narg(account_id)::text::uuid)
  OR (sqlc.narg(slug)::text IS NOT NULL AND slug=sqlc.narg(slug)::text);
 
 -- name: PutAgentPublicPage :execrows
-INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app)
- SELECT p.account_id,sqlc.arg(slug)::text,p.id,sqlc.arg(signups_per_day)::integer,sqlc.narg(auth_app)::text FROM platform_tenant_plans p
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app,show_ratings)
+ SELECT p.account_id,sqlc.arg(slug)::text,p.id,sqlc.arg(signups_per_day)::integer,sqlc.narg(auth_app)::text,sqlc.arg(show_ratings)::boolean FROM platform_tenant_plans p
  WHERE p.id=sqlc.arg(signup_plan_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid
  ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
-  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,updated_at=now();
+  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,show_ratings=EXCLUDED.show_ratings,updated_at=now();
 
 -- name: CloseAgentPublicPage :exec
 -- The slug stays: customers who signed up still sign in there.
@@ -11622,3 +11623,39 @@ DELETE FROM agent_traces WHERE (account_id, trace_id) IN (
     AND t.created_at < now()-make_interval(days=>greatest(1,
       coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
   ORDER BY t.created_at LIMIT sqlc.arg(max_rows)::integer);
+
+-- ADR-20261228160000: a customer's rating is a score of its run, from the
+-- source 'customer', which nothing else writes.
+
+-- name: LockCustomerRunForRating :one
+SELECT (finished_at IS NOT NULL)::boolean AS finished FROM agent_runs
+ WHERE id=sqlc.arg(run_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+  AND offer_revision IS NOT NULL FOR NO KEY UPDATE;
+
+-- name: GetCustomerRating :one
+SELECT (value>=0.5)::boolean AS positive, comment, updated_at FROM agent_run_scores
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND source='customer' AND rater=sqlc.arg(tenant_id)::text;
+
+-- name: DeleteCustomerRating :exec
+DELETE FROM agent_run_scores
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND source='customer' AND rater=sqlc.arg(tenant_id)::text;
+
+-- name: SummarizeCustomerRatings :many
+-- One vote for each customer that was charged for the agent: its newest
+-- rating. A waived charge still counts, or waiving would remove a rating.
+SELECT a.name AS agent_name, count(*)::integer AS customers, count(*) FILTER (WHERE v.value>=0.5)::integer AS positive
+ FROM (SELECT DISTINCT ON (r.agent_id, r.tenant_id) r.agent_id, r.tenant_id, s.value
+   FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents n ON n.id=r.agent_id
+   WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.source='customer'
+    AND s.updated_at>now()-make_interval(days=>sqlc.arg(window_days)::integer)
+    AND (sqlc.narg(agent)::text IS NULL OR n.name=sqlc.narg(agent)::text)
+   ORDER BY r.agent_id, r.tenant_id, s.updated_at DESC, r.id) v
+  JOIN agents a ON a.id=v.agent_id
+ WHERE EXISTS (SELECT 1 FROM agent_run_charges c WHERE c.tenant_id=v.tenant_id AND c.agent_id=v.agent_id AND c.amount_millicents>0)
+ GROUP BY a.name;
+
+-- name: ListCustomerRatings :many
+SELECT r.id::text AS run_id, r.agent_version, t.id::text AS tenant_id, t.name AS tenant_name, (s.value>=0.5)::boolean AS positive, s.comment, s.updated_at
+ FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents a ON a.id=r.agent_id JOIN platform_tenants t ON t.id=r.tenant_id
+ WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.source='customer' AND a.name=sqlc.arg(agent)::text
+ ORDER BY s.updated_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;

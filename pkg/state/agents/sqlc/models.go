@@ -983,6 +983,7 @@ type AgentPublicPage struct {
 	SignupPlanID  pgtype.UUID
 	SignupsPerDay int32
 	AuthApp       pgtype.Text
+	ShowRatings   bool
 	UpdatedAt     pgtype.Timestamptz
 }
 

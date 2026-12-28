@@ -301,6 +301,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228010000100_agent_public_page.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261228120000100_agent_run_loops.sql", "20261228120000200_agent_run_loops_validate.sql", "20261228130000100_agent_run_callers.sql", "20261228140000100_agent_run_scores.sql", "20261228150000100_agent_external_traces.sql",
+		"20261228160000100_agent_customer_ratings.sql", "20261228160000200_agent_customer_ratings_source.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

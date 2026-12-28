@@ -3072,6 +3072,7 @@ CREATE TABLE agent_public_pages (
  signup_plan_id uuid,
  signups_per_day integer NOT NULL,
  auth_app text,
+ show_ratings boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_signup_links (
