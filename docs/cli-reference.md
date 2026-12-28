@@ -7827,7 +7827,7 @@ Delete a profile; refused while a live session holds it
 
 Give a model a goal on a desktop and print its answer
 
-`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [<sandbox-id>]`
+`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [--output-dir <DIR>] [<sandbox-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7846,10 +7846,12 @@ Give a model a goal on a desktop and print its answer
 | `--record` | record the new desktop |  |
 | `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
 | `--label <K=V>` | label for the new desktop (repeatable) |  |
+| `--output-dir <DIR>` | save the files the run leaves in this directory |  |
 
 Examples:
 
 ```sh
+gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export the leads as CSV" --output-dir ./leads
 gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Open example.com and tell me the page's heading"
 gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export last month's leads as CSV to ~/Downloads"
 ```
@@ -7864,9 +7866,9 @@ A session takes one run at a time; other desktop actions are refused while it wo
 
 #### sandbox desktop runs
 
-List, read or cancel a desktop session&#39;s computer-use runs
+List, read or cancel a desktop session&#39;s computer-use runs, or save a run&#39;s files
 
-`gregale sandbox desktop runs <list|get|cancel>`
+`gregale sandbox desktop runs <list|get|download|cancel>`
 
 ##### sandbox desktop runs list
 
@@ -7879,6 +7881,16 @@ List the session&#39;s runs, newest first
 Read a run and, as JSON, its step trace
 
 `gregale sandbox desktop runs get <sandbox-id> <run-id>`
+
+##### sandbox desktop runs download
+
+Save the files a run that opened its own desktop left, for 7 days after it ends
+
+`gregale sandbox desktop runs download [--output-dir <DIR>] <sandbox-id> <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output-dir <DIR>` | directory to save them in (default: the current one) |  |
 
 ##### sandbox desktop runs cancel
 
@@ -26399,6 +26411,128 @@ gregale agent failure list pr-triage --days 30
 ```
 
 A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted.
+
+### agent memory
+
+list · accept · update · delete · clear
+
+#### agent memory list
+
+List an agent&#39;s facts, newest first
+
+`gregale agent memory list [--tenant <ID>] [--state <STATE>] [--after <CURSOR>] [--limit <N>] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tenant <ID>` | only this platform tenant&#39;s facts, or none for your own runs |  |
+| `--state <STATE>` | only facts in this state | one of `active` · `pending` |
+| `--after <CURSOR>` | continue after a page |  |
+| `--limit <N>` | facts per page, 1 to 100 |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent memory list support --state pending
+```
+
+A pending fact came from a run that read outside content. No run sees it until you accept it.
+
+#### agent memory accept
+
+Let an agent&#39;s runs use a pending fact
+
+`gregale agent memory accept [--json] <agent> <fact>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent memory accept support 7f9c2ba4-0000-4000-8000-000000000000
+```
+
+#### agent memory update
+
+Change a fact&#39;s text
+
+`gregale agent memory update --text <TEXT> [--json] <agent> <fact>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--text <TEXT>` | the fact&#39;s new text | required |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent memory update support 7f9c2ba4-0000-4000-8000-000000000000 --text "Prefers replies in Spanish"
+```
+
+#### agent memory delete
+
+Forget a fact, or reject a pending one
+
+`gregale agent memory delete [--json] <agent> <fact>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent memory delete support 7f9c2ba4-0000-4000-8000-000000000000
+```
+
+#### agent memory clear
+
+Forget everything about one tenant
+
+`gregale agent memory clear --tenant <ID> [--yes] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tenant <ID>` | platform tenant to forget, or none for your own runs | required |
+| `--yes` | do not ask |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent memory clear support --tenant none
+```
+
+### agent rule
+
+Show what an agent&#39;s tool rules decide
+
+#### agent rule check
+
+Show what an agent&#39;s tool rules decide
+
+`gregale agent rule check [--tool <TOOL>] [--args <JSON>] [--tainted] [--run <RUN>] [--runs <N>] [--path <DIR>] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tool <TOOL>` | tool of the call to check |  |
+| `--args <JSON>` | the call&#39;s arguments (default {}) |  |
+| `--tainted` | the run has read outside content |  |
+| `--run <RUN>` | check the calls this run recorded |  |
+| `--runs <N>` | check the calls of the agent&#39;s newest N runs, at most 50 |  |
+| `--path <DIR>` | directory with gregale.yaml (default .) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent rule check support --tool billing__refund --args '{"amount": 250}'
+gregale agent rule check support --runs 20
+```
+
+It reads tool_rules and tool_limits from gregale.yaml and changes nothing. With --run or --runs it checks the calls that past runs made. Their versions must set record_content; hidden secrets in the recorded arguments can change a result.
 
 ### agent oauth
 

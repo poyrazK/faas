@@ -23125,6 +23125,12 @@ type SandboxDesktopRun struct {
 	SkipAnswer       bool
 	ReplayStopStep   pgtype.Int4
 	ReplayStopReason pgtype.Text
+	FilesMode        pgtype.Text
+	Ending           []byte
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       pgtype.Text
+	FilesDeletedAt   pgtype.Timestamptz
 }
 
 type SandboxDesktopRunStep struct {

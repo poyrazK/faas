@@ -897,6 +897,12 @@ CREATE TABLE sandbox_desktop_runs (
  skip_answer boolean NOT NULL DEFAULT false,
  replay_stop_step integer,
  replay_stop_reason text,
+ files_mode text,
+ ending jsonb,
+ files jsonb,
+ files_left_out integer NOT NULL DEFAULT 0,
+ files_error text,
+ files_deleted_at timestamptz,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (
