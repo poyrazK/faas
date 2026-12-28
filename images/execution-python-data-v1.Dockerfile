@@ -1,6 +1,6 @@
 # Platform-owned shared read-only base for networkless python-data-v1 Runs.
 # Package changes require a new profile ID, never an in-place v1 update.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f3f22dd33a836ed631db7bfa616c386e4b39c4763120b24ced9179f1720e2505
 RUN apk add --no-cache bash ca-certificates python-3.13 libstdc++ && \
     mkdir -p /usr/local/bin /etc/faas /usr/share/faas && \
     ln -sf /usr/bin/python3.13 /usr/local/bin/python3

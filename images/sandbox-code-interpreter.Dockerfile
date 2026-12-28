@@ -8,7 +8,7 @@
 #
 # The Python packages are pinned with hashes in requirements.txt, compiled
 # from requirements.in with pip-compile --generate-hashes.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f3f22dd33a836ed631db7bfa616c386e4b39c4763120b24ced9179f1720e2505
 COPY --chmod=0644 images/sandbox-code-interpreter/requirements.txt /tmp/requirements.txt
 RUN apk add --no-cache bash ca-certificates git python-3.13 py3.13-pip libstdc++ && \
     mkdir -p /usr/local/bin && \
