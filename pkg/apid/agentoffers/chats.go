@@ -281,7 +281,7 @@ var customerMessageErrors = map[string]string{
 
 func customerMessageJSON(m agentstore.Message) api.CustomerAgentMessage {
 	out := api.CustomerAgentMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated, ReplyTo: m.ReplyTo, RunID: m.RunID,
-		CreatedAt: m.CreatedAt}
+		Question: m.Question, CreatedAt: m.CreatedAt}
 	if out.State != api.AgentMessageFailed {
 		return out
 	}

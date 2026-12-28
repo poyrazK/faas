@@ -116,3 +116,28 @@ func TestPolicyConnections(t *testing.T) {
 		t.Fatal("the declared policy changed")
 	}
 }
+
+// adr: 20261227160000 §2 — caller tools follow the same rule.
+func TestPolicyCallerTools(t *testing.T) {
+	declared := &api.AgentCapabilityPolicy{Sensitive: []string{"export"}, CallerTools: []api.AgentCallerTool{
+		{Name: "find", ReadOnly: true}, {Name: "export", ReadOnly: true}, {Name: "refund"},
+		{Name: "ask", ReadOnly: true, Mode: api.AgentCapabilityApprove}, {Name: "off", ReadOnly: true, Mode: api.AgentCapabilityDeny}}}
+	names := func(allow ...string) (out []string) {
+		for _, tool := range Policy(declared, allow).CallerTools {
+			if tool.EffectiveMode() != api.AgentCapabilityAllow {
+				t.Errorf("%s would wait for a person", tool.Name)
+			}
+			out = append(out, tool.Name)
+		}
+		return out
+	}
+	if got := names(); !reflect.DeepEqual(got, []string{"find"}) {
+		t.Errorf("got %v", got)
+	}
+	if got := names("refund", "ask", "off"); !reflect.DeepEqual(got, []string{"find", "refund", "ask"}) {
+		t.Errorf("with allow_tools: got %v", got)
+	}
+	if declared.CallerTools[3].Mode != api.AgentCapabilityApprove {
+		t.Error("the declared policy changed")
+	}
+}

@@ -2112,6 +2112,13 @@ server itself. Nothing is written to the read-only agent-base drive.
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.
 
+- **Caller tools** (ADR-20261227160000 §2). `faas_agent_caller_tools` sets
+  `FAAS_OUTBOUND_AGENT_CALLER_TOOLS=1` on outboundd and the matching switch on apid.
+  Off, apid refuses a version with `caller_tools`, and calls of older versions are
+  refused as `disabled`. A held call is lost when outboundd restarts: the run gets an
+  error, and an answer that comes later gets `409`. Calls that expired are in
+  `agent_run_caller_calls` with `answered = false`.
+
 Read a run's refusals:
 
 ```sql

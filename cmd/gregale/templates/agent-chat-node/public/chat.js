@@ -5,6 +5,8 @@ export class Chat {
   messages = new Map(); // by seq, oldest first
   draft = ""; // what the agent is writing; its saved reply replaces it
   working = false;
+  activity = ""; // the kind of tool the agent uses now, such as "browsing"
+  waitingFor = ""; // "approval" while a call waits for your team's decision
   online = false;
   #access = null;
   #last = 0; // the newest message seen: a stream goes on after it
@@ -75,6 +77,12 @@ export class Chat {
     return [...this.messages.values()].filter((m) => m.role === "user" && !answered.has(m.seq));
   }
 
+  // question is what the agent asked and nobody has answered: { text, choices }.
+  question() {
+    const last = [...this.messages.values()].at(-1);
+    return this.working ? undefined : last?.question;
+  }
+
   async #on({ name, data }) {
     if (name === "message") {
       this.#put(data);
@@ -82,12 +90,15 @@ export class Chat {
       if (data.role === "assistant") this.draft = "";
     } else if (name === "state") {
       this.working = data.state === "working";
+      this.waitingFor = data.waiting_for ?? "";
       if (!this.working) {
-        this.draft = "";
+        this.draft = this.activity = "";
         await this.#refresh();
       }
     } else if (name === "draft" && this.working) {
       this.draft = data.reset ? data.text : this.draft + data.text;
+    } else if (name === "activity") {
+      this.activity = data.kind;
     }
     this.changed();
   }
