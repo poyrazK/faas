@@ -223,7 +223,9 @@ The file format is not a public interface. Three guards:
    quiet pause and the freeze.
 2. **No gap.** vmmd takes the hold before the call that started the command
    ends. It asks again after every later call while such a command runs, after
-   a restore, and after a vmmd restart that adopted the session.
+   a restore, and after a vmmd restart that adopted the session. A guest that
+   is busy or does not answer is asked again for 10 minutes; only one that does
+   not know the operation is taken to have no such command.
 3. **It does not refuse a pause.** A pause someone asked for, the run limit, an
    evacuation and a blocked account's pause all go ahead. The capture keeps the
    command, and it goes on, and counts again, after the resume. (A call does
@@ -232,11 +234,15 @@ The file format is not a public interface. Three guards:
    prompt, and would be billed there until its limit. `keep_awake_quiet_ms`
    stops counting a command that has neither printed nor been sent input for
    that long. Claude Code prints all the time while it works. The session then
-   pauses as an idle one does, and the command counts again once it prints or
-   is sent input, which `attach` does. 0 counts it until it exits.
+   pauses as an idle one does, with the command stopped where it was. It does
+   not go on by itself: a later call resumes the session, and the command
+   counts again if it has printed or been sent input by then, which `attach`
+   does. So a command that is silent while it works must not get a quiet time
+   shorter than its silences. 0 counts it until it exits.
 5. **A fork's copy does not count.** Every fork is billed on its own, and nobody
    agreed to keep it awake. The same holds for a session started from a
-   checkpoint.
+   checkpoint. The guest drops the flags when it is told it is a fork, and vmmd
+   does not ask a fork it starts.
 6. **Limits.** guest-init accepts a timeout of up to 7 days for such a command,
    the longest run limit of any plan; the gateway applies the plan's own.
    The timeout is on the guest's monotonic clock, which stands still while the
