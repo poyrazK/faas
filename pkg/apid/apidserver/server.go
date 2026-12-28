@@ -4589,6 +4589,14 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListEgressProxies)))))
 	mux.HandleFunc("POST /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateEgressProxy))))))
 	mux.HandleFunc("DELETE /v1/sandbox-egress-proxies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteEgressProxy)))))
+	// ADR-20261226073706 §1: connectors to the account's own network. The last
+	// two take a connector's token and a gateway's ticket, which bridged checks,
+	// not an API key.
+	mux.HandleFunc("GET /v1/sandbox-connectors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListConnectors)))))
+	mux.HandleFunc("POST /v1/sandbox-connectors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).CreateConnector))))))
+	mux.HandleFunc("DELETE /v1/sandbox-connectors/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteConnector)))))
+	mux.HandleFunc("GET /v1/sandbox-connectors/connect", s.proxySandboxConnector)
+	mux.HandleFunc("GET /v1/sandbox-connectors/dial", s.proxySandboxConnector)
 	// ADR-20261226103000: OpenTelemetry destinations.
 	mux.HandleFunc("GET /v1/sandbox-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTelemetry)))))
 	mux.HandleFunc("POST /v1/sandbox-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateTelemetry))))))
@@ -4602,6 +4610,12 @@ func (s *server) handler() http.Handler {
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
 	mux.HandleFunc("GET /v1/sandbox-preview-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPreviewPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-preview-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutPreviewPolicy))))))
+	// ADR-20261225220552: the account's own domains for sandbox previews.
+	mux.HandleFunc("GET /v1/sandbox-preview-domains", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListPreviewDomains)))))
+	mux.HandleFunc("POST /v1/sandbox-preview-domains", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreatePreviewDomain))))))
+	mux.HandleFunc("GET /v1/sandbox-preview-domains/{domain}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPreviewDomain)))))
+	mux.HandleFunc("POST /v1/sandbox-preview-domains/{domain}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).VerifyPreviewDomain)))))
+	mux.HandleFunc("DELETE /v1/sandbox-preview-domains/{domain}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeletePreviewDomain)))))
 	// ADR-20261027090013 §11: exposed ports. Exposing or reading one port
 	// mints its preview token, so both need the write scope.
 	mux.HandleFunc("POST /v1/sandboxes/{id}/file-links", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateFileLink)))))
@@ -8492,7 +8506,7 @@ func idempotencyResponseReplayable(status int, body []byte) bool {
 	}
 	if status == http.StatusUnprocessableEntity {
 		// These operator gates clear when the feature is enabled.
-		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled && problem.Code != api.CodeSandboxPrivateDisabled
+		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled && problem.Code != api.CodeSandboxPrivateDisabled && problem.Code != api.CodeSandboxConnectorsDisabled
 	}
 	switch problem.Code {
 	case "data_connection_check_required", "data_connection_check_busy", api.CodeImageRunCacheFull, "bindings_check_failed", "bindings_check_changed", api.CodeBindingReleaseRequired, api.CodeBindingReleasePolicyChanged, api.CodeRouteRemovalRequired, api.CodeRouteRemovalPolicyChanged,

@@ -174,7 +174,7 @@ func TestOnDemandTLSAskRefusesEveryOwnedDomain(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
-	if !installOnDemandTLSAsk(mux, store, splitDomains(t, ""), prometheus.NewRegistry(), slog.New(slog.DiscardHandler)) {
+	if !installOnDemandTLSAsk(mux, store, splitDomains(t, ""), nil, prometheus.NewRegistry(), slog.New(slog.DiscardHandler)) {
 		t.Fatal("ask not installed")
 	}
 	for domain, want := range map[string]int{

@@ -43,6 +43,9 @@ func (s *Store) insertSandboxPrivate(ctx context.Context, tx pgx.Tx, a SandboxAd
 			return &SandboxPrivateAppError{App: app.App}
 		}
 	}
+	if err := s.insertSandboxServices(ctx, tx, a, id); err != nil {
+		return err
+	}
 	// Each caller locks its app's row until commit. One order for every session
 	// keeps two members who name the same apps from waiting for each other.
 	callers := slices.Clone(a.Private.Callers)
@@ -118,19 +121,22 @@ func (s *Store) sandboxPrivate(ctx context.Context, db sqlc.DBTX, id string) (*a
 		out.Callers = append(out.Callers, api.SandboxPrivateCaller{App: c.Slug, Environment: c.Environment})
 		out.Host = api.SandboxPrivateSessionHost(id)
 	}
+	if out.Connectors, err = s.sandboxServices(ctx, db, id); err != nil {
+		return nil, err
+	}
 	member, err := s.q.SandboxPrivateMember(ctx, db, id)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("read sandbox private group: %w", err)
 	}
 	out.Group, out.Name = member.GroupName, member.Name
-	if len(out.Apps) == 0 && len(out.Callers) == 0 && out.Group == "" {
+	if len(out.Apps) == 0 && len(out.Callers) == 0 && len(out.Connectors) == 0 && out.Group == "" {
 		return nil, nil
 	}
 	return &out, nil
 }
 
 // SandboxPrivateDomains are the names the session's guest resolves: its
-// apps' hosts and, in a group, the group's wildcard.
+// apps' hosts, its connectors' services and, in a group, the group's wildcard.
 func (s *Store) SandboxPrivateDomains(ctx context.Context, sandboxID string) ([]string, error) {
 	p, err := s.sandboxPrivate(ctx, s.pool, sandboxID)
 	if err != nil || p == nil {
@@ -140,6 +146,9 @@ func (s *Store) SandboxPrivateDomains(ctx context.Context, sandboxID string) ([]
 	for _, a := range p.Apps {
 		out = append(out, a.Host)
 	}
+	for _, c := range p.Connectors {
+		out = append(out, c.Hosts...)
+	}
 	if p.Group != "" {
 		out = append(out, api.SandboxPrivateGroupWildcard)
 	}
@@ -147,11 +156,13 @@ func (s *Store) SandboxPrivateDomains(ctx context.Context, sandboxID string) ([]
 }
 
 // SandboxPrivateDial is a private connection of the session vmmd attests on
-// a node and instance: to an app environment, or to a peer of its group.
+// a node and instance: to an app environment, a peer of its group, or a
+// connector's service.
 type SandboxPrivateDial struct {
 	SandboxID, AccountID, NodeID, Instance string
 	App, Environment                       string
 	Peer                                   string
+	Service, Connector                     string
 }
 
 // SandboxPrivateTarget is what a dial reaches. AppID is empty for an app the
