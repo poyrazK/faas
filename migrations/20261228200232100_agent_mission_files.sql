@@ -1,4 +1,4 @@
--- filename: 20261228052137983_agent_mission_files.sql
+-- filename: 20261228200232100_agent_mission_files.sql
 -- migration-compat: expand
 -- ADR-20261225073835 slice 4: files on a mission's tasks. The bytes are in the
 -- agent artifact store; a row names them. mission_id becomes NULL when the
