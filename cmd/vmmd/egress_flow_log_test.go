@@ -68,8 +68,15 @@ func TestEgressFlowLoggerWritesNewPairsOnce(t *testing.T) {
 
 	delete(live, "i-1")
 	l.tick(context.Background(), t0.Add(13*time.Minute), live)
+	if _, ok := l.seen["i-1"]; !ok {
+		t.Fatal("state dropped inside the grace a pending final needs")
+	}
+	l.tick(context.Background(), t0.Add(13*time.Minute+egressSeenGrace+time.Second), live)
 	if _, ok := l.seen["i-1"]; ok {
-		t.Fatal("state kept for a gone instance")
+		t.Fatal("state kept for a gone instance past the grace")
+	}
+	if _, ok := l.goneSince["i-1"]; ok {
+		t.Fatal("gone marker kept after the state was dropped")
 	}
 }
 
@@ -131,6 +138,7 @@ func TestEgressFlowLoggerWritesBlockedAttempts(t *testing.T) {
 
 	delete(live, "i-1")
 	l.tick(context.Background(), t0.Add(time.Minute), live)
+	l.tick(context.Background(), t0.Add(time.Minute+egressSeenGrace+time.Second), live)
 	if _, ok := l.seenDrops["i-1"]; ok {
 		t.Fatal("drop state kept for a gone instance")
 	}
@@ -235,5 +243,119 @@ func TestEgressFlowLoggerRecordsStaticEgressSource(t *testing.T) {
 		if r.SourceIP != want {
 			t.Errorf("%s source = %v, want %v", r.InstanceID, r.SourceIP, want)
 		}
+	}
+}
+
+// An instance that lived and died between two polls leaves its allowed flows
+// and blocked attempts through the teardown drain, attributed to its app and
+// account, and a tick that still lists it afterwards writes nothing again.
+func TestEgressFlowLoggerFinalDrainLogsShortLivedInstance(t *testing.T) {
+	store := state.NewMemStore()
+	smtp := netns.EgressFlow{Addr: netip.MustParseAddr("198.51.100.25"), Protocol: "tcp", Port: 25}
+	metadata := netns.EgressFlow{Addr: netip.MustParseAddr("169.254.169.254"), Protocol: "tcp", Port: 80}
+	list := func(context.Context, string) ([]netns.EgressFlow, error) {
+		return []netns.EgressFlow{flow("198.51.100.10", 443)}, nil
+	}
+	listDrops := func(context.Context, string) ([]netns.EgressFlow, error) {
+		return []netns.EgressFlow{smtp, metadata}, nil
+	}
+	ops := wire.NewOpsMetrics("vmmd")
+	l := newEgressFlowLogger(store, list, listDrops, "bhs-2", ops, nil)
+	meta := fcvm.LiveEgressInstance{AppID: "app-1", AccountID: "acct-1", Netns: "fc-1"}
+	t0 := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+
+	l.Drain(context.Background(), "i-1", meta)
+	select {
+	case f := <-l.finals:
+		l.final(context.Background(), t0, f)
+	default:
+		t.Fatal("drain queued nothing")
+	}
+
+	rows, err := store.ListEgressFlows(context.Background(), state.EgressFlowFilter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := 0
+	for _, r := range rows {
+		if r.InstanceID != "i-1" || r.AppID != "app-1" || r.AccountID != "acct-1" || r.NodeName != "bhs-2" {
+			t.Fatalf("row not attributed to the drained instance: %+v", r)
+		}
+		if r.Blocked {
+			blocked++
+		}
+	}
+	if len(rows) != 3 || blocked != 2 {
+		t.Fatalf("rows = %+v, want 1 allowed + 2 blocked", rows)
+	}
+	if n := testutil.ToFloat64(ops.EgressFlowLogRows()); n != 3 {
+		t.Fatalf("egress_flow_log_rows_total = %v, want 3", n)
+	}
+
+	// A tick whose live snapshot still has the instance must not log it again.
+	l.tick(context.Background(), t0.Add(15*time.Second), map[string]fcvm.LiveEgressInstance{"i-1": meta})
+	if again, _ := store.ListEgressFlows(context.Background(), state.EgressFlowFilter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Limit: 100}); len(again) != 3 {
+		t.Fatalf("rows after tick = %d, want 3: a retired instance is skipped", len(again))
+	}
+}
+
+// The final listing writes only the pairs the polls had not logged. It still
+// dedupes when a tick saw the instance leave the live map before the final
+// arrived, which is the usual order: teardown removes the instance first.
+func TestEgressFlowLoggerFinalDrainDedupesAgainstPolls(t *testing.T) {
+	store := state.NewMemStore()
+	sets := []netns.EgressFlow{flow("198.51.100.10", 443)}
+	list := func(context.Context, string) ([]netns.EgressFlow, error) { return sets, nil }
+	l := newEgressFlowLogger(store, list, noDrops, "bhs-2", nil, nil)
+	meta := fcvm.LiveEgressInstance{AppID: "app-1", AccountID: "acct-1", Netns: "fc-1"}
+	t0 := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+
+	l.tick(context.Background(), t0, map[string]fcvm.LiveEgressInstance{"i-1": meta})
+	// The instance leaves the live map and a tick runs before the final lands.
+	l.tick(context.Background(), t0.Add(15*time.Second), map[string]fcvm.LiveEgressInstance{})
+	sets = []netns.EgressFlow{flow("198.51.100.10", 443), flow("203.0.113.9", 5432)}
+	l.Drain(context.Background(), "i-1", meta)
+	l.final(context.Background(), t0.Add(20*time.Second), <-l.finals)
+
+	rows, err := store.ListEgressFlows(context.Background(), state.EgressFlowFilter{From: t0, To: t0.Add(time.Hour), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].RemoteIP.String() != "203.0.113.9" || rows[1].RemoteIP.String() != "198.51.100.10" {
+		t.Fatalf("rows = %+v, want the first pair once and the new pair once", rows)
+	}
+	if _, ok := l.seen["i-1"]; ok {
+		t.Fatal("state kept after the final")
+	}
+}
+
+// The drain runs on the teardown path: with nothing to list it queues
+// nothing, a failed listing keeps what the other set returned, and a full
+// queue drops the listing without blocking.
+func TestEgressFlowLoggerDrainNeverBlocksTeardown(t *testing.T) {
+	meta := fcvm.LiveEgressInstance{AppID: "app-1", AccountID: "acct-1", Netns: "fc-1"}
+	empty := newEgressFlowLogger(state.NewMemStore(), nil, nil, "bhs-2", nil, nil)
+	empty.list, empty.listDrops = noDrops, noDrops
+	empty.Drain(context.Background(), "i-1", meta)
+	if len(empty.finals) != 0 {
+		t.Fatal("an empty listing was queued")
+	}
+
+	gone := func(context.Context, string) ([]netns.EgressFlow, error) { return nil, errors.New("netns gone") }
+	partial := newEgressFlowLogger(state.NewMemStore(), nil, nil, "bhs-2", nil, nil)
+	partial.list = gone
+	partial.listDrops = func(context.Context, string) ([]netns.EgressFlow, error) {
+		return []netns.EgressFlow{{Addr: netip.MustParseAddr("198.51.100.25"), Protocol: "tcp", Port: 25}}, nil
+	}
+	partial.Drain(context.Background(), "i-1", meta)
+	if f := <-partial.finals; len(f.drops) != 1 || len(f.flows) != 0 {
+		t.Fatalf("partial listing = %+v", f)
+	}
+
+	for i := 0; i < egressFinalQueue+5; i++ {
+		partial.Drain(context.Background(), "i-1", meta) // must return even when the queue is full
+	}
+	if len(partial.finals) != egressFinalQueue {
+		t.Fatalf("queue = %d, want it capped at %d", len(partial.finals), egressFinalQueue)
 	}
 }

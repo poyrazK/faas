@@ -59,6 +59,10 @@ type instanceCleanup struct {
 	// retains it before waiting for the guest and exporting), and only
 	// failed entries may be retried in the background.
 	failed bool
+	// egress is the app and account the instance ran for, when the caller
+	// knew them (cleanupInstance); drained is set once the egress drain ran.
+	egress  LiveEgressInstance
+	drained bool
 }
 
 func (m *Manager) retainCleanup(lease Lease, nc netns.Config, workloadNames []string) *instanceCleanup {
@@ -82,6 +86,10 @@ func (m *Manager) retainCleanup(lease Lease, nc netns.Config, workloadNames []st
 }
 
 func (m *Manager) cleanup(ctx context.Context, lease Lease, nc netns.Config, workloadNames []string) error {
+	return m.cleanupWithEgress(ctx, lease, nc, workloadNames, LiveEgressInstance{})
+}
+
+func (m *Manager) cleanupWithEgress(ctx context.Context, lease Lease, nc netns.Config, workloadNames []string, egress LiveEgressInstance) error {
 	retained := m.retainCleanup(lease, nc, workloadNames)
 	if !m.rehearsalRecorderRetiring(lease.Instance) {
 		m.stopRehearsalRecorder(lease.Instance)
@@ -90,6 +98,9 @@ func (m *Manager) cleanup(ctx context.Context, lease Lease, nc netns.Config, wor
 	defer retained.mu.Unlock()
 	if retained.complete {
 		return nil
+	}
+	if retained.egress == (LiveEgressInstance{}) {
+		retained.egress = egress
 	}
 	forwards := m.retireHTTPForwards(lease)
 	if err := m.cleanupOwned(ctx, retained, forwards); err != nil {
@@ -192,6 +203,8 @@ func (m *Manager) cleanupOwned(ctx context.Context, retained *instanceCleanup, f
 	if err := m.waitHTTPForwards(ctx, forwards); err != nil {
 		return fmt.Errorf("cleanup %s: forwarding drain: %w", lease.Instance, err)
 	}
+	// The guest is dead, so its egress sets are final; the namespace goes below.
+	m.drainEgress(ctx, retained)
 	if retained.commandIdentity != nil {
 		store, ok := m.rehearsalNetworkPolicies.(rehearsalrecorder.CommandStore)
 		if !ok {

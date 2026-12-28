@@ -30,3 +30,16 @@
   4. `GET /v1/admin/egress-flows` returns `protocol` and `blocked` and accepts `verdict=allowed|blocked`; `gregalectl accounts egress-flows --verdict blocked` filters the same way.
 - **Consequences:** ICMP is still dropped without a record (it has no port). Namespaces created before the change have no set and log no blocked rows until the instance is recycled. A blocked pair is logged once and again only after 10 minutes without another attempt, so rows show what was tried, not how often; `vmmd_egress_denied_total{class}` keeps the volume.
 - **Rejected:** kernel `log` rules shipped through journald (logging from instance namespaces needs the host-wide `nf_log_all_netns` sysctl, and the lines would land in a second store with its own retention and access rules) and NFLOG (rejected above).
+
+## Addendum 2 (2026-11-29): drain at teardown
+
+- **Context:** vmmd lists each live instance's sets every 15 seconds, so an instance that lived and died between two polls left no rows. A job, cron run or sandbox that tried to send mail and exited within seconds was invisible, as was the last stretch of every instance.
+- **Decision:**
+  1. `fcvm.Manager` gains an optional `EgressDrainFunc` (`SetEgressDrain`). `cleanupOwned` calls it once per instance, after the guest is confirmed dead and its HTTP forwards have drained, and before the namespace is removed. Its context is bounded to 2 seconds. A teardown that fails before the kill is confirmed does not call it; the retry that succeeds does, once.
+  2. Callers that hold the live `Instance` (destroy, kill, park, operator park, process exit) go through `cleanupInstance`, which carries the instance's app and account into the retained cleanup, because most of them removed the instance from the live map first. Teardowns that have only a lease (failed boots, recovered leases, qualification runs) carry no identity and drain nothing.
+  3. vmmd's hook lists `egress_flows` and `egress_blocked` concurrently and queues the result (64 entries, never blocking) for the flow logger's own goroutine, which writes the pairs its polls had not, as ordinary and blocked rows. It does no database work on the teardown path. A failed listing (the namespace is already gone) or a full queue drops the final listing; the polls' rows stay. The final write is not retried, the instance being gone.
+  4. The logger keeps a departed instance's seen state for a minute, because teardown removes the instance from the live map before the final arrives, and skips an instance after its final, so a pair is never written twice.
+- **Consequences:**
+  - Teardown gains two parallel `nft list set` calls (a few milliseconds per family), bounded by the 2-second timeout. No netns, rule or counter changes; invariant 4 and the leak check are unaffected, since nothing outlives the namespace.
+  - An instance killed outright (vmmd crash, host loss) still loses the last interval, as before.
+  - The native VMM path drains when its namespace still exists after the kill; otherwise the listing fails and the polls' rows stand.

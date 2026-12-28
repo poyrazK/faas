@@ -244,4 +244,7 @@ attempt, so the rows show which destinations were tried, not how often; the
 connections, and ICMP, are counted but not logged. Recording is capped per instance
 (about 20 attempts a second), so a scan of an internal range shows its first
 destinations, not all of them. Instances started before this
-was deployed log no blocked rows until they are recycled.
+was deployed log no blocked rows until they are recycled. The flow log is polled every
+15 seconds and read once more as an instance is torn down, so a job or sandbox that tried
+something and exited within seconds still leaves its rows (an instance killed outright by a
+crash or host loss loses its last interval).
