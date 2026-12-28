@@ -828,7 +828,7 @@ async function waitForSetup(session: GregaleSandboxSession, setup: string, timeo
     }
     if (Date.now() >= deadline) {
       throw new SandboxLifecycleError(
-        `Gregale sandbox ${session.sandboxId} is still being filled by the getOrCreate that started it, or that call stopped partway; delete the sandbox to start again`,
+        `Gregale sandbox ${session.sandboxId} is still being filled by the getOrCreate that started it, or that call stopped partway: delete it to start again, or use it as it is with resume()`,
         { sandboxId: session.sandboxId },
       );
     }
