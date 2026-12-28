@@ -327,6 +327,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.sessionState(), nil
 	case sandboxproto.OpFsUsage:
 		return sandboxFsUsage(sandboxWorkspace)
+	case sandboxproto.OpAwakeWait:
+		return s.commands.awakeWait(ctx, time.Duration(req.WaitMillis)*time.Millisecond, call.Inbound())
 	case sandboxproto.OpSync:
 		syscall.Sync()
 		return sandboxproto.SyncResult{Synced: true}, nil

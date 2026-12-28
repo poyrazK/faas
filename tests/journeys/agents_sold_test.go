@@ -119,6 +119,7 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 	s.check("run_reads_a_file", j.runWithFile)
 	s.check("customer_webhook_gets_its_run", j.webhook)
 	s.check("conversation_answers_twice", j.conversation)
+	s.check("stranger_signs_up_and_buys", j.stranger)
 }
 
 func (j *agentsSoldJourney) customers() []*soldCustomer { return []*soldCustomer{j.fixed, j.usage} }
