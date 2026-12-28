@@ -131,10 +131,13 @@ func TestUnpaidPausedRetentionIsCapped(t *testing.T) {
 		update string
 		capped bool
 	}{
-		"paid":      {`UPDATE accounts SET plan='pro' WHERE id=$1`, false},
-		"past due":  {`UPDATE accounts SET status='past_due' WHERE id=$1`, false},
-		"free":      {`UPDATE accounts SET plan='free' WHERE id=$1`, true},
-		"suspended": {`UPDATE accounts SET status='suspended' WHERE id=$1`, true},
+		"paid":                   {`UPDATE accounts SET plan='pro' WHERE id=$1`, false},
+		"past due":               {`UPDATE accounts SET status='past_due' WHERE id=$1`, false},
+		"free":                   {`UPDATE accounts SET plan='free' WHERE id=$1`, true},
+		"suspended":              {`UPDATE accounts SET status='suspended' WHERE id=$1`, true},
+		"held":                   {`UPDATE accounts SET abuse_hold_at=now() WHERE id=$1`, true},
+		"held organization":      {`INSERT INTO orgs (id, abuse_hold_at) VALUES ($1, now())`, true},
+		"suspended organization": {`INSERT INTO orgs (id, status) VALUES ($1, 'suspended')`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pool, s := agentdFixture(t)
@@ -178,5 +181,67 @@ func TestUnpaidPausedRetentionIsCapped(t *testing.T) {
 				endsIn(t, "the short session", sb, 10*day)
 			}
 		})
+	}
+}
+
+// A paused session resumes from its image after the account's other images
+// evicted its runner job: the sweep pinned the prepared layer while it ran.
+func TestPersistentSessionKeepsItsImage(t *testing.T) {
+	const ref = "ghcr.io/acme/tools:1"
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image := func(id, layer string) (job, key string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `INSERT INTO jobs (account_id) VALUES ($1) RETURNING id::text`, account).Scan(&job); err != nil {
+			t.Fatal(err)
+		}
+		key = "jobs/" + job + layer + ".ext4"
+		exec(`UPDATE jobs SET image_ref=$2, image_materialization_status='ready', image_storage_key=$3 WHERE id=$1`, job, ref, key)
+		exec(`UPDATE sandbox_sessions SET preset='image', image_ref=$2, image_job_id=$3 WHERE id=$1`, id, ref, job)
+		return job, key
+	}
+	pinned := func(id string) (key string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT coalesce(pinned_registry_rootfs_key, '') FROM sandbox_sessions WHERE id=$1`, id).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	id := liveWithVolume(t, pool, s, "tok-image", true, true)
+	job, key := image(id, "__0b6c1a52-6d0c-4f7e-9d59-0d1f3f1f8a11")
+	// Neither an ephemeral session nor a layer that can be overwritten is pinned.
+	ephemeral := liveWithVolume(t, pool, s, "tok-ephemeral", false, false)
+	image(ephemeral, "__0b6c1a52-6d0c-4f7e-9d59-0d1f3f1f8a12")
+	unversioned := liveWithVolume(t, pool, s, "tok-unversioned", true, true)
+	image(unversioned, "")
+	if _, _, _, err := s.ExpireSandboxLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := pinned(id); got != key {
+		t.Fatalf("pinned %q, want %q", got, key)
+	}
+	if a, b := pinned(ephemeral), pinned(unversioned); a != "" || b != "" {
+		t.Fatalf("pinned an ephemeral session's %q and an unversioned %q", a, b)
+	}
+
+	if ok, err := s.PauseLostSandbox(ctx, id, "tok-image", 10*day); err != nil || !ok {
+		t.Fatalf("pause = %v %v", ok, err)
+	}
+	exec(`UPDATE jobs SET status='deleted' WHERE id=$1`, job)
+	if _, _, _, err := s.ExpireSandboxLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok-resume", ttl, maxLive(5))
+	if err != nil || !found || claim.ID != id || claim.ImageMissing || claim.ImageKey != key {
+		t.Fatalf("resume claim = %+v %v %v", claim, found, err)
 	}
 }

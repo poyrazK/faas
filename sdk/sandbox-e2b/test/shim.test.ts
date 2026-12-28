@@ -746,6 +746,8 @@ test('a paused retention is set at create and changed later', async () => {
   assert.deepEqual(fake.patched, { paused_retention_s: 3600 });
   await Sandbox.setPausedRetention(ID, null, opts);
   assert.deepEqual(fake.patched, { paused_retention_s: 3_153_600_000 }, 'null keeps it until it is killed');
+  await Sandbox.create({ ...opts, kind: 'persistent', lifecycle: { pausedRetentionMs: null } });
+  assert.equal(fake.created?.paused_retention_s, 3_153_600_000, 'at create too');
   for (const bad of [0, 1500, -1000, Number.NaN]) await assert.rejects(sbx.setPausedRetention(bad), InvalidArgumentError);
   await assert.rejects(Sandbox.create({ ...opts, lifecycle: { pausedRetentionMs: 0 } }), InvalidArgumentError);
 });

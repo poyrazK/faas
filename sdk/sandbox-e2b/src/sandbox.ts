@@ -128,10 +128,11 @@ export type SandboxOpts = ConnectionOpts & {
   vcpu?: number;
   /**
    * lifecycle.pausedRetentionMs: how long a persistent session stays paused
-   * before it is deleted, 1 hour to 100 years in whole seconds. Left out, the
-   * plan's 7, 30 or 90 days apply (ADR-20261227171500).
+   * before it is deleted, 1 hour to 100 years in whole seconds; null keeps it
+   * until it is killed. Left out, the plan's 7, 30 or 90 days apply
+   * (ADR-20261227171500).
    */
-  lifecycle?: { pausedRetentionMs?: number };
+  lifecycle?: { pausedRetentionMs?: number | null };
   /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
   resolution?: [number, number];
   /**
@@ -586,8 +587,7 @@ export class Sandbox {
    * call; a running one takes it at its next pause.
    */
   async setPausedRetention(pausedRetentionMs: number | null): Promise<void> {
-    const seconds = pausedRetentionMs === null ? PAUSED_RETENTION_MAX_S : pausedRetentionS(pausedRetentionMs);
-    await this.#conn.control('PATCH', '', { json: { paused_retention_s: seconds } });
+    await this.#conn.control('PATCH', '', { json: { paused_retention_s: pausedRetentionS(pausedRetentionMs) } });
   }
 
   /**
@@ -1191,8 +1191,9 @@ export type TypedCredential = {
 /** 100 years of 365 days, the longest paused retention: E2B's "until you kill it". */
 const PAUSED_RETENTION_MAX_S = 100 * 365 * 86_400;
 
-/** A paused retention in the API's seconds; the API checks its range. */
-function pausedRetentionS(ms: number): number {
+/** A paused retention in the API's seconds, null being the longest; the API checks its range. */
+function pausedRetentionS(ms: number | null): number {
+  if (ms === null) return PAUSED_RETENTION_MAX_S;
   if (!Number.isInteger(ms) || ms % 1000 !== 0 || ms <= 0) {
     throw new InvalidArgumentError(`pausedRetentionMs must be a positive whole number of seconds in milliseconds; got ${ms}`);
   }

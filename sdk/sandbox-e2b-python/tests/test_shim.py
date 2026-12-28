@@ -867,6 +867,8 @@ class ShimTest(unittest.TestCase):
         # None keeps it until it is killed.
         Sandbox.set_paused_retention(ID, None, **self.opts)
         self.assertEqual(self.fake.patched, {"paused_retention_s": 3_153_600_000})
+        Sandbox.create(kind="persistent", lifecycle={"paused_retention": None}, **self.opts)
+        self.assertEqual(self.fake.created["paused_retention_s"], 3_153_600_000)
         for bad in (0, -1, True, 3600.5, "3600"):
             with self.assertRaises(InvalidArgumentException):
                 sbx.set_paused_retention(bad)  # type: ignore[arg-type]

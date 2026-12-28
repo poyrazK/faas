@@ -6284,7 +6284,9 @@ const capUnpaidPausedSandboxSessions = `-- name: CapUnpaidPausedSandboxSessions 
 UPDATE sandbox_sessions sb SET expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
   FROM accounts a
  WHERE a.id=sb.account_id AND sb.state='paused'
-   AND (a.plan=ANY($2::text[]) OR a.status='suspended')
+   AND (a.plan=ANY($2::text[]) OR a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL
+     OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org
+       AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))
    AND sb.expires_at > now()+make_interval(secs=>$1::double precision)
 `
 
@@ -6294,8 +6296,9 @@ type CapUnpaidPausedSandboxSessionsParams struct {
 }
 
 // ADR-20261227171500 §4: an account whose plan has no persistent sessions,
-// or that is suspended, pays for no storage, so its paused sessions end at
-// most cap_seconds from when the sweep first sees it. A session already due
+// or that is blocked as in SandboxAccountBlocked (its organization too),
+// pays for no storage, so its paused sessions end at most cap_seconds from
+// when the sweep first sees it. A session already due
 // sooner keeps its end, and one capped is not moved again.
 func (q *Queries) CapUnpaidPausedSandboxSessions(ctx context.Context, db DBTX, arg CapUnpaidPausedSandboxSessionsParams) (int64, error) {
 	result, err := db.Exec(ctx, capUnpaidPausedSandboxSessions, arg.CapSeconds, arg.Plans)
@@ -31818,6 +31821,29 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 	var g_port int32
 	err := row.Scan(&g_port)
 	return g_port, err
+}
+
+const pinPersistentSandboxImages = `-- name: PinPersistentSandboxImages :execrows
+UPDATE sandbox_sessions sb SET pinned_registry_rootfs_key=j.image_storage_key
+  FROM jobs j
+ WHERE sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing','paused') AND sb.image_job_id IS NOT NULL
+   AND sb.pinned_registry_rootfs_key IS NULL AND sb.pinned_template_rootfs_key IS NULL AND NOT sb.requires_app_read
+   AND j.id=sb.image_job_id AND j.account_id=sb.account_id AND j.image_ref=sb.image_ref AND j.status <> 'deleted'
+   AND j.image_materialization_status='ready' AND j.image_storage_key <> '' AND j.image_storage_key <> 'jobs/' || j.id::text || '.ext4'
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=j.image_storage_key AND r.state <> 'retained')
+`
+
+// ADR-20261227171500 §6: a persistent session keeps the prepared layer of its
+// image. A paused one does not hold its runner job against eviction, or paused
+// sessions could fill the account's image cache for years; the pin keeps the
+// layer alone. A running session does hold its job, so it is pinned before it
+// can pause. A job's own unversioned layer can be overwritten: not pinned.
+func (q *Queries) PinPersistentSandboxImages(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, pinPersistentSandboxImages)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const promoteAgentLocks = `-- name: PromoteAgentLocks :exec

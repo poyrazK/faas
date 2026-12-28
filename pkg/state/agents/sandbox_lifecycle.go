@@ -628,6 +628,11 @@ func (s *Store) FinishSandbox(ctx context.Context, id, token, state, code, messa
 // ones, whose VM ended with their replica's stream, and expires queued
 // sessions past their end.
 func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error) {
+	// Before anything pauses: a paused session no longer holds its image's
+	// job (ADR-20261227171500 §6).
+	if _, err := s.q.PinPersistentSandboxImages(ctx, s.pool); err != nil {
+		return 0, 0, 0, fmt.Errorf("pin persistent sessions' images: %w", err)
+	}
 	if requeued, err = s.q.RequeueExpiredStartingSandboxSessions(ctx, s.pool); err != nil {
 		return 0, 0, 0, fmt.Errorf("requeue expired sessions: %w", err)
 	}

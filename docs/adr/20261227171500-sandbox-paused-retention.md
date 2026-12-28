@@ -39,7 +39,7 @@ A persistent fork, or a persistent session started from a checkpoint, starts wit
 A session kept for 100 years must not outlive the account's payments. agentd's sweep moves the end of a paused session to at most `SandboxUnpaidPausedRetentionDays` (90) from when it first sees that the account:
 
 - is on a plan without persistent sessions (Free), or
-- is suspended.
+- is suspended, waiting for deletion or under an abuse hold, itself or its organization: the accounts agentd starts no session for.
 
 Before this change 90 days was the longest any session was kept, so a session that set nothing is not affected. One already due sooner keeps its end. `past_due` is not capped: the customer is still in the payment grace period. An account that comes back sets the retention again, or gets it at the session's next pause.
 
@@ -54,7 +54,8 @@ A Free account cannot change a retention (`agent_limit`, `SandboxPersistentMax`)
 
 ### 6. What a long pause keeps
 
-The files in `/workspace` are kept: the volume's newest backup is in object storage. The memory may not be: a capture restores only on the Firecracker version and CPU that made it (ADR-005), so a session paused across an upgrade resumes with `resumed_cold`. The image and template layers a paused session boots from are already pinned until it ends.
+The files in `/workspace` are kept: the volume's newest backup is in object storage. The memory may not be: a capture restores only on the Firecracker version and CPU that made it (ADR-005), so a session paused across an upgrade resumes with `resumed_cold`. 
+A session started from a customer's image needs that image to resume. Its runner job is protected from cache eviction while the session runs, but not while it is paused: an account can have as many persistent sessions as cached images or more (Pro 10 and 10, Scale 50 and 25), so paused sessions could keep every slot for years and no new image would run. agentd's sweep instead pins the image's prepared layer on every persistent session (`pinned_registry_rootfs_key`), which the storage sweep already keeps until the session ends. This part has no switch. A session started from a template boots the template's live build, so deleting the template ends what it can resume from, as before.
 
 ## Rollout
 

@@ -1413,8 +1413,9 @@ def _lifecycle_retention(lifecycle: Optional[Dict[str, Any]]) -> Optional[int]:
         raise InvalidArgumentException(
             f"lifecycle takes paused_retention only; got {', '.join(other)}: create the session with kind=\"persistent\" to have it pause when idle"
         )
-    seconds = lifecycle.get("paused_retention")
-    return None if seconds is None else _paused_retention('lifecycle["paused_retention"]', seconds)
+    # None is E2B's "until you kill it", as in set_paused_retention.
+    seconds = lifecycle["paused_retention"]
+    return PAUSED_RETENTION_MAX if seconds is None else _paused_retention('lifecycle["paused_retention"]', seconds)
 
 
 def _create_body(
