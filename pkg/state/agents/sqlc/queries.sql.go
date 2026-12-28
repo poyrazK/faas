@@ -3114,7 +3114,7 @@ func (q *Queries) AgentMissionInviteKey(ctx context.Context, db DBTX, arg AgentM
 }
 
 const agentMissionJobByRef = `-- name: AgentMissionJobByRef :one
-SELECT w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
+SELECT w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at, w.market_call_id, w.max_millicents FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
  WHERE w.kind = 'job' AND w.state <> 'released' AND w.refs @> ARRAY[$1::text]
  AND m.account_id = $2
  LIMIT 1
@@ -3153,6 +3153,8 @@ func (q *Queries) AgentMissionJobByRef(ctx context.Context, db DBTX, arg AgentMi
 		&i.CreatedAt,
 		&i.CancelAttemptAt,
 		&i.CancelledAt,
+		&i.MarketCallID,
+		&i.MaxMillicents,
 	)
 	return i, err
 }
@@ -4099,7 +4101,7 @@ func (q *Queries) AgentMissionUnmetNeeds(ctx context.Context, db DBTX, arg Agent
 
 const agentMissionWorkByCall = `-- name: AgentMissionWorkByCall :one
 
-SELECT id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at FROM agent_mission_work WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3
+SELECT id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at, market_call_id, max_millicents FROM agent_mission_work WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3
 `
 
 type AgentMissionWorkByCallParams struct {
@@ -4134,6 +4136,8 @@ func (q *Queries) AgentMissionWorkByCall(ctx context.Context, db DBTX, arg Agent
 		&i.CreatedAt,
 		&i.CancelAttemptAt,
 		&i.CancelledAt,
+		&i.MarketCallID,
+		&i.MaxMillicents,
 	)
 	return i, err
 }
@@ -7036,7 +7040,7 @@ WITH due AS (
  ORDER BY w.created_at LIMIT $2::integer FOR UPDATE OF w SKIP LOCKED
 )
 UPDATE agent_mission_work w SET cancel_attempt_at = $1::timestamptz FROM due WHERE w.id = due.id
- RETURNING w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at
+ RETURNING w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at, w.market_call_id, w.max_millicents
 `
 
 type ClaimAgentMissionCancellationsParams struct {
@@ -7076,6 +7080,8 @@ func (q *Queries) ClaimAgentMissionCancellations(ctx context.Context, db DBTX, a
 			&i.CreatedAt,
 			&i.CancelAttemptAt,
 			&i.CancelledAt,
+			&i.MarketCallID,
+			&i.MaxMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -20570,11 +20576,12 @@ func (q *Queries) InsertAgentMissionThread(ctx context.Context, db DBTX, arg Ins
 
 const insertAgentMissionWork = `-- name: InsertAgentMissionWork :one
 INSERT INTO agent_mission_work (mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue,
- issued_at, issuer_org, issuer_account, issuer_revision, created_at)
+ issued_at, issuer_org, issuer_account, issuer_revision, created_at, market_call_id, max_millicents)
 VALUES ($1, $2, $3, $4, $5, $6,
  $7, $8, $9::uuid[], $10, $11, $12,
- $13, $14, $15, $16)
-RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+ $13, $14, $15, $16,
+ $17::uuid, $18)
+RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at, market_call_id, max_millicents
 `
 
 type InsertAgentMissionWorkParams struct {
@@ -20594,6 +20601,8 @@ type InsertAgentMissionWorkParams struct {
 	IssuerAccount  string
 	IssuerRevision int64
 	CreatedAt      pgtype.Timestamptz
+	MarketCallID   pgtype.UUID
+	MaxMillicents  int64
 }
 
 func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg InsertAgentMissionWorkParams) (AgentMissionWork, error) {
@@ -20614,6 +20623,8 @@ func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg Inser
 		arg.IssuerAccount,
 		arg.IssuerRevision,
 		arg.CreatedAt,
+		arg.MarketCallID,
+		arg.MaxMillicents,
 	)
 	var i AgentMissionWork
 	err := row.Scan(
@@ -20638,6 +20649,8 @@ func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg Inser
 		&i.CreatedAt,
 		&i.CancelAttemptAt,
 		&i.CancelledAt,
+		&i.MarketCallID,
+		&i.MaxMillicents,
 	)
 	return i, err
 }
@@ -31398,7 +31411,7 @@ func (q *Queries) MarkAgentMissionWakeup(ctx context.Context, db DBTX, arg MarkA
 const markAgentMissionWorkCancelled = `-- name: MarkAgentMissionWorkCancelled :one
 UPDATE agent_mission_work SET cancelled_at = $1::timestamptz
  WHERE id = $2 AND cancelled_at IS NULL
- RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+ RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at, market_call_id, max_millicents
 `
 
 type MarkAgentMissionWorkCancelledParams struct {
@@ -31431,6 +31444,8 @@ func (q *Queries) MarkAgentMissionWorkCancelled(ctx context.Context, db DBTX, ar
 		&i.CreatedAt,
 		&i.CancelAttemptAt,
 		&i.CancelledAt,
+		&i.MarketCallID,
+		&i.MaxMillicents,
 	)
 	return i, err
 }
@@ -37368,20 +37383,27 @@ func (q *Queries) ReserveAgentDevSource(ctx context.Context, db DBTX, arg Reserv
 }
 
 const reserveAgentMissionWorkAgain = `-- name: ReserveAgentMissionWorkAgain :one
-UPDATE agent_mission_work SET state = 'reserved', units = $1, created_at = $2
- WHERE id = $3 AND state = 'released'
- RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+UPDATE agent_mission_work SET state = 'reserved', units = $1, created_at = $2,
+ max_millicents = $3
+ WHERE id = $4 AND state = 'released'
+ RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at, market_call_id, max_millicents
 `
 
 type ReserveAgentMissionWorkAgainParams struct {
-	Units     int32
-	CreatedAt pgtype.Timestamptz
-	ID        pgtype.UUID
+	Units         int32
+	CreatedAt     pgtype.Timestamptz
+	MaxMillicents int64
+	ID            pgtype.UUID
 }
 
 // A retry of a call whose earlier attempt created nothing.
 func (q *Queries) ReserveAgentMissionWorkAgain(ctx context.Context, db DBTX, arg ReserveAgentMissionWorkAgainParams) (AgentMissionWork, error) {
-	row := db.QueryRow(ctx, reserveAgentMissionWorkAgain, arg.Units, arg.CreatedAt, arg.ID)
+	row := db.QueryRow(ctx, reserveAgentMissionWorkAgain,
+		arg.Units,
+		arg.CreatedAt,
+		arg.MaxMillicents,
+		arg.ID,
+	)
 	var i AgentMissionWork
 	err := row.Scan(
 		&i.ID,
@@ -37405,6 +37427,8 @@ func (q *Queries) ReserveAgentMissionWorkAgain(ctx context.Context, db DBTX, arg
 		&i.CreatedAt,
 		&i.CancelAttemptAt,
 		&i.CancelledAt,
+		&i.MarketCallID,
+		&i.MaxMillicents,
 	)
 	return i, err
 }
@@ -42416,7 +42440,7 @@ func (q *Queries) StartAgentCustomerTrial(ctx context.Context, db DBTX, arg Star
 const startAgentMissionWork = `-- name: StartAgentMissionWork :one
 UPDATE agent_mission_work SET state = 'started', refs = $1::text[]
  WHERE id = $2 AND state <> 'started'
- RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+ RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at, market_call_id, max_millicents
 `
 
 type StartAgentMissionWorkParams struct {
@@ -42451,6 +42475,8 @@ func (q *Queries) StartAgentMissionWork(ctx context.Context, db DBTX, arg StartA
 		&i.CreatedAt,
 		&i.CancelAttemptAt,
 		&i.CancelledAt,
+		&i.MarketCallID,
+		&i.MaxMillicents,
 	)
 	return i, err
 }

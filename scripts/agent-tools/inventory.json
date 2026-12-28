@@ -193,6 +193,11 @@
   "directory": [
     "gregale_find_agent"
   ],
+  "market": [
+    "gregale_market_search",
+    "gregale_market_call",
+    "gregale_market_result"
+  ],
   "locks": [
     "gregale_acquire_lock",
     "gregale_renew_lock",

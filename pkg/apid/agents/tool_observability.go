@@ -120,7 +120,7 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 			handle = h.refuseClosedMission
 		default:
 			// Work a member starts counts against its mission.
-			handle, problem = h.missionWorkHandle(ctx, g, inv, handle)
+			handle, problem = h.missionWorkHandle(ctx, g, inv, caller, handle)
 		}
 	}
 	if problem == nil {
