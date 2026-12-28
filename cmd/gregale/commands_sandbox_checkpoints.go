@@ -18,7 +18,7 @@ import (
 const (
 	sandboxCheckpointsUsage      = "usage: gregale sandbox checkpoint <create|list|get|start|rm> [args]"
 	sandboxCheckpointCreateUsage = "usage: gregale sandbox checkpoint create <session-id> --name NAME [--label K=V]... [--no-wait] [--wait-timeout D]"
-	sandboxCheckpointStartUsage  = "usage: gregale sandbox checkpoint start <name> [--count N] [--kind ephemeral|persistent] [--label K=V]..."
+	sandboxCheckpointStartUsage  = "usage: gregale sandbox checkpoint start <name> [--count N] [--name SESSION_NAME] [--kind ephemeral|persistent] [--label K=V]..."
 	sandboxCheckpointWaitDefault = 15 * time.Minute
 )
 
@@ -174,6 +174,7 @@ func cmdSandboxCheckpointStart(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox checkpoint start", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxForkMax")
+	name := fs.String("name", "", "name the session among the account's open ones; with --count, NAME-1, NAME-2 and so on")
 	kind := fs.String("kind", "", "the sessions' kind: ephemeral (default) or persistent")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable; default: the checkpoint's)")
@@ -182,6 +183,10 @@ func cmdSandboxCheckpointStart(args []string) int {
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *count < 1 {
 		PrintUsage(os.Stderr, sandboxCheckpointStartUsage, "sandbox-checkpoints")
+		return 1
+	}
+	if problem := sandboxNamesProblem(*name, *count); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
 	labels, err := sandboxSessionLabels(labelArgs)
@@ -193,7 +198,7 @@ func cmdSandboxCheckpointStart(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.StartSandboxCheckpoint(context.Background(), positional[0], api.StartSandboxCheckpointRequest{Count: *count,
+	out, err := client.StartSandboxCheckpoint(context.Background(), positional[0], api.StartSandboxCheckpointRequest{Name: *name, Count: *count,
 		Kind: *kind, Labels: labels})
 	if err != nil {
 		return printErr("Could not start sessions from the checkpoint", err)
@@ -204,9 +209,7 @@ func cmdSandboxCheckpointStart(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeNDJSON(out.Sessions))
 	}
-	for _, s := range out.Sessions {
-		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", s.ID, s.State, s.Kind)
-	}
+	printStartedSandboxes(out.Sessions)
 	return 0
 }
 
