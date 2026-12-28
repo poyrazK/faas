@@ -1786,7 +1786,7 @@ gateway `integration_id`, a `model` that takes computer use (such as
 `max_steps` (default 40). Gregale runs the computer-use loop through that
 integration, whose provider bills it, and answers at once with the queued
 run. With `sandbox_id` it works on that session; without, it opens a desktop
-that closes when the run ends, its files with it, shaped by `resolution`, `desktop_profile`,
+that closes when the run ends, shaped by `resolution`, `desktop_profile`,
 `credentials` (stored logins it may type and never sees) and `record`.
 `gregale_get_sandbox_desktop_run`, given the run's `sandbox_id` and id, waits up to 25 seconds for the run's
 state to change; call it again while the run is active. A run that needs a
@@ -1794,8 +1794,10 @@ person is `waiting_for_person`, with the reason and how to open the desktop,
 and goes on once they hand back (or fails after 30 minutes). It ends
 `succeeded` with `answer` (or `data` matching the schema), `failed` with
 `error`, or `cancelled` (`gregale_cancel_sandbox_desktop_run`). `trace: true`
-adds each model turn's note and actions. While a run works, the session's
-other desktop actions are refused.
+adds each model turn's note and actions. `files` lists what a run that opened
+its own desktop saved in `/workspace/outputs`, kept for 7 days: download each
+`url` with an API key, or use `gregale sandbox desktop runs download`. While a
+run works, the session's other desktop actions are refused.
 
 `gregale_start_sandbox_browser_run` does the same for a website in one call
 (ADR-20261223230500; off until the platform enables it): give it a `start_url`,

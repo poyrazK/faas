@@ -58,3 +58,8 @@ func (s *Sandboxes) SetNow(now func() time.Time) { s.now = now }
 func (s *Sandboxes) WriteVolumeUploadsOnce(ctx context.Context) (bool, error) {
 	return s.writeVolumeUploadsOnce(ctx)
 }
+
+// SweepLostDesktopRunFiles exposes sweepLostDesktopRunFiles.
+func SweepLostDesktopRunFiles(ctx context.Context, s *Sandboxes, store desktopRunFileStore) error {
+	return s.sweepLostDesktopRunFiles(ctx, store)
+}

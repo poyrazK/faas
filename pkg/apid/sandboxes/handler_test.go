@@ -34,8 +34,10 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
-	forkWriters  bool // AllowWriters of the last ForkSandbox
-	cliAppGrants bool
+	// planRetention is the plan's retention the last change passed.
+	planRetention time.Duration
+	forkWriters   bool // AllowWriters of the last ForkSandbox
+	cliAppGrants  bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
 	nameRace bool
@@ -156,7 +158,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 	now := f.now()
 	sb := agentstore.Sandbox{ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1), AccountID: a.AccountID, TenantID: a.TenantID,
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
-		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, PausedRetentionSec: a.PausedRetentionSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, SignedRequests: a.SignedRequests, PaymentFrames: a.PaymentFrames,
 		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name}
@@ -224,6 +226,18 @@ func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id strin
 	if lifetime != 0 && f.sessions[i].LifetimeSec != 0 {
 		f.sessions[i].LifetimeSec = lifetime
 	}
+	return f.sessions[i], nil
+}
+
+func (f *fakeStore) SetSandboxPausedRetention(_ context.Context, accountID, id string, seconds int64, planRetention time.Duration) (agentstore.Sandbox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, err := f.find(accountID, id)
+	if err != nil {
+		return agentstore.Sandbox{}, err
+	}
+	f.planRetention = planRetention
+	f.sessions[i].PausedRetentionSec = seconds
 	return f.sessions[i], nil
 }
 

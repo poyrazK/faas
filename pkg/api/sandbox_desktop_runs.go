@@ -72,6 +72,10 @@ type SandboxDesktopRunRequest struct {
 	// RecipeRevision the revision they are from. apid sets both.
 	Replay         json.RawMessage `json:"-"`
 	RecipeRevision int             `json:"-"`
+	// FilesMode is where a one-call run leaves files (amendment 8):
+	// SandboxDesktopRunFilesFolder or SandboxDesktopRunFilesDownloads, empty
+	// when it keeps none. apid sets it.
+	FilesMode string `json:"-"`
 }
 
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
@@ -143,6 +147,13 @@ type SandboxDesktopRun struct {
 	ResultURL     string                  `json:"result_url"`
 	Existing      bool                    `json:"existing,omitempty"`
 	Trace         []SandboxDesktopRunStep `json:"trace,omitempty"`
+	// Files are what a one-call run left in its output folder (amendment 8);
+	// FilesLeftOut counts what was there and not kept, and FilesError is why
+	// none could be saved. Contents can be read until FilesExpireAt.
+	Files         []SandboxDesktopRunFile `json:"files,omitempty"`
+	FilesLeftOut  int                     `json:"files_left_out,omitempty"`
+	FilesError    string                  `json:"files_error,omitempty"`
+	FilesExpireAt *time.Time              `json:"files_expire_at,omitempty"`
 	// Recipe is how the repeat of a saved run went.
 	Recipe *SandboxBrowserRunRecipe `json:"recipe,omitempty"`
 }
@@ -158,6 +169,7 @@ const (
 	CodeSandboxDesktopRunUnavailable   = "sandbox_desktop_run_unavailable"
 	CodeSandboxDesktopRunActive        = "sandbox_desktop_run_active"
 	CodeSandboxDesktopRunNotFound      = "sandbox_desktop_run_not_found"
+	CodeSandboxDesktopRunFileNotFound  = "sandbox_desktop_run_file_not_found"
 	CodeSandboxDesktopRunIntegration   = "sandbox_desktop_run_integration_unsupported"
 	CodeSandboxDesktopRunInvalidOutput = "sandbox_desktop_run_invalid_output"
 	CodeSandboxDesktopRunRefused       = "sandbox_desktop_run_refused"
@@ -262,6 +274,16 @@ func ErrSandboxDesktopRunActive(runID string) *Problem {
 func ErrSandboxDesktopRunNotFound() *Problem {
 	return NewProblem(http.StatusNotFound, CodeSandboxDesktopRunNotFound, "Run not found",
 		"no run with this ID on this session").WithDocs(SandboxDesktopRunsDocsURL)
+}
+
+// ErrSandboxDesktopRunFileNotFound is a file the run did not keep, or no
+// longer has (amendment 8).
+func ErrSandboxDesktopRunFileNotFound(expired bool) *Problem {
+	detail := "the run kept no file of that name"
+	if expired {
+		detail = "the run's files are deleted " + strconv.Itoa(SandboxDesktopRunFilesRetentionDays) + " days after it ends"
+	}
+	return NewProblem(http.StatusNotFound, CodeSandboxDesktopRunFileNotFound, "File not found", detail).WithDocs(SandboxDesktopRunsDocsURL)
 }
 
 // ErrSandboxDesktopRunIntegration refuses an integration a run cannot use:

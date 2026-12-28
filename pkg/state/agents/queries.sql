@@ -1166,7 +1166,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name,paused_retention_sec)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -1186,7 +1186,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
   sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
   sqlc.narg(credentials_sealed)::bytea,sqlc.narg(credentials_set)::text::uuid,sqlc.narg(credentials)::jsonb,
-  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer,sqlc.narg(name)::text,sqlc.narg(identity_name)::text)
+  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer,sqlc.narg(name)::text,sqlc.narg(identity_name)::text,sqlc.narg(paused_retention_sec)::bigint)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -1198,7 +1198,7 @@ SELECT count(*)::bigint FROM sandbox_sessions
 
 -- name: GetSandboxSession :one
 SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,coalesce(paused_retention_sec, 0)::bigint AS paused_retention_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -1227,7 +1227,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
 -- name: ListSandboxSessions :many
 -- Newest first; a page continues before the (created_at, id) of the last row.
 SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,coalesce(paused_retention_sec, 0)::bigint AS paused_retention_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -1286,6 +1286,19 @@ UPDATE sandbox_sessions SET idle_timeout_sec=sqlc.arg(idle_timeout_sec)::integer
   updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND state IN ('queued','starting','ready','frozen');
+
+-- name: SetSandboxPausedRetention :execrows
+-- How long a persistent session is kept while paused (ADR-20261227171500);
+-- NULL is the plan's. A paused session's clock starts again from now, and so
+-- does a resuming one's, which goes back to paused if its resume fails. A
+-- running one's expires_at is its next pause and stays.
+UPDATE sandbox_sessions SET paused_retention_sec=sqlc.narg(paused_retention_sec)::bigint,
+  expires_at=CASE WHEN state IN ('paused','resuming')
+    THEN now()+make_interval(secs=>coalesce(sqlc.narg(paused_retention_sec)::bigint, sqlc.arg(plan_retention_sec)::bigint)::double precision)
+    ELSE expires_at END,
+  updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND kind='persistent' AND close_requested_at IS NULL AND state NOT IN ('closed','expired','failed');
 
 -- name: CloseQueuedSandboxSession :execrows
 -- No VM exists yet, so apid closes a queued session itself.
@@ -1856,7 +1869,8 @@ WITH session AS (
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
   resume_requested_at=CASE WHEN sqlc.arg(resume_after)::boolean AND sb.close_requested_at IS NULL THEN now() ELSE sb.resume_requested_at END,
   node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(secs=>sqlc.arg(retention_seconds)::double precision), updated_at=now()
+  -- The session's own retention over its plan's (ADR-20261227171500).
+  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, sqlc.arg(retention_seconds)::double precision)), updated_at=now()
  WHERE sb.id IN (SELECT session_id FROM capture);
 
 -- name: SetSandboxSessionFrozen :execrows
@@ -1992,13 +2006,14 @@ SELECT count(*)::bigint FROM moved;
 -- name: PauseExpiredPersistentSandboxSessions :execrows
 -- A persistent session with a volume whose replica stopped renewing lost
 -- its VM, not its files: it goes back to paused without a capture and
--- resumes cold from its volume (ADR-20261122132055 §4), kept for its plan's
--- paused retention. A running one's VM waits on its node for a reattach
+-- resumes cold from its volume (ADR-20261122132055 §4), kept for its own
+-- or its plan's paused retention. A running one's VM waits on its node for a reattach
 -- until grace_seconds past its lease (§7), as in FailExpiredLiveSandboxSessions.
 -- Run before FailExpiredLiveSandboxSessions.
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(days=>(sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)]),
+  expires_at=now()+CASE WHEN sb.paused_retention_sec IS NOT NULL THEN make_interval(secs=>sb.paused_retention_sec::double precision)
+    ELSE make_interval(days=>(sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)]) END,
   updated_at=now()
   FROM accounts a
  WHERE a.id=sb.account_id
@@ -2014,7 +2029,8 @@ UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_
 -- (ADR-20261122132055 §4).
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(secs=>sqlc.arg(retention_seconds)::double precision), updated_at=now()
+  -- The session's own retention over its plan's (ADR-20261227171500).
+  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, sqlc.arg(retention_seconds)::double precision)), updated_at=now()
  WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
    AND sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing')
    AND EXISTS (SELECT 1 FROM sandbox_volumes v WHERE v.session_id=sb.id);
@@ -2052,6 +2068,34 @@ RETURNING id::text AS id, state, coalesce(node_id, '')::text AS node_id, coalesc
 UPDATE sandbox_sessions SET state='paused', resume_requested_at=coalesce(resume_requested_at, now()),
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state='resuming' AND lease_expires_at < now();
+
+-- name: CapUnpaidPausedSandboxSessions :execrows
+-- ADR-20261227171500 §4: an account whose plan has no persistent sessions,
+-- or that is blocked as in SandboxAccountBlocked (its organization too),
+-- pays for no storage, so its paused sessions end at most cap_seconds from
+-- when the sweep first sees it. A session already due
+-- sooner keeps its end, and one capped is not moved again.
+UPDATE sandbox_sessions sb SET expires_at=now()+make_interval(secs=>sqlc.arg(cap_seconds)::double precision), updated_at=now()
+  FROM accounts a
+ WHERE a.id=sb.account_id AND sb.state='paused'
+   AND (a.plan=ANY(sqlc.arg(plans)::text[]) OR a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL
+     OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org
+       AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))
+   AND sb.expires_at > now()+make_interval(secs=>sqlc.arg(cap_seconds)::double precision);
+
+-- name: PinPersistentSandboxImages :execrows
+-- ADR-20261227171500 §6: a persistent session keeps the prepared layer of its
+-- image. A paused one does not hold its runner job against eviction, or paused
+-- sessions could fill the account's image cache for years; the pin keeps the
+-- layer alone. A running session does hold its job, so it is pinned before it
+-- can pause. A job's own unversioned layer can be overwritten: not pinned.
+UPDATE sandbox_sessions sb SET pinned_registry_rootfs_key=j.image_storage_key
+  FROM jobs j
+ WHERE sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing','paused') AND sb.image_job_id IS NOT NULL
+   AND sb.pinned_registry_rootfs_key IS NULL AND sb.pinned_template_rootfs_key IS NULL AND NOT sb.requires_app_read
+   AND j.id=sb.image_job_id AND j.account_id=sb.account_id AND j.image_ref=sb.image_ref AND j.status <> 'deleted'
+   AND j.image_materialization_status='ready' AND j.image_storage_key <> '' AND j.image_storage_key <> 'jobs/' || j.id::text || '.ext4'
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=j.image_storage_key AND r.state <> 'retained');
 
 -- name: EndPausedSandboxSessions :many
 -- A paused session ends without a VM: closed when apid asked, expired past
@@ -2376,7 +2420,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
@@ -2387,7 +2431,9 @@ SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
   src.credentials_sealed,src.credentials_set,src.credentials,
-  sqlc.narg(created_by_key_id)::text::uuid, sqlc.narg(created_by_run_token_id)::text::uuid, sqlc.narg(name)::text
+  sqlc.narg(created_by_key_id)::text::uuid, sqlc.narg(created_by_run_token_id)::text::uuid,
+  -- A persistent fork keeps its source's paused retention (ADR-20261227171500 §3).
+  CASE WHEN sqlc.arg(kind)::text='persistent' THEN src.paused_retention_sec END, sqlc.narg(name)::text
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 
@@ -3186,7 +3232,8 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
 -- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
 -- desktop_help_status or browser_help_status, which a waiting run polls,
--- counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4). The count is checked in the same statement that takes the seq: two actions
+-- counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4), and
+-- neither does a run's desktop_run_files (amendment 8). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -3196,13 +3243,13 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status')) AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files')) AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN sqlc.arg(kind)::text IN ('desktop_help_status', 'browser_help_status') THEN true
+ AND CASE WHEN sqlc.arg(kind)::text IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files') THEN true
    WHEN sqlc.arg(kind)::text = ANY(sqlc.arg(capture_kinds)::text[])
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
@@ -5975,7 +6022,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
 SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -5990,7 +6037,8 @@ SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid())
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,sqlc.narg(created_by_key_id)::text::uuid,
-  sqlc.narg(created_by_run_token_id)::text::uuid, sqlc.arg(disk_only)::boolean, sqlc.narg(name)::text
+  sqlc.narg(created_by_run_token_id)::text::uuid, sqlc.arg(disk_only)::boolean,
+  CASE WHEN sqlc.arg(kind)::text='persistent' THEN src.paused_retention_sec END, sqlc.narg(name)::text
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=sqlc.arg(checkpoint_id)::text::uuid AND k.source_session_id=src.id
  WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
@@ -7357,12 +7405,12 @@ DELETE FROM agent_memory_calls m WHERE (m.endpoint_id,m.thread_id,m.tool_call_id
 -- active run fails on sandbox_desktop_runs_active_idx. A session that ended,
 -- is not a desktop, or is full inserts nothing.
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer, files_mode)
 SELECT sb.id, sb.account_id, sqlc.arg(idempotency_key)::text, sqlc.arg(goal)::text,
   sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb,
   sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb, sqlc.narg(view)::text, sqlc.narg(confirm)::text,
   sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean, sqlc.narg(recipe)::text, sqlc.narg(recipe_revision)::integer,
-  sqlc.narg(replay)::jsonb, sqlc.arg(skip_answer)::boolean
+  sqlc.narg(replay)::jsonb, sqlc.arg(skip_answer)::boolean, sqlc.narg(files_mode)::text
  FROM sandbox_sessions sb
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -7403,7 +7451,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
  AND account_id = sqlc.arg(account_id)::text::uuid;
@@ -7418,7 +7467,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -7446,7 +7496,7 @@ SELECT pg_notify('sandbox_desktop_run_changed', sqlc.arg(session_id)::text);
 -- stale_sec (§3).
 UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), updated_at = now()
  WHERE r.id = (SELECT p.id FROM sandbox_desktop_runs p
-   WHERE p.state IN ('queued', 'thinking')
+   WHERE p.state IN ('queued', 'thinking') AND p.ending IS NULL
    AND (p.claimed_at IS NULL OR p.claimed_at < now() - make_interval(secs => sqlc.arg(stale_sec)::integer))
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
@@ -7454,7 +7504,7 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
   coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
   r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
-  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason;
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason, coalesce(r.files_mode, '')::text AS files_mode;
 
 -- name: StopSandboxDesktopRunReplay :execrows
 -- ADR-20261226090000 §4: outboundd ends a claimed run's repeat, once: at its
@@ -7684,11 +7734,73 @@ UPDATE sandbox_desktop_runs SET state = sqlc.arg(state)::text, finished_at = now
  WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'thinking' AND claimed_at = sqlc.arg(claimed_at)::timestamptz
 RETURNING session_id::text AS session_id;
 
+-- name: HoldEndingSandboxDesktopRun :one
+-- ADR-20261215080439 amendment 8: a claimed run with an output folder, whose
+-- desktop is live, goes to agentd with how it ends and the last call's usage.
+-- agentd stores the folder's files and ends the run with them.
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = sqlc.arg(ending)::jsonb, updated_at = now(), claimed_at = NULL,
+  calls = r.calls + sqlc.arg(calls)::integer, input_tokens = r.input_tokens + sqlc.arg(input_tokens)::bigint,
+  output_tokens = r.output_tokens + sqlc.arg(output_tokens)::bigint,
+  cache_read_tokens = r.cache_read_tokens + sqlc.arg(cache_read_tokens)::bigint
+ FROM sandbox_sessions sb
+ WHERE r.id = sqlc.arg(run_id)::text::uuid AND r.state = 'thinking' AND r.claimed_at = sqlc.arg(claimed_at)::timestamptz
+ AND r.files_mode IS NOT NULL AND r.steps > 0 AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen')
+ AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id;
+
+-- name: HoldFailingSandboxDesktopRun :one
+-- ...and so does a run agentd itself fails, while its desktop is live.
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = sqlc.arg(ending)::jsonb, updated_at = now()
+ FROM sandbox_sessions sb
+ WHERE r.id = sqlc.arg(run_id)::text::uuid AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
+ AND r.files_mode IS NOT NULL AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id;
+
+-- name: EndHeldSandboxDesktopRun :one
+-- ...and agentd ends it as ending says, with the files it stored or why it
+-- stored none.
+UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
+  answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  files = sqlc.narg(files)::jsonb, files_left_out = sqlc.arg(files_left_out)::integer, files_error = sqlc.narg(files_error)::text
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND ending IS NOT NULL
+RETURNING session_id::text AS session_id;
+
+-- name: ExpiredSandboxDesktopRunFiles :many
+-- Runs whose kept files are past retention_s, for agentd's sweep to delete.
+SELECT id::text AS id, files FROM sandbox_desktop_runs
+ WHERE files IS NOT NULL AND files_deleted_at IS NULL
+ AND finished_at < now() - make_interval(secs => sqlc.arg(retention_s)::integer)
+ ORDER BY finished_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: MarkSandboxDesktopRunFilesDeleted :exec
+UPDATE sandbox_desktop_runs SET files_deleted_at = now() WHERE id = sqlc.arg(run_id)::text::uuid AND files_mode IS NOT NULL;
+
+-- name: SandboxDesktopRunKeepsFiles :one
+SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs WHERE id = sqlc.arg(run_id)::text::uuid AND files IS NOT NULL)::boolean AS keeps;
+
+-- name: KeepSandboxDesktopRunFilesInFolder :exec
+-- agentd could not have the browser download into the output folder: the
+-- run's next prompts no longer say that it does.
+UPDATE sandbox_desktop_runs SET files_mode = 'folder', updated_at = now()
+ WHERE id = sqlc.arg(run_id)::text::uuid AND files_mode = 'downloads';
+
+-- name: LostSandboxDesktopRunFiles :many
+-- Runs that ended age_s ago without the answer of the collect that was storing
+-- their files: it may have stored some that no run lists.
+SELECT r.id::text AS run_id, r.account_id::text AS account_id, r.session_id::text AS session_id, a.id::text AS action_id
+ FROM sandbox_desktop_runs r
+ JOIN sandbox_actions a ON a.session_id = r.session_id AND a.kind = 'desktop_run_files' AND a.args->>'text' = 'collect'
+ WHERE r.files_mode IS NOT NULL AND r.files IS NULL AND r.files_deleted_at IS NULL
+ AND (r.files_error IS NOT NULL OR r.state = 'cancelled')
+ AND r.finished_at < now() - make_interval(secs => sqlc.arg(age_s)::integer)
+ ORDER BY r.finished_at LIMIT sqlc.arg(max_rows)::integer;
+
 -- name: SandboxDesktopRunsToAct :many
 -- agentd's runs to work for the sessions it holds: acting ones, and ones
 -- waiting for a person, with their last step (§4, §5).
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results,
+  coalesce(r.files_mode, '')::text AS files_mode, (r.ending IS NOT NULL)::boolean AS ending
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
@@ -7703,7 +7815,7 @@ WITH step AS (
     acted_at = CASE WHEN sqlc.arg(done)::boolean THEN now() ELSE NULL END
    FROM sandbox_desktop_runs r
    WHERE s.run_id = r.id AND s.n = r.steps AND r.id = sqlc.arg(run_id)::text::uuid AND r.steps = sqlc.arg(steps)::integer
-   AND r.state IN ('acting', 'waiting_for_person')
+   AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
   RETURNING s.run_id)
 UPDATE sandbox_desktop_runs r SET updated_at = now(),
   state = CASE WHEN sqlc.arg(done)::boolean THEN 'thinking' ELSE r.state END,
@@ -7715,7 +7827,7 @@ UPDATE sandbox_desktop_runs r SET updated_at = now(),
 -- agentd parks an acting run until a person hands the desktop back (§5).
 UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = sqlc.arg(reason)::text,
   help_asked_at = now(), updated_at = now()
- WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND steps = sqlc.arg(steps)::integer;
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND steps = sqlc.arg(steps)::integer AND ending IS NULL;
 
 -- name: ResumeSandboxDesktopRun :execrows
 -- ...and takes it back once they have (§5.3).
@@ -7726,15 +7838,20 @@ UPDATE sandbox_desktop_runs SET state = 'acting', updated_at = now()
 -- agentd ends a run it works: help expired, or a step it cannot run (§5.4).
 UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_at = now(),
   error_code = sqlc.arg(error_code)::text, error_detail = sqlc.arg(error_detail)::text
- WHERE id = sqlc.arg(run_id)::text::uuid AND state IN ('acting', 'waiting_for_person')
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state IN ('acting', 'waiting_for_person') AND ending IS NULL
 RETURNING session_id::text AS session_id;
 
 -- name: FailSandboxDesktopRunsOfEndedSessions :many
--- Active runs whose session ended fail (§2).
-UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
-  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the session ended before the run did'
+-- Active runs whose session ended fail (§2). One that was only having its
+-- files stored (amendment 8) ends as it was to, without them; so does one an
+-- agentd from before that amendment sent back to the model.
+UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed'), finished_at = now(), updated_at = now(),
+  claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
+  error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
+  error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
- WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
+ WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
  AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
 RETURNING r.id::text AS id, r.session_id::text AS session_id;
 

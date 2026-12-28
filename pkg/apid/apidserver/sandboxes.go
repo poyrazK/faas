@@ -128,6 +128,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// vmmd capture and boot the disk alone.
 		KeepAwake:       strings.TrimSpace(getenv("FAAS_SANDBOX_KEEP_AWAKE")) == "1",
 		FilesystemPause: strings.TrimSpace(getenv("FAAS_SANDBOX_FILESYSTEM_PAUSE")) == "1",
+		// ADR-20261227171500: a session's own paused retention, once every
+		// agentd keeps it.
+		PausedRetention: strings.TrimSpace(getenv("FAAS_SANDBOX_PAUSED_RETENTION")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
 		// ADR-20261228053000: rollbacks and files without a session.
@@ -155,6 +158,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261215080439 §10: desktop runs are on once agentd and
 		// outboundd work them and the desktop image has help-status.
 		DesktopRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUNS")) == "1",
+		// Amendment 8: a one-call desktop run keeps its files once agentd,
+		// outboundd and every vmmd store them.
+		DesktopRunFiles: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUN_FILES")) == "1",
 		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
 		// and vmmd carry them and the agent base image has help_status.
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
