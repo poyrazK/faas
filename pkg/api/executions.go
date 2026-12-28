@@ -673,6 +673,21 @@ func ErrExecutionsNotAllowed(plan Plan) *Problem {
 	).WithDocs(docsBase + "/plans")
 }
 
+// CodePlanLimitRunsPerDay refuses a Run while the account has admitted its
+// plan's number of Runs in the last 24 hours.
+const CodePlanLimitRunsPerDay = "plan_limit_runs_per_day"
+
+// ErrExecutionRunsPerDay is the 429 for that refusal. A slot frees 24 hours
+// after the oldest Run in the window was submitted.
+func ErrExecutionRunsPerDay(plan Plan, limit, observed int) *Problem {
+	return NewProblem(
+		http.StatusTooManyRequests,
+		CodePlanLimitRunsPerDay,
+		"Daily run limit reached",
+		fmt.Sprintf("the %s plan allows %d runs in any 24 hours; this would be run %d. Paid plans have no daily limit", plan, limit, observed),
+	).WithLimit(int64(limit), int64(observed)).WithDocs(docsBase + "/plans")
+}
+
 // ErrExecutionExtensionsNotAllowed refuses a Run feature the plan lacks to an
 // account that may create plain Runs.
 func ErrExecutionExtensionsNotAllowed(plan Plan) *Problem {

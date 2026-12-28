@@ -21976,6 +21976,25 @@ func (q *Queries) ExecutionCountExtendedActive(ctx context.Context, db DBTX, acc
 	return count, err
 }
 
+const executionCountSince = `-- name: ExecutionCountSince :one
+SELECT count(*) FROM executions
+WHERE account_id = $1
+  AND created_at > $2::timestamptz
+`
+
+type ExecutionCountSinceParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+func (q *Queries) ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error) {
+	row := db.QueryRow(ctx, executionCountSince, arg.AccountID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const executionExpireQueued = `-- name: ExecutionExpireQueued :many
 WITH candidates AS (
   SELECT id
