@@ -72,8 +72,7 @@ func newShop(t *testing.T, limit int64) *shopFixture {
 			if err := job.Attach(ctx, id); err != nil {
 				return "", err
 			}
-			shop.finish(t, id, "pending", "null")
-			return id, nil
+			return id, shop.storeJob(ctx, id, "pending", "null")
 		},
 		WaitJob: func(_ context.Context, id string) {
 			if shop.answer != nil {
@@ -99,8 +98,15 @@ func (f *shopFixture) publish(t *testing.T, name, content string) string {
 
 func (f *shopFixture) finish(t *testing.T, id, state, result string) {
 	t.Helper()
-	f.sql(t, `INSERT INTO invocations (id, app_id, account_id, source, state, result, due_at) VALUES ($1,$2,$3,'async_invoke',$4,$5,now())
+	if err := f.storeJob(context.Background(), id, state, result); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *shopFixture) storeJob(ctx context.Context, id, state, result string) error {
+	_, err := f.pool.Exec(ctx, `INSERT INTO invocations (id, app_id, account_id, source, state, result, due_at) VALUES ($1,$2,$3,'async_invoke',$4,$5,now())
 		ON CONFLICT (id) DO UPDATE SET state=excluded.state, result=excluded.result`, id, partnerApp, partnerAccount, state, result)
+	return err
 }
 
 func (f *shopFixture) balance(t *testing.T, want marketstore.Balance) {
