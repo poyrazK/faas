@@ -162,8 +162,24 @@ func TestMarketSearchTool(t *testing.T) {
 // More services than fit one result come in pages that lose none.
 func TestMarketSearchPages(t *testing.T) {
 	f := newShop(t, 0)
+	var own string
+	if err := f.pool.QueryRow(t.Context(), `SELECT slug FROM apps WHERE account_id=$1 LIMIT 1`, callbackAccount).Scan(&own); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.CreatePublisher(t.Context(), callbackAccount, "own-co", "Own"); err != nil {
+		t.Fatal(err)
+	}
+	// More than one catalog query returns, from two publishers.
 	for i := range 59 {
-		f.publish(t, fmt.Sprintf("service-%02d", i), `{"title":"Service","summary":"`+strings.Repeat("s", 280)+`","method":"POST","path":"/x","data_statement":"None."}`)
+		account, app := partnerAccount, "partner"
+		if i >= 40 {
+			account, app = callbackAccount, own
+		}
+		if _, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: account, App: app, Name: fmt.Sprintf("service-%02d", i), Kind: market.KindRoute,
+			Content: []byte(`{"title":"Service","summary":"` + strings.Repeat("s", 280) + `","method":"POST","path":"/x","data_statement":"None."}`),
+			Price:   market.Price{Model: market.PerCall, Millicents: pagePrice}}, f.now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	seen, offset := map[string]bool{}, 0
 	for page := 0; ; page++ {
