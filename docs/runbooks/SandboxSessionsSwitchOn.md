@@ -845,3 +845,27 @@ registered; without a valid signature the page answers 401 or 400. vmmd logs
 Off: `faas_sandbox_browser_signing: false`. New sessions are refused
 `signed_requests`; open ones keep signing until they close. To stop those too,
 remove the key from the compute nodes and converge `vmmd_service`.
+
+## 15. Commands that keep a sandbox running
+
+`faas_sandbox_keep_awake` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_KEEP_AWAKE` for apid (ADR-20261227143703 amendment 1). It
+lets a background command keep its session running with nobody connected, until
+its spend limit or the plan's run limit. apid puts both in the session's token,
+so the switch needs no change on gatewayd-internal.
+
+Before turning it on: vmmd and gatewayd-internal on every agent-pool node, and
+the agent base image, run a release that carries it. A session started from an
+older image refuses `keep_awake`.
+
+Verify, on a session nobody else uses:
+
+1. `gregale sandbox session exec ID --background --keep-awake --spend-limit 0.05
+   -- sh -c 'while sleep 5; do date >> /workspace/beat; done'` and disconnect.
+2. After 15 minutes the session is still `ready` and `/workspace/beat` has no
+   gap longer than 10 seconds.
+3. Kill the command. The session pauses after its usual idle time.
+
+Off: set `faas_sandbox_keep_awake: false` and converge. New commands are refused
+once the tokens already handed out expire. Running ones go on to their limits;
+pause or delete the session to stop one.
