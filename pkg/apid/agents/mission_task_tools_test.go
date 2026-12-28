@@ -477,7 +477,7 @@ func TestMissionStopReachesTheMembersOfAFanout(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.sql(t, `INSERT INTO agent_mission_work(mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, units, refs, issued_at, state, created_at)
-		VALUES ($1, 'run', gen_random_uuid(), 'thread', 'call', gen_random_uuid(), 'app', 0, 1, ARRAY[$2::text], now(), 'started', now())`, f.mission, parent)
+		VALUES ($1, 'run', $2, 'thread', 'call', $3, 'app', 0, 1, ARRAY[$4::text], now(), 'started', now())`, f.mission, eventEndpoint, eventApp, parent)
 	f.sql(t, `UPDATE agent_missions SET budget_reached_at=now() WHERE id=$1`, f.mission)
 	stops, err := outbound.NewPostgresMissionStops(f.pool)
 	if err != nil {
