@@ -252,6 +252,17 @@ func createExecutionInTx(ctx context.Context, tx pgx.Tx, params CreateExecutionP
 	if active >= int64(planLimits.MaxConcurrent) {
 		return Execution{}, &ExecutionQuotaError{Limit: planLimits.MaxConcurrent, Observed: int(active) + 1}
 	}
+	if planLimits.MaxRunsPerDay > 0 {
+		recent, err := q.ExecutionCountSince(ctx, tx, sqlc.ExecutionCountSinceParams{
+			AccountID: accountID, Since: executionTime(params.AdmittedAt.Add(-api.ExecutionRunsWindow)),
+		})
+		if err != nil {
+			return Execution{}, fmt.Errorf("create execution: count recent: %w", err)
+		}
+		if recent >= int64(planLimits.MaxRunsPerDay) {
+			return Execution{}, &ExecutionDailyQuotaError{Limit: planLimits.MaxRunsPerDay, Observed: int(recent) + 1}
+		}
+	}
 	integrationIDs := make([]pgtype.UUID, 0, len(params.OutboundIntegrationIDs))
 	for _, rawID := range params.OutboundIntegrationIDs {
 		id, err := parsePgUUID(rawID)
