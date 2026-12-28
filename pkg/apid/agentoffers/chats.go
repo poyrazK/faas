@@ -269,6 +269,7 @@ var customerMessageErrors = map[string]string{
 	"customer_limit_reached": "you reached one of your limits before the message's turn came",
 	"connection_required":    "connect the account the agent works on, then send the message again",
 	"spend_held":             "you reached your spend cap or have an overdue invoice",
+	"payment_required":       "you have no free runs left; paid runs are not open to you yet",
 	"starts_paused":          "new runs are paused",
 	"files_missing":          "the conversation's files are gone; start another conversation",
 	"offer_unavailable":      "the agent is no longer offered to you",

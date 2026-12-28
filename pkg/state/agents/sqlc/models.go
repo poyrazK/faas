@@ -269,6 +269,14 @@ type AgentCustomerLimitEvent struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentCustomerLogin struct {
+	AccountID     pgtype.UUID
+	SubjectSha256 string
+	MailboxSha256 string
+	TenantID      pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentCustomerSchedule struct {
 	ID           pgtype.UUID
 	AccountID    pgtype.UUID
@@ -297,6 +305,15 @@ type AgentCustomerSetting struct {
 	StartsPaused           bool
 	MonthlySpendMillicents pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
+}
+
+type AgentCustomerStanding struct {
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	StripeCustomer pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type AgentDelivery struct {
@@ -963,6 +980,15 @@ type AgentPostgresExport struct {
 	Receipt       []byte
 }
 
+type AgentPublicPage struct {
+	AccountID     pgtype.UUID
+	Slug          string
+	SignupPlanID  pgtype.UUID
+	SignupsPerDay int32
+	AuthApp       pgtype.Text
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type AgentQueueCall struct {
 	ID        pgtype.UUID
 	BindingID pgtype.UUID
@@ -1400,6 +1426,20 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentSignupLink struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Email         string
+	SubjectSha256 string
+	MailboxSha256 string
+	NewCustomer   bool
+	Emailed       bool
+	LinkSha256    string
+	ExpiresAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentTaskCharge struct {
 	HandoffID       pgtype.UUID
 	AccountID       pgtype.UUID
@@ -1712,10 +1752,12 @@ type PlatformMailAgentRunObservation struct {
 }
 
 type PlatformTenant struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	Status    string
-	Name      string
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Status      string
+	Name        string
+	ExternalRef string
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type PlatformTenantModelKey struct {

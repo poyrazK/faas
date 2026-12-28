@@ -274,6 +274,7 @@ var refusedMessages = map[string]string{
 	"customer_limit_reached": "the tenant reached one of its limits before the message's turn came",
 	"connection_required":    "the tenant has not connected an account the agent works on",
 	"spend_held":             "the tenant reached its spend cap or has an overdue invoice",
+	"payment_required":       "the tenant used its free runs and has no saved card or approval",
 	"starts_paused":          "the tenant's new runs are paused",
 	"files_missing":          "the files the tenant sent are gone",
 	"checkout_unavailable":   "the GitHub installation of the conversation's repository is gone",

@@ -30,6 +30,7 @@ import (
 // extras is what the fake host has besides offers.
 type extras struct {
 	chatExtras
+	publicExtras
 	offers    []agentstore.Offer
 	agents    []agentstore.CustomerAgent
 	clients   []connectionstore.Client
