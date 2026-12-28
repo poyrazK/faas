@@ -8982,15 +8982,12 @@ func (q *Queries) CloseAgentMissionTaskRun(ctx context.Context, db DBTX, runID p
 }
 
 const closeAgentRunCallerCalls = `-- name: CloseAgentRunCallerCalls :exec
-WITH dropped AS (
- DELETE FROM agent_run_caller_answers d USING agent_run_caller_calls c
-  WHERE c.run_id=$1::text::uuid AND d.call_id=c.id
-)
 UPDATE agent_run_caller_calls SET closed_at=now(), arguments=''
  WHERE run_id=$1::text::uuid AND closed_at IS NULL
 `
 
-// Ends the calls a lost attempt still waited for.
+// Ends the calls a lost attempt still waited for. A trigger removes their
+// answers and the webhooks' copy of the arguments.
 func (q *Queries) CloseAgentRunCallerCalls(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, closeAgentRunCallerCalls, runID)
 	return err
@@ -9209,6 +9206,25 @@ func (q *Queries) CloseQueuedSessionsOfEndedOneCallRuns(ctx context.Context, db 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const closeStaleAgentRunCallerCalls = `-- name: CloseStaleAgentRunCallerCalls :exec
+UPDATE agent_run_caller_calls SET closed_at=now(), arguments='' WHERE id IN (
+ SELECT c.id FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id
+  WHERE c.closed_at IS NULL AND (r.state <> 'running' OR c.expires_at < now()-make_interval(secs=>$1::integer))
+  LIMIT $2::integer FOR UPDATE OF c SKIP LOCKED)
+`
+
+type CloseStaleAgentRunCallerCallsParams struct {
+	GraceSeconds int32
+	MaxRows      int32
+}
+
+// Ends the calls whose outboundd did not: it was killed, or could not write.
+// One that still waits gives up before grace_seconds passed.
+func (q *Queries) CloseStaleAgentRunCallerCalls(ctx context.Context, db DBTX, arg CloseStaleAgentRunCallerCallsParams) error {
+	_, err := db.Exec(ctx, closeStaleAgentRunCallerCalls, arg.GraceSeconds, arg.MaxRows)
+	return err
 }
 
 const completeAgentDevSource = `-- name: CompleteAgentDevSource :execrows
@@ -10173,10 +10189,12 @@ func (q *Queries) CountPersistentSandboxSessions(ctx context.Context, db DBTX, a
 }
 
 const countPromptFixesToday = `-- name: CountPromptFixesToday :one
-SELECT count(*)::integer FROM agent_prompt_fixes
- WHERE account_id=$1::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+SELECT count(*)::integer FROM agent_prompt_fixes f
+ WHERE f.account_id=$1::text::uuid AND f.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+   AND (f.state <> 'failed' OR EXISTS (SELECT 1 FROM agent_prompt_fix_replays p WHERE p.fix_id=f.id AND p.replay_run_id IS NOT NULL))
 `
 
+// A fix that failed before any replay started does not count.
 func (q *Queries) CountPromptFixesToday(ctx context.Context, db DBTX, accountID string) (int32, error) {
 	row := db.QueryRow(ctx, countPromptFixesToday, accountID)
 	var column_1 int32
@@ -16511,7 +16529,7 @@ SELECT f.id::text AS id, f.account_id::text AS account_id, f.agent_id::text AS a
   coalesce((SELECT p.id::text FROM apps p WHERE p.id=a.app_id AND p.account_id=a.account_id AND p.status<>'deleted'), '')::text AS app_id,
   f.explanation_run_id::text AS explanation_run_id, f.group_id, f.base_version, f.prompt, f.state, f.detail, f.untrusted, f.budget_millicents,
   coalesce(f.pull_request_number, 0)::bigint AS pull_request_number, coalesce(f.pull_request_url, '')::text AS pull_request_url,
-  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.finished_at
+  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at
  FROM agent_prompt_fixes f JOIN agents a ON a.id=f.agent_id AND a.account_id=f.account_id
  WHERE f.id=$1::text::uuid AND f.account_id=$2::text::uuid AND f.agent_id=$3::text::uuid
 `
@@ -16540,6 +16558,7 @@ type GetPromptFixRow struct {
 	PullRequestUrl    string
 	AppliedVersion    int32
 	CreatedAt         pgtype.Timestamptz
+	OpeningAt         pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
 }
 
@@ -16564,6 +16583,7 @@ func (q *Queries) GetPromptFix(ctx context.Context, db DBTX, arg GetPromptFixPar
 		&i.PullRequestUrl,
 		&i.AppliedVersion,
 		&i.CreatedAt,
+		&i.OpeningAt,
 		&i.FinishedAt,
 	)
 	return i, err
@@ -31931,7 +31951,7 @@ func (q *Queries) OpenPageLink(ctx context.Context, db DBTX, arg OpenPageLinkPar
 }
 
 const openPromptFix = `-- name: OpenPromptFix :exec
-UPDATE agent_prompt_fixes SET state='opening', detail='', due_at=now() WHERE id=$1::text::uuid AND state='testing'
+UPDATE agent_prompt_fixes SET state='opening', detail='', due_at=now(), opening_at=now() WHERE id=$1::text::uuid AND state='testing'
 `
 
 func (q *Queries) OpenPromptFix(ctx context.Context, db DBTX, id string) error {
@@ -35612,9 +35632,11 @@ SELECT r.id::text AS id FROM agent_runs r
  WHERE r.account_id=$1::text::uuid AND r.agent_id=$2::text::uuid
    AND r.queued_at > now()-make_interval(days=>$3::integer) AND r.finished_at IS NOT NULL
    AND r.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_continuations k WHERE k.run_id=r.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id)
    AND CASE WHEN $4::boolean THEN r.state='succeeded'
-       ELSE r.state NOT IN ('succeeded','cancelled') AND r.id::text=ANY($5::text[]) END
- ORDER BY r.queued_at DESC, r.id DESC LIMIT $6::integer
+       ELSE r.id::text=ANY($5::text[]) AND (r.state IN ('timed_out','out_of_memory')
+         OR (r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code, '')=ANY($6::text[]))) END
+ ORDER BY r.queued_at DESC, r.id DESC LIMIT $7::integer
 `
 
 type ReplayableRunsParams struct {
@@ -35623,11 +35645,13 @@ type ReplayableRunsParams struct {
 	Days      int32
 	Succeeded bool
 	RunIds    []string
+	Outcomes  []string
 	MaxRows   int32
 }
 
 // ADR-20261227160000 §3: runs that can start again from what they started
-// with, newest first: the named failed ones, or the last successful ones.
+// with, newest first: the named failed ones that a prompt can have caused, or
+// the last successful ones. The members of a fan-out all repeat one input.
 func (q *Queries) ReplayableRuns(ctx context.Context, db DBTX, arg ReplayableRunsParams) ([]string, error) {
 	rows, err := db.Query(ctx, replayableRuns,
 		arg.AccountID,
@@ -35635,6 +35659,7 @@ func (q *Queries) ReplayableRuns(ctx context.Context, db DBTX, arg ReplayableRun
 		arg.Days,
 		arg.Succeeded,
 		arg.RunIds,
+		arg.Outcomes,
 		arg.MaxRows,
 	)
 	if err != nil {

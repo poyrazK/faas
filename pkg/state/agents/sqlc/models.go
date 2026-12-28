@@ -976,6 +976,7 @@ type AgentPromptFix struct {
 	PullRequestUrl    pgtype.Text
 	AppliedVersion    pgtype.Int4
 	DueAt             pgtype.Timestamptz
+	OpeningAt         pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
 }

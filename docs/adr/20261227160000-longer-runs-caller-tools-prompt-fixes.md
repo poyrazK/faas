@@ -38,10 +38,14 @@ a suggested prompt that somebody has to copy, try and hope for.
    holds the call. An account without a public address polls
    `GET /v1/agent-tool-calls` instead.
 3. The account answers once, with `POST /v1/agent-runs/{id}/tool-calls/{call_id}`.
-   apid writes the answer, and outboundd takes it and deletes it. The arguments go
-   too, so neither outlives the call.
+   apid writes the answer, and outboundd takes it. When the call closes, a trigger
+   removes the answer and the arguments, also from the stored webhook delivery, so a
+   later attempt of that webhook has `arguments_omitted`. A call whose outboundd was
+   killed is closed by agentd's sweep, a minute after its expiry or when its run ends.
+   Until then the API still accepts an answer that no agent will read.
 4. A call waits 5 minutes unless the tool says otherwise, at most 30, and never past
-   the run's deadline. The run is then told that nobody answered and that the call
+   the run's deadline. That deadline counts only the credit that approvals have earned
+   so far, because a caller tool's wait earns none. The run is then told that nobody answered and that the call
    may still have run. The wait is a silent relay connection, so a run that pauses
    during model calls pauses here too.
 5. Arguments over 16 KiB are left out of the webhook, which says so; the API has
@@ -55,7 +59,11 @@ a suggested prompt that somebody has to copy, try and hope for.
 
 1. `POST /v1/agents/{agent}/failures/{group}/fixes` tests the prompt that the
    group's newest explanation suggested. It replays up to 5 of the group's runs and
-   up to 5 recent successful ones, in turn, one at a time.
+   up to 5 recent successful ones, in turn, one at a time. A run that failed for a
+   reason no prompt changes, such as a delivery or a lost machine, is left out: its
+   replay would seem to fix it. So are the members of a fan-out, which all have one
+   input. A fix that could not be applied, because the agent has a newer version, is
+   refused before it costs anything.
 2. A replay is a run of the hidden agent of dev runs. It has only the tools that
    read, delivers nothing and keeps nothing. It counts as an agent run, and the
    customer's integration pays for its model calls.
@@ -64,7 +72,8 @@ a suggested prompt that somebody has to copy, try and hope for.
    nothing about the prompt and is not judged.
 4. A prompt goes on only if it fixed more runs than it broke. A changed result of a
    successful run is reported and does not stop it: only a person can say which one
-   is right.
+   is right. When no failed run could be judged, the fix ends as `failed` with the
+   reason, and not as `rejected`.
 5. An agent that an app manages gets a **draft pull request** that changes its prompt
    file. The file must be named by a `gregale.yaml` on the production branch and
    still hold exactly the prompt that was tested. Any other agent gets a draft,
@@ -85,6 +94,7 @@ The routes are behind the internal capability `agent-insights`.
 | `AgentCallerToolArgumentsMaxBytes`, `AgentCallerToolAnswerMaxBytes` | 64 KiB and 256 KiB |
 | `AgentPromptFixesPerDay` | 0 / 2 / 10 / 50 by plan |
 | `AgentPromptFixReplaysPerKind` | 5 |
+| `AgentPromptFixMaxSec`, `AgentPromptFixOpenMaxSec` | 24 hours for the tests, 6 more to reach GitHub |
 | `AgentPromptFixBudgetDefaultMillicents`, `…MaxMillicents` | $2 and $20 |
 
 ## Rollout

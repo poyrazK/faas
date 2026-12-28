@@ -41,6 +41,10 @@ func cmdAgentPromptFix(args []string) int {
 		if err != nil {
 			return printErr("Invalid --budget", err)
 		}
+		// The API reads a missing budget, not 0, as its default.
+		if amount < 1 {
+			return printErr("Invalid --budget", errors.New("the replays need a budget above $0; leave --budget out for $2"))
+		}
 		req.BudgetMillicents = amount
 	}
 	client, err := authedClient()

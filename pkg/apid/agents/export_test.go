@@ -62,7 +62,7 @@ var (
 	CleanSuggestedPrompt = cleanSuggestedPrompt
 )
 
-// RunPromptFixesOnce does the next step of each due fix.
+// RunPromptFixesOnce does the next step of one due fix.
 func (h *Handler) RunPromptFixesOnce(ctx context.Context, store PromptFixStore) {
-	h.runPromptFixesOnce(ctx, store)
+	h.runPromptFixOnce(ctx, store)
 }

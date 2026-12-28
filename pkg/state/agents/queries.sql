@@ -3394,13 +3394,18 @@ SELECT h.id, h.account_id, sqlc.arg(content)::text, sqlc.arg(is_error)::boolean
 ON CONFLICT (call_id) DO NOTHING;
 
 -- name: CloseAgentRunCallerCalls :exec
--- Ends the calls a lost attempt still waited for.
-WITH dropped AS (
- DELETE FROM agent_run_caller_answers d USING agent_run_caller_calls c
-  WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND d.call_id=c.id
-)
+-- Ends the calls a lost attempt still waited for. A trigger removes their
+-- answers and the webhooks' copy of the arguments.
 UPDATE agent_run_caller_calls SET closed_at=now(), arguments=''
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND closed_at IS NULL;
+
+-- name: CloseStaleAgentRunCallerCalls :exec
+-- Ends the calls whose outboundd did not: it was killed, or could not write.
+-- One that still waits gives up before grace_seconds passed.
+UPDATE agent_run_caller_calls SET closed_at=now(), arguments='' WHERE id IN (
+ SELECT c.id FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id
+  WHERE c.closed_at IS NULL AND (r.state <> 'running' OR c.expires_at < now()-make_interval(secs=>sqlc.arg(grace_seconds)::integer))
+  LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF c SKIP LOCKED);
 
 -- name: EraseAgentConversationCallerCalls :exec
 DELETE FROM agent_run_caller_calls c USING agent_conversation_messages m
@@ -10051,18 +10056,23 @@ SELECT id::text AS id FROM agent_prompt_fixes
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at IS NULL;
 
 -- name: CountPromptFixesToday :one
-SELECT count(*)::integer FROM agent_prompt_fixes
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+-- A fix that failed before any replay started does not count.
+SELECT count(*)::integer FROM agent_prompt_fixes f
+ WHERE f.account_id=sqlc.arg(account_id)::text::uuid AND f.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+   AND (f.state <> 'failed' OR EXISTS (SELECT 1 FROM agent_prompt_fix_replays p WHERE p.fix_id=f.id AND p.replay_run_id IS NOT NULL));
 
 -- name: ReplayableRuns :many
 -- ADR-20261227160000 §3: runs that can start again from what they started
--- with, newest first: the named failed ones, or the last successful ones.
+-- with, newest first: the named failed ones that a prompt can have caused, or
+-- the last successful ones. The members of a fan-out all repeat one input.
 SELECT r.id::text AS id FROM agent_runs r
  WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.agent_id=sqlc.arg(agent_id)::text::uuid
    AND r.queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND r.finished_at IS NOT NULL
    AND r.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_continuations k WHERE k.run_id=r.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id)
    AND CASE WHEN sqlc.arg(succeeded)::boolean THEN r.state='succeeded'
-       ELSE r.state NOT IN ('succeeded','cancelled') AND r.id::text=ANY(sqlc.arg(run_ids)::text[]) END
+       ELSE r.id::text=ANY(sqlc.arg(run_ids)::text[]) AND (r.state IN ('timed_out','out_of_memory')
+         OR (r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code, '')=ANY(sqlc.arg(outcomes)::text[]))) END
  ORDER BY r.queued_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: InsertPromptFix :one
@@ -10080,7 +10090,7 @@ SELECT f.id::text AS id, f.account_id::text AS account_id, f.agent_id::text AS a
   coalesce((SELECT p.id::text FROM apps p WHERE p.id=a.app_id AND p.account_id=a.account_id AND p.status<>'deleted'), '')::text AS app_id,
   f.explanation_run_id::text AS explanation_run_id, f.group_id, f.base_version, f.prompt, f.state, f.detail, f.untrusted, f.budget_millicents,
   coalesce(f.pull_request_number, 0)::bigint AS pull_request_number, coalesce(f.pull_request_url, '')::text AS pull_request_url,
-  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.finished_at
+  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at
  FROM agent_prompt_fixes f JOIN agents a ON a.id=f.agent_id AND a.account_id=f.account_id
  WHERE f.id=sqlc.arg(id)::text::uuid AND f.account_id=sqlc.arg(account_id)::text::uuid AND f.agent_id=sqlc.arg(agent_id)::text::uuid;
 
@@ -10120,7 +10130,7 @@ UPDATE agent_prompt_fixes SET due_at=now()+make_interval(secs=>sqlc.arg(delay_se
  WHERE id=sqlc.arg(id)::text::uuid AND finished_at IS NULL;
 
 -- name: OpenPromptFix :exec
-UPDATE agent_prompt_fixes SET state='opening', detail='', due_at=now() WHERE id=sqlc.arg(id)::text::uuid AND state='testing';
+UPDATE agent_prompt_fixes SET state='opening', detail='', due_at=now(), opening_at=now() WHERE id=sqlc.arg(id)::text::uuid AND state='testing';
 
 -- name: FinishPromptFix :exec
 UPDATE agent_prompt_fixes SET state=sqlc.arg(state)::text, detail=sqlc.arg(detail)::text, finished_at=now(),

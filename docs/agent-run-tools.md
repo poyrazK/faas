@@ -146,6 +146,8 @@ call that waits.
   never past the run's deadline. After that the agent is told that nobody answered.
 - **Sizes.** Arguments take up to 64 KiB. Above 16 KiB the webhook has
   `arguments_omitted`, and you read them from the API. An answer takes up to 256 KiB.
+- **What is kept.** Gregale removes the arguments and the answer when the call ends. A
+  webhook attempt after that has `arguments_omitted`.
 
 A tool that is not `read_only` can act, so it waits for your approval after the run has
 read outside content. Its results count as outside content unless you set `trusted`.
@@ -644,7 +646,8 @@ explaining run ends.
 
 `gregale agent failure fix create <agent> <group> --wait`, or `POST
 /v1/agents/{agent}/failures/{group}/fixes`, runs up to 5 of the failed runs and up to
-5 recent successful ones again with the new prompt. These replays can only use tools
+5 recent successful ones again with the new prompt. Runs that failed for a reason no
+prompt changes, such as a delivery, are left out. These replays can only use tools
 that read, and they deliver nothing. A replay reads the web and your data as they are
 now, not as they were.
 
@@ -660,7 +663,8 @@ A prompt that fixes more runs than it breaks goes on:
 
 `gregale agent failure fix list <agent>` shows each replayed run's result. `changed`
 means that a successful run succeeded again with another result: compare the two runs
-before you accept the prompt. A fix ends as `rejected` when the prompt did not help.
+before you accept the prompt. A fix ends as `rejected` when the prompt did not help,
+and as `failed`, with the reason, when it could not be tested or proposed.
 
 ## Remember between runs
 

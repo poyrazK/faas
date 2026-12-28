@@ -17,8 +17,9 @@ import (
 // agent_run.tool_call_requested webhook in one transaction
 // (ADR-20261227160000 §2). The run's capability summary row serializes its
 // calls, so concurrent ones cannot pass the pending cap together. A call
-// expires at the tool's timeout or a margin before the run's latest
-// deadline, whichever is sooner.
+// expires at the tool's timeout or a margin before the run's deadline,
+// whichever is sooner. The deadline has only the credit that approvals have
+// earned so far: a caller tool's wait earns none.
 func (a *PostgresAgentRuns) RequestCallerTool(ctx context.Context, run AgentRunIdentity, req CallerToolRequest) (CallerToolCall, error) {
 	if !validAgentRunIDs(run, run.RunID) {
 		return CallerToolCall{}, ErrCallerToolRefused
@@ -35,10 +36,18 @@ func (a *PostgresAgentRuns) RequestCallerTool(ctx context.Context, run AgentRunI
 			return fmt.Errorf("lock agent run tool calls: %w", err)
 		}
 		err := tx.QueryRow(ctx, `
-			WITH bound AS (
+			WITH waits AS (
+				SELECT p.created_at, least(coalesce(p.released_at, now()), p.expires_at, coalesce(d.decided_at, 'infinity')) AS ended_at
+				  FROM agent_run_approvals p JOIN agent_runs r ON r.id = p.run_id
+				  LEFT JOIN agent_run_approval_decisions d ON d.approval_id = p.id
+				 WHERE p.run_id = $1::uuid AND r.deadline_credit_max_sec > 0 AND p.created_at >= r.running_at
+			), credit AS (
+				SELECT coalesce(floor(sum(extract(epoch FROM upper(w) - lower(w)))), 0)::int AS secs
+				  FROM unnest((SELECT range_agg(tstzrange(created_at, ended_at)) FROM waits WHERE ended_at > created_at)) AS w
+			), bound AS (
 				SELECT least(now() + make_interval(secs => $5::int),
-				             run.running_at + make_interval(secs => least(run.timeout_sec + run.deadline_credit_max_sec, $10::int) - $6::int)) AS expires_at
-				  FROM agent_runs run
+				             run.running_at + make_interval(secs => least(run.timeout_sec + least(credit.secs, run.deadline_credit_max_sec), $10::int) - $6::int)) AS expires_at
+				  FROM agent_runs run CROSS JOIN credit
 				 WHERE run.id = $1::uuid AND run.account_id = $2::uuid AND run.lease_token = $7
 				   AND run.lease_expires_at > clock_timestamp()
 				   AND run.state = 'running' AND run.cancel_requested_at IS NULL AND run.running_at IS NOT NULL
@@ -111,26 +120,19 @@ func (a *PostgresAgentRuns) TakeCallerToolAnswer(ctx context.Context, run AgentR
 }
 
 // CloseCallerTool ends a call nobody waits for any more. The first end stands.
-// The call's row is locked first, so an answer that arrives now either is
-// removed here or finds the call closed.
+// A trigger then removes an unread answer and the webhook's copy of the
+// arguments; it runs with the call's row locked, so an answer that arrives
+// now is removed too or finds the call closed.
 func (a *PostgresAgentRuns) CloseCallerTool(ctx context.Context, run AgentRunIdentity, callID string) error {
 	if _, err := uuid.Parse(callID); err != nil {
 		return errors.New("close tool call: invalid call id")
 	}
-	return pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			UPDATE agent_run_caller_calls SET arguments = '', closed_at = coalesce(closed_at, now())
-			 WHERE id = $1::uuid AND run_id = $2::uuid AND account_id = $3::uuid`, callID, run.RunID, run.AccountID); err != nil {
-			return fmt.Errorf("close tool call: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM agent_run_caller_answers d USING agent_run_caller_calls c
-			 WHERE d.call_id = $1::uuid AND c.id = d.call_id AND c.run_id = $2::uuid AND c.account_id = $3::uuid`,
-			callID, run.RunID, run.AccountID); err != nil {
-			return fmt.Errorf("drop unread tool call answer: %w", err)
-		}
-		return nil
-	})
+	if _, err := a.pool.Exec(ctx, `
+		UPDATE agent_run_caller_calls SET arguments = '', closed_at = coalesce(closed_at, now())
+		 WHERE id = $1::uuid AND run_id = $2::uuid AND account_id = $3::uuid`, callID, run.RunID, run.AccountID); err != nil {
+		return fmt.Errorf("close tool call: %w", err)
+	}
+	return nil
 }
 
 var _ AgentCallerToolStore = (*PostgresAgentRuns)(nil)

@@ -37,6 +37,35 @@ CREATE TABLE IF NOT EXISTS agent_run_caller_answers (
 COMMENT ON TABLE agent_run_caller_answers IS
     'ADR-20261227160000 §2: the answer to a waiting call, written once by apid and removed when outboundd takes it.';
 
+-- What a call held goes when it closes or is erased, whoever does it: its
+-- answer, and the arguments in the webhook's stored payload and in the copy
+-- that a dead delivery leaves. Deliveries come first, so one that dies
+-- meanwhile has its copy when the second statement looks.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION agent_run_caller_call_forget() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.closed_at IS NULL THEN
+        RETURN NULL;
+    END IF;
+    DELETE FROM agent_run_caller_answers WHERE call_id = OLD.id;
+    UPDATE app_webhook_deliveries
+       SET payload = (payload - 'arguments') || '{"arguments_omitted": true}'::jsonb
+     WHERE source_event_id = OLD.id AND payload ? 'arguments';
+    UPDATE dead_letter_events e
+       SET event_payload = (e.event_payload - 'arguments') || '{"arguments_omitted": true}'::jsonb
+      FROM app_webhook_deliveries d
+     WHERE d.source_event_id = OLD.id AND e.source = 'webhook_delivery' AND e.source_id = d.id
+       AND e.event_payload ? 'arguments';
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+DROP TRIGGER IF EXISTS agent_run_caller_call_forget ON agent_run_caller_calls;
+CREATE TRIGGER agent_run_caller_call_forget AFTER UPDATE OF closed_at OR DELETE ON agent_run_caller_calls
+    FOR EACH ROW EXECUTE FUNCTION agent_run_caller_call_forget();
+
 -- +goose Down
 DROP TABLE IF EXISTS agent_run_caller_answers;
 DROP TABLE IF EXISTS agent_run_caller_calls;
+DROP FUNCTION IF EXISTS agent_run_caller_call_forget();

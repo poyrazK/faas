@@ -69,8 +69,10 @@ func (e *PromptRefused) Error() string { return e.Detail }
 
 const (
 	opPromptFix = "agent.prompt_fix"
-	// promptFixLease outlasts the opening of a pull request.
+	// promptFixLease outlasts one step, and a step its opening of a pull
+	// request, so no two workers do a step of one fix at once.
 	promptFixLease      = 5 * time.Minute
+	promptFixStep       = 4 * time.Minute
 	promptFixRetryDelay = 30 * time.Second
 	// promptFixOpenTimeout bounds one attempt to open the pull request.
 	promptFixOpenTimeout = 3 * time.Minute
@@ -143,9 +145,14 @@ func (h *Handler) newPromptFix(ctx context.Context, store PromptFixStore, acct s
 		if prob := usableSuggestion(answer.SuggestedPrompt, e.PromptTemplate); prob != nil {
 			return none, prob
 		}
-		current, _, err := h.Store.Agent(ctx, acct.ID, agent)
+		current, latest, err := h.Store.Agent(ctx, acct.ID, agent)
 		if err != nil {
 			return none, h.problem(acct, opPromptFix, err)
+		}
+		// Such a fix could not be applied, so it is not tested either. A pull
+		// request only needs the prompt to be the same.
+		if current.LatestVersion != e.Version && (current.AppID == "" || latest.PromptTemplate != e.PromptTemplate) {
+			return none, h.promptFixProblem(acct, agentstore.ErrFixOutdated)
 		}
 		return agentstore.NewPromptFix{AccountID: acct.ID, AgentID: current.ID, ExplanationRunID: e.RunID, GroupID: groupID, BaseVersion: e.Version,
 			Prompt: matchEnding(answer.SuggestedPrompt, e.PromptTemplate), Untrusted: e.Untrusted, BudgetMillicents: budget,
@@ -238,11 +245,11 @@ func (h *Handler) promptFixProblem(acct state.Account, err error) *api.Problem {
 	}
 	switch {
 	case errors.Is(err, agentstore.ErrNoReplayableRuns):
-		return conflict("none of the failed runs can be replayed: they continued another run, or are too old")
+		return conflict("none of the failed runs can be replayed: they continued another run, are too old, or failed for a reason that a prompt cannot change, such as a delivery")
 	case errors.Is(err, agentstore.ErrFixNotReady):
 		return conflict("only a fix in state ready without a pull request can be applied; merge the pull request instead when it has one")
 	case errors.Is(err, agentstore.ErrFixOutdated):
-		return conflict("the agent has a newer version than the one the fix was tested with; explain the failure again if it still happens")
+		return conflict("the agent has a newer version than the one this prompt was suggested for; explain the failure again if it still happens")
 	}
 	return h.problem(acct, opPromptFix, err)
 }
@@ -270,7 +277,11 @@ func (h *Handler) RunPromptFixes(ctx context.Context) {
 	ticker := time.NewTicker(api.AgentTestPoll)
 	defer ticker.Stop()
 	for {
-		h.runPromptFixesOnce(ctx, store)
+		for range api.AgentPromptFixBatch {
+			if !h.runPromptFixOnce(ctx, store) {
+				break
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -279,28 +290,35 @@ func (h *Handler) RunPromptFixes(ctx context.Context) {
 	}
 }
 
-func (h *Handler) runPromptFixesOnce(ctx context.Context, store PromptFixStore) {
-	due, err := store.ClaimPromptFixes(ctx, promptFixLease, api.AgentPromptFixBatch)
+// runPromptFixOnce does the next step of one due fix, and reports whether
+// there was one. It claims them one by one: a batch's leases would run out
+// while its first pull requests open.
+func (h *Handler) runPromptFixOnce(ctx context.Context, store PromptFixStore) bool {
+	due, err := store.ClaimPromptFixes(ctx, promptFixLease, 1)
 	if err != nil {
 		if ctx.Err() == nil {
 			h.Log.Warn("agents: claim prompt fixes", slog.Any("err", err))
 		}
-		return
+		return false
 	}
 	for _, f := range due {
-		if err := h.advancePromptFix(ctx, store, f); err != nil && ctx.Err() == nil {
+		sctx, cancel := context.WithTimeout(ctx, promptFixStep)
+		err := h.advancePromptFix(sctx, store, f)
+		cancel()
+		if err != nil && ctx.Err() == nil {
 			h.Log.Warn("agents: prompt fix", slog.String("fix_id", f.ID), slog.Any("err", err))
 			_ = store.WaitPromptFix(ctx, f.ID, promptFixRetryDelay, "")
 		}
 	}
+	return len(due) > 0
 }
 
 // advancePromptFix does the next step of one fix.
 func (h *Handler) advancePromptFix(ctx context.Context, store PromptFixStore, f agentstore.PromptFix) error {
-	expired := h.now().Sub(f.CreatedAt) > api.AgentPromptFixMaxSec*time.Second
 	if f.State == api.AgentPromptFixOpening {
-		return h.openPromptFix(ctx, store, f, expired)
+		return h.openPromptFix(ctx, store, f, f.OpeningAt != nil && h.now().Sub(*f.OpeningAt) > api.AgentPromptFixOpenMaxSec*time.Second)
 	}
+	expired := h.now().Sub(f.CreatedAt) > api.AgentPromptFixMaxSec*time.Second
 	for _, r := range f.Replays {
 		if r.Verdict != "" {
 			continue
@@ -421,6 +439,8 @@ func (h *Handler) replayRefused(ctx context.Context, store PromptFixStore, f age
 func (h *Handler) concludePromptFix(ctx context.Context, store PromptFixStore, f agentstore.PromptFix) error {
 	fixed, worse := f.Count(api.AgentPromptFixFixed), f.Count(api.AgentPromptFixWorse)
 	switch {
+	case fixed == 0 && f.Count(api.AgentPromptFixStillFails) == 0:
+		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixFailed, untested(f), 0, "")
 	case fixed == 0:
 		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixRejected, "none of the failed runs succeeded with the suggested prompt", 0, "")
 	case fixed <= worse:
@@ -430,6 +450,21 @@ func (h *Handler) concludePromptFix(ctx context.Context, store PromptFixStore, f
 		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixReady, "", 0, "")
 	}
 	return store.OpenPromptFix(ctx, f.ID)
+}
+
+// untested says why no failed run showed anything about the prompt.
+func untested(f agentstore.PromptFix) string {
+	reason := f.Detail
+	for _, r := range f.Replays {
+		if r.PastState != agentstore.StateSucceeded && r.Detail != "" {
+			reason = r.Detail
+		}
+	}
+	const detail = "the prompt was not tested, because no failed run could be replayed to its end"
+	if reason == "" {
+		return detail
+	}
+	return detail + ": " + reason
 }
 
 func (h *Handler) openPromptFix(ctx context.Context, store PromptFixStore, f agentstore.PromptFix, expired bool) error {

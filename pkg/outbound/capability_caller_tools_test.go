@@ -237,6 +237,72 @@ func TestPostgresCallerTools(t *testing.T) {
 		t.Fatalf("kept %d %v", kept, err)
 	}
 
+	stored := func(id string) string {
+		t.Helper()
+		var out string
+		if err := pool.QueryRow(ctx, `SELECT payload::text || coalesce((SELECT string_agg(e.event_payload::text, '') FROM dead_letter_events e WHERE e.source_id=d.id), '')
+			FROM app_webhook_deliveries d WHERE d.source_event_id=$1::uuid`, id).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := stored(call.ID); strings.Contains(got, `"id": 7`) || !strings.Contains(got, "arguments_omitted") {
+		t.Fatalf("the webhook keeps the arguments of an answered call: %s", got)
+	}
+
+	// Credit that approvals may still earn moves no call's end; what they
+	// earned does.
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET deadline_credit_max_sec=3600 WHERE id=$1::uuid`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	unearned, err := a.RequestCallerTool(ctx, identity, req)
+	if err != nil || time.Until(unearned.ExpiresAt) > 300*time.Second {
+		t.Fatalf("a call waits past its run: %s %v", time.Until(unearned.ExpiresAt), err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET running_at=now()-interval '200 seconds' WHERE id=$1::uuid`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, created_at, expires_at, released_at)
+		SELECT $1::uuid, $2::uuid, 't', repeat('0', 64), now()-make_interval(secs=>s), now()+interval '1 hour', now()-make_interval(secs=>s-60) FROM unnest(ARRAY[150, 120]) s`,
+		run.ID, account); err != nil {
+		t.Fatal(err)
+	}
+	earned, err := a.RequestCallerTool(ctx, identity, req)
+	if left := time.Until(earned.ExpiresAt); err != nil || left < 150*time.Second || left > 190*time.Second {
+		t.Fatalf("90 s of credit leave %s %v", left, err)
+	}
+
+	// outboundd is killed while calls wait: the sweep ends the expired one,
+	// with its unread answer and every copy of its arguments.
+	if _, err := store.AnswerCallerCall(ctx, account, run.ID, unearned.ID, "unread", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO dead_letter_events (source, source_id, event_payload) SELECT 'webhook_delivery', id, payload FROM app_webhook_deliveries WHERE source_event_id=$1::uuid`, unearned.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_run_caller_calls SET created_at=now()-interval '3 minutes', expires_at=now()-interval '2 minutes' WHERE id=$1::uuid`, unearned.ID); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (n int) {
+		t.Helper()
+		if _, err := store.ExpireLeases(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_caller_calls WHERE closed_at IS NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := open(); n != 1 {
+		t.Fatalf("%d calls wait after the sweep, want the one in time", n)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_caller_answers`).Scan(&kept); err != nil || kept != 0 || strings.Contains(stored(unearned.ID), `"id": 7`) {
+		t.Fatalf("kept %d answers and %s %v", kept, stored(unearned.ID), err)
+	}
+	if err := a.CloseCallerTool(ctx, identity, earned.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Large arguments stay out of the webhook, and the cap holds.
 	large := req
 	large.Arguments = json.RawMessage(`{"a":"` + strings.Repeat("x", api.AgentCallerToolWebhookArgumentsMaxBytes) + `"}`)
@@ -260,5 +326,12 @@ func TestPostgresCallerTools(t *testing.T) {
 	}
 	if _, err := a.RequestCallerTool(ctx, identity, req); err != nil {
 		t.Fatalf("a closed call still counts: %v", err)
+	}
+	// The end of the run ends them all.
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state='failed', finished_at=now() WHERE id=$1::uuid`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := open(); n != 0 {
+		t.Fatalf("%d calls outlive their run", n)
 	}
 }

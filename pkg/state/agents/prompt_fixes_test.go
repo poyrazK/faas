@@ -39,7 +39,10 @@ func TestPromptFixes(t *testing.T) {
 	add := func(state, trigger string, age int) string {
 		run := uuid.NewString()
 		exec(`INSERT INTO agent_runs (id, account_id, agent_id, agent_version, trigger, state, outcome_code, timeout_sec, queued_at, finished_at)
-			VALUES ($1, $2, $3, 1, $4, $5, CASE WHEN $5='failed' THEN 'exit_nonzero' END, 60, now()-make_interval(mins=>$6::int), now())`, run, id, agent.ID, trigger, state, age)
+			VALUES ($1, $2, $3, 1, $4, $5, NULL, 60, now()-make_interval(mins=>$6::int), now())`, run, id, agent.ID, trigger, state, age)
+		if state == "failed" {
+			exec(`UPDATE agent_runs SET exit_code=1 WHERE id=$1`, run)
+		}
 		return run
 	}
 	failed, dev := add("failed", "api", 1), add("failed", "dev", 2)
@@ -55,6 +58,20 @@ func TestPromptFixes(t *testing.T) {
 	if _, _, err := s.CreatePromptFix(ctx, in); !errors.Is(err, agents.ErrNoReplayableRuns) {
 		t.Fatalf("a dev run was picked: %v", err)
 	}
+	// No prompt changes these, and a replay would seem to: it delivers
+	// nothing, and Gregale rarely loses a run twice.
+	undelivered, lost := add("failed", "api", 3), add("failed", "api", 3)
+	exec(`UPDATE agent_runs SET outcome_code='delivery_failed' WHERE id=$1`, undelivered)
+	exec(`UPDATE agent_runs SET outcome_code='lease_lost', exit_code=NULL WHERE id=$1`, lost)
+	in.FailedRuns = []string{undelivered, lost}
+	if _, _, err := s.CreatePromptFix(ctx, in); !errors.Is(err, agents.ErrNoReplayableRuns) {
+		t.Fatalf("a run that says nothing about the prompt was picked: %v", err)
+	}
+	// The members of a fan-out all repeat their parent's input.
+	parent := add("succeeded", "api", 30)
+	exec(`INSERT INTO agent_run_fanouts (run_id, account_id, spec) VALUES ($1, $2, '{}')`, parent, id)
+	member := add("succeeded", "api", 0)
+	exec(`INSERT INTO agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal) VALUES ($1, $2, $3, 'candidate', 0)`, member, parent, id)
 	in.FailedRuns = []string{dev, failed}
 	fix, existing, err := s.CreatePromptFix(ctx, in)
 	if err != nil || existing || fix.State != api.AgentPromptFixTesting || fix.AppID != "" || fix.Agent != "triage" || len(fix.Replays) != 1+api.AgentPromptFixReplaysPerKind {
@@ -126,6 +143,21 @@ func TestPromptFixes(t *testing.T) {
 		t.Fatalf("applied twice: %v", err)
 	}
 
+	// One that failed before any replay started does not use up the day's limit.
+	unused, _, err := s.CreatePromptFix(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.OpenPromptFix(ctx, unused.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.PromptFix(ctx, id, agent.ID, unused.ID); err != nil || got.State != api.AgentPromptFixOpening || got.OpeningAt == nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.FinishPromptFix(ctx, unused.ID, api.AgentPromptFixFailed, "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+
 	// The agent moved on, and the day's limit holds.
 	second, _, err := s.CreatePromptFix(ctx, in)
 	if err != nil {
@@ -141,7 +173,7 @@ func TestPromptFixes(t *testing.T) {
 	if _, _, err := s.CreatePromptFix(ctx, in); !errors.As(err, &limit) || limit.Limit != "AgentPromptFixesPerDay" {
 		t.Fatalf("over the day's limit: %v", err)
 	}
-	if list, err := s.PromptFixes(ctx, id, "triage"); err != nil || len(list) != 2 || list[0].ID != second.ID {
+	if list, err := s.PromptFixes(ctx, id, "triage"); err != nil || len(list) != 3 || list[0].ID != second.ID {
 		t.Fatalf("%+v %v", list, err)
 	}
 }

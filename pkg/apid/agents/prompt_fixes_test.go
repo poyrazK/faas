@@ -35,6 +35,9 @@ type promptFixStore struct {
 	applyErr   error
 	versionErr error
 	cancelled  int
+	// agent and latest are the agent as it is now.
+	agent  agentstore.Agent
+	latest agentstore.Version
 }
 
 func (f *promptFixStore) RunInputUntrusted(context.Context, string, string) (bool, error) {
@@ -48,6 +51,9 @@ func (f *promptFixStore) ReserveDevSource(context.Context, string, agentstore.Ru
 }
 
 func (f *promptFixStore) Agent(context.Context, string, string) (agentstore.Agent, agentstore.Version, error) {
+	if f.agent.ID != "" {
+		return f.agent, f.latest, nil
+	}
 	return agentstore.Agent{ID: "agent-1", Name: "triage", LatestVersion: 2}, agentstore.Version{Version: 2}, nil
 }
 func (f *promptFixStore) CompleteDevSource(context.Context, string, string) error {
@@ -101,7 +107,8 @@ func (f *promptFixStore) WaitPromptFix(_ context.Context, _ string, delay time.D
 	return nil
 }
 func (f *promptFixStore) OpenPromptFix(context.Context, string) error {
-	f.fix.State = api.AgentPromptFixOpening
+	now := time.Now()
+	f.fix.State, f.fix.OpeningAt = api.AgentPromptFixOpening, &now
 	return nil
 }
 func (f *promptFixStore) FinishPromptFix(_ context.Context, _, state, detail string, number int64, url string) error {
@@ -225,6 +232,10 @@ func TestPromptFixEnds(t *testing.T) {
 			f.ends[2] = ended(agentstore.StateFailed, api.AgentOutcomeBudgetExhausted)
 		}, &fakePrompts{}, api.AgentPromptFixReady, "", "fixed,not_judged,,"},
 		{"a cancelled replay", func(f *promptFixStore) { f.ends[1] = ended(agentstore.StateCancelled, "cancelled") }, nil, api.AgentPromptFixRejected, "none", "not_judged,same,still_fails,changed"},
+		{"no failed run could be judged", func(f *promptFixStore) {
+			f.ends[1], f.ends[3] = ended(agentstore.StateCancelled, "cancelled"), ended(agentstore.StateFailed, "infra")
+		}, nil, api.AgentPromptFixFailed, "was not tested", "not_judged,same,not_judged,changed"},
+		{"no run may start", func(f *promptFixStore) { f.startErr = &agentstore.SpendCapError{CapCents: 100, ObservedCents: 100} }, nil, api.AgentPromptFixFailed, "spend cap", "not_judged,not_judged,not_judged,not_judged"},
 		{"GitHub refuses", nil, &fakePrompts{err: &agents.PromptRefused{Detail: "no repository"}}, api.AgentPromptFixFailed, "no repository", "fixed,same,still_fails,changed"},
 		{"the version is gone", func(f *promptFixStore) { f.versionErr = agentstore.ErrNotFound }, nil, api.AgentPromptFixFailed, "no longer exists", ",,,"},
 	} {
@@ -265,7 +276,14 @@ func TestPromptFixWaits(t *testing.T) {
 	if store.fix.State != api.AgentPromptFixOpening {
 		t.Fatalf("%s %s", store.fix.State, store.fix.Detail)
 	}
+	// The tests used up their own time; the pull request has its own.
 	store.fix.CreatedAt = time.Now().Add(-(api.AgentPromptFixMaxSec + 60) * time.Second)
+	runFix(h, store, 1)
+	if store.fix.FinishedAt != nil {
+		t.Fatalf("one failed attempt ended a tested fix: %s", store.fix.Detail)
+	}
+	opening := time.Now().Add(-(api.AgentPromptFixOpenMaxSec + 60) * time.Second)
+	store.fix.OpeningAt = &opening
 	runFix(h, store, 1)
 	if store.fix.State != api.AgentPromptFixFailed || !strings.Contains(store.fix.Detail, "could not be reached") {
 		t.Fatalf("%s %s", store.fix.State, store.fix.Detail)
@@ -336,6 +354,28 @@ func TestCreatePromptFix(t *testing.T) {
 			}
 			if in.Prompt != "Triage {{event.title}} briefly\n" || in.BaseVersion != 2 || in.BudgetMillicents != budget || !in.Untrusted || len(in.FailedRuns) != 1 || in.PerDay != 10 {
 				t.Fatalf("%+v", in)
+			}
+		})
+	}
+}
+
+// A fix that could not be applied is not tested: the agent has a newer
+// version, unless a pull request would still find the same prompt.
+func TestCreatePromptFixOutdated(t *testing.T) {
+	const prompt = "Triage {{event.title}}\n"
+	for _, tc := range []struct {
+		name, app, latest string
+		status            int
+	}{{"made through the API", "", prompt, http.StatusConflict}, {"managed, same prompt", "app-1", prompt, http.StatusAccepted},
+		{"managed, new prompt", "app-1", "Other {{event.title}}\n", http.StatusConflict}} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &promptFixStore{failureStore: *newFailureStore(), agent: agentstore.Agent{ID: "agent-1", LatestVersion: 3, AppID: tc.app},
+				latest: agentstore.Version{Version: 3, VersionSpec: agentstore.VersionSpec{PromptTemplate: tc.latest}}}
+			store.answer = agentstore.FailureExplanation{RunID: runID, GroupID: "g1", State: agentstore.StateSucceeded, Version: 2,
+				PromptTemplate: prompt, Result: fixAnswer("Triage {{event.title}} briefly")}
+			w := serve(fixHandler(store, nil).CreatePromptFix, api.PlanPro, http.MethodPost, "/", "", map[string]string{"agent": "triage", "group": "g1"})
+			if w.Code != tc.status || tc.status == http.StatusConflict && (!strings.Contains(w.Body.String(), "newer version") || store.created.Prompt != "") {
+				t.Fatalf("%d %s", w.Code, w.Body)
 			}
 		})
 	}

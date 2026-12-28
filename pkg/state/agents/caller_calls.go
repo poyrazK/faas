@@ -19,6 +19,23 @@ import (
 // whose run no longer waits.
 var ErrCallerCallClosed = errors.New("agents: tool call already answered or closed")
 
+const (
+	// staleCallerCallGraceSec outlasts the time outboundd still reads an
+	// answer after a call expired.
+	staleCallerCallGraceSec = 60
+	staleCallerCallsBatch   = 500
+)
+
+// closeStaleCallerCalls ends calls nobody waits for any more, so neither
+// their arguments nor an unread answer stays.
+func (s *Store) closeStaleCallerCalls(ctx context.Context) error {
+	if err := s.q.CloseStaleAgentRunCallerCalls(ctx, s.pool, sqlc.CloseStaleAgentRunCallerCallsParams{
+		GraceSeconds: staleCallerCallGraceSec, MaxRows: staleCallerCallsBatch}); err != nil {
+		return fmt.Errorf("close stale agent run tool calls: %w", err)
+	}
+	return nil
+}
+
 // callerCallsMax bounds one listing of a run or an account.
 const callerCallsMax = 500
 

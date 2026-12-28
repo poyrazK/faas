@@ -650,7 +650,7 @@ func (s *Store) ExpireLeases(ctx context.Context, maxAttempts int) (Expired, err
 	if err != nil {
 		return Expired{Requeued: requeued}, err
 	}
-	return out, nil
+	return out, s.closeStaleCallerCalls(ctx)
 }
 
 // RestartRun queues a running run whose machine was lost as its next

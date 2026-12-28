@@ -49,8 +49,10 @@ type PromptFix struct {
 	PullRequestURL                       string
 	AppliedVersion                       int
 	CreatedAt                            time.Time
-	FinishedAt                           *time.Time
-	Replays                              []PromptFixReplay
+	// OpeningAt is when the tests ended and the pull request was due.
+	OpeningAt  *time.Time
+	FinishedAt *time.Time
+	Replays    []PromptFixReplay
 }
 
 // PromptFixReplay is one past run and its replay.
@@ -129,7 +131,7 @@ func (s *Store) CreatePromptFix(ctx context.Context, in NewPromptFix) (fix Promp
 
 func (s *Store) replayableRuns(ctx context.Context, tx pgx.Tx, in NewPromptFix) ([]string, error) {
 	failed, err := s.q.ReplayableRuns(ctx, tx, sqlc.ReplayableRunsParams{AccountID: in.AccountID, AgentID: in.AgentID, RunIds: in.FailedRuns,
-		Succeeded: false, Days: api.AgentInsightDaysMax, MaxRows: api.AgentPromptFixReplaysPerKind})
+		Succeeded: false, Outcomes: api.AgentRunPromptOutcomes(), Days: api.AgentInsightDaysMax, MaxRows: api.AgentPromptFixReplaysPerKind})
 	if err != nil {
 		return nil, fmt.Errorf("find failed runs to replay: %w", err)
 	}
@@ -137,7 +139,7 @@ func (s *Store) replayableRuns(ctx context.Context, tx pgx.Tx, in NewPromptFix) 
 		return nil, ErrNoReplayableRuns
 	}
 	succeeded, err := s.q.ReplayableRuns(ctx, tx, sqlc.ReplayableRunsParams{AccountID: in.AccountID, AgentID: in.AgentID, RunIds: []string{},
-		Succeeded: true, Days: api.AgentInsightDaysMax, MaxRows: api.AgentPromptFixReplaysPerKind})
+		Succeeded: true, Outcomes: []string{}, Days: api.AgentInsightDaysMax, MaxRows: api.AgentPromptFixReplaysPerKind})
 	if err != nil {
 		return nil, fmt.Errorf("find successful runs to replay: %w", err)
 	}
@@ -177,7 +179,7 @@ func (s *Store) PromptFix(ctx context.Context, accountID, agentID, id string) (P
 	fix := PromptFix{ID: r.ID, AccountID: r.AccountID, AgentID: r.AgentID, Agent: r.Agent, AppID: r.AppID, ExplanationRunID: r.ExplanationRunID,
 		GroupID: r.GroupID, BaseVersion: int(r.BaseVersion), Prompt: r.Prompt, State: r.State, Detail: r.Detail, Untrusted: r.Untrusted,
 		BudgetMillicents: r.BudgetMillicents, PullRequestNumber: r.PullRequestNumber, PullRequestURL: r.PullRequestUrl,
-		AppliedVersion: int(r.AppliedVersion), CreatedAt: r.CreatedAt.Time, FinishedAt: optTime(r.FinishedAt)}
+		AppliedVersion: int(r.AppliedVersion), CreatedAt: r.CreatedAt.Time, OpeningAt: optTime(r.OpeningAt), FinishedAt: optTime(r.FinishedAt)}
 	rows, err := s.q.ListPromptFixReplays(ctx, s.pool, id)
 	if err != nil {
 		return PromptFix{}, fmt.Errorf("list prompt fix replays: %w", err)

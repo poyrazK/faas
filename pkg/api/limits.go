@@ -14953,11 +14953,13 @@ const (
 	// Prompt fixes (ADR-20261227160000 §3). A fix replays up to
 	// AgentPromptFixReplaysPerKind failed and as many successful runs, one
 	// after another, until their model spend reaches the fix's budget or
-	// AgentPromptFixMaxSec passed.
+	// AgentPromptFixMaxSec passed. The pull request then has
+	// AgentPromptFixOpenMaxSec of its own, to outlast a GitHub outage.
 	AgentPromptFixReplaysPerKind                = 5
 	AgentPromptFixBudgetDefaultMillicents int64 = 200_000
 	AgentPromptFixBudgetMaxMillicents     int64 = 2_000_000
 	AgentPromptFixMaxSec                        = 86_400
+	AgentPromptFixOpenMaxSec                    = 21_600
 	AgentPromptFixBatch                         = 10
 	AgentPromptFixesListMax                     = 20
 	// AgentPromptFixArchiveMaxBytes bounds the repository searched for the

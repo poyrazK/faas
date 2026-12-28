@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS agent_prompt_fixes (
     pull_request_url     text,
     applied_version      integer,
     due_at               timestamptz NOT NULL DEFAULT now(),
+    opening_at           timestamptz,
     created_at           timestamptz NOT NULL DEFAULT now(),
     finished_at          timestamptz,
     CHECK ((finished_at IS NULL) = (state IN ('testing', 'opening')))

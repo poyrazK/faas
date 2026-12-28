@@ -42,6 +42,7 @@ func TestAgentPromptFix(t *testing.T) {
 		{"none", []string{"agent", "failure", "fix", "list", "triage"}, api.AgentPromptFixList{}, 0, "GET /v1/agents/triage/fixes", "", []string{"No prompt fixes yet"}},
 		{"apply", []string{"agent", "failure", "fix", "apply", "triage", "f1"}, applied, 0, "POST /v1/agents/triage/fixes/f1/apply", "", []string{"Version 3 of triage has the new prompt"}},
 		{"bad budget", []string{"agent", "failure", "fix", "create", "triage", "g1", "--budget", "x"}, nil, 1, "", "", nil},
+		{"no budget at all", []string{"agent", "failure", "fix", "create", "triage", "g1", "--budget", "0"}, nil, 1, "", "", nil},
 		{"no group", []string{"agent", "failure", "fix", "create", "triage"}, nil, 1, "", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
