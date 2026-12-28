@@ -36,7 +36,7 @@ func newHandedOff(t *testing.T) handedOff {
 	f := newHandoffFixture(t)
 	sent := handoffPrompt("first") + handoffAnswer + handoffNote("first") + handoffPrompt("fix  the\nlogin")
 	f.writeConversation(t, f.project(), handoffID, sent, 0)
-	if code := f.handoffFixture.run("--send-conversation", "--no-open"); code != 0 {
+	if code := f.run("--send-conversation", "--no-open"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.stderr)
 	}
 	f.stdout.Reset()
