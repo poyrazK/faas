@@ -101,7 +101,7 @@ func (f platformTenantOutreachFlags) valid(verb string) bool {
 		return true
 	}
 	own := f.set["title"] || f.set["body-file"]
-	return (own || f.defaultText || f.set["mode"]) && !(own && f.defaultText)
+	return (own || f.defaultText || f.set["mode"]) && (!own || !f.defaultText)
 }
 
 // outreachDone is the result of a verb that returns nothing.
