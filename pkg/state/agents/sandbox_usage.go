@@ -19,11 +19,14 @@ import (
 // SandboxUsage is a session VM's usage so far: Usage's fields, with
 // PausedMillis counting frozen time too, FrozenMillis its frozen part, and
 // Final set on the record sent at close. UpdatedAt, set on a read, is when
-// the record was last kept.
+// the record was last kept. Reattached, set on a write only, says the
+// record's lease reattached to a VM that was already running, so its
+// counters carry on from the lease before.
 type SandboxUsage struct {
 	Usage
 	FrozenMillis int64
 	Final        bool
+	Reattached   bool
 	UpdatedAt    time.Time
 }
 
@@ -39,7 +42,7 @@ func (s *Store) RecordSandboxUsage(ctx context.Context, id, token string, u Sand
 		Samples: int32(u.Samples), ExpectedSamples: int32(u.ExpectedSamples), MeasuredMs: u.MeasuredMillis, PausedMs: u.PausedMillis,
 		FrozenMs: u.FrozenMillis, PrivateMbMs: u.PrivateMBMillis, UnpausedPrivateMbMs: u.UnpausedPrivateMBMillis,
 		BillableMbMs: u.BillableMBMillis, PeakPrivateMb: u.PeakPrivateMB, ColdBoot: u.ColdBoot, Final: u.Final,
-		SessionID: id, LeaseToken: token})
+		SessionID: id, LeaseToken: token, Reattached: u.Reattached})
 	if err != nil {
 		return false, fmt.Errorf("record session usage: %w", err)
 	}

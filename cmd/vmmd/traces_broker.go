@@ -59,7 +59,27 @@ type traceAppEntry struct {
 	// metrics is tracing.metrics: the app may send metric frames
 	// (ADR-20261108160000 slice B).
 	metrics bool
+	// issues is issue_capture: auto (ADR-20261223211542), which does not need
+	// tracing.
+	issues  bool
 	expires time.Time
+}
+
+// admits reports why the app's current settings refuse a signal, or nil.
+func (e traceAppEntry) admits(accountID string, signal byte) error {
+	switch {
+	case e.accountID != accountID:
+		return fmt.Errorf("app account mismatch for instance")
+	case signal == api.TraceCodecIssuesSignal:
+		if !e.issues {
+			return fmt.Errorf("issue_capture off for instance")
+		}
+	case !e.enabled:
+		return fmt.Errorf("tracing disabled for instance")
+	case signal == api.TraceCodecMetricsSignal && !e.metrics:
+		return fmt.Errorf("tracing.metrics disabled for instance")
+	}
+	return nil
 }
 
 const (
@@ -123,6 +143,7 @@ func (b *traceBroker) appTracing(ctx context.Context, appID string) (traceAppEnt
 		accountID: app.AccountID,
 		enabled:   app.Manifest.Tracing != nil && app.Manifest.Tracing.Enabled,
 		metrics:   app.Manifest.Tracing != nil && app.Manifest.Tracing.Enabled && app.Manifest.Tracing.Metrics,
+		issues:    app.Manifest.IssueCapture == api.IssueCaptureAuto,
 		expires:   now.Add(traceAppCacheTTL),
 	}
 	b.mu.Lock()
@@ -201,13 +222,9 @@ func (b *traceBroker) handle(ctx context.Context, instance string, conn net.Conn
 	if err != nil {
 		return "identity", fmt.Errorf("trace app unavailable")
 	}
-	if app.accountID != identity.AccountID || !app.enabled {
+	if err := app.admits(identity.AccountID, signal); err != nil {
 		ack = api.TraceAckRejected
-		return "disabled", fmt.Errorf("tracing disabled for instance")
-	}
-	if signal == api.TraceCodecMetricsSignal && !app.metrics {
-		ack = api.TraceAckRejected
-		return "disabled", fmt.Errorf("tracing.metrics disabled for instance")
+		return "disabled", err
 	}
 	req := &apidpb.IngestGuestSpansRequest{
 		AccountId: identity.AccountID, AppId: identity.AppID, DeploymentId: identity.DeploymentID,
@@ -242,7 +259,7 @@ func readTraceFrame(conn io.Reader) (codec, signal byte, payload []byte, reason 
 	}
 	codec, signal, ok := api.TraceFrameSignal(frame[0])
 	if !ok {
-		return 0, 0, nil, "protocol", fmt.Errorf("trace frame carries two signals")
+		return 0, 0, nil, "protocol", fmt.Errorf("trace frame carries more than one signal")
 	}
 	if _, _, ok := api.TraceCodecMediaType(codec); !ok {
 		return 0, 0, nil, "protocol", fmt.Errorf("unknown trace frame codec")
@@ -264,6 +281,8 @@ func (b *traceBroker) forward(ctx context.Context, req *apidpb.IngestGuestSpansR
 		got, err = b.client.IngestGuestLogs(ctx, req)
 	case api.TraceCodecMetricsSignal:
 		got, err = b.client.IngestGuestMetrics(ctx, req)
+	case api.TraceCodecIssuesSignal:
+		got, err = b.client.IngestGuestIssue(ctx, req)
 	default:
 		resp, err := b.client.IngestGuestSpans(ctx, req)
 		if err != nil {

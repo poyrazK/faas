@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -25,12 +26,18 @@ type timelineStore struct {
 	tmu    sync.Mutex
 	events []string
 	raw    []string
-	fail   error
+	// content is each event's recorded content, by type.
+	content map[string]RunEventContent
+	fail    error
 }
 
-func (s *timelineStore) AppendRunEvent(_ context.Context, _, _, eventType string, data []byte) error {
+func (s *timelineStore) AppendRunEvent(_ context.Context, _, _, eventType string, data []byte, content RunEventContent) error {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
+	if s.content == nil {
+		s.content = map[string]RunEventContent{}
+	}
+	s.content[eventType] = content
 	var e runEvent
 	if err := json.Unmarshal(data, &e); err != nil {
 		return err
@@ -79,6 +86,11 @@ func TestCapabilityGatewayTimeline(t *testing.T) {
 					t.Errorf("event holds the tool's result: %s", raw)
 				}
 			}
+			for kind, content := range store.content {
+				if content != (RunEventContent{}) {
+					t.Errorf("%s has content the version did not ask for: %+v", kind, content)
+				}
+			}
 		})
 	}
 }
@@ -125,12 +137,13 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	// Every type the gateway writes passes the table's CHECK.
 	h := &Handler{AgentRunSpend: a}
 	identity := AgentRunIdentity{AccountID: account, RunID: run.ID}
-	h.noteModelCall(withRelayPrincipal(ctx, relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
-		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12)
+	labelled := &http.Request{Header: http.Header{api.AgentRunStepHeader: {"4;1500"}}}
+	h.noteModelCall(withRelayPrincipal(takeAgentRunStep(labelled.WithContext(ctx)).Context(), relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
+		time.Now(), settledAIUsage{usage: AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, outcome: AIUsageOutcomeKnown}, 12, false)
 	types := []string{api.AgentRunEventToolStarted, api.AgentRunEventToolFinished, api.AgentRunEventToolRefused,
 		api.AgentRunEventApprovalRequested, api.AgentRunEventApprovalClosed, api.AgentRunEventTainted}
 	for _, eventType := range types {
-		if err := a.AppendRunEvent(ctx, account, run.ID, eventType, []byte(`{}`)); err != nil {
+		if err := a.AppendRunEvent(ctx, account, run.ID, eventType, []byte(`{}`), RunEventContent{}); err != nil {
 			t.Errorf("%s: %v", eventType, err)
 		}
 	}
@@ -140,7 +153,25 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	}
 	var call modelCallEvent
 	if err := json.Unmarshal(page.Items[1].Data, &call); err != nil || page.Items[1].Type != api.AgentRunEventModelCall ||
-		call.CostMillicents != 12 || call.InputTokens != 7 || !strings.HasPrefix(call.Model, "gpt-5") || len(call.Model) > runEventModelMax {
+		call.CostMillicents != 12 || call.Step != 4 || call.StepMillis < 1500 || call.StepMillis > 60_000 || call.InputTokens != 7 || !strings.HasPrefix(call.Model, "gpt-5") || len(call.Model) > runEventModelMax {
 		t.Fatalf("model call %s %v", page.Items[1].Data, err)
+	}
+}
+
+// The step comes from the guest: only a positive number is kept, with its
+// time if that is valid, and the header never travels on.
+func TestTakeAgentRunStep(t *testing.T) {
+	for value, want := range map[string]struct {
+		step  int32
+		timed bool
+	}{"": {}, "7;0": {7, true}, "8;99999999": {8, true}, "7": {7, false}, "0;1": {}, "-3;1": {}, "3;-1": {3, false}, "99999999999;1": {}, "2; x": {2, false}} {
+		r := (&http.Request{Header: http.Header{}}).WithContext(context.Background())
+		if value != "" {
+			r.Header.Set(api.AgentRunStepHeader, value)
+		}
+		r = takeAgentRunStep(r)
+		if got, ms := agentRunStepOf(r.Context()); got != want.step || (ms > 0) != want.timed || ms > 2*agentRunStepHeldMax.Milliseconds() || r.Header.Get(api.AgentRunStepHeader) != "" {
+			t.Errorf("%q: step %d %d ms, header %v", value, got, ms, r.Header)
+		}
 	}
 }

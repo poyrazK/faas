@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestLoadFleetAndHostKeys_TwelveNodesShareFleetAndKeepUniqueHosts(t *testing.T) {
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +59,9 @@ func TestLoadFleetAndHostKeys_SystemdCredentialNames(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	fleet, _ := age.GenerateX25519Identity()
-	host, _ := age.GenerateX25519Identity()
-	for name, id := range map[string]*age.X25519Identity{
+	fleet, _ := agekey.GenerateClassicIdentity()
+	host, _ := agekey.GenerateClassicIdentity()
+	for name, id := range map[string]*agekey.Identity{
 		"faas_fleet_age_identity": fleet,
 		"faas_host_age_identity":  host,
 	} {

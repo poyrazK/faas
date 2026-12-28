@@ -16,7 +16,7 @@ import (
 // would otherwise refuse the very call that taints. An error withholds the
 // result.
 func (g *CapabilityGateway) taint(ctx context.Context, cr capabilityRun, tool string, args json.RawMessage) error {
-	if cr.caps.Taint != "" || !agenttools.Taints(tool, args) {
+	if cr.caps.Taint != "" || !agenttools.Taints(cr.caps.Policy, tool, args) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)

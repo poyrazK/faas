@@ -82,7 +82,7 @@ func (m *MemStore) ListSyntheticGateProbeTargets(_ context.Context, limit int) (
 			continue
 		}
 		for _, d := range m.deployments {
-			if d.AppID != app.ID || d.Status != DeployLive || d.TrafficPercent <= 0 || d.CanaryTotalSteps <= 0 ||
+			if d.AppID != app.ID || d.Status != DeployLive || !d.CanaryServes() || d.CanaryTotalSteps <= 0 ||
 				d.CanaryStep >= d.CanaryTotalSteps || !rolloutInFlight(d) || !isDefaultScope(d.Scope) {
 				continue
 			}

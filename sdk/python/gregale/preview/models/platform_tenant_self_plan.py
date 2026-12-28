@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -16,6 +16,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.api_consumer_rate_card_tier import APIConsumerRateCardTier
     from ..models.platform_tenant_plan_budget import PlatformTenantPlanBudget
+    from ..models.platform_tenant_self_plan_feature import PlatformTenantSelfPlanFeature
 
 
 T = TypeVar("T", bound="PlatformTenantSelfPlan")
@@ -42,6 +43,8 @@ class PlatformTenantSelfPlan:
     """The request budget a tenant plan sets; zero disables a ceiling."""
     ai_customer_daily_token_limit: int | Unset = UNSET
     ai_customer_daily_cost_limit_millicents: int | Unset = UNSET
+    features: list[PlatformTenantSelfPlanFeature] | None | Unset = UNSET
+    """What the plan includes; null when it includes everything."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +85,18 @@ class PlatformTenantSelfPlan:
 
         ai_customer_daily_cost_limit_millicents = self.ai_customer_daily_cost_limit_millicents
 
+        features: list[dict[str, Any]] | None | Unset
+        if isinstance(self.features, Unset):
+            features = UNSET
+        elif isinstance(self.features, list):
+            features = []
+            for features_type_0_item_data in self.features:
+                features_type_0_item = features_type_0_item_data.to_dict()
+                features.append(features_type_0_item)
+
+        else:
+            features = self.features
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -111,6 +126,8 @@ class PlatformTenantSelfPlan:
             field_dict["ai_customer_daily_token_limit"] = ai_customer_daily_token_limit
         if ai_customer_daily_cost_limit_millicents is not UNSET:
             field_dict["ai_customer_daily_cost_limit_millicents"] = ai_customer_daily_cost_limit_millicents
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -118,6 +135,7 @@ class PlatformTenantSelfPlan:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.api_consumer_rate_card_tier import APIConsumerRateCardTier
         from ..models.platform_tenant_plan_budget import PlatformTenantPlanBudget
+        from ..models.platform_tenant_self_plan_feature import PlatformTenantSelfPlanFeature
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -162,6 +180,28 @@ class PlatformTenantSelfPlan:
 
         ai_customer_daily_cost_limit_millicents = d.pop("ai_customer_daily_cost_limit_millicents", UNSET)
 
+        def _parse_features(data: object) -> list[PlatformTenantSelfPlanFeature] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                features_type_0 = []
+                _features_type_0 = data
+                for features_type_0_item_data in _features_type_0:
+                    features_type_0_item = PlatformTenantSelfPlanFeature.from_dict(features_type_0_item_data)
+
+                    features_type_0.append(features_type_0_item)
+
+                return features_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[PlatformTenantSelfPlanFeature] | None | Unset, data)
+
+        features = _parse_features(d.pop("features", UNSET))
+
         platform_tenant_self_plan = cls(
             id=id,
             name=name,
@@ -178,6 +218,7 @@ class PlatformTenantSelfPlan:
             request_budget=request_budget,
             ai_customer_daily_token_limit=ai_customer_daily_token_limit,
             ai_customer_daily_cost_limit_millicents=ai_customer_daily_cost_limit_millicents,
+            features=features,
         )
 
         platform_tenant_self_plan.additional_properties = d

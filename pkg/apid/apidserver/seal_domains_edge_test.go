@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -58,7 +57,7 @@ func TestPublicAuthBasic_FollowsTheEdgeDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for who, want := range map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
+			for who, want := range map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
 				ns, plain, err := secretbox.OpenBytes(who, row.PublicAuthBasicSealed)
 				opened := err == nil && ns == api.AppPublicAuthBasicSealNamespace && string(plain) == "editor\nedge-domain-pass"
 				if opened != want {
@@ -86,7 +85,7 @@ func TestLogDrainAuthHeader_FollowsTheEdgeDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for who, want := range map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
+			for who, want := range map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
 				ns, plain, err := secretbox.OpenBytes(who, sealed)
 				opened := err == nil && ns == "APP_LOG_DRAIN_AUTH_HEADER" && string(plain) == "Authorization: Bearer drain-token"
 				if opened != want {
@@ -133,7 +132,7 @@ func TestLoadSealDomainsEdge(t *testing.T) {
 	}
 }
 
-func withEdgeRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withEdgeRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevDomain, prevMode := *apidserver.SetSecretRecipient, *apidserver.EdgeDomainRecipient, *apidserver.EdgeWriteMode
 	t.Cleanup(func() {
@@ -141,11 +140,11 @@ func withEdgeRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, d
 	})
 	*apidserver.SetSecretRecipient = nil
 	if fleet != nil {
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.EdgeDomainRecipient = nil
 	if staged {
-		*apidserver.EdgeDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.EdgeDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.EdgeWriteMode = mode
 }

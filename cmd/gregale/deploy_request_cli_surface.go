@@ -30,7 +30,7 @@ var deployRequestCLISurfaces = map[string]updateAppCLISurface{
 	"pr_number":                   {Path: "gregale deploy --pr-number", AppFlags: []string{"pr-number"}},
 	"rollback_on_5xx":             {Path: "gregale deploy --rollback-on-5xx", AppFlags: []string{"rollback-on-5xx"}},
 	"disable_startup_cpu_boost":   {Path: "gregale deploy --disable-startup-cpu-boost", AppFlags: []string{"disable-startup-cpu-boost"}},
-	"canary":                      {Path: "gregale deploy --canary-preset / --canary-stages", AppFlags: []string{"canary-preset", "canary-stages"}},
+	"canary":                      {Path: "gregale deploy --canary-preset / --canary-stages / --canary-audience", AppFlags: []string{"canary-preset", "canary-stages", "canary-audience", "canary-audience-for"}},
 	"full_rootfs_allow_auto":      {KnownGap: "no customer CLI setter; API-only today"},
 	"full_rootfs_override":        {KnownGap: "no customer CLI setter; API-only today"},
 }

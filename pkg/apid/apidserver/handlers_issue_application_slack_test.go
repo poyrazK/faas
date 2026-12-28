@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
@@ -67,12 +67,12 @@ func TestApplicationIssueSlackRoutingThreadsAndBoundsPostgres(t *testing.T) {
 	if _, err := st.SetIssueOwnershipRules(t.Context(), app.ID, app.AccountID, []api.IssueOwnershipRule{{ExceptionType: "AssignedSlackError", AssigneeTeamID: team.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient })
 	pageURL := "/dashboard/apps/" + app.Slug + "/issues/tracker-notifications"
 	getPage := func() *httptest.ResponseRecorder {
@@ -235,7 +235,7 @@ func TestApplicationIssueSlackRoutingThreadsAndBoundsPostgres(t *testing.T) {
 		copy.URL = &u
 		return server.Client().Transport.RoundTrip(copy)
 	})
-	worker := issueslack.Worker{Store: st, Client: issueslack.NewClient(&http.Client{Transport: transport}), OpenToken: func(blob []byte) (string, error) { return issueslack.OpenToken([]*age.X25519Identity{identity}, blob) }, DashboardBase: "https://gregale.dev"}
+	worker := issueslack.Worker{Store: st, Client: issueslack.NewClient(&http.Client{Transport: transport}), OpenToken: func(blob []byte) (string, error) { return issueslack.OpenToken([]*agekey.Identity{identity}, blob) }, DashboardBase: "https://gregale.dev"}
 	forceDue := func() {
 		execSQL("UPDATE issue_team_slack_destinations SET next_send_at=clock_timestamp()-interval '1 second' WHERE app_id=$1", app.ID)
 		execSQL("UPDATE issue_team_slack_deliveries SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE destination_id IN (SELECT id FROM issue_team_slack_destinations WHERE app_id=$1)", app.ID)

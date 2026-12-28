@@ -39,7 +39,7 @@ func webhookWorkflowTargetEligible(target sqlc.LockEventWorkflowTargetRow) bool 
 }
 func webhookWorkflowDefinitionTx(ctx context.Context, tx pgx.Tx, appID, name string) (*api.WorkflowSpec, string, string, error) {
 	q := sqlc.New()
-	live, err := q.LockWorkflowScheduleTarget(ctx, tx, mustPgUUID(appID))
+	live, err := lockScheduleTarget(ctx, tx, appID, name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", "", ErrWebhookWorkflowUnavailable
 	}
@@ -203,7 +203,10 @@ func (s *PgStore) AcceptVerifiedWebhookWorkflow(ctx context.Context, verified In
 		return WebhookWorkflowReceipt{}, true, bindingErr
 	}
 	if errors.Is(receiptErr, pgx.ErrNoRows) && errors.Is(bindingErr, pgx.ErrNoRows) {
-		return WebhookWorkflowReceipt{}, false, nil
+		var bound bool
+		if bindingRow, bound, err = agentTriggerWebhookBinding(ctx, tx, endpoint, eventType); err != nil || !bound {
+			return WebhookWorkflowReceipt{}, err != nil, err
+		}
 	}
 	if (target.AccountStatus != "active" && target.AccountStatus != "past_due") || target.AbuseHoldAt.Valid || !api.Plan(target.Plan).WorkflowsAllowed() {
 		return WebhookWorkflowReceipt{}, true, ErrWebhookWorkflowUnavailable

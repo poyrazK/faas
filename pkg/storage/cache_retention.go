@@ -65,10 +65,15 @@ func (c *LocalCacheBackend) SetEvictionTier(tier func(key string) int) {
 
 // tierLocked is the eviction tier of key. Caller holds c.mu.
 func (c *LocalCacheBackend) tierLocked(key string) int {
-	if c.evictionTier == nil {
-		return EvictNormal
+	tier := EvictNormal
+	if c.evictionTier != nil {
+		tier = c.evictionTier(key)
 	}
-	return c.evictionTier(key)
+	if _, only := c.nodeOnly[cacheEvictionGroup(key)]; only && tier == EvictNormal {
+		// The references behind evictionTier were read before this capture.
+		return EvictLast
+	}
+	return tier
 }
 
 // LocalEntries lists the blobs this node holds in its cache, without asking

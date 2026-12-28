@@ -9,12 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func seedLogSearchRule(t *testing.T, store *state.MemStore, query string, threshold float64) (state.AlertRule, *age.X25519Identity, func(time.Time) int) {
+func seedLogSearchRule(t *testing.T, store *state.MemStore, query string, threshold float64) (state.AlertRule, *agekey.Identity, func(time.Time) int) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, state.AlertMetricLogSearchMatches, state.AlertGt, threshold)

@@ -36,8 +36,8 @@ func BuildPlatformTenantStatement(accountID, tenantID string, start, end, asOf t
 			// Statements created before the coverage column stored one exact
 			// minute per public line. Read those as legacy minute evidence.
 			for _, line := range statement.Lines {
-				if line.AIIntegrationID != "" {
-					continue // AI lines are never request minutes
+				if line.AIIntegrationID != "" || line.AgentLine() {
+					continue // AI and agent lines are never request minutes
 				}
 				if !line.WindowEnd.IsZero() && !line.WindowEnd.Equal(line.WindowStart.Add(time.Minute)) {
 					return in, ErrTenantUsageRegressed

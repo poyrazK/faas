@@ -9,8 +9,8 @@ import (
 	"io"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copydatabases/sqlc"
@@ -59,7 +59,7 @@ func (r Receipt) preparationValid() bool {
 	return !a.IsZero() && a.Year() >= 1 && a.Year() <= 9999 && a.Nanosecond()%1000 == 0 && !a.Before(t.ProviderCreatedAt) && !a.After(time.Now())
 }
 
-func SealPreparation(recipient *age.X25519Recipient, r Receipt) (SealedPreparation, error) {
+func SealPreparation(recipient *agekey.Recipient, r Receipt) (SealedPreparation, error) {
 	if recipient == nil || !r.preparationValid() {
 		return SealedPreparation{}, pgerrors.ErrInvalid
 	}
@@ -87,14 +87,14 @@ func SealPreparation(recipient *age.X25519Recipient, r Receipt) (SealedPreparati
 
 // Recover the original receipt using the exact immutable plan. No SQL, current
 // recipient or source reread is needed; VerifyForWorker must precede SQL use.
-func OpenPreparation(ids []*age.X25519Identity, source copyinventory.ExportPlan, plan Plan, sourceOID uint32, s SealedPreparation) (Receipt, error) {
+func OpenPreparation(ids []*agekey.Identity, source copyinventory.ExportPlan, plan Plan, sourceOID uint32, s SealedPreparation) (Receipt, error) {
 	if err := s.ValidateMetadata(); err != nil {
 		return Receipt{}, err
 	}
 	if plan.validate(source) != nil || sourceOID == 0 {
 		return Receipt{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, id := range ids {
 		if id != nil && id.Recipient().String() == s.KeyID {
 			matching = append(matching, id)

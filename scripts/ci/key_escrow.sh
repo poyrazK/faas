@@ -23,7 +23,7 @@
 #                                       domain is re-sealed to the new identity
 #
 # NAME is fleet or a seal domain (outbound source alerting storage control
-# delivery account runtime build edge edge_tls neon consumer).
+# delivery account runtime build edge edge_tls preview_tls neon consumer).
 #
 # The escrow is KEY_ESCROW_DIR (default /etc/faas/secrets/key-escrow) on
 # KEY_ESCROW_HOST, a control-plane host: a 0700 root:root directory of 0400
@@ -49,11 +49,11 @@ cmd=$1
 shift
 
 remote_dir=${KEY_ESCROW_DIR:-/etc/faas/secrets/key-escrow}
-identity_pattern='^AGE-SECRET-KEY-1[0-9A-Z]+$'
+identity_pattern='^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+$'
 
 check_name() {
   case "$1" in
-    fleet | outbound | source | alerting | storage | control | delivery | account | runtime | build | edge | edge_tls | neon | consumer) ;;
+    fleet | outbound | source | alerting | storage | control | delivery | account | runtime | build | edge | edge_tls | preview_tls | neon | consumer) ;;
     *)
       echo "::error::key_escrow: '$1' is not fleet or a seal domain" >&2
       exit 2
@@ -106,7 +106,7 @@ if $root; then install -d -o root -g root -m 0700 "$dir"; else install -d -m 070
 tmp=$(mktemp "$dir/.$name.XXXXXX")
 trap '\''rm -f -- "$tmp"'\'' EXIT
 cat > "$tmp"
-grep -qE "^AGE-SECRET-KEY-1[0-9A-Z]+\$" "$tmp" || { echo "not an age identity" >&2; exit 3; }
+grep -qE "^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+\$" "$tmp" || { echo "not an age identity" >&2; exit 3; }
 if [[ -e "$dir/$name.age" ]]; then
   if cmp -s "$tmp" "$dir/$name.age"; then echo unchanged; exit 0; fi
   echo "a different identity is already escrowed" >&2
@@ -156,7 +156,7 @@ cd -- "$dir"
 tmp=$(mktemp -d "$dir/.rotate.XXXXXX")
 trap '\''rm -rf -- "$tmp"'\'' EXIT
 "$gregalectl" seal-domain init --domain "$domain" --dir "$tmp" >/dev/null
-grep -qE "^AGE-SECRET-KEY-1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
+grep -qE "^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
 grep -qE "^age1[0-9a-z]+\$" "$tmp/$domain.age.pub" || { echo "gregalectl wrote no age recipient" >&2; exit 5; }
 chmod 0400 "$tmp/$domain.age"
 ln -- "$name.age" "$name.age.previous"
@@ -175,7 +175,7 @@ cd -- "$dir"
 tmp=$(mktemp -d "$dir/.init.XXXXXX")
 trap '\''rm -rf -- "$tmp"'\'' EXIT
 "$gregalectl" seal-domain init --domain "$domain" --dir "$tmp" >/dev/null
-grep -qE "^AGE-SECRET-KEY-1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
+grep -qE "^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
 grep -qE "^age1[0-9a-z]+\$" "$tmp/$domain.age.pub" || { echo "gregalectl wrote no age recipient" >&2; exit 5; }
 chmod 0400 "$tmp/$domain.age"
 mv -n -- "$tmp/$domain.age" "$name.age"
@@ -192,9 +192,9 @@ chmod u+w "$name.age.previous"
 if command -v shred >/dev/null; then shred -u -- "$name.age.previous"; else rm -f -- "$name.age.previous"; fi
 echo retired'
 
-# gregalectl names the edge-tls domain with a hyphen.
+# gregalectl names the edge-tls and preview-tls domains with a hyphen.
 gregalectl_domain() {
-  if [[ "$1" == edge_tls ]]; then echo edge-tls; else echo "$1"; fi
+  case "$1" in edge_tls | preview_tls) echo "${1/_/-}" ;; *) echo "$1" ;; esac
 }
 
 case "$cmd" in

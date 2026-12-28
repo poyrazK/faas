@@ -1,8 +1,85 @@
 # Environment promotion
 
-Promote what you tested: move an artifact and its pinned configuration from one environment (such as staging) to the next, with health checks, migrations and queue workers handled together.
+Promote what you tested: put the exact build that serves one [project
+environment](project-environments.md), such as staging, live in another, and
+go back if it was wrong.
 
-## Promote a tested HTTP configuration snapshot
+Promoting services and rolling a promotion back are in beta on the Hobby, Pro
+and Scale plans. Everything from [Preview: promote configuration, health and
+migrations](#preview-promote-configuration-health-and-migrations) on is in
+preview and not yet available to every account.
+
+## Promote services
+
+Preview, confirm and promote every service of a project:
+
+```sh
+gregale environment promote my-project --from staging --to production --wait
+```
+
+Gregale puts the exact build that serves staging live in production, without
+building again. Production keeps its own variables, secrets, bindings and
+domains. A service whose production release already has the same build is left
+as it is. To choose the environments from a list, run
+`gregale environment promote my-project --interactive`.
+
+Services switch one after another unless production has a
+[release set](#promote-a-tested-http-configuration-snapshot), which switches
+them together. Afterwards Gregale checks its records: each service's live
+release must be the build you promoted. It sends no request to your
+application. Test the environment yourself, or use
+[health checks](environment-promotion-health.md) where they are available.
+
+A preview is blocked when:
+
+- a service has a canary or a traffic split running in the target. Finish or
+  abort it first, because a rollback could not bring that split back.
+- an earlier promotion into the target did not finish. The message names the
+  promotion and the command that rolls it back; then promote again.
+- another promotion into the target is still running.
+
+In a script, `--json` prints the blocked preview and exits 1.
+
+### Release commands
+
+A promotion does not run a service's release command (for example a database
+migration) in the target environment. If a service that would change has one,
+the promotion is refused and names the service. Run the command in the target
+environment first, then repeat with `--skip-release-command`. API clients read
+`skipped_release_commands` in the preview and send `skip_release_command`.
+
+### Interrupted promotions and rollback
+
+A promotion continues when your terminal or network disconnects. `gregale
+environment history my-project production` shows how it ended. If one stopped
+part way, or the new release is wrong, go back:
+
+```sh
+gregale environment rollback my-project PROMOTION_ID --to production --yes
+```
+
+A rollback is also possible for a promotion that has shown `running` for more
+than two minutes without a health check. After a rollback, promote again to
+start a new promotion. An API client can also resume an unfinished promotion:
+send the same request again with the same `promotion_token` and
+`Idempotency-Key`.
+
+A rollback restores the release each service ran before. It does not undo
+changes to data, such as a migration you ran in the target.
+
+### Protected environments
+
+Promoting into a protected environment needs an approval from a person signed
+in with MFA. Removing the protection needs one too: `gregale environment
+unprotect` refuses API keys, deploy tokens and agent keys.
+
+## Preview: promote configuration, health and migrations
+
+The rest of this page, and the guides it links, describe preview features:
+`--sync-config`, `--verify`, `--migrate`, `--workers` and
+`--release-secrets-file` need an active release set in both environments.
+
+### Promote a tested HTTP configuration snapshot
 
 Use the existing environment promotion command to transfer a tested artifact and
 its pinned non-secret variables together:
@@ -11,7 +88,9 @@ its pinned non-secret variables together:
 gregale environment promote my-project --from staging --to production --sync-config --yes --wait
 ```
 
-Both environments must have complete active HTTP release graphs. The preview
+Both environments must have an active release set: one published version that
+names a release for every service. Without one in the target, `--sync-config`
+is refused, so promote without it. The preview
 lists changed variable keys and binds the exact configuration versions. Production
 keeps its own secrets, secret version pins, authentication credentials, service
 bindings and infrastructure assignments. An explicitly empty source variable set
@@ -31,7 +110,7 @@ require the opt-in
 [verified service graph mode](environment-promotion-health.md#promote-a-complete-http-service-graph). Environment-owned
 bindings remain at the destination.
 
-## Guides
+### Guides
 
 - [Check PostgreSQL before an environment promotion](environment-promotion-postgres-checks.md):
   restore drills, staged writer evidence and destination schema baselines.
@@ -44,7 +123,7 @@ bindings remain at the destination.
 - [Promote a release with a database migration](environment-promotion-migrations.md):
   run a backward-compatible migration and recover an interrupted one.
 
-## Promotion admission
+### Promotion admission
 
 Verified environment promotions start immediately when capacity is available.
 An account can run up to eight active promotions, within a platform-wide limit.

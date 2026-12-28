@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -35,7 +35,7 @@ type savedPreviewDeliveryFixture struct {
 	store    *state.PgStore
 	hook     state.AppWebhook
 	secret   string
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	receiver *httptest.Server
 	received chan savedPreviewDeliveryRequest
 	github   *savedPreviewCheckFixture
@@ -51,11 +51,11 @@ func newSavedPreviewDeliveryFixture(t *testing.T, pool *pgxpool.Pool, app state.
 	f := &savedPreviewDeliveryFixture{pool: pool, store: state.NewPgStore(pool), secret: uuid.NewString(),
 		received: make(chan savedPreviewDeliveryRequest, 4), github: &savedPreviewCheckFixture{repository: repository}}
 	var err error
-	f.identity, err = age.GenerateX25519Identity()
+	f.identity, err = agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{f.identity.Recipient()},
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{f.identity.Recipient()},
 		api.AppWebhookSecretNamespace, []byte(f.secret), api.AppWebhookSecretMaxBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func (f *savedPreviewDeliveryFixture) receiveOnce(t *testing.T, want state.AppWe
 	ctx, cancel := context.WithCancel(t.Context())
 	dispatcher := webhook.NewDispatcher(f.store, nil, slog.New(slog.NewTextHandler(io.Discard, nil))).WithTick(20 * time.Millisecond).
 		WithBackoffs(map[state.AppWebhookRetryPolicy][]time.Duration{state.AppWebhookRetryDefault: {time.Minute}})
-	dispatcher.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{f.identity} }
+	dispatcher.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{f.identity} }
 	dispatcher.HTTPClient = f.receiver.Client()
 	done := make(chan error, 1)
 	go func() { done <- dispatcher.Run(ctx) }()

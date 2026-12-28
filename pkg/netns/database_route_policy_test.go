@@ -18,7 +18,7 @@ func databaseRouteHostPolicy(withServiceTCP bool) HostPolicy {
 
 func TestHostPolicyDatabaseRouteIsOptIn(t *testing.T) {
 	out := DefaultHostPolicy.Render()
-	for _, fragment := range []string{"198.18.", "10083"} {
+	for _, fragment := range []string{"198.18.", ":10083"} {
 		if strings.Contains(out, fragment) {
 			t.Fatalf("default host policy rendered %q", fragment)
 		}

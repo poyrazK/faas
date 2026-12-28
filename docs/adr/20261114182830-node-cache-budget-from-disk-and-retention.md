@@ -158,3 +158,24 @@ pre-build reclaim keeps working. vmmd enforces the budget and the free-space
 floor on every node cache sweep, not only on its own writes. Without vmmd
 (a control-plane node) every process evicts as before, and the kernel
 releases the lock when vmmd exits.
+
+## Amendment 2026-12-23: sandbox session captures are referenced
+
+The sweep did not read `sandbox_session_captures`. Six hours after a persistent
+sandbox paused, its node dropped the capture, and the resume downloaded it from
+the shared store. ADR-20261122132055 §2 keeps it on the node until cache
+pressure takes it.
+
+Decision: a `live` pause, fork or checkpoint capture counts as referenced, in
+the normal eviction tier: it goes before live deployments' snapshots, and the
+shared store has a copy. A `consumed` one counts only while the node may still
+read it:
+
+- a queued or starting fork restores it;
+- a live capture that is not uploaded yet is a delta against it;
+- it is the newest pause capture of a running session, so the next pause may be
+  uploaded as a delta against it.
+
+Every other consumed capture is swept after the orphan grace as before: older
+bases of a delta chain are only read from the shared store, and nothing
+restores an abandoned pause.

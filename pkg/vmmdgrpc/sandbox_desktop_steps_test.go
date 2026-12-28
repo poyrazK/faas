@@ -275,3 +275,58 @@ func TestDesktopStepsShareTheTimeout(t *testing.T) {
 		t.Fatalf("end %+v, answer %+v", done, answer)
 	}
 }
+
+func waitStep(ms int32) *vmmdpb.RunSandboxDesktopStep {
+	return desktopStep(api.SandboxDesktopStepWait, "", &vmmdpb.RunSandboxDesktopAction{SettleMs: ms})
+}
+
+// adr: 20261215080439 amendment 5 — a wait step runs no command and pauses
+// before the next step; as the last step it pauses before the screenshot.
+func TestDesktopStepsWait(t *testing.T) {
+	type call struct {
+		argv []string
+		at   time.Time
+	}
+	run := func(a *vmmdpb.RunSandboxAction) (*vmmdpb.RunSandboxActionDone, stepsAnswer, []call) {
+		var ran []call
+		done, answer := stepsEnd(t, vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+			ran = append(ran, call{argv, time.Now()})
+			return fcvm.SandboxTaskResult{}, nil
+		}, a))
+		return done, answer, ran
+	}
+	shot := []string{"gregale-desktop", "act", "--settle-ms", "0", "--screenshot", shotPath}
+	for _, tc := range []struct {
+		name  string
+		steps []*vmmdpb.RunSandboxDesktopStep
+		last  []string
+	}{
+		{"between steps", []*vmmdpb.RunSandboxDesktopStep{click, waitStep(60), enter}, append(slices.Clone(shot), "--", "key", "--", "Return")},
+		{"last", []*vmmdpb.RunSandboxDesktopStep{click, waitStep(60)}, shot},
+	} {
+		done, answer, ran := run(stepsAction(0, tc.steps...))
+		if done.GetExitCode() != 0 || answer.StepsDone != len(tc.steps) || len(ran) != 2 || !slices.Equal(ran[1].argv, tc.last) {
+			t.Errorf("%s: end %+v, answer %+v, ran %v", tc.name, done, answer, ran)
+			continue
+		}
+		if gap := ran[1].at.Sub(ran[0].at); gap < 60*time.Millisecond {
+			t.Errorf("%s: only %s between the commands", tc.name, gap)
+		}
+	}
+	// A wait past the action's time fails at once, with the screen then.
+	short := stepsAction(0, click, waitStep(5_000), enter)
+	short.TimeoutMs = 1_000
+	began := time.Now()
+	done, answer, ran := run(short)
+	if done.GetExitCode() != 1 || answer.StepsDone != 1 || answer.FailedStep != 2 || !slices.Equal(ran[len(ran)-1].argv, shot) ||
+		time.Since(began) > time.Second {
+		t.Errorf("past the time: end %+v, answer %+v, ran %v", done, answer, ran)
+	}
+	over := vmmdgrpc.RunDesktopSteps(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		t.Error("a refused action ran a command")
+		return fcvm.SandboxTaskResult{}, nil
+	}, stepsAction(0, click, waitStep(int32(api.SandboxDesktopStepsWaitMaxMS)), waitStep(1), enter))
+	if !strings.Contains(over.GetActionDone().GetError(), "wait at most") {
+		t.Errorf("waits past the cap: %+v", over.GetActionDone())
+	}
+}

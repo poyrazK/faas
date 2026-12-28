@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
@@ -21,7 +21,7 @@ func TestStagedArchiveAuthenticatesOnceAndLeavesNoNamedPlaintext(t *testing.T) {
 	d, id, key, cipher, expected := retainedArchiveFixture(t)
 	root := t.TempDir()
 	b := &memoryArchiveBackend{objects: map[string][]byte{key: cipher}}
-	s, err := StageRetained(t.Context(), b, key, d, []*age.X25519Identity{id}, expected, root, expected.PlainBytes, expected.CiphertextBytes)
+	s, err := StageRetained(t.Context(), b, key, d, []*agekey.Identity{id}, expected, root, expected.PlainBytes, expected.CiphertextBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestStagedArchiveRejectsTailDamageReceiptDriftAndBudgetsWithoutLeavingPlain
 			changed, receipt, plain, ciphertext := d, expected, expected.PlainBytes, expected.CiphertextBytes
 			tc.edit(b, &changed, &receipt, &plain, &ciphertext)
 			root := t.TempDir()
-			if s, err := StageRetained(t.Context(), b, key, changed, []*age.X25519Identity{id}, receipt, root, plain, ciphertext); s != nil || !errors.Is(err, tc.want) || b.gets != tc.gets || strings.Contains(fmt.Sprint(err), "private-storage") {
+			if s, err := StageRetained(t.Context(), b, key, changed, []*agekey.Identity{id}, receipt, root, plain, ciphertext); s != nil || !errors.Is(err, tc.want) || b.gets != tc.gets || strings.Contains(fmt.Sprint(err), "private-storage") {
 				t.Fatalf("invalid staging returned authority: %v", err)
 			}
 			if files, err := os.ReadDir(root); err != nil || len(files) != 0 {
@@ -119,7 +119,7 @@ func TestStagedArchiveRejectsTailDamageReceiptDriftAndBudgetsWithoutLeavingPlain
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	b := &memoryArchiveBackend{}
-	if s, err := StageRetained(ctx, b, key, d, []*age.X25519Identity{id}, expected, t.TempDir(), expected.PlainBytes, expected.CiphertextBytes); s != nil || !errors.Is(err, context.Canceled) || b.gets != 0 {
+	if s, err := StageRetained(ctx, b, key, d, []*agekey.Identity{id}, expected, t.TempDir(), expected.PlainBytes, expected.CiphertextBytes); s != nil || !errors.Is(err, context.Canceled) || b.gets != 0 {
 		t.Fatalf("cancelled staging accessed storage: %v", err)
 	}
 }
@@ -147,12 +147,12 @@ func (shortStagingWriter) Write(p []byte) (int, error) { return len(p) - 1, nil 
 func TestRetainedPrivateStagingClosesStorageAndSanitizesOutputFailures(t *testing.T) {
 	d, id, key, cipher, expected := retainedArchiveFixture(t)
 	body := &trackedArchiveBody{Reader: bytes.NewReader(cipher)}
-	if r, err := ReadBack(t.Context(), getReplyErrorBackend{body}, key, d, []*age.X25519Identity{id}, expected.CiphertextBytes); !errors.Is(err, pgerrors.ErrUnavailable) || r != (Receipt{}) || !body.closed {
+	if r, err := ReadBack(t.Context(), getReplyErrorBackend{body}, key, d, []*agekey.Identity{id}, expected.CiphertextBytes); !errors.Is(err, pgerrors.ErrUnavailable) || r != (Receipt{}) || !body.closed {
 		t.Fatalf("storage error left an open body: %v", err)
 	}
 	for _, output := range []io.Writer{failingArchiveWriter{}, shortStagingWriter{}} {
 		b := &memoryArchiveBackend{objects: map[string][]byte{key: cipher}}
-		if r, err := readRetainedTo(t.Context(), b, key, d, []*age.X25519Identity{id}, expected.CiphertextBytes, expected.PlainBytes, output); !errors.Is(err, pgerrors.ErrUnavailable) || r != (Receipt{}) || strings.Contains(fmt.Sprint(err), "private-secret") {
+		if r, err := readRetainedTo(t.Context(), b, key, d, []*agekey.Identity{id}, expected.CiphertextBytes, expected.PlainBytes, output); !errors.Is(err, pgerrors.ErrUnavailable) || r != (Receipt{}) || strings.Contains(fmt.Sprint(err), "private-secret") {
 			t.Fatalf("output failure returned receipt or diagnostics: %v", err)
 		}
 	}

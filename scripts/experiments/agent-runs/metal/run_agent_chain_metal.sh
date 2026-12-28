@@ -18,6 +18,10 @@
 # context/ (images/agent-base.Dockerfile, images/agent-base/ and
 # pkg/agentpresets/presets.json) and build_agent_base_layer.sh. The default
 # boots a base this script builds, admitted with a fixture scan sidecar.
+# AGENT_BASE=/path/agent-base.ext4 boots that one instead of building it.
+# CHAIN_RUN picks other tests of the package, such as
+# TestMetalAgentRunContinues (ADR-20261223080000), and FC_BIN_DIR holds the
+# firecracker and jailer to use in place of the host's.
 #
 # An Anthropic key in KEYS_FILE (default /etc/faas/agent-chain-keys.env,
 # root-owned 0600, as FAAS_E2E_ANTHROPIC_API_KEY) runs Claude Code; it is
@@ -115,6 +119,8 @@ if [[ ${AGENT_BASE:-built} == imaged ]]; then
   bash "$dir/build_agent_base_layer.sh" "$work/base" "$dir/context" "$dir/memory" >"$logs/base.log" 2>&1
   tail -1 "$logs/base.log"
   base_env=(FAAS_E2E_AGENT_BASE_LAYER="$work/base/agent-base-layer.tar.gz")
+elif [[ ${AGENT_BASE:-built} == /* ]]; then
+  base_env=(FAAS_E2E_AGENT_RUN_BASE="$AGENT_BASE")
 else
   bash "$dir/memory/build_agent_images.sh" "$work/base" "$bin/guest-init" "$dir/memory" pull install >"$logs/base.log" 2>&1
   rm -f "$work/base/rootfs/etc/resolv.conf"
@@ -134,10 +140,10 @@ rc=0
   source "$keys"
   set +a
   cd "$dir"
-  env TMPDIR="$work/tmp" GOTOOLCHAIN=local DATABASE_URL="$database_url" FAAS_PGTEST_TEMPLATE_DATABASE=1 \
+  env PATH="${FC_BIN_DIR:+$FC_BIN_DIR:}$PATH" TMPDIR="$work/tmp" GOTOOLCHAIN=local DATABASE_URL="$database_url" FAAS_PGTEST_TEMPLATE_DATABASE=1 \
     FAAS_E2E_BIN_DIR="$bin" FAAS_GUEST_INIT="$bin/guest-init" FAAS_TEST_KERNEL="$kernel" FAAS_TEST_FC_VERSION="${FAAS_TEST_FC_VERSION:-1.7.0}" \
     "${base_env[@]}" \
-    ./agentchain.test -test.run '^TestMetalAgentPRTriage$' -test.count=1 -test.v -test.timeout 90m
+    ./agentchain.test -test.run "${CHAIN_RUN:-^TestMetalAgentPRTriage\$}" -test.count=1 -test.v -test.timeout 90m
 ) >"$logs/chain.log" 2>&1 || rc=$?
 echo "chain test exit $rc"
 bash "$dir/leakcheck/leakcheck.sh" | tee "$logs/leakcheck-after.log" || rc=1

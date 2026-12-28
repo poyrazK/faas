@@ -132,8 +132,11 @@ func (n *Notifier) deliver(ctx context.Context, c agentstore.BrowserChallenge) s
 		return n.finish(ctx, c, agentstore.BrowserChallengeSkipped, "no verified email")
 	}
 	subject, body := Message(c)
-	if c.Kind == agentstore.ChallengeKindDesktopHelp {
+	switch c.Kind {
+	case agentstore.ChallengeKindDesktopHelp:
 		subject, body = DesktopHelpMessage(c)
+	case agentstore.ChallengeKindBrowserHelp:
+		subject, body = BrowserHelpMessage(c)
 	}
 	if err := n.Mail.SendEmail(ctx, acct.Email, subject, body, "sandbox-browser-challenge-"+c.ID); err != nil {
 		if toldByChannel && c.Attempts+1 >= maxAttempts {
@@ -180,8 +183,11 @@ func (n *Notifier) notifyChannels(ctx context.Context, c agentstore.BrowserChall
 		return false, nil
 	}
 	msg := ChannelMessage(c)
-	if c.Kind == agentstore.ChallengeKindDesktopHelp {
+	switch c.Kind {
+	case agentstore.ChallengeKindDesktopHelp:
 		msg = DesktopHelpChannelMessage(c)
+	case agentstore.ChallengeKindBrowserHelp:
+		msg = BrowserHelpChannelMessage(c)
 	}
 	attempted, delivered := n.Channels.SendToChannels(ctx, chans, msg, time.Now())
 	if attempted == 0 {
@@ -250,6 +256,34 @@ func DesktopHelpChannelMessage(c agentstore.BrowserChallenge) alertchannels.Mess
 		Event: alertchannels.EventFire, RuleName: "Sandbox desktop agent asking for help", Severity: "warning",
 		Summary: fmt.Sprintf("The agent on sandbox desktop %s asked a person for help with %s%s. Open its live view with "+
 			"`gregale sandbox session watch %s`, do what it needs and leave the view.", c.SandboxID,
+			api.SandboxDesktopHelpReasonText(c.Reason), helpSite(c.PageOrigin), c.SandboxID),
+		OccurredAt: c.CreatedAt, DedupKey: "sandbox-browser-challenge-" + c.ID, IdempotencyKey: "sandbox-browser-challenge-channel-" + c.ID,
+		Footer: "You receive this because this channel gets CAPTCHA and help alerts from your Gregale sandboxes. Change it with `gregale sandbox browser captcha-channels`.",
+	}
+}
+
+// BrowserHelpMessage is the email for a browser agent's help request
+// (ADR-20261202083459 amendment 1): a desktop's, with the browser's live
+// view, where the person takes control and hands it back.
+func BrowserHelpMessage(c agentstore.BrowserChallenge) (string, string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The agent using a browser in your Gregale sandbox %s asked a person for help with %s%s at %s.\n\n", c.SandboxID,
+		api.SandboxDesktopHelpReasonText(c.Reason), helpSite(c.PageOrigin), c.CreatedAt.UTC().Format("2006-01-02 15:04 MST"))
+	b.WriteString("Check that you expect this and that the site is the right one. Then open the live view, take control, do what it needs ")
+	b.WriteString("and hand back: the agent waits while you hold control, and carries on after.\n\n")
+	fmt.Fprintf(&b, "  gregale sandbox browser watch %s --control\n\n", c.SandboxID)
+	fmt.Fprintf(&b, "Or open it from the API (POST /v1/sandboxes/%s/live) or an SDK.\n\n", c.SandboxID)
+	fmt.Fprintf(&b, "You get at most one of these per session every %d minutes.\n", api.SandboxBrowserChallengeNotifyIntervalSec/60)
+	return "The agent using your sandbox browser is asking for help", b.String()
+}
+
+// BrowserHelpChannelMessage is the help request for channels: the same
+// facts as the email.
+func BrowserHelpChannelMessage(c agentstore.BrowserChallenge) alertchannels.Message {
+	return alertchannels.Message{
+		Event: alertchannels.EventFire, RuleName: "Sandbox browser agent asking for help", Severity: "warning",
+		Summary: fmt.Sprintf("The agent using the browser in sandbox %s asked a person for help with %s%s. If you expect this, open the live view "+
+			"with `gregale sandbox browser watch %s --control`, take control, do what it needs and hand back.", c.SandboxID,
 			api.SandboxDesktopHelpReasonText(c.Reason), helpSite(c.PageOrigin), c.SandboxID),
 		OccurredAt: c.CreatedAt, DedupKey: "sandbox-browser-challenge-" + c.ID, IdempotencyKey: "sandbox-browser-challenge-channel-" + c.ID,
 		Footer: "You receive this because this channel gets CAPTCHA and help alerts from your Gregale sandboxes. Change it with `gregale sandbox browser captcha-channels`.",

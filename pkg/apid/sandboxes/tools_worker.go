@@ -23,8 +23,12 @@ import (
 )
 
 const (
-	// toolStepDelay paces a version waiting on a capture or a boot.
+	// toolStepDelay paces a version waiting long on a capture or a boot.
 	toolStepDelay = 2 * time.Second
+	// toolStepFastDelay paces it in its first toolStepFastFor: captures and
+	// boots take about a second.
+	toolStepFastDelay = 300 * time.Millisecond
+	toolStepFastFor   = time.Minute
 	// toolPollDelay paces a running example's output polls.
 	toolPollDelay = time.Second
 	// toolStepTimeout bounds one step under the version's lease.
@@ -39,8 +43,12 @@ func (h *Handler) RunTools(ctx context.Context) {
 	}
 	ticker := time.NewTicker(toolPollDelay)
 	defer ticker.Stop()
+	var due time.Time
 	for ctx.Err() == nil {
-		err := h.ProcessToolVersion(ctx, store)
+		delay, err := h.processToolVersion(ctx, store)
+		if err == nil && delay > 0 {
+			due = time.Now().Add(delay)
+		}
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxToolVersionLeaseLost) &&
 			ctx.Err() == nil {
 			h.ToolMetrics.workerFailed(toolWorkerPublish)
@@ -48,10 +56,10 @@ func (h *Handler) RunTools(ctx context.Context) {
 				h.Log.WarnContext(ctx, "process sandbox tool version", "err", err)
 			}
 		}
-		select {
-		case <-ctx.Done():
+		// As the call worker: a processed step goes straight on, nothing due
+		// waits for a tick or the next step, a failure waits a tick.
+		if err != nil && !waitToolWork(ctx, ticker.C, nil, errors.Is(err, agentstore.ErrNotFound), &due) {
 			return
-		case <-ticker.C:
 		}
 	}
 }
@@ -59,26 +67,41 @@ func (h *Handler) RunTools(ctx context.Context) {
 // ProcessToolVersion runs one leased step of one version; ErrNotFound when
 // no step is due.
 func (h *Handler) ProcessToolVersion(ctx context.Context, store ToolStore) error {
+	_, err := h.processToolVersion(ctx, store)
+	return err
+}
+
+// processToolVersion is ProcessToolVersion, answering when the version's
+// next step is due.
+func (h *Handler) processToolVersion(ctx context.Context, store ToolStore) (time.Duration, error) {
 	claimCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	v, err := store.ClaimSandboxToolVersion(claimCtx)
 	stop()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	before := v.State
 	stepCtx, cancel := context.WithTimeout(ctx, toolStepTimeout)
 	delay, err := h.stepTool(stepCtx, store, &v)
 	cancel()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	saveCtx, stopSave := context.WithTimeout(ctx, 3*time.Second)
 	defer stopSave()
 	if err := store.SaveSandboxToolVersion(saveCtx, v, delay, true); err != nil {
-		return err
+		return 0, err
 	}
 	h.ToolMetrics.published(v, before, h.now())
-	return nil
+	return delay, nil
+}
+
+// toolStepWait paces v's next look at a capture, a boot or an upload.
+func (h *Handler) toolStepWait(v *agentstore.SandboxToolVersion) time.Duration {
+	if h.now().Sub(v.CreatedAt) < toolStepFastFor {
+		return toolStepFastDelay
+	}
+	return toolStepDelay
 }
 
 // stepTool advances v by one step and returns how long until its next.
@@ -124,9 +147,10 @@ func failTool(v *agentstore.SandboxToolVersion, code, message string) {
 	v.Step = api.SandboxToolStepCleanup
 }
 
-// toolCheckpoint reads a checkpoint v owns; a failed one fails v with code.
-func toolCheckpoint(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, id, code string) (agentstore.SandboxCheckpoint, bool, error) {
-	k, err := store.ToolSandboxCheckpoint(ctx, v.AccountID, v.ID, id)
+// toolCheckpoint reads a checkpoint v owns; a failed one fails v with code
+// and ok is false.
+func toolCheckpoint(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, id, code string) (k agentstore.SandboxCheckpoint, ok bool, err error) {
+	k, err = store.ToolSandboxCheckpoint(ctx, v.AccountID, v.ID, id)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		failTool(v, code, "the checkpoint was deleted")
 		return k, false, nil
@@ -138,7 +162,7 @@ func toolCheckpoint(ctx context.Context, store ToolStore, v *agentstore.SandboxT
 		failTool(v, code, checkpointFailure(k))
 		return k, false, nil
 	}
-	return k, k.State == agentstore.SandboxCheckpointReady, nil
+	return k, true, nil
 }
 
 func checkpointFailure(k agentstore.SandboxCheckpoint) string {
@@ -148,15 +172,16 @@ func checkpointFailure(k agentstore.SandboxCheckpoint) string {
 	return fmt.Sprintf("the checkpoint failed (%s): %s", k.OutcomeCode, k.OutcomeMessage)
 }
 
-// toolSourceCheckpoint waits for the source checkpoint, then boots its disk
-// only (§5) into the clean session.
+// toolSourceCheckpoint waits for the source checkpoint's capture, then boots
+// its disk only (§5) into the clean session: on the capture's node while the
+// capture uploads.
 func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
-	k, ready, err := toolCheckpoint(ctx, store, v, v.Progress.SourceCheckpointID, api.SandboxToolErrSourceCheckpoint)
-	if err != nil {
+	k, ok, err := toolCheckpoint(ctx, store, v, v.Progress.SourceCheckpointID, api.SandboxToolErrSourceCheckpoint)
+	if err != nil || !ok {
 		return 0, err
 	}
-	if !ready {
-		return toolStepDelay, nil
+	if !k.Startable {
+		return h.toolStepWait(v), nil
 	}
 	if v.Progress.CleanSessionID == "" {
 		// Record the clean session's id before it starts, keeping the
@@ -178,7 +203,7 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 		return 0, nil
 	}
 	v.Step = api.SandboxToolStepCleanBoot
-	return toolStepDelay, nil
+	return h.toolStepWait(v), nil
 }
 
 // toolCleanBoot waits for the clean session, then checkpoints it idle as
@@ -192,7 +217,12 @@ func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, _ state.Ac
 		failTool(v, api.SandboxToolErrCleanBoot, ended)
 		return 0, nil
 	case !ready:
-		return toolStepDelay, nil
+		// A clean session its first node refused waits for the source
+		// checkpoint's upload; one that will never come ends the wait.
+		if _, ok, err := toolCheckpoint(ctx, store, v, v.Progress.SourceCheckpointID, api.SandboxToolErrSourceCheckpoint); err != nil || !ok {
+			return 0, err
+		}
+		return h.toolStepWait(v), nil
 	}
 	// Only an agentd that checks disk-only starts records the boot; one
 	// from an older release may have restored the source's memory, which
@@ -226,7 +256,7 @@ func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, _ state.Ac
 	}
 	v.Progress.SourceCheckpointID = ""
 	v.Step = api.SandboxToolStepReadyCheckpoint
-	return toolStepDelay, nil
+	return h.toolStepWait(v), nil
 }
 
 func deleteToolCheckpoint(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, id string) error {
@@ -240,12 +270,16 @@ func deleteToolCheckpoint(ctx context.Context, store ToolStore, v *agentstore.Sa
 	return err
 }
 
-// toolReadyCheckpoint waits for the ready checkpoint, then closes the clean
-// session and moves to the examples.
+// toolReadyCheckpoint waits for the ready checkpoint's capture, then closes
+// the clean session and moves to the examples, which run while the capture
+// uploads.
 func (h *Handler) toolReadyCheckpoint(ctx context.Context, store ToolStore, _ state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
-	_, ready, err := toolCheckpoint(ctx, store, v, v.Progress.ReadyCheckpointID, api.SandboxToolErrReadyCheckpoint)
-	if err != nil || !ready {
-		return toolStepDelay, err
+	k, ok, err := toolCheckpoint(ctx, store, v, v.Progress.ReadyCheckpointID, api.SandboxToolErrReadyCheckpoint)
+	if err != nil || !ok {
+		return 0, err
+	}
+	if !k.Startable {
+		return h.toolStepWait(v), nil
 	}
 	if err := h.closeToolSession(ctx, store, v.AccountID, v.Progress.CleanSessionID); err != nil {
 		return 0, err
@@ -265,10 +299,19 @@ func versionRunSpec(v *agentstore.SandboxToolVersion, checkpointID string) toolR
 
 // toolExample runs the current example as a call runs (§4.4) and records
 // its result: the next example follows a pass, cleanup a failure or the
-// last one.
+// last one, once the ready checkpoint is uploaded.
 func (h *Handler) toolExample(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
 	p := &v.Progress
 	if p.Example >= len(v.Examples) {
+		// Calls may start on any node, so a ready version's checkpoint is in
+		// the shared store.
+		k, ok, err := toolCheckpoint(ctx, store, v, p.ReadyCheckpointID, api.SandboxToolErrReadyCheckpoint)
+		if err != nil || !ok {
+			return 0, err
+		}
+		if k.State != agentstore.SandboxCheckpointReady {
+			return h.toolStepWait(v), nil
+		}
 		p.FinalState = api.SandboxToolReady
 		v.Step = api.SandboxToolStepCleanup
 		return 0, nil

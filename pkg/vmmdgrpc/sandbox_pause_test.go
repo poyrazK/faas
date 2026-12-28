@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -167,6 +168,68 @@ func TestRunSandboxPauseRefusals(t *testing.T) {
 	}
 }
 
+// hangingVMM is a pausing VMM whose guest answers no call: it reads the
+// request and then holds the connection until vmmd closes it.
+type hangingVMM struct {
+	*pausingVMM
+	reached, closed chan struct{}
+}
+
+func (v *hangingVMM) DialSandboxSession(ctx context.Context, _, _ string) (net.Conn, error) {
+	host, guest := net.Pipe()
+	ctx = context.WithoutCancel(ctx) // the guest outlives the dial
+	go func() {
+		c := sandboxproto.NewConn(guest)
+		if _, _, err := c.Read(ctx); err != nil {
+			return
+		}
+		v.reached <- struct{}{}
+		_, _, _ = c.Read(ctx)
+		v.closed <- struct{}{}
+	}()
+	return host, nil
+}
+
+// adr: 20261224160500 — a pause waits for a call in flight, except one agentd
+// sends for an account that may run nothing: it closes the call's guest
+// connection and captures the VM.
+func TestRunSandboxPauseCutsCallsOfABlockedAccount(t *testing.T) {
+	vmm := &hangingVMM{pausingVMM: &pausingVMM{sandboxRunVMM: newSandboxRunVMM()}, reached: make(chan struct{}, 1), closed: make(chan struct{}, 1)}
+	cli := newSandboxRunClient(t, vmm, true)
+	stream := bootSandbox(t, cli)
+	callErr := make(chan error, 1)
+	start := sandboxStart(t, "sbx-1", sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"scan"}, TimeoutMillis: 600_000, MaxOutputBytes: 1024})
+	call, err := cli.SandboxCall(stream.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.Send(start); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, err := call.Recv(); callErr <- err }()
+	<-vmm.reached
+
+	if err := stream.Send(pauseFrame(testCaptureID)); err != nil {
+		t.Fatal(err)
+	}
+	answered := func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetPauseRefused() != nil || ev.GetPaused() != nil }
+	if ev := recvUntil(t, stream, answered); ev.GetPauseRefused().GetReason() != "busy" {
+		t.Fatalf("event = %v, want a plain pause refused while a call runs", ev)
+	}
+	cut := pauseFrame(testCaptureID)
+	cut.GetPause().CutCalls = true
+	if err := stream.Send(cut); err != nil {
+		t.Fatal(err)
+	}
+	if ev := recvUntil(t, stream, answered); ev.GetPaused() == nil {
+		t.Fatalf("event = %v, want paused", ev)
+	}
+	<-vmm.closed
+	if err := <-callErr; status.Code(err) != codes.Unavailable {
+		t.Fatalf("the cut call ended %v, want Unavailable", err)
+	}
+}
+
 func TestRunSandboxPauseThatLostTheVMEndsTheStream(t *testing.T) {
 	vmm := &pausingVMM{sandboxRunVMM: newSandboxRunVMM(), fail: true}
 	cli := newSandboxRunClient(t, vmm, true)
@@ -208,6 +271,13 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 		// adr: 20261218142233 §5 — a tool version's clean boot takes the
 		// capture's disk, never its memory.
 		{"a disk-only fork", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom, s.DiskOnly = snap(own), "sbx-src", true }, true, "sbx-src"},
+		// adr: 20261224185300 — a resume of a filesystem pause, whose capture
+		// has no memory size; a memory restore still needs one.
+		{"a filesystem pause's resume", func(s *vmmdpb.RunSandboxStart) {
+			s.Snapshot, s.DiskOnly = snap(own), true
+			s.Snapshot.MemBytes = 0
+		}, true, ""},
+		{"a memory restore without a size", func(s *vmmdpb.RunSandboxStart) { s.Snapshot = snap(own); s.Snapshot.MemBytes = 0 }, false, ""},
 		{"disk only without a capture", func(s *vmmdpb.RunSandboxStart) { s.SessionCapture, s.DiskOnly = false, true }, false, ""},
 		{"a fork of itself", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "sbx-1" }, false, ""},
 		{"a bad fork source", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "../x" }, false, ""},

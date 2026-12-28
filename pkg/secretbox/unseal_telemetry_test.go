@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestUnsealIdentityLabel(t *testing.T) {
@@ -61,8 +61,8 @@ func TestUnsealTelemetry(t *testing.T) {
 	SetUnsealObserver(observer)
 	t.Cleanup(func() { SetUnsealObserver(nil) })
 
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,17 +82,17 @@ func TestUnsealTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := OpenMulti([]*age.X25519Identity{stranger, runtimeID}, env); err != nil || got["KEY"] != "value" {
+	if got, err := OpenMulti([]*agekey.Identity{stranger, runtimeID}, env); err != nil || got["KEY"] != "value" {
 		t.Fatalf("OpenMulti = %v, %v", got, err)
 	}
-	if _, err := OpenMulti([]*age.X25519Identity{stranger}, env); err == nil {
+	if _, err := OpenMulti([]*agekey.Identity{stranger}, env); err == nil {
 		t.Fatal("a stranger's key opened the envelope")
 	}
 	bytesBlob, err := SealBytes(inMemory.Recipient(), "ns", []byte("payload"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, plain, err := OpenBytesMulti([]*age.X25519Identity{inMemory}, bytesBlob); err != nil || string(plain) != "payload" {
+	if _, plain, err := OpenBytesMulti([]*agekey.Identity{inMemory}, bytesBlob); err != nil || string(plain) != "payload" {
 		t.Fatalf("OpenBytesMulti = %q, %v", plain, err)
 	}
 
@@ -108,7 +108,7 @@ func TestUnsealTelemetry(t *testing.T) {
 	}
 
 	SetUnsealObserver(nil)
-	if _, err := OpenMulti([]*age.X25519Identity{runtimeID}, env); err != nil {
+	if _, err := OpenMulti([]*agekey.Identity{runtimeID}, env); err != nil {
 		t.Fatalf("open without an observer: %v", err)
 	}
 	if got := observer.take(); len(got) != 0 {

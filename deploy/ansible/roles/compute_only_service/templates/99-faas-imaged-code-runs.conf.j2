@@ -2,3 +2,11 @@
 # ADR-171 amendment 1: publish the code-run marker layers (once, never replaced).
 [Service]
 Environment=FAAS_EXECUTION_MARKER_LAYERS=1
+{% if faas_code_runs_python_data_image | default('') | length > 0 %}
+# ADR-383: stage the python-data-v1 base (NumPy, pandas) and its marker layer.
+Environment=FAAS_EXECUTION_PYTHON_DATA_V1_BASE_REF={{ faas_code_runs_python_data_image }}
+{% endif %}
+{% if faas_code_runs_environments | default(false) | bool %}
+# Image finished dependency environment builds (ADR-20261115100000).
+Environment=FAAS_EXECUTION_ENVIRONMENTS_ENABLED=1
+{% endif %}

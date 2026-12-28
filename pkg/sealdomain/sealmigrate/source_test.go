@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -79,8 +78,8 @@ func (f *webhookSecrets) ResealGithubWebhookSecret(_ context.Context, id int64, 
 
 func TestMigrateSource(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	copyFor := func(secret string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	copyFor := func(secret string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -98,7 +97,7 @@ func TestMigrateSource(t *testing.T) {
 		5: {Value: []byte("done"), Sealed: copyFor("done", domain)},
 		6: {Value: []byte("stranger"), Sealed: copyFor("stranger", stranger)},
 	}}
-	report, err := sealmigrate.MigrateSource(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateSource(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,14 +107,14 @@ func TestMigrateSource(t *testing.T) {
 	}
 	for _, id := range []int64{1, 2, 4, 5} {
 		s := store.rows[id]
-		if opened, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{domain}, s.Sealed); err != nil || !bytes.Equal(opened, s.Value) {
+		if opened, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{domain}, s.Sealed); err != nil || !bytes.Equal(opened, s.Value) {
 			t.Fatalf("installation %d: domain open = %q, %v", id, opened, err)
 		}
-		if _, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{fleet}, s.Sealed); err == nil {
+		if _, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{fleet}, s.Sealed); err == nil {
 			t.Fatalf("installation %d still opens with the fleet identity", id)
 		}
 	}
-	again, err := sealmigrate.MigrateSource(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateSource(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +129,7 @@ func TestMigrateSource_RequiresIdentities(t *testing.T) {
 	if _, err := sealmigrate.MigrateSource(context.Background(), &webhookSecrets{}, domain, nil); err == nil {
 		t.Fatal("migrating without legacy identities succeeded")
 	}
-	if _, err := sealmigrate.MigrateSource(context.Background(), &webhookSecrets{}, nil, []*age.X25519Identity{domain}); err == nil {
+	if _, err := sealmigrate.MigrateSource(context.Background(), &webhookSecrets{}, nil, []*agekey.Identity{domain}); err == nil {
 		t.Fatal("migrating without the domain identity succeeded")
 	}
 }
@@ -142,8 +141,8 @@ func TestMigrateSource_RequiresIdentities(t *testing.T) {
 // not re-sealed, and expire within the hour.
 func TestCheckSource(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
-	copyFor := func(secret string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	copyFor := func(secret string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -153,8 +152,8 @@ func TestCheckSource(t *testing.T) {
 		}
 		return blob
 	}
-	token := func(to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	token := func(to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -178,7 +177,7 @@ func TestCheckSource(t *testing.T) {
 		before[id] = s.Sealed
 	}
 	ctx := context.Background()
-	report, err := sealmigrate.CheckSource(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckSource(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,15 +191,15 @@ func TestCheckSource(t *testing.T) {
 		}
 	}
 
-	migrated, err := sealmigrate.MigrateSource(ctx, store, domain, []*age.X25519Identity{fleet})
+	migrated, err := sealmigrate.MigrateSource(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || migrated.Resealed != 2 || migrated.Skipped != 1 {
 		t.Fatalf("migration = %+v, %v; want two copies sealed and the fleet-only token skipped", migrated, err)
 	}
-	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 1 {
+	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 1 {
 		t.Fatalf("check after the re-seal = %+v, %v; want only the token left", report, err)
 	}
 	store.tokens = store.tokens[1:] // the fleet-only token expired
-	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 {
+	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 {
 		t.Fatalf("check once the token expired = %+v, %v; want nothing left", report, err)
 	}
 	if report, err := sealmigrate.CheckSource(ctx, store, domain, nil); err != nil || report.Skipped != 0 {

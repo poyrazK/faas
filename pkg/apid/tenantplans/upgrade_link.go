@@ -106,11 +106,29 @@ func (s *Service) UpgradeLink(ctx context.Context, accountID, tenantID string, f
 	if err != nil || !ok {
 		return "", time.Time{}, err
 	}
-	return s.mintLink(accountID, tenantID)
+	return s.mintLink(accountID, tenantID, api.PlatformTenantUpgradeLinkTTL)
 }
 
-func (s *Service) mintLink(accountID, tenantID string) (string, time.Time, error) {
-	expires := time.Now().Add(api.PlatformTenantUpgradeLinkTTL)
+// PlanLink returns a link that opens for ttl whenever the tenant may choose
+// a plan itself, or "" when it may not, for an email (ADR-20261224150000 §6).
+func (s *Service) PlanLink(ctx context.Context, accountID, tenantID string, ttl time.Duration) (string, error) {
+	if len(s.UpgradeKey) == 0 || !s.Host.Released(accountID) {
+		return "", nil
+	}
+	tenant, err := s.tenant(ctx, accountID, tenantID)
+	if err != nil {
+		return "", err
+	}
+	view, err := s.loadSelfServe(ctx, accountID, tenant)
+	if err != nil || !view.canChange || len(view.offered) == 0 {
+		return "", err
+	}
+	link, _, err := s.mintLink(accountID, tenantID, ttl)
+	return link, err
+}
+
+func (s *Service) mintLink(accountID, tenantID string, ttl time.Duration) (string, time.Time, error) {
+	expires := time.Now().Add(ttl)
 	token, err := s.signUpgrade(upgradeClaims{AccountID: accountID, TenantID: tenantID, Expires: expires.Unix()})
 	if err != nil {
 		return "", time.Time{}, err
@@ -142,7 +160,7 @@ func (s *Service) MintUpgradeLink(w http.ResponseWriter, r *http.Request, acct s
 	}
 	out := api.PlatformTenantUpgradeLinkResponse{}
 	if view.canChange && len(view.offered) > 0 {
-		link, expires, err := s.mintLink(acct.ID, tenant.ID)
+		link, expires, err := s.mintLink(acct.ID, tenant.ID, api.PlatformTenantUpgradeLinkTTL)
 		if err != nil {
 			api.WriteProblem(w, api.ErrInternal("could not mint the upgrade link"))
 			return
@@ -215,13 +233,7 @@ func (s *Service) UpgradePlans(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := s.loadSelfServe(r.Context(), acct.ID, tenant)
-	if err != nil {
-		api.WriteProblem(w, api.ErrInternal("could not load your plan"))
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	httpkit.WriteJSON(w, http.StatusOK, view.response(view.planNamer()))
+	s.writeSelfPlan(w, r, acct, tenant)
 }
 
 // UpgradeChange answers the page's POST

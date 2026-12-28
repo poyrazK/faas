@@ -4,7 +4,8 @@ Decide who may ship and when: require approvals before a release reaches traffic
 
 ## Release approvals
 
-Require people to approve each production release before it takes more than
+Release approvals need the Hobby plan or higher, because they notify a Slack
+or email channel. Require people to approve each production release before it takes more than
 its first canary stage:
 
 ```bash

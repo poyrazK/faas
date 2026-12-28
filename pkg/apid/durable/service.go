@@ -15,9 +15,9 @@ import (
 	"log/slog"
 	"time"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/durableentity"
@@ -42,7 +42,7 @@ type Host interface {
 	// ExecutionPayloadRecipients are who an isolated validator's payload is
 	// sealed to and the key id stored beside it (the delivery seal domain,
 	// ADR 20261022111812); an error when none is loaded.
-	ExecutionPayloadRecipients() ([]*age.X25519Recipient, string, error)
+	ExecutionPayloadRecipients() ([]*agekey.Recipient, string, error)
 	ExecutionAPIEnabled() bool
 }
 

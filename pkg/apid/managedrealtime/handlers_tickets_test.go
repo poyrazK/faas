@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -39,11 +39,11 @@ func (h *ticketTestHost) Ops() *wire.OpsMetrics { return nil }
 func (h *ticketTestHost) EmitAudit(_ context.Context, kind string, _ *string, _ map[string]any) {
 	h.audits = append(h.audits, kind)
 }
-func (h *ticketTestHost) SecretRecipients() ([]*age.X25519Recipient, error) {
+func (h *ticketTestHost) SecretRecipients() ([]*agekey.Recipient, error) {
 	return nil, errors.New("no recipient")
 }
-func (h *ticketTestHost) HostIdentitiesForUnseal(context.Context) []*age.X25519Identity { return nil }
-func (h *ticketTestHost) ResolveAndCheckEgress(context.Context, string) *api.Problem    { return nil }
+func (h *ticketTestHost) HostIdentitiesForUnseal(context.Context) []*agekey.Identity { return nil }
+func (h *ticketTestHost) ResolveAndCheckEgress(context.Context, string) *api.Problem { return nil }
 
 func TestRevokeRealtimeTicketHandlers(t *testing.T) {
 	ctx := context.Background()

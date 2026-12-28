@@ -2874,6 +2874,32 @@ func (q *Queries) ReadQueueLeaseReceipt(ctx context.Context, db DBTX, invocation
 	return i, err
 }
 
+const recordAgentMissionJobs = `-- name: RecordAgentMissionJobs :exec
+UPDATE agent_mission_work SET refs = $1::text[]
+WHERE id = $2::uuid AND endpoint_id = $3::uuid AND thread_id = $4::text
+    AND kind = 'job' AND state = 'reserved'
+`
+
+type RecordAgentMissionJobsParams struct {
+	Refs       []string
+	ID         pgtype.UUID
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+// ADR-20261218143724 slice 1b: a mission member's enqueue names its jobs on
+// its reservation in the transaction that makes them claimable, so a worker
+// that claims one at once still joins the mission.
+func (q *Queries) RecordAgentMissionJobs(ctx context.Context, db DBTX, arg RecordAgentMissionJobsParams) error {
+	_, err := db.Exec(ctx, recordAgentMissionJobs,
+		arg.Refs,
+		arg.ID,
+		arg.EndpointID,
+		arg.ThreadID,
+	)
+	return err
+}
+
 const recordAgentWorkValidation = `-- name: RecordAgentWorkValidation :execrows
 UPDATE agent_work_contracts k SET checked_claim_id=$1::uuid,
  validation_errors=$2::bytea

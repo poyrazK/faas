@@ -5,8 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
@@ -36,7 +35,7 @@ func TestAccountIntegrations_SealAndOpenInTheDomain(t *testing.T) {
 		t.Fatalf("GitLab tokens open = %+v, %v", got, err)
 	}
 
-	token, err := secretbox.SealBytesTo([]*age.X25519Recipient{domain.Recipient()}, state.IssueSlackTokenNamespace, []byte("xoxb-domain-token"), api.IssueSlackTokenMaxBytes)
+	token, err := secretbox.SealBytesTo([]*agekey.Recipient{domain.Recipient()}, state.IssueSlackTokenNamespace, []byte("xoxb-domain-token"), api.IssueSlackTokenMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

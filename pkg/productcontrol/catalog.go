@@ -29,6 +29,14 @@ func Compile(spec api.ProductCatalogSpec) (api.ProductCatalog, error) {
 	if err := ValidateSignupPolicy(spec); err != nil {
 		return api.ProductCatalog{}, err
 	}
+	if err := ValidateMCPPolicy(spec.MCP); err != nil {
+		return api.ProductCatalog{}, err
+	}
+	if spec.MCP != nil && spec.AuthApp == "" {
+		// Customers reach the server through the portal's realm; without
+		// one the edge would take the app's path for a server nobody serves.
+		return api.ProductCatalog{}, fmt.Errorf("mcp needs auth_app: the customer MCP server signs customers in with the product's Application Auth app")
+	}
 	if spec.AuthApp != "" && !slug.MatchString(spec.AuthApp) {
 		return api.ProductCatalog{}, fmt.Errorf("auth_app must be an Application Auth app slug")
 	}

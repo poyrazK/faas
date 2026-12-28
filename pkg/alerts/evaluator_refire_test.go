@@ -5,8 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -19,7 +18,7 @@ func runAlertTick(t *testing.T, store *state.MemStore, value float64, at time.Ti
 		Store:      store,
 		PromQL:     &stubPromQL{value: value},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil }, // claim only; no dispatch
+		Identity:   func() *agekey.Identity { return nil }, // claim only; no dispatch
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		Now:        func() time.Time { return at },
 		Log:        discardLog(),

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -167,6 +169,21 @@ func TestPgStore_EdgeRuleEvents(t *testing.T) {
 	}
 	if logged[0].WAFRuleIDs != nil || logged[0].WAFCategories != nil || logged[0].WAFScore != 0 || logged[0].WAFLocations != nil {
 		t.Fatalf("plain event carries WAF detail: %+v", logged[0])
+	}
+	// ADR-20261020105000 amendment 4: a rule's events across apps.
+	other := uuid.NewString()
+	if err := s.RecordEdgeRuleEvents(ctx, []state.EdgeRuleEvent{
+		{RuleID: rule.ID, AppID: other, OccurredAt: base, Outcome: state.EdgeRuleEventBlocked},
+		{RuleID: uuid.NewString(), AppID: app, OccurredAt: base, Outcome: state.EdgeRuleEventBlocked},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	covered, err := s.ListEdgeRuleEventsForRules(ctx, state.EdgeRuleEventQuery{RuleIDs: []string{rule.ID}, Outcome: state.EdgeRuleEventBlocked, Since: base.Add(-time.Hour), Limit: 10})
+	if err != nil || len(covered) != 2 || covered[0].AppID != other || covered[1].AppID != app || covered[1].WAFScore != 10 {
+		t.Fatalf("events for rule = %+v, %v", covered, err)
+	}
+	if none, err := s.ListEdgeRuleEventsForRules(ctx, state.EdgeRuleEventQuery{Since: base.Add(-time.Hour), Limit: 10}); err != nil || len(none) != 0 {
+		t.Fatalf("no rule ids = %+v, %v", none, err)
 	}
 	n, err := s.PruneEdgeRuleEvents(ctx, base.Add(-state.EdgeRuleEventRetention))
 	if err != nil || n != 1 {

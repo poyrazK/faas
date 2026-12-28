@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -257,9 +258,17 @@ func TestTargetsRefuse(t *testing.T) {
 }
 
 func TestForwarderSessionCap(t *testing.T) {
+	t.Run("public", func(t *testing.T) { testForwarderSessionCap(t, 0, api.SandboxTCPConnsPerSession) })
+	t.Run("private", func(t *testing.T) {
+		testForwarderSessionCap(t, api.SandboxPrivateConnsPerPeer, api.SandboxPrivateConnsPerPeer)
+	})
+}
+
+func testForwarderSessionCap(t *testing.T, set, want int) {
+	t.Helper()
 	var mu sync.Mutex
 	var guests []net.Conn
-	fwd := &sandboxtcp.Forwarder{Nodes: nodes{}, Dial: func(context.Context, vmmdpb.VmmdClient, string, string, int, func()) (net.Conn, error) {
+	fwd := &sandboxtcp.Forwarder{Nodes: nodes{}, MaxConns: set, Dial: func(context.Context, vmmdpb.VmmdClient, string, string, int, func()) (net.Conn, error) {
 		a, b := net.Pipe()
 		mu.Lock()
 		guests = append(guests, b)
@@ -268,8 +277,8 @@ func TestForwarderSessionCap(t *testing.T) {
 	}}
 	target := gateway.Target{AppID: sandboxID, NodeID: "n", InstanceID: "i", Port: 5432}
 	var wg sync.WaitGroup
-	clients := make([]net.Conn, 0, api.SandboxTCPConnsPerSession)
-	for range api.SandboxTCPConnsPerSession {
+	clients := make([]net.Conn, 0, want)
+	for range want {
 		a, b := net.Pipe()
 		clients = append(clients, b)
 		wg.Add(1)
@@ -280,11 +289,11 @@ func TestForwarderSessionCap(t *testing.T) {
 		mu.Lock()
 		n := len(guests)
 		mu.Unlock()
-		if n == api.SandboxTCPConnsPerSession {
+		if n == want {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d connections dialed", n, api.SandboxTCPConnsPerSession)
+			t.Fatalf("%d of %d connections dialed", n, want)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -327,5 +336,25 @@ func TestSpliceLimits(t *testing.T) {
 	go func() { _, _ = clientPeer.Write([]byte("0123456789")) }()
 	if err := sandboxtcp.Splice(context.Background(), client, guest, sandboxtcp.Limits{IdleTimeout: 5 * time.Second, MaxBytes: 4}); !errors.Is(err, sandboxtcp.ErrTooManyBytes) {
 		t.Fatalf("past the bytes = %v", err)
+	}
+}
+
+// adr: 20261224140700 §4 — a port's IP allowlist holds for its public TCP
+// port, and a peer the edge cannot name is refused.
+func TestTargetsCheckTheAllowlist(t *testing.T) {
+	route := tcpd.Route{AppID: sandboxID, GuestPort: 5432, PublicPort: 50001, ListenerName: "port-5432", Protocol: "tcp"}
+	targets := &sandboxtcp.Targets{Store: &fakeStore{route: agentstore.SandboxPreviewRoute{Plan: string(api.PlanPro), State: agentstore.SandboxReady,
+		NodeID: "n", InstanceID: "i", Ports: map[int]string{5432: "public"}, TCPPorts: map[int]int{5432: 50001},
+		AllowedIPs: api.SandboxAllowlists{Ports: map[int][]netip.Prefix{5432: {netip.MustParsePrefix("203.0.113.0/24")}}}}}}
+	if _, err := targets.ResolveTarget(ingressroute.WithPeer(context.Background(), netip.MustParseAddr("203.0.113.7")), route); err != nil {
+		t.Errorf("an allowed client: %v", err)
+	}
+	for name, ctx := range map[string]context.Context{
+		"elsewhere": ingressroute.WithPeer(context.Background(), netip.MustParseAddr("198.51.100.7")),
+		"unknown":   context.Background(),
+	} {
+		if _, err := targets.ResolveTarget(ctx, route); !errors.Is(err, ingressroute.ErrRefused) {
+			t.Errorf("%s: %v, want refused", name, err)
+		}
 	}
 }

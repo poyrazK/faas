@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) cancelCheckedRollback(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -69,7 +70,7 @@ func (s *server) cancelCheckedRollback(w http.ResponseWriter, r *http.Request, a
 }
 
 func (s *server) restoreCancelledCheckedRollback(ctx context.Context, store state.CheckedRollbackStore, op api.RollbackOperation) error {
-	if restoration, ok := store.(state.CheckedRollbackRestorationStore); ok {
+	if restoration, ok := optional.As[state.CheckedRollbackRestorationStore](store); ok {
 		claim, err := restoration.ClaimCheckedRollbackRestoration(ctx, op.ID)
 		if err != nil {
 			return err

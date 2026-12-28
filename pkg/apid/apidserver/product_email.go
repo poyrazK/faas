@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/product"
 	"github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/productemail"
@@ -70,8 +70,8 @@ func (s *server) configureProductEmail(getenv func(string) string) error {
 // productEmailRecipients returns who product email values are sealed to:
 // apid's own identity's recipient until the account domain is staged, then
 // the domain and that recipient, then the domain alone.
-func productEmailRecipients() ([]*age.X25519Recipient, error) {
-	var legacy *age.X25519Recipient
+func productEmailRecipients() ([]*agekey.Recipient, error) {
+	var legacy *agekey.Recipient
 	if mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
 			legacy = id.Recipient()
@@ -80,7 +80,7 @@ func productEmailRecipients() ([]*age.X25519Recipient, error) {
 	return accountRecipients(legacy)
 }
 
-func productEmailIdentities() []*age.X25519Identity {
+func productEmailIdentities() []*agekey.Identity {
 	if mfaIdentities != nil {
 		if ids := mfaIdentities(); len(ids) > 0 {
 			return ids
@@ -88,7 +88,7 @@ func productEmailIdentities() []*age.X25519Identity {
 	}
 	if mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
-			return []*age.X25519Identity{id}
+			return []*agekey.Identity{id}
 		}
 	}
 	return nil

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -16,7 +16,7 @@ import (
 type PrivateFixture struct {
 	Base     *Fixture
 	Runtime  *Runtime
-	Identity *age.X25519Identity
+	Identity *agekey.Identity
 	Grant    api.ToolGrantRecord
 	Token    string
 }
@@ -24,14 +24,14 @@ type PrivateFixture struct {
 func NewPrivate(t *testing.T, store state.Store, agentToken string) *PrivateFixture {
 	t.Helper()
 	f := New(t, store, agentToken, true)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := &PrivateFixture{Base: f, Identity: identity, Token: "provider-private-tool-access-token"}
 	p.Rotate(t, p.Token)
 	p.Runtime = NewRuntime(t, f, p.Token)
-	f.PrivateExecutor = toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{Enabled: true, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Endpoint: func(context.Context, state.App, state.Deployment) (string, error) { return f.PreviewURL, nil }, VerifyPin: func(context.Context, api.ToolInvocationTarget, string) error { return nil }, HTTP: p.Runtime.Server.Client()})
+	f.PrivateExecutor = toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{Enabled: true, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Endpoint: func(context.Context, state.App, state.Deployment) (string, error) { return f.PreviewURL, nil }, VerifyPin: func(context.Context, api.ToolInvocationTarget, string) error { return nil }, HTTP: p.Runtime.Server.Client()})
 	t.Cleanup(f.PrivateExecutor.Close)
 	p.Grant, err = f.Owner.PutToolGrant(t.Context(), uuid.NewString(), api.ToolGrantIntent{KeyID: f.AgentKey.ID, Version: f.PublicationA.ID, Name: "visible", AllowInvocation: true, ExpiresAt: time.Now().UTC().Add(time.Hour), CredentialSecretRef: "secret:MCP_TOOL_TOKEN"})
 	if err != nil {

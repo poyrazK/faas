@@ -3,7 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+import type { HostedAgentRunCheckpoints } from './HostedAgentRunCheckpoints.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
+import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
  * A run of a hosted agent.
  */
@@ -39,6 +41,24 @@ export type HostedAgentRun = {
   cancel_requested_at?: string;
   finished_at?: string;
   outcome?: HostedAgentOutcome;
+  /**
+   * The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply.
+   */
+  no_result?: boolean;
   usage?: HostedAgentRunUsage;
+  /**
+   * The finished run this run continues.
+   */
+  continued_from?: string;
+  workspace?: HostedAgentRunWorkspace;
+  /**
+   * The step of `continued_from` this run went back to. Absent when it continues from that run's end.
+   */
+  continued_from_step?: number;
+  /**
+   * Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell.
+   */
+  tool_calls_after_step?: number;
+  checkpoints?: HostedAgentRunCheckpoints;
 };
 

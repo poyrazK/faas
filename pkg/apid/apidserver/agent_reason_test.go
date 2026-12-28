@@ -27,6 +27,10 @@ func TestHandlers_AgentRequestReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Approvals are opt-in: this account asks for every category.
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, api.AgentApprovalCategories); err != nil {
+		t.Fatal(err)
+	}
 	for _, slug := range []string{"reason-svc", "admin-svc"} {
 		if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: slug, Type: state.AppTypeApp}); err != nil {
 			t.Fatal(err)

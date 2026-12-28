@@ -39,6 +39,10 @@ export type ProjectEnvironmentPromotionPreviewResponse = {
   approval_required: boolean;
   can_promote: boolean;
   blocking_reasons?: Array<string>;
+  /**
+   * Changed workloads whose release command this promotion would not run in the target. Promoting then needs skip_release_command.
+   */
+  skipped_release_commands?: Array<string>;
   config_diff: ProjectEnvironmentConfigDiffResponse;
   changes: Array<ProjectEnvironmentPromotionChange>;
   /**

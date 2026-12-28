@@ -9,8 +9,8 @@ import (
 	"io"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -38,7 +38,7 @@ func (s SealedMatch) GoString() string           { return s.String() }
 func (SealedMatch) MarshalJSON() ([]byte, error) { return json.Marshal(struct{}{}) }
 
 func (s SealedMatch) ValidateMetadata() error {
-	key, err := age.ParseX25519Recipient(s.KeyID)
+	key, err := agekey.ParseRecipient(s.KeyID)
 	owner, ownerErr := uuid.Parse(s.OwnerID)
 	imported, importErr := uuid.Parse(s.ImportID)
 	if s.Scope.Validate() != nil || s.SourceDatabaseOID == 0 || s.TargetDatabaseOID == 0 || ownerErr != nil || importErr != nil ||
@@ -78,7 +78,7 @@ func matchTime(t time.Time) bool {
 // SealMatch must run after CompareTarget and its borrowed transaction/provider
 // checks, while the original verification window remains open. Durable ownership
 // supplies both owners and the first SQL opening time; closure remains separate.
-func SealMatch(recipient *age.X25519Recipient, manifest Manifest, target copyarchive.RestoreTarget, owner, imported uuid.UUID, openedAt time.Time, match Match) (SealedMatch, error) {
+func SealMatch(recipient *agekey.Recipient, manifest Manifest, target copyarchive.RestoreTarget, owner, imported uuid.UUID, openedAt time.Time, match Match) (SealedMatch, error) {
 	if recipient == nil || !match.Matches(manifest, target) || owner == uuid.Nil || imported == uuid.Nil || owner == imported ||
 		owner.String() == target.OwnerID || imported.String() == target.OwnerID || !matchTime(openedAt) || openedAt.Before(target.ProviderCreatedAt) {
 		return SealedMatch{}, pgerrors.ErrInvalid
@@ -102,7 +102,7 @@ func SealMatch(recipient *age.X25519Recipient, manifest Manifest, target copyarc
 
 // Recover only the original bound comparison. This never re-reads source/target
 // data and grants no verification-window access or publication authority.
-func OpenMatch(ids []*age.X25519Identity, manifest Manifest, target copyarchive.RestoreTarget, owner, imported uuid.UUID, s SealedMatch) (RetainedMatch, error) {
+func OpenMatch(ids []*agekey.Identity, manifest Manifest, target copyarchive.RestoreTarget, owner, imported uuid.UUID, s SealedMatch) (RetainedMatch, error) {
 	if err := s.ValidateMetadata(); err != nil {
 		return RetainedMatch{}, err
 	}
@@ -113,7 +113,7 @@ func OpenMatch(ids []*age.X25519Identity, manifest Manifest, target copyarchive.
 		s.OpenedAt.Before(target.ProviderCreatedAt) || s.OwnerID == target.OwnerID || s.ImportID == target.OwnerID {
 		return RetainedMatch{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, id := range ids {
 		if id != nil && id.Recipient().String() == s.KeyID {
 			matching = append(matching, id)

@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from typing import Any
 
 import httpx
@@ -53,6 +53,31 @@ def _clean_tenant(values: list[str]) -> str | None:
 def current_gregale_customer() -> str | None:
     """Return the verified customer (platform tenant UUID) of the current request, if any."""
     return _customer_context.get()
+
+
+# Gregale stamps the plan features of the request's verified customer:
+# comma-separated keys, "*" for every feature or "-" for none. Clients cannot
+# author it (ADR-20261221215854).
+GREGALE_PLATFORM_TENANT_FEATURES_HEADER = "X-Faas-Platform-Tenant-Features"
+_TENANT_FEATURE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+
+def tenant_has_feature(request: Any, feature: str) -> bool:
+    """Whether the verified customer making this request has a plan feature.
+
+    Pass the request (anything with ``headers``, such as Starlette, Flask or
+    Django) or its headers. ``False`` when Gregale sent no feature list: no
+    verified customer, API monetization off, or the features could not be read.
+    """
+    if not _TENANT_FEATURE.fullmatch(feature):
+        return False
+    headers = getattr(request, "headers", request)
+    inbound = httpx.Headers(list(headers.items()) if hasattr(headers, "items") else headers)
+    values = inbound.get_list(GREGALE_PLATFORM_TENANT_FEATURES_HEADER)
+    if len(values) != 1:
+        return False
+    features = [key.strip() for key in values[0].split(",")]
+    return features == ["*"] or feature in features
 
 
 def is_ai_gateway_url(url: httpx.URL | str, env: Mapping[str, str] | None = None) -> bool:
@@ -131,6 +156,33 @@ def with_gregale_request_context(headers):
         _deadline_at_context.reset(at_token)
         _deadline_context.reset(token)
         _customer_context.reset(customer_token)
+
+
+def shared_request_context(contexts: list[Context]) -> Context:
+    """The context for work done for several requests at once.
+
+    It is the context of the request that may run longest, so the work is not
+    cut short by another's deadline. A release or a customer the requests do
+    not share is left out, so that work for several customers is never counted
+    as one customer's. The async hop is the highest, so a loop between
+    functions still ends. ``contexts`` holds one copy per request; one of them
+    is changed and returned.
+    """
+
+    def ends(context: Context) -> float:
+        at = context.get(_deadline_at_context)
+        return math.inf if at is None else at
+
+    longest = max(contexts, key=ends)
+    hop = max(int(context.get(_async_hop_context) or 0) for context in contexts)
+    shared = {}
+    for var in (_release_context, _customer_context):
+        values = {context.get(var) for context in contexts}
+        shared[var] = values.pop() if len(values) == 1 else None
+    longest.run(_async_hop_context.set, str(hop) if hop else None)
+    for var, value in shared.items():
+        longest.run(var.set, value)
+    return longest
 
 
 def _clean_release(release: str | None) -> str | None:

@@ -289,3 +289,30 @@ func TestSmokeAdmissionParksABusyZeroTrafficSibling(t *testing.T) {
 		t.Fatalf("zero-traffic instance state = %q (%v), want parked", row.State, err)
 	}
 }
+
+// adr: 20261224150000 — a canary in its customer stage is live at 0% and
+// serves its customers: no smoke of another deployment parks it.
+func TestSmokeAdmissionKeepsACustomerStage(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	_, app, _ := sched.SeedApp(t, store, api.PlanScale, 256, 1)
+	stage, err := store.CreateDeployment(ctx, state.Deployment{
+		AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:stage", Status: state.DeployLive,
+		TrafficPercent: 0, TrafficPercentExplicit: true, RolloutState: "rolling_out", CanaryPreset: "custom", CanaryTotalSteps: 3,
+		CanaryStages: []byte(`[{"percent":0,"duration":"1h","audience":{"customers":["acme"]}},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.DeploymentByID(ctx, stage.ID); err != nil || !got.InCanaryAudienceStage() {
+		t.Fatalf("fixture is not in a customer stage: %+v, %v", got, err)
+	}
+	e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+	if res, err := e.AdmitInstance(ctx, app.ID, stage.ID, "", sched.TriggerGateway); err != nil || res.InstanceID == "" {
+		t.Fatalf("admit customer stage: %+v %v", res, err)
+	}
+	(*e.Now()) = func() time.Time { return time.Now().Add(10 * time.Minute) }
+	if e.ParkZeroTrafficSibling(ctx, app.ID, "", true) {
+		t.Fatal("a smoke parked the instance serving the chosen customers")
+	}
+}

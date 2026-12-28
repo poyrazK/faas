@@ -28,12 +28,18 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		"data_api_inspection_admissions": state.CloneSchemaOperational,
 		"data_api_inspection_executions": state.CloneSchemaOperational,
 		// Tool authority and durable execution history stay with their source.
-		"tool_grants":               state.CloneSchemaIdentity,
-		"tool_oauth_connections":    state.CloneSchemaIdentity,
-		"tool_oauth_authorizations": state.CloneSchemaIdentity,
-		"tool_invocations":          state.CloneSchemaOperational,
-		"tool_publications":         state.CloneSchemaOperational,
-		"task_tool_release_intents": state.CloneSchemaOperational,
+		"tool_grants": state.CloneSchemaIdentity,
+		// adr:20261027090017 — a tenant's grants and the clients they came
+		// through belong to the account, not to an environment.
+		"tenant_oauth_clients":          state.CloneSchemaIdentity,
+		"tenant_connections":            state.CloneSchemaIdentity,
+		"tenant_connection_attempts":    state.CloneSchemaIdentity,
+		"tenant_connection_revocations": state.CloneSchemaIdentity,
+		"tool_oauth_connections":        state.CloneSchemaIdentity,
+		"tool_oauth_authorizations":     state.CloneSchemaIdentity,
+		"tool_invocations":              state.CloneSchemaOperational,
+		"tool_publications":             state.CloneSchemaOperational,
+		"task_tool_release_intents":     state.CloneSchemaOperational,
 
 		// Reviewed telemetry belongs to its original candidate release.
 		"route_release_review_snapshots":  state.CloneSchemaOperational,
@@ -412,6 +418,7 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		"outbound_ai_access_tokens":        state.CloneSchemaIdentity,
 		"outbound_ai_batches":              state.CloneSchemaOperational,
 		"outbound_ai_evaluation_items":     state.CloneSchemaOperational,
+		"outbound_ai_evaluation_schedules": state.CloneSchemaOperational,
 		"outbound_ai_evaluations":          state.CloneSchemaOperational,
 		"outbound_ai_log_exports":          state.CloneSchemaOperational,
 		"outbound_ai_route_canaries":       state.CloneSchemaOperational,

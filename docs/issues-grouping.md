@@ -129,5 +129,5 @@ issue back.
 - [Source maps for Node stack traces](issues-source-maps.md): group bundled
   apps by their original source.
 - [Route issues to owners](issues-ownership.md).
-- [Issues reference](issues-reference.md#opt-in-failure-site-grouping): every
+- [Issues reference](issues-reference.md#failure-site-grouping): every
   grouping option.

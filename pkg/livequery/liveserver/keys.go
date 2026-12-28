@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/seal"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/livekeys"
@@ -26,7 +25,7 @@ type KeySource func(ctx context.Context, databaseID string) ([]livekeys.SealedKe
 // does not open is skipped and logged. A failed read keeps the last ring, so
 // a control-plane outage does not stop live queries; nothing can be revoked
 // during one either, since apid is down with it.
-func WatchKeys(ctx context.Context, hub *Hub, source KeySource, identities []*age.X25519Identity, verify *livekeys.Verifier, every time.Duration, log *slog.Logger) {
+func WatchKeys(ctx context.Context, hub *Hub, source KeySource, identities []*agekey.Identity, verify *livekeys.Verifier, every time.Duration, log *slog.Logger) {
 	if every <= 0 {
 		every = 5 * time.Second
 	}
@@ -68,7 +67,7 @@ func WatchKeys(ctx context.Context, hub *Hub, source KeySource, identities []*ag
 // stored would otherwise let them mint seals for this database. It returns
 // an identity of the ring's contents (key IDs and retirement times) so
 // callers can tell when it changed.
-func OpenKeys(database string, keys []livekeys.SealedKey, identities []*age.X25519Identity, verify *livekeys.Verifier, log *slog.Logger) (*seal.Keyring, string) {
+func OpenKeys(database string, keys []livekeys.SealedKey, identities []*agekey.Identity, verify *livekeys.Verifier, log *slog.Logger) (*seal.Keyring, string) {
 	var (
 		opened []seal.Key
 		ids    []string
@@ -100,7 +99,7 @@ func OpenKeys(database string, keys []livekeys.SealedKey, identities []*age.X255
 // openKey opens one of database's live keys. A key sealed to another
 // database's namespace is refused, so a row copied between databases does
 // not join this one's ring.
-func openKey(k livekeys.SealedKey, database string, identities []*age.X25519Identity) (seal.Secret, error) {
+func openKey(k livekeys.SealedKey, database string, identities []*agekey.Identity) (seal.Secret, error) {
 	namespace, plain, err := secretbox.OpenBytesMulti(identities, k.Sealed)
 	if err != nil {
 		return seal.Secret{}, err

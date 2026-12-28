@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -17,12 +16,12 @@ import (
 // without its credential.
 func TestResolveEdgeRuleHeaderSecrets(t *testing.T) {
 	ctx := context.Background()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	seal := func(namespace, value string) []byte {
-		b, err := secretbox.SealBytesTo([]*age.X25519Recipient{identity.Recipient()}, namespace, []byte(value), 0)
+		b, err := secretbox.SealBytesTo([]*agekey.Recipient{identity.Recipient()}, namespace, []byte(value), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +42,7 @@ func TestResolveEdgeRuleHeaderSecrets(t *testing.T) {
 		}}
 	}
 	in := []state.EdgeRule{rule("own", own.ID), rule("foreign", foreign.ID), rule("namespace", wrongNS.ID), rule("missing", "33333333-3333-4333-8333-333333333333")}
-	g := &gatewaydEdgeRules{store: mem, headerSecretOpener: newEdgeRuleHeaderSecretOpener([]*age.X25519Identity{identity})}
+	g := &gatewaydEdgeRules{store: mem, headerSecretOpener: newEdgeRuleHeaderSecretOpener([]*agekey.Identity{identity})}
 	out, err := g.resolveEdgeRuleHeaderSecrets(ctx, in)
 	if err != nil {
 		t.Fatal(err)

@@ -8,9 +8,9 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
@@ -68,14 +68,14 @@ func (f *deliveryValues) ResealDeliveryValue(_ context.Context, v state.Delivery
 
 func TestMigrateDelivery(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	recipients := func(ids ...*age.X25519Identity) []*age.X25519Recipient {
-		var rs []*age.X25519Recipient
+	recipients := func(ids ...*agekey.Identity) []*agekey.Recipient {
+		var rs []*agekey.Recipient
 		for _, id := range ids {
 			rs = append(rs, id.Recipient())
 		}
 		return rs
 	}
-	webhook := func(to ...*age.X25519Identity) []byte {
+	webhook := func(to ...*agekey.Identity) []byte {
 		b, err := secretbox.SealBytesTo(recipients(to...), api.AppWebhookSecretNamespace, []byte("whsec_0123456789"), api.AppWebhookSecretMaxBytes)
 		if err != nil {
 			t.Fatal(err)
@@ -83,7 +83,7 @@ func TestMigrateDelivery(t *testing.T) {
 		return b
 	}
 	const conn = "postgres://relay@db.example.com:5432/app?sslmode=verify-full"
-	connection := func(sourceID string, to ...*age.X25519Identity) []byte {
+	connection := func(sourceID string, to ...*agekey.Identity) []byte {
 		b, err := commit.SealConnectionTo(recipients(to...), sourceID, conn)
 		if err != nil {
 			t.Fatal(err)
@@ -91,7 +91,7 @@ func TestMigrateDelivery(t *testing.T) {
 		return b
 	}
 	request := api.ResolvedExecutionRequest{Source: "def main(input, context): return input", Input: json.RawMessage(`{"n":1}`)}
-	payload := func(to ...*age.X25519Identity) []byte {
+	payload := func(to ...*agekey.Identity) []byte {
 		b, err := executionpayload.SealRequestTo(recipients(to...), request)
 		if err != nil {
 			t.Fatal(err)
@@ -115,7 +115,7 @@ func TestMigrateDelivery(t *testing.T) {
 	f.put(state.DeliverySealedValue{Kind: state.DeliverySealedExecutionPayload, ID: "p-rotated", Sealed: payload(domain, fleet), KID: fleet.Recipient().String()})
 	f.rotate = "p-rotated"
 
-	report, err := sealmigrate.MigrateDelivery(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateDelivery(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,19 +138,19 @@ func TestMigrateDelivery(t *testing.T) {
 			}
 		}
 	}
-	if got, err := commit.OpenConnection([]*age.X25519Identity{domain}, source, f.rows[state.DeliverySealedCommitConnection][source].Sealed); err != nil || got != conn {
+	if got, err := commit.OpenConnection([]*agekey.Identity{domain}, source, f.rows[state.DeliverySealedCommitConnection][source].Sealed); err != nil || got != conn {
 		t.Fatalf("re-sealed connection = %v; want it bound to its source", err)
 	}
 	p := f.rows[state.DeliverySealedExecutionPayload]["p-fleet"]
 	if p.KID != domain.Recipient().String() {
 		t.Fatalf("payload key id = %q, want the domain recipient", p.KID)
 	}
-	decoded, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{domain}, p.Sealed, p.KID)
+	decoded, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{domain}, p.Sealed, p.KID)
 	if err != nil || decoded.Source != request.Source {
 		t.Fatalf("schedd decode of the re-sealed payload = %+v, %v", decoded, err)
 	}
 
-	again, err := sealmigrate.MigrateDelivery(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateDelivery(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 1 || again.Changed != 0 || again.Current != 44 {
 		t.Fatalf("second run = %+v, %v; want only the rotated payload re-sealed", again, err)
 	}

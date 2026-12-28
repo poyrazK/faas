@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"slices"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -31,7 +31,7 @@ func (s Sealed) ValidateMetadata() error {
 	if len(s.Ciphertext) > api.PostgresCopyCiphertextMaxBytes {
 		return pgerrors.ErrQuotaExceeded
 	}
-	key, err := age.ParseX25519Recipient(s.KeyID)
+	key, err := agekey.ParseRecipient(s.KeyID)
 	if err != nil || key.String() != s.KeyID || s.Scope.Validate() != nil || !digest(s.InventoryFingerprint) || !digest(s.TargetFingerprint) || !digest(s.CiphertextSHA256) || len(s.Ciphertext) == 0 {
 		return pgerrors.ErrInvalid
 	}
@@ -42,7 +42,7 @@ func (s Sealed) ValidateMetadata() error {
 	return nil
 }
 
-func Seal(recipient *age.X25519Recipient, p Plan) (Sealed, error) {
+func Seal(recipient *agekey.Recipient, p Plan) (Sealed, error) {
 	if recipient == nil {
 		return Sealed{}, pgerrors.ErrInvalid
 	}
@@ -63,7 +63,7 @@ func Seal(recipient *age.X25519Recipient, p Plan) (Sealed, error) {
 // Open recovers the original plan, including the pre-write target role baseline.
 // It checks the original every-database plan and exact committed bootstrap pins;
 // neither today's target catalogue nor a new encryption recipient can rebase it.
-func Open(identities []*age.X25519Identity, source copyinventory.ExportPlan, target copyarchive.RestoreTarget, s Sealed) (Plan, error) {
+func Open(identities []*agekey.Identity, source copyinventory.ExportPlan, target copyarchive.RestoreTarget, s Sealed) (Plan, error) {
 	if err := s.ValidateMetadata(); err != nil {
 		return Plan{}, err
 	}
@@ -78,7 +78,7 @@ func Open(identities []*age.X25519Identity, source copyinventory.ExportPlan, tar
 	if len(requirements) == 0 || !requirements[0].Scope.Equal(target.Scope) || !s.Scope.Equal(target.Scope) || fingerprint != s.TargetFingerprint || requirements[0].InventoryFingerprint != s.InventoryFingerprint {
 		return Plan{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, id := range identities {
 		if id != nil && id.Recipient().String() == s.KeyID {
 			matching = append(matching, id)

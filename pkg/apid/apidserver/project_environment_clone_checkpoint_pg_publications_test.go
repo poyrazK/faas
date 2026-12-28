@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -50,8 +50,8 @@ func checkpointPgPublicationFixture(t *testing.T) (*cloneCoordinatorFixture, *ch
 	if err != nil {
 		t.Fatal(err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return d.key.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return d.keys }
+	setSecretRecipient = func() *agekey.Recipient { return d.key.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return d.keys }
 	oldHMAC := hostHMACKey
 	hostHMACKey = func() []byte { return []byte("checkpoint-publication-test-key") }
 	t.Cleanup(func() { hostHMACKey = oldHMAC })

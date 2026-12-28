@@ -52,6 +52,10 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxCheckoutTimeout)
 	defer cancel()
 	id := r.PathValue("id")
+	// A checkout puts code where the session's processes run it.
+	if _, ok := h.executionSandbox(w, r, acct, "sandbox.checkout"); !ok {
+		return
+	}
 	result, prob := h.checkout(ctx, acct, id, req, CanAccessLinkedApp(r, acct), r.Header.Get("Idempotency-Key"))
 	if prob != nil {
 		api.WriteProblem(w, prob)

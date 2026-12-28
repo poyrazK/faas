@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/bindingprobe"
@@ -80,7 +80,7 @@ func candidateObjectStorageCanary(ctx context.Context, prefix, mode string, gete
 // deliveries are opened and fingerprinted the same way, and its credentials
 // URL must name the guest endpoint for its bucket; the runtime probe checks
 // the credentials themselves.
-func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities []*age.X25519Identity, hmacKey []byte,
+func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities []*agekey.Identity, hmacKey []byte,
 	canary objectStorageCanary, read restoredObjectCanary, c state.EnvironmentQualificationObjectStorageCheck) error {
 	if len(identities) == 0 || len(hmacKey) == 0 {
 		return errCandidateObjectStorageUnavailable
@@ -124,7 +124,7 @@ func candidateObjectStorageKeyless(c state.EnvironmentQualificationObjectStorage
 	return false
 }
 
-func verifyKeylessCandidateObjectStorage(identities []*age.X25519Identity, hmacKey []byte, c state.EnvironmentQualificationObjectStorageCheck) error {
+func verifyKeylessCandidateObjectStorage(identities []*agekey.Identity, hmacKey []byte, c state.EnvironmentQualificationObjectStorageCheck) error {
 	allowed := map[string]bool{}
 	for _, suffix := range api.ObjectStorageKeylessBindingSuffixes {
 		allowed[c.Prefix+suffix] = true
@@ -150,13 +150,13 @@ func verifyKeylessCandidateObjectStorage(identities []*age.X25519Identity, hmacK
 // openCandidateObjectStorageDeliveries opens each delivery with the host
 // identities and requires its fingerprint; a delivery outside allowed means
 // the binding changed.
-func openCandidateObjectStorageDeliveries(identities []*age.X25519Identity, hmacKey []byte, secrets []state.EnvironmentQualificationObjectStorageSecret, allowed map[string]bool) (map[string]string, error) {
+func openCandidateObjectStorageDeliveries(identities []*agekey.Identity, hmacKey []byte, secrets []state.EnvironmentQualificationObjectStorageSecret, allowed map[string]bool) (map[string]string, error) {
 	values := make(map[string]string, len(allowed))
 	for _, s := range secrets {
 		if !allowed[s.Key] {
 			return nil, errCandidateObjectStorageChanged
 		}
-		var matching []*age.X25519Identity
+		var matching []*agekey.Identity
 		for _, id := range identities {
 			if id != nil && id.Recipient().String() == s.Kid {
 				matching = append(matching, id)

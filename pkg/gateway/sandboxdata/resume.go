@@ -128,8 +128,9 @@ func markAnswered(st *callState) {
 	}
 }
 
-// resume waits for the call's session to run on a VM other than old's and
-// returns its claims, or the problem to answer. missed is the problem the
+// resume waits for the call's session to run again and returns its claims
+// (the placement old named, when it resumed in place), or the problem to
+// answer. missed is the problem the
 // call met (nil when the token named no VM at all: then apid failing to
 // answer is the retryable 409 sandbox_not_ready such a call always got, not
 // a 404 that would make a client give up on a live session).
@@ -168,9 +169,8 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 			return sandboxtoken.Claims{}, missed
 		}
 		if st.link != "" && res.NodeID != "" && res.InstanceID != "" {
-			if res.NodeID == old.NodeID && res.InstanceID == old.InstanceID {
-				return sandboxtoken.Claims{}, missed
-			}
+			// The same placement is a session resumed in place as often
+			// as one that never left (see the token case below).
 			c := old
 			c.NodeID, c.InstanceID = res.NodeID, res.InstanceID
 			st.claims = &c
@@ -181,11 +181,13 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 			if err != nil || !c.Placed() || c.SandboxID != old.SandboxID {
 				return sandboxtoken.Claims{}, missed
 			}
-			if c.NodeID == old.NodeID && c.InstanceID == old.InstanceID {
-				// The session runs where the token said: the miss was not
-				// a move.
-				return sandboxtoken.Claims{}, missed
-			}
+			// A fresh token naming the placement the call just missed is
+			// not "no move": a session keeps its instance name for life and
+			// resumes on the node that holds its capture, so a resume in
+			// place looks exactly like this (prod 2026-12-23: every such
+			// call resumed its session and was answered 404). The caller
+			// runs the call there once more; a second miss keeps the
+			// original answer.
 			st.token, st.claims = res.Token, &c
 			st.w.Header().Set(api.SandboxTokenHeader, res.Token)
 			st.w.Header().Set(api.SandboxTokenExpiresHeader, c.ExpiresAt.UTC().Format(time.RFC3339))

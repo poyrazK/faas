@@ -129,7 +129,10 @@ func TestWakeAgentRunRejectsIncompleteRequests(t *testing.T) {
 		"no base":     func(r *AgentRunWakeRequest) { r.BaseKey = "" },
 		"no layer":    func(r *AgentRunWakeRequest) { r.LayerKey = "" },
 		"no memory":   func(r *AgentRunWakeRequest) { r.MemSizeMiB = 0 },
-		"bad relay":   func(r *AgentRunWakeRequest) { r.Relay = &AgentRunRelay{RunID: "run-1"} },
+		"image and snapshot": func(r *AgentRunWakeRequest) {
+			r.ImageKey, r.Snapshot = "apps/sbt-a/x.ext4", &Snapshot{Networkless: true}
+		},
+		"bad relay": func(r *AgentRunWakeRequest) { r.Relay = &AgentRunRelay{RunID: "run-1"} },
 	} {
 		req := full
 		mutate(&req)

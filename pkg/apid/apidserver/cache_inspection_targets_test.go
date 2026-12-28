@@ -13,15 +13,16 @@ import (
 	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type cacheInspectionRosterTestStore struct {
-	*state.MemStore // teststorecheck:allow for the optional cache inspection roster reader
-	stable          bool
+	MemStore *state.MemStore
+	stable   bool
 }
 
 func (s *cacheInspectionRosterTestStore) ReadCacheInspectionRoster(ctx context.Context) (state.CacheInspectionRoster, error) {
-	nodes, err := s.ActiveComputeNodes(ctx)
+	nodes, err := s.MemStore.ActiveComputeNodes(ctx)
 	return state.CacheInspectionRoster{Generation: 4, Stable: s.stable, Nodes: nodes}, err
 }
 
@@ -49,7 +50,7 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 		if node.role != "" {
 			role = &node.role
 		}
-		saved, err := store.UpsertComputeNodeFromOperator(ctx, state.ComputeNode{
+		saved, err := store.MemStore.UpsertComputeNodeFromOperator(ctx, state.ComputeNode{
 			Name: node.name, Role: role, GatewayTargetURL: &node.target, TargetURL: "tcp://" + node.name + ":50051",
 			VPCPUs: 4, MemMB: 8192, MaxConcurrency: 16, AdmissionCeilingMB: 4096,
 		})
@@ -57,14 +58,14 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 			t.Fatalf("upsert %s: %v", node.name, err)
 		}
 		if !node.active {
-			if err := store.SetComputeNodeActive(ctx, saved.ID, false); err != nil {
+			if err := store.MemStore.SetComputeNodeActive(ctx, saved.ID, false); err != nil {
 				t.Fatal(err)
 			}
 		} else if node.target != "" {
 			ids = append(ids, saved.ID)
 		}
 	}
-	s := newServer(store, nil, "gregale.dev", nil).WithGatewaydControlFromRegistry(true)
+	s := newServer(statetest.NewMem(store), nil, "gregale.dev", nil).WithGatewaydControlFromRegistry(true)
 	roster, err := s.cacheInspectionTargets(ctx)
 	if !errors.Is(err, errCacheInspectionRosterSettling) || len(roster.targets) != 0 {
 		t.Fatalf("unsettled roster became eligible: %+v, %v", roster, err)

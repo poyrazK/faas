@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -22,7 +22,7 @@ import (
 
 func TestMCPReadinessPagerDutyAcknowledgementIsolation(t *testing.T) {
 	store := state.NewMemStore()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestMCPReadinessPagerDutyAcknowledgementIsolation(t *testing.T) {
 	}
 	a, b := seed("ack-isolation-a", strings.Repeat("s", 32)), seed("ack-isolation-b", strings.Repeat("t", 32))
 	h := mcpreadiness.New(store, nil, nil)
-	h.AccountIdentities = func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	h.AccountIdentities = func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/webhooks/mcp-readiness/pagerduty/{id}", h.PagerDutyAcknowledgementWebhook)
 	post := func(receiver, target fixture, key, eventID string) int {

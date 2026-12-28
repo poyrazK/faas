@@ -18,13 +18,9 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
-
-// dockerFilesPrewarm reads the engine's binaries, and starts nothing.
-const dockerFilesPrewarm = `cat /usr/local/bin/dockerd /usr/local/bin/containerd /usr/local/bin/containerd-shim-runc-v2 /usr/local/bin/runc /usr/local/bin/docker > /dev/null`
 
 func TestMetalSandboxPrewarmBench(t *testing.T) {
 	kernel := os.Getenv("FAAS_TEST_KERNEL")
@@ -53,28 +49,6 @@ func TestMetalSandboxPrewarmBench(t *testing.T) {
 	machine := func(id string, ramMB int, network string) SandboxWakeRequest {
 		return SandboxWakeRequest{Instance: id, SandboxID: id + "-session", AccountID: "acct-sandbox", Plan: api.PlanPro, BaseKey: base, LayerKey: layer,
 			VcpuCount: 2, MemSizeMiB: ramMB, CPUMillicores: 2000, Network: network}
-	}
-	// captureAfter is CaptureSandboxSnapshot with prewarm in place of the
-	// shape's own.
-	captureAfter := func(req SandboxWakeRequest, name, prewarm string) *Snapshot {
-		req.warmCapture = true
-		if _, err := m.WakeSandbox(ctx, req); err != nil {
-			t.Fatalf("%s: capture boot: %v", name, err)
-		}
-		defer func() { _ = m.Destroy(ctx, req.Instance) }()
-		if err := vmm.WaitSandboxReady(ctx, req.Instance, agentRunReadyWindow); err != nil {
-			t.Fatal(err)
-		}
-		if out, code := rootExec(t, m, req.Instance, req.SandboxID, prewarm); code != 0 {
-			t.Fatalf("%s: prewarm exit %d: %s", name, code, out)
-		}
-		key := state.SnapshotCaptureMemKey("sandbox-prewarm-bench", "", name)
-		vmstate := state.SnapshotVMStateKey(state.Snapshot{StorageKey: key})
-		info, err := m.WarmSnapshot(ctx, req.Instance, SnapshotSpec{StorageKey: key, VMStateStorageKey: vmstate})
-		if err != nil {
-			t.Fatalf("%s: capture: %v", name, err)
-		}
-		return &Snapshot{StorageKey: key, VMStateStorageKey: vmstate, FCVersion: os.Getenv("FAAS_TEST_FC_VERSION"), MemBytes: info.MemBytes}
 	}
 	capture := func(req SandboxWakeRequest, name string) *Snapshot {
 		snap, _, err := m.CaptureSandboxSnapshot(ctx, SandboxCapture{Namespace: "sandbox-prewarm-bench", CaptureID: name, Wake: req})
@@ -131,6 +105,6 @@ func TestMetalSandboxPrewarmBench(t *testing.T) {
 			return r
 		}
 		bench("docker", shape, []*variant{{name: "cold"}, {name: "plain snapshot", snap: capture(machine("sbx-pw-dplain", 1024, api.SandboxNetworkRegistries), "docker-plain")},
-			{name: "docker files snapshot", snap: captureAfter(machine("sbx-pw-dwarm", 1024, api.SandboxNetworkRegistries), "docker-warm", dockerFilesPrewarm)}})
+			{name: "docker snapshot", snap: capture(shape("sbx-pw-dwarm"), "docker-warm")}})
 	})
 }

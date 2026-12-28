@@ -275,6 +275,23 @@ func TestWarmSandboxSnapshotsSurviveARestart(t *testing.T) {
 	}
 }
 
+// A Docker shape is recorded as one: a restarted schedd takes back both it
+// and the same machine's plain shape.
+func TestWarmDockerSnapshotsSurviveARestart(t *testing.T) {
+	docker := warmShape
+	docker.Docker = true
+	fleet := newWarmFleet(t)
+	runner, _ := fleet.start(warmShape, docker)
+	if n := runner.PrewarmSandboxesOnce(t.Context()); n != 4 || fleet.warm.count("ready") != 4 {
+		t.Fatalf("captured %d, recorded %d; want both shapes on both nodes", n, fleet.warm.count("ready"))
+	}
+	runner, _ = fleet.start(warmShape, docker)
+	fleet.settle(runner, 4, false)
+	if n := runner.PrewarmSandboxesOnce(t.Context()); n != 0 {
+		t.Fatalf("captured %d slots again after the restart", n)
+	}
+}
+
 // A release that changes the base: the stale snapshot is captured again in
 // the same pass, and its own objects, never the new capture's, go later.
 func TestStaleWarmSandboxSnapshotsAreCapturedAgain(t *testing.T) {

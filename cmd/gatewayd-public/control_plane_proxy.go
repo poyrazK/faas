@@ -19,17 +19,26 @@ import (
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 )
 
 // controlPlaneProxy keeps the API surface on the control-plane host. App
 // routes continue to the compute gateway, but a compute outage can never turn
 // /v1, dashboard, auth, or health traffic into a gateway 502.
 type controlPlaneProxy struct {
-	target              *url.URL
-	next                http.Handler
-	proxy               *httputil.ReverseProxy
-	githubProxy         *httputil.ReverseProxy
-	mcpProxy            *httputil.ReverseProxy
+	target      *url.URL
+	next        http.Handler
+	proxy       *httputil.ReverseProxy
+	githubProxy *httputil.ReverseProxy
+	mcpProxy    *httputil.ReverseProxy
+	productMCP  *productMCPRoutes
+	// productMCPForward, on a compute edge, takes a product MCP request to
+	// the control plane's edge.
+	productMCPForward http.Handler
+	// agentPages, with agentPageForward on a compute edge, serves the hosts
+	// of sellers' agents pages.
+	agentPages          *agentPageHosts
+	agentPageForward    http.Handler
 	log                 *slog.Logger
 	platformDomain      string
 	trustedIngressCIDRs []netip.Prefix
@@ -65,14 +74,14 @@ func newControlPlaneProxy(rawTarget string, next http.Handler, log *slog.Logger,
 			}
 			req.Out.Header.Set("X-Forwarded-Proto", proto)
 			if !isPlatformSessionHost(req.In.Host, p.platformDomain) {
-				req.Out.Header.Del("Cookie")
+				agentPageRequestCookie(req.In, req.Out.Header)
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			// The outer gatewayd-public middleware owns these headers.
 			httpsec.StripStaticHeaders(resp.Header)
 			if resp.Request != nil && !isPlatformSessionHost(resp.Request.Host, p.platformDomain) {
-				resp.Header.Del("Set-Cookie")
+				agentPageResponseCookie(resp.Request, resp.Header)
 			}
 			// httputil.ReverseProxy copies response headers with Add.
 			// Drop apid's copy so the edge's already-stamped value is
@@ -223,6 +232,10 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Set(api.RequestIDHeader, requestID)
 	w.Header().Set(api.RequestIDHeader, requestID)
 
+	if p.serveAgentPage(w, r) {
+		return
+	}
+
 	// githubd is loopback-only on the control-plane host. Route the exact
 	// public webhook endpoint here before the generic compute data plane; app
 	// and custom-domain workloads may still own the same path on their hosts.
@@ -234,6 +247,9 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.mcpProxy != nil && isMCPBridgePath(r.URL.Path) && isAPIHost(r.Host, p.platformDomain) {
 		p.mcpProxy.ServeHTTP(w, r)
+		return
+	}
+	if p.serveProductMCP(w, r) {
 		return
 	}
 	// Prometheus consumes this registry-backed service-discovery endpoint only
@@ -258,6 +274,12 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// robots.txt.
 	if r.URL.Path == "/robots.txt" && isAPIHost(r.Host, p.platformDomain) {
 		serveAPIHostRobots(w, r)
+		return
+	}
+	// ADR-20261226130000: the key directory of Gregale's signed browser
+	// requests. On any other host the path belongs to the app.
+	if r.URL.Path == webbotauth.DirectoryPath && isAPIHost(r.Host, p.platformDomain) {
+		p.proxy.ServeHTTP(w, r)
 		return
 	}
 	if r.URL.Path == apid.ApidRootHealthz || r.URL.Path == apid.ApidRootReadyz {

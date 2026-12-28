@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
@@ -23,7 +22,7 @@ func TestManagedExecutionWorkflowContinuesFromDurableRunReceipts(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	request := api.CreateManagedExecutionWorkflowRequest{
 		WorkflowID: "managed-disconnect-test", Version: "v1",
@@ -132,7 +131,7 @@ func TestManagedExecutionWorkflowFansOutAndCollectsDependencyResults(t *testing.
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	request := api.CreateManagedExecutionWorkflowRequest{
 		WorkflowID: "managed-dag-test", Version: "v1", MaxParallelSteps: 2,
@@ -204,7 +203,7 @@ func TestManagedExecutionWorkflowFansOutAndCollectsDependencyResults(t *testing.
 	if err != nil || runClaim.ID != join.ID {
 		t.Fatalf("claim fan-in Run = %q, %v; want %q", runClaim.ID, err, join.ID)
 	}
-	decoded, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +234,7 @@ func TestManagedExecutionWorkflowEnforcesResultSchemaBeforeFanIn(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	request := api.CreateManagedExecutionWorkflowRequest{
 		WorkflowID: "managed-contract-dag", Version: "v1", MaxParallelSteps: 2,
@@ -304,7 +303,7 @@ func TestManagedExecutionWorkflowEnforcesResultSchemaBeforeFanIn(t *testing.T) {
 	if err != nil || runClaim.ID != join.ID {
 		t.Fatalf("claim result-contract fan-in Run = %q, %v; want %q", runClaim.ID, err, join.ID)
 	}
-	decoded, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +344,7 @@ func TestManagedExecutionWorkflowStagesArtifactFromEarlierStep(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	request := api.CreateManagedExecutionWorkflowRequest{
 		WorkflowID: "managed-artifact-test", Version: "v1",
@@ -401,7 +400,7 @@ func TestManagedExecutionWorkflowStagesArtifactFromEarlierStep(t *testing.T) {
 	if err != nil || !strings.HasSuffix(runClaim.StepLabel, ":review") {
 		t.Fatalf("claim artifact consumer = %q, %v", runClaim.StepLabel, err)
 	}
-	decoded, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +454,7 @@ func TestManagedExecutionWorkflowContinuesIndependentAfterFailure(t *testing.T) 
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	request := api.CreateManagedExecutionWorkflowRequest{
 		WorkflowID: "managed-partial-dag", Version: "v1", MaxParallelSteps: 2,
@@ -514,7 +513,7 @@ func TestManagedExecutionWorkflowContinuesIndependentAfterFailure(t *testing.T) 
 	if err != nil || runClaim.ID != join.ID {
 		t.Fatalf("claim partial-result fan-in Run = %q, %v; want %q", runClaim.ID, err, join.ID)
 	}
-	decoded, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, runClaim.SealedPayload, runClaim.PayloadKID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +543,7 @@ func TestManagedExecutionWorkflowIsKeyFamilyScoped(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	owner := apidserver.CreateRunsOnlyKey(t, e, "managed-workflow-owner")
 	other := apidserver.CreateRunsOnlyKey(t, e, "managed-workflow-other")
@@ -597,7 +596,7 @@ func TestManagedExecutionWorkflowQueueIsBoundedPerAccount(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	previousIdentities := (*apidserver.MfaIdentities)
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { (*apidserver.MfaIdentities) = previousIdentities })
 	requests := make([]api.CreateManagedExecutionWorkflowRequest, 0, state.ExecutionWorkflowManagedMaxActivePerAccount)
 	for i := 0; i < state.ExecutionWorkflowManagedMaxActivePerAccount; i++ {
@@ -625,7 +624,7 @@ func TestManagedExecutionWorkflowQueueIsBoundedPerAccount(t *testing.T) {
 	}
 }
 
-func completeManagedWorkflowRun(t *testing.T, e apidserver.TestEnv, identity *age.X25519Identity, executionID string, result string) {
+func completeManagedWorkflowRun(t *testing.T, e apidserver.TestEnv, identity *agekey.Identity, executionID string, result string) {
 	t.Helper()
 	ctx := context.Background()
 	claim, err := (*e.Store()).ClaimExecution(ctx, "managed-workflow-test", time.Now().UTC().Add(time.Second), time.Minute)
@@ -635,22 +634,22 @@ func completeManagedWorkflowRun(t *testing.T, e apidserver.TestEnv, identity *ag
 	completeManagedWorkflowClaimedRun(t, e, identity, claim, result, `{"ok":true}`)
 }
 
-func completeManagedWorkflowClaimedRun(t *testing.T, e apidserver.TestEnv, identity *age.X25519Identity, claim state.ExecutionClaim, result, expectedInput string) {
+func completeManagedWorkflowClaimedRun(t *testing.T, e apidserver.TestEnv, identity *agekey.Identity, claim state.ExecutionClaim, result, expectedInput string) {
 	completeManagedWorkflowClaimedRunWithStatus(t, e, identity, claim, result, expectedInput, api.ExecutionStatusSucceeded)
 }
 
-func completeManagedWorkflowClaimedRunWithStatus(t *testing.T, e apidserver.TestEnv, identity *age.X25519Identity, claim state.ExecutionClaim, result, expectedInput string, status api.ExecutionStatus) {
+func completeManagedWorkflowClaimedRunWithStatus(t *testing.T, e apidserver.TestEnv, identity *agekey.Identity, claim state.ExecutionClaim, result, expectedInput string, status api.ExecutionStatus) {
 	completeManagedWorkflowClaimedRunWithStatusAndArtifacts(t, e, identity, claim, result, expectedInput, status, nil)
 }
 
-func completeManagedWorkflowClaimedRunWithArtifacts(t *testing.T, e apidserver.TestEnv, identity *age.X25519Identity, claim state.ExecutionClaim, result string, artifacts []api.ExecutionArtifact) {
+func completeManagedWorkflowClaimedRunWithArtifacts(t *testing.T, e apidserver.TestEnv, identity *agekey.Identity, claim state.ExecutionClaim, result string, artifacts []api.ExecutionArtifact) {
 	completeManagedWorkflowClaimedRunWithStatusAndArtifacts(t, e, identity, claim, result, "", api.ExecutionStatusSucceeded, artifacts)
 }
 
-func completeManagedWorkflowClaimedRunWithStatusAndArtifacts(t *testing.T, e apidserver.TestEnv, identity *age.X25519Identity, claim state.ExecutionClaim, result, expectedInput string, status api.ExecutionStatus, artifacts []api.ExecutionArtifact) {
+func completeManagedWorkflowClaimedRunWithStatusAndArtifacts(t *testing.T, e apidserver.TestEnv, identity *agekey.Identity, claim state.ExecutionClaim, result, expectedInput string, status api.ExecutionStatus, artifacts []api.ExecutionArtifact) {
 	t.Helper()
 	ctx := context.Background()
-	decoded, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatal(err)
 	}

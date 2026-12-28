@@ -93,6 +93,12 @@ type Service struct {
 	// UsagePricingEnabled reads the product_control_usage_pricing_enabled
 	// release gate (ADR-20261216100339 amendment 1); nil is off.
 	UsagePricingEnabled func() bool
+	// CustomerMCPEnabled reads the product_control_customer_mcp_enabled
+	// release gate (ADR-20261223083954); nil is off.
+	CustomerMCPEnabled func() bool
+	// Dispatch is the API router, through which the customer MCP server
+	// calls the product's customer routes (ADR-20261223083954).
+	Dispatch http.Handler
 	// SignupEnabled reads the product_control_signup_enabled switch
 	// (ADR-20261022100735); nil is off.
 	SignupEnabled func() bool
@@ -118,6 +124,9 @@ var errPlanPricingUnavailable = fmt.Errorf("%w: plan pricing is not enabled", st
 var errUsagePricingUnavailable = fmt.Errorf("%w: usage pricing is not enabled", state.ErrConflict)
 
 func (s *Service) checkPlanPricing(spec api.ProductCatalogSpec) error {
+	if productcontrol.UsesCustomerMCP(spec) && !s.customerMCPOn() {
+		return errCustomerMCPUnavailable
+	}
 	if productcontrol.UsesUsagePricing(spec) && (s.UsagePricingEnabled == nil || !s.UsagePricingEnabled()) {
 		return errUsagePricingUnavailable
 	}
@@ -517,6 +526,9 @@ func respond(w http.ResponseWriter, value any, err error) {
 		api.WriteProblem(w, api.ErrValidation("invalid product catalog, customer assignment or usage selector"))
 	case errors.Is(err, state.ErrProductTrialUnavailable):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductTrialUnavailable, "Trial unavailable", "the customer has no running trial; a customer gets one trial per app"))
+	case errors.Is(err, errCustomerMCPUnavailable):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductCustomerMCPUnavailable, "Customer MCP server unavailable",
+			"the customer MCP server is released by the operator's product_control_customer_mcp_enabled setting; publish the catalog without its mcp block"))
 	case errors.Is(err, errUsagePricingUnavailable):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductUsagePricingUnavailable, "Usage pricing unavailable",
 			"usage-priced features are released by the operator's product_control_usage_pricing_enabled setting; publish the catalog without them"))

@@ -60,6 +60,18 @@ type SandboxDesktopRunRequest struct {
 	Model         string          `json:"model"`
 	Schema        json.RawMessage `json:"schema,omitempty"`
 	MaxSteps      int             `json:"max_steps,omitempty"`
+	// View and Confirm are a browser session's (ADR-20261223230500 §1).
+	View    string `json:"view,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
+	// Recipe repeats a saved browser run with Inputs; SkipAnswer ends it
+	// after the last step, with no model call (ADR-20261226090000 §3).
+	Recipe     string            `json:"recipe,omitempty"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	SkipAnswer bool              `json:"skip_answer,omitempty"`
+	// Replay is the recipe's steps with the inputs filled in, and
+	// RecipeRevision the revision they are from. apid sets both.
+	Replay         json.RawMessage `json:"-"`
+	RecipeRevision int             `json:"-"`
 }
 
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
@@ -115,6 +127,9 @@ type SandboxDesktopRun struct {
 	Goal          string                  `json:"goal"`
 	IntegrationID string                  `json:"integration_id"`
 	Model         string                  `json:"model"`
+	View          string                  `json:"view,omitempty"`
+	Confirm       string                  `json:"confirm,omitempty"`
+	StartURL      string                  `json:"start_url,omitempty"`
 	Schema        json.RawMessage         `json:"schema,omitempty"`
 	MaxSteps      int                     `json:"max_steps"`
 	Steps         int                     `json:"steps"`
@@ -128,6 +143,8 @@ type SandboxDesktopRun struct {
 	ResultURL     string                  `json:"result_url"`
 	Existing      bool                    `json:"existing,omitempty"`
 	Trace         []SandboxDesktopRunStep `json:"trace,omitempty"`
+	// Recipe is how the repeat of a saved run went.
+	Recipe *SandboxBrowserRunRecipe `json:"recipe,omitempty"`
 }
 
 // SandboxDesktopRunList is GET /v1/sandboxes/{id}/runs, newest first.
@@ -180,6 +197,52 @@ func ValidateSandboxDesktopRunRequest(r *SandboxDesktopRunRequest) string {
 	return ""
 }
 
+// SandboxDesktopOneCallRunRequest is POST /v1/desktop-runs (amendment 7): a
+// run and the desktop session Gregale opens for it and closes when it ends.
+// The session fields are CreateSandboxRequest's.
+type SandboxDesktopOneCallRunRequest struct {
+	SandboxDesktopRunRequest
+	Resolution     string                    `json:"resolution,omitempty"`
+	DesktopProfile *SandboxBrowserProfileRef `json:"desktop_profile,omitempty"`
+	Network        *SandboxNetwork           `json:"network,omitempty"`
+	Locale         string                    `json:"locale,omitempty"`
+	Timezone       string                    `json:"timezone,omitempty"`
+	RAMMB          int                       `json:"ram_mb,omitempty"`
+	Record         bool                      `json:"record,omitempty"`
+	LifetimeS      int                       `json:"lifetime_s,omitempty"`
+	Labels         map[string]string         `json:"labels,omitempty"`
+	// Credentials are typed ones only (use type): the run signs in with
+	// them by name and never reads their values.
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
+}
+
+// ValidateSandboxDesktopOneCallRun says why r is not a run that opens its
+// own desktop, or "". It fills the defaults; the session's shape is checked
+// against the plan when it is admitted.
+func ValidateSandboxDesktopOneCallRun(r *SandboxDesktopOneCallRunRequest) string {
+	switch {
+	case r.View != "" || r.Confirm != "":
+		return "view and confirm go with a browser run"
+	case r.Recipe != "" || len(r.Inputs) > 0 || r.SkipAnswer:
+		return "recipe, inputs and skip_answer go with a browser run"
+	}
+	if problem := ValidateSandboxDesktopRunRequest(&r.SandboxDesktopRunRequest); problem != "" {
+		return problem
+	}
+	if r.Network == nil {
+		r.Network = &SandboxNetwork{}
+	}
+	if r.Network.Mode == "" {
+		r.Network.Mode = SandboxNetworkWeb
+	}
+	for _, c := range r.Credentials {
+		if !c.Typed() {
+			return "a desktop run's credentials are typed ones: set use to " + SandboxCredentialUseType
+		}
+	}
+	return ""
+}
+
 // ErrSandboxDesktopRunUnavailable refuses runs while they are switched off
 // on this installation (§10).
 func ErrSandboxDesktopRunUnavailable() *Problem {
@@ -190,7 +253,7 @@ func ErrSandboxDesktopRunUnavailable() *Problem {
 // ErrSandboxDesktopRunActive refuses a second run, or a driving action, on
 // a session that has an active run (§1, §6).
 func ErrSandboxDesktopRunActive(runID string) *Problem {
-	return NewProblem(http.StatusConflict, CodeSandboxDesktopRunActive, "A run is driving this desktop",
+	return NewProblem(http.StatusConflict, CodeSandboxDesktopRunActive, "A run is driving this session",
 		"run "+runID+" is active on this session; wait for it or cancel it with POST /v1/sandboxes/{id}/runs/"+runID+"/cancel").
 		WithDocs(SandboxDesktopRunsDocsURL)
 }
@@ -204,7 +267,7 @@ func ErrSandboxDesktopRunNotFound() *Problem {
 // ErrSandboxDesktopRunIntegration refuses an integration a run cannot use:
 // not the account's, or not an Anthropic (§3) or OpenAI (amendment 3) one.
 func ErrSandboxDesktopRunIntegration(id, why string) *Problem {
-	return NewProblem(http.StatusUnprocessableEntity, CodeSandboxDesktopRunIntegration, "AI integration cannot run a desktop",
-		"integration_id "+id+" "+why+"; desktop runs use Anthropic's or OpenAI's computer use, so name an Anthropic or OpenAI integration "+
+	return NewProblem(http.StatusUnprocessableEntity, CodeSandboxDesktopRunIntegration, "AI integration cannot drive a run",
+		"integration_id "+id+" "+why+"; runs use Anthropic's or OpenAI's models, so name an Anthropic or OpenAI integration "+
 			"(gregale ai integration list)").WithDocs(SandboxDesktopRunsDocsURL)
 }

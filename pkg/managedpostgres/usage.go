@@ -742,6 +742,18 @@ func (p UsagePolicy) Admit(ctx context.Context, store UsageStore, accountID stri
 // resources remain idempotent in Service.Create; only new reservations are
 // blocked when observations are stale or a ceiling has been reached.
 func (p UsagePolicy) AdmitWithCeilings(ctx context.Context, store UsageStore, accountID string, now time.Time, ceilings UsageCeilings) error {
+	return p.admit(ctx, store, accountID, now, ceilings, false)
+}
+
+// AdmitRestoreWithCeilings is AdmitWithCeilings for a customer's restore. A
+// restore is recovery, so readings that are only late do not refuse it; usage
+// at a ceiling and accounting whose identity is unknown still do
+// (ADR-20261222122624).
+func (p UsagePolicy) AdmitRestoreWithCeilings(ctx context.Context, store UsageStore, accountID string, now time.Time, ceilings UsageCeilings) error {
+	return p.admit(ctx, store, accountID, now, ceilings, true)
+}
+
+func (p UsagePolicy) admit(ctx context.Context, store UsageStore, accountID string, now time.Time, ceilings UsageCeilings, allowLate bool) error {
 	if !p.Enabled {
 		return nil
 	}
@@ -753,7 +765,7 @@ func (p UsagePolicy) AdmitWithCeilings(ctx context.Context, store UsageStore, ac
 	if err != nil {
 		return ErrUnavailable
 	}
-	if snapshot.Stale(p, now.UTC()) {
+	if snapshot.Stale(p, now.UTC()) && (!allowLate || !snapshot.onlyLate(p, now.UTC())) {
 		return ErrUsageStale
 	}
 	if snapshot.Exceeds(p) {

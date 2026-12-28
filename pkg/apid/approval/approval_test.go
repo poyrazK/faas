@@ -350,3 +350,42 @@ func TestLoadReleaseCommandWait(t *testing.T) {
 		})
 	}
 }
+
+type holdStart struct {
+	at   time.Time
+	held bool
+}
+
+func (h holdStart) FirstRolloutHoldAt(context.Context, string, string) (time.Time, bool, error) {
+	return h.at, h.held, nil
+}
+
+// adr: 20261224150000 — a customer stage ends on its requests, so its approval
+// timeout runs from the first recorded wait, not from the stage's start.
+func TestStatusFromStoreCountsFromTheFirstWaitInACustomerStage(t *testing.T) {
+	d := candidate()
+	d.TrafficPercent, d.CanaryPreset = 0, "custom"
+	d.CanaryStages = []byte(`[{"percent":0,"duration":"1h","audience":{"customers":["acme"]}},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]`)
+	asked := d.CanaryStepStartedAt.Add(30 * time.Hour)
+	for _, tc := range []struct {
+		name  string
+		store holdStart
+		now   time.Time
+		want  string
+	}{
+		{"nobody asked yet", holdStart{}, asked, api.ReleaseApprovalStateWaiting},
+		{"just asked", holdStart{asked, true}, asked.Add(59 * time.Minute), api.ReleaseApprovalStateWaiting},
+		{"asked longer than the timeout ago", holdStart{asked, true}, asked.Add(time.Hour), api.ReleaseApprovalStateExpired},
+	} {
+		got, err := StatusFromStore(t.Context(), tc.store, testPolicy(), state.App{ID: "app"}, d, nil, tc.now)
+		if err != nil || got.State != tc.want || (got.ExpiresAt != "") != tc.store.held {
+			t.Errorf("%s: %+v, %v; want %s", tc.name, got, err, tc.want)
+		}
+	}
+	// Any other stage keeps counting from its own start.
+	other := candidate()
+	got, err := StatusFromStore(t.Context(), holdStart{asked, true}, testPolicy(), state.App{ID: "app"}, other, nil, other.CanaryStepStartedAt.Add(time.Hour))
+	if err != nil || got.State != api.ReleaseApprovalStateExpired {
+		t.Fatalf("percentage stage: %+v, %v; want expired", got, err)
+	}
+}

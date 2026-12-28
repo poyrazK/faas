@@ -6,8 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -47,11 +46,11 @@ func TestPostgresMigrateConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	check, err := sealmigrate.CheckConsumer(ctx, store, current, []*age.X25519Identity{previous})
+	check, err := sealmigrate.CheckConsumer(ctx, store, current, []*agekey.Identity{previous})
 	if err != nil || check.Pending < 1 {
 		t.Fatalf("check = %+v, %v; want the credential pending", check, err)
 	}
-	report, err := sealmigrate.MigrateConsumer(ctx, store, current, []*age.X25519Identity{previous})
+	report, err := sealmigrate.MigrateConsumer(ctx, store, current, []*agekey.Identity{previous})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,11 +77,11 @@ func TestPostgresMigrateConsumer(t *testing.T) {
 		[]byte("x"), "age1other"); err != nil || ok {
 		t.Fatalf("stale reseal = %v, %v; want no write", ok, err)
 	}
-	again, err := sealmigrate.MigrateConsumer(ctx, store, current, []*age.X25519Identity{previous})
+	again, err := sealmigrate.MigrateConsumer(ctx, store, current, []*agekey.Identity{previous})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}
-	if after, err := sealmigrate.CheckConsumer(ctx, store, current, []*age.X25519Identity{previous}); err != nil || after.Pending != 0 {
+	if after, err := sealmigrate.CheckConsumer(ctx, store, current, []*agekey.Identity{previous}); err != nil || after.Pending != 0 {
 		t.Fatalf("check after = %+v, %v; want none pending", after, err)
 	}
 }

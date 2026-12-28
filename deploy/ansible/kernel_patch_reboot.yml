@@ -8,7 +8,7 @@
 # protects nothing until each node boots it. Runbook:
 # docs/runbooks/host-kernel-patch.md.
 #
-# Per node: skip if it already runs the target kernel; install the target
+# Per node: skip if it already runs the target kernel and boot flags; install the target
 # kernel while the node still serves; drain it to an empty maintenance hold;
 # reboot; prove the running kernel, cgroup v2, every enabled faas unit and
 # vmmd's runtime base adoption; then return it to service only if it was
@@ -57,9 +57,25 @@
       register: faas_kernel_running_before
       changed_when: false
 
-    - name: Skip a node already running the target kernel
+    # The grub role adds this flag to the boot menu, but only a reboot applies
+    # it, so a node on the target kernel can still need one.
+    - name: Check for a boot flag that waits for a reboot
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if grep -q 'gather_data_sampling=force' /boot/grub/grub.cfg \
+          && ! grep -qw 'gather_data_sampling=force' /proc/cmdline; then
+          echo pending
+        fi
+      args:
+        executable: /bin/bash
+      register: faas_kernel_boot_flag
+      changed_when: false
+
+    - name: Skip a node already running the target kernel and boot flags
       ansible.builtin.meta: end_host
-      when: faas_kernel_running_before.stdout | trim == faas_kernel_target_release
+      when:
+        - faas_kernel_running_before.stdout | trim == faas_kernel_target_release
+        - "'pending' not in faas_kernel_boot_flag.stdout"
 
     # Installing a kernel touches only /boot and /lib/modules; the running
     # kernel and every guest keep going, so do it before the drain to keep the
@@ -182,6 +198,19 @@
           changed_when: false
           failed_when: faas_kernel_running_after.stdout | trim != faas_kernel_target_release
 
+        - name: Require the Gather Data Sampling fix where the boot menu asks for it
+          ansible.builtin.shell: |
+            set -euo pipefail
+            grep -q 'gather_data_sampling=force' /boot/grub/grub.cfg || exit 0
+            state=$(cat /sys/devices/system/cpu/vulnerabilities/gather_data_sampling)
+            case "$state" in
+              "Mitigation: Microcode"*) ;;
+              *) echo "gather_data_sampling is '$state'" >&2; exit 1 ;;
+            esac
+          args:
+            executable: /bin/bash
+          changed_when: false
+
         - name: Require cgroups v2
           ansible.builtin.command:
             argv: [stat, -fc, "%T", /sys/fs/cgroup]
@@ -265,7 +294,7 @@
               cannot start while the node is drained (systemctl reset-failed
               faas-gatewayd-internal faas-gatewayd-public-edge; systemctl restart
               faas-gatewayd-internal faas-gatewayd-public-edge).
-              A re-run skips a node that already runs the target kernel.
+              A re-run skips a node that already runs the target kernel and boot flags.
 
     - name: Return the node to service
       ansible.builtin.command:

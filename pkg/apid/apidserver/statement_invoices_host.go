@@ -5,8 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,7 +39,7 @@ func (h statementInvoicesHost) Audit(ctx context.Context, event, accountID strin
 // SealSecret seals a billing provider key, an account value (ADR
 // 20261022111812).
 func (statementInvoicesHost) SealSecret(namespace string, plaintext []byte, maxBytes int) ([]byte, error) {
-	var legacy *age.X25519Recipient
+	var legacy *agekey.Recipient
 	if mfaRecipient != nil {
 		legacy = mfaRecipient()
 	}

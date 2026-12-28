@@ -132,6 +132,19 @@ type PlatformTenantFeaturesResponse struct {
 	NextChangeAt *time.Time `json:"next_change_at,omitempty"`
 }
 
+// PlatformTenantSelfFeaturesResponse is what the tenant token's tenant has
+// now (GET /v1/platform-tenant-self/features). It lists the features the
+// tenant has and those a plan it may pick would add, never the rest of the
+// owner's catalog or who made a grant.
+type PlatformTenantSelfFeaturesResponse struct {
+	TenantID string `json:"tenant_id"`
+	// Restricted is false when the tenant has every feature.
+	Restricted bool                          `json:"restricted"`
+	Features   []PlatformTenantFeatureAccess `json:"features"`
+	// NextChangeAt is when an assigned plan starts or a grant ends.
+	NextChangeAt *time.Time `json:"next_change_at,omitempty"`
+}
+
 const platformTenantFeaturesPath = "/v1/account/platform-tenant-features"
 
 // ListPlatformTenantFeatures lists the feature catalog.
@@ -184,6 +197,12 @@ func (c *Client) DeletePlatformTenantFeatureRoute(ctx context.Context, app, rout
 func (c *Client) GetPlatformTenantFeatures(ctx context.Context, tenantID string) (PlatformTenantFeaturesResponse, error) {
 	var out PlatformTenantFeaturesResponse
 	return out, c.do(ctx, "GET", "/v1/account/platform-tenants/"+url.PathEscape(tenantID)+"/features", nil, &out)
+}
+
+// GetPlatformTenantSelfFeatures reads what the tenant token's tenant has now.
+func (c *Client) GetPlatformTenantSelfFeatures(ctx context.Context) (PlatformTenantSelfFeaturesResponse, error) {
+	var out PlatformTenantSelfFeaturesResponse
+	return out, c.do(ctx, "GET", "/v1/platform-tenant-self/features", nil, &out)
 }
 
 func platformTenantFeatureGrantPath(tenantID, key string) string {

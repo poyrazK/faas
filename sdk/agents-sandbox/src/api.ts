@@ -9,6 +9,9 @@ export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 /** A session as the API shows it. */
 export type SandboxView = {
   id: string;
+  name?: string;
+  /** A get_or_create answered with a session that was already open. */
+  reused?: boolean;
   state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   kind: string;
   preset: string;
@@ -39,6 +42,8 @@ export type SandboxPortView = {
   /** The port's public TCP port and its host:port, when it holds one. */
   tcp_public_port?: number;
   tcp_address?: string;
+  /** The only client addresses the port answers, when it is restricted. */
+  allowed_ips?: string[];
 };
 
 /** An RFC 7807 problem from the API. */

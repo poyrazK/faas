@@ -5,10 +5,10 @@ import (
 	"context"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -33,7 +33,7 @@ func readCloneVerificationAttemptsTx(ctx context.Context, tx pgx.Tx, original Pr
 		v.Sealed = copycontents.SealedMatch{}
 		a := ProjectEnvironmentClonePostgresVerificationAttempt{ProjectEnvironmentClonePostgresVerification: v, Attempt: int32(r.Attempt), PreviousVerificationID: pgUUIDString(r.PreviousVerificationID),
 			PreviousOpenedAt: r.PreviousOpenedAt.Time, PreviousClosedAt: r.PreviousClosedAt.Time, WindowOpenedAt: r.WindowOpenedAt.Time, FailedAt: r.FailedAt.Time, TargetDatabaseOID: uint32(r.TargetDatabaseOid.Int64)}
-		key, keyErr := age.ParseX25519Recipient(a.KeyID)
+		key, keyErr := agekey.ParseRecipient(a.KeyID)
 		if int(a.Attempt) != n+1 || pgUUIDString(r.OriginalVerificationID) != original.VerificationID || !validCloneCredentialSourceID(a.VerificationID) || owners[a.VerificationID] ||
 			keyErr != nil || key.String() != a.KeyID || a.ReservedBytes < 1 || a.ReservedBytes > api.PostgresCopyVerificationCiphertextMaxBytes || !r.CreatedAt.Valid ||
 			a.CreatedAt.Before(original.CreatedAt) || r.RequestStartedAt.Valid && a.RequestStartedAt.Before(a.CreatedAt) {

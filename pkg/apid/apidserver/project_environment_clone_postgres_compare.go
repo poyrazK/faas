@@ -3,9 +3,9 @@ package apidserver
 import (
 	"context"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -17,7 +17,7 @@ import (
 // and complete provider postchecks precede persistence of the first sealed match.
 func (s *server) projectEnvironmentClonePostgresCompare(ctx context.Context, source capturedProjectEnvironmentDatabasePlan, bootstrap copyarchive.RestoreTarget,
 	request managedpostgres.SnapshotCopyTargetDatabaseSQLRequest, manifest copycontents.Manifest, actual copyarchive.RestoreTarget, owner, imported uuid.UUID, attempt int32,
-	recipient *age.X25519Recipient, identities []*age.X25519Identity, cfg copycontents.Config, authorize copyroles.Authorize, access copydatabases.VerificationTarget,
+	recipient *agekey.Recipient, identities []*agekey.Identity, cfg copycontents.Config, authorize copyroles.Authorize, access copydatabases.VerificationTarget,
 	persist func(context.Context, copycontents.SealedMatch) (copycontents.SealedMatch, error)) (copycontents.RetainedMatch, error) {
 	var zero copycontents.RetainedMatch
 	if err := s.authorizeProjectEnvironmentClonePostgresRead(ctx, cfg); err != nil {

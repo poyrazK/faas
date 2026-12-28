@@ -33,6 +33,17 @@ export interface FunctionQueueBindingConfig {
   enabled?: boolean;
 }
 
+/**
+ * What a function adds to its runtime's base image. Both parts run as root
+ * when the function is built, before your code is copied in.
+ */
+export interface FunctionImageConfig {
+  /** System packages, such as `ffmpeg` or `name=version`. */
+  packages?: string[];
+  /** Shell commands, run in order after the packages. */
+  run?: string[];
+}
+
 /** An event subscription delivering to the function. */
 export interface FunctionEventTriggerConfig {
   source: string;
@@ -58,6 +69,8 @@ export interface FunctionConfig {
   minInstances?: number;
   /** Requests one worker serves at once (function_concurrency). */
   concurrency?: number;
+  /** System packages and commands added to the runtime's base image. */
+  image?: FunctionImageConfig;
   env?: Record<string, string>;
   pruneEnv?: boolean;
   /** Secret names whose values are read from your environment at deploy. */

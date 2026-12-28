@@ -211,6 +211,7 @@ func applyAppLifecycle(manifest api.AppManifest, app state.App) api.AppManifest 
 		cfg := *app.Manifest.Tracing
 		manifest.Tracing = &cfg
 	}
+	manifest.IssueCapture = app.Manifest.IssueCapture
 	manifest.ExecutionMode = app.Manifest.ExecutionMode
 	manifest.RestartPolicy = app.Manifest.RestartPolicy
 	// Compose secrets the main workload reads from /run/secrets

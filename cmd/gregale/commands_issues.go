@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -44,6 +45,12 @@ func cmdIssues(args []string) int {
 	}
 	if len(args) > 0 && (args[0] == "compare-releases" || args[0] == "bulk") {
 		return cmdIssueTriage(args)
+	}
+	if len(args) > 0 && (args[0] == "explain" || args[0] == "explanations") {
+		return cmdIssueExplain(args[0], args[1:])
+	}
+	if len(args) > 0 && slices.Contains([]string{"fix", "fixes", "fix-show", "fix-open-pr"}, args[0]) {
+		return cmdIssueFix(args[0], args[1:])
 	}
 	if len(args) > 0 && args[0] == "source-maps" {
 		return cmdIssueSourceMaps(args[1:])

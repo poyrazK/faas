@@ -3,7 +3,7 @@ package rekey
 import (
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -11,11 +11,11 @@ import (
 // adr: 20261023173624 — re-sealing keeps a runtime secret's account binding;
 // dropping it would hand the envelope to any account again.
 func TestResealKeepsTheAccountBinding(t *testing.T) {
-	previous, err := age.GenerateX25519Identity()
+	previous, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,12 +32,12 @@ func TestResealKeepsTheAccountBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := &Replayer{active: current.Recipient(), identities: []*age.X25519Identity{current, previous}, currentKid: current.Recipient().String()}
+		r := &Replayer{active: current.Recipient(), identities: []*agekey.Identity{current, previous}, currentKid: current.Recipient().String()}
 		out, err := r.resealEnvelope(state.SecretRekeyEnvelope{Key: "DB_URL", Kid: previous.Recipient().String(), Ciphertext: blob})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		env, got, err := secretbox.OpenMultiBound([]*age.X25519Identity{current}, out.Ciphertext)
+		env, got, err := secretbox.OpenMultiBound([]*agekey.Identity{current}, out.Ciphertext)
 		if err != nil || env["DB_URL"] != "postgres://owner" {
 			t.Fatalf("%s: re-sealed envelope = %v, %v", name, env, err)
 		}

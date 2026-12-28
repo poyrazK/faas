@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -82,12 +82,12 @@ func TestRoleSeedPlanRequiresEveryExactDispositionAndDeepCopiesPrivateCatalogue(
 	if after, _ = p.PrivatePayloadForSealing(); string(before) != string(after) {
 		t.Fatal("mutable disposition aliases private plan")
 	}
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	sealed, err := Seal(key.Recipient(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Open([]*age.X25519Identity{key}, f.sourcePlan, f.pins, sealed); err != nil {
+	if _, err = Open([]*agekey.Identity{key}, f.sourcePlan, f.pins, sealed); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = Prepare(t.Context(), f.target, Plan{}, allow); !errors.Is(err, pgerrors.ErrInvalid) {
@@ -98,8 +98,8 @@ func TestRoleSeedPlanRequiresEveryExactDispositionAndDeepCopiesPrivateCatalogue(
 func TestRoleSeedSealingRejectsKeyScopeNamespaceEnvelopeAndSourceRebasing(t *testing.T) {
 	f := newFixture(t)
 	p := f.plan(t)
-	key, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
+	other, _ := agekey.GenerateClassicIdentity()
 	sealed, err := Seal(key.Recipient(), p)
 	if err != nil {
 		t.Fatal(err)
@@ -119,12 +119,12 @@ func TestRoleSeedSealingRejectsKeyScopeNamespaceEnvelopeAndSourceRebasing(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			s := sealed
 			tc.edit(&s)
-			if _, err := Open([]*age.X25519Identity{other, key}, f.sourcePlan, f.pins, s); !errors.Is(err, tc.want) {
+			if _, err := Open([]*agekey.Identity{other, key}, f.sourcePlan, f.pins, s); !errors.Is(err, tc.want) {
 				t.Fatalf("substituted private receipt: %v", err)
 			}
 		})
 	}
-	if _, err = Open([]*age.X25519Identity{other}, f.sourcePlan, f.pins, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
+	if _, err = Open([]*agekey.Identity{other}, f.sourcePlan, f.pins, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatalf("missing original key: %v", err)
 	}
 	raw, err := p.PrivatePayloadForSealing()
@@ -171,7 +171,7 @@ func TestRoleSeedSealingRejectsKeyScopeNamespaceEnvelopeAndSourceRebasing(t *tes
 			s.Ciphertext = cipher
 			h := sha256.Sum256(cipher)
 			s.CiphertextSHA256 = hex.EncodeToString(h[:])
-			_, err = Open([]*age.X25519Identity{key}, f.sourcePlan, f.pins, s)
+			_, err = Open([]*agekey.Identity{key}, f.sourcePlan, f.pins, s)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("invalid private payload accepted: %v", err)
 			}
@@ -182,7 +182,7 @@ func TestRoleSeedSealingRejectsKeyScopeNamespaceEnvelopeAndSourceRebasing(t *tes
 		t.Fatal(err)
 	}
 	f.refreshSource(t)
-	if _, err = Open([]*age.X25519Identity{key}, f.sourcePlan, f.pins, sealed); !errors.Is(err, pgerrors.ErrConflict) {
+	if _, err = Open([]*agekey.Identity{key}, f.sourcePlan, f.pins, sealed); !errors.Is(err, pgerrors.ErrConflict) {
 		t.Fatalf("today's source rebased the original role plan: %v", err)
 	}
 	var first, second copyinventory.RoleCatalogue

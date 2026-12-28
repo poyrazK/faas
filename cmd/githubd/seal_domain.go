@@ -3,8 +3,7 @@ package main
 import (
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -22,7 +21,7 @@ const (
 type sourceSealDomain struct {
 	// identities are the domain identity and its previous twin; nil until
 	// the seal_domains role stages the domain.
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 	mode       sealdomain.WriteMode
 }
 
@@ -49,10 +48,10 @@ func (d sourceSealDomain) staged() bool { return len(d.identities) > 0 }
 // readers returns the identities that open source-domain values: the domain
 // first, then legacy (the fleet and host identities) for values sealed
 // before the domain.
-func (d sourceSealDomain) readers(legacy ...*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(d.identities)+len(legacy))
+func (d sourceSealDomain) readers(legacy ...*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(d.identities)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), d.identities...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), d.identities...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}
@@ -65,8 +64,8 @@ func (d sourceSealDomain) readers(legacy ...*age.X25519Identity) []*age.X25519Id
 // recipients returns who githubd seals install tokens to under the write
 // mode: the fleet recipient until the domain is staged, then the domain and
 // the fleet recipient, then the domain alone.
-func (d sourceSealDomain) recipients(fleet *age.X25519Recipient) ([]*age.X25519Recipient, error) {
-	var domain *age.X25519Recipient
+func (d sourceSealDomain) recipients(fleet *agekey.Recipient) ([]*agekey.Recipient, error) {
+	var domain *agekey.Recipient
 	if d.staged() {
 		domain = d.identities[0].Recipient()
 	}

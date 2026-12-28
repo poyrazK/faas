@@ -88,7 +88,7 @@ func validateExecutionWorkflowJobParams(params CreateExecutionWorkflowJobParams)
 	}
 	if params.StepCount < 1 || params.StepCount > api.ExecutionWorkflowManagedMaxSteps ||
 		len(params.SealedPlan) == 0 || len(params.SealedPlan) > api.ExecutionWorkflowManagedPlanMaxBytes+64*1024 ||
-		strings.TrimSpace(params.PayloadKID) == "" || len(params.PayloadKID) > 255 || params.CreatedAt.IsZero() {
+		strings.TrimSpace(params.PayloadKID) == "" || len(params.PayloadKID) > api.AgeRecipientMaxBytes || params.CreatedAt.IsZero() {
 		return fmt.Errorf("%w: invalid encrypted workflow plan metadata", ErrExecutionInvalid)
 	}
 	return nil

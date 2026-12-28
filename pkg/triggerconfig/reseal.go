@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -29,7 +28,7 @@ const (
 // delivery seal domain alone (ADR 20261022111812, step 3). legacy are the
 // fleet and host identities. A credential stored in plaintext before
 // sealing is sealed too. Only ResealWrite returns a config to store.
-func Reseal(kind api.TriggerKind, raw json.RawMessage, domain *age.X25519Identity, legacy []*age.X25519Identity) (json.RawMessage, ResealStatus, error) {
+func Reseal(kind api.TriggerKind, raw json.RawMessage, domain *agekey.Identity, legacy []*agekey.Identity) (json.RawMessage, ResealStatus, error) {
 	if domain == nil {
 		return nil, ResealFailed, errors.New("triggerconfig: reseal needs the domain identity")
 	}
@@ -40,10 +39,10 @@ func Reseal(kind api.TriggerKind, raw json.RawMessage, domain *age.X25519Identit
 	}
 	// Opening with no identity succeeds only when nothing is sealed.
 	if !hasPlain && (opens(kind, raw, nil) ||
-		opens(kind, raw, []*age.X25519Identity{domain}) && (len(legacy) == 0 || !opens(kind, raw, legacy))) {
+		opens(kind, raw, []*agekey.Identity{domain}) && (len(legacy) == 0 || !opens(kind, raw, legacy))) {
 		return nil, ResealCurrent, nil
 	}
-	all := append([]*age.X25519Identity{domain}, legacy...)
+	all := append([]*agekey.Identity{domain}, legacy...)
 	if !opens(kind, raw, all) {
 		return nil, ResealFailed, nil
 	}
@@ -51,7 +50,7 @@ func Reseal(kind api.TriggerKind, raw json.RawMessage, domain *age.X25519Identit
 	if err != nil {
 		return nil, ResealFailed, err
 	}
-	sealed, err := Seal(kind, opened, []*age.X25519Recipient{domain.Recipient()})
+	sealed, err := Seal(kind, opened, []*agekey.Recipient{domain.Recipient()})
 	if err != nil {
 		return nil, ResealFailed, err
 	}
@@ -59,7 +58,7 @@ func Reseal(kind api.TriggerKind, raw json.RawMessage, domain *age.X25519Identit
 }
 
 // opens reports whether every sealed leaf of raw opens with ids.
-func opens(kind api.TriggerKind, raw json.RawMessage, ids []*age.X25519Identity) bool {
+func opens(kind api.TriggerKind, raw json.RawMessage, ids []*agekey.Identity) bool {
 	_, err := Open(kind, raw, ids)
 	return err == nil
 }

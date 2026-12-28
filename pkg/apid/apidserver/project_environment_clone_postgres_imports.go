@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -136,7 +136,7 @@ func (s *server) projectEnvironmentClonePostgresImportWork(ctx context.Context, 
 	if artifact.Backend == nil {
 		return zero, managedpostgres.ErrUnavailable
 	}
-	var identities []*age.X25519Identity
+	var identities []*agekey.Identity
 	for _, id := range accountIdentities() {
 		if id != nil && id.Recipient().String() == a.KeyID {
 			identities = append(identities, id)

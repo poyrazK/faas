@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"io"
 	"os"
@@ -314,8 +314,8 @@ func TestPGClonePostgresImportRealArchiveAndCommittedReceiptRecoveryNeverRepeats
 	f.assertClosed(t, true)
 	gets := f.backend.gets
 	old := mfaIdentities()[0]
-	current, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, old} }
+	current, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, old} }
 	setSecretRecipient = nil
 	previous := x.f.lease
 	if err := f.store.PgStore.ReleaseProjectEnvironmentCloneLease(t.Context(), previous, 0); err != nil {
@@ -569,8 +569,8 @@ func TestPGClonePostgresImportRejectsOriginalInputAndOwnershipChangesBeforeIO(t 
 					t.Fatal(err)
 				}
 			case "original key":
-				other, _ := age.GenerateX25519Identity()
-				mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{other} }
+				other, _ := agekey.GenerateClassicIdentity()
+				mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{other} }
 			case "stale":
 				if err := f.store.PgStore.ReleaseProjectEnvironmentCloneLease(t.Context(), x.f.lease, 0); err != nil {
 					t.Fatal(err)

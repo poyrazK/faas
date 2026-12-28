@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -23,8 +23,8 @@ type OAuthService struct {
 	// Recipients seal workspace tokens, signing secrets and consent flows:
 	// the account seal domain and the fleet recipient while the domain rolls
 	// out (ADR 20261022111812). Identities open them, the domain first.
-	Recipients []*age.X25519Recipient
-	Identities []*age.X25519Identity
+	Recipients []*agekey.Recipient
+	Identities []*agekey.Identity
 }
 type oauthFlowSecret struct {
 	AppID, AccountID, Hash, ConfigHash                       string

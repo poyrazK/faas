@@ -15,6 +15,7 @@ UpdateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "rollout.completed",
     "sandbox.action.finished",
     "sandbox.ended",
+    "sandbox.expiring",
     "sandbox.job.finished",
     "sandbox.paused",
     "sandbox.pipeline.budget_exceeded",
@@ -23,6 +24,7 @@ UpdateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "sandbox.ready",
     "sandbox.recording.finished",
     "sandbox.resumed",
+    "sandbox.run.finished",
     "sandbox.stage.retry_scheduled",
 ]
 
@@ -43,6 +45,7 @@ UPDATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "rollout.completed",
     "sandbox.action.finished",
     "sandbox.ended",
+    "sandbox.expiring",
     "sandbox.job.finished",
     "sandbox.paused",
     "sandbox.pipeline.budget_exceeded",
@@ -51,6 +54,7 @@ UPDATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "sandbox.ready",
     "sandbox.recording.finished",
     "sandbox.resumed",
+    "sandbox.run.finished",
     "sandbox.stage.retry_scheduled",
 }
 

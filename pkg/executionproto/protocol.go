@@ -355,7 +355,7 @@ func (r Request) Validate() error {
 	if r.MaxOutput < api.ExecutionOutputMinBytes || r.MaxOutput > api.ExecutionOutputHardMaxBytes {
 		return fmt.Errorf("%w: max_output_bytes is outside the hard range", ErrInvalidRequest)
 	}
-	if r.NetworkMode != api.ExecutionNetworkNone {
+	if r.NetworkMode != api.ExecutionNetworkNone && r.NetworkMode != api.ExecutionNetworkAllowlist {
 		return fmt.Errorf("%w: network mode %q is not supported", ErrInvalidRequest, r.NetworkMode)
 	}
 	return nil

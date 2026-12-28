@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -24,14 +24,14 @@ const fingerprintPrefix = "GMFP2:"
 type KeyringCodec struct {
 	namespace string
 	legacyID  string
-	keys      map[string]*age.X25519Identity
+	keys      map[string]*agekey.Identity
 	mu        sync.RWMutex
 	activeID  string
 	versioned bool
 	revision  int64
 }
 
-func EncryptionKeyID(identity *age.X25519Identity) string {
+func EncryptionKeyID(identity *agekey.Identity) string {
 	if identity == nil {
 		return ""
 	}
@@ -51,11 +51,11 @@ func validEncryptionKeyID(id string) bool {
 	return true
 }
 
-func NewKeyringCodec(namespace, legacyID string, identities []*age.X25519Identity) (*KeyringCodec, error) {
+func NewKeyringCodec(namespace, legacyID string, identities []*agekey.Identity) (*KeyringCodec, error) {
 	if !validNamespace(namespace) || !validEncryptionKeyID(legacyID) || len(identities) == 0 || len(identities) > api.InternalMailMaxEncryptionKeys {
 		return nil, ErrInvalid
 	}
-	c := &KeyringCodec{namespace: namespace, legacyID: legacyID, keys: map[string]*age.X25519Identity{}, activeID: legacyID}
+	c := &KeyringCodec{namespace: namespace, legacyID: legacyID, keys: map[string]*agekey.Identity{}, activeID: legacyID}
 	for _, identity := range identities {
 		id := EncryptionKeyID(identity)
 		if id == "" || c.keys[id] != nil {

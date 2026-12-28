@@ -32,8 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -99,7 +98,7 @@ func TestEvaluator_FailedDeployments(t *testing.T) {
 		Store:      store,
 		PromQL:     nil, // failed_deployments doesn't touch PromQL
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),
@@ -129,7 +128,7 @@ func TestEvaluator_APIUp_NoSuccessfulInvocationFires(t *testing.T) {
 		Store:      store,
 		PromQL:     nil, // WasInvokedSuccessfullySince is the Postgres path
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil }, // skip dispatch
+		Identity:   func() *agekey.Identity { return nil }, // skip dispatch
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC) },
 		Log:        discardLog(),
@@ -158,7 +157,7 @@ func TestEvaluator_QueueDepth_DegradedSource(t *testing.T) {
 		Store:      store,
 		PromQL:     nil, // queue_depth is PromQL-driven → degraded source
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil }, // skip dispatch
+		Identity:   func() *agekey.Identity { return nil }, // skip dispatch
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC) },
 		Log:        discardLog(),
@@ -209,7 +208,7 @@ func TestEvaluator_B3Metrics(t *testing.T) {
 				Store:      store,
 				PromQL:     prom,
 				Audit:      audit.New(store, discardLog(), nil, "meterd"),
-				Identity:   func() *age.X25519Identity { return ident },
+				Identity:   func() *agekey.Identity { return ident },
 				Dispatcher: dispatch,
 				Now:        func() time.Time { return time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC) },
 				Log:        discardLog(),
@@ -244,7 +243,7 @@ func TestEvaluator_CertExpiry_NoCertificateDoesNotFire(t *testing.T) {
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),

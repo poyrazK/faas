@@ -496,7 +496,9 @@ OpenTelemetry GenAI attributes (`gen_ai.system`, `gen_ai.response.model` and
 A call's usage settles once, keyed by its admission lease: outboundd makes up
 to three 5-second attempts, and a retry after a commit that landed changes
 nothing. `outbound_ai_usage_record_events_total` counts `recorded`, `retried`,
-`state_error` (every attempt failed) and `unavailable` (ADR-1120).
+`state_error` (every attempt failed) and `unavailable` (ADR-1120). When a
+gateway host dies, outboundd later settles its calls at their reservation and
+counts them as `lost` (ADR-20261223121730 amendment 2).
 
 Apps reach these integrations through the app relay below, so stock SDKs work
 with only a base URL:
@@ -566,6 +568,12 @@ assertions with it, and outboundd verifies them against its JWKS (see
   hosting is unaffected.
 
   Single-box hosts set the target to the Unix socket path and need no leaf.
+
+  The target can list several gateways, separated by commas, in order of
+  preference. vmmd uses the first that answers. If none does, it keeps trying
+  for up to 10 seconds, which covers an outboundd restart, and then the app gets
+  `503 outbound_relay_unavailable`. vmmd logs `gateway is not answering` and
+  `gateway answers again` once per change.
 
 Turn on the control plane first, then the compute nodes. Each later run of
 the roles, and the scheduled `pki_renew.yml`, renews a leaf that has less
@@ -1907,10 +1915,13 @@ local development, CI or a notebook (ADR-1431).
 evaluates a route target against the route's first target before any user
 sees it (ADR-1431). It waits for the verdict; `gregale ai evaluate show
 <evaluation-id>` reads it again and `gregale ai evaluate list <route-id>` lists
-a route's evaluations.
+a route's evaluations. `--every 24h` (or `PUT
+/v1/outbound/ai-routes/{route}/evaluation-schedules/{target}`) repeats it on
+newly captured calls (ADR-20261223220000): outboundd starts the due runs, and
+`gregale ai evaluate schedules <route-id>` shows why one paused or was skipped.
 
 - **Samples:** the latest captured calls of the first target's integration
-  (default 20, at most 50):
+  (default 20, at most 200):
   - with a 2xx status and a whole capture;
   - OpenAI chat completions or Responses calls;
   - sent by apps or Runs, not by replays, moderation checks or evaluations.
@@ -1936,9 +1947,10 @@ a route's evaluations.
   | `outbound_ai_evaluation_no_captures` | No sample matched. |
   | `outbound_ai_evaluation_unsupported` | The first target is not an OpenAI or Azure OpenAI integration. |
   | `outbound_ai_evaluation_target_unavailable` | The target's integration is gone. |
+  | `outbound_ai_evaluation_target_changed` | A scheduled run's target changed before it started. |
   | `outbound_ai_evaluation_judge_unavailable` | The judge's integration is gone. |
   | `outbound_ai_evaluation_judge_failed` | More than half the samples got no verdict. |
-  | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes. |
+  | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes, or than its sample size plus 10 minutes when that is longer. |
 - **Cost:** candidate and judge calls run in process through their
   integrations, so caps, rate limits and price lists apply. They appear in
   usage under the caller `evaluation`. Four samples run at a time, and each
@@ -2088,11 +2100,30 @@ server itself. Nothing is written to the read-only agent-base drive.
     `allowed`, `denied`, `budget`, `disabled` or `failed`;
   - `outbound_capability_call_seconds{source}`;
   - `agent_budget_exhausted_total{kind}`;
+  - `agent_memory_runs_total{result}`: finished runs read for facts to remember
+    (ADR-20261224201500), `result` being `kept`, `nothing`, `integration_unavailable`,
+    `call_failed` (tried up to three times) or `bad_answer`. Off unless
+    `faas_agent_memory` is on;
   - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
-    amendment 5).
+    amendment 5);
+  - `outbound_capability_large_results_total{event}`, where event is `kept`,
+    `evicted`, `read` or `missing`, and
+    `outbound_capability_large_result_bytes_total`: large results
+    (amendment 6). Many `evicted` or `missing` events mean the 64 MiB store is
+    too small for the runs in progress.
+- **Large results.** `FAAS_OUTBOUND_AGENT_LARGE_RESULTS=1` on outboundd, set from
+  `faas_agent_large_results`, keeps a result over 16 KiB in memory and lists
+  `gregale_read_result`. Off by default. A restart loses kept results.
 
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.
+
+- **Caller tools** (ADR-20261227160000 §2). `faas_agent_caller_tools` sets
+  `FAAS_OUTBOUND_AGENT_CALLER_TOOLS=1` on outboundd and the matching switch on apid.
+  Off, apid refuses a version with `caller_tools`, and calls of older versions are
+  refused as `disabled`. A held call is lost when outboundd restarts: the run gets an
+  error, and an answer that comes later gets `409`. Calls that expired are in
+  `agent_run_caller_calls` with `answered = false`.
 
 Read a run's refusals:
 
@@ -2316,3 +2347,108 @@ keyboard action per call, the computer-use loop.
 - **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP=1` on outboundd, and
   desktops on apid (`FAAS_SANDBOX_DESKTOP_BASE=1`). The query above lists
   these sessions too.
+
+#### Connections to a seller's own MCP servers (ADR-20261027090017 amendment 1)
+
+An agent version can name MCP servers under `capability_policy.data`. Each
+one is an outbound integration of the account: customer-owned, not an AI
+integration, with a sealed credential, and allowing `POST` to the server's
+path.
+
+```json
+{"data": {"connections": [
+  {"name": "billing", "integration": "<integration ID>", "path": "/mcp",
+   "tools": [{"name": "lookup_invoice", "read_only": true},
+             {"name": "refund"}]}
+]}}
+```
+
+- **Names.** A run calls `billing__lookup_invoice`. Tools the version does
+  not list are not offered. A listed tool the server does not have is hidden.
+- **Modes.** A `read_only` tool is allowed and any other waits for approval,
+  unless the version sets a `mode`. The server's `readOnlyHint` is ignored.
+- **Taint.** Results taint the run unless the connection is `trusted`. A tool
+  not marked `read_only` acts, so a tainted run's call follows `taint_mode`.
+- **What the server receives.** The integration's `Authorization` value,
+  `Gregale-Run`, and `Gregale-Tenant` when the run has a tenant. A run can
+  set none of them.
+- **Limits.** Each call, and each read of a server's tool list, takes one
+  admission from the integration, so its rate, concurrency, daily limit,
+  cooldown and circuit breaker apply. The integration's request timeout
+  bounds the whole exchange, at most 60 seconds. A tool list is reused for
+  60 seconds.
+- **Lost replies.** A call is never repeated. When the reply is lost, the run
+  is told that the call may have happened.
+- **Metrics.** `source="connection"` on `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_CONNECTIONS=1` on outboundd, then on apid.
+  Both are off by default. To stop it, clear outboundd's first: runs lose the
+  tools at once, and stored versions keep their policy.
+
+#### Customers' own sign-ins (ADR-20261027090017 amendment 1)
+
+Under the same switch, a seller registers its OAuth client at a provider and
+sends a customer a link to connect their account. The providers are `linear`,
+`github`, `slack`, `google_drive`, `gmail` and `notion`. **None has been
+signed in to for real yet.** They follow the providers' documents; do not
+turn the switch on before each has passed a live check.
+
+A policy names the provider in place of an integration, and each run uses
+what its own tenant connected:
+
+```json
+{"data": {"connections": [
+  {"name": "tasks", "provider": "linear",
+   "tools": [{"name": "list_issues", "read_only": true}, {"name": "save_issue"}]}
+]}}
+```
+
+1. `POST /v1/oauth-clients` stores the client. `GET /v1/oauth-clients` also
+   returns the `redirect_uri` to register with the provider.
+2. `POST /v1/tenant-connections` returns a link that works once, for 10
+   minutes. The customer sees who asks for what, then signs in.
+3. The browser returns to the seller with `connection_id` and
+   `connection_state`. The seller reads
+   `GET /v1/tenant-connections/{id}` for the outcome: a query can be forged.
+
+The CLI does the same: `gregale agent oauth client list|create|delete` and
+`gregale agent connection list|get|start|revoke`. The client secret is read
+from stdin or a variable, never from an argument.
+
+- **Webhooks.** An account receiver can subscribe to
+  `tenant_connection.connected` and `tenant_connection.reconnect_required`
+  (with the reason). A trigger queues them in the transaction that changes the
+  connection. A link nobody used, a refresh and a revocation send nothing.
+- **Who holds what.** apid seals the client secret and the code to outboundd
+  and cannot open either. outboundd exchanges the code and seals the tokens.
+  Without a sealing identity outboundd logs a warning and exchanges nothing.
+- **A failed sign-in** ends in `reconnect_required` with a reason:
+  `access_denied`, `provider_error`, `provider_rejected`,
+  `scopes_not_granted`, `sign_in_expired`, `exchange_uncertain` (the answer
+  was lost, so the code is not sent again) or `internal_error`.
+  `provider_unreachable` means the code was never taken.
+- **Refresh.** outboundd renews a grant 30 minutes before it expires. When the
+  provider refuses for another reason than the grant (a wrong client secret, a
+  rate limit, no route), the grant is kept and tried again after 5 minutes.
+  `grant_ended`, `scopes_not_granted`, `expired` and `refresh_uncertain` (the
+  answer was lost, and the refresh token may be spent) need a new sign-in.
+- **Suspending** a tenant stops use and refresh at once and keeps the grant.
+- **Revoking**, offboarding the tenant or deleting the account ends the grant.
+  outboundd then tells the provider, and tries for a day. After that the
+  tokens are deleted either way: look for "did not revoke" in its log.
+- **Reconnecting** replaces the earlier grant without revoking it at the
+  provider, because that could end the new one too.
+- **In a run.** Without a connection the provider's tools are not listed, and
+  a call says the customer has to connect. After a 401 outboundd renews the
+  grant once and calls again; concurrent runs share the refresh. A grant
+  connected or renewed within the last minute is not renewed again. The
+  provider gets the token only, not `Gregale-Tenant` or `Gregale-Run`.
+- **Limits.** Providers' calls have no integration to admit them. The run's
+  tool-call budget and the provider's own limits bound them.
+
+| Provider | What the seller has to know |
+|---|---|
+| `github` | For a GitHub App ask for the scope `app_permissions`; for an OAuth App name its scopes. An OAuth App's `repo` covers every repository, writes included |
+| `slack` | The app has to be internal or in the Marketplace |
+| `google_drive`, `gmail` | The OAuth client has to be marked for AI agents. Google ends both with one revocation, so ending one leaves the other's grant and only deletes the tokens here |
+| `notion` | Register the client once at `https://mcp.notion.com/register`; the scope is `default` |

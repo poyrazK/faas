@@ -29,6 +29,12 @@ const localOnlySuffix = ".local"
 // fails rather than falling back to the parent: a node-first write that
 // cannot be cached has nowhere to be.
 func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reader) error {
+	return c.putLocal(ctx, key, r, true)
+}
+
+// putLocal is PutLocal; without pin the entry carries no local-only mark and
+// is an ordinary, evictable one from the start.
+func (c *LocalCacheBackend) putLocal(ctx context.Context, key string, r io.Reader, pin bool) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -66,15 +72,24 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 	delete(c.pending, key)
 	// The mark goes first, so the entry is pinned from the moment it is
 	// visible.
-	if err := os.WriteFile(path+localOnlySuffix, []byte(key), 0o644); err != nil {
-		return fmt.Errorf("storage: cache: put local %q: mark: %w", key, err)
+	if pin {
+		if err := os.WriteFile(path+localOnlySuffix, []byte(key), 0o644); err != nil {
+			return fmt.Errorf("storage: cache: put local %q: mark: %w", key, err)
+		}
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(path + localOnlySuffix)
 		return fmt.Errorf("storage: cache: put local %q: install: %w", key, err)
 	}
 	keep = true
-	c.rememberMemDeltaBaseLocked(key, src)
+	if pin {
+		c.rememberMemDeltaBaseLocked(key, src)
+	} else {
+		if c.nodeOnly == nil {
+			c.nodeOnly = map[string]struct{}{}
+		}
+		c.nodeOnly[cacheEvictionGroup(key)] = struct{}{}
+	}
 	_ = os.Chmod(path, 0o644)
 	_ = os.Remove(path + ".generation")
 	if err := os.WriteFile(metaPath, []byte(c.parentKey(key)), 0o644); err != nil {
@@ -244,6 +259,50 @@ func (b NodeFirstBackend) Get(ctx context.Context, key string) (io.ReadCloser, e
 
 func (b NodeFirstBackend) Delete(ctx context.Context, key string) error {
 	return b.Root.Delete(ctx, key)
+}
+
+// NodeOnlyBackend is the store for artifacts only this node ever reads and
+// can make again, such as a warm sandbox snapshot: a key the root keeps in a
+// node cache is written there as an ordinary, evictable entry and is never
+// uploaded. Any other key, and every read and delete, goes to the root.
+type NodeOnlyBackend struct{ NodeFirstBackend }
+
+// NodeOnly wraps root for node-only writes. ok is false when root keeps key
+// in no node cache, or in one over a local store: that store is on the node
+// already and names the key's path, so its objects have to go to root itself.
+func NodeOnly(root StorageBackend, key string) (backend NodeOnlyBackend, ok bool) {
+	cache, rel, err := CacheBackendForKey(root, key)
+	if err != nil || cache == nil {
+		return NodeOnlyBackend{}, false
+	}
+	if resolver, isLocal := cache.parent.(LocalPathResolver); isLocal {
+		if _, local, err := resolver.LocalPath(rel); err != nil || local {
+			return NodeOnlyBackend{}, false
+		}
+	}
+	return NodeOnlyBackend{NodeFirst(root)}, true
+}
+
+// Holds reports whether this node's cache still has key. A node-only write
+// can be evicted at once when the cache is over its budget.
+func (b NodeOnlyBackend) Holds(key string) bool {
+	cache, rel, err := CacheBackendForKey(b.Root, key)
+	if err != nil || cache == nil {
+		return false
+	}
+	_, ok := cache.localPathWithoutTouch(rel)
+	return ok
+}
+
+func (b NodeOnlyBackend) Put(ctx context.Context, key string, r io.Reader) error {
+	cache, rel, err := CacheBackendForKey(b.Root, key)
+	if err != nil {
+		return err
+	}
+	if cache == nil {
+		return b.Root.Put(ctx, key, r)
+	}
+	return cache.putLocal(ctx, rel, r, false)
 }
 
 // PublishLocal uploads root's local-only entry of key, if it has one.

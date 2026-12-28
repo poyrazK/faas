@@ -201,7 +201,14 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		if len(spec.Steps) == 0 || spec.Steps[0].Name != stage.StepName {
 			return failedStage("sandbox_plan_unavailable"), nil
 		}
-		candidate, err := h.planPipeline(r, acct, store, stage.AppID, spec) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
+		source, err := h.pipelineSource(ctx, store, stage)
+		if errors.Is(err, agentstore.ErrSandboxPipelineSourceGone) {
+			return failedStage("sandbox_source_unavailable"), nil
+		}
+		if err != nil {
+			return pending, err
+		}
+		candidate, err := h.planPipeline(r, acct, store, stage.AppID, spec, source) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
 		if err != nil {
 			if ctx.Err() != nil {
 				return pending, ctx.Err()
@@ -328,6 +335,14 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	input := agentstore.SandboxJobInput{CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef,
 		PipelineDecision: &locked.Decision, SourceSnapshot: pin.Snapshot, TemplateID: pin.TemplateID, TemplateBuild: pin.TemplateBuild,
 		RequestedRevision: stage.Target.Revision, WorkflowStage: &stage.SandboxJobStageLink, PreviousOutputs: outputs}
+	if from := plan.Source; from != nil {
+		input.Concurrency = pullRequestConcurrency(input.Concurrency, from.PullRequestRun())
+		// The link names the stage's dependency cache. A pull request's own
+		// covers every stage, because its files can reach the later ones.
+		if from.Number > 0 || req.Ref == from.HeadSHA {
+			input.PullRequest = &from.SandboxJobPullRequestLink
+		}
+	}
 	_, err = h.admitJob(r, acct, stage.Key(), input)
 	if err == nil || errors.Is(err, agentstore.ErrWorkflowStageInactive) || errors.Is(err, agentstore.ErrSandboxPipelineWaiting) {
 		return pending, nil

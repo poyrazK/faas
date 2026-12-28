@@ -15,8 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -129,7 +128,7 @@ func runHoneytokenPlant(args []string) error {
 func plantHoneytoken(ctx context.Context, store *state.PgStore, o honeytokenPlantOpts, hmacKey []byte) (string, state.Honeytoken, error) {
 	var (
 		app       state.App
-		recipient *age.X25519Recipient
+		recipient *agekey.Recipient
 	)
 	if !o.print {
 		var err error

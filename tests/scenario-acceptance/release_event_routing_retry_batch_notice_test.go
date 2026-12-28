@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -141,7 +141,7 @@ func assertReleaseRoutingWebhook[T any](t *testing.T, pool *pgxpool.Pool, accoun
 		}
 	}))
 	defer receiver.Close()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	mustOutputAssertion(t, err)
 	sealed, err := secretbox.SealBytes(identity.Recipient(), api.AppWebhookSecretNamespace, secret, 1024)
 	mustOutputAssertion(t, err)
@@ -211,7 +211,7 @@ func assertReleaseRoutingWebhook[T any](t *testing.T, pool *pgxpool.Pool, accoun
 			slog.New(slog.NewTextHandler(io.Discard, nil))).WithTick(20 * time.Millisecond)
 		d.Now = func() time.Time { return clock }
 		d.HTTPClient = receiver.Client()
-		d.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+		d.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 		stopped := make(chan error, 1)
 		go func() { stopped <- d.Run(workerCtx) }()
 		defer func() { cancel(); mustOutputAssertion(t, <-stopped) }()

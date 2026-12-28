@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/fleetseal"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -37,8 +37,8 @@ func TestFleetSealInitWritesSecureMatchingPair(t *testing.T) {
 
 func TestValidateFleetAgePairRejectsSubstitution(t *testing.T) {
 	dir := t.TempDir()
-	first, _ := age.GenerateX25519Identity()
-	second, _ := age.GenerateX25519Identity()
+	first, _ := agekey.GenerateClassicIdentity()
+	second, _ := agekey.GenerateClassicIdentity()
 	key := filepath.Join(dir, "fleet.age")
 	pub := filepath.Join(dir, "fleet.age.pub")
 	if err := os.WriteFile(key, []byte(first.String()), 0o400); err != nil {
@@ -86,7 +86,7 @@ func TestLoadFleetSealControlKey(t *testing.T) {
 	if _, err := loadFleetSealControlKey(filepath.Join(dir, "missing.age")); err == nil {
 		t.Fatal("a missing explicit --control-key loaded")
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

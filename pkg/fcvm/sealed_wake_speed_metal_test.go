@@ -19,8 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -107,14 +106,14 @@ func sealedWakeTimes(t *testing.T, mode string, wakes int) []time.Duration {
 		t.Fatal(err)
 	}
 
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	vmm := newMetalVMM(t, 30*time.Second).WithStorage(cache)
 	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, fcVersion, nil, nil)
 	m.WithStorage(cache)
-	m.SetHostIdentities([]*age.X25519Identity{fleet})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	if mode == "sealed-v2-cache" {
 		m.SetSealChunked(true)

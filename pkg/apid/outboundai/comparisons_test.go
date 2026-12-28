@@ -78,7 +78,17 @@ func TestComparisonReleaseGateAndApproval(t *testing.T) {
 	if result.Quote == "" || result.Candidate.Estimate <= 0 || len(c.queued) != 0 {
 		t.Fatalf("preview %+v", result)
 	}
+	// ADR-20261223121730: the preview route estimates and never starts a run.
+	preview := func(status int) {
+		t.Helper()
+		body, _ := json.Marshal(req)
+		if w := serveRoute(svc.PreviewComparison, acct, "POST", route.ID, string(body)); w.Code != status || len(c.queued) != 0 {
+			t.Fatalf("preview: want %d got %d, %d queued: %s", status, w.Code, len(c.queued), w.Body.String())
+		}
+	}
+	preview(200)
 	req.Quote = result.Quote
+	preview(400)
 	req.Budget++
 	send(409)
 	req.Budget--
@@ -105,5 +115,24 @@ func TestComparisonCaptureSelection(t *testing.T) {
 	selectComparisonCaptures(&job, []state.AIComparisonCapture{a, b, {Status: 400}, {Status: 200, Truncated: true}, {Status: 200}})
 	if len(job.Cases) != 1 || job.Cases[0].ID != "b" || len(job.Plan.Eligible) != 2 || len(job.Plan.Excluded) != 3 {
 		t.Fatalf("%+v", job)
+	}
+}
+
+// ADR-20261223123851: the customer's price list does not price Gregale's own
+// models, so estimates refuse them.
+func TestComparisonsAndTrialsRefuseGregaleModels(t *testing.T) {
+	svc, store, acct, _ := newTestService(t)
+	own, supplied := aiIntegration(t, store, acct.ID, api.OutboundAIProviderOpenAI), uuid.NewString()
+	store.SeedOutboundIntegrationOffer(state.OutboundIntegrationOffer{ID: supplied, AccountID: acct.ID, Name: "gregale", OwnerKind: "customer",
+		CredentialSource: "gregale", Enabled: true, AIProvider: api.OutboundAIProviderOpenAI,
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1"}})
+	providers, fail := svc.comparisonProviders(t.Context(), acct.ID)
+	if fail != nil || providers[own] != api.OutboundAIProviderOpenAI || providers[supplied] != "" {
+		t.Fatalf("providers = %v", providers)
+	}
+	for id, want := range map[string]bool{own: false, supplied: true} {
+		if got, err := svc.gregaleSupplied(t.Context(), acct.ID, id); err != nil || got != want {
+			t.Fatalf("%s supplied = %t %v, want %t", id, got, err, want)
+		}
 	}
 }

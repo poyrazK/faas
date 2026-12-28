@@ -1,8 +1,8 @@
 package alerts_test
 
 import (
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -26,7 +26,7 @@ func TestMCPCatalogMonitorAlertsAndRecovery(t *testing.T) {
 	}
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 	now := time.Now().UTC()
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	stats, err := evaluator.RunOnce(t.Context())
 	if err != nil || stats.Fired != 1 {
 		t.Fatalf("fire: %+v %v", stats, err)
@@ -78,7 +78,7 @@ func TestMCPCatalogMonitorUnavailableAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Log: discardLog()})
 	stats, err := evaluator.RunOnce(t.Context())
 	if err != nil || stats.Fired != 1 {
 		t.Fatalf("missing observation not alerted: %+v %v", stats, err)
@@ -109,7 +109,7 @@ func TestMCPCatalogMonitorMixedRoleAlert(t *testing.T) {
 		}
 	}
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Log: discardLog()})
 	stats, err := evaluator.RunOnce(t.Context())
 	if err != nil || stats.Fired != 1 {
 		t.Fatalf("known drift hidden by unavailable role: %+v %v", stats, err)

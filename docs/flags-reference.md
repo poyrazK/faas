@@ -222,6 +222,8 @@ wrongly.
 | `subject-exposures-v1` | Experiments with `--unit subject` |
 | `experiment-layers-v1` | Experiment layers and the holdout |
 | `cohort-targeting-v1` | Rules on `cohort` |
+| `identify-v1` | `identify()`: linking an anonymous visitor to a user |
+| `profile-v1` | `setProfile()`: user profiles |
 
 ### Decision propagation
 

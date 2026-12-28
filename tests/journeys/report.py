@@ -99,9 +99,22 @@ class Report:
         return ""
 
     def leaves(self):
-        """Tests with no subtests: the steps a reader cares about."""
+        """The steps a reader cares about: tests with no subtests, and a
+        step that failed in its own body while none of its subtests did
+        (prod 2026-12-23: implicit_resume failed after its one subtest
+        skipped, and no report listed it)."""
         names = [t for t in self.order if t in self.results]
-        return [t for t in names if not any(o.startswith(t + "/") for o in names)]
+
+        def own_failure(test, subtests):
+            return self.results[test][0] in ("fail", "known") and not any(
+                self.results[o][0] in ("fail", "known") for o in subtests)
+
+        steps = []
+        for t in names:
+            subtests = [o for o in names if o.startswith(t + "/")]
+            if not subtests or own_failure(t, subtests):
+                steps.append(t)
+        return steps
 
     def counts(self):
         counts = {"pass": 0, "fail": 0, "skip": 0, "known": 0}

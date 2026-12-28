@@ -79,6 +79,40 @@ export function currentGregaleCustomer(): string | undefined {
   return customerContext.getStore();
 }
 
+/**
+ * Header Gregale stamps with the plan features of the request's verified
+ * customer: comma-separated keys, `*` for every feature or `-` for none.
+ * Clients cannot author it (ADR-20261221215854).
+ */
+export const GREGALE_PLATFORM_TENANT_FEATURES_HEADER = 'X-Faas-Platform-Tenant-Features';
+
+/** Request headers: a Web Headers or the plain object Node and Express give. */
+export type GregaleRequestHeaders = Headers | Record<string, string | string[] | undefined>;
+
+const TENANT_FEATURE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+/**
+ * Whether the verified customer making this request has a plan feature.
+ * Pass the request (Web, Node or Express) or its headers. False when Gregale
+ * sent no feature list: no verified customer, API monetization off, or the
+ * features could not be read.
+ */
+export function tenantHasFeature(request: { headers: GregaleRequestHeaders } | GregaleRequestHeaders, feature: string): boolean {
+  if (!TENANT_FEATURE_PATTERN.test(feature)) return false;
+  const inner = request instanceof Headers ? undefined : request.headers;
+  const headers = (inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : request) as GregaleRequestHeaders;
+  let value: string | null | undefined;
+  if (headers instanceof Headers) {
+    value = headers.get(GREGALE_PLATFORM_TENANT_FEATURES_HEADER);
+  } else {
+    const name = GREGALE_PLATFORM_TENANT_FEATURES_HEADER.toLowerCase();
+    const raw = Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
+    value = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : undefined) : raw;
+  }
+  const features = value?.split(',').map((key) => key.trim()) ?? [];
+  return features.includes(feature) || (features.length === 1 && features[0] === '*');
+}
+
 /** A positive integer hop, or undefined; Gregale treats anything else as absent. */
 function cleanAsyncHop(value: string | null | undefined): string | undefined {
   const hop = value?.trim();
@@ -135,6 +169,45 @@ export function withGregaleRequestContext<T>(headers: HeadersInit, handler: () =
     deadlineAtContext.run(deadlineMs === undefined ? undefined : Date.now() + deadlineMs, () =>
       deadlineContext.run(cleanDeadline(inbound.get(GREGALE_REQUEST_DEADLINE_HEADER)), () =>
         withGregaleReleaseContext(inbound.get(GREGALE_RELEASE_HEADER), handler)))));
+}
+
+/** @internal The request context a call was made in, to run work for it later. */
+export interface CapturedRequestContext {
+  enter: <T>(work: () => T) => T;
+  release: string | undefined;
+  deadlineAt: number | undefined;
+  asyncHop: string | undefined;
+  customer: string | undefined;
+}
+
+/** @internal */
+export function captureRequestContext(): CapturedRequestContext {
+  return {
+    enter: AsyncLocalStorage.snapshot(),
+    release: releaseContext.getStore(),
+    deadlineAt: deadlineAtContext.getStore(),
+    asyncHop: asyncHopContext.getStore(),
+    customer: customerContext.getStore(),
+  };
+}
+
+/**
+ * Runs work done for several requests at once. It gets the context of the
+ * request that may run longest, so it is not cut short by another's deadline.
+ * A release or a customer the requests do not share is left out, so that work
+ * for several customers is never counted as one customer's. The async hop is
+ * the highest, so a loop between functions still ends.
+ * @internal
+ */
+export function runInSharedRequestContext<T>(contexts: CapturedRequestContext[], work: () => T): T {
+  const [first] = contexts;
+  if (!first) return work();
+  const longest = contexts.reduce((a, b) => ((b.deadlineAt ?? Infinity) > (a.deadlineAt ?? Infinity) ? b : a));
+  const shared = (key: 'release' | 'customer') => (contexts.every((c) => c[key] === first[key]) ? first[key] : undefined);
+  const hops = contexts.map((c) => Number(c.asyncHop ?? 0));
+  const hop = Math.max(...hops);
+  return longest.enter(() => customerContext.run(shared('customer'), () =>
+    asyncHopContext.run(hop > 0 ? String(hop) : undefined, () => releaseContext.run(shared('release'), work))));
 }
 
 /**

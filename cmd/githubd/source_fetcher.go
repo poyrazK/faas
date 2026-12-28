@@ -35,8 +35,7 @@ import (
 	"io/fs"
 	"log/slog"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/gitfetch"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -80,7 +79,7 @@ type installationSourceFetcher struct {
 	// identities open a stored install token on the store-only fallback
 	// path: the source seal-domain identity first once it is staged
 	// (ADR 20261022111812), then the host identity.
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 	tokens     installTokenProvider
 	log        *slog.Logger
 }
@@ -95,20 +94,20 @@ func (s *installationSourceFetcher) WithTokenProvider(tokens installTokenProvide
 // secretbox.LoadHostKey (cmd/githubd/main.go:120); failure to
 // load it is fatal upstream, so the constructor takes a non-nil
 // pointer without re-validating.
-func newInstallationSourceFetcher(installs installsLookup, fetcher gitfetch.Fetcher, identity *age.X25519Identity, log *slog.Logger) *installationSourceFetcher {
+func newInstallationSourceFetcher(installs installsLookup, fetcher gitfetch.Fetcher, identity *agekey.Identity, log *slog.Logger) *installationSourceFetcher {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &installationSourceFetcher{
 		installs:   installs,
 		fetcher:    fetcher,
-		identities: []*age.X25519Identity{identity},
+		identities: []*agekey.Identity{identity},
 		log:        log,
 	}
 }
 
 // WithIdentities replaces the identities that open stored install tokens.
-func (s *installationSourceFetcher) WithIdentities(identities []*age.X25519Identity) *installationSourceFetcher {
+func (s *installationSourceFetcher) WithIdentities(identities []*agekey.Identity) *installationSourceFetcher {
 	s.identities = identities
 	return s
 }

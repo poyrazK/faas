@@ -25,3 +25,18 @@ func TestActionChallengeKeepsTheProviderAndTheOriginOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestPageOriginNamesTheSiteOnly(t *testing.T) {
+	for page, want := range map[string]string{
+		"https://shop.example/pay?card=4242#x": "https://shop.example",
+		"http://localhost:8080/a":              "http://localhost:8080",
+		"https://user:pw@shop.example/":        "",
+		"about:blank":                          "",
+		"javascript:alert(1)":                  "",
+		"":                                     "",
+	} {
+		if got := pageOrigin(page); got != want {
+			t.Errorf("pageOrigin(%q) = %q, want %q", page, got, want)
+		}
+	}
+}

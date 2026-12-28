@@ -9,19 +9,19 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
-func encryptionIdentity(t *testing.T) *age.X25519Identity {
+func encryptionIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return identity
 }
 
-func keyringForTest(t *testing.T, legacy *age.X25519Identity, identities ...*age.X25519Identity) *KeyringCodec {
+func keyringForTest(t *testing.T, legacy *agekey.Identity, identities ...*agekey.Identity) *KeyringCodec {
 	t.Helper()
 	codec, err := NewKeyringCodec("platform", EncryptionKeyID(legacy), identities)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestKeyringLegacyAndVersionedEncryptionAndReplay(t *testing.T) {
 			}
 		}
 	}
-	otherNamespace, err := NewKeyringCodec("elsewhere", EncryptionKeyID(legacy), []*age.X25519Identity{legacy, next})
+	otherNamespace, err := NewKeyringCodec("elsewhere", EncryptionKeyID(legacy), []*agekey.Identity{legacy, next})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestKeyringPrivateConfigurationAndKeyIdentityValidation(t *testing.T) {
 	dir := t.TempDir()
 	legacy, next := encryptionIdentity(t), encryptionIdentity(t)
 	legacyPath, nextPath := filepath.Join(dir, "legacy.age"), filepath.Join(dir, "next.age")
-	for path, identity := range map[string]*age.X25519Identity{legacyPath: legacy, nextPath: next} {
+	for path, identity := range map[string]*agekey.Identity{legacyPath: legacy, nextPath: next} {
 		if err := os.WriteFile(path, []byte(identity.String()), 0400); err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +188,7 @@ func TestKeyringPrivateConfigurationAndKeyIdentityValidation(t *testing.T) {
 	if _, err := LoadMailCodec(cfg); err == nil {
 		t.Fatal("loose keyring permissions accepted")
 	}
-	if _, err := NewKeyringCodec("../bad", EncryptionKeyID(legacy), []*age.X25519Identity{legacy}); err == nil {
+	if _, err := NewKeyringCodec("../bad", EncryptionKeyID(legacy), []*agekey.Identity{legacy}); err == nil {
 		t.Fatal("invalid namespace accepted")
 	}
 }

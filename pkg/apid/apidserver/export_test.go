@@ -15,14 +15,17 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/outboundai"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
+	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -36,7 +39,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -60,6 +62,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
@@ -73,6 +76,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/environmentgitops"
 	"github.com/onebox-faas/faas/pkg/environmentsync"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
@@ -90,6 +94,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"net/url"
@@ -400,7 +405,7 @@ var OpenGitLabTokens = openGitLabTokens
 var OpenIssueSlackToken = openIssueSlackToken
 
 // RealtimeHostKeys exposes the keys apid gives managed realtime.
-func RealtimeHostKeys() (func() ([]*age.X25519Recipient, error), func(context.Context) []*age.X25519Identity) {
+func RealtimeHostKeys() (func() ([]*agekey.Recipient, error), func(context.Context) []*agekey.Identity) {
 	h := realtimeHost{}
 	return h.SecretRecipients, h.HostIdentitiesForUnseal
 }
@@ -425,6 +430,7 @@ var TxtLookupFunc = &txtLookupFunc
 
 // Package-level funcs
 var LoadSealDomains = loadSealDomains
+var CheckAccountRecipients = checkAccountRecipients
 var SealOutboundCredential = sealOutboundCredential
 var AccountAbuseHoldView = accountAbuseHoldView
 var ActivatedAPIDListener = activatedAPIDListener
@@ -641,7 +647,13 @@ var LifecycleObserverLinkProblem = lifecycleObserverLinkProblem
 var LoadHostHMACKey = loadHostHMACKey
 var LoadManagedPostgres = loadManagedPostgres
 var LoadSessionManager = loadSessionManager
-var LoadSourceRefManifest = loadSourceRefManifest
+
+// LoadSourceRefManifest loads a manifest for an account that may use
+// everything about agents, or nothing.
+func LoadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agents bool) (*gregalemanifest.Manifest, *api.Problem) {
+	return loadSourceRefManifest(sourcePath, app, plan, manifestAgents{steps: agents, declared: agents})
+}
+
 var LookupPlanCache = lookupPlanCache
 var MakeFeatureFlagOutcomesResponse = makeFeatureFlagOutcomesResponse
 var ManagedExecutionWorkflowStepLabel = managedExecutionWorkflowStepLabel
@@ -692,9 +704,9 @@ var MustSeedEdgeRuleApp = mustSeedEdgeRuleApp
 var NearestRunningTelemetryRow = nearestRunningTelemetryRow
 var NewAppSecretCredentialSink = newAppSecretCredentialSink
 
-func NewPostgresCutoverVerifierFixture(identity *age.X25519Identity, key []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error, client secretdpb.SecretdClient) managedpostgres.CutoverCredentialVerifier {
+func NewPostgresCutoverVerifierFixture(identity *agekey.Identity, key []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error, client secretdpb.SecretdClient) managedpostgres.CutoverCredentialVerifier {
 	return &appSecretCredentialSink{
-		identities:   func() []*age.X25519Identity { return []*age.X25519Identity{identity} },
+		identities:   func() []*agekey.Identity { return []*agekey.Identity{identity} },
 		hmacKey:      func() []byte { return key },
 		probe:        probe,
 		cutoverProbe: postgresRemoteVerifier(client),
@@ -1006,7 +1018,7 @@ func (r *accountMetricsSnapshot) RequestsErr() *error  { return &r.requestsErr }
 func (r *adminAllowlist) Emails() *map[string]struct{} { return &r.emails }
 
 // Members of appSecretCredentialSink
-func (r *appSecretCredentialSink) Identities() *func() []*age.X25519Identity { return &r.identities }
+func (r *appSecretCredentialSink) Identities() *func() []*agekey.Identity { return &r.identities }
 func (r *appSecretCredentialSink) Probe() *func(context.Context, string, managedpostgres.CredentialAccess, int) error {
 	return &r.probe
 }
@@ -1080,7 +1092,8 @@ func (r *cloneCoordinatorFixture) Postgres() **managedpostgres.Service        { 
 func (r *cloneCoordinatorFixture) Database() **cloneDatabaseDeadlineProvider  { return &r.database }
 func (r *cloneCoordinatorFixture) Project() *state.Project                    { return &r.project }
 func (r *cloneCoordinatorFixture) Srv() **server                              { return &r.srv }
-func (r *cloneCoordinatorFixture) Store() **cloneCoordinatorFailureStore      { return &r.store }
+func (r *cloneCoordinatorFixture) Store() **statetest.Pg                      { return &r.store }
+func (r *cloneCoordinatorFixture) Faults() *cloneCoordinatorFailureStore      { return r.faults }
 func (r cloneCoordinatorFixture) Targets(p0 *testing.T) []state.ProjectEnvironmentCloneWorkload {
 	return r.targets(p0)
 }
@@ -1113,6 +1126,16 @@ func (r *fakeObjectProvider) Objects() *map[string][]byte { return &r.objects }
 
 // Members of googleJWKSVerifier
 func (r *googleJWKSVerifier) JwksURL() *string { return &r.jwksURL }
+
+// StartMarketJob queues an agent's paid marketplace call.
+func (r *server) StartMarketJob(ctx context.Context, job market.Job) (string, error) {
+	return r.startMarketJob(ctx, job)
+}
+
+// MarketBuyer is who an app's hosted agents call services for.
+func (r *server) MarketBuyer(ctx context.Context, acct state.Account, appID string) (market.Buyer, error) {
+	return r.marketBuyer(ctx, acct, appID)
+}
 
 // Members of invocationCompletionWaiter
 func (r *invocationCompletionWaiter) Mu() *sync.Mutex { return &r.mu }
@@ -1387,6 +1410,12 @@ func (r *server) ResumeEnvironmentAutomation(p0 http.ResponseWriter, p1 *http.Re
 func (r *server) CreateImageRun(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createImageRun(p0, p1, p2)
 }
+func (r *server) GetProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.getProjectEnvironment(p0, p1, p2)
+}
+func (r *server) UpdateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.updateProjectEnvironment(p0, p1, p2)
+}
 func (r *server) CreateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createProjectEnvironment(p0, p1, p2)
 }
@@ -1525,9 +1554,10 @@ func (r *server) GitOpsPreviewArchiveForTest(t *testing.T, definition, resolvedS
 	r.githubd = &environmentGitOpsClient{repositories: []Repo{{ID: 123, FullName: "example/shop"}},
 		archive: environmentGitOpsArchiveDefinition(t, definition), resolvedSHA: resolvedSHA}
 }
-func (r *server) Idempotent(p0 accountHandler) accountHandler       { return r.idempotent(p0) }
-func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler { return r.idempotentDeploy(p0) }
-func (r *server) IdempotentIntent(p0 accountHandler) accountHandler { return r.idempotentIntent(p0) }
+func (r *server) SetAIRolloutsForTest(store outboundai.RolloutStore) { r.outboundAI.Rollouts = store }
+func (r *server) Idempotent(p0 accountHandler) accountHandler        { return r.idempotent(p0) }
+func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler  { return r.idempotentDeploy(p0) }
+func (r *server) IdempotentIntent(p0 accountHandler) accountHandler  { return r.idempotentIntent(p0) }
 func (r *server) ImagedMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.imagedMetricsDiscovery(p0, p1)
 }
@@ -2223,9 +2253,9 @@ func VerifyCandidatePostgresCredentialsForTest(ctx context.Context, intent state
 
 // VerifyCandidatePostgresCredentialForTest runs the production verifier's
 // sealed-credential checks with explicit host material and probe.
-func VerifyCandidatePostgresCredentialForTest(ctx context.Context, c state.EnvironmentQualificationPostgresCheck, identities []*age.X25519Identity,
+func VerifyCandidatePostgresCredentialForTest(ctx context.Context, c state.EnvironmentQualificationPostgresCheck, identities []*agekey.Identity,
 	hmacKey []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error) error {
-	sink := &appSecretCredentialSink{hmacKey: func() []byte { return hmacKey }, identities: func() []*age.X25519Identity { return identities }, probe: probe}
+	sink := &appSecretCredentialSink{hmacKey: func() []byte { return hmacKey }, identities: func() []*agekey.Identity { return identities }, probe: probe}
 	return verifyCandidatePostgresCredentialWith(ctx, sink, c)
 }
 
@@ -2239,12 +2269,12 @@ func VerifyCandidateObjectStorageCredentialsForTest(ctx context.Context, intent 
 
 // VerifyCandidateObjectStorageCredentialForTest runs the production verifier
 // with explicit host material and an injected bucket canary.
-func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*agekey.Identity,
 	hmacKey []byte, canary func(context.Context, string, string, func(string) string) api.ObjectStorageBindingProbeReport) error {
 	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, nil, c)
 }
 
-func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*agekey.Identity,
 	hmacKey []byte, read func(context.Context, objectreadprobe.Spec, func(string) string) api.ObjectStorageReadProbeReport) error {
 	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, nil, read, c)
 }
@@ -3189,6 +3219,15 @@ func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
 	return recorder
 }
 
+// CapabilitiesWithBrowserRuns answers GET /v1/capabilities for a Pro
+// account with apid's FAAS_SANDBOX_BROWSER_RUNS switch as given.
+func CapabilitiesWithBrowserRuns(on bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{BrowserRuns: on}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
 const (
 	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
@@ -3198,6 +3237,11 @@ const (
 // ValidateSandboxRunningBillingLiveDateForTest checks a live date value.
 func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
 	return validateSandboxRunningBillingLiveDate(value)
+}
+
+// SandboxSpendCapReachedForTest runs the sandbox spend cap gate.
+func (s *server) SandboxSpendCapReachedForTest(ctx context.Context, acct state.Account) *api.Problem {
+	return s.sandboxSpendCapReached(ctx, acct)
 }
 
 // SetSandboxBillingForTest swaps the sandbox billing store.
@@ -3229,3 +3273,46 @@ var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPrevie
 // DirectLoopback exposes directLoopback, the capability gateway's exemption
 // from the run-call routes' rate limit.
 var DirectLoopback = directLoopback
+
+// TenantConnectionRoutesForTest are the two kinds of API route, past the key.
+func (s *server) TenantConnectionRoutesForTest() (use, end http.HandlerFunc) {
+	serve := func(route accountHandler) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { route(w, r, state.Account{}) }
+	}
+	answer := func(_ *tenantconnections.Handler, w http.ResponseWriter, _ *http.Request, _ state.Account) {
+		w.WriteHeader(http.StatusOK)
+	}
+	return serve(s.tenantConnectionRoute(answer)), serve(s.tenantConnectionEndRoute(answer))
+}
+
+// ConfigureTenantConnectionPagesForTest mounts the connection pages on store.
+func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.Store, on bool) {
+	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
+	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
+}
+
+// RestartSecretSyncTargetForTest restarts what reads a shared sync target.
+func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
+	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
+}
+
+// ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
+var ValidateSpareInstancesForTest = validateSpareInstances
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget
+
+// BrowserRunCaller is ctx for a stored key's browser run
+// (ADR-20261226110000 §3).
+func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
+	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}
+
+// NewPromptRepositoryForTest opens prompt-fix pull requests on fakes
+// (ADR-20261227160000 §3).
+func NewPromptRepositoryForTest(bindings interface {
+	GitHubBindingForApp(ctx context.Context, appID string) (state.GitHubBinding, error)
+}, head func(context.Context, string, int64, string, string) (string, bool, error),
+	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
+	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
+}

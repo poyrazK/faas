@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -109,7 +109,7 @@ func testPromotionSecrets(t *testing.T, factory func(*testing.T) Store) {
 					t.Fatal("rollback baseline not frozen")
 				}
 				if scenario != "remove" && !strings.HasPrefix(scenario, "rekey") {
-					values, err := secretbox.OpenMulti([]*age.X25519Identity{f.identity}, current.Secrets[0].Ciphertext)
+					values, err := secretbox.OpenMulti([]*agekey.Identity{f.identity}, current.Secrets[0].Ciphertext)
 					requirePromotionSnapshot(t, err)
 					want := "production-private"
 					if i == 0 {
@@ -202,14 +202,14 @@ func tamperPromotionSecretCandidate(t *testing.T, f *promotionSnapshotFixture) {
 
 func rekeyUnadmittedPromotionSecrets(t *testing.T, f *promotionSnapshotFixture) {
 	t.Helper()
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	requirePromotionSnapshot(t, err)
 	store := f.store.(SecretRekeyStore)
 	docs, err := store.ListSecretRekeyDocuments(t.Context(), current.Recipient().String(), "", 100)
 	requirePromotionSnapshot(t, err)
 	for _, doc := range docs {
 		next, err := TransformSecretRekeyDocument(doc, func(e SecretRekeyEnvelope) (SecretRekeyEnvelope, error) {
-			values, err := secretbox.OpenMulti([]*age.X25519Identity{f.identity}, e.Ciphertext)
+			values, err := secretbox.OpenMulti([]*agekey.Identity{f.identity}, e.Ciphertext)
 			if err != nil {
 				return e, err
 			}

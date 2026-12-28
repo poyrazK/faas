@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -80,7 +80,7 @@ func TestMCPReadinessPagerDutyEvaluator(t *testing.T) {
 				defer server.Close()
 				target, _ := url.Parse(server.URL)
 				dispatcher := &recordingDispatcher{}
-				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog(), PagerDutyHTTPClient: &http.Client{Transport: pagerDutyTestTransport{target: target, base: server.Client().Transport, check: func(r *http.Request) {
+				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog(), PagerDutyHTTPClient: &http.Client{Transport: pagerDutyTestTransport{target: target, base: server.Client().Transport, check: func(r *http.Request) {
 					endpoint, _ := api.MCPReadinessPagerDutyEndpointForRegion(region)
 					if r.URL.String() != endpoint {
 						t.Error("wrong regional endpoint", r.URL)

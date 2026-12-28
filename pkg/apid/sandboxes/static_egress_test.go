@@ -126,4 +126,26 @@ func TestGetEgressAddresses(t *testing.T) {
 		!slices.Equal(out.Dedicated, []string{"198.51.100.9"}) {
 		t.Fatalf("dedicated switch on = %d %+v", code, out)
 	}
+	if out.Shared6 != nil {
+		t.Fatalf("a pool without IPv6 published %v", out.Shared6)
+	}
+	// adr: 20261220090000 §4 — IPv6 pool addresses are published apart.
+	inv.addrs = append(inv.addrs, state.StaticEgressAddress{IP: netip.MustParseAddr("2001:db8:1::"), NodeID: "n1", Kind: state.StaticEgressKindSandboxPool})
+	if code := f.call(t, f.h.GetEgressAddresses, pro(), http.MethodGet, "/v1/sandbox-egress-addresses", "", "", &out); code != http.StatusOK ||
+		!slices.Equal(out.Shared6, []string{"2001:db8:1::"}) || !slices.Equal(out.Shared, []string{"15.235.50.108", "15.235.50.109"}) {
+		t.Fatalf("pool with IPv6 = %d %+v", code, out)
+	}
+}
+
+// An IPv6 pool address alone offers no shared session: schedd places on the
+// nodes of the IPv4 list.
+func TestStaticEgressSharedNeedsAnIPv4PoolAddress(t *testing.T) {
+	f := newFixture(t)
+	f.h.WebNetwork = true
+	f.h.StaticEgress = &fakeStaticEgress{addrs: []state.StaticEgressAddress{
+		{IP: netip.MustParseAddr("2001:db8:1::"), NodeID: "n1", Kind: state.StaticEgressKindSandboxPool}}}
+	if code, p, _ := createWith(t, f, pro(), `{"preset":"codex","network":{"mode":"web","static_egress":"shared"}}`); code != http.StatusUnprocessableEntity ||
+		p.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("IPv6-only pool = %d %+v", code, p)
+	}
 }

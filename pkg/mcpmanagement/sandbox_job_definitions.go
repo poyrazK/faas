@@ -97,6 +97,26 @@ func (m *management) deleteJobDefinitionProtection(ctx context.Context, a jobDef
 	return map[string]bool{"deleted": true}, nil
 }
 
+type putJobTriggerArgs struct {
+	Name string `json:"name" jsonschema:"Saved sandbox job definition name"`
+	api.SandboxJobTrigger
+}
+
+func (m *management) getJobTrigger(ctx context.Context, a jobDefinitionProtectionArgs) (any, error) {
+	return m.client.GetSandboxJobTrigger(ctx, a.Name)
+}
+
+func (m *management) putJobTrigger(ctx context.Context, a putJobTriggerArgs) (any, error) {
+	return m.client.PutSandboxJobTrigger(ctx, a.Name, a.SandboxJobTrigger)
+}
+
+func (m *management) deleteJobTrigger(ctx context.Context, a jobDefinitionProtectionArgs) (any, error) {
+	if err := m.client.DeleteSandboxJobTrigger(ctx, a.Name); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"deleted": true}, nil
+}
+
 type promoteJobDefinitionArgs struct {
 	Name string `json:"name" jsonschema:"Saved sandbox job definition name"`
 	api.SandboxJobDefinitionPromotion

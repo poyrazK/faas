@@ -161,6 +161,12 @@ type ServiceCaller struct {
 	// CallScope is the target-owned method/path grant for this logical caller.
 	// Nil preserves the existing app-level authorization contract.
 	CallScope *api.ServiceCallScope
+	// SandboxID is the sandbox session that called; AppID is then empty
+	// (ADR-20261223130000 §3). Never a guest header.
+	SandboxID string
+	// SandboxTenantID is that session's platform tenant, empty for the
+	// account's own.
+	SandboxTenantID string
 	// Reliability is a caller-owned override for this declared dependency.
 	Reliability *api.ServiceReliabilityPolicy
 }
@@ -1353,7 +1359,7 @@ func (p *ServiceProxy) dispatch(w http.ResponseWriter, r *http.Request, targetPa
 // observeWakeAheadCall feeds the ADR-977 learner. Preview callers are left
 // out: their calls must not teach production wake-ahead.
 func (p *ServiceProxy) observeWakeAheadCall(caller ServiceCaller, target ServiceTarget, woken bool) {
-	if p.observeCall != nil && caller.PreviewOfSlug == "" {
+	if p.observeCall != nil && caller.PreviewOfSlug == "" && caller.AppID != "" {
 		p.observeCall(caller.AppID, target.AppID, woken)
 	}
 }
@@ -1791,6 +1797,7 @@ func (p *ServiceProxy) prepareGuestRequest(ctx context.Context, request *http.Re
 			p.metrics.IncServicePreviewToProduction()
 		}
 	}
+	ctx = attachSandboxCaller(ctx, request.Header, caller)
 	if p.attachCallerAssertion(request, target, caller, callerEnv) {
 		ctx = context.WithValue(ctx, trustedServiceCallerAssertionContextKey{}, true)
 	}
@@ -2189,6 +2196,11 @@ func applyServiceEndpointIdentity(request *http.Request, target ServiceTarget, e
 	}
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {
 		identity.PlatformTenantID = inherited.CustomerID
+	}
+	if caller.SandboxID != "" {
+		// A session's tenant is its row's, whatever its request inherited
+		// (ADR-20261225075804 §2).
+		identity.PlatformTenantID = caller.SandboxTenantID
 	}
 	identity.ApplyGuestHeaders(request.Header)
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {

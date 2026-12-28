@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -48,7 +47,7 @@ func (f *bindingDocs) addOwned(t *testing.T, owner, kind, id string, envs ...run
 }
 
 // boundTo seals key's value to "to", bound to account, and labels it kid.
-func boundTo(t *testing.T, to *age.X25519Identity, kid, key, account string) runtimeEnvelope {
+func boundTo(t *testing.T, to *agekey.Identity, kid, key, account string) runtimeEnvelope {
 	t.Helper()
 	blob, err := secretbox.SealOneBound(to.Recipient(), secretbox.Binding{AccountID: account}, key, "value-of-"+key, 0)
 	if err != nil {
@@ -72,7 +71,7 @@ func TestBindRuntime(t *testing.T) {
 	store.addOwned(t, "acct-d", "deployment", "dep-1", sealedTo(t, domain, dk, "SESSION_SECRET"))
 	store.addOwned(t, "", "deployment", "dep-orphan", sealedTo(t, domain, dk, "ORPHAN"))
 
-	report, err := sealmigrate.BindRuntime(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.BindRuntime(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +95,7 @@ func TestBindRuntime(t *testing.T) {
 			if e.Kid != dk || e.ValueHash != "hash-of-"+e.Key {
 				t.Fatalf("%s %s: kid %s hash %s, want the domain kid and the hash unchanged", cursor, e.Key, e.Kid, e.ValueHash)
 			}
-			env, binding, err := secretbox.OpenMultiBound([]*age.X25519Identity{domain}, e.Ciphertext)
+			env, binding, err := secretbox.OpenMultiBound([]*agekey.Identity{domain}, e.Ciphertext)
 			if err != nil || env[e.Key] != "value-of-"+e.Key || binding.AccountID != owner {
 				t.Fatalf("%s %s: domain open = %v, %+v, %v; want bound to %s", cursor, e.Key, env, binding, err, owner)
 			}
@@ -108,12 +107,12 @@ func TestBindRuntime(t *testing.T) {
 	// The foreign-bound envelope is the copy the binding exists to catch:
 	// the pass reports it and never rebinds it.
 	foreign := store.envelopes(t, "app|acct-a/app/default/F_FOREIGN")[0]
-	if _, binding, err := secretbox.OpenMultiBound([]*age.X25519Identity{domain}, foreign.Ciphertext); err != nil || binding.AccountID != "acct-b" {
+	if _, binding, err := secretbox.OpenMultiBound([]*agekey.Identity{domain}, foreign.Ciphertext); err != nil || binding.AccountID != "acct-b" {
 		t.Fatalf("foreign envelope = %+v, %v; want it still bound to acct-b", binding, err)
 	}
 
 	// The rotated document is bound on the next run; nothing else changes.
-	again, err := sealmigrate.BindRuntime(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.BindRuntime(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +151,7 @@ func TestBindRuntimePages(t *testing.T) {
 }
 
 func TestBindRuntimeNeedsTheDomain(t *testing.T) {
-	if _, err := sealmigrate.BindRuntime(context.Background(), &bindingDocs{}, nil, []*age.X25519Identity{mustIdentity(t)}); err == nil {
+	if _, err := sealmigrate.BindRuntime(context.Background(), &bindingDocs{}, nil, []*agekey.Identity{mustIdentity(t)}); err == nil {
 		t.Fatal("binding without the domain identity succeeded")
 	}
 	if _, err := sealmigrate.BindRuntime(context.Background(), nil, mustIdentity(t), nil); err == nil {

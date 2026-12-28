@@ -54,6 +54,7 @@ func TestPostgresAIEvaluationClaimsAreFairAcrossAccounts(t *testing.T) {
 	}
 	busyCandidate := integration(f.account, "llm-new")
 	first := evaluate(f.account, f.offer, busyCandidate)
+	second := evaluate(f.account, f.offer, busyCandidate)
 	evaluate(f.account, f.offer, busyCandidate)
 	other, err := f.store.CreateAccount(ctx, fmt.Sprintf("ai-other-%s@example.com", uuid.NewString()), api.PlanPro)
 	if err != nil {
@@ -66,5 +67,13 @@ func TestPostgresAIEvaluationClaimsAreFairAcrossAccounts(t *testing.T) {
 	}
 	if job, ok, err := backend.ClaimAIEvaluation(ctx); err != nil || !ok || job.ID != waiting {
 		t.Fatalf("second claim = %s %v %v, want the other account's evaluation before the busy account's second", job.ID, ok, err)
+	}
+	// An account fills at most OutboundAIEvaluationWorkersPerAccount slots,
+	// even with nobody else waiting (ADR-20261223220000).
+	if job, ok, err := backend.ClaimAIEvaluation(ctx); err != nil || !ok || job.ID != second {
+		t.Fatalf("third claim = %s %v %v, want the busy account's second", job.ID, ok, err)
+	}
+	if job, ok, err := backend.ClaimAIEvaluation(ctx); err != nil || ok {
+		t.Fatalf("fourth claim = %s %v %v, want none over the account's cap", job.ID, ok, err)
 	}
 }

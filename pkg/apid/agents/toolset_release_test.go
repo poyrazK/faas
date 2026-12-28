@@ -64,6 +64,21 @@ func TestAgentToolsetRelease(t *testing.T) {
 		if h.ApprovalInbox == nil {
 			off = append(off, "approval-inbox")
 		}
+		if h.MissionsReleased == nil {
+			off = append(off, "missions")
+		}
+		if h.MissionsReleased == nil || h.MissionChannelReleased == nil {
+			off = append(off, "mission-channel")
+		}
+		if h.MissionsReleased == nil || h.MissionTaskToolsReleased == nil {
+			off = append(off, "mission-tasks")
+		}
+		if h.DirectoryReleased == nil {
+			off = append(off, "directory")
+		}
+		if h.Market == nil || !h.Market.InUse() {
+			off = append(off, "market")
+		}
 		if !h.Observations.StorageReady() {
 			off = append(off, "storage")
 		}
@@ -230,6 +245,17 @@ func TestAgentToolsetRelease(t *testing.T) {
 	check(t, "log-search")
 	h.Observations.Logs = func() state.LogEventStore { return pg }
 	h.ApprovalInbox = pg
+	check(t)
+	released := func(context.Context, state.Account, string) bool { return true }
+	h.MissionChannelReleased = released // needs missions
+	check(t)
+	h.MissionsReleased = released
+	check(t)
+	h.DirectoryReleased = released
+	shop := &fakeMarket{}
+	h.Market = shop // hidden until a service is listed
+	check(t)
+	shop.inUse = true
 	check(t)
 	h.WorkQueues = nil
 	check(t, "queues", "pools", "publications")

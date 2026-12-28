@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -74,14 +73,14 @@ func (b *coldTierBucket) DeleteObject(_ context.Context, key string) error {
 func TestAnalyticsColdTier(t *testing.T) {
 	e, _, customer := flagEventsRuntime(t, api.PlanScale)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prevRecipient, prevIDs := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
 	t.Cleanup(func() { *apidserver.SetSecretRecipient, *apidserver.MfaIdentities = prevRecipient, prevIDs })
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	bucket := &coldTierBucket{objects: map[string][]byte{}}
 	(*e.S()).SetAnalyticsArchiveForTest(bucket)
 

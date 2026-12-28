@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -87,7 +88,10 @@ type RequestAnalyticsRollups struct {
 	flushMu sync.Mutex
 	markers map[uuid.UUID]rollupWindowKey
 	marked  map[rollupWindowKey]bool
-	mu      sync.Mutex
+	// taken is the latest minute a flush has taken: rows that arrive for it
+	// or an earlier one are late, whether or not that write has committed.
+	taken int64
+	mu    sync.Mutex
 	// seen and seenRing hold the most recent event IDs, oldest first from
 	// seenNext, so a replayed row is counted once.
 	seen     map[uuid.UUID]struct{}
@@ -166,7 +170,7 @@ func (a *RequestAnalyticsRollups) add(ctx context.Context, row RequestAnalyticsR
 	window := rollupWindowKey{app: row.AppID, minute: minute}
 	if _, durable := a.store.(state.RequestAnalyticsWindowStore); durable && !a.marked[window] {
 		id := uuid.New()
-		if err := a.recordWindow(ctx, id, row.AppID, minute, "pending"); err != nil {
+		if err := a.recordWindow(ctx, id, row.AppID, minute, "pending", minute <= a.taken); err != nil {
 			return false, err
 		}
 		a.marked[window] = true
@@ -183,7 +187,7 @@ func (a *RequestAnalyticsRollups) add(ctx context.Context, row RequestAnalyticsR
 		a.requests.WithLabelValues("dropped").Add(float64(row.Count))
 		a.gapLocked(row.AppID, minute)
 		id := uuid.NewSHA1(row.AppID, []byte("lost:"+strconv.FormatInt(minute, 10)))
-		return false, a.recordWindow(ctx, id, row.AppID, minute, "lost")
+		return false, a.recordWindow(ctx, id, row.AppID, minute, "lost", false)
 	case requestanalytics.Invalid:
 		return false, nil
 	}
@@ -246,6 +250,10 @@ func (a *RequestAnalyticsRollups) flush(ctx context.Context, all bool) error {
 	ready := a.now().Add(-time.Minute - api.RequestAnalyticsRollupMinuteGrace).Unix()
 	a.mu.Lock()
 	rows := a.agg.Take(ready, all)
+	a.taken = max(a.taken, ready)
+	if all {
+		a.taken = math.MaxInt64
+	}
 	markers := map[uuid.UUID]rollupWindowKey{}
 	for id, w := range a.markers {
 		if all || w.minute <= ready {
@@ -575,14 +583,14 @@ func (a *RequestAnalyticsRollups) completeWindows(ctx context.Context, markers m
 	}
 	return a.store.AddRequestAnalyticsRollups(ctx, nil, coverage)
 }
-func (a *RequestAnalyticsRollups) recordWindow(ctx context.Context, id, app uuid.UUID, minute int64, kind string) error {
+func (a *RequestAnalyticsRollups) recordWindow(ctx context.Context, id, app uuid.UUID, minute int64, kind string, late bool) error {
 	store, ok := a.store.(state.RequestAnalyticsWindowStore)
 	if !ok {
 		return fmt.Errorf("rollup window persistence unavailable")
 	}
 	bounded, cancel := context.WithTimeout(ctx, api.RequestAnalyticsSampledMeasuresTimeout)
 	defer cancel()
-	if err := store.RecordRequestAnalyticsWindow(bounded, id, app, time.Unix(minute, 0).UTC(), kind); err != nil {
+	if err := store.RecordRequestAnalyticsWindow(bounded, id, app, time.Unix(minute, 0).UTC(), kind, late); err != nil {
 		return fmt.Errorf("record analytics %s window: %w", kind, err)
 	}
 	return nil

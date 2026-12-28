@@ -27,20 +27,10 @@ func (s *server) sandboxTemplateApps() sandboxes.TemplateApps {
 func (s *server) createSandboxTemplateApp(ctx context.Context, r *http.Request, acct state.Account) (string, *api.Problem) {
 	limits := api.MustLimitsFor(acct.Plan)
 	for attempt := 0; ; attempt++ {
-		slug, err := sandboxTemplateSlug()
-		if err != nil {
-			return "", api.ErrCapacity("could not name the template's build app")
-		}
-		// The template slug shape is reserved for these apps, so the
-		// defaults come from a placeholder and the slug is set after.
-		app, prob := s.buildApp(acct, api.CreateAppRequest{Slug: "sandbox-template", Visibility: string(api.AppVisibilityInternal)}, limits)
+		app, prob := s.templateBuildApp(acct, limits)
 		if prob != nil {
 			return "", prob
 		}
-		app.Slug, app.SandboxTemplate = slug, true
-		app.WorkloadClass = state.WorkloadClassJob
-		app.Manifest.ExecutionMode = api.ExecutionModeJob
-		app.NodeID = ""
 		created, err := s.createAppIfUnderQuotaWithActivity(ctx, r, acct, app, limits)
 		var qe *state.QuotaError
 		switch {
@@ -60,6 +50,26 @@ func (s *server) createSandboxTemplateApp(ctx context.Context, r *http.Request, 
 			return "", api.ErrCapacity("could not create the template's build app")
 		}
 	}
+}
+
+// templateBuildApp is a hidden app whose builds end at a full root filesystem
+// and never boot.
+func (s *server) templateBuildApp(acct state.Account, limits api.Limits) (state.App, *api.Problem) {
+	slug, err := sandboxTemplateSlug()
+	if err != nil {
+		return state.App{}, api.ErrCapacity("could not name the build app")
+	}
+	// The template slug shape is reserved for these apps, so the defaults
+	// come from a placeholder and the slug is set after.
+	app, prob := s.buildApp(acct, api.CreateAppRequest{Slug: "sandbox-template", Visibility: string(api.AppVisibilityInternal)}, limits)
+	if prob != nil {
+		return state.App{}, prob
+	}
+	app.Slug, app.SandboxTemplate = slug, true
+	app.WorkloadClass = state.WorkloadClassJob
+	app.Manifest.ExecutionMode = api.ExecutionModeJob
+	app.NodeID = ""
+	return app, nil
 }
 
 // deleteSandboxTemplateApp schedules the build app's deletion like an app

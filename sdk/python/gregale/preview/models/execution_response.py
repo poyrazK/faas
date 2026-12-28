@@ -17,6 +17,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.execution_artifact import ExecutionArtifact
     from ..models.execution_failure import ExecutionFailure
+    from ..models.execution_network_policy import ExecutionNetworkPolicy
     from ..models.execution_response_packages import ExecutionResponsePackages
     from ..models.execution_result_validation import ExecutionResultValidation
     from ..models.execution_task_ref import ExecutionTaskRef
@@ -63,6 +64,8 @@ class ExecutionResponse:
     """Caller-generated workflow grouping id, when assigned."""
     step_label: str | Unset = UNSET
     """Optional step label, when assigned."""
+    network: ExecutionNetworkPolicy | Unset = UNSET
+    """Network policy for a disposable run. The default is loopback only."""
     artifacts: list[ExecutionArtifact] | Unset = UNSET
     """Selected output files, present only after successful execution and VM teardown."""
     result: Any | Unset = UNSET
@@ -128,6 +131,10 @@ class ExecutionResponse:
         workflow_id = self.workflow_id
 
         step_label = self.step_label
+
+        network: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.network, Unset):
+            network = self.network.to_dict()
 
         artifacts: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.artifacts, Unset):
@@ -222,6 +229,8 @@ class ExecutionResponse:
             field_dict["workflow_id"] = workflow_id
         if step_label is not UNSET:
             field_dict["step_label"] = step_label
+        if network is not UNSET:
+            field_dict["network"] = network
         if artifacts is not UNSET:
             field_dict["artifacts"] = artifacts
         if result is not UNSET:
@@ -251,6 +260,7 @@ class ExecutionResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.execution_artifact import ExecutionArtifact
         from ..models.execution_failure import ExecutionFailure
+        from ..models.execution_network_policy import ExecutionNetworkPolicy
         from ..models.execution_response_packages import ExecutionResponsePackages
         from ..models.execution_result_validation import ExecutionResultValidation
         from ..models.execution_task_ref import ExecutionTaskRef
@@ -318,6 +328,13 @@ class ExecutionResponse:
         workflow_id = d.pop("workflow_id", UNSET)
 
         step_label = d.pop("step_label", UNSET)
+
+        _network = d.pop("network", UNSET)
+        network: ExecutionNetworkPolicy | Unset
+        if isinstance(_network, Unset):
+            network = UNSET
+        else:
+            network = ExecutionNetworkPolicy.from_dict(_network)
 
         _artifacts = d.pop("artifacts", UNSET)
         artifacts: list[ExecutionArtifact] | Unset = UNSET
@@ -451,6 +468,7 @@ class ExecutionResponse:
             packages=packages,
             workflow_id=workflow_id,
             step_label=step_label,
+            network=network,
             artifacts=artifacts,
             result=result,
             stdout=stdout,

@@ -78,11 +78,11 @@ func registryGroup() int {
 }
 
 // shareSocketDir hands a unit bridge's socket directory to forwardd's group:
-// the bridge uid owns it, the group may enter it, and setgid gives the
-// sockets the bridge binds there that group. It returns the environment
-// that asks the bridge for a group-writable data socket that admits only
-// vmmd and forwardd's uid, or none when no group, or no forwardd user, is
-// configured.
+// the bridge uid owns it and the group may enter it. shareDataSocket gives
+// the socket itself that group once the bridge has bound it. It returns the
+// environment that asks the bridge for a group-writable data socket that
+// admits only vmmd and forwardd's uid, or none when no group, or no forwardd
+// user, is configured.
 func (b bridgeIdentity) shareSocketDir(socket string) ([]string, error) {
 	gid, ok := forwardGroupID()
 	if !ok || !b.unprivileged() {
@@ -96,8 +96,30 @@ func (b bridgeIdentity) shareSocketDir(socket string) ([]string, error) {
 	if err := chownBridgeDir(dir, b.uid, gid); err != nil {
 		return nil, fmt.Errorf("share bridge socket directory with gid %d: %w", gid, err)
 	}
-	if err := os.Chmod(dir, 0o750|os.ModeSetgid); err != nil {
+	if err := os.Chmod(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("share bridge socket directory: %w", err)
 	}
 	return []string{bridgeSocketGroupEnv + "=1", bridgeDataPeerUIDEnv + "=" + strconv.Itoa(uid)}, nil
+}
+
+// shareDataSocket gives the data socket a unit bridge bound in a directory
+// shareSocketDir shared forwardd's group. A setgid directory would do this by
+// itself, but faas-vmmd.service sets RestrictSUIDSGID, which refuses every
+// mode with setgid. The control socket keeps the bridge's own group.
+//
+// The bridge owns the directory, so its contents are not trusted: the chown
+// does not follow a symlink, and the bridge can put nothing there but files
+// it owns.
+func (b bridgeIdentity) shareDataSocket(socket string) error {
+	gid, ok := forwardGroupID()
+	if !ok || !b.unprivileged() {
+		return nil
+	}
+	if _, ok := forwardUserID(); !ok {
+		return nil
+	}
+	if err := chownBridgeDir(socket, -1, gid); err != nil {
+		return fmt.Errorf("share bridge data socket with gid %d: %w", gid, err)
+	}
+	return nil
 }

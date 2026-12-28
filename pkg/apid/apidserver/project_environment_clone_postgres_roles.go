@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -25,7 +25,7 @@ type clonePostgresRoleInput struct {
 // Recover the original source roles and bootstrap pins. Admission projection is
 // unnecessary for role planning: this plan is never used to export databases.
 // No source SQL, provider discovery or current encryption recipient is needed.
-func (s *server) clonePostgresRoleInput(ctx context.Context, l state.ProjectEnvironmentCloneLease, source capturedProjectEnvironmentDatabasePlan, identities []*age.X25519Identity) (clonePostgresRoleInput, error) {
+func (s *server) clonePostgresRoleInput(ctx context.Context, l state.ProjectEnvironmentCloneLease, source capturedProjectEnvironmentDatabasePlan, identities []*agekey.Identity) (clonePostgresRoleInput, error) {
 	var input clonePostgresRoleInput
 	inventories, inventoryOK := s.store.(state.ProjectEnvironmentClonePostgresInventoryStore)
 	pins, pinsOK := s.store.(state.ProjectEnvironmentClonePostgresTargetSQLPinsStore)
@@ -60,7 +60,7 @@ func (s *server) clonePostgresRoleInput(ctx context.Context, l state.ProjectEnvi
 	return input, err
 }
 
-func (i clonePostgresRoleInput) open(identities []*age.X25519Identity, r state.ProjectEnvironmentClonePostgresRolePlan) (copyroles.Plan, error) {
+func (i clonePostgresRoleInput) open(identities []*agekey.Identity, r state.ProjectEnvironmentClonePostgresRolePlan) (copyroles.Plan, error) {
 	if r.TargetDatabaseID != i.target.OwnerID || r.InventoryCiphertextSHA256 != i.inventory.Sealed.CiphertextSHA256 || r.TargetPinsCiphertextSHA256 != i.pins.Sealed.CiphertextSHA256 {
 		return copyroles.Plan{}, managedpostgres.ErrConflict
 	}

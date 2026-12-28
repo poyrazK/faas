@@ -32,6 +32,9 @@ var cliTreeVerbs = []string{
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
 	"reset", "pull", "push", "signal", "generate", "extract", "void", "draft", "handoff", "end",
 	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
+	// `agent package proposals open-pr` opens a pull request (ADR-20261218233807);
+	// `sandbox session folder` saves and mounts folders (ADR-20261225190000).
+	"open-pr", "save", "mount",
 	// `mcp server credentials declare` declares a credential consumers supply.
 	"declare",
 	// `ai dev` issues expiring AI credentials for development (ADR-20261217191000).
@@ -41,11 +44,20 @@ var cliTreeVerbs = []string{
 	// `org convert` turns an organization into its owner's personal account
 	// (ADR-20261204061753).
 	"convert",
+	// `ai credit buy` starts a checkout for prepaid AI credit (ADR-20261223123851).
+	"buy",
+	// `agent offer charge waive` takes a run's charge off a customer's bill (ADR-20261222164500).
+	"waive",
+	// `agent offer signup hold` limits a customer to free runs (ADR-20261227203000).
+	"hold",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
 	// session (ADR-20261122132055).
 	"fork",
+	// `sandbox session transfer` brings one session's file changes into
+	// another (ADR-20261218140941 amendment 16).
+	"transfer",
 	// branch: a lazy copy of a project environment (ADR-20261031193635 and the
 	// ADR-20261026145832 glossary); a --branch flag still names a Git branch.
 	"branch",
@@ -53,10 +65,20 @@ var cliTreeVerbs = []string{
 	"undo",
 	// deny: refuse a hosted agent run's call (ADR-20261027090016 amendment 2).
 	"deny",
+	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
+	"rewind",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
 	"search",
+	// `agent mission task`: whoever claims a task holds it for a lease, and
+	// renews, releases or blocks it with a question a person answers. redact
+	// removes a message's text (ADR-20261225073835).
+	"claim", "renew", "release", "block", "comment", "answer", "redact",
+	// `agent mission finish` is the tool gregale_finish_mission.
+	"finish",
+	// `market unpublish` and `market refund` (ADR-20261224104108).
+	"unpublish", "refund",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
@@ -64,6 +86,8 @@ var cliTreeReadNouns = []string{
 	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
 	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
 	"limits", "uptime",
+	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
+	"calls", "listings", "earnings", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",
@@ -80,12 +104,19 @@ var cliTreeReadNouns = []string{
 	// `ai studies` and `ai task-canaries` take their verb as an argument, as
 	// `ai routes` and `ai tokens` do (ADR-20261217222500, ADR-20261217234800).
 	"studies", "task-canaries",
+	// `agent tests` shows a deployment's agent test cases; `agent test` runs
+	// them (ADR-20261223120000).
+	"tests",
+	// `agent mission participants` and `feed` (ADR-20261225073835).
+	"participants", "feed",
+	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
+	"questions",
 }
 
 // Rule 6: hyphens only inside these compound words.
 var cliTreeCompoundWords = []string{
 	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
-	"port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
+	"open-pr", "port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
 	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
@@ -231,6 +262,8 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job artifact get job --list", "sandbox-jobs artifact job --list"},
 		{"sandbox job debug open job --detach", "sandbox-jobs debug job --detach"},
 		{"sandbox job patch export job --out fix.patch", "sandbox-jobs patch job --out fix.patch"},
+		{"sandbox job definition set ci --file job.json", "sandbox-jobs definition set ci --file job.json"},
+		{"sandbox job trigger set ci --repo acme/api", "sandbox-jobs trigger set ci --repo acme/api"},
 		{"sandbox job retry job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session repo import session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"sandbox job artifact job --list", "sandbox-jobs artifact job --list"},
@@ -819,10 +852,12 @@ func TestCliTreeFollowsCapabilityVisibility(t *testing.T) {
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 
 	code, help, _ := runCLI(t, "alert")
-	if code != 0 || !listsCommand(help, "channel") {
-		t.Fatalf("alert help = %d, want the beta channel verb:\n%s", code, help)
+	for _, beta := range []string{"channel", "slo", "check"} {
+		if code != 0 || !listsCommand(help, beta) {
+			t.Fatalf("alert help = %d, want the beta verb %q:\n%s", code, beta, help)
+		}
 	}
-	for _, hidden := range []string{"incident", "slo", "check", "maintenance list"} {
+	for _, hidden := range []string{"incident", "maintenance list"} {
 		if listsCommand(help, hidden) {
 			t.Errorf("logged-out alert help lists %q, whose capability is preview or internal:\n%s", hidden, help)
 		}

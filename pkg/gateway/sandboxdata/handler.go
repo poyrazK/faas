@@ -61,10 +61,15 @@ type Handler struct {
 	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Sync counts workspace sync calls; nil counts nothing.
+	Sync *SyncMetrics
 
 	tcp       tcpConns
 	tcpTiming tcpTiming
 	resumes   resumeAsks
+	// routes is the mux of Routes, which a transfer calls.
+	routes    http.Handler
+	transfers transferSlots
 }
 
 const (
@@ -85,6 +90,7 @@ const (
 
 // Routes registers the data-plane routes.
 func (h *Handler) Routes(mux *http.ServeMux) {
+	h.routes = mux
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", withCallState(h.exec))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/exec", withCallState(h.execList))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/events", withCallState(h.events))
@@ -124,12 +130,13 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", withCallState(h.fileChange(sandboxproto.OpFileMkdir)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:watch", withCallState(h.fileWatch))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:manifest", withCallState(h.fileManifest))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:sync", withCallState(h.fileSync))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:fetch", withCallState(h.fileFetch))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-missing", withCallState(h.chunksMissing))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-put", withCallState(h.chunksPut))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-get", withCallState(h.chunksGet))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:manifest", h.Sync.observe(syncOpManifest, withCallState(h.fileManifest)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:sync", h.Sync.observe(syncOpPush, withCallState(h.fileSync)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:fetch", h.Sync.observe(syncOpFetch, withCallState(h.fileFetch)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-missing", h.Sync.observe(syncOpChunksMissing, withCallState(h.chunksMissing)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-put", h.Sync.observe(syncOpChunksPut, withCallState(h.chunksPut)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-get", h.Sync.observe(syncOpChunksGet, withCallState(h.chunksGet)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:transfer", h.Sync.observe(syncOpTransfer, withCallState(h.fileTransfer)))
 	// ADR-20261214155209 §2: admitted like any call, but a stats read
 	// never resumes a paused session.
 	mux.HandleFunc("GET /v1/sandboxes/{id}/stats", withAdmittedCallState(h.stats))
@@ -404,6 +411,9 @@ func callProblem(err error) *api.Problem {
 	switch status.Code(err) {
 	case codes.NotFound:
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found", "the session has ended or does not run here")
+	case codes.Aborted:
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox VM ended",
+			"the session's VM ended while the call ran, and the call may have run in part; read the session before running it again")
 	case codes.InvalidArgument:
 		return api.ErrValidation(status.Convert(err).Message())
 	case codes.Canceled, codes.DeadlineExceeded:

@@ -36,7 +36,7 @@ func newInsightsFlags(fs *flag.FlagSet) *insightsFlags {
 		from:        fs.String("from", "", "start: an RFC 3339 time or a duration ago such as 14d or 36h (default 7 days, 28 for retention)"),
 		until:       fs.String("until", "", "end: an RFC 3339 time or a duration ago (default now)"),
 		unit:        fs.String("unit", "", "customer (default) or subject"),
-		by:          fs.String("by", "", "breakdown: flag:KEY or property:KEY"),
+		by:          fs.String("by", "", "breakdown: flag:KEY, property:KEY or profile:KEY"),
 		interval:    fs.String("interval", "", "events: day (default) or hour"),
 		window:      fs.String("window", "", "funnel: conversion window, 1h to 720h (default 168h)"),
 		period:      fs.String("period", "", "retention: day (default) or week"),

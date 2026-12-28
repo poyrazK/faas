@@ -8,11 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
@@ -71,12 +70,12 @@ func TestCommitPostgresToAPIHandoff(t *testing.T) {
 	if err := json.Unmarshal(conflict.Body.Bytes(), &problem); err != nil || problem.Code != "commit_source_name_conflict" {
 		t.Fatalf("source conflict problem: %s (%v)", conflict.Body.String(), err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previousRecipient := (*apidserver.OutboundCredentialRecipient)
-	(*apidserver.OutboundCredentialRecipient) = func() *age.X25519Recipient { return identity.Recipient() }
+	(*apidserver.OutboundCredentialRecipient) = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { (*apidserver.OutboundCredentialRecipient) = previousRecipient })
 	credential := e.Do(t, http.MethodPut, "/v1/commit-sources/"+src.ID+"/connection", map[string]string{"connection_url": "postgres://relay:private-password@db.example.com/customer?sslmode=verify-full"}, nil)
 	if credential.Code != http.StatusNoContent || credential.Body.Len() != 0 {
@@ -177,7 +176,7 @@ func TestCommitPostgresToAPIHandoff(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	manager := commitmanaged.Manager{Store: state.NewPgStore((*e.Pool())), Identities: []*age.X25519Identity{identity}, Open: func(ctx context.Context, _ string, _ commitwork.NetworkPolicy) (*pgxpool.Pool, error) {
+	manager := commitmanaged.Manager{Store: state.NewPgStore((*e.Pool())), Identities: []*agekey.Identity{identity}, Open: func(ctx context.Context, _ string, _ commitwork.NetworkPolicy) (*pgxpool.Pool, error) {
 		return pgxpool.NewWithConfig(ctx, customer.Config().Copy())
 	}}
 	pollSource := func() {
@@ -355,7 +354,7 @@ func TestCommitCustomerRoutingPostgresToAPI(t *testing.T) {
 	}
 
 	// Exercise the scheduler's internal acceptor as well as HTTP handoff.
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +377,7 @@ func TestCommitCustomerRoutingPostgresToAPI(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	manager := commitmanaged.Manager{Store: store, Identities: []*age.X25519Identity{identity}, Open: func(ctx context.Context, _ string, _ commitwork.NetworkPolicy) (*pgxpool.Pool, error) {
+	manager := commitmanaged.Manager{Store: store, Identities: []*agekey.Identity{identity}, Open: func(ctx context.Context, _ string, _ commitwork.NetworkPolicy) (*pgxpool.Pool, error) {
 		return pgxpool.NewWithConfig(ctx, customer.Config().Copy())
 	}}
 	if err := manager.Tick(ctx); err != nil {

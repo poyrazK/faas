@@ -16,5 +16,9 @@ export type HostedAgentRunEvent = {
    * Metadata of the event; its keys depend on the type.
    */
   data: Record<string, any>;
+  /**
+   * The event's recorded content can be read.
+   */
+  has_content?: boolean;
 };
 

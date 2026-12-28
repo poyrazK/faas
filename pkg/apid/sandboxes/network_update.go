@@ -212,7 +212,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		return change, a, api.ErrValidation("this session's registry credentials are set when it is created; " +
 			"a network update cannot change its credentials")
 	case body.Credentials != nil && len(*body.Credentials) > 0:
-		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}
+		caller := credentialCaller{By: sessionCreator(r, acct), Groups: h.groupCredentialAccess(r)}
 		if prob := h.credentials(ctx, acct, *body.Credentials, caller, &a); prob != nil {
 			return change, a, prob
 		}
@@ -221,10 +221,21 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 	case body.Credentials != nil:
 		change.ReplaceCredentials = true
 	case body.Network != nil && len(sb.Credentials) > 0:
-		// Kept credentials keep their hosts on a new allow list.
-		var hosts []string
+		// Kept credentials keep their hosts on a new allow list, and kept
+		// forwards need their service allowed as at create. Host rules open
+		// nothing, so a new list that leaves their host out closes it.
+		var hosts, forwards []string
 		for _, c := range sb.Credentials {
+			if c.Use == api.SandboxCredentialUseRules {
+				continue
+			}
 			hosts = append(hosts, c.Hosts...)
+			if c.Use == api.SandboxCredentialUseForward {
+				forwards = append(forwards, c.URL)
+			}
+		}
+		if prob := h.forwardsAllowed(ctx, acct, forwards, &a); prob != nil {
+			return change, a, prob
 		}
 		slices.Sort(hosts)
 		if prob := h.credentialHostsAllowed(ctx, acct, slices.Compact(hosts), false, &a); prob != nil {
@@ -245,17 +256,25 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 // credential keeps. Such a rule was joined in for that credential, or written
 // by the caller; apid cannot tell which, so it neither keeps the host open
 // nor drops a rule the caller wrote: the caller says with network.allow.
+// Host rules never join the list, so they neither leave a rule behind nor
+// keep one.
 func staleCredentialHostRules(allow []string, old, next []api.SandboxCredentialView) *api.Problem {
 	if len(allow) == 0 || len(old) == 0 {
 		return nil
 	}
 	kept := map[string]bool{}
 	for _, c := range next {
+		if c.Use == api.SandboxCredentialUseRules {
+			continue
+		}
 		for _, h := range c.Hosts {
 			kept[api.SandboxCredentialHostRule(h)] = true
 		}
 	}
 	for _, c := range old {
+		if c.Use == api.SandboxCredentialUseRules {
+			continue
+		}
 		for _, h := range c.Hosts {
 			rule := api.SandboxCredentialHostRule(h)
 			if !kept[rule] && slices.Contains(allow, rule) {
@@ -302,8 +321,8 @@ func (h *Handler) awaitNetwork(ctx context.Context, store NetworkUpdateStore, ac
 	}
 }
 
-// auditNetwork records a change: rule counts and credential variables and
-// hosts, never a value.
+// auditNetwork records a change: rule counts and, per credential, its
+// variable, hosts, use and where a forward sends requests, never a value.
 func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev int64, c agentstore.SandboxNetworkChange, by string) {
 	if h.Audit == nil {
 		return
@@ -313,7 +332,13 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 	if c.ReplaceCredentials {
 		creds := make([]map[string]any, 0, len(c.Credentials))
 		for _, v := range c.Credentials {
-			creds = append(creds, map[string]any{"env": v.Env, "hosts": v.Hosts, "source": v.Source})
+			c := map[string]any{"env": v.Env, "hosts": v.Hosts, "source": v.Source, "allow_rules": len(v.Allow)}
+			for k, s := range map[string]string{"use": v.Use, "forward_url": v.URL, "integration": v.Integration} {
+				if s != "" {
+					c[k] = s
+				}
+			}
+			creds = append(creds, c)
 		}
 		fields["credentials"] = creds
 	}

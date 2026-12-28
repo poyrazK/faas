@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/schedule"
 	"github.com/onebox-faas/faas/pkg/releasemetrics"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // Scheduled releases (ADR-20261021152201): a production release built ahead
@@ -295,7 +296,7 @@ func (s *server) getDeploymentSchedule(w http.ResponseWriter, r *http.Request, a
 	}
 	view := schedule.View(sr, app.Slug, s.releaseApprovalChannelNames(r.Context(), app.AccountID, sr.NotifyChannelIDs))
 	if sr.State == state.ScheduledReleasePending && view.CachePreparation != nil {
-		if reader, ok := store.(scheduledCacheStageReader); ok {
+		if reader, ok := optional.As[scheduledCacheStageReader](store); ok {
 			stage, err := reader.ReadScheduledCacheStage(r.Context(), sr)
 			if err == nil {
 				view.CacheStaging = scheduledCacheStagingView(sr, stage)
@@ -423,11 +424,11 @@ func (s *server) scheduledCachePreparation(r *http.Request, acct state.Account, 
 		return empty, api.ErrPlanFeatureGated("declarative-response-caching", acct.Plan)
 	}
 	if choice.StartCandidate {
-		if _, ok := s.store.(scheduledCacheCandidates); !ok {
+		if _, ok := optional.As[scheduledCacheCandidates](s.store); !ok {
 			return empty, api.ErrCapacity("scheduled cache candidate start")
 		}
 	}
-	plans, ok := s.store.(cacheDeployPlanSnapshotStore)
+	plans, ok := optional.As[cacheDeployPlanSnapshotStore](s.store)
 	if !ok {
 		return empty, api.ErrCapacity("scheduled cache preparation")
 	}
@@ -485,6 +486,11 @@ func notSchedulable(d state.Deployment) string {
 func (s *server) scheduleCanary(ctx context.Context, acct state.Account, app state.App, d state.Deployment, pending state.ScheduledRelease, requested *api.CanaryPresetSpec) (*api.CanaryPresetSpec, *api.Problem) {
 	spec := requested
 	if spec != nil {
+		prepared := &api.CreateDeploymentRequest{Scope: d.Scope, Canary: spec}
+		if p := s.prepareCanaryAudience(ctx, acct, app, prepared); p != nil {
+			return nil, p
+		}
+		spec = prepared.Canary
 		if p := validateDeploymentTrafficOptions(&api.CreateDeploymentRequest{Canary: spec}, acct.Plan); p != nil {
 			return nil, p
 		}
@@ -507,6 +513,8 @@ func (s *server) scheduleCanary(ctx context.Context, acct state.Account, app sta
 		if required {
 			return nil, api.ErrReleaseApprovalCanaryRequired(app.Slug)
 		}
+	} else if p := s.trafficIngressProblem(ctx, app, d, 1); p != nil {
+		return nil, p
 	}
 	return spec, nil
 }

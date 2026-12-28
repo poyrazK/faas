@@ -22,6 +22,7 @@ Operators: see the [operator guide](managed-postgres.md).
 - [Connection pooling with managed PostgreSQL](postgres-connection-pooling.md)
 - [Fix "prepared statement does not exist" behind PgBouncer](pgbouncer-prepared-statements.md)
 - [Run database migrations on deploy](postgres-migrations.md)
+- [Move an existing PostgreSQL database to Gregale](https://gregale.dev/docs/postgres-import)
 - [Rotate managed PostgreSQL credentials](postgres-rotate-credentials.md)
 - [Diagnose a PostgreSQL connection with doctor](postgres-doctor.md)
 - [Scale-to-zero settings for managed PostgreSQL](postgres-scale-to-zero.md)
@@ -851,7 +852,7 @@ limited. Writes after that second are not lost; the source database keeps
 them. The times are the recovery time (RTO) targets for 95% of switches,
 measured on production. Pick a point inside the reported restore bounds. The switch's own steps
 are bounded: the restore 1 hour, settling 2 minutes,
-draining 10 minutes; a step that runs over fails the switch and the app keeps
+draining 3 minutes; a step that runs over fails the switch and the app keeps
 serving.
 
 ## Branches

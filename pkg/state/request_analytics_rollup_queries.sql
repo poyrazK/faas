@@ -109,9 +109,10 @@ SELECT covered_since, hours_covered_since FROM request_analytics_rollup_coverage
 -- hour range to read minutes only. Groups are (dimension, method) over the
 -- window, top sqlc.arg(group_limit) by requests, the rest folded into one
 -- __other__ group; with hourly they are also split by UTC bucket (callers
--- zero-fill). group_by 'status' groups the route rows by HTTP status. The
--- route/method filter applies to route rows only, so callers pass group_by
--- 'route' or 'status' with it. So does the status filter (status_min to
+-- zero-fill). group_by 'status' groups the route rows by HTTP status and
+-- 'status_class' by its class (2xx, 5xx). The route/method filter applies to
+-- route rows only, so callers pass group_by 'route', 'status' or
+-- 'status_class' with it. So does the status filter (status_min to
 -- status_max, both 0 for none): only route rows carry a status, the other
 -- kinds are written with status 0. A bucket counts when it starts inside the
 -- window. latency_hist is the groups' merged histogram, summed bucket by
@@ -125,7 +126,7 @@ WITH filtered AS NOT MATERIALIZED (
     FROM request_analytics_minutes AS rm
     WHERE rm.app_id = sqlc.arg(app_id)
       AND rm.account_id = sqlc.arg(account_id)
-      AND rm.dimension_kind = CASE WHEN sqlc.arg(group_by)::text = 'status' THEN 'route' ELSE sqlc.arg(group_by)::text END
+      AND rm.dimension_kind = CASE WHEN sqlc.arg(group_by)::text IN ('status', 'status_class') THEN 'route' ELSE sqlc.arg(group_by)::text END
       AND (sqlc.arg(status_max)::int = 0 OR rm.status BETWEEN sqlc.arg(status_min)::int AND sqlc.arg(status_max)::int)
       AND ((rm.bucket_start >= sqlc.arg(window_from)::timestamptz AND rm.bucket_start < sqlc.arg(hours_from)::timestamptz)
         OR (rm.bucket_start >= sqlc.arg(hours_until)::timestamptz AND rm.bucket_start < sqlc.arg(window_until)::timestamptz))
@@ -135,14 +136,15 @@ WITH filtered AS NOT MATERIALIZED (
     FROM request_analytics_hours AS rh
     WHERE rh.app_id = sqlc.arg(app_id)
       AND rh.account_id = sqlc.arg(account_id)
-      AND rh.dimension_kind = CASE WHEN sqlc.arg(group_by)::text = 'status' THEN 'route' ELSE sqlc.arg(group_by)::text END
+      AND rh.dimension_kind = CASE WHEN sqlc.arg(group_by)::text IN ('status', 'status_class') THEN 'route' ELSE sqlc.arg(group_by)::text END
       AND (sqlc.arg(status_max)::int = 0 OR rh.status BETWEEN sqlc.arg(status_min)::int AND sqlc.arg(status_max)::int)
       AND rh.bucket_start >= sqlc.arg(hours_from)::timestamptz
       AND rh.bucket_start <  sqlc.arg(hours_until)::timestamptz
 ), grouped AS NOT MATERIALIZED (
     SELECT CASE WHEN sqlc.arg(hourly)::bool THEN date_bin(make_interval(mins => COALESCE(NULLIF(sqlc.arg(bucket_minutes)::int, 0), 60)), bucket_start, 'epoch'::timestamptz)
                 ELSE 'epoch'::timestamptz END AS bucket,
-           CASE WHEN sqlc.arg(group_by)::text = 'status' THEN status::text ELSE dimension END AS dimension,
+           CASE sqlc.arg(group_by)::text WHEN 'status' THEN status::text
+                WHEN 'status_class' THEN (status / 100)::text || 'xx' ELSE dimension END AS dimension,
            CASE WHEN sqlc.arg(group_by)::text = 'route' THEN request_analytics_method(method) ELSE '' END AS method,
            requests, error_requests, cold_boots, request_time_ms, latency_max_ms, latency_hist, latency_hist_int4
     FROM filtered
@@ -372,8 +374,9 @@ WITH audit AS (
  VALUES(sqlc.arg(app_id)::uuid,clock_timestamp()) ON CONFLICT(app_id) DO NOTHING
  RETURNING app_id
 )
-INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state)
-VALUES(sqlc.arg(id)::uuid,sqlc.arg(app_id)::uuid,sqlc.arg(bucket_start)::timestamptz,sqlc.arg(state)::text)
+INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state,late)
+VALUES(sqlc.arg(id)::uuid,sqlc.arg(app_id)::uuid,sqlc.arg(bucket_start)::timestamptz,sqlc.arg(state)::text,
+ sqlc.arg(late)::boolean OR EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=sqlc.arg(app_id)::uuid AND m.bucket_start=sqlc.arg(bucket_start)::timestamptz))
 ON CONFLICT(id) DO NOTHING;
 
 -- name: CompleteRequestAnalyticsWindow :exec
@@ -461,7 +464,7 @@ WITH scope AS (
  -- minute was never counted. An hour row proves nothing about one minute.
  SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
  WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ WHEN w.late IS NOT TRUE AND EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
  ELSE 'telemetry_window_incomplete' END
  FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE sqlc.arg(rollups)::boolean
  AND w.bucket_start<sqlc.arg(window_until)::timestamptz AND w.bucket_start+interval '1 minute'>sqlc.arg(window_from)::timestamptz

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 )
 
@@ -118,6 +119,9 @@ func (c Client) send(ctx context.Context, slug, deploymentID, token, method, pat
 	req.Header.Set(TokenHeader, token)
 	req.Header.Set(DeploymentHeader, deploymentID)
 	req.Header.Set("User-Agent", "gregale-route-probe/1")
+	// Without it the gateway answers the app's health path itself, with no
+	// proof of a revision, so a release gate on a /healthz check never judged.
+	req.AddCookie(&http.Cookie{Name: api.SyntheticProbeCookieName, Value: "1"})
 	client := c.HTTP
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}

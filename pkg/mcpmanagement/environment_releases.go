@@ -174,6 +174,9 @@ func (m *management) planEnvironmentPromotion(ctx context.Context, args planEnvi
 	if !preview.CanPromote {
 		return nil, invalid("promotion_blocked", "environment promotion is blocked by Gregale qualification or release checks; inspect it with the CLI")
 	}
+	if len(preview.SkippedReleaseCommands) > 0 {
+		return nil, invalid("release_command_skipped", "this promotion would not run the release command of "+strings.Join(preview.SkippedReleaseCommands, ", ")+" in "+p.Environment+"; a person can run it there and promote with the CLI flag --skip-release-command")
+	}
 	p.PromotionHash, p.token, p.ApprovalRequired, p.Changes = preview.PromotionHash, preview.PromotionToken, preview.ApprovalRequired, preview.Changes
 	p.PromotionToken = preview.PromotionToken
 	p.PromotionBackupPolicy = preview.PromotionBackupPolicy

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/runartifacts"
@@ -253,7 +253,7 @@ func TestRunArtifactConcurrentDeliveryHasOneProviderAttempt(t *testing.T) {
 
 func TestRunArtifactEncryptedSourceStreamsToVerifiedDurableDestination(t *testing.T) {
 	f := newFixture(t)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestRunArtifactEncryptedSourceStreamsToVerifiedDurableDestination(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := runfiles.Service{Store: f.store, Storage: backend, Recipients: []*age.X25519Recipient{identity.Recipient()}, Identities: []*age.X25519Identity{identity}}
+	files := runfiles.Service{Store: f.store, Storage: backend, Recipients: []*agekey.Recipient{identity.Recipient()}, Identities: []*agekey.Identity{identity}}
 	access := runfiles.Access{Account: f.account, Wide: true}
 	prepared, err := files.Prepare(t.Context(), access, api.CreateExecutionFileRequest{SizeBytes: f.req.SizeBytes, SHA256: f.req.SHA256})
 	if err != nil {

@@ -342,6 +342,46 @@ func featureAccess(catalog []state.PlatformTenantFeature, have state.PlatformTen
 	return out
 }
 
+// SelfFeatures answers GET /v1/platform-tenant-self/features.
+func (s *Service) SelfFeatures(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	tenant, ok := s.selfTenant(w, r, acct)
+	if !ok {
+		return
+	}
+	store, ok := s.features(w, acct)
+	if !ok {
+		return
+	}
+	have, err := store.PlatformTenantFeaturesAt(r.Context(), tenant.ID, time.Now())
+	if err != nil {
+		api.WriteProblem(w, featureProblem(err, "no such platform tenant"))
+		return
+	}
+	catalog, err := store.ListPlatformTenantFeatures(r.Context(), acct.ID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("could not list features"))
+		return
+	}
+	view, err := s.loadSelfServe(r.Context(), acct.ID, tenant)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("could not load the tenant's plan"))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpkit.WriteJSON(w, http.StatusOK, api.PlatformTenantSelfFeaturesResponse{TenantID: tenant.ID, Restricted: have.Restricted,
+		Features: view.visibleFeatures(featureAccess(catalog, have)), NextChangeAt: have.NextChange})
+}
+
+// visibleFeatures leaves out the features the tenant neither has nor can get
+// by changing its plan: their names are the owner's business.
+func (v selfServe) visibleFeatures(all []api.PlatformTenantFeatureAccess) []api.PlatformTenantFeatureAccess {
+	return slices.DeleteFunc(all, func(f api.PlatformTenantFeatureAccess) bool {
+		return !f.Allowed && (!v.canChange || !slices.ContainsFunc(v.offered, func(p state.PlatformTenantPlan) bool {
+			return planIncludes(p, []string{f.Key})
+		}))
+	})
+}
+
 func grantResponse(g state.PlatformTenantFeatureGrant, now time.Time) api.PlatformTenantFeatureGrantResponse {
 	return api.PlatformTenantFeatureGrantResponse{Feature: g.FeatureKey, GrantedBy: g.GrantedBy,
 		Active: g.ExpiresAt == nil || g.ExpiresAt.After(now), ExpiresAt: g.ExpiresAt, CreatedAt: g.CreatedAt}

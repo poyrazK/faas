@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -35,6 +38,19 @@ func (s *PgStore) RefreshGitHubConnectionToken(ctx context.Context, previous []b
 	}
 	if n == 0 {
 		return ErrConflict
+	}
+	return nil
+}
+
+// failAgentContextGitSyncs marks the context packages that follow a branch
+// through an installation that lost the named repositories, or all of them.
+func failAgentContextGitSyncs(ctx context.Context, tx pgx.Tx, installationID int64, repositories []string) error {
+	names := make([]string, len(repositories))
+	for i, r := range repositories {
+		names[i] = strings.ToLower(r)
+	}
+	if err := sqlc.New().FailAgentContextGitSyncs(ctx, tx, sqlc.FailAgentContextGitSyncsParams{InstallationID: installationID, Repositories: names}); err != nil {
+		return fmt.Errorf("state: mark context packages of GitHub installation: %w", err)
 	}
 	return nil
 }
@@ -67,6 +83,9 @@ func (s *PgStore) DisconnectGitHubAccountInstallation(ctx context.Context, accou
 		return err
 	}
 	if err := q.DisconnectGitHubConnectionProjects(ctx, tx, sqlc.DisconnectGitHubConnectionProjectsParams{AccountID: account, InstallID: pgtype.Int8{Int64: installationID, Valid: true}}); err != nil {
+		return err
+	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, nil); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

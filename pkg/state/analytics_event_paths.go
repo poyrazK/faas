@@ -87,7 +87,7 @@ func (m *MemStore) AnalyticsEventPaths(_ context.Context, q AnalyticsEventPathsQ
 	anchors := make(map[string]memAnalyticsEvent)
 	match := AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: q.Event, From: q.From, Until: q.Until}
 	for _, event := range events {
-		if !event.matches(match, false) {
+		if event.customerID == "" || !event.matches(match, false) {
 			continue
 		}
 		anchor, found := anchors[event.customerID]

@@ -20,6 +20,15 @@ type EdgeWAFPromotionRule struct {
 	UpdatedAt time.Time
 }
 
+// Eligible reports whether the rule could be offered block once its review
+// since that time is clean: enabled, enforced, in observe or warn mode,
+// EdgeWAFPromotionMinRuleAgeDays old and unchanged since then. Its detections
+// need reading only when it is.
+func (r EdgeWAFPromotionRule) Eligible(since, now time.Time) bool {
+	return r.Enabled && r.Action.Mode != EdgeWAFModeBlock && r.RuleMode != EdgeRuleModeLog &&
+		now.Sub(r.CreatedAt) >= EdgeWAFPromotionMinRuleAgeDays*24*time.Hour && !r.UpdatedAt.After(since)
+}
+
 // SuggestEdgeWAFPromotions offers block for each enabled, enforced observe
 // or warn rule that is EdgeWAFPromotionMinRuleAgeDays old, unchanged since
 // the review window began, and whose detections in that window hold no
@@ -40,11 +49,7 @@ func SuggestEdgeWAFPromotions(rules []EdgeWAFPromotionRule, review EdgeWAFReview
 		if mode == "" {
 			mode = EdgeWAFModeObserve
 		}
-		if !rule.Enabled || mode == EdgeWAFModeBlock || rule.RuleMode == EdgeRuleModeLog ||
-			now.Sub(rule.CreatedAt) < EdgeWAFPromotionMinRuleAgeDays*24*time.Hour || rule.UpdatedAt.After(review.Since) {
-			continue
-		}
-		if !wafReviewClean(review, rule.ID) {
+		if !rule.Eligible(review.Since, now) || !wafReviewClean(review, rule.ID) {
 			continue
 		}
 		reason := fmt.Sprintf("No detections in the last %d days.", days)

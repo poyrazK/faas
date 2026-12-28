@@ -106,6 +106,31 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 	}
 }
 
+// adr: 20261207161113 §13 — a Docker capture reads the engine's binaries with
+// a plain exec and starts none of them, after the browser's own prewarm.
+func TestCapturePrewarmsDocker(t *testing.T) {
+	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
+	m := newTestManager(&fakeInputRunner{}, vmm)
+	wake := browserWake("sbx-capture")
+	wake.Browser, wake.Docker = false, true
+	if err := m.prewarmCapture(t.Context(), wake); err != nil {
+		t.Fatalf("prewarm: %v", err)
+	}
+	ops := vmm.ops()
+	if len(ops) != 1 || ops[0].Op != sandboxproto.OpExec || !slices.Equal(ops[0].Argv, []string{"/bin/sh", "-c", sandboxDockerPrewarm}) {
+		t.Fatalf("docker prewarm ran %+v; want one exec that reads the engine", ops)
+	}
+	wake.Browser = true
+	if err := m.prewarmCapture(t.Context(), wake); err != nil || len(vmm.ops()) != 3 || vmm.ops()[1].Argv[0] != sandboxBrowserStartCmd {
+		t.Fatalf("a browser and Docker capture ran %+v, %v; want both prewarms", vmm.ops(), err)
+	}
+	vmm.exitCode = 1
+	wake.Browser = false
+	if err := m.prewarmCapture(t.Context(), wake); err == nil {
+		t.Fatal("a failed Docker prewarm was accepted")
+	}
+}
+
 // adr: 20261124075005 §3b, amendments 2 and 5 — a capture of the desktop
 // base runs gregale-desktop prewarm as the session's user, then drops the
 // guest's page cache as root; other bases' captures run no prewarm.
@@ -252,6 +277,17 @@ func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
 	}
 	if got := sandboxCaptureEnv(api.PlanFree, true); got != "" {
 		t.Errorf("a plan without a body budget keeps bodies: %q", got)
+	}
+}
+
+// adr: 20261226130000 — a session that signs its requests says so in the
+// start command's environment; others say nothing.
+func TestBrowserStartCommandCarriesSignedRequests(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, SignedRequests: on})
+		if strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_SIGNED_REQUESTS=1 ") != on {
+			t.Errorf("signed %v: start command %q", on, req.StartCmd)
+		}
 	}
 }
 

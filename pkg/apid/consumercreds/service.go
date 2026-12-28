@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"golang.org/x/time/rate"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,7 +39,7 @@ type Host interface {
 // links. Now is the clock; nil uses time.Now.
 type Service struct {
 	Host      Host
-	Recipient func() *age.X25519Recipient
+	Recipient func() *agekey.Recipient
 	LinkKey   []byte
 	Now       func() time.Time
 

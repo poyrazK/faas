@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	q "github.com/onebox-faas/faas/pkg/apid/mailoutbox/sqlc"
 	"github.com/onebox-faas/faas/pkg/auth"
@@ -264,7 +264,7 @@ func TestPGMFAEnabledAlertTOTPExpiryDuringSaveRollsBack(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- f.service.ConfirmMFAEnrollmentWithAlert(ctx, id, "one@example.net", code, []*age.X25519Identity{p.host})
+		done <- f.service.ConfirmMFAEnrollmentWithAlert(ctx, id, "one@example.net", code, []*agekey.Identity{p.host})
 	}()
 	waitForReconciliationBlock(t, f, ctx, tx.Conn().PgConn().PID())
 	timer := time.NewTimer(max(time.Until(deadline)+10*time.Millisecond, 0))
@@ -317,7 +317,7 @@ func TestPGMFAEnabledAlertProofAndPreparationAfterOwnerWait(t *testing.T) {
 				if scenario == "setup_after_confirmation" {
 					done <- f.service.SavePendingMFAEnrollment(ctx, id, "one@example.net", next.sealed, next.hashes)
 				} else {
-					done <- f.service.ConfirmMFAEnrollmentWithAlert(ctx, id, "one@example.net", code, []*age.X25519Identity{p.host})
+					done <- f.service.ConfirmMFAEnrollmentWithAlert(ctx, id, "one@example.net", code, []*agekey.Identity{p.host})
 				}
 			}()
 			waitForReconciliationBlock(t, f, ctx, tx.Conn().PgConn().PID())
@@ -386,14 +386,14 @@ SELECT gen_random_uuid(),o.account_id,o.namespace,o.producer_id,o.from_address,o
 		id := account(t, f)
 		p := newEnrollmentProof(t, nil)
 		saveEnrollment(t, f, id, p)
-		current, err := age.GenerateX25519Identity()
+		current, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", p.code(t), []*age.X25519Identity{current}); !errors.Is(err, ErrMFAEnrollmentSecretUnavailable) {
+		if err := f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", p.code(t), []*agekey.Identity{current}); !errors.Is(err, ErrMFAEnrollmentSecretUnavailable) {
 			t.Fatal("unreadable host secret was accepted", err)
 		}
-		if err := f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", p.code(t), []*age.X25519Identity{current, p.host}); err != nil {
+		if err := f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", p.code(t), []*agekey.Identity{current, p.host}); err != nil {
 			t.Fatal("host overlap reader failed", err)
 		}
 	})

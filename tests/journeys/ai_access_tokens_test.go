@@ -89,7 +89,7 @@ func (j *aiTokensJourney) addAI(t *testing.T) {
 	sum := sha256.Sum256([]byte("Bearer " + key))
 	j.keySHA = hex.EncodeToString(sum[:])
 	doc := object(t, j.tg.runWithEnvOK(t, []string{"OPENAI_API_KEY=" + key}, 2*time.Minute,
-		"add", "ai", "--app", j.app, "--provider", "openai", "--name", j.tg.slug("ai"), "--origin", j.provider).stdout)
+		"add", "ai", "--app", j.app, "--provider", "openai", "--name", j.app, "--origin", j.provider).stdout)
 	j.integration = str(doc, "integration_id")
 	if j.integration == "" || str(doc, "key_stored") != "true" {
 		t.Fatalf("add ai should create an integration and store the key: %s", compact(doc))

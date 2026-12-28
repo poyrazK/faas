@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/executionworkflow"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -32,9 +35,6 @@ var (
 	// ending in a slash.
 	objectPrefix = regexp.MustCompile(`^[A-Za-z0-9!_.*'()-][A-Za-z0-9!_.*'()/-]{0,199}/$`)
 )
-
-// deliveryTypes are the destinations a version may declare (ADR-20261027090010 §8).
-var deliveryTypes = map[string]bool{api.AgentDeliveryGitHubComment: true, api.AgentDeliveryBucket: true, api.AgentDeliveryEmail: true}
 
 var modelProviders = map[string]bool{api.AgentModelOpenAI: true, api.AgentModelAnthropic: true}
 
@@ -61,6 +61,15 @@ func validDescription(d string) *api.Problem {
 // versionSpec validates a version against the account's plan. first is the
 // agent's first version: only it takes the presets' default policy, so a
 // later version never gains tools its seller did not name.
+// apiVersionSpec validates a version made through the API, which has no
+// source to build an image from (ADR-20261223120000 §6).
+func (h *Handler) apiVersionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
+	if in.Harness.Image != "" {
+		return agentstore.VersionSpec{}, api.ErrValidation("harness.image cannot be set through the API; use harness.preset, or declare harness.build in gregale.yaml")
+	}
+	return h.versionSpec(in, plan, first)
+}
+
 func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	harness, prob := validHarness(in.Harness)
 	if prob != nil {
@@ -73,7 +82,10 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 		return agentstore.VersionSpec{}, api.ErrValidation("prompt_template is required")
 	}
 	idx := plan.PlanIndex()
-	ramMax, timeoutMax := api.AgentRunRAMMBMax[idx], api.AgentRunTimeoutMaxSec[idx]
+	ramMax, timeoutMax := api.AgentRunRAMMBMax[idx], api.AgentRunTimeoutShortMaxSec[idx]
+	if h.LongRuns {
+		timeoutMax = api.AgentRunTimeoutMaxSec[idx]
+	}
 	switch {
 	case in.RAMMB < 0 || (in.RAMMB > 0 && (in.RAMMB < api.AgentRunRAMMBMin || in.RAMMB%api.AgentRunRAMMBMin != 0)):
 		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of %d MB, or omitted to size runs automatically", api.AgentRunRAMMBMin))
@@ -89,7 +101,14 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if timeout == 0 || timeout > timeoutMax {
 		return agentstore.VersionSpec{}, api.ErrAgentLimit(plan, "AgentRunTimeoutMaxSec", timeoutMax, max(timeout, 1))
 	}
-	integrations, prob := validIntegrations(in.Integrations, harness.Models)
+	if prob := validCheckpoints(in, harness); prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	fanout, prob := validFanout(in.Fanout, plan, harness.Preset, in.Integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	integrations, prob := validIntegrations(in.Integrations, harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -101,7 +120,15 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
-	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled)
+	schema, prob := validResultSchema(in.ResultSchema)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled, h.CallerToolsEnabled)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	memory, prob := validMemory(in.Memory, in.RecordContent, integrations)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -110,11 +137,28 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
-		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy}, nil
+		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
 }
 
-// validDeliveries allows each known destination once. A comment or an email
-// carries a named result.json string; an email goes only to the account's
+// validCheckpoints refuses checkpoints for a version whose runs would take
+// none: only a preset's own command has a session to go back to.
+func validCheckpoints(in api.AgentVersionSpec, harness agentstore.Harness) *api.Problem {
+	if !in.Checkpoints {
+		return nil
+	}
+	if !in.KeepWorkspace {
+		return api.ErrValidation("checkpoints needs keep_workspace")
+	}
+	preset, ok := agentpresets.Lookup(harness.Preset)
+	if !ok || !slices.Equal(harness.Run, preset.Run) || len(preset.Continue) == 0 {
+		return api.ErrValidation("checkpoints needs a preset harness with its own command; omit harness.run")
+	}
+	return nil
+}
+
+// validDeliveries allows each known destination once. Every destination but a
+// bucket carries a named result.json field; an email goes only to the account's
 // own address; a bucket delivery names one of the
 // account's buckets and a key prefix, and the store checks the bucket.
 func validDeliveries(in []api.AgentDelivery) ([]agentstore.Delivery, *api.Problem) {
@@ -144,13 +188,12 @@ func validDelivery(i int, d api.AgentDelivery, seen bool) *api.Problem {
 	_, bucketErr := uuid.Parse(d.Bucket)
 	bucket := d.Type == api.AgentDeliveryBucket
 	switch {
-	case !deliveryTypes[d.Type]:
-		return api.ErrValidation(fmt.Sprintf("deliveries[%d].type must be %q, %q or %q", i,
-			api.AgentDeliveryGitHubComment, api.AgentDeliveryBucket, api.AgentDeliveryEmail))
+	case !api.ValidAgentDeliveryType(d.Type):
+		return api.ErrValidation(fmt.Sprintf("deliveries[%d].type must be one of %s", i, strings.Join(api.AgentDeliveryTypes, ", ")))
 	case seen:
 		return api.ErrValidation(fmt.Sprintf("deliveries[%d]: a version declares each delivery type once", i))
 	case d.Field != "" && (bucket || !resultField.MatchString(d.Field)):
-		return api.ErrValidation(fmt.Sprintf("deliveries[%d].field must name a top-level result.json string; a bucket delivery has none", i))
+		return api.ErrValidation(fmt.Sprintf("deliveries[%d].field must name a top-level result.json field; a bucket delivery has none", i))
 	case bucket && bucketErr != nil:
 		return api.ErrValidation(fmt.Sprintf("deliveries[%d].bucket must be a bucket ID", i))
 	case bucket && d.Prefix != "" && (!objectPrefix.MatchString(d.Prefix) || strings.Contains(d.Prefix, "//") ||
@@ -162,10 +205,28 @@ func validDelivery(i int, d api.AgentDelivery, seen bool) *api.Problem {
 	return nil
 }
 
+// validResultSchema requires a JSON Schema the platform can check offline.
+func validResultSchema(raw json.RawMessage) (json.RawMessage, *api.Problem) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	if len(raw) > api.AgentResultSchemaMaxBytes || !agentrunproto.IsJSONObject(raw) || bytes.Contains(raw, []byte(`\u0000`)) {
+		return nil, api.ErrValidation(fmt.Sprintf("result_schema must be a JSON Schema object of at most %d bytes", api.AgentResultSchemaMaxBytes))
+	}
+	if _, err := executionworkflow.CompileResultSchema(raw); err != nil {
+		return nil, api.ErrValidation(err.Error())
+	}
+	return raw, nil
+}
+
 // validIntegrations requires each provider to be one the harness reads a
 // base URL for, and each value to be an integration ID. The store checks
-// the integration itself in the version's transaction.
-func validIntegrations(in, models map[string]string) (map[string]string, *api.Problem) {
+// the integration itself in the version's transaction. An agent of a preset
+// may also name a provider that only another preset reads, because a run may
+// fan out to that preset (ADR-20261224162000), but not only such ones: its
+// own harness would have no model.
+func validIntegrations(in map[string]string, harness agentstore.Harness) (map[string]string, *api.Problem) {
 	if len(in) == 0 {
 		return nil, nil
 	}
@@ -174,7 +235,7 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 	}
 	out := make(map[string]string, len(in))
 	for provider, raw := range in {
-		if _, ok := models[provider]; !ok {
+		if _, ok := harness.Models[provider]; !ok && (harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s: the harness reads no base URL for %q (harness.models)", provider, provider))
 		}
 		id, err := uuid.Parse(raw)
@@ -183,25 +244,25 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 		}
 		out[provider] = id.String()
 	}
+	if !agentpresets.ReadsOne(harness.Models, in) {
+		return nil, api.ErrValidation(fmt.Sprintf("integrations: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(harness.Models)), " or ")))
+	}
 	return out, nil
 }
 
 func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
+	_, built := agentimage.Digest(in.Image)
 	switch {
-	case (in.Preset == "") == (in.Image == ""):
-		return agentstore.Harness{}, api.ErrValidation("harness needs exactly one of preset and image")
-	case in.Preset != "" && !isPreset(in.Preset):
+	case in.Image != "" && (!built || in.Preset != ""):
+		return agentstore.Harness{}, api.ErrValidation("harness.image must be an image Gregale built, without a preset")
+	case built && len(in.Run) == 0:
+		return agentstore.Harness{}, api.ErrValidation("harness.run is required with harness.build")
+	case in.Preset == "" && !built:
+		return agentstore.Harness{}, api.ErrValidation("harness.preset is required")
+	case !built && !isPreset(in.Preset):
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.preset %q is not one of %s", in.Preset, strings.Join(agentpresets.Names(), ", ")))
-	case in.Image != "" && len(in.Run) == 0:
-		return agentstore.Harness{}, api.ErrValidation("harness.run is required for an image")
 	case len(in.Run) > api.AgentHarnessArgsMax:
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.run has %d entries; at most %d are allowed", len(in.Run), api.AgentHarnessArgsMax))
-	}
-	if in.Image != "" {
-		_, err := oci.ParseReference(in.Image)
-		if err != nil || len(in.Image) > api.AgentImageRefMaxBytes || strings.ContainsFunc(in.Image, unicode.IsSpace) {
-			return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.image %q is not a valid image reference", in.Image))
-		}
 	}
 	for i, arg := range in.Run {
 		if arg == "" {
@@ -252,6 +313,15 @@ var runContextRef = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(?:
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
 	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
 		InputUntrusted: in.InputUntrusted}
+	if in.FromStep != nil && (in.ContinueFrom == "" || *in.FromStep < 0) {
+		return a, api.ErrValidation("from_step is a step of the run in continue_from, from 0")
+	}
+	if in.ContinueFrom != "" {
+		if prob := validContinuation(in); prob != nil {
+			return a, prob
+		}
+		a.ContinueFrom, a.FromStep = strings.ToLower(in.ContinueFrom), in.FromStep
+	}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")
 	}
@@ -262,6 +332,11 @@ func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Proble
 		}
 		a.TenantID = id.String()
 	}
+	if in.AIBudgetMillicents < 0 || in.AIBudgetMillicents > api.MaxOutboundAICostMillicents {
+		return a, api.ErrValidation(fmt.Sprintf("ai_budget_millicents must be between 1 and %d, or omitted for the agent's budget",
+			api.MaxOutboundAICostMillicents))
+	}
+	a.AIBudgetMillicents = in.AIBudgetMillicents
 	if in.DedupeKey != "" && !dedupeKey.MatchString(in.DedupeKey) {
 		return a, api.ErrValidation(fmt.Sprintf("dedupe_key must be 1-%d printable ASCII characters without spaces", api.AgentRunDedupeKeyMaxLen))
 	}
@@ -311,6 +386,24 @@ func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Proble
 	}
 	a.Inputs = json.RawMessage(inputs)
 	return a, nil
+}
+
+// validContinuation refuses what a follow-up run takes from the run it
+// continues, so a request never seems to change it.
+func validContinuation(in api.CreateAgentRunRequest) *api.Problem {
+	if _, err := uuid.Parse(in.ContinueFrom); err != nil {
+		return api.ErrValidation("continue_from must be an agent run ID")
+	}
+	if in.Version != 0 || in.Tenant != "" || in.Checkout != nil || in.Context != "" || in.GitHub != nil {
+		return api.ErrValidation("a run with continue_from takes its version, tenant, checkout and github target from that run; omit them, and context")
+	}
+	if in.Fanout != nil {
+		return api.ErrValidation("a run with continue_from goes on from one run's files; omit fanout")
+	}
+	if in.Prompt == nil || strings.TrimSpace(*in.Prompt) == "" {
+		return api.ErrValidation("a run with continue_from needs a prompt: what the agent should do next")
+	}
+	return nil
 }
 
 func validCheckout(in api.AgentCheckout) (agentstore.Checkout, *api.Problem) {

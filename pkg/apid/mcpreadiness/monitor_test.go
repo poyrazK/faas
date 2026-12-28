@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -51,7 +51,7 @@ func TestMCPReadinessMonitorCredentialsAndProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestMCPReadinessMonitorCredentialsAndProbe(t *testing.T) {
 	})}
 	runner := MonitorRunner{Handler: &Handler{Store: store, Client: client, Endpoint: func(context.Context, state.App, state.Deployment) (string, error) {
 		return "https://preview.example", nil
-	}}, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }}
+	}}, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }}
 	if err = runner.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}

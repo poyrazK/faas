@@ -27,6 +27,6 @@ func (m *management) listSandboxEvents(ctx context.Context, a sandboxEventsArgs)
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.ListSandboxEvents(ctx, a.SandboxID, token, q)
+	out, err := m.edgeClient().ListSandboxEvents(ctx, a.SandboxID, token, q)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }

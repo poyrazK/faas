@@ -54,6 +54,18 @@ type ApplyOptions struct {
 	// them together lets a file replace a directory the deletes empty, and
 	// a directory replace a file they remove. They count toward MaxEntries.
 	Deletes []Op
+	// Preserve, when set, sees every file and link the sync is about to
+	// replace or delete, once nothing can stop the sync but Preserve's own
+	// error: nothing has changed yet.
+	Preserve func([]Replaced) error
+}
+
+// Replaced is a file or link a sync replaces or deletes.
+type Replaced struct {
+	// Entry is what the path holds.
+	Entry
+	// Now is the version the sync leaves there, Absent for a delete.
+	Now string
 }
 
 // ApplyResult answers Apply.
@@ -127,6 +139,7 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	ops, removeDirs, makeDirs := splitDirs(ops)
 	// deleted are the targets this stream deletes: a directory they empty
 	// may become a file, and a file they remove may become a directory.
 	deleted := map[string]bool{}
@@ -156,6 +169,7 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	// in them, and what is left (empty subdirectories) is removed before
 	// the puts commit.
 	emptied := map[string]bool{}
+	var replaced []Replaced
 	for _, op := range ops {
 		target := path.Join(dir, op.Path)
 		if err := refuseLinksUnlessDeleted(root, path.Dir(target), deleted); err != nil {
@@ -174,22 +188,32 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 				emptied[target], isDir = true, true
 			}
 		}
-		if op.Force {
+		if op.Force && opts.Preserve == nil {
 			continue
 		}
 		cur := Absent
 		if !isDir {
-			var err error
-			if cur, err = currentVersion(root, target, opts.Cache); err != nil {
+			e, err := currentEntry(root, target, opts.Cache)
+			if err != nil {
 				return ApplyResult{}, err
 			}
+			cur = entryVersion(e)
+			if e != nil && (e.Type == TypeFile || e.Type == TypeSymlink) && cur != op.Version() {
+				e.Path = op.Path
+				replaced = append(replaced, Replaced{Entry: *e, Now: op.Version()})
+			}
 		}
-		if cur != op.Base {
+		if !op.Force && cur != op.Base {
 			res.Conflicts = append(res.Conflicts, Conflict{Path: op.Path, Local: op.Version(), Remote: cur, Base: op.Base})
 		}
 	}
 	if len(res.Conflicts) > 0 {
 		return ApplyResult{Conflicts: res.Conflicts}, nil
+	}
+	if opts.Preserve != nil {
+		if err := opts.Preserve(replaced); err != nil {
+			return ApplyResult{}, err
+		}
 	}
 	// Deletes go first, so a directory is empty (and pruned) before a file
 	// takes its name, and a file is gone before a directory takes its name.
@@ -210,8 +234,26 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 			}
 		}
 	}
+	if err := ApplyDirs(root, dir, removeDirs, makeDirs, mkdirAll); err != nil {
+		return res, err
+	}
 	res.Applied = true
 	return res, nil
+}
+
+// splitDirs takes the directory ops out of a stream's.
+func splitDirs(ops []stagedOp) (files []stagedOp, remove, mk []string) {
+	for _, op := range ops {
+		switch op.Kind {
+		case OpRemoveDir:
+			remove = append(remove, op.Path)
+		case OpMakeDir:
+			mk = append(mk, op.Path)
+		default:
+			files = append(files, op)
+		}
+	}
+	return files, remove, mk
 }
 
 // refusePutsBeneathPuts refuses a stream that writes a path and another
@@ -379,10 +421,14 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		if opts.ConfineLinks && op.Type == TypeSymlink && !linkStaysInside(op.Path, op.Target) {
 			return nil, applyErr(ApplyCodeOutside, "%s links to %q, outside the synced directory", op.Path, op.Target)
 		}
-		if seen[op.Path] {
+		key := op.Path
+		if op.isDir() {
+			key += "/" // a file deleted, then a directory made in its place
+		}
+		if seen[key] {
 			return nil, applyErr(ApplyCodeInvalid, "%s appears twice in the sync stream", op.Path)
 		}
-		seen[op.Path] = true
+		seen[key] = true
 		if opts.Reserved != "" && (op.Path == opts.Reserved || strings.HasPrefix(op.Path, opts.Reserved+"/")) {
 			return nil, applyErr(ApplyCodeOutside, "%s is reserved for the image's template state", op.Path)
 		}
@@ -497,14 +543,13 @@ func stageFile(root *os.Root, op stagedOp, contents io.Reader) error {
 	return nil
 }
 
-// currentVersion is what name holds now, as Entry.Version names it; a
+// entryVersion is what currentEntry found, as Entry.Version names it; a
 // directory or special file has a version no op expects.
-func currentVersion(root *os.Root, name string, cache Cache) (string, error) {
-	e, err := currentEntry(root, name, cache)
-	if err != nil || e == nil || e.Type == TypeFile || e.Type == TypeSymlink {
-		return e.Version(), err
+func entryVersion(e *Entry) string {
+	if e == nil || e.Type == TypeFile || e.Type == TypeSymlink {
+		return e.Version()
 	}
-	return e.Type, nil
+	return e.Type
 }
 
 // typeDir and typeOther are what currentEntry reports for entries a sync

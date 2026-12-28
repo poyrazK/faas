@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// sharedImageLayers holds the prepared public images accounts share
+	// (ADR-20261225133000), keyed by storage key (created lazily).
+	sharedImageLayers map[string]memSharedImageLayer
 	// consumerQuotaMu serializes CreateAPIConsumerUnderQuota's count and
 	// insert.
 	consumerQuotaMu sync.Mutex
@@ -236,6 +239,8 @@ type MemStore struct {
 	abuseStrikes map[string][]AccountAbuseStrike
 	// signupFacts is each account's sign-up record (ADR-20261113160000).
 	signupFacts map[string]AccountSignupFacts
+	// docsFeedback is every docs page report (ADR-20261223190000).
+	docsFeedback []DocsFeedback
 	// heldLinks is each account's links to abuse-held accounts
 	// (ADR-20261114174600).
 	heldLinks map[string][]AccountHeldLink
@@ -360,6 +365,7 @@ type MemStore struct {
 	discoveredAPIRoutes                        map[string]DiscoveredAPIRoute
 	discoveryReceipts                          map[string]struct{}
 	revisionPins                               map[string]time.Time
+	releaseNoteSummaries                       []ReleaseNoteSummary
 	imagePreparations                          map[string]ImagePreparation
 	deploymentActivationMu                     sync.Mutex
 	deploymentActivationLocks                  map[string]*deploymentActivationLock
@@ -629,6 +635,7 @@ type MemStore struct {
 	outboundAIRequestContent      map[string]OutboundAIRequestContent
 	outboundAIReplays             map[string]OutboundAIReplay
 	outboundAIEvaluations         map[string]OutboundAIEvaluation
+	outboundAIEvaluationSchedules map[outboundAIEvaluationScheduleKey]OutboundAIEvaluationSchedule
 	outboundAIPrompts             map[string]OutboundAIPrompt
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
@@ -751,6 +758,7 @@ type MemStore struct {
 	analyticsDashboards  map[string]AnalyticsDashboard
 
 	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	deploymentTrafficChanges             []memDeploymentTrafficChange
 	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
 	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse
@@ -1535,6 +1543,12 @@ type MemStore struct {
 	// tenants' health scores (ADR-20261220191127).
 	platformTenantHealth     map[string]PlatformTenantHealth
 	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
+	// platformTenantRefusals counts refusals by tenant, day, kind and
+	// feature (ADR-20261223121500).
+	platformTenantRefusals map[memTenantRefusalKey]PlatformTenantRefusal
+	// platformTenantUpgradeSignals is when each tenant's upgrade signal was
+	// last published.
+	platformTenantUpgradeSignals map[string]PlatformTenantUpgradeMark
 	// customerHealthLocked is the health pass lock.
 	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
@@ -3890,15 +3904,19 @@ func (m *MemStore) CreateAPIKeyWithExpiryAndProvenance(_ context.Context, accoun
 	return k, nil
 }
 
-// CountAPIKeys mirrors PgStore. The "non-revoked" filter matches
-// the partial index api_keys_active_grace_idx on the pg side. Keys
-// bound to an organization that owns its resources are left out.
+// CountAPIKeys mirrors PgStore: expired keys are left out, and the
+// status filter matches the partial index api_keys_active_grace_idx on the
+// pg side. Keys bound to an organization that owns its resources are left
+// out.
 func (m *MemStore) CountAPIKeys(_ context.Context, accountID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
+	n, now := 0, time.Now()
 	for _, k := range m.keys {
 		if org, ok := m.orgs[k.OrgID]; ok && !org.Personal && org.ResourceOwnershipEnabled {
+			continue
+		}
+		if k.ExpiresAt != nil && !k.ExpiresAt.After(now) {
 			continue
 		}
 		if k.AccountID == accountID && (k.Status == string(APIKeyStatusActive) || k.Status == string(APIKeyStatusGrace)) {
@@ -4669,6 +4687,9 @@ func (m *MemStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvi
 		if existing.ProjectID == env.ProjectID && existing.Slug == env.Slug {
 			return ProjectEnvironment{}, ErrConflict
 		}
+	}
+	if err := m.checkProjectEnvironmentLimitLocked(env.ProjectID); err != nil {
+		return ProjectEnvironment{}, err
 	}
 	if env.ID == "" {
 		env.ID = newID()
@@ -11203,6 +11224,31 @@ func (m *MemStore) MarkDeploymentLiveIfLatest(ctx context.Context, id string) er
 	return m.markDeploymentLive(ctx, id, true, false)
 }
 
+// retireServingSiblingLocked ends other's traffic after byID replaced it in the
+// app's serving lane, and keeps it live while something still pins it.
+func (m *MemStore) retireServingSiblingLocked(otherID string, other Deployment, byID string) {
+	ttl := m.apps[other.AppID].Manifest.RevisionPinTTLSeconds
+	if ttl > 0 && ttl <= api.RevisionPinMaxTTLSeconds {
+		m.retainServingRevisionLocked(other, time.Now().UTC())
+		if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
+			other.Status = DeployLive
+		} else {
+			other.Status = DeploySuperseded
+		}
+	} else if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
+		other.Status = DeployLive
+	} else {
+		other.Status = DeploySuperseded
+	}
+	before := other
+	other.TrafficPercent = 0
+	// A retained stable revision, not a manual dark deployment
+	// (RetireLiveDeploymentSiblings; Hunt 14 H14-71).
+	other.TrafficPercentExplicit = false
+	m.endSupersededCanaryRolloutLocked(before, &other, byID, time.Now().UTC())
+	m.putDeploymentLocked(otherID, other)
+}
+
 func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLatest, recovery bool, expectedServingID ...string) (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -11492,26 +11538,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 			if otherID == id || other.AppID != d.AppID || !sameServingLane(other.Scope, d.Scope) || other.Status != DeployLive {
 				continue
 			}
-			ttl := m.apps[d.AppID].Manifest.RevisionPinTTLSeconds
-			if ttl > 0 && ttl <= api.RevisionPinMaxTTLSeconds {
-				m.retainServingRevisionLocked(other, time.Now().UTC())
-				if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
-					other.Status = DeployLive
-				} else {
-					other.Status = DeploySuperseded
-				}
-			} else if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
-				other.Status = DeployLive
-			} else {
-				other.Status = DeploySuperseded
-			}
-			before := other
-			other.TrafficPercent = 0
-			// A retained stable revision, not a manual dark deployment
-			// (RetireLiveDeploymentSiblings; Hunt 14 H14-71).
-			other.TrafficPercentExplicit = false
-			m.endSupersededCanaryRolloutLocked(before, &other, id, time.Now().UTC())
-			m.putDeploymentLocked(otherID, other)
+			m.retireServingSiblingLocked(otherID, other, id)
 		}
 		m.reactivateCronsForAppLocked(d.AppID)
 		d.MCPTaskMigrationOverride = false
@@ -24218,7 +24245,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 	secret.UpdatedAt = now
 	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
-		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, now)
+		m.markManagedBindingChangedLocked(secret.AppID, secret.Scope, now)
 	}
 	return nil
 }
@@ -24235,11 +24262,31 @@ func (m *MemStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRe
 	for key, secret := range m.secrets {
 		if secret.ManagedCredentialRef == credentialRef {
 			m.deleteRuntimeAppSecretLocked(key)
-			m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, time.Now().UTC())
+			m.markManagedBindingChangedLocked(secret.AppID, secret.Scope, time.Now().UTC())
 			return nil
 		}
 	}
 	return nil
+}
+
+// markManagedBindingChangedLocked mirrors
+// stampManagedBindingRuntimeConfigChange.
+func (m *MemStore) markManagedBindingChangedLocked(appID, scope string, changedAt time.Time) {
+	live := scope == "" || scope == DefaultEnvScope
+	for _, d := range m.deployments {
+		live = live || d.AppID == appID && d.Scope == scope && d.Status == DeployLive && d.DeletedAt == nil
+	}
+	if live {
+		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(appID, changedAt)
+		return
+	}
+	if _, ok := m.runtimeConfigChangedAt[appID]; !ok {
+		if m.runtimeConfigChangedAt == nil {
+			m.runtimeConfigChangedAt = map[string]time.Time{}
+		}
+		m.runtimeConfigChangedAt[appID] = changedAt
+	}
+	m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, scope, changedAt)
 }
 
 // markAppRuntimeConfigChangedAndSnapshotsStaleLocked mirrors the transaction
@@ -25783,6 +25830,11 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 			delete(m.platformTenantConsumerPolicies, tid)
 		}
 	}
+	for key, r := range m.platformTenantRefusals {
+		if r.AccountID == id {
+			delete(m.platformTenantRefusals, key)
+		}
+	}
 	m.purgeAccountFeaturesLocked(id)
 	for surfaceID, tenantID := range m.platformTenantBySurface {
 		if _, exists := m.platformTenants[tenantID]; !exists {
@@ -26218,7 +26270,8 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 	}
 	delete(m.legalAcceptances, id) // ON DELETE CASCADE
 	delete(m.signupFacts, id)      // ON DELETE CASCADE
-	delete(m.heldLinks, id)        // ON DELETE CASCADE (as the new account)
+	m.docsFeedback = slices.DeleteFunc(m.docsFeedback, func(f DocsFeedback) bool { return f.AccountID == id })
+	delete(m.heldLinks, id) // ON DELETE CASCADE (as the new account)
 	for other, links := range m.heldLinks {
 		kept := links[:0]
 		for _, l := range links {
@@ -26670,6 +26723,9 @@ func (m *MemStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlert
 	}
 	if p.CronID != nil {
 		r.CronID = *p.CronID
+	}
+	if p.AgentName != nil {
+		r.AgentName = *p.AgentName
 	}
 	// Action (issue #976 / ADR-122 / SAFE-RELEASES-B). Pointer PATCH
 	// shape so a missing field leaves the row alone. Mirrors the

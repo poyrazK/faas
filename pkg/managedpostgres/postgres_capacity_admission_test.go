@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/connectioncapacity"
 	"github.com/onebox-faas/faas/pkg/datapipeline"
@@ -19,7 +19,7 @@ import (
 
 func capacityPipelineService(t *testing.T, pool *pgxpool.Pool) *datapipeline.Service {
 	t.Helper()
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

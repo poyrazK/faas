@@ -43,7 +43,7 @@ func (f *fakeAgentRunner) Run(ctx context.Context, a sched.AgentRunAdmission, ru
 	if f.err != nil {
 		return agentrunproto.Result{}, f.err
 	}
-	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID), NodeID: "agents-1"}); err != nil {
+	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID, a.Attempt), NodeID: "agents-1"}); err != nil {
 		return agentrunproto.Result{}, err
 	}
 	f.booted = true
@@ -68,11 +68,17 @@ func (f *fakeAgentRunner) Run(ctx context.Context, a sched.AgentRunAdmission, ru
 
 func agentRunScheddClient(t *testing.T, runner scheddgrpc.AgentRunRunner) scheddpb.ScheddClient {
 	t.Helper()
+	return agentRunScheddClientWith(t, runner, func(*scheddgrpc.Server) {})
+}
+
+func agentRunScheddClientWith(t *testing.T, runner scheddgrpc.AgentRunRunner, tune func(*scheddgrpc.Server)) scheddpb.ScheddClient {
+	t.Helper()
 	srv := grpc.NewServer()
 	impl := scheddgrpc.New(&fakeEngine{}, wire.NewOpsMetrics("schedd_agent_test"), nil)
 	if runner != nil {
 		impl.WithAgentRunner(runner)
 	}
+	tune(impl)
 	impl.Register(srv)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
@@ -299,6 +305,28 @@ func TestRunAgentInputDrive(t *testing.T) {
 		}
 		if tc.want == codes.OK && runner.admission.InputKey != good {
 			t.Errorf("%s: input key %q", name, runner.admission.InputKey)
+		}
+	}
+}
+
+// adr: 20261223120000 §6 — image_key names an image Gregale built, nothing else.
+func TestAgentRunImageKey(t *testing.T) {
+	const built = "apps/sbt-0123456789ab/11111111-1111-4111-8111-111111111111.ext4"
+	for key, want := range map[string]codes.Code{built: codes.OK, "apps/shop/11111111-1111-4111-8111-111111111111.ext4": codes.InvalidArgument,
+		"base/agent-base.ext4": codes.InvalidArgument} {
+		runner := &fakeAgentRunner{}
+		stream, err := agentRunScheddClient(t, runner).RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := agentRunStartFrame(t, "codex")
+		start.GetStart().ImageKey = key
+		_ = stream.Send(start)
+		if _, err := drainAgentRun(stream); status.Code(err) != want {
+			t.Errorf("%s: %v, want %v", key, err, want)
+		}
+		if want == codes.OK && runner.admission.ImageKey != key {
+			t.Errorf("admission %+v", runner.admission)
 		}
 	}
 }

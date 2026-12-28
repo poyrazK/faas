@@ -1104,8 +1104,61 @@ background and never throws:
 </script>
 ```
 
-Browser events never feed experiment results: a publishable key can be copied
-by anyone on the page.
+Browser events never count as experiment conversions: a publishable key can be
+copied by anyone on the page. They do count toward [cohorts](#target-a-cohort),
+so do not target a flag that grants access or paid features at a cohort built
+on an event your pages send.
+
+#### Visitors who have not signed up
+
+A browser key can also record what people do before they belong to a customer,
+such as reading your landing or pricing page. Leave the customer out and send
+a `subject`: a random identifier your page keeps for that visitor.
+
+```html
+<script>
+  window.gregaleVisit = (function (key) {
+    var id = localStorage.getItem("visitor_id");
+    if (!id) {
+      id = "anon_" + crypto.randomUUID();
+      localStorage.setItem("visitor_id", id);
+    }
+    return function (name, properties) {
+      fetch("https://api.gregale.dev/v1/events", {
+        method: "POST", keepalive: true,
+        headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {},
+                                          at: new Date().toISOString() }] })
+      }).catch(function () {});
+    };
+  })("gik_p_YOUR_KEY");
+  gregaleVisit("landing_viewed", { page: "home" });
+</script>
+```
+
+**Register each event name and property key first.** Anyone can copy a browser
+key, so a visitor's event cannot add new ones to your environment. Send each
+name and property once in an event that names a customer, from your server or
+for a signed-in visitor:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[{"name":"landing_viewed","customer_ref":"acct_42","properties":{"page":"home"}}]}'
+```
+
+Until then a visitor's event with a new name is dropped and counted as
+`name_limit`, and a new property is left off the event.
+
+- These events count per subject only: use `--unit subject`. Customer counts,
+  cohorts, event paths and experiments leave them out.
+- They take at most half of the plan's monthly event quota, so they cannot use
+  up the room for events that name a customer. Events over their half are
+  dropped and counted as `quota`.
+- An event with neither a customer nor a subject is dropped as `invalid`, and
+  so is one without a customer that is sent with a server key.
+- When the visitor signs in, [send an identity](#join-anonymous-visitors-to-users)
+  and their earlier events count as the user's.
 
 #### Automatic request events
 
@@ -1123,6 +1176,102 @@ breakdowns can start from real traffic (for example
 Up to 100 events are kept per telemetry row; they count toward the monthly
 event quota. Turning it on starts from that moment; past traffic is not
 backfilled. Preview apps are left out.
+
+### Join anonymous visitors to users
+
+A visitor often sends events before signing in, under an identifier your page
+made up, and then under the user's own ID. Send an identity when they sign in,
+and subject queries count the visitor's earlier events as the user's. The link
+also covers events sent before it, so a landing → sign-up → order funnel
+counts one person, not two:
+
+```ts
+flags.identify(anonymousId, 'user_17');
+```
+```python
+flags.identify(anonymous_id, "user_17")
+```
+```go
+flagClient.Identify(anonymousID, "user_17")
+```
+
+From a page or any backend, send `identities` in the same batch as events,
+with or without events:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[],"identities":[{"anonymous_id":"anon_7f3c","subject":"user_17"}]}'
+```
+
+- Gregale stores only hashes of both identifiers, as it does for subjects.
+- An anonymous identifier belongs to one user. The first link wins: a browser
+  key cannot move it to another user later, but a server key or `identify()`
+  in your app can. Two users are never merged, and a user has at most 100
+  anonymous identifiers. The response counts each identity as `linked`,
+  `unchanged`, `conflict`, `limit` or `invalid`.
+- Identities do not count against the event quota.
+- Only product analytics uses them. Experiment results count each subject as
+  it was exposed, so an identity never moves someone between variants.
+- A link expires once its anonymous identifier has no event inside the plan's
+  analytics retention.
+
+### User profiles
+
+A profile holds a few current facts about a user, such as their plan or
+company, so you can ask "how do Pro users convert?" without sending the plan
+on every event. Set values when they change:
+
+```ts
+flags.setProfile('user_17', { plan: 'pro', company: 'acme' });
+flags.setProfile('user_17', {}, ['company']); // remove a value
+```
+```python
+flags.set_profile("user_17", {"plan": "pro", "company": "acme"})
+```
+```go
+flagClient.SetProfile("user_17", map[string]string{"plan": "pro", "company": "acme"})
+```
+
+From a page or any backend, send `profiles` in a batch, or put `properties`
+on an identity to set them as the visitor signs in:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[],"profiles":[{"subject":"user_17","properties":{"plan":"pro"},"unset":["trial_ends"]}]}'
+```
+
+Then filter and break down subject queries by profile:
+
+```bash
+gregale insight event list --unit subject --by profile:plan checkout
+gregale insight event list --unit subject --where profile.plan:pro checkout
+```
+
+Funnels and retention take the same `profile.KEY` filters and `profile:KEY`
+breakdown with `--unit subject`.
+
+- A profile holds up to 10 string values. Keys and values follow event
+  properties (keys `^[a-z][a-z0-9_]{0,63}$`, values up to 256 bytes), and an
+  environment has up to 50 distinct profile keys. Values over these limits
+  are dropped and counted in the response as `dropped_keys`.
+- A profile is the user's current state, not history. A query uses the
+  values the profile holds when it runs, for old events too. To keep what
+  was true at the time, send it as an event property instead.
+- Gregale stores only a hash of the user's identifier. Do not put names or
+  email addresses in a profile.
+- A subject that is an anonymous identifier linked to a user changes that
+  user's profile. Only a server key or `track()` in your app creates a
+  profile. A browser key changes profiles that exist; for any other subject,
+  from an identity's `properties` or a `profiles` item, the response counts
+  `unknown_subject`. An identity that is refused writes no profile.
+- An environment keeps up to 1,000 profiles on Hobby, 50,000 on Pro and
+  500,000 on Scale. New profiles over that are dropped and counted as
+  `limit`; existing ones keep updating.
+- Profile changes do not count against the event quota. A profile is deleted
+  when it has not been set for longer than the plan's analytics retention and
+  its user has no event inside that retention.
 
 ### Query
 
@@ -1172,7 +1321,9 @@ being recomputed at once), and a rule that targets it applies on the next
 request after that. A cohort keeps at most Hobby 1,000 / Pro
 10,000 / Scale 100,000 customers (lowest customer IDs first; `truncated`
 says when more matched), and an environment has at most 20 cohorts. Members
-are verified customers; subjects cannot be cohort members.
+are verified customers; subjects cannot be cohort members. Events from browser
+keys count, and anyone who has the key can send them, so build a cohort that
+grants something on an event only your backend sends.
 
 The gateway stamps each request's cohorts as the `gregale.cohort` attribute,
 so rules use `in` and `not_in` on cohort keys like any other gateway
@@ -1250,7 +1401,8 @@ An environment holds at most 50 saved insights.
 Raw events leave Gregale three ways.
 Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
 `subject_hash`, `value`, `properties`, `flags` and `source` (`app`, `server`,
-`browser` or `request`).
+`browser` or `request`). `customer_id` is absent on an anonymous visitor's
+event and `subject_hash` on an event without a subject.
 
 **Download.** `gregale insight export` fetches pages of 10,000 events until the
 range is done (default the last 7 days, never past the plan's retention). On
@@ -1400,6 +1552,8 @@ Flags, rules, rollouts, `flag inspect` and edge routing work on every plan.
 Free has no event quota, so creating an experiment, an ingest key, an export
 destination or a saved insight there answers `402 plan_feature_gated`;
 upgrade to Hobby or higher to measure. Events over a plan's monthly quota are
-dropped and counted, never billed. Every other limit is in the
+dropped and counted, never billed. Events from
+[visitors who have not signed up](#visitors-who-have-not-signed-up) take at most
+half of it. Every other limit is in the
 [reference](flags-reference.md#limits).
 

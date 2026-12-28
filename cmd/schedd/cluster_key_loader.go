@@ -42,9 +42,9 @@ import (
 	"log/slog"
 	"os"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/internalsvc"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -186,7 +186,7 @@ func parseClusterPubPEM(data []byte) (ed25519.PublicKey, error) {
 // other failure modes. The age.ParseIdentity / age.Decrypt loop
 // is exposed by pkg/secretbox but the wrapper keeps the failure
 // path here rather than leaking age types up through the loader.
-func unsealClusterKey(sealed []byte, identities []*age.X25519Identity) ([]byte, error) {
+func unsealClusterKey(sealed []byte, identities []*agekey.Identity) ([]byte, error) {
 	return internalsvc.UnsealClusterKey(sealed, identities)
 }
 

@@ -172,10 +172,14 @@
     that:
       - faas_code_runs_kernel_digest is match('^[0-9a-f]{64}$')
       - faas_execution_template_account_id | default('') | length == 0 or (faas_execution_template_shapes | default([]) | length > 0)
+      - >-
+        faas_code_runs_python_data_image | default('') | length == 0 or
+        faas_code_runs_python_data_image is match('^ghcr\\.io/poyrazk/execution-python-data-v1@sha256:[0-9a-f]{64}$')
     fail_msg: >-
       faas_code_runs_enabled needs /etc/faas/manifest.yaml to carry a 64-hex
-      release.kernel_digest, and faas_execution_template_account_id needs
-      faas_execution_template_shapes.
+      release.kernel_digest, faas_execution_template_account_id needs
+      faas_execution_template_shapes, and faas_code_runs_python_data_image
+      must be empty or a digest-pinned execution-python-data-v1 image.
   when:
     - (faas_box_role | default('single-box')) == 'compute-only'
     - faas_code_runs_enabled | default(false) | bool

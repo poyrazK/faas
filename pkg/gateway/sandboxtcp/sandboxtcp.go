@@ -8,6 +8,7 @@
 package sandboxtcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -173,6 +174,12 @@ func (t *Targets) ResolveTarget(ctx context.Context, route tcpd.Route) (gateway.
 	if plan := api.Plan(r.Plan); !plan.Valid() || api.SandboxTCPPublicPortsMax[plan.PlanIndex()] == 0 {
 		return gateway.Target{}, fmt.Errorf("%w: the account's plan has no public sandbox TCP ports", ingressroute.ErrRefused)
 	}
+	// The port's allowlist holds for its TCP port as for its preview
+	// (ADR-20261224140700 §4); an unknown peer is not on it.
+	peer, _ := ingressroute.PeerFrom(ctx)
+	if !r.AllowedIPs.Allows(route.GuestPort, peer) {
+		return gateway.Target{}, fmt.Errorf("%w: client is not on sandbox port %d's IP allowlist", ingressroute.ErrRefused, route.GuestPort)
+	}
 	// The route may come from a snapshot older than the port's release, and
 	// a released number can go to another session at once: admit only while
 	// this session's port still holds the public port the client reached.
@@ -230,16 +237,17 @@ type Nodes interface {
 	ClientFor(ctx context.Context, nodeID string) (vmmdpb.VmmdClient, io.Closer, bool)
 }
 
-// ErrSessionConns is a connection past a session's
-// SandboxTCPConnsPerSession on this gateway.
+// ErrSessionConns is a connection past a session's most on this gateway.
 var ErrSessionConns = errors.New("sandboxtcp: the session has its most open TCP connections")
 
 // Forwarder carries an accepted connection to the session's guest port
-// over a port_connect call, at most SandboxTCPConnsPerSession at a time per
-// session. target.AppID is the session.
+// over a port_connect call, at most MaxConns at a time per session.
+// target.AppID is the session.
 type Forwarder struct {
 	Nodes  Nodes
 	Limits Limits
+	// MaxConns is SandboxTCPConnsPerSession unless set.
+	MaxConns int
 	// Dial is sandboxstream.Dial unless set.
 	Dial func(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (net.Conn, error)
 
@@ -285,7 +293,7 @@ func (f *Forwarder) acquire(sandboxID string) bool {
 	if f.conns == nil {
 		f.conns = map[string]int{}
 	}
-	if f.conns[sandboxID] >= api.SandboxTCPConnsPerSession {
+	if f.conns[sandboxID] >= cmp.Or(f.MaxConns, api.SandboxTCPConnsPerSession) {
 		return false
 	}
 	f.conns[sandboxID]++

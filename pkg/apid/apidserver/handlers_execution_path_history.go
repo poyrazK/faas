@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/analyticsrollup"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -40,7 +41,7 @@ func (s *server) getAppExecutionPathHistory(w http.ResponseWriter, r *http.Reque
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	reader, ok := s.store.(executionPathHistoryReader)
+	reader, ok := optional.As[executionPathHistoryReader](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("execution path history is unavailable"))
 		return

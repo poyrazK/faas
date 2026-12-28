@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
@@ -55,7 +54,7 @@ func (f *consumerCredentials) ResealConsumerCredential(_ context.Context, c stat
 	return true, nil
 }
 
-func sealConsumerValue(t *testing.T, to *age.X25519Identity, accountID, consumerID, name, value string) []byte {
+func sealConsumerValue(t *testing.T, to *agekey.Identity, accountID, consumerID, name, value string) []byte {
 	t.Helper()
 	b, err := secretbox.SealBytes(to.Recipient(), api.ConsumerCredentialNamespace(accountID, consumerID, name), []byte(value),
 		api.ConsumerCredentialValueMaxBytes)
@@ -68,7 +67,7 @@ func sealConsumerValue(t *testing.T, to *age.X25519Identity, accountID, consumer
 // adr: 20261206150000
 func TestMigrateConsumerRotation(t *testing.T) {
 	current, previous, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	row := func(to *age.X25519Identity, consumer, name string) state.ConsumerSealedCredential {
+	row := func(to *agekey.Identity, consumer, name string) state.ConsumerSealedCredential {
 		return state.ConsumerSealedCredential{AccountID: "a1", ConsumerID: consumer, Name: name,
 			Sealed: sealConsumerValue(t, to, "a1", consumer, name, "sk-"+consumer+name), KeyID: to.Recipient().String()}
 	}
@@ -86,7 +85,7 @@ func TestMigrateConsumerRotation(t *testing.T) {
 	}, replace: "c5/api_key"}
 	ctx := context.Background()
 
-	check, err := sealmigrate.CheckConsumer(ctx, f, current, []*age.X25519Identity{previous})
+	check, err := sealmigrate.CheckConsumer(ctx, f, current, []*agekey.Identity{previous})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +93,7 @@ func TestMigrateConsumerRotation(t *testing.T) {
 		t.Fatalf("check = %+v, want 3 pending, 1 current, 2 failed", check)
 	}
 
-	report, err := sealmigrate.MigrateConsumer(ctx, f, current, []*age.X25519Identity{previous})
+	report, err := sealmigrate.MigrateConsumer(ctx, f, current, []*agekey.Identity{previous})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +116,7 @@ func TestMigrateConsumerRotation(t *testing.T) {
 		}
 	}
 
-	again, err := sealmigrate.MigrateConsumer(ctx, f, current, []*age.X25519Identity{previous})
+	again, err := sealmigrate.MigrateConsumer(ctx, f, current, []*agekey.Identity{previous})
 	if err != nil {
 		t.Fatal(err)
 	}

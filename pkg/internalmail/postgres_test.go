@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/emersion/go-msgauth/dkim"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 )
@@ -80,7 +80,7 @@ func fixture(t *testing.T) *pgFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

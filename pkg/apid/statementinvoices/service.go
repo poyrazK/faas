@@ -404,7 +404,7 @@ func (s *Service) statementInvoiceExportResponse(e state.StatementInvoiceExport)
 		Status: e.Status, InvoiceID: e.ProviderInvoiceID, Currency: e.Currency, AmountMinor: e.AmountMinor,
 		Livemode: e.Livemode, Collection: e.Collection, AutomaticTax: e.AutomaticTax, CreatedAt: e.CreatedAt.UTC(), CompletedAt: e.CompletedAt,
 		SourceKind: e.SourceKind, PaymentStatus: e.PaymentStatus, AmountPaidMinor: e.AmountPaidMinor,
-		AmountRemainingMinor: e.AmountRemainingMinor, DueAt: e.DueAt, PaidAt: e.PaidAt,
+		AmountRemainingMinor: e.AmountRemainingMinor, AmountRefundedMinor: e.AmountRefundedMinor, DueAt: e.DueAt, PaidAt: e.PaidAt,
 		HostedInvoiceURL: e.HostedInvoiceURL, StatusSyncedAt: e.StatusSyncedAt, Overdue: e.Overdue(time.Now())}
 	if e.Provider == state.BillingProviderPaddle && s.productInvoiceWorkflowEnabled(e) {
 		out.HostedInvoiceURL = paddleCheckoutURL(e.PaymentStatus, out.HostedInvoiceURL)
@@ -615,6 +615,8 @@ func statementInvoiceItems(inv billing.StatementInvoice) []statementInvoiceItem 
 			description = "Prepaid credit applied"
 		case line.AI:
 			description = fmt.Sprintf("%d AI gateway tokens, billed at provider cost plus markup", line.Units)
+		case line.Label == billing.AgentUsageRunsLabel:
+			description = fmt.Sprintf("%d %s", line.Units, noun)
 		case line.Fee == state.StatementFeeBase && line.Label != "":
 			// A Product Control plan fee names its plan (ADR-20261021154511).
 			description = line.Label

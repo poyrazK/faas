@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
@@ -134,13 +134,13 @@ func newEventFixture(t *testing.T, source string) *eventFixture {
 	t.Helper()
 	base, _ := newToolFixture(t)
 	f := &eventFixture{callbackFixture: base, caller: keyCaller(callbackAccount), source: source, pool: eventDB(t)}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.keys = agentpayload.Keys{
-		Recipients: func() ([]*age.X25519Recipient, error) { return []*age.X25519Recipient{identity.Recipient()}, nil },
-		Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} },
+		Recipients: func() ([]*agekey.Recipient, error) { return []*agekey.Recipient{identity.Recipient()}, nil },
+		Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} },
 	}
 	f.store = agentstore.New(f.pool).WithAgentPayloadKeys(f.keys)
 	f.h.EventSubscriptions = f.store

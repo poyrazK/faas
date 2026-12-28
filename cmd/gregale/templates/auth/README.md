@@ -82,7 +82,10 @@ clients with `gregale auth oauth-clients`. A client's access token carries
 `client_id`, `scope` and, as its audience, the RFC 8707 resource it asked for
 (or `oauth-client`), so verifiers of `aud=authenticated` refuse it. On this
 host it reaches only `/auth/v1/oauth/userinfo`, `POST /auth/v1/logout?scope=local`
-and `POST /authz/v1/authorize`.
+and `POST /authz/v1/authorize`. A token whose audience is listed in
+`AUTH_OAUTH_ORG_RESOURCES` (`--oauth-org-resources`, at most 10 HTTPS URLs)
+may also `GET /authz/v1/orgs`: a product's customer MCP server reads its
+member's workspaces that way.
 
 `gregale auth config NAME --anonymous on` lets people start without an
 account (`signInAnonymously`); their tokens carry `is_anonymous`, they cannot

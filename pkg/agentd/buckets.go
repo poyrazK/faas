@@ -70,7 +70,7 @@ func (b *Buckets) deliver(ctx context.Context, c agentstore.DeliveryClaim) agent
 
 // put writes one file; ok is false with the attempt's result when it did not.
 func (b *Buckets) put(ctx context.Context, c agentstore.DeliveryClaim, bucket state.ObjectBucket, f agentstore.OutputFile) (agentstore.DeliveryResult, bool) {
-	content, err := b.read(ctx, f)
+	content, err := readOutputFile(ctx, b.Files, f)
 	if err != nil {
 		return retry("output_unavailable", err.Error()), false
 	}
@@ -125,9 +125,9 @@ func (b *Buckets) put(ctx context.Context, c agentstore.DeliveryClaim, bucket st
 	}
 }
 
-// read returns a kept file's contents, checked against its manifest entry.
-func (b *Buckets) read(ctx context.Context, f agentstore.OutputFile) ([]byte, error) {
-	r, err := b.Files.Get(ctx, f.Key)
+// readOutputFile returns a kept file's contents, checked against its manifest entry.
+func readOutputFile(ctx context.Context, files storage.StorageBackend, f agentstore.OutputFile) ([]byte, error) {
+	r, err := files.Get(ctx, f.Key)
 	if err != nil {
 		return nil, fmt.Errorf("output %q could not be read", f.Name)
 	}

@@ -9,7 +9,14 @@ import (
 
 func TestExecutionPlanLimits(t *testing.T) {
 	want := map[Plan]ExecutionPlanLimits{
-		PlanFree: {},
+		PlanFree: {
+			Allowed: true, MaxConcurrent: 1, MaxSourceBytes: 64 << 10, MaxInputBytes: 64 << 10,
+			DefaultOutputBytes: 256 << 10, MaxOutputBytes: 1 << 20,
+			DefaultTimeoutMS: 5_000, MaxTimeoutMS: 10_000,
+			DefaultMemoryMB: 128, MaxMemoryMB: 256,
+			DefaultCPUMillicores: 250, MaxCPUMillicores: 1000,
+			DefaultEphemeralDiskMB: 64, MaxEphemeralDiskMB: 256, PIDsMax: 64,
+		},
 		PlanHobby: {
 			Allowed: true, MaxConcurrent: 1, MaxSourceBytes: 64 << 10, MaxInputBytes: 64 << 10,
 			DefaultOutputBytes: 256 << 10, MaxOutputBytes: 1 << 20,
@@ -231,6 +238,11 @@ func TestCreateExecutionRequestResolveRejectsInvalidRequests(t *testing.T) {
 		req.Limits = &limits
 		return req
 	}
+	withNetwork := func(network ExecutionNetworkPolicy) CreateExecutionRequest {
+		r := valid()
+		r.Network = &network
+		return r
+	}
 
 	tests := []struct {
 		name       string
@@ -239,7 +251,18 @@ func TestCreateExecutionRequestResolveRejectsInvalidRequests(t *testing.T) {
 		wantCode   string
 		wantStatus int
 	}{
-		{name: "free plan", plan: PlanFree, request: valid(), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
+		{name: "free plan, extended class", plan: PlanFree, request: withLimits(ExecutionLimitRequest{Class: ExecutionClassExtended}), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
+		{name: "free plan, stored output", plan: PlanFree, request: func() CreateExecutionRequest { r := valid(); r.ArtifactStorage = ExecutionArtifactStored; return r }(), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
+		{name: "free plan, environment", plan: PlanFree, request: func() CreateExecutionRequest {
+			r := valid()
+			r.EnvironmentID = "11111111-1111-4111-8111-111111111111"
+			return r
+		}(), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
+		{name: "free plan, workflow step", plan: PlanFree, request: func() CreateExecutionRequest {
+			r := valid()
+			r.WorkflowID, r.StepLabel = "flow", "step"
+			return r
+		}(), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
 		{name: "unknown plan", plan: Plan("unknown"), request: valid(), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
 		{name: "runtime", plan: PlanHobby, request: func() CreateExecutionRequest { r := valid(); r.Runtime = "go124"; return r }(), wantCode: CodeExecutionRuntimeInvalid, wantStatus: http.StatusUnprocessableEntity},
 		{name: "blank source", plan: PlanHobby, request: func() CreateExecutionRequest { r := valid(); r.Source = " \n\t"; return r }(), wantCode: CodeExecutionSourceInvalid, wantStatus: http.StatusUnprocessableEntity},
@@ -256,6 +279,10 @@ func TestCreateExecutionRequestResolveRejectsInvalidRequests(t *testing.T) {
 			r.Network = &ExecutionNetworkPolicy{Mode: "public"}
 			return r
 		}(), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "network names without the mode", plan: PlanHobby, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkNone, Allow: []string{"api.example.com"}}), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "allowlist without names", plan: PlanHobby, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist}), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "allowlist with an address", plan: PlanHobby, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist, Allow: []string{"203.0.113.7"}}), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "free plan, allowlist", plan: PlanFree, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist, Allow: []string{"api.example.com"}}), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
 		{name: "negative", plan: PlanHobby, request: withLimits(ExecutionLimitRequest{MemoryMB: -1}), wantCode: CodeExecutionLimitInvalid, wantStatus: http.StatusUnprocessableEntity},
 		{name: "timeout minimum", plan: PlanHobby, request: withLimits(ExecutionLimitRequest{TimeoutMS: 99}), wantCode: CodeExecutionLimitInvalid, wantStatus: http.StatusUnprocessableEntity},
 		{name: "timeout plan cap", plan: PlanHobby, request: withLimits(ExecutionLimitRequest{TimeoutMS: 10_001}), wantCode: CodeExecutionLimitExceeded, wantStatus: http.StatusForbidden},
@@ -323,5 +350,15 @@ func TestExecutionResponseNeverCarriesSourceOrInput(t *testing.T) {
 		if _, ok := fields[forbidden]; ok {
 			t.Errorf("response contains forbidden %q field: %s", forbidden, encoded)
 		}
+	}
+}
+
+func TestFreePlanResolvesAPlainRun(t *testing.T) {
+	resolved, problem := CreateExecutionRequest{Runtime: ExecutionRuntimePython313, Source: "def main(i, c): return 1"}.Resolve(PlanFree)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	if resolved.Limits.MemoryMB != 128 || resolved.Limits.TimeoutMS != 5_000 {
+		t.Fatalf("limits = %+v", resolved.Limits)
 	}
 }

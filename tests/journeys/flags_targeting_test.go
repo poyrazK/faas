@@ -365,20 +365,27 @@ func (j *targetingJourney) releaseReview(t *testing.T) {
 	j.analyticsAPI(t, http.MethodPost, "release-reviews", request, http.StatusConflict)
 }
 
-// firstMinute checks that the review counted the requests sent right after
-// the publication: two per customer and one more per buyer, then one per
-// customer in the next minute.
+// firstMinute checks that a review counts the requests sent right after the
+// publication: two per customer and one more per buyer, then one per customer
+// in the next minute. Request telemetry arrives after its minute ends, so the
+// review releaseReview captured can still miss the last ones.
 func (j *targetingJourney) firstMinute(t *testing.T) {
 	if j.review == nil {
 		t.Skip("no release review was captured")
 	}
-	sent, got := 3*len(j.customers)+2, 0
-	for _, v := range items(field(j.review, "requests"), "variants") {
-		got += int(num(v, "requests"))
+	request := map[string]any{
+		"flag": "checkout", "config_version": int(num(j.review, "config_version")),
+		"report_key": "checkout-conv", "kind": "funnel",
 	}
-	if got < sent {
-		t.Errorf("the review counts %d requests, at least %d were sent since the publication: %s", got, sent, compact(field(j.review, "requests")))
-	}
+	sent := 3*len(j.customers) + 2
+	eventually(t, fmt.Sprintf("a review counts the %d requests sent since the publication", sent), 4*time.Minute, 20*time.Second, func() (bool, string) {
+		requests := field(j.analyticsAPI(t, http.MethodPost, "release-reviews", request, http.StatusCreated), "requests")
+		got := 0
+		for _, v := range items(requests, "variants") {
+			got += int(num(v, "requests"))
+		}
+		return got >= sent, compact(requests)
+	})
 }
 
 // publishRelease deploys the project to a staging environment, publishes that

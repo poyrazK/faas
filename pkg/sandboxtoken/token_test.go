@@ -160,3 +160,13 @@ func TestFileLinkTokensAreTheirOwnKind(t *testing.T) {
 		t.Fatalf("a data token passed as a file link: %v", err)
 	}
 }
+
+// adr: 20261223210000 §1 — signing refuses user data that would make a
+// token the gateway does not accept.
+func TestPreviewTokenLengthIsRefusedAtSigning(t *testing.T) {
+	issuer, _ := sandboxtoken.NewIssuer(bytes.Repeat([]byte{6}, 32))
+	c := sandboxtoken.PreviewClaims{SandboxID: "sb-1", AccountID: "acct-1", Port: 3000, ExpiresAt: time.Unix(1_800_000_000, 0), UserData: strings.Repeat("x", 2048)}
+	if tok, err := issuer.SignPreview(c); !errors.Is(err, sandboxtoken.ErrPreviewTokenTooLong) || tok != "" {
+		t.Fatalf("an over-long preview token = %d bytes, %v", len(tok), err)
+	}
+}

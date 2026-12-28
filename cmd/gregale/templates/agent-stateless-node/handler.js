@@ -64,6 +64,9 @@ export async function handler(event, ctx) {
     if (!authorized(event)) return json(404, { error: "not found" });
     return json(200, { thread_id: thread[1], messages: await dependencies().store.thread(thread[1]) });
   }
+  // Gregale delivers records here and refuses anyone else's request to this
+  // path. A record on any other path is a stranger's.
+  if (!path.startsWith("/_triggers/")) return json(404, { error: "not found" });
   const message = parseRecord(parseBody(event));
   if (!message) {
     // Not an inbox message: complete it, since a retry cannot fix it.

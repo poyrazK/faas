@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -69,7 +69,7 @@ func TestBuildReadinessProbeFailsClosedWithoutDatabase(t *testing.T) {
 
 func writeTestIdentity(t *testing.T, path string) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

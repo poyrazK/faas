@@ -278,6 +278,8 @@ var StageReaperPolicyDeployment = stageReaperPolicyDeployment
 var StalledSurgeMirror = stalledSurgeMirror
 var StandardNativeTestNodeID = standardNativeTestNodeID
 var StartupCPUBoostQuota = startupCPUBoostQuota
+
+var ReserveExecutionCPUBoost = reserveExecutionCPUBoost
 var StartupDeadlineForApp = startupDeadlineForApp
 var TaskObservationStore = taskObservationStore
 var TestLog = testLog
@@ -1505,6 +1507,9 @@ func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID,
 // SandboxCaptureTimeout exposes sandboxCaptureTimeout (ADR-20261124075005 amendment 5).
 func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptureTimeout(spec) }
 
+// SandboxSnapshotAbandoned exposes sandboxSnapshotAbandoned.
+const SandboxSnapshotAbandoned = sandboxSnapshotAbandoned
+
 // PrewarmHasHeadroom exposes prewarmHasHeadroom (ADR-20261128180407 amendment 2 §5).
 func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return prewarmHasHeadroom(residentMB, ceilingMB, ramMB)
@@ -1557,3 +1562,10 @@ var ExecutionStartPath = executionStartPath
 
 // SandboxResumePreferredNodes exposes (*SandboxResume).preferredNodes.
 func SandboxResumePreferredNodes(r *SandboxResume) []string { return r.preferredNodes() }
+
+// AgentTriggerOutcome and AgentAdmissionFailure expose how triggers and
+// workflow steps answer a refused agent run (ADR-20261224190100).
+var (
+	AgentTriggerOutcome   = agentTriggerOutcome
+	AgentAdmissionFailure = agentAdmissionFailure
+)

@@ -15,8 +15,7 @@ import (
 	"strconv"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -60,7 +59,7 @@ type Runner struct {
 	Store Store
 	// Identities open sealed destination secrets (the alerting domain,
 	// then the fleet identity).
-	Identities func() []*age.X25519Identity
+	Identities func() []*agekey.Identity
 	Log        *slog.Logger
 	Now        func() time.Time
 	// HTTPClient sends webhooks and bucket requests; nil uses the
@@ -126,7 +125,7 @@ func (r *Runner) deliver(ctx context.Context, d state.AnalyticsExportDestination
 }
 
 func (r *Runner) open(sealed []byte) ([]byte, error) {
-	var ids []*age.X25519Identity
+	var ids []*agekey.Identity
 	if r.Identities != nil {
 		ids = r.Identities()
 	}

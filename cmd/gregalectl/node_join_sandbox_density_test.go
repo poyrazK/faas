@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
@@ -29,6 +31,10 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if !strings.Contains(content, wantSlice) {
 		t.Fatalf("drop-in does not render FAAS_SANDBOX_CPU_SLICE from vmmd_sandbox_cpu_slice:\n%s", content)
 	}
+	wantCores := "Environment=FAAS_SANDBOX_CORE_SCHEDULING={{ '1' if (vmmd_sandbox_core_scheduling | default(false) | bool) else '0' }}"
+	if !strings.Contains(content, wantCores) {
+		t.Fatalf("drop-in does not render FAAS_SANDBOX_CORE_SCHEDULING from vmmd_sandbox_core_scheduling:\n%s", content)
+	}
 	wantRuns := "Environment=FAAS_VMMD_AGENT_RUNS={{ '1' if (vmmd_agent_runs | default(false) | bool) else '0' }}"
 	if !strings.Contains(content, wantRuns) {
 		t.Fatalf("drop-in does not render FAAS_VMMD_AGENT_RUNS from vmmd_agent_runs:\n%s", content)
@@ -40,6 +46,10 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	wantPrepared := "Environment=FAAS_PREPARED_SANDBOX_NETWORKS={{ '1' if (vmmd_prepared_sandbox_networks | default(false) | bool) else '0' }}"
 	if !strings.Contains(content, wantPrepared) {
 		t.Fatalf("drop-in does not render FAAS_PREPARED_SANDBOX_NETWORKS from vmmd_prepared_sandbox_networks:\n%s", content)
+	}
+	wantPool := "Environment=FAAS_PREPARED_NETWORKS={{ vmmd_prepared_networks | default(4) | int }}"
+	if !strings.Contains(content, wantPool) {
+		t.Fatalf("drop-in does not render FAAS_PREPARED_NETWORKS from vmmd_prepared_networks:\n%s", content)
 	}
 	wantWatermark := "Environment=FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT={{ vmmd_sandbox_reclaim_watermark_percent | default(0) | int }}"
 	if !strings.Contains(content, wantWatermark) {
@@ -68,6 +78,20 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	}
 	if vars["vmmd_sandbox_freeze_reclaim"] != true {
 		t.Fatalf("vmmd_sandbox_freeze_reclaim = %v, want true for every compute node", vars["vmmd_sandbox_freeze_reclaim"])
+	}
+	// Sessions share the pool with apps: one spare for each policy of a plan
+	// (app, registries, web), or sessions evict the apps' (ADR-149).
+	if want := 3 * len([]api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale}); vars["vmmd_prepared_sandbox_networks"] == true &&
+		vars["vmmd_prepared_networks"] != want {
+		t.Errorf("vmmd_prepared_networks = %v, want %d while sessions share the pool", vars["vmmd_prepared_networks"], want)
+	}
+	// Amendment 6: one canary node until the owner adds the next.
+	if nodes, _ := vars["vmmd_sandbox_core_scheduling_nodes"].([]any); len(nodes) != 1 || nodes[0] != "bhs-3.faas" {
+		t.Errorf("vmmd_sandbox_core_scheduling_nodes = %v, want only bhs-3.faas", vars["vmmd_sandbox_core_scheduling_nodes"])
+	}
+	wantCanary := "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_sandbox_core_scheduling_nodes }}"
+	if vars["vmmd_sandbox_core_scheduling"] != wantCanary {
+		t.Errorf("vmmd_sandbox_core_scheduling = %v, want %s", vars["vmmd_sandbox_core_scheduling"], wantCanary)
 	}
 	// rc.400 is the first release every compute node ran with a vmmd that
 	// reads the sandbox slice (ADR-20261205174347 amendment 2), so the

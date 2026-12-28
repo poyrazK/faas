@@ -21,6 +21,7 @@ import (
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -35,12 +36,17 @@ const sealedKeyMax = 256
 func Namespace(captureID string) string { return "crash_capture:" + captureID }
 
 // NewKey generates a capture identity and seals it to recipient.
-func NewKey(recipient *age.X25519Recipient, captureID string) (*age.X25519Identity, []byte, error) {
-	identity, err := age.GenerateX25519Identity()
+func NewKey(recipient *agekey.Recipient, captureID string) (*agekey.Identity, []byte, error) {
+	return NewKeyTo([]*agekey.Recipient{recipient}, captureID)
+}
+
+// NewKeyTo is NewKey for a domain that seals to more than one recipient.
+func NewKeyTo(recipients []*agekey.Recipient, captureID string) (*agekey.Identity, []byte, error) {
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return nil, nil, fmt.Errorf("crashcrypt: generate capture key: %w", err)
 	}
-	sealed, err := secretbox.SealBytes(recipient, Namespace(captureID), []byte(identity.String()), sealedKeyMax)
+	sealed, err := secretbox.SealBytesTo(recipients, Namespace(captureID), []byte(identity.String()), sealedKeyMax)
 	if err != nil {
 		return nil, nil, fmt.Errorf("crashcrypt: seal capture key: %w", err)
 	}
@@ -49,7 +55,7 @@ func NewKey(recipient *age.X25519Recipient, captureID string) (*age.X25519Identi
 
 // OpenKey opens a sealed capture identity with any of identities and checks
 // it belongs to captureID.
-func OpenKey(identities []*age.X25519Identity, captureID string, sealed []byte) (*age.X25519Identity, error) {
+func OpenKey(identities []*agekey.Identity, captureID string, sealed []byte) (*agekey.Identity, error) {
 	if len(identities) == 0 || len(sealed) == 0 {
 		return nil, errors.New("crashcrypt: no key to open the capture")
 	}
@@ -60,7 +66,7 @@ func OpenKey(identities []*age.X25519Identity, captureID string, sealed []byte) 
 	if namespace != Namespace(captureID) {
 		return nil, errors.New("crashcrypt: sealed key belongs to another capture")
 	}
-	identity, err := age.ParseX25519Identity(string(raw))
+	identity, err := agekey.ParseIdentity(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("crashcrypt: parse capture key: %w", err)
 	}
@@ -99,7 +105,7 @@ func Decrypt(src io.Reader, identity age.Identity) (io.ReadCloser, error) {
 // capture object through a local path that bypasses encryption.
 type Backend struct {
 	Inner    storage.StorageBackend
-	Identity *age.X25519Identity
+	Identity *agekey.Identity
 	// Chunked writes the v2 format (EncryptChunked), which a wake opens in
 	// parallel without touching zero pages. Readers take both formats; turn
 	// it on only once every vmmd that may restore the object reads v2.
@@ -109,18 +115,22 @@ type Backend struct {
 var _ storage.StorageBackend = Backend{}
 
 func (b Backend) Put(ctx context.Context, key string, r io.Reader) error {
+	encrypt := Encrypt
+	if b.Chunked {
+		encrypt = EncryptChunked
+	}
+	return put(ctx, b.Inner, key, r, func(w io.Writer, r io.Reader) error { return encrypt(w, r, b.Identity.Recipient()) })
+}
+
+func put(ctx context.Context, inner storage.StorageBackend, key string, r io.Reader, encrypt func(io.Writer, io.Reader) error) error {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		encrypt := Encrypt
-		if b.Chunked {
-			encrypt = EncryptChunked
-		}
-		err := encrypt(pw, r, b.Identity.Recipient())
+		err := encrypt(pw, r)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()
-	putErr := b.Inner.Put(ctx, key+Suffix, pr)
+	putErr := inner.Put(ctx, key+Suffix, pr)
 	_ = pr.CloseWithError(errors.New("crashcrypt: put finished"))
 	encErr := <-done
 	if putErr != nil {
@@ -159,6 +169,28 @@ func (b Backend) MaterializeTo(ctx context.Context, key string, dst *os.File) (i
 
 func (b Backend) Delete(ctx context.Context, key string) error {
 	return errors.Join(ignoreNotFound(b.Inner.Delete(ctx, key+Suffix)), ignoreNotFound(b.Inner.Delete(ctx, key)))
+}
+
+// ErrWriteOnly: a Sealer holds only the public key.
+var ErrWriteOnly = errors.New("crashcrypt: this store encrypts to a public key and cannot read")
+
+// Sealer is Backend for a writer that must not read back what it wrote: it
+// holds only the recipient. Backend with the recipient's identity reads it.
+type Sealer struct {
+	Inner     storage.StorageBackend
+	Recipient *agekey.Recipient
+}
+
+var _ storage.StorageBackend = Sealer{}
+
+func (s Sealer) Put(ctx context.Context, key string, r io.Reader) error {
+	return put(ctx, s.Inner, key, r, func(w io.Writer, r io.Reader) error { return Encrypt(w, r, s.Recipient) })
+}
+
+func (Sealer) Get(context.Context, string) (io.ReadCloser, error) { return nil, ErrWriteOnly }
+
+func (s Sealer) Delete(ctx context.Context, key string) error {
+	return Backend{Inner: s.Inner}.Delete(ctx, key)
 }
 
 func ignoreNotFound(err error) error {

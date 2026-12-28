@@ -65,6 +65,7 @@ type agentToolsJourney struct {
 	created bool
 	page    string // the probe page the runs browse
 	off     bool   // gregale_browse is switched off on this target
+	tenant  string // the platform tenant runs are for, if any
 }
 
 // agentToolsResult is what the script wrote.
@@ -101,13 +102,19 @@ func TestAgentRunTools(t *testing.T) {
 
 // available skips unless the account may use agent runs.
 func (j *agentToolsJourney) available(t *testing.T) {
+	t.Helper()
+	j.released(t, "agents")
+	j.key = j.tg.scopedKey(t, "run-tools", "apps:read", "deploy:write")
+}
+
+// released skips the test unless the capability is on for the account.
+func (j *agentToolsJourney) released(t *testing.T, capability string) {
 	doc := object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout)
 	if !slices.ContainsFunc(asList(field(doc, "capabilities")), func(c any) bool {
-		return str(c, "key") == "agents" && str(c, "enabled") == "true"
+		return str(c, "key") == capability && str(c, "enabled") == "true"
 	}) {
-		t.Skip("the agents capability is not released to this account")
+		t.Skipf("the %s capability is not released to this account", capability)
 	}
-	j.key = j.tg.scopedKey(t, "run-tools", "apps:read", "deploy:write")
 }
 
 // deleteAgent cancels what a failed step left running, then deletes the
@@ -153,6 +160,13 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 			"run": []string{"python3", "-c", agentToolsScript, "/input/event.json", "/work/output/result.json"}},
 		"prompt_template": "Make the tool calls in /input/event.json.", "timeout_sec": agentToolsTimeoutSec, "capability_policy": policy,
 	}
+	return j.launch(t, spec, map[string]any{"inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted, "tenant": j.tenant})
+}
+
+// launch stores spec as a new version of the agent, creating the agent
+// first, and starts a run of it with request.
+func (j *agentToolsJourney) launch(t *testing.T, spec, request map[string]any) string {
+	t.Helper()
 	path, versionField := "/v1/agents/"+j.name+"/versions", "version"
 	if !j.created {
 		spec["name"], path, versionField = j.name, "/v1/agents", "latest_version"
@@ -163,8 +177,8 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 	}
 	j.created = true
 	version := int(num(jsonBody(t, r), versionField))
-	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs",
-		map[string]any{"version": version, "inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted}, j.key)
+	request["version"] = version
+	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs", request, j.key)
 	if r.err != nil || r.status != http.StatusAccepted {
 		t.Fatalf("start a run of version %d: %s", version, r)
 	}
@@ -240,6 +254,12 @@ func (j *agentToolsJourney) approvals(t *testing.T, run string) []any {
 // the page it asked for.
 func (j *agentToolsJourney) pending(t *testing.T, run string, nth int, reason, page string) string {
 	t.Helper()
+	return j.pendingCall(t, run, nth, browseTool, reason, page)
+}
+
+// pendingCall is pending for any tool; detail is part of its arguments.
+func (j *agentToolsJourney) pendingCall(t *testing.T, run string, nth int, tool, reason, detail string) string {
+	t.Helper()
 	var items []any
 	eventually(t, "a call waiting for approval", agentToolsRunWait, 2*time.Second, func() (bool, string) {
 		if items = j.approvals(t, run); len(items) >= nth {
@@ -252,9 +272,9 @@ func (j *agentToolsJourney) pending(t *testing.T, run string, nth int, reason, p
 		return false, compact(state)
 	})
 	got := items[len(items)-1]
-	if len(items) != nth || str(got, "state") != "pending" || str(got, "tool") != browseTool || str(got, "reason") != reason ||
-		!strings.Contains(str(got, "arguments_summary"), page) {
-		t.Fatalf("approvals = %s, want number %d pending for %s of %s with reason %s", compact(items), nth, browseTool, page, reason)
+	if len(items) != nth || str(got, "state") != "pending" || str(got, "tool") != tool || str(got, "reason") != reason ||
+		!strings.Contains(str(got, "arguments_summary"), detail) {
+		t.Fatalf("approvals = %s, want number %d pending for %s of %s with reason %s", compact(items), nth, tool, detail, reason)
 	}
 	return str(got, "id")
 }

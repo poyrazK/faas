@@ -64,8 +64,9 @@ func (h *Handler) admitToolTask(ctx context.Context, grant CallbackToken, inv ra
 	if inv.CallID != nil {
 		callback.ProviderCallID = *inv.CallID
 	}
-	_, _, err := h.StartTask(ctx, caller.Account, request, runDedupeKey(grant, inv.ID), callback)
+	execution, _, err := h.StartTask(ctx, caller.Account, request, runDedupeKey(grant, inv.ID), callback)
 	if err == nil {
+		noteMissionWork(ctx, execution.ID)
 		return nil
 	}
 	if isMCPTaskOperation(inv.Operation) &&

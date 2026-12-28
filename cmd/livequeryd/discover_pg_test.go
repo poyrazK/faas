@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/liveserver"
 	"github.com/onebox-faas/faas/pkg/livequery/schemalog"
 	"github.com/onebox-faas/faas/pkg/livequery/seal"
@@ -106,7 +106,7 @@ func TestDiscoverDatabases(t *testing.T) {
 			t.Fatalf("apply %s: %v", name, err)
 		}
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestDiscoverDatabases(t *testing.T) {
 	saved := *checkpointDir
 	*checkpointDir = checkpoints
 	defer func() { *checkpointDir = saved }()
-	keys := &keySource{ring: store.Ring, identities: []*age.X25519Identity{identity}, pool: cp}
+	keys := &keySource{ring: store.Ring, identities: []*agekey.Identity{identity}, pool: cp}
 	log := slog.New(slog.NewTextHandler(t.Output(), nil))
 	routes := newRoutes(nil)
 	runCtx, stop := context.WithCancel(ctx)

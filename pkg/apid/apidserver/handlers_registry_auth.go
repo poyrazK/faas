@@ -12,7 +12,7 @@
 //   - Plaintext PASSWORD arrives over TLS via PUT body, lives transiently
 //     in this handler, and is sealed by pkg/secretbox.SealBytes under
 //     namespace "registry_creds" before it lands in PG.
-//   - setSecretRecipient is the SAME *age.X25519Recipient the secrets
+//   - setSecretRecipient is the SAME *agekey.Recipient the secrets
 //     handler uses — same key file (/etc/faas/secrets/host.age.pub),
 //     same in-process lifetime. imaged unseals via the matching identity.
 //   - No log line, audit payload, or returned error contains the

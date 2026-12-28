@@ -86,7 +86,11 @@ func (s *Service) reopenLivePullRequestPreview(ctx context.Context, ev PullReque
 	}
 	if rootSlug := environmentRootSlug(environment, set.RootAppID); rootSlug != "" {
 		marker := previewCommentMarker(rootSlug)
-		body := previewCommentBody(marker, rootSlug, "https://"+previewHostnameForSlug(rootSlug), set.CommitSHA,
+		rootURL := previewURL
+		if rootURL != "" { // empty when the app only releases agents
+			rootURL = "https://" + previewHostnameForSlug(rootSlug)
+		}
+		body := previewCommentBody(marker, rootSlug, rootURL, set.CommitSHA,
 			"live", "The pull request was reopened. The preview is serving this commit again.")
 		if err := s.writePreviewComment(ctx, installationID, ev.Repository.FullName, ev.Number, marker, body); err != nil {
 			s.Log.Warn("githubd: upsert reopened preview comment", "err", err,

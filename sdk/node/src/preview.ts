@@ -225,6 +225,7 @@ export {
   currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
   currentGregaleCustomer,
+  tenantHasFeature,
   gregaleReleaseMetaTag,
   gregaleRequestTimeRemainingMs,
   withGregaleReleaseContext,
@@ -233,6 +234,8 @@ export {
   GREGALE_REVISION_HEADER,
   GREGALE_REQUEST_DEADLINE_HEADER,
   GREGALE_DEADLINE_MS_HEADER,
+  GREGALE_PLATFORM_TENANT_FEATURES_HEADER,
+  type GregaleRequestHeaders,
   GREGALE_ASYNC_HOP_HEADER,
 } from './release-context.js';
 export { captureCrashSnapshot, CRASH_SNAPSHOT_ENDPOINT } from './crash-snapshots.js';
@@ -302,6 +305,23 @@ export {
   type AIGatewayTarget,
   type AIGatewayURLOptions,
 } from './ai-gateway.js';
+
+// Agent context packages for an agent that runs its own loop (ADR-20261218233807).
+export {
+  AGENT_CONTEXT_HEADER,
+  AGENT_CONTEXT_RUN_HEADER,
+  AgentContextError,
+  addedAgentContext,
+  agentContext,
+  isValidAgentContext,
+  isValidContextRun,
+  type AddedAgentContext,
+  type AgentContext,
+  type AgentContextHit,
+  type AgentContextNeed,
+  type AgentContextOptions,
+  type AgentContextTool,
+} from './agent-context.js';
 
 // Opaque login-target signal for opt-in pre-auth abuse observation.
 export { preAuthTargetDigest, PRE_AUTH_TARGET_HEADER } from './pre-auth-target.js';

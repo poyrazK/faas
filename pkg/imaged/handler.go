@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/abusescan"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
@@ -48,8 +49,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/wire"
-
-	"filippo.io/age"
 )
 
 const defaultHealthzPath = "/healthz"
@@ -114,6 +113,9 @@ type Handler struct {
 	// runtimeBaseRetries defers a preparation whose runtime-base staging
 	// lost to another node's base to the recovery loop; nil defers nothing.
 	runtimeBaseRetries *runtimeBaseRetries
+	// startupBaseRetry bounds how long this start stages a base again after
+	// another node changed it; nil retries nothing.
+	startupBaseRetry *startupBaseRetry
 	// deferredScans runs the deploy scan after the snapshot handoff when
 	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
 	// scans every deploy before the handoff.
@@ -135,6 +137,7 @@ type Handler struct {
 	continuousProfiling bool
 	// profileCapturesReleased decides the profile-captures capability for a
 	// deployment's account (ADR-20261023115741); nil releases it.
+	issueCaptureReleased    func(platformflags.Subject) bool
 	profileCapturesReleased func(platformflags.Subject) bool
 	// postgresPoolSizingReleased decides the postgres_pool_sizing flag for a
 	// deployment's account (ADR-20261104141122); nil releases it to none.
@@ -142,6 +145,11 @@ type Handler struct {
 	// upstreamBasesReleased decides the upstream_shared_bases flag for a
 	// deployment's account (ADR-20261205152258); nil releases it to none.
 	upstreamBasesReleased func(platformflags.Subject) bool
+	// sharedImagesReleased decides the shared_sandbox_images flag for an
+	// account (ADR-20261225133000); nil releases it to none.
+	sharedImagesReleased func(platformflags.Subject) bool
+	// sharedImageBuilds serializes this process's work on one shared copy.
+	sharedImageBuilds sharedImageBuilds
 	// upstreamIndex caches the shared index of upstream base digests.
 	upstreamIndex upstreamIndexState
 	// upstreamRegistry is the TestUpstreamBaseRegistryEnv override ("" in
@@ -158,6 +166,7 @@ type Handler struct {
 	// Nil uses the process clock; the persisted deadline remains authoritative.
 	hostingVerificationNow func() time.Time
 	dependencyGateNow      func() time.Time
+	agentTests             AgentTestStore
 	// githubSourceRefVerifier is queried immediately before a source-ref branch
 	// deployment switches traffic. Nil fails closed for branch-backed rows.
 	githubSourceRefVerifier GitHubSourceRefVerifier
@@ -357,6 +366,10 @@ type Handler struct {
 	// guard they could concurrently rebuild the same ext4 and race the
 	// StorageBackend publication.
 	runtimeBaseMu sync.Mutex
+	// runtimeReleaseLocks serializes staging of one immutable runtime release
+	// input (ADR-736), apart from runtimeBaseMu: a release is staged under a
+	// private key and shares nothing with the mutable bases.
+	runtimeReleaseLocks runtimeReleaseLocks
 	// upstreamBaseMu serializes upstream base staging with upstream base GC
 	// (ADR-20261205152258), apart from runtimeBaseMu so a customer's base
 	// pull never delays platform runtime-base staging.
@@ -380,12 +393,12 @@ type Handler struct {
 	// path apid loads for MFA unseal). Nil-safe: with no identity
 	// wired, the registry credential lookup is skipped and pulls
 	// stay anonymous (matches the Free plan / no-credential case).
-	secretboxIdentity   *age.X25519Identity
-	secretboxIdentities []*age.X25519Identity
+	secretboxIdentity   *agekey.Identity
+	secretboxIdentities []*agekey.Identity
 	// registryIdentities, when set, open private-registry passwords in
 	// place of the secretbox identities: the build seal-domain identity
 	// first, then the fleet and host identities (ADR 20261022111812).
-	registryIdentities []*age.X25519Identity
+	registryIdentities []*agekey.Identity
 	// registryProxy, when set, pulls private images through the control
 	// plane's secretd (ADR-20261110210000 slice 3j-2): this node never
 	// opens an app's registry password.
@@ -409,7 +422,7 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 	return &Handler{
 		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
-		runtimeBaseRetries: newRuntimeBaseRetries(),
+		runtimeBaseRetries: newRuntimeBaseRetries(), startupBaseRetry: newStartupBaseRetry(),
 	}
 }
 
@@ -696,6 +709,26 @@ func (h *Handler) stampProfiling(manifest api.AppManifest, app state.App, acct s
 		// manifest stays what guests of every release understand.
 		cfg.AutomaticCaptures = nil
 		manifest.Profiling = &cfg
+	}
+	return manifest
+}
+
+// WithIssueCaptureRelease installs the per-account decision of the
+// issue_auto_capture platform flag (ADR-20261223211542). Without it no guest
+// gets the capture hooks.
+func (h *Handler) WithIssueCaptureRelease(released func(platformflags.Subject) bool) *Handler {
+	h.issueCaptureReleased = released
+	return h
+}
+
+// stampIssueCapture leaves issue_capture in the guest manifest only when the
+// account's plan has Issues and the feature is released to it, so no other
+// guest loads a capture hook.
+func (h *Handler) stampIssueCapture(manifest api.AppManifest, app state.App, acct state.Account) api.AppManifest {
+	subject := platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID}
+	if manifest.IssueCapture != api.IssueCaptureAuto || !acct.Plan.IssueLimits().Enabled ||
+		h.issueCaptureReleased == nil || !h.issueCaptureReleased(subject) {
+		manifest.IssueCapture = ""
 	}
 	return manifest
 }
@@ -1022,7 +1055,7 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // FAAS_HOST_AGE_IDENTITY_PATH loading — same file, same key,
 // same in-process lifetime.
 //
-// The identity is the SAME age.X25519Identity vmmd uses for
+// The identity is the SAME *agekey.Identity vmmd uses for
 // seal/unseal across the box. imaged does NOT load the
 // recipient; that's apid-only. The identity is required only
 // when an app has a private-registry credential stored; nil =
@@ -1030,17 +1063,17 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // Hobby paths). Unit tests pass nil — the registry credential
 // path is exercised by a separate hermetic test file
 // (handler_auth_test.go).
-func (h *Handler) WithSecretboxIdentity(ident *age.X25519Identity) *Handler {
+func (h *Handler) WithSecretboxIdentity(ident *agekey.Identity) *Handler {
 	h.secretboxIdentity = ident
 	if ident != nil {
-		h.secretboxIdentities = []*age.X25519Identity{ident}
+		h.secretboxIdentities = []*agekey.Identity{ident}
 	}
 	return h
 }
 
 // WithRegistryIdentities sets the identities that open private-registry
 // passwords. Crash captures keep the secretbox identities.
-func (h *Handler) WithRegistryIdentities(identities []*age.X25519Identity) *Handler {
+func (h *Handler) WithRegistryIdentities(identities []*agekey.Identity) *Handler {
 	h.registryIdentities = identities
 	return h
 }
@@ -1054,21 +1087,21 @@ func (h *Handler) WithRegistryProxy(p *registryproxy.Proxy) *Handler {
 
 // registryCredentialIdentities returns the identities that open a
 // private-registry password; nil leaves pulls anonymous.
-func (h *Handler) registryCredentialIdentities() []*age.X25519Identity {
+func (h *Handler) registryCredentialIdentities() []*agekey.Identity {
 	switch {
 	case len(h.registryIdentities) > 0:
 		return h.registryIdentities
 	case len(h.secretboxIdentities) > 0:
 		return h.secretboxIdentities
 	case h.secretboxIdentity != nil:
-		return []*age.X25519Identity{h.secretboxIdentity}
+		return []*agekey.Identity{h.secretboxIdentity}
 	}
 	return nil
 }
 
 // WithSecretboxIdentities wires the fleet-first identity set while retaining
 // host identities for legacy ciphertext migration.
-func (h *Handler) WithSecretboxIdentities(identities []*age.X25519Identity) *Handler {
+func (h *Handler) WithSecretboxIdentities(identities []*agekey.Identity) *Handler {
 	h.secretboxIdentities = identities
 	if len(identities) > 0 {
 		h.secretboxIdentity = identities[0]
@@ -2757,7 +2790,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct)
+	manifest = h.stampPostgresPool(h.stampIssueCapture(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app, acct)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {
 		return fmt.Errorf("imaged: scoped runtime: %w", err)
@@ -3547,7 +3580,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app), app), app)
+	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampIssueCapture(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app, acct), app), app), app)
 	manifest = applyFunctionWorkflow(manifest, app, dep)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {
@@ -3627,7 +3660,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		if pinnedRelease != nil {
 			recordedRef = pinnedRelease.SourceRef
 		}
-		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactForRef(ctx, runtime, dep.RootfsPath, recordedRef)
+		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactWithImage(ctx, runtime, dep.RootfsPath, recordedRef, app.Manifest.FunctionImage)
 		if artifactErr != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, artifactErr, "select function build artifact")
 			return fmt.Errorf("imaged: select function build artifact: %w", artifactErr)
@@ -4316,6 +4349,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	if stop, gateErr := h.gateProjectDependencyActivation(ctx, dep); stop || gateErr != nil {
 		return gateErr
 	}
+	if stop, gateErr := h.gateAgentTests(ctx, dep); stop || gateErr != nil {
+		return gateErr
+	}
 	phase = "verification"
 	if dep.BypassesBuildCache() {
 		if err := h.verifyCleanRebuild(ctx, dep); err != nil {
@@ -4460,6 +4496,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	}
 	if !checkedRollback {
 		if frozen, err := h.refuseReleaseFrozenSinceDeploy(ctx, dep); err != nil || frozen {
+			return err
+		}
+		if refused, err := h.refuseIngressMismatchSinceDeploy(ctx, app, dep); err != nil || refused {
 			return err
 		}
 	}

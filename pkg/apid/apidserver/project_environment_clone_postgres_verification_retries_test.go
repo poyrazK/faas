@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -333,18 +333,18 @@ func TestPGClonePostgresVerificationRetryWorkerOldKeyHandoffAndDamagedParents(t 
 			x := v.f.db.x
 			originalIdentities, originalRecipient := mfaIdentities, setSecretRecipient
 			defer func() { mfaIdentities, setSecretRecipient = originalIdentities, originalRecipient }()
-			next, err := age.GenerateX25519Identity()
+			next, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
 			case "rotation":
 				ids := append(originalIdentities(), next)
-				mfaIdentities = func() []*age.X25519Identity { return ids }
-				setSecretRecipient = func() *age.X25519Recipient { return next.Recipient() }
+				mfaIdentities = func() []*agekey.Identity { return ids }
+				setSecretRecipient = func() *agekey.Recipient { return next.Recipient() }
 			case "missing old key":
-				mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{next} }
-				setSecretRecipient = func() *age.X25519Recipient { return next.Recipient() }
+				mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{next} }
+				setSecretRecipient = func() *agekey.Recipient { return next.Recipient() }
 			case "ciphertext":
 				changed := bytes.Clone(held.Sealed.Ciphertext)
 				changed[len(changed)/2] ^= 1

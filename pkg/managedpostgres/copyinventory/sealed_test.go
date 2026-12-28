@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -23,13 +23,13 @@ import (
 func TestSealedInventoryRejectsRelabeledRecipientWithBothRotationKeysAvailable(t *testing.T) {
 	cfg, inventory := sealedInventoryValue(t)
 	scope := sealedInventoryScope(cfg.PostgresMajor)
-	original, _ := age.GenerateX25519Identity()
-	current, _ := age.GenerateX25519Identity()
+	original, _ := agekey.GenerateClassicIdentity()
+	current, _ := agekey.GenerateClassicIdentity()
 	sealed, err := SealInventory(original.Recipient(), scope, cfg, inventory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities := []*age.X25519Identity{current, original}
+	identities := []*agekey.Identity{current, original}
 	if _, err = OpenInventory(identities, scope, sealed); err != nil {
 		t.Fatalf("original recipient recovery: %v", err)
 	}
@@ -73,8 +73,8 @@ func TestSealedInventoryReadsAndRecoversOriginalSQLWithRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous, _ := age.GenerateX25519Identity()
-	current, _ := age.GenerateX25519Identity()
+	previous, _ := agekey.GenerateClassicIdentity()
+	current, _ := agekey.GenerateClassicIdentity()
 	scope := sealedInventoryScope(f.cfg.PostgresMajor)
 	sealed, err := SealInventory(previous.Recipient(), scope, f.cfg, inventory)
 	if err != nil {
@@ -83,7 +83,7 @@ func TestSealedInventoryReadsAndRecoversOriginalSQLWithRotation(t *testing.T) {
 	if err := f.conn.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := OpenInventory([]*age.X25519Identity{current, nil, previous}, scope, sealed)
+	recovered, err := OpenInventory([]*agekey.Identity{current, nil, previous}, scope, sealed)
 	if err != nil || recovered.Summary() != inventory.Summary() {
 		t.Fatalf("rotation recovery: %v", err)
 	}
@@ -103,14 +103,14 @@ func TestSealedInventoryReadsAndRecoversOriginalSQLWithRotation(t *testing.T) {
 			}
 		}
 	}
-	if _, err := OpenInventory([]*age.X25519Identity{current}, scope, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
+	if _, err := OpenInventory([]*agekey.Identity{current}, scope, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatalf("missing previous identity: %v", err)
 	}
 }
 
 func TestSealedInventoryRejectsEveryScopeSubstitution(t *testing.T) {
 	cfg, inventory := sealedInventoryValue(t)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	scope := sealedInventoryScope(cfg.PostgresMajor)
 	sealed, err := SealInventory(identity.Recipient(), scope, cfg, inventory)
 	if err != nil {
@@ -142,21 +142,21 @@ func TestSealedInventoryRejectsEveryScopeSubstitution(t *testing.T) {
 			}
 			copy := sealed
 			copy.Scope = changed
-			if _, err := OpenInventory([]*age.X25519Identity{identity}, changed, copy); !errors.Is(err, pgerrors.ErrConflict) {
+			if _, err := OpenInventory([]*agekey.Identity{identity}, changed, copy); !errors.Is(err, pgerrors.ErrConflict) {
 				t.Fatalf("scope substitution accepted: %v", err)
 			}
 		})
 	}
 	local := scope
 	local.CapturePoint = local.CapturePoint.In(time.FixedZone("equivalent", 3600))
-	if _, err := OpenInventory([]*age.X25519Identity{identity}, local, sealed); err != nil {
+	if _, err := OpenInventory([]*agekey.Identity{identity}, local, sealed); err != nil {
 		t.Fatalf("same instant in another zone: %v", err)
 	}
 }
 
 func TestSealedInventoryRejectsTamperingMalformedEnvelopesAndOversize(t *testing.T) {
 	cfg, inventory := sealedInventoryValue(t)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	scope := sealedInventoryScope(cfg.PostgresMajor)
 	sealed, err := SealInventory(identity.Recipient(), scope, cfg, inventory)
 	if err != nil {
@@ -207,7 +207,7 @@ func TestSealedInventoryRejectsTamperingMalformedEnvelopesAndOversize(t *testing
 			}
 			hash := sha256.Sum256(copy.Ciphertext)
 			copy.CiphertextSHA256 = hex.EncodeToString(hash[:])
-			if _, err := OpenInventory([]*age.X25519Identity{identity}, scope, copy); !errors.Is(err, pgerrors.ErrConflict) {
+			if _, err := OpenInventory([]*agekey.Identity{identity}, scope, copy); !errors.Is(err, pgerrors.ErrConflict) {
 				t.Fatalf("malformed envelope accepted: %v", err)
 			}
 		})
@@ -217,7 +217,7 @@ func TestSealedInventoryRejectsTamperingMalformedEnvelopesAndOversize(t *testing
 		t.Fatalf("oversized metadata truncated: %v", err)
 	}
 	sealed.Ciphertext = make([]byte, api.PostgresCopyCiphertextMaxBytes+1)
-	if _, err := OpenInventory([]*age.X25519Identity{identity}, scope, sealed); !errors.Is(err, pgerrors.ErrQuotaExceeded) {
+	if _, err := OpenInventory([]*agekey.Identity{identity}, scope, sealed); !errors.Is(err, pgerrors.ErrQuotaExceeded) {
 		t.Fatalf("oversized ciphertext accepted: %v", err)
 	}
 }

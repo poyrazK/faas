@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/taskrehearsal"
@@ -33,9 +33,9 @@ type PrivateExecutionOptions struct {
 	PublicationEnabled     bool
 	PublicationProtocols   func(context.Context, api.ToolInvocationTarget, string, string, mcphosting.Contract, bool, func(http.RoundTripper) http.RoundTripper) error
 	Enabled                bool
-	Identities             func(context.Context) []*age.X25519Identity
-	ConnectionIdentities   func(context.Context) []*age.X25519Identity
-	ConnectionRecipients   func() ([]*age.X25519Recipient, error)
+	Identities             func(context.Context) []*agekey.Identity
+	ConnectionIdentities   func(context.Context) []*agekey.Identity
+	ConnectionRecipients   func() ([]*agekey.Recipient, error)
 	Endpoint               func(context.Context, state.App, state.Deployment) (string, error)
 	VerifyPin              func(context.Context, api.ToolInvocationTarget, string) error
 	HTTP                   *http.Client

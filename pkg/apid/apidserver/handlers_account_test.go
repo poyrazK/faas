@@ -24,7 +24,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
 	"fmt"
 	"io"
 	"log/slog"
@@ -37,6 +36,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/grace"
@@ -73,12 +73,12 @@ func withAccountTestRecipient(t *testing.T) {
 		mfaIdentities = prevIdent
 		hostHMACKey = prevHMAC
 	})
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return id.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{id} }
+	setSecretRecipient = func() *agekey.Recipient { return id.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{id} }
 	hmacKey := make([]byte, 32)
 	if _, err := rand.Read(hmacKey); err != nil {
 		t.Fatalf("rand.Read for host HMAC key: %v", err)

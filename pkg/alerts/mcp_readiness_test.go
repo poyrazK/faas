@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -36,7 +36,7 @@ func TestMCPReadinessMonitoringAlerts(t *testing.T) {
 	now := time.Now().UTC()
 	source := &readinessAlertStore{MemStore: base, statuses: []api.MCPReadinessMonitorStatus{{Role: "reader", NextProbeAt: now.Add(time.Minute), FailureThreshold: 2, ConsecutiveFailures: 1}}}
 	dispatcher := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
 	stats, err := evaluator.RunOnce(t.Context())
 	if err != nil || stats.Fired != 0 {
 		t.Fatal("transient failure fired", stats, err)
@@ -98,7 +98,7 @@ func TestMCPReadinessEnvironmentAlertIsolation(t *testing.T) {
 		{Scope: "staging", DeploymentID: "stage-deployment", PolicyRevision: "stage-policy", Role: "reader", NextProbeAt: now.Add(time.Minute), FailureThreshold: 2, ConsecutiveFailures: 2},
 	}}
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	stats, e := evaluator.RunOnce(t.Context())
 	if e != nil || stats.Fired != 2 {
 		t.Fatal("staging should fire its own and the legacy app-wide rule", stats, e)
@@ -176,7 +176,7 @@ func TestMCPReadinessIncidentRetryRestartAndCoverage(t *testing.T) {
 	run := func() {
 		t.Helper()
 		now = now.Add(time.Microsecond)
-		e := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+		e := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 		if _, err := e.RunOnce(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -270,7 +270,7 @@ func TestMCPReadinessObservationsWhileDeliveryBlocked(t *testing.T) {
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(blocked.release) }) })
 	makeEvaluator := func(dispatch alerts.Dispatcher) *alerts.Evaluator {
-		return alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+		return alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	}
 	done := make(chan error, 1)
 	go func() { _, err := makeEvaluator(blocked).RunOnce(t.Context()); done <- err }()
@@ -318,7 +318,7 @@ func TestMCPReadinessMaintenanceEvaluatorRestart(t *testing.T) {
 	dispatcher := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 	tick := func() {
 		t.Helper()
-		e := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
+		e := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
 		if _, err := e.RunOnce(t.Context()); err != nil {
 			t.Fatal(err)
 		}

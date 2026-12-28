@@ -30,9 +30,8 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
@@ -51,6 +50,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/sourcespool"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -184,7 +185,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	keyPath := legacyKeyPath(os.Getenv, sourceDomain.staged())
-	var identity *age.X25519Identity
+	var identity *agekey.Identity
 	if keyPath != "" {
 		if identity, err = secretbox.LoadHostKey(keyPath); err != nil {
 			return fmt.Errorf("githubd: load host age identity: %w", err)
@@ -249,7 +250,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR 20261022111812: the webhook secret's sealed copy opens with the
 	// source domain identity once staged, then the fleet identity (and the
 	// host identities for legacy rows).
-	var webhookIdentities []*age.X25519Identity
+	var webhookIdentities []*agekey.Identity
 	if keyPath != "" {
 		webhookIdentities, err = sealdomain.LoadReaderIdentities("", keyPath, filepath.Join(filepath.Dir(keyPath), "faas_host_age_identity"))
 		if err != nil {
@@ -315,6 +316,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	webhookSvc.DeliveryTargets = deliveryStore
 	webhookSvc.IssueCallbacks = storeAdapter.store
 	webhookSvc.RepairComments = githubrepair.NewStore(pool)
+	webhookSvc.AgentContexts = agentcontexts.New(pool)
 	webhookSvc.Installs = installsAdapter
 	webhookSvc.Source = source
 	webhookSvc.Reconcile = ghReconcile
@@ -355,6 +357,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		webhookSvc.PullRequestBranches = branches
 	}
 	webhookSvc.AutomationEvents = newApidAutomationEvents(os.Getenv, apidBridge, log)
+	sandboxJobPullRequests := strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1"
+	webhookSvc.SandboxJobEvents = newApidSandboxJobEvents(sandboxJobPullRequests, apidBridge)
 	// A missing GitHub App credential must stop push dispatch before source
 	// fetch; the branch-head check is a production freshness boundary.
 	webhookSvc.BranchHeads = githubd.NewUnavailableBranchHeads()
@@ -396,6 +400,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				tokens := githubd.NewTokenCache(auth, 5*time.Minute)
 				webhookSvc.BranchHeads = githubd.NewHTTPBranchHeads(tokens, deps.httpClient())
 				webhookSvc.PullRequests = githubd.NewHTTPCurrentPullRequests(tokens, deps.httpClient())
+				webhookSvc.AgentComments = githubd.NewHTTPAgentComments(tokens, deps.httpClient())
 				source.WithTokenProvider(tokens)
 				checks, checksErr = githubd.NewChecksAPI(tokens, deps.httpClient(), storeAdapter)
 				if checksErr != nil {
@@ -423,7 +428,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// Degrade to single-identity (with a Warn) if
 				// LoadHostKeys fails — the box still unseals
 				// current-keyed envelopes, just not previous-keyed ones.
-				var identities []*age.X25519Identity
+				var identities []*agekey.Identity
 				if dir := filepath.Dir(keyPath); keyPath != "" && dir != "" {
 					if ids, loadErr := secretbox.LoadFleetAndHostKeys(dir); loadErr != nil {
 						log.Warn("githubd: LoadHostKeys (rotation overlap) failed; install-token unseal will work only for envelopes sealed under the current host.age",
@@ -454,12 +459,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				realSvc.BranchHeads = githubd.NewHTTPBranchHeads(tokens, deps.httpClient())
 				realSvc.CIPullRequests = githubd.NewHTTPCIPullRequests(tokens, deps.httpClient())
 				realSvc.IssueComments = githubd.NewHTTPIssueComments(tokens, deps.httpClient(), checks.AppID)
+				realSvc.AgentResults = githubd.NewHTTPAgentResults(tokens, deps.httpClient(), checks.AppID)
 				realSvc.CIChanges = githubd.NewHTTPCIChangedFiles(tokens, deps.httpClient())
+				realSvc.PullRequestDiffs = githubd.NewHTTPPullRequestDiffs(tokens, deps.httpClient())
 				realSvc.ProtectedBranches = githubd.NewHTTPProtectedBranches(tokens, deps.httpClient())
 				realSvc.ReviewedMerges = githubd.NewHTTPReviewedMerges(tokens, deps.httpClient())
 				readers := identities
 				if readers == nil {
-					readers = []*age.X25519Identity{identity}
+					readers = []*agekey.Identity{identity}
 				}
 				realSvc.Identities = sourceDomain.readers(readers...)
 				tokenRecipients, terr := sourceDomain.recipients(recipient)
@@ -557,6 +564,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if realSvc != nil {
 		syncer := githubd.NewInstallationSyncer(lifecycleAdapter, realSvc)
 		syncer.Metrics = installationSyncMetrics
+		syncer.AgentContexts = agentcontexts.New(pool)
 		go githubd.RunInstallationSyncWorker(ctx, syncer, githubd.DefaultInstallationSyncInterval, log)
 	}
 	webhookSvc.InvalidateInstallationSecrets = secretResolver.Invalidate
@@ -601,6 +609,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				syncProductionVerificationCheck(workerCtx, pool, checks, update.DeploymentID),
 			)
 		}, log)
+		// ADR-20261223224611 §7: the worker always runs, so Checks it already
+		// follows get their result after the switch goes off.
+		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks, sandboxJobPullRequests, log)
+		go githubd.RunAgentContextCheckWorker(ctx, agentcontexts.New(pool), checks, log)
 	}
 
 	// The gRPC server hands out the RealService (full slice 8
@@ -789,13 +801,13 @@ func hostPubKeyPath() string {
 // world-readable, so no perm check beyond the file being readable.
 // (Strict 0o400 enforcement is on the PRIVATE half via LoadHostKey;
 // the public half just needs to be readable to the daemon.)
-func loadHostPubKey() (*age.X25519Recipient, error) {
+func loadHostPubKey() (*agekey.Recipient, error) {
 	path := hostPubKeyPath()
 	data, err := os.ReadFile(path) //nolint:gosec // path is operator-controlled
 	if err != nil {
 		return nil, fmt.Errorf("githubd: read host age pub %q: %w", path, err)
 	}
-	id, err := age.ParseX25519Recipient(string(data))
+	id, err := agekey.ParseRecipient(string(data))
 	if err != nil {
 		return nil, fmt.Errorf("githubd: parse host age pub %q: %w", path, err)
 	}

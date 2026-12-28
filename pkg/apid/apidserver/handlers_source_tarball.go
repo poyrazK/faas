@@ -244,7 +244,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, prob)
 		return
 	}
-	manifest, manifestProblem := loadSourceRefManifest(spoolPath, app, acct.Plan, s.agentStepsAllowed(acct))
+	manifest, manifestProblem := loadSourceRefManifest(spoolPath, app, acct.Plan, s.manifestAgents(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -296,7 +296,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
-		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+		PrepareBuild:              s.prepareSourceBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, sourceOperationSpecs(manifest)),
 		Activity:                  s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "local_tarball", "scope": rollout.Scope}),
@@ -339,6 +339,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		ReleaseCommand:           releaseCommand.command,
 		ReleaseCommandShell:      releaseCommand.shell,
 		Workflows:                append(json.RawMessage(nil), rollout.Workflows...),
+		AgentVersions:            rollout.AgentVersions,
 		Sidecars:                 append(json.RawMessage(nil), rollout.Sidecars...),
 		OverrideHealthcheck:      append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
 		OverrideReadinessProbe:   append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),

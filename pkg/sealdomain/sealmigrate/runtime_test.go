@@ -9,8 +9,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -153,7 +152,7 @@ func (f *runtimeDocs) envelopes(t *testing.T, cursor string) []runtimeEnvelope {
 }
 
 // sealedTo seals key's value to "to" and labels it with kid.
-func sealedTo(t *testing.T, to *age.X25519Identity, kid, key string) runtimeEnvelope {
+func sealedTo(t *testing.T, to *agekey.Identity, kid, key string) runtimeEnvelope {
 	t.Helper()
 	blob, err := secretbox.SealOne(to.Recipient(), key, "value-of-"+key, 0)
 	if err != nil {
@@ -176,7 +175,7 @@ func TestMigrateRuntime(t *testing.T) {
 	store.add(t, "bundle", "a/req-1", sealedTo(t, fleet, fk, "STRIPE_KEY"), sealedTo(t, domain, dk, "ALREADY"))
 	store.add(t, "deployment", "dep-1", sealedTo(t, fleet, fk, "SESSION_SECRET"))
 
-	report, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +205,7 @@ func TestMigrateRuntime(t *testing.T) {
 	}
 
 	// The rotated row is re-sealed on the next run; the stranger stays failed.
-	again, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,14 +222,14 @@ func TestMigrateRuntimePages(t *testing.T) {
 		key := fmt.Sprintf("K%03d", i)
 		store.add(t, "app", "a/app/default/"+key, sealedTo(t, fleet, fleet.Recipient().String(), key))
 	}
-	report, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Scanned != rows || report.Resealed != rows {
 		t.Fatalf("report = %+v, want all %d re-sealed", report, rows)
 	}
-	again, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateRuntime(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Scanned != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing listed", again, err)
 	}
@@ -241,7 +240,7 @@ func TestMigrateRuntimeNeedsIdentities(t *testing.T) {
 	if _, err := sealmigrate.MigrateRuntime(context.Background(), &runtimeDocs{}, domain, nil); err == nil {
 		t.Fatal("migrating without legacy identities succeeded")
 	}
-	if _, err := sealmigrate.MigrateRuntime(context.Background(), &runtimeDocs{}, nil, []*age.X25519Identity{domain}); err == nil {
+	if _, err := sealmigrate.MigrateRuntime(context.Background(), &runtimeDocs{}, nil, []*agekey.Identity{domain}); err == nil {
 		t.Fatal("migrating without the domain identity succeeded")
 	}
 }
@@ -252,8 +251,8 @@ func TestMigrateRuntimeNeedsIdentities(t *testing.T) {
 func TestCheckRuntime(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
 	dk, fk := domain.Recipient().String(), fleet.Recipient().String()
-	captureKey := func(id string, to ...*age.X25519Identity) state.CrashCaptureKey {
-		var rs []*age.X25519Recipient
+	captureKey := func(id string, to ...*agekey.Identity) state.CrashCaptureKey {
+		var rs []*agekey.Recipient
 		for _, i := range to {
 			rs = append(rs, i.Recipient())
 		}
@@ -277,7 +276,7 @@ func TestCheckRuntime(t *testing.T) {
 		before[cursor] = d.Payload
 	}
 	ctx := context.Background()
-	report, err := sealmigrate.CheckRuntime(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckRuntime(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,16 +291,16 @@ func TestCheckRuntime(t *testing.T) {
 		}
 	}
 
-	if _, err := sealmigrate.MigrateRuntime(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateRuntime(ctx, store, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
 	store.copies, store.captures = 0, store.captures[1:] // the guards closed and the capture expired
-	if report, err := sealmigrate.CheckRuntime(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 || report.Failed != 1 {
+	if report, err := sealmigrate.CheckRuntime(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 || report.Failed != 1 {
 		t.Fatalf("check after the re-seal = %+v, %v; want only the stranger left, failed", report, err)
 	}
 }
 
-func sealedSidecarEnv(t *testing.T, to *age.X25519Identity, value string) []byte {
+func sealedSidecarEnv(t *testing.T, to *agekey.Identity, value string) []byte {
 	t.Helper()
 	sealed, err := secretbox.SealBytes(to.Recipient(), "sidecar_env", []byte(value), 1024)
 	if err != nil {
@@ -348,7 +347,7 @@ func TestRuntimeSidecarEnv(t *testing.T) {
 		}},
 	}
 	ctx := context.Background()
-	legacy := []*age.X25519Identity{fleet}
+	legacy := []*agekey.Identity{fleet}
 	check := func(want sealmigrate.MigrationReport) {
 		t.Helper()
 		want.Domain, want.Target = sealdomain.Runtime, dk
@@ -372,7 +371,7 @@ func TestRuntimeSidecarEnv(t *testing.T) {
 	}
 	for key, declared := range map[[3]string][]byte{{"d1", "proxy", "A_FLEET"}: fleetA, {"d2", "init", "E_FLEET"}: fleetE} {
 		r := store.reseals[key]
-		ns, plaintext, err := secretbox.OpenBytesMulti([]*age.X25519Identity{domain}, r.Ciphertext)
+		ns, plaintext, err := secretbox.OpenBytesMulti([]*agekey.Identity{domain}, r.Ciphertext)
 		if err != nil || ns != "sidecar_env" || r.Kid != dk || r.SourceSHA256 != state.SidecarEnvSourceDigest(declared) {
 			t.Fatalf("copy of %v = %+v (%q, %v); want it sealed to the domain for the declared bytes", key, r, ns, err)
 		}

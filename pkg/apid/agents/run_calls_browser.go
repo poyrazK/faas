@@ -38,7 +38,10 @@ func (h *Handler) admitRunBrowser(ctx context.Context, acct state.Account, raw j
 	if h.RunBrowserOpen == nil || h.RunSessionAct == nil || h.BrowserSessions == nil {
 		return api.AgentRunToolCall{}, runToolOff("browser sessions are not on for this control plane yet")
 	}
-	args, act, refusal := browserArgs(raw, false, false)
+	args, act, refusal := browserArgs(raw, browserSwitches{})
+	if len(args.Credentials) > 0 {
+		refusal = "an agent run's browser takes no credentials"
+	}
 	if refusal == "" {
 		refusal = runBrowserOmitted(raw, args.Action)
 	}

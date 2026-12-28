@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"google.golang.org/grpc/codes"
 )
 
@@ -139,12 +140,10 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 		wake.Snapshot = &fcvm.Snapshot{StorageKey: snap.GetStorageKey(), VMStateStorageKey: snap.GetVmstateStorageKey(),
 			FCVersion: snap.GetFcVersion(), MemBytes: snap.GetMemBytes(), Networkless: true}
 	}
-	if key := start.GetInputKey(); key != "" || run.Checkout != nil {
-		if !agentrunproto.ValidInputKey(key, wake.AccountID) || run.Checkout == nil {
-			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a checkout and its input drive key go together")
-		}
-		wake.InputKey = key
+	if !run.ValidInputKey(start.GetInputKey(), wake.AccountID) {
+		return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a checkout or workspace and its input drive key go together")
 	}
+	wake.InputKey = start.GetInputKey()
 	if src, deps, pkg := start.GetContextSrcKey(), start.GetContextDepsKey(), start.GetContextPkgKey(); src != "" || deps != "" || pkg != "" || run.Context != nil {
 		if run.Context == nil || !agentrunproto.ValidContextImageKey(src, wake.AccountID, agentrunproto.ContextImageSource) ||
 			run.Context.Deps != (deps != "") || run.Context.Packages != (pkg != "") ||
@@ -153,6 +152,12 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a context and its image keys go together")
 		}
 		wake.ContextSrcKey, wake.ContextDepsKey, wake.ContextPkgKey = src, deps, pkg
+	}
+	if key := start.GetImageKey(); key != "" {
+		if !storagekey.IsSandboxTemplateLayer(key) || wake.Snapshot != nil {
+			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("image_key must be a built image, without a snapshot")
+		}
+		wake.ImageKey = key
 	}
 	if ms := start.GetModelWaitPauseAfterMs(); ms != 0 {
 		if ms < 0 || ms > api.AgentWaitPauseAfterMaxMillis {

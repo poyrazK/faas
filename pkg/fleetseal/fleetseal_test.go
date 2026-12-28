@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/internalsvc"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -73,8 +73,8 @@ func (s *fakeStore) UpsertFleetSealProbe(_ context.Context, recipient string, se
 }
 
 func TestMigrateAndVerifyAcrossTwelveUniqueHosts(t *testing.T) {
-	legacy, _ := age.GenerateX25519Identity()
-	fleet, _ := age.GenerateX25519Identity()
+	legacy, _ := agekey.GenerateClassicIdentity()
+	fleet, _ := agekey.GenerateClassicIdentity()
 	privatePEM, publicPEM, kid := signingKey(t)
 	clusterBlob, err := secretbox.SealBytes(legacy.Recipient(), "internal_svc", privatePEM, 4096)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestMigrateAndVerifyAcrossTwelveUniqueHosts(t *testing.T) {
 		cluster: state.ClusterSigningKey{ID: 1, KeyID: kid, PublicKeyPEM: string(publicPEM), SealedBlob: clusterBlob},
 		secrets: []state.AppSecret{{AccountID: "a", AppID: "b", Scope: state.DefaultEnvScope, Key: "DATABASE_URL", Kid: legacy.Recipient().String(), Ciphertext: appBlob}},
 	}
-	report, err := Migrate(context.Background(), store, fleet, []*age.X25519Identity{legacy}, nil)
+	report, err := Migrate(context.Background(), store, fleet, []*agekey.Identity{legacy}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestMigrateAndVerifyAcrossTwelveUniqueHosts(t *testing.T) {
 
 	seenHosts := map[string]struct{}{}
 	for i := 0; i < 12; i++ {
-		host, _ := age.GenerateX25519Identity()
+		host, _ := agekey.GenerateClassicIdentity()
 		seenHosts[host.Recipient().String()] = struct{}{}
 		verified, err := Verify(context.Background(), store, fleet, host, nil)
 		if err != nil {
@@ -123,9 +123,9 @@ func TestMigrateAndVerifyAcrossTwelveUniqueHosts(t *testing.T) {
 // re-sealed to a seal domain (runtime) is not fleet material any more, and
 // fleet-seal migrate leaves it alone instead of failing on it.
 func TestMigrateLeavesRowsOfOtherSealDomains(t *testing.T) {
-	legacy, _ := age.GenerateX25519Identity()
-	fleet, _ := age.GenerateX25519Identity()
-	runtime, _ := age.GenerateX25519Identity()
+	legacy, _ := agekey.GenerateClassicIdentity()
+	fleet, _ := agekey.GenerateClassicIdentity()
+	runtime, _ := agekey.GenerateClassicIdentity()
 	privatePEM, publicPEM, kid := signingKey(t)
 	clusterBlob, err := secretbox.SealBytes(fleet.Recipient(), "internal_svc", privatePEM, 4096)
 	if err != nil {
@@ -139,7 +139,7 @@ func TestMigrateLeavesRowsOfOtherSealDomains(t *testing.T) {
 		cluster: state.ClusterSigningKey{ID: 1, KeyID: kid, PublicKeyPEM: string(publicPEM), SealedBlob: clusterBlob},
 		secrets: []state.AppSecret{{AccountID: "a", AppID: "b", Scope: state.DefaultEnvScope, Key: "API_KEY", Kid: runtime.Recipient().String(), Ciphertext: domainBlob}},
 	}
-	report, err := Migrate(context.Background(), store, fleet, []*age.X25519Identity{legacy}, nil)
+	report, err := Migrate(context.Background(), store, fleet, []*agekey.Identity{legacy}, nil)
 	if err != nil {
 		t.Fatalf("migrate failed on a seal-domain row: %v", err)
 	}
@@ -152,15 +152,15 @@ func TestMigrateLeavesRowsOfOtherSealDomains(t *testing.T) {
 }
 
 func TestVerifyRejectsHostIdentityEqualToFleet(t *testing.T) {
-	fleet, _ := age.GenerateX25519Identity()
+	fleet, _ := agekey.GenerateClassicIdentity()
 	if _, err := Verify(context.Background(), &fakeStore{}, fleet, fleet, nil); err == nil {
 		t.Fatal("expected replaced host identity to fail")
 	}
 }
 
 func TestMigrateNormalizesLegacyNamespaceAlreadySealedToFleet(t *testing.T) {
-	fleet, _ := age.GenerateX25519Identity()
-	host, _ := age.GenerateX25519Identity()
+	fleet, _ := agekey.GenerateClassicIdentity()
+	host, _ := agekey.GenerateClassicIdentity()
 	privatePEM, publicPEM, kid := signingKey(t)
 	clusterBlob, err := secretbox.SealBytes(fleet.Recipient(), "cluster_svc", privatePEM, 4096)
 	if err != nil {
@@ -203,8 +203,8 @@ func signingKey(t *testing.T) ([]byte, []byte, string) {
 // Migrate now creates the key, sealed only to the fleet recipient, and every
 // host verifies against it.
 func TestMigrateCreatesClusterKeyForNewFleet(t *testing.T) {
-	fleet, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	fleet, _ := agekey.GenerateClassicIdentity()
+	other, _ := agekey.GenerateClassicIdentity()
 	store := &fakeStore{}
 	report, err := Migrate(context.Background(), store, fleet, nil, nil)
 	if err != nil {
@@ -224,7 +224,7 @@ func TestMigrateCreatesClusterKeyForNewFleet(t *testing.T) {
 		t.Fatal("cluster key opens with an unrelated identity")
 	}
 	for i := 0; i < 3; i++ {
-		host, _ := age.GenerateX25519Identity()
+		host, _ := agekey.GenerateClassicIdentity()
 		verified, err := Verify(context.Background(), store, fleet, host, nil)
 		if err != nil || !verified.Ready || !verified.JWTRoundTripOK {
 			t.Fatalf("host %d: %+v, %v", i, verified, err)
@@ -243,7 +243,7 @@ func TestMigrateCreatesClusterKeyForNewFleet(t *testing.T) {
 // Two first-time migrations can race. The loser must adopt the winner's key
 // instead of overwriting it.
 func TestMigrateAdoptsConcurrentlyCreatedClusterKey(t *testing.T) {
-	fleet, _ := age.GenerateX25519Identity()
+	fleet, _ := agekey.GenerateClassicIdentity()
 	privatePEM, publicPEM, kid := signingKey(t)
 	blob, err := secretbox.SealBytes(fleet.Recipient(), "internal_svc", privatePEM, 4096)
 	if err != nil {
@@ -265,8 +265,8 @@ func TestMigrateAdoptsConcurrentlyCreatedClusterKey(t *testing.T) {
 // leaves it there instead of re-sealing it to fleet, and verify proves the
 // shared-kid round trip with the control identity; a node without it fails.
 func TestControlSealedClusterKey(t *testing.T) {
-	fleet, _ := age.GenerateX25519Identity()
-	control, _ := age.GenerateX25519Identity()
+	fleet, _ := agekey.GenerateClassicIdentity()
+	control, _ := agekey.GenerateClassicIdentity()
 	privatePEM, publicPEM, kid := signingKey(t)
 	blob, err := secretbox.SealBytes(control.Recipient(), "internal_svc", privatePEM, 4096)
 	if err != nil {
@@ -276,15 +276,15 @@ func TestControlSealedClusterKey(t *testing.T) {
 	if _, err := Migrate(context.Background(), store, fleet, nil, nil); err == nil {
 		t.Fatal("migrate without the control identity passed over a key it cannot open")
 	}
-	report, err := Migrate(context.Background(), store, fleet, nil, []*age.X25519Identity{control})
+	report, err := Migrate(context.Background(), store, fleet, nil, []*agekey.Identity{control})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.ClusterKeySealedTo != "control" || !bytes.Equal(store.cluster.SealedBlob, blob) {
 		t.Fatalf("report %+v; the control-sealed key was re-sealed", report)
 	}
-	host, _ := age.GenerateX25519Identity()
-	verified, err := Verify(context.Background(), store, fleet, host, []*age.X25519Identity{control})
+	host, _ := agekey.GenerateClassicIdentity()
+	verified, err := Verify(context.Background(), store, fleet, host, []*agekey.Identity{control})
 	if err != nil || !verified.Ready || !verified.JWTRoundTripOK || verified.ClusterKeySealedTo != "control" {
 		t.Fatalf("verify with the control identity = %+v, %v", verified, err)
 	}
@@ -297,23 +297,23 @@ func TestControlSealedClusterKey(t *testing.T) {
 // nodes (ADR 20261022111812): with no fleet identity, verify proves the
 // cluster key with the control identity alone and refuses without one.
 func TestVerifyWithoutTheFleetIdentity(t *testing.T) {
-	control, _ := age.GenerateX25519Identity()
+	control, _ := agekey.GenerateClassicIdentity()
 	privatePEM, publicPEM, kid := signingKey(t)
 	blob, err := secretbox.SealBytes(control.Recipient(), "internal_svc", privatePEM, 4096)
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := &fakeStore{cluster: state.ClusterSigningKey{ID: 1, KeyID: kid, PublicKeyPEM: string(publicPEM), SealedBlob: blob}}
-	host, _ := age.GenerateX25519Identity()
-	report, err := Verify(context.Background(), store, nil, host, []*age.X25519Identity{control})
+	host, _ := agekey.GenerateClassicIdentity()
+	report, err := Verify(context.Background(), store, nil, host, []*agekey.Identity{control})
 	if err != nil || !report.Ready || !report.FleetRetired || report.ProbeOK || report.ClusterKID != kid || report.FleetRecipient != "" {
 		t.Fatalf("retired verify = %+v, %v", report, err)
 	}
 	if _, err := Verify(context.Background(), store, nil, host, nil); err == nil {
 		t.Fatal("retired verify passed without the control identity")
 	}
-	other, _ := age.GenerateX25519Identity()
-	if _, err := Verify(context.Background(), store, nil, host, []*age.X25519Identity{other}); err == nil {
+	other, _ := agekey.GenerateClassicIdentity()
+	if _, err := Verify(context.Background(), store, nil, host, []*agekey.Identity{other}); err == nil {
 		t.Fatal("retired verify passed with a control identity that does not open the cluster key")
 	}
 }

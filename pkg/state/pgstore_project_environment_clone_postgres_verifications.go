@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -67,7 +67,7 @@ func readCloneVerificationTx(ctx context.Context, tx pgx.Tx, p cloneVerification
 		DatabasePlanCiphertextSHA256: r.DatabasePlanCiphertextSha256, ArchiveReservationSHA256: r.ArchiveReservationSha256, TargetFingerprint: r.TargetFingerprint,
 		KeyID: r.KeyID, ReservedBytes: r.ReservedBytes, CreatedAt: r.CreatedAt.Time, RequestStartedAt: r.RequestStartedAt.Time,
 		ComparedAt: r.ComparedAt.Time, NativeClosedAt: r.NativeClosedAt.Time, VerifiedAt: r.VerifiedAt.Time}
-	key, keyErr := age.ParseX25519Recipient(v.KeyID)
+	key, keyErr := agekey.ParseRecipient(v.KeyID)
 	if err != nil || keyErr != nil || key.String() != v.KeyID || !scope.Equal(c.Scope) || v.DatabaseOID != c.DatabaseOID || !validCloneCredentialSourceID(v.VerificationID) ||
 		pgUUIDString(r.AccountID) != scope.AccountID || pgUUIDString(r.ProjectID) != scope.ProjectID || v.ContentsOwnerID != c.OwnerID || v.ContentsCiphertextSHA256 != c.Sealed.CiphertextSHA256 ||
 		v.ManifestFingerprint != c.Sealed.Fingerprint || v.ImportID != i.ImportID || !v.ImportStartedAt.Equal(i.ImportStartedAt) || v.DatabaseSQLPinsCiphertextSHA256 != p.pins.Sealed.CiphertextSHA256 ||
@@ -98,7 +98,7 @@ func readCloneVerificationTx(ctx context.Context, tx pgx.Tx, p cloneVerification
 }
 
 func validCloneVerificationRequest(r ProjectEnvironmentClonePostgresVerificationRequest) bool {
-	key, err := age.ParseX25519Recipient(r.KeyID)
+	key, err := agekey.ParseRecipient(r.KeyID)
 	return r.Scope.Validate() == nil && r.DatabaseOID != 0 && validCloneObjectSHA256(r.ContentsCiphertextSHA256) && validCloneObjectSHA256(r.DatabaseSQLPinsCiphertextSHA256) &&
 		validCloneCredentialSourceID(r.ImportID) && validCloneObjectSHA256(r.TargetFingerprint) && err == nil && key.String() == r.KeyID && r.ReservedBytes > 0 && r.ReservedBytes <= api.PostgresCopyVerificationCiphertextMaxBytes
 }

@@ -87,6 +87,23 @@ func TestCallToAMovedSessionResumesIt(t *testing.T) {
 	}
 }
 
+// A session keeps its instance name and resumes on the node that holds its
+// capture, so the fresh token names the placement the call just missed
+// (prod 2026-12-23: such a call resumed its session and was answered 404).
+func TestCallToASessionResumedInPlaceRuns(t *testing.T) {
+	res := &fakeResumer{pending: 1}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	f.vmmd.paused = 1
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, placed()), strings.NewReader(`{"cmd":"echo hi"}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "echo hi") {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get(api.SandboxTokenHeader); got != res.fresh {
+		t.Fatalf("%s = %q, want the fresh token", api.SandboxTokenHeader, got)
+	}
+}
+
 func TestUnplacedCallWaitsForTheSession(t *testing.T) {
 	res := &fakeResumer{pending: 2}
 	f := newFixture(t, withResumer(res))
@@ -109,11 +126,12 @@ func TestResumeRefusals(t *testing.T) {
 		code      string
 		retry     string
 	}{
-		"ended":          {res: &fakeResumer{err: sandboxdata.ErrResumeGone}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
-		"apid cannot":    {res: &fakeResumer{err: sandboxdata.ErrResumeUnavailable}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
-		"downgraded":     {res: &fakeResumer{err: sandboxdata.ErrResumePlan}, status: http.StatusForbidden, code: api.CodeAgentLimit},
-		"same vm":        {res: &fakeResumer{}, freshFrom: &stale, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
-		"still resuming": {res: &fakeResumer{pending: 1 << 20}, status: http.StatusServiceUnavailable, code: api.CodeSandboxNotReady, retry: "2"},
+		"ended":       {res: &fakeResumer{err: sandboxdata.ErrResumeGone}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"apid cannot": {res: &fakeResumer{err: sandboxdata.ErrResumeUnavailable}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"downgraded":  {res: &fakeResumer{err: sandboxdata.ErrResumePlan}, status: http.StatusForbidden, code: api.CodeAgentLimit},
+		// The call runs once more where the fresh token says and misses again.
+		"same vm, still gone": {res: &fakeResumer{}, freshFrom: &stale, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"still resuming":      {res: &fakeResumer{pending: 1 << 20}, status: http.StatusServiceUnavailable, code: api.CodeSandboxNotReady, retry: "2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var clock atomic.Int64
@@ -229,5 +247,24 @@ func TestUnplacedCallWhenApidFailsIsNotReady(t *testing.T) {
 	c.NodeID, c.InstanceID = "", ""
 	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, c), strings.NewReader(`{"cmd":"echo hi"}`)); rec.Code != http.StatusNotFound {
 		t.Fatalf("ended: status = %d", rec.Code)
+	}
+}
+
+// adr: 20261116191801 amendment "headroom scales with RAM" — a command whose
+// VM died under it may have run in part: it is never sent again, though the
+// session could be resumed.
+func TestCallCutByItsVMsEndIsNotReplayed(t *testing.T) {
+	res := &fakeResumer{}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	f.vmmd.dies = true
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, placed()), strings.NewReader(`{"cmd":"./charge-card"}`))
+	if rec.Code != http.StatusConflict || problemCode(t, rec) != api.CodeSandboxEnded || rec.Header().Get("Retry-After") != "" {
+		t.Fatalf("status = %d, Retry-After %q, body %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	f.vmmd.mu.Lock()
+	defer f.vmmd.mu.Unlock()
+	if len(f.vmmd.seen) != 1 || len(res.asked()) != 0 {
+		t.Fatalf("the command ran %d times and apid was asked %d times, want once and never", len(f.vmmd.seen), len(res.asked()))
 	}
 }

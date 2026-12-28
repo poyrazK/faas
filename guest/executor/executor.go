@@ -53,6 +53,8 @@ type Executor struct {
 	// outboundRelayURL is guest-init's loopback relay (ADR-989), set only
 	// when guest-init started it for this execution VM.
 	outboundRelayURL string
+	// warm is the interpreter Warm started for the guest's one Run.
+	warm *warmInterpreter
 }
 
 // WithOutboundRelay lets outbound-enabled Runs use guest-init's streaming
@@ -121,6 +123,7 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 	}
 
 	started := e.now()
+	cpuBefore := e.cpuBefore()
 	workdir, err := newWorkdirUnder(e.scratchRoot)
 	if err != nil {
 		logExecutionSetupFailure(req.Runtime, "scratch_directory", err)
@@ -178,7 +181,7 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 	if err != nil {
 		return executionproto.Result{}, err
 	}
-	args = append(args, sourcePath, inputPath, resultPath, req.ExecutionID, string(req.Runtime), fmt.Sprint(maxResult), outputDir, string(req.Profile.Normalized()), string(packages), inputDir, req.EnvironmentID)
+	runArgs := []string{sourcePath, inputPath, resultPath, req.ExecutionID, string(req.Runtime), fmt.Sprint(maxResult), outputDir, string(req.Profile.Normalized()), string(packages), inputDir, req.EnvironmentID}
 	commandCtx, cancel := context.WithCancel(requestCtx)
 	defer cancel()
 	var helper *executionOutboundHelper
@@ -198,29 +201,48 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 		defer helper.Close(commandCtx)
 		outboundURL = helper.endpoint
 	}
-	cmd := e.build(commandCtx, interpreter, args...)
-	if cmd == nil {
-		return executionproto.Result{}, errors.New("execution interpreter unavailable")
-	}
-	cmd.Env = guestEnv(req.Runtime)
-	if outboundURL != "" {
-		cmd.Env = append(cmd.Env, "GREGALE_OUTBOUND_URL="+outboundURL)
-	}
-	if req.Profile.Normalized() == api.ExecutionProfilePythonDataV1 {
-		cmd.Env = append(cmd.Env, "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", "MKL_NUM_THREADS=1", "NUMEXPR_NUM_THREADS=1")
-	}
-	cmd.Dir = workdir
-	configureProcess(cmd)
-
 	budget := &streamBudget{limit: maxResult}
-	cmd.Stdout = &budgetWriter{dst: stdout, budget: budget, cancel: cancel}
-	cmd.Stderr = &budgetWriter{dst: stderr, budget: budget, cancel: cancel}
+	stdoutWriter := &budgetWriter{dst: stdout, budget: budget, cancel: cancel}
+	stderrWriter := &budgetWriter{dst: stderr, budget: budget, cancel: cancel}
+	warm, err := e.takeWarm(commandCtx, req)
+	if err != nil {
+		return executionproto.Result{}, err
+	}
+	var cmd *exec.Cmd
+	if warm != nil {
+		cmd = warm.cmd
+		warm.stdout.bind(stdoutWriter)
+		warm.stderr.bind(stderrWriter)
+	} else {
+		cpuBefore = 0
+		cmd = e.build(commandCtx, interpreter, append(args, runArgs...)...)
+		if cmd == nil {
+			return executionproto.Result{}, errors.New("execution interpreter unavailable")
+		}
+		cmd.Env = profileEnv(req.Runtime, req.Profile)
+		if outboundURL != "" {
+			cmd.Env = append(cmd.Env, outboundURLEnv+"="+outboundURL)
+		}
+		cmd.Dir = workdir
+		cmd.Stdout, cmd.Stderr = stdoutWriter, stderrWriter
+		configureProcess(cmd)
+	}
 	var oomBefore uint64
 	var oomBeforeOK bool
 	if e.readOOM != nil {
 		oomBefore, oomBeforeOK = e.readOOM()
 	}
-	if err := cmd.Start(); err != nil {
+	if warm != nil {
+		run := warmRun{Args: runArgs, Dir: workdir, Env: map[string]string{}}
+		if outboundURL != "" {
+			run.Env[outboundURLEnv] = outboundURL
+		}
+		if err := warm.dispatch(run); err != nil {
+			logExecutionSetupFailure(req.Runtime, "dispatch_interpreter", err)
+			warm.discard()
+			return failedResult(started, e.now(), "guest_error"), nil
+		}
+	} else if err := cmd.Start(); err != nil {
 		logExecutionSetupFailure(req.Runtime, "start_interpreter", err)
 		return failedResult(started, e.now(), "guest_error"), nil
 	}
@@ -243,7 +265,7 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 	// what the interpreter used. A deadline or cancellation has no result.
 	defer func() {
 		if retErr == nil {
-			out.Usage.CPUTimeMS, out.Usage.PeakMemoryMB = processUsage(cmd.ProcessState)
+			out.Usage.CPUTimeMS, out.Usage.PeakMemoryMB = processUsage(cmd.ProcessState, cpuBefore)
 		}
 	}()
 
@@ -433,6 +455,18 @@ func guestEnv(runtime api.ExecutionRuntime) []string {
 	}
 }
 
+// outboundURLEnv names the loopback endpoint of a Run's managed outbound calls.
+const outboundURLEnv = "GREGALE_OUTBOUND_URL"
+
+// profileEnv is the interpreter's whole environment before per-Run values.
+func profileEnv(runtime api.ExecutionRuntime, profile api.ExecutionProfile) []string {
+	env := guestEnv(runtime)
+	if profile.Normalized() == api.ExecutionProfilePythonDataV1 {
+		env = append(env, "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", "MKL_NUM_THREADS=1", "NUMEXPR_NUM_THREADS=1")
+	}
+	return env
+}
+
 func elapsedMS(start, end time.Time) int64 {
 	if end.Before(start) {
 		return 0
@@ -443,11 +477,12 @@ func elapsedMS(start, end time.Time) int64 {
 // processUsage reports the interpreter's CPU time and peak resident memory,
 // both rounded up. The kernel folds in the subprocesses the interpreter waited
 // for: their CPU time is added, and the peak is the largest single process.
-func processUsage(state *os.ProcessState) (cpuTimeMS int64, peakMemoryMB int) {
+// before is CPU time spent ahead of the Run, which the Run is not charged for.
+func processUsage(state *os.ProcessState, before time.Duration) (cpuTimeMS int64, peakMemoryMB int) {
 	if state == nil {
 		return 0, 0
 	}
-	cpu := max(state.UserTime()+state.SystemTime(), 0)
+	cpu := max(state.UserTime()+state.SystemTime()-before, 0)
 	return int64((cpu + time.Millisecond - 1) / time.Millisecond), peakMemoryMBOf(state)
 }
 

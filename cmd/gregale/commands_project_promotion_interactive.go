@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -52,16 +53,27 @@ func cmdProjectPromotionInteractive(project string, timeoutSeconds int) int {
 		return startInputExit(err)
 	}
 	from, to := environments[source].Slug, destinations[target].Slug
-	_, _ = fmt.Fprintln(prompt.writer, "Configuration sync copies non-secret configuration from source to destination. Secrets remain scoped to the destination.")
-	syncConfig, err := prompt.confirm(ctx, "Include non-secret source configuration?")
-	if err != nil {
-		return startInputExit(err)
-	}
 	readCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
-	preview, err := client.GetProjectEnvironmentPromotionPreviewWithConfig(readCtx, project, to, from, syncConfig)
+	preview, err := client.GetProjectEnvironmentPromotionPreviewWithConfig(readCtx, project, to, from, false)
 	cancel()
 	if err != nil {
 		return printErr("Promotion preview failed", err)
+	}
+	syncConfig := false
+	// Configuration syncs only into an environment that has a release set.
+	if preview.ToReleaseSet != nil {
+		_, _ = fmt.Fprintln(prompt.writer, "Configuration sync copies non-secret configuration from source to destination. Secrets remain scoped to the destination.")
+		if syncConfig, err = prompt.confirm(ctx, "Include non-secret source configuration?"); err != nil {
+			return startInputExit(err)
+		}
+	}
+	if syncConfig {
+		readCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		preview, err = client.GetProjectEnvironmentPromotionPreviewWithConfig(readCtx, project, to, from, true)
+		cancel()
+		if err != nil {
+			return printErr("Promotion preview failed", err)
+		}
 	}
 	if preview.ProjectSlug != project || preview.FromEnvironment != from || preview.ToEnvironment != to || preview.SyncConfig != syncConfig {
 		return printErr("Invalid promotion preview", errors.New("the preview does not match the selected project, environments, and configuration choice"))
@@ -76,6 +88,15 @@ func cmdProjectPromotionInteractive(project string, timeoutSeconds int) int {
 	if preview.PromotionToken == "" {
 		return printErr("Invalid promotion preview", errors.New("the preview has no promotion token"))
 	}
+	if len(preview.SkippedReleaseCommands) > 0 {
+		skip, err := prompt.confirm(ctx, "The release command of "+strings.Join(preview.SkippedReleaseCommands, ", ")+" does not run in "+to+". Continue without it?")
+		if err != nil {
+			return startInputExit(err)
+		}
+		if !skip {
+			return printErr("Release command would not run", skippedReleaseCommandError(preview))
+		}
+	}
 	confirmed, err := prompt.confirm(ctx, "Promote "+project+": "+from+" -> "+to+"?")
 	if err != nil {
 		return startInputExit(err)
@@ -89,7 +110,7 @@ func cmdProjectPromotionInteractive(project string, timeoutSeconds int) int {
 	}
 	// Submit the exact reviewed preview token; do not fetch a replacement
 	// preview after confirmation. The server rejects stale preview state.
-	return executeProjectPromotion(ctx, client, project, preview, "", true, true, timeoutSeconds)
+	return executeProjectPromotion(ctx, client, project, preview, "", true, true, len(preview.SkippedReleaseCommands) > 0, timeoutSeconds)
 }
 
 func promotionEnvironmentLabel(environment api.ProjectEnvironmentResponse) string {

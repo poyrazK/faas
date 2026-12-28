@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -36,7 +36,7 @@ func testObserverOAuth(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	put := func(token string) {
 		t.Helper()
 		blob, e := secretbox.Seal(id.Recipient(), secretbox.Envelope{"REFRESH": token})
@@ -84,7 +84,7 @@ func testObserverOAuth(t *testing.T, store state.Store) {
 	calls := 0
 	revoked := false
 	fence := false
-	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.URL.String() != cfg.Observer.OAuth.TokenEndpoint {
 			t.Fatal("wrong endpoint")
@@ -140,8 +140,8 @@ func testObserverOAuth(t *testing.T, store state.Store) {
 		}
 		reload()
 	}
-	current, _ := age.GenerateX25519Identity()
-	runner.Identities = func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{current, id} }
+	current, _ := agekey.GenerateClassicIdentity()
+	runner.Identities = func(context.Context) []*agekey.Identity { return []*agekey.Identity{current, id} }
 	expire()
 	if _, e = runner.token(ctx, job); e != nil || calls != 2 {
 		t.Fatal("rotated refresh failed", e)
@@ -243,7 +243,7 @@ func TestOAuthRevocationReportsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	blob, _ := secretbox.Seal(id.Recipient(), secretbox.Envelope{"REFRESH": "PRIVATE_REFRESH"})
 	if err = store.UpsertAppSecret(ctx, acct.ID, app.ID, "REFRESH", blob); err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestOAuthRevocationReportsUnavailable(t *testing.T) {
 	if _, err = store.ConfigureMCPCatalogMonitor(ctx, acct.ID, app.ID, cfg); err != nil {
 		t.Fatal(err)
 	}
-	runner := ObserverRunner{Store: store, Domain: "apps.example", Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(*http.Request) (*http.Response, error) {
+	runner := ObserverRunner{Store: store, Domain: "apps.example", Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant","error_description":"PRIVATE_PROVIDER_ERROR"}`))}, nil
 	})}, Probe: func(context.Context, string, string, string) ([]byte, error) {
 		t.Fatal("revoked role probed anonymously")

@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func parseProjectGatewayCursor(raw string) (cursor.Key, int64, error) {
@@ -30,7 +31,7 @@ func (s *server) projectReleaseGatewayEdits(r *http.Request, acct state.Account,
 		Coverage: api.ProjectReleaseImpactUnavailable,
 		Items:    make([]api.ProjectReleaseGatewayEdit, 0),
 	}
-	reader, ok := s.store.(state.ProjectReleaseGatewayEditReader)
+	reader, ok := optional.As[state.ProjectReleaseGatewayEditReader](s.store)
 	if !ok {
 		return page
 	}
@@ -104,9 +105,9 @@ func (s *server) loadProjectGatewayRollout(ctx context.Context, items []api.Proj
 	for i := range items {
 		items[i].Rollout = unavailable
 	}
-	reader, ok := s.store.(interface {
+	reader, ok := optional.As[interface {
 		ListServingGatewayControlPlaneStates(context.Context) ([]state.ServingGatewayControlPlaneState, error)
-	})
+	}](s.store)
 	if !ok {
 		return
 	}

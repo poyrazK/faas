@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/events"
@@ -65,7 +65,7 @@ type Store interface {
 
 type Manager struct {
 	Store             Store
-	Identities        []*age.X25519Identity
+	Identities        []*agekey.Identity
 	Policy            commitwork.NetworkPolicy
 	AcceptedRetention time.Duration
 	RealtimeEnabled   bool

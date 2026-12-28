@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -21,7 +21,7 @@ const credentialRekeyBatchSize = 100
 // 20261022111812): moving credentials into the domain is the operator's
 // gregalectl seal-domain migrate, gated on every gateway holding the
 // domain, never a side effect of one gateway's restart.
-func RekeyCredentials(ctx context.Context, store state.ObjectS3CredentialRekeyStore, identities, domain []*age.X25519Identity) (int, error) {
+func RekeyCredentials(ctx context.Context, store state.ObjectS3CredentialRekeyStore, identities, domain []*agekey.Identity) (int, error) {
 	if store == nil {
 		return 0, errors.New("s3 gateway rekey: store is required")
 	}

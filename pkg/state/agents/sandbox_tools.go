@@ -38,6 +38,9 @@ type SandboxTool struct {
 	Name      string
 	LatestN   int
 	CreatedAt time.Time
+	// SpendCapMillicents caps what grantees' calls cost the owner in a UTC
+	// month; 0 is no cap.
+	SpendCapMillicents int64
 }
 
 // SandboxToolRun is one command run's durable progress: an example at
@@ -267,7 +270,8 @@ func (s *Store) SandboxTools(ctx context.Context, accountID, name string) ([]San
 	}
 	out := make([]SandboxTool, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxTool{ID: r.ID, Name: r.Name, LatestN: int(r.LatestN), CreatedAt: r.CreatedAt.Time.UTC()})
+		out = append(out, SandboxTool{ID: r.ID, Name: r.Name, LatestN: int(r.LatestN), CreatedAt: r.CreatedAt.Time.UTC(),
+			SpendCapMillicents: r.SpendCapMillicents})
 	}
 	return out, nil
 }
@@ -368,7 +372,7 @@ func (s *Store) SaveSandboxToolVersion(ctx context.Context, v SandboxToolVersion
 	}
 	n, err := s.q.SaveSandboxToolVersion(ctx, s.pool, sqlc.SaveSandboxToolVersionParams{NewState: v.State, NewStep: v.Step,
 		NewProgress: progress, ErrorCode: v.ErrorCode, ErrorMessage: toolErrorMessage(v.ErrorMessage),
-		DelaySeconds: int32(delay / time.Second), Release: release, VersionID: v.ID, Token: v.Lease}) //nolint:gosec // G115: seconds.
+		DelaySeconds: delay.Seconds(), Release: release, VersionID: v.ID, Token: v.Lease})
 	if err != nil {
 		return fmt.Errorf("save tool version: %w", err)
 	}

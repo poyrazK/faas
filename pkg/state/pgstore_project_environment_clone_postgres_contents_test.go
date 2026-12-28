@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -35,7 +35,7 @@ func cloneContentsFixture(t *testing.T) (*state.PgStore, context.Context, *pgxpo
 	if _, _, err := s.ReserveProjectEnvironmentClonePostgresArchive(ctx, l, archive, archiveLimits()); err != nil {
 		t.Fatal(err)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestPgClonePostgresContentsAccountCountBytesAndOriginalReservation(t *testi
 			if _, _, err := s.ReserveProjectEnvironmentClonePostgresContents(ctx, l, changed, limits); !errors.Is(err, state.ErrConflict) {
 				t.Fatal("reservation bytes replaced", err)
 			}
-			key, _ := age.GenerateX25519Identity()
+			key, _ := agekey.GenerateClassicIdentity()
 			changed = r
 			changed.KeyID = key.Recipient().String()
 			if _, _, err := s.ReserveProjectEnvironmentClonePostgresContents(ctx, l, changed, limits); !errors.Is(err, state.ErrConflict) {
@@ -201,7 +201,7 @@ func TestPgClonePostgresContentsRejectsSourceAndParentSubstitution(t *testing.T)
 			case "inventory":
 				input.InventoryFingerprint = strings.Repeat("f", 64)
 			case "recipient":
-				key, _ := age.GenerateX25519Identity()
+				key, _ := agekey.GenerateClassicIdentity()
 				input.KeyID = key.Recipient().String()
 			case "budget":
 				input.Ciphertext = make([]byte, r.ReservedBytes+1)

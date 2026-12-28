@@ -139,3 +139,19 @@ func TestCheckoutFailures(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261223120000 §7 — a dev run's working files are an input image
+// already: nothing is fetched.
+func TestDevSourceNeedsNoFetch(t *testing.T) {
+	source := &fakeSource{}
+	c, _ := checkouts(t, source)
+	claim := checkoutClaim()
+	claim.Checkout, claim.Source = nil, &agentstore.RunSource{SHA256: strings.Repeat("a", 64), Bytes: 7}
+	key, checkout, err := c.Prepare(context.Background(), claim)
+	if err != nil || source.calls != 0 {
+		t.Fatalf("prepare: %v, fetches %d", err, source.calls)
+	}
+	if key != agentrunproto.InputImageKey(claim.AccountID, claim.Source.SHA256) || checkout.SHA256 != claim.Source.SHA256 || checkout.Bytes != 7 || checkout.MaxExtractedBytes == 0 {
+		t.Fatalf("key %q checkout %+v", key, checkout)
+	}
+}

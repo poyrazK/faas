@@ -49,7 +49,7 @@ type ToolStore interface {
 	RenewSandboxToolCallLease(ctx context.Context, id, token string) error
 	SandboxDiskOnlyBooted(ctx context.Context, accountID, sessionID string) (bool, error)
 	PruneSandboxToolCalls(ctx context.Context) error
-	SandboxConcurrencyFull(ctx context.Context, accountID string) (bool, error)
+	SandboxCapacityFull(ctx context.Context, accountID string, ramMB int) (bool, error)
 }
 
 // toolsCapability is the product capability of the sandbox tool routes.
@@ -109,10 +109,25 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, h.problem(acct, "sandbox.tool.publish", err))
 		return
 	}
+	if RepairSession(sb) {
+		api.WriteProblem(w, h.problem(acct, "sandbox.tool.publish", agentstore.ErrNotFound))
+		return
+	}
+	// The session ID is in the body, so the route's path gate for a job's
+	// session never saw it: a version is a checkpoint of the session's
+	// disk, which a job that uses secrets must not hand out.
+	if prob := h.CheckJobSandboxAccess(r.Context(), acct.ID, sb.ID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
 		// The version would run with the linked app's access, as a
 		// checkpoint of the session would.
 		api.WriteProblem(w, linkedAppAccessDenied())
+		return
+	}
+	if prob := identityCopyProblem(sb, "published as a tool"); prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	if len(sb.Credentials) > 0 {
@@ -248,7 +263,7 @@ func (h *Handler) readTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		httpkit.WriteJSON(w, http.StatusOK, toolVersionView(versions[0]))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, toolView(tool, versions))
+	httpkit.WriteJSON(w, http.StatusOK, h.toolSpendView(r.Context(), store, tool, toolView(tool, versions)))
 }
 
 // toolVersions reads the account's tool name and its versions (one when n
@@ -327,6 +342,8 @@ func (h *Handler) toolProblem(acct state.Account, operation, name string, err er
 	case errors.Is(err, agentstore.ErrSandboxToolPublishing):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxToolPublishing, "Sandbox tool version publishing",
 			fmt.Sprintf("tool %q has a version still publishing; publish the next one once it is ready or failed", name))
+	case errors.Is(err, agentstore.ErrSandboxToolSpendCap):
+		return h.toolSpendCapProblem(name)
 	case errors.Is(err, agentstore.ErrNotFound) && operation != "sandbox.tool.publish":
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxToolNotFound, "Sandbox tool not found",
 			fmt.Sprintf("the account has no sandbox tool %q (or no such version of it)", name))
@@ -335,7 +352,7 @@ func (h *Handler) toolProblem(acct state.Account, operation, name string, err er
 }
 
 func toolView(t agentstore.SandboxTool, versions []agentstore.SandboxToolVersion) api.SandboxTool {
-	out := api.SandboxTool{ID: t.ID, Name: t.Name, LatestN: t.LatestN, CreatedAt: t.CreatedAt}
+	out := api.SandboxTool{ID: t.ID, Name: t.Name, LatestN: t.LatestN, CreatedAt: t.CreatedAt, SpendCapMillicents: t.SpendCapMillicents}
 	for _, v := range versions {
 		out.Versions = append(out.Versions, toolVersionView(v))
 	}

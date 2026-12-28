@@ -37,8 +37,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
@@ -191,19 +190,19 @@ func discardLog() *slog.Logger {
 // seedRule inserts a single enabled alert rule into the in-memory
 // store. Returns the rule + a sealed webhook_secret whose plaintext
 // the test can recover via the supplied age identity.
-func seedRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, comparison state.AlertComparison, threshold float64) (state.AlertRule, *age.X25519Identity, []byte) {
+func seedRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, comparison state.AlertComparison, threshold float64) (state.AlertRule, *agekey.Identity, []byte) {
 	t.Helper()
 	return seedRuleForApp(t, store, "alert-app", metric, comparison, threshold)
 }
 
 // seedRuleForApp is seedRule with its own account and an app named slug, for
 // tests that need several accounts in one store.
-func seedRuleForApp(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, comparison state.AlertComparison, threshold float64) (state.AlertRule, *age.X25519Identity, []byte) {
+func seedRuleForApp(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, comparison state.AlertComparison, threshold float64) (state.AlertRule, *agekey.Identity, []byte) {
 	t.Helper()
 	return seedAnomalyRule(t, store, slug, metric, comparison, threshold, false)
 }
 
-func seedAnomalyRule(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, comparison state.AlertComparison, threshold float64, scoped bool) (state.AlertRule, *age.X25519Identity, []byte) {
+func seedAnomalyRule(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, comparison state.AlertComparison, threshold float64, scoped bool) (state.AlertRule, *agekey.Identity, []byte) {
 	t.Helper()
 	acct, err := store.CreateAccount(context.Background(), "alerts-"+fmt.Sprint(time.Now().UnixNano())+"@example.com", api.PlanHobby)
 	if err != nil {
@@ -229,7 +228,7 @@ func seedAnomalyRule(t *testing.T, store *state.MemStore, slug string, metric st
 	if err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -260,14 +259,14 @@ func seedAnomalyRule(t *testing.T, store *state.MemStore, slug string, metric st
 // makeEvaluator wires a real-MemStore-backed Evaluator. The
 // dispatcher + ops are the recording fakes so tests can assert
 // exactly what the evaluator did.
-func makeEvaluator(t *testing.T, store *state.MemStore, prom appmetrics.PromQL, ident *age.X25519Identity, dispatch *recordingDispatcher) (*alerts.Evaluator, *stubOps) {
+func makeEvaluator(t *testing.T, store *state.MemStore, prom appmetrics.PromQL, ident *agekey.Identity, dispatch *recordingDispatcher) (*alerts.Evaluator, *stubOps) {
 	t.Helper()
 	ops := &stubOps{}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		PromQL:     prom,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) },
 		Log:        discardLog(),
@@ -538,7 +537,7 @@ func TestEvaluator_NoIdentityAtBoot(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 10},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil },
+		Identity:   func() *agekey.Identity { return nil },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) },
 		Log:        discardLog(),
@@ -569,7 +568,7 @@ func TestEvaluator_DuplicateBucket(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 10},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil }, // skip dispatch path
+		Identity:   func() *agekey.Identity { return nil }, // skip dispatch path
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),
@@ -587,7 +586,7 @@ func TestEvaluator_DuplicateBucket(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 10},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil },
+		Identity:   func() *agekey.Identity { return nil },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now.Add(time.Second) },
 		Log:        discardLog(),
@@ -612,7 +611,7 @@ func TestEvaluator_StateFlipFiringToOk(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 10},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil }, // skip dispatch
+		Identity:   func() *agekey.Identity { return nil }, // skip dispatch
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),
@@ -645,7 +644,7 @@ func TestEvaluator_StateFlipFiringToOk(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 1}, // below threshold → comparison false
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return nil },
+		Identity:   func() *agekey.Identity { return nil },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now.Add(2 * time.Hour) }, // past cooldown
 		Log:        discardLog(),
@@ -739,7 +738,7 @@ func TestEvaluator_FailedInvocations(t *testing.T) {
 		Store:      store,
 		PromQL:     nil, // failed_invocations doesn't touch PromQL
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),
@@ -778,7 +777,7 @@ func TestEvaluator_NamespaceMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -968,14 +967,14 @@ func (r *recordingActionExecutor) Execute(ctx context.Context, rule state.AlertR
 
 // makeEvaluatorWithAction mirrors makeEvaluator but also wires
 // ActionExec so the SAFE-RELEASES-B fan-out is enabled.
-func makeEvaluatorWithAction(t *testing.T, store *state.MemStore, prom appmetrics.PromQL, ident *age.X25519Identity, dispatch *recordingDispatcher, actionExec alerts.ActionExecutor) (*alerts.Evaluator, *stubOps) {
+func makeEvaluatorWithAction(t *testing.T, store *state.MemStore, prom appmetrics.PromQL, ident *agekey.Identity, dispatch *recordingDispatcher, actionExec alerts.ActionExecutor) (*alerts.Evaluator, *stubOps) {
 	t.Helper()
 	ops := &stubOps{}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		PromQL:     prom,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		ActionExec: actionExec,
 		Now:        func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) },
@@ -991,7 +990,7 @@ func makeEvaluatorWithAction(t *testing.T, store *state.MemStore, prom appmetric
 // pre-B tests. UpdateAlertRuleParams.Action is *string (not
 // *state.AlertAction) — the wire seam converts at the handler
 // boundary, so the storage layer accepts the raw string.
-func seedRuleWithAction(t *testing.T, store *state.MemStore, action state.AlertAction) (state.AlertRule, *age.X25519Identity) {
+func seedRuleWithAction(t *testing.T, store *state.MemStore, action state.AlertAction) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	rule, ident, _ := seedRule(t, store, state.AlertMetricErrorRate, state.AlertGt, 5)
 	actionStr := string(action)
@@ -1048,7 +1047,7 @@ func TestEvaluator_ActionExecutor_DuplicateFireIsIdempotent(t *testing.T) {
 			Store:      store,
 			PromQL:     &stubPromQL{value: 10},
 			Audit:      audit.New(store, discardLog(), nil, "meterd"),
-			Identity:   func() *age.X25519Identity { return ident },
+			Identity:   func() *agekey.Identity { return ident },
 			Dispatcher: dispatch,
 			ActionExec: actionExec,
 			Now:        func() time.Time { return now },

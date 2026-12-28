@@ -67,6 +67,7 @@ type Execution struct {
 	Runtime          api.ExecutionRuntime
 	Status           api.ExecutionStatus
 	NetworkMode      api.ExecutionNetworkMode
+	NetworkAllow     []string // the domain names an allowlist Run may reach
 	Limits           api.ResolvedExecutionLimits
 	SourceBytes      int
 	InputBytes       int
@@ -368,7 +369,7 @@ func validateCreateExecution(params CreateExecutionParams) error {
 	if params.AccountID == "" {
 		return fmt.Errorf("%w: account id is required", ErrExecutionInvalid)
 	}
-	if !params.Request.Runtime.Valid() || params.Request.Network.Mode != api.ExecutionNetworkNone {
+	if !params.Request.Runtime.Valid() || params.Request.Network.Validate() != nil {
 		return fmt.Errorf("%w: unsupported runtime or network mode", ErrExecutionInvalid)
 	}
 	limits := params.Request.Limits
@@ -385,7 +386,7 @@ func validateCreateExecution(params CreateExecutionParams) error {
 		return fmt.Errorf("%w: plaintext byte counts are outside hard bounds", ErrExecutionInvalid)
 	}
 	if len(params.SealedPayload) == 0 || len(params.SealedPayload) > api.ExecutionSealedPayloadMaxBytes ||
-		strings.TrimSpace(params.PayloadKID) == "" || len(params.PayloadKID) > 255 {
+		strings.TrimSpace(params.PayloadKID) == "" || len(params.PayloadKID) > api.AgeRecipientMaxBytes {
 		return fmt.Errorf("%w: sealed payload or key id is outside hard bounds", ErrExecutionInvalid)
 	}
 	for _, redemption := range params.ArtifactGrantRedemptions {

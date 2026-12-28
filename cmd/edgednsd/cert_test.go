@@ -14,8 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/edgecert"
 	"github.com/onebox-faas/faas/pkg/edgedns"
 )
@@ -33,7 +32,7 @@ func TestNewCertManagerReadsItsCredentials(t *testing.T) {
 	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o400); err != nil {
 		t.Fatal(err)
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	recipientFile := filepath.Join(dir, "edge_tls_recipient")
 	if err := os.WriteFile(recipientFile, []byte(id.Recipient().String()+"\n"), 0o444); err != nil {
 		t.Fatal(err)
@@ -41,7 +40,7 @@ func TestNewCertManagerReadsItsCredentials(t *testing.T) {
 	dns, _ := edgedns.NewCloudflare("http://127.0.0.1:0", "tok")
 	c := certConfig{names: []string{"*.gregale.dev"}, zoneID: "zone-1", ca: edgecert.CALetsEncryptStaging, accountKeyFile: keyFile, recipientFile: recipientFile}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	m, err := newCertManager(c, dns, nil, nil, log)
+	m, err := certManagerFor(c, dns, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +48,7 @@ func TestNewCertManagerReadsItsCredentials(t *testing.T) {
 		t.Fatalf("manager = %+v", m)
 	}
 	c.accountKeyFile = recipientFile
-	if _, err := newCertManager(c, dns, nil, nil, log); err == nil || !strings.Contains(err.Error(), "ACME account key") {
+	if _, err := certManagerFor(c, dns, log); err == nil || !strings.Contains(err.Error(), "ACME account key") {
 		t.Fatalf("a recipient as the account key: err = %v", err)
 	}
 }
@@ -72,5 +71,34 @@ func TestNewTransparencyReadsItsKey(t *testing.T) {
 	}
 	if w, err = newTransparency(c, nil, nil, log); err != nil || w.Source.(*edgecert.CertSpotter).Key != "k-123" {
 		t.Fatalf("key: %+v, %v", w, err)
+	}
+}
+
+func certManagerFor(c certConfig, dns *edgedns.Cloudflare, log *slog.Logger) (*edgecert.Manager, error) {
+	orderer, err := newOrderer(c, dns, log)
+	if err != nil {
+		return nil, err
+	}
+	return newCertManager(c, orderer, nil, nil, log)
+}
+
+// Preview certificates are off without a recipient, and need the challenge
+// zone and the apps domains' certificate settings with one.
+func TestPreviewConfig(t *testing.T) {
+	env := map[string]string{"FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE": "ACME.gregale.dev."}
+	get := func(k string) string { return env[k] }
+	if c, err := previewConfigFromEnv(get, true); err != nil || c.enabled() {
+		t.Fatalf("without a recipient = %+v, %v", c, err)
+	}
+	env["FAAS_EDGEDNS_PREVIEW_CERT_RECIPIENT_FILE"] = "/run/r"
+	if c, err := previewConfigFromEnv(get, true); err != nil || !c.enabled() || c.challengeZone != "acme.gregale.dev" {
+		t.Fatalf("complete = %+v, %v", c, err)
+	}
+	if _, err := previewConfigFromEnv(get, false); err == nil {
+		t.Fatal("accepted without the certificate settings")
+	}
+	delete(env, "FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE")
+	if _, err := previewConfigFromEnv(get, true); err == nil {
+		t.Fatal("accepted without a challenge zone")
 	}
 }

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -35,11 +35,11 @@ func newCrashCryptoFixture(t *testing.T, withKey bool) *crashCryptoFixture {
 	fx := &crashCryptoFixture{gcFixture: newGCFixture(t, 50), clock: time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)}
 	fx.loop.now = func() time.Time { return fx.clock }
 	if withKey {
-		id, err := age.GenerateX25519Identity()
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
-		fx.loop.handler.secretboxIdentities = []*age.X25519Identity{id}
+		fx.loop.handler.secretboxIdentities = []*agekey.Identity{id}
 	}
 	appID, depID, _ := seedSnapshotWithApp(t, fx.store, 100, 100)
 	app, err := fx.store.AppByID(ctx, appID)

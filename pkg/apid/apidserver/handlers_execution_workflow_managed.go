@@ -20,7 +20,7 @@ import (
 )
 
 func (s *server) createManagedExecutionWorkflow(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !requireExecutionEntitlement(w, acct) || !s.requireExecutionAPI(w) {
+	if !requireExecutionExtensions(w, acct) || !s.requireExecutionAPI(w) {
 		return
 	}
 	access, problem := executionAccessForRequest(r)
@@ -126,7 +126,7 @@ func (s *server) createManagedExecutionWorkflow(w http.ResponseWriter, r *http.R
 
 func validateManagedExecutionWorkflowRequests(request api.CreateManagedExecutionWorkflowRequest, acct state.Account) error {
 	limits, allowed := acct.Plan.ExecutionLimits()
-	if !allowed || !limits.Allowed {
+	if !allowed || !limits.Allowed || !acct.Plan.ExecutionExtensionsAllowed() {
 		return api.ErrExecutionsNotAllowed(acct.Plan)
 	}
 	for index, step := range request.Steps {

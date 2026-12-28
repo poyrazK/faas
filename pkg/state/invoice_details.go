@@ -21,6 +21,9 @@ type InvoiceDetails struct {
 	DueAt         string            `json:"due_at,omitempty"`
 	Lines         *InvoiceLines     `json:"lines,omitempty"`
 	LineFirstSeen map[string]string `json:"line_first_seen,omitempty"` // retained across line removal
+	// AICreditPack marks a one-time purchase of AI model credit, which is not
+	// the first subscription payment a referral waits for.
+	AICreditPack bool `json:"ai_credit_pack,omitempty"`
 }
 
 // InvoiceLines is an atomic provider snapshot. Complete describes pagination,
@@ -154,6 +157,7 @@ func mergeInvoiceDetails(old, incoming *InvoiceDetails) *InvoiceDetails {
 		*out = *old
 	}
 	if incoming != nil {
+		out.AICreditPack = out.AICreditPack || incoming.AICreditPack
 		if incoming.PaymentTerms != "" {
 			out.PaymentTerms = incoming.PaymentTerms
 		}

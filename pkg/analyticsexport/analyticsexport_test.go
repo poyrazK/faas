@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/analyticsexport"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -52,13 +51,13 @@ func (f *fakeStore) SettleAnalyticsExportDestination(_ context.Context, in state
 	return nil
 }
 
-func seal(t *testing.T, secret string) ([]byte, *age.X25519Identity) {
+func seal(t *testing.T, secret string) ([]byte, *agekey.Identity) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{id.Recipient()}, analyticsexport.SealNamespace, []byte(secret), 1024)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{id.Recipient()}, analyticsexport.SealNamespace, []byte(secret), 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +84,7 @@ func TestBucketExportWritesCompleteDays(t *testing.T) {
 			ExportedThroughDay: &through, Config: map[string]string{"bucket": "b", "prefix": "exports", "environment": "production"}}}}
 	put := map[string][]byte{}
 	r := &analyticsexport.Runner{Store: store, Now: func() time.Time { return now }, FileRows: 2, PageRows: 3,
-		Identities: func() []*age.X25519Identity { return []*age.X25519Identity{id} },
+		Identities: func() []*agekey.Identity { return []*agekey.Identity{id} },
 		Put: func(_ context.Context, cfg analyticsexport.BucketConfig, key string, body []byte) error {
 			if cfg.SecretAccessKey != "bucket-secret" {
 				t.Errorf("secret = %q", cfg.SecretAccessKey)
@@ -132,7 +131,7 @@ func TestBucketExportFailureRetries(t *testing.T) {
 	store := &fakeStore{rows: events(time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), 1),
 		due: []state.AnalyticsExportDestination{{ID: "d1", Kind: state.AnalyticsExportBucket, SecretSealed: sealed, Config: map[string]string{}}}}
 	r := &analyticsexport.Runner{Store: store, Now: func() time.Time { return now },
-		Identities: func() []*age.X25519Identity { return []*age.X25519Identity{id} },
+		Identities: func() []*agekey.Identity { return []*agekey.Identity{id} },
 		Put:        func(context.Context, analyticsexport.BucketConfig, string, []byte) error { return io.ErrUnexpectedEOF }}
 	r.Pass(context.Background())
 	s := store.settled[0]
@@ -172,7 +171,7 @@ func TestWebhookExportSendsSignedBatches(t *testing.T) {
 		due: []state.AnalyticsExportDestination{{ID: "d1", Kind: state.AnalyticsExportWebhook, SecretSealed: sealed, CursorEventID: 1,
 			Config: map[string]string{"url": srv.URL, "environment": "production"}}}}
 	r := &analyticsexport.Runner{Store: store, Now: func() time.Time { return now }, BatchRows: 3, HTTPClient: srv.Client(),
-		Identities: func() []*age.X25519Identity { return []*age.X25519Identity{id} }}
+		Identities: func() []*agekey.Identity { return []*agekey.Identity{id} }}
 	r.Pass(context.Background())
 	if len(batches) != 2 || len(batches[0]) != 3 || len(batches[1]) != 1 {
 		t.Fatalf("batches = %v; want 3 then 1 events after the cursor", batches)

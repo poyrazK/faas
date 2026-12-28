@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -44,7 +43,7 @@ func TestEvaluatorOOMKills(t *testing.T) {
 			channels := &recordingChannels{}
 			ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 				Store: store, Audit: audit.New(store, discardLog(), nil, "meterd"),
-				Identity: func() *age.X25519Identity { return ident }, Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
+				Identity: func() *agekey.Identity { return ident }, Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
 				Channels: channels, Now: func() time.Time { return now }, Log: discardLog(),
 			})
 			stats, err := ev.RunOnce(context.Background())

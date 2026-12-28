@@ -1,5 +1,5 @@
-// Command bridged owns unprivileged development laptop connections. Public
-// ingress stays with gatewayd-public and apid; bridged binds only loopback.
+// Command bridged owns unprivileged tunnels that customers open: development
+// laptops and sandbox connectors (ADR-20261226073706). Public ingress stays with gatewayd-public and apid; bridged binds only loopback.
 package main
 
 import (
@@ -14,6 +14,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -21,7 +23,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/role"
+	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -35,8 +39,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err := role.Require("bridged", role.FromConfig("", "FAAS_BRIDGED_ROLE"), role.RoleSingleBox, role.RoleControlPlane); err != nil {
 		return err
 	}
-	if os.Getenv("FAAS_DEV_BRIDGE_ENABLED") != "1" {
-		return errors.New("bridged: preview is not enabled")
+	devBridge, connectors := os.Getenv("FAAS_DEV_BRIDGE_ENABLED") == "1", os.Getenv("FAAS_SANDBOX_CONNECTORS") == "1"
+	if !devBridge && !connectors {
+		return errors.New("bridged: neither the development bridge nor sandbox connectors are enabled")
 	}
 	address := os.Getenv("FAAS_DEV_BRIDGE_ADDR")
 	if address == "" {
@@ -51,6 +56,32 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return fmt.Errorf("bridged database: %w", err)
 	}
 	defer pool.Close()
+	handler := &relayHandler{}
+	if devBridge {
+		if handler.dev, err = devBridgeHandler(pool); err != nil {
+			return err
+		}
+	}
+	if connectors {
+		handler.connectors = sandboxconnector.NewServer(sandboxconnector.NewRelay(), connectorStore{agentstore.New(pool)}, log)
+	}
+	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: api.DevBridgeMaxHeaderBytes, BaseContext: func(net.Listener) context.Context { return ctx }}
+	listener, err := wire.ListenInherited("tcp", address)
+	if err != nil {
+		return fmt.Errorf("bridged: listen %s: %w", address, err)
+	}
+	if err := wire.RequireInheritedListenersClaimed("bridged"); err != nil {
+		_ = listener.Close()
+		return err
+	}
+	log.Info("relay listening", "address", address, "dev_bridge", devBridge, "sandbox_connectors", connectors)
+	// Waits for in-flight bridge requests; returning when ListenAndServe did
+	// exited the process under them on every restart.
+	return wire.ServeUntilShutdown(ctx, server, listener, 5*time.Second)
+}
+
+// devBridgeHandler serves developers' laptop connections (ADR-378).
+func devBridgeHandler(pool *pgxpool.Pool) (http.Handler, error) {
 	store := state.NewPgStore(pool)
 	lookup := relayLookup(store)
 	relay := devbridge.NewRelay(api.DevBridgeMaxConcurrentRequests).WithUpgradeLimits(devbridge.UpgradeLimits{
@@ -64,11 +95,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	target, err := url.Parse(dependencyGateway)
 	if err != nil {
-		return errors.New("bridged: invalid dependency gateway URL")
+		return nil, errors.New("bridged: invalid dependency gateway URL")
 	}
 	ip := net.ParseIP(target.Hostname())
 	if ip == nil || !ip.IsLoopback() || (target.Scheme != "http" && target.Scheme != "https") || target.User != nil || target.RawQuery != "" || target.Fragment != "" || (target.Path != "" && target.Path != "/") {
-		return errors.New("bridged: invalid dependency gateway URL")
+		return nil, errors.New("bridged: invalid dependency gateway URL")
 	}
 	dependencies := httputil.NewSingleHostReverseProxy(target) //nolint:gosec // Operator configuration is restricted above to a literal loopback origin.
 	director := dependencies.Director                          //nolint:staticcheck // SA1019: retain the qualified forwarding contract during the compiler patch.
@@ -80,17 +111,5 @@ func run(ctx context.Context, log *slog.Logger) error {
 		r.Header.Del("X-Gregale-Dev-Account")
 	}
 	dependencies.FlushInterval = -1
-	server := &http.Server{Addr: address, Handler: devbridge.NewServer(relay, lookup, dependencies), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: api.DevBridgeMaxHeaderBytes, BaseContext: func(net.Listener) context.Context { return ctx }}
-	listener, err := wire.ListenInherited("tcp", address)
-	if err != nil {
-		return fmt.Errorf("bridged: listen %s: %w", address, err)
-	}
-	if err := wire.RequireInheritedListenersClaimed("bridged"); err != nil {
-		_ = listener.Close()
-		return err
-	}
-	log.Info("development bridge relay listening", "address", address)
-	// Waits for in-flight bridge requests; returning when ListenAndServe did
-	// exited the process under them on every restart.
-	return wire.ServeUntilShutdown(ctx, server, listener, 5*time.Second)
+	return devbridge.NewServer(relay, lookup, dependencies), nil
 }

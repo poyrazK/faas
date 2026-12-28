@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -20,7 +20,7 @@ import (
 
 func TestMCPReadinessPagerDutyReleaseHTTP(t *testing.T) {
 	previous := *apidserver.HostIdentitiesForUnseal
-	*apidserver.HostIdentitiesForUnseal = func(context.Context) []*age.X25519Identity { return (*apidserver.MfaIdentities)() }
+	*apidserver.HostIdentitiesForUnseal = func(context.Context) []*agekey.Identity { return (*apidserver.MfaIdentities)() }
 	t.Cleanup(func() { *apidserver.HostIdentitiesForUnseal = previous })
 	e := apidserver.Setup(t, api.PlanPro)
 	t.Cleanup(apidserver.WithTestRecipient(t))

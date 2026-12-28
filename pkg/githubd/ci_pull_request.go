@@ -55,14 +55,15 @@ func validCIPullRequestInput(repository string, number int64) bool {
 		return false
 	}
 	for _, part := range strings.Split(repository, "/") {
-		if part == "" {
+		// A name may start with a dot (acme/.github), but not be a path step.
+		if part == "" || part == "." || part == ".." {
 			return false
 		}
-		for i, r := range part {
+		for _, r := range part {
 			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 				continue
 			}
-			if i == 0 || r != '.' && r != '_' && r != '-' {
+			if r != '.' && r != '_' && r != '-' {
 				return false
 			}
 		}
@@ -113,6 +114,7 @@ func decodeCIPullRequest(raw []byte, number int64) (githubdgrpc.CIPullRequest, e
 		Draft          *bool  `json:"draft"`
 		Merged         bool   `json:"merged"`
 		MergeCommitSHA string `json:"merge_commit_sha"`
+		Mergeable      *bool  `json:"mergeable"`
 		Head           struct {
 			SHA  string       `json:"sha"`
 			Repo gitHubCIRepo `json:"repo"`
@@ -135,6 +137,13 @@ func decodeCIPullRequest(raw []byte, number int64) (githubdgrpc.CIPullRequest, e
 		HeadRepository: payload.Head.Repo.FullName, BaseRepository: payload.Base.Repo.FullName}
 	if payload.Merged && pr.State == "closed" && api.ValidSourceConfigurationCommit(payload.MergeCommitSHA) {
 		pr.MergeCommitSHA = payload.MergeCommitSHA
+	}
+	// While mergeable is null, merge_commit_sha can still name an old trial.
+	if pr.State == "open" && payload.Mergeable != nil {
+		pr.Conflict = !*payload.Mergeable
+		if *payload.Mergeable && api.ValidSourceConfigurationCommit(payload.MergeCommitSHA) {
+			pr.TestMergeSHA = payload.MergeCommitSHA
+		}
 	}
 	if !pr.Valid(number) {
 		return githubdgrpc.CIPullRequest{}, api.ErrSourceRefUnavailable("Invalid CI pull request provider identity.")

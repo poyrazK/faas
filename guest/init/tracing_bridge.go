@@ -212,7 +212,8 @@ func writeTraceExportResponse(w http.ResponseWriter, mediaType string) {
 // bridge is on with tracing (ADR-213 runtime adapter) unless the app sets its
 // own OTel logs exporter or endpoint, which is left untouched.
 func stampTracingEnv(env []string, cfg *api.TracingConfig) []string {
-	return tracingEnvAtPaths(env, cfg, api.TraceNodeBootstrapPath, api.TracePythonBootstrapDir, pathExists)
+	nodePath := tracingNodeBootstrap(pathExists, api.TraceNodeBootstrapPath, tracingNodeBundlePath)
+	return tracingEnvAtPaths(env, cfg, nodePath, api.TracePythonBootstrapDir, pathExists)
 }
 
 // tracingEnvAtPaths leaves an app that already configures its own trace
@@ -227,6 +228,12 @@ func tracingEnvAtPaths(env []string, cfg *api.TracingConfig, nodePath, pythonPat
 	env = setEnvValue(env, "OTEL_TRACES_EXPORTER", "otlp")
 	env = setEnvValue(env, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", api.TraceLocalEndpoint+api.TraceLocalTracesPath)
 	env = setEnvValue(env, "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+	// Send before an idle VM is paused, not up to 5 s later.
+	for _, key := range []string{"OTEL_BSP_SCHEDULE_DELAY", "OTEL_BLRP_SCHEDULE_DELAY"} {
+		if !hasEnvKey(env, key) {
+			env = setEnvValue(env, key, strconv.Itoa(api.TraceFlushDelayMillis))
+		}
+	}
 	// The bootstraps start an SDK only when this is set.
 	env = setEnvValue(env, "FAAS_TRACING_ENABLED", "1")
 	switch {

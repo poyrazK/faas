@@ -34,7 +34,8 @@ down step. A bad migration is recovered by either:
     `migrations/20261027225845842_events_at_brin_idx.sql`). `make
     migration-lint` enforces both.
   - A concurrent build cancelled part way leaves an INVALID index. `db.MigrateUp`
-    fails after goose when any index is invalid, naming each one:
+    fails after goose when any index of the migrated schema (`public`) is
+    invalid, naming each one:
     `db: invalid indexes after migrate: public.<index>`. Rebuild it with
     `REINDEX INDEX CONCURRENTLY <index>`, or drop it and rerun the deploy when
     its migration is still pending.

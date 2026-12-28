@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/deploymentcheck"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 type canaryCachePreflightStore interface {
@@ -84,7 +85,7 @@ func (s *server) inspectCanaryCache(ctx context.Context, app state.App, work sta
 	if _, err := deploymentcheck.ActiveCacheCanary(ctx, s.store, app, work.DeploymentID, work.Step); err != nil {
 		return nil, cacheCanaryStageChanged()
 	}
-	plans, ok := s.store.(cacheDeployPlanSnapshotStore)
+	plans, ok := optional.As[cacheDeployPlanSnapshotStore](s.store)
 	if !ok {
 		return nil, api.ErrCapacity("canary cache check")
 	}
@@ -125,7 +126,7 @@ func (s *server) checkRunningCanaryCache(w http.ResponseWriter, ctx context.Cont
 		return
 	}
 	store, ok := s.store.(canaryCachePreflightStore)
-	plans, hasPlans := s.store.(cacheDeployPlanSnapshotStore)
+	plans, hasPlans := optional.As[cacheDeployPlanSnapshotStore](s.store)
 	if !ok || !hasPlans {
 		api.WriteProblem(w, api.ErrCapacity("canary cache check"))
 		return

@@ -117,6 +117,10 @@ into a shared read-only image where the installation offers the profile
 per-run installation. Source bundles can include local modules, but a run
 cannot request arbitrary third-party dependencies.
 
+Importing NumPy and pandas takes about two seconds of CPU before your code
+starts, and counts toward the time limit. When you set no limits, this profile
+defaults to 15 seconds (10 on Hobby) and one full CPU instead of 5 seconds and a quarter CPU.
+
 For example, `analyze.py`:
 
 ```python

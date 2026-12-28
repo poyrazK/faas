@@ -3,7 +3,7 @@
 // A worker leases messages from a queue with an enabled pull binding, runs a
 // handler for each one, and settles it: ack on success, nack (retry under the
 // binding's policy) on a throw. While a handler runs, its lease is extended
-// at half the visibility timeout so slow work is not redelivered. Inside a
+// every third of the visibility timeout so slow work is not redelivered. Inside a
 // Gregale VM the consumer authenticates with a workload-identity token for
 // audience gregale:queues; elsewhere it takes an API key with queues:consume.
 

@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -70,7 +70,7 @@ func (s *server) projectEnvironmentClonePostgresInventory(ctx context.Context, l
 	return copyinventory.OpenInventory(identities, scope, receipt.Sealed)
 }
 
-func cloneInventoryCanOpen(recipient *age.X25519Recipient, identities []*age.X25519Identity) bool {
+func cloneInventoryCanOpen(recipient *agekey.Recipient, identities []*agekey.Identity) bool {
 	if recipient == nil {
 		return false
 	}

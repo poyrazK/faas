@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
@@ -79,7 +79,7 @@ func newCustomerJobFixture(t *testing.T) *customerJobFixture {
 	jwksPath := customerJobTrust(t)
 	mustCustomerJob(t, os.WriteFile(cfgPath, []byte(fmt.Sprintf("operations_preview_policy_path = %q\noperations_workload_jwks_path = %q\n", f.policyPath, jwksPath)), 0600))
 	objectCfg, backend := f.objectSource(t)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	mustCustomerJob(t, err)
 	identityPath := filepath.Join(t.TempDir(), "host.age")
 	mustCustomerJob(t, secretbox.WriteHostKeyAtPath(identityPath, identity))

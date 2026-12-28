@@ -1,0 +1,13 @@
+# Runtime detection of guest escapes (ADR-20261110183000, roles/tetragon).
+#
+# Observe only: no policy blocks or kills. Canary first: a node listed here
+# gets Tetragon on its next rollout. Names are the canonical database node
+# names (gregalectl compute-nodes list). Add bhs-2.faas once bhs-3 has run it
+# cleanly (FaasTetragonDown quiet, /var/log/tetragon/tetragon.log free of
+# normal platform activity).
+#
+# Until faas_obs_logs_enabled turns Alloy on (docs/ops/logs.md), events stay in
+# that local file: nothing leaves the host and no tetragon_* alert can fire.
+faas_tetragon_canary_nodes:
+  - bhs-3.faas
+faas_tetragon_enabled: "{{ (faas_join_database_node | default(faas_node_name | default(''))) in faas_tetragon_canary_nodes }}"

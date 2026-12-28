@@ -21,6 +21,9 @@ type GuestSpansClient interface {
 	// IngestGuestMetrics forwards in-guest metric exports
 	// (ADR-20261108160000 slice B).
 	IngestGuestMetrics(ctx context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestMetricsResponse, error)
+	// IngestGuestIssue forwards one automatically captured issue event
+	// (ADR-20261223211542).
+	IngestGuestIssue(ctx context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestIssueResponse, error)
 	Close() error
 }
 
@@ -53,6 +56,10 @@ func (c *GuestSpansClientImpl) IngestGuestLogs(ctx context.Context, req *apidpb.
 
 func (c *GuestSpansClientImpl) IngestGuestMetrics(ctx context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestMetricsResponse, error) {
 	return c.cli.IngestGuestMetrics(ctx, req)
+}
+
+func (c *GuestSpansClientImpl) IngestGuestIssue(ctx context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestIssueResponse, error) {
+	return c.cli.IngestGuestIssue(ctx, req)
 }
 
 // IngestInstanceResourceMinutes forwards vmmd's per-instance resource

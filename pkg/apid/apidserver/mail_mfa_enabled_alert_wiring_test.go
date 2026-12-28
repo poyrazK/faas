@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
@@ -73,7 +73,7 @@ func TestMFAEnabledAlertPublicConfirmationAndFailureBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,14 +123,14 @@ CREATE TRIGGER revoke_enabled_alert_session AFTER INSERT ON platform_mail_produc
 			}
 			switch mode {
 			case "missing_host":
-				apidserver.SetMFAIdentities(func() []*age.X25519Identity { return nil })
-				apidserver.SetMFAIdentity(func() *age.X25519Identity { return nil })
+				apidserver.SetMFAIdentities(func() []*agekey.Identity { return nil })
+				apidserver.SetMFAIdentity(func() *agekey.Identity { return nil })
 			case "wrong_host":
-				wrong, err := age.GenerateX25519Identity()
+				wrong, err := agekey.GenerateClassicIdentity()
 				if err != nil {
 					t.Fatal(err)
 				}
-				apidserver.SetMFAIdentities(func() []*age.X25519Identity { return []*age.X25519Identity{wrong} })
+				apidserver.SetMFAIdentities(func() []*agekey.Identity { return []*agekey.Identity{wrong} })
 			}
 			code := "not-a-code"
 			if enrollment.Secret != "" && mode != "bad_code" {

@@ -55,7 +55,8 @@ const (
 // A variable so tests can use a temporary directory.
 var bridgeRunRoot = "/run/faas-ibridge"
 
-// chownBridgeDir hands a bridge's socket directory to its uid. A variable so
+// chownBridgeDir hands a bridge's socket directory to its uid, and its data
+// socket to forwardd's group. It never follows a symlink. A variable so
 // tests, which cannot chown, can replace it.
 var chownBridgeDir = os.Lchown
 

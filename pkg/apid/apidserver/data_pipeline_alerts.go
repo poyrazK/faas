@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
 	"github.com/onebox-faas/faas/pkg/daemonenv"
 	"github.com/onebox-faas/faas/pkg/datapipeline"
@@ -19,8 +19,11 @@ import (
 
 func loadPipelineAlertConfig(path string) (datapipeline.Config, error) {
 	current, err := LoadConfig(path)
-	if err != nil || os.Getenv("FAAS_ENVIRONMENT") != "staging" || current == nil || !current.DataPipelines.Enabled {
+	if err != nil || current == nil {
 		return datapipeline.Config{}, datapipeline.ErrUnavailable
+	}
+	if os.Getenv("FAAS_ENVIRONMENT") != "staging" || !current.DataPipelines.Enabled {
+		return datapipeline.Config{}, datapipeline.ErrAlertsDisabled
 	}
 	if err = role.Require("apid", current.Role, role.RoleControlPlane); err != nil {
 		return datapipeline.Config{}, datapipeline.ErrUnavailable
@@ -63,7 +66,7 @@ func runDataPipelineAlertWorker(ctx context.Context, log *slog.Logger) error {
 			current, err := cache.current()
 			return current.Accounts, err
 		},
-		Identities: func() ([]*age.X25519Identity, error) {
+		Identities: func() ([]*agekey.Identity, error) {
 			current, err := cache.current()
 			if err != nil {
 				return nil, err

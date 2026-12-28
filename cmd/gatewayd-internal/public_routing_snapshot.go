@@ -101,6 +101,10 @@ func publicRoutingPinner(store state.PublicRoutingSnapshotStore, verifyHostPolic
 			if lane != "" && lane != normalizedRoutingScope(inputs.Scope) {
 				result.RosterScope = lane
 			}
+			if audiences, ok := reader.(state.PublicCanaryAudienceReader); ok {
+				result.Audiences, err = audiences.PublicCanaryAudiences(ctx, app.ID, state.PublicRoutingRosterScope(inputs.Scope, lane))
+				return err
+			}
 			return nil
 		})
 		return result, err

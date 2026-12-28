@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -44,7 +44,7 @@ func TestMCPReadinessOAuthProbes(t *testing.T) {
 			if err = store.MarkDeploymentLive(ctx, dep.ID); err != nil {
 				t.Fatal(err)
 			}
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -133,7 +133,7 @@ func TestMCPReadinessOAuthProbes(t *testing.T) {
 				}
 				return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": []string{"application/json"}, "Mcp-Protocol-Version": []string{api.MCPProtocolVersion}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":%s}`, msg.ID, result)))}, nil
 			})}
-			identities := func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }
+			identities := func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }
 			h := &Handler{Store: store, Client: client, Identities: identities, Endpoint: func(context.Context, state.App, state.Deployment) (string, error) {
 				return "https://preview.example", nil
 			}}

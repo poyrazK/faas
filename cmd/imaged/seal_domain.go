@@ -3,8 +3,7 @@ package main
 import (
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -15,7 +14,7 @@ const envSealDomainBuildIdentity = "FAAS_SEAL_DOMAIN_BUILD_IDENTITY_PATH"
 
 // loadBuildSealDomain loads the build seal-domain identity and its previous
 // twin once the role stages them; nil before.
-func loadBuildSealDomain(getenv func(string) string) ([]*age.X25519Identity, error) {
+func loadBuildSealDomain(getenv func(string) string) ([]*agekey.Identity, error) {
 	path := getenv(envSealDomainBuildIdentity)
 	if path == "" {
 		return nil, nil
@@ -60,10 +59,10 @@ func buildRetiredFromEnv(getenv func(string) string, pullsViaSecretd bool) (bool
 // registryReaders returns the identities that open private-registry
 // passwords: the build domain first, then legacy (the fleet and host
 // identities) for passwords sealed before the domain, each once.
-func registryReaders(build, legacy []*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(build)+len(legacy))
+func registryReaders(build, legacy []*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(build)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), build...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), build...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}

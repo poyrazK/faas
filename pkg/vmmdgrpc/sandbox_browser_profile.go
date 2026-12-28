@@ -23,12 +23,12 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/fcvm"
@@ -103,8 +103,8 @@ func (t profileTool) maxBytes(plan api.Plan) (int64, string) {
 // browserProfileKeys seals and opens profile save keys; *fcvm.Manager
 // implements it.
 type browserProfileKeys interface {
-	SealBrowserProfileKey(saveID string) (*age.X25519Identity, []byte, error)
-	OpenBrowserProfileKey(saveID string, sealed []byte) (*age.X25519Identity, error)
+	SealBrowserProfileKey(saveID string) (*agekey.Identity, []byte, error)
+	OpenBrowserProfileKey(saveID string, sealed []byte) (*agekey.Identity, error)
 }
 
 func browserProfileProblem(status int, detail string) *api.Problem {

@@ -8,9 +8,13 @@ package sandboxes
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/labels"
+	"github.com/onebox-faas/faas/pkg/meter"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -31,7 +35,7 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrSandboxUnsupported("usage", "session usage is not available on this platform"))
 		return
 	}
-	sb, ok := h.executionSandbox(w, r, acct, "sandbox.usage")
+	sb, ok := h.readableSandbox(w, r, acct, "sandbox.usage")
 	if !ok {
 		return
 	}
@@ -50,6 +54,57 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request, acct state.Accou
 		out.Charge = charge
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// SandboxUsageReportStore groups an account's billed running time by label. A
+// Store without it answers sandbox_unsupported on the report route.
+type SandboxUsageReportStore interface {
+	SandboxRunningUseByLabel(ctx context.Context, accountID, key string, from, to time.Time, limit int) (agentstore.SandboxLabelUses, error)
+}
+
+// UsageReport handles GET /v1/sandbox-usage?group_by=&from=&to= (RFC 3339;
+// the current UTC month so far when omitted).
+func (h *Handler) UsageReport(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !h.configured(w) {
+		return
+	}
+	store, ok := h.Store.(SandboxUsageReportStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("usage", "session usage is not available on this platform"))
+		return
+	}
+	from, to, prob := h.storageWindow(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	groupBy := r.URL.Query().Get("group_by")
+	if groupBy != "" {
+		if err := labels.ValidateKey(groupBy); err != nil {
+			api.WriteProblem(w, resourcelabels.Problem(err))
+			return
+		}
+	}
+	uses, err := store.SandboxRunningUseByLabel(r.Context(), acct.ID, groupBy, from, to, api.SandboxUsageGroupsMax)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.usage.report", err))
+		return
+	}
+	out := api.SandboxUsageReport{From: from, To: to, GroupBy: groupBy, SandboxUsageTotal: usageTotal(uses.MBSeconds, uses.Sessions),
+		RateMillicentsPerGBHour: api.OverageMillicentsPerGBHour, Groups: []api.SandboxUsageGroup{}}
+	if groupBy != "" {
+		for _, g := range uses.Groups {
+			out.Groups = append(out.Groups, api.SandboxUsageGroup{Value: g.Value, Unlabelled: !g.Labelled,
+				SandboxUsageTotal: usageTotal(g.MBSeconds, g.Sessions)})
+		}
+		out.GroupsOmitted = uses.GroupCount - int64(len(uses.Groups))
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func usageTotal(mbSeconds, sessions int64) api.SandboxUsageTotal {
+	return api.SandboxUsageTotal{GBHours: meter.GBHours(mbSeconds), Sessions: sessions,
+		ValueMillicents: api.OverageMillicentsForBillableMBSeconds(mbSeconds)}
 }
 
 // SandboxUsageBilledMBSeconds is the plan MB-seconds a session's billable

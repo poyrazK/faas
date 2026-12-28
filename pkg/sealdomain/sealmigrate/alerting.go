@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -46,7 +45,7 @@ type AlertingLister interface {
 // and the copies the domain does not open are reported as skipped.
 // Run it only after every meterd holds the domain identity: a re-sealed
 // value no longer opens with the fleet identity.
-func MigrateAlerting(ctx context.Context, store AlertingStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateAlerting(ctx context.Context, store AlertingStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: alerting migration needs the store, the domain identity and the legacy identities")
 	}
@@ -57,7 +56,7 @@ func MigrateAlerting(ctx context.Context, store AlertingStore, domain *age.X2551
 // identities still open, and the incident copies that only they open (ADR
 // 20261022111812, the contract step's precondition): meterd may drop the
 // fleet and host identities only once Pending and Skipped are zero.
-func CheckAlerting(ctx context.Context, store AlertingLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckAlerting(ctx context.Context, store AlertingLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: alerting check needs the store and the domain identity")
 	}
@@ -66,7 +65,7 @@ func CheckAlerting(ctx context.Context, store AlertingLister, domain *age.X25519
 
 // walkAlerting visits every alerting value, then counts the incident
 // copies left on legacy identities. With reseal nil it only counts.
-func walkAlerting(ctx context.Context, store AlertingLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(context.Context, state.AlertingSealedCredential, []byte) (bool, error)) (MigrationReport, error) {
+func walkAlerting(ctx context.Context, store AlertingLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(context.Context, state.AlertingSealedCredential, []byte) (bool, error)) (MigrationReport, error) {
 	report := MigrationReport{Domain: sealdomain.Alerting, Target: domain.Recipient().String()}
 	afterKind, afterID := "", ""
 	for {
@@ -110,11 +109,11 @@ func walkAlerting(ctx context.Context, store AlertingLister, domain *age.X25519I
 // readiness incidents carry that a legacy identity opens and the domain
 // does not. Delivery may still open them, the migration cannot re-seal them
 // in place, and they clear as their incidents resolve.
-func alertingRoutingLeft(ctx context.Context, store AlertingLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (int, error) {
+func alertingRoutingLeft(ctx context.Context, store AlertingLister, domain *agekey.Identity, legacy []*agekey.Identity) (int, error) {
 	if len(legacy) == 0 {
 		return 0, nil
 	}
-	opens := func(ids []*age.X25519Identity, blob []byte) bool {
+	opens := func(ids []*agekey.Identity, blob []byte) bool {
 		_, plaintext, err := secretbox.OpenBytesMulti(ids, blob)
 		clear(plaintext)
 		return err == nil
@@ -128,7 +127,7 @@ func alertingRoutingLeft(ctx context.Context, store AlertingLister, domain *age.
 		}
 		for _, c := range page {
 			afterKind, afterID = c.Kind, c.ID
-			if !opens([]*age.X25519Identity{domain}, c.Sealed) && opens(legacy, c.Sealed) {
+			if !opens([]*agekey.Identity{domain}, c.Sealed) && opens(legacy, c.Sealed) {
 				left++
 			}
 		}
@@ -150,10 +149,10 @@ func alertingNamespaces(kind string) ([]string, int) {
 
 // resealBlobInNamespace is resealBlob for a value its readers accept under
 // more than one namespace: it re-seals under the namespace the value has.
-func resealBlobInNamespace(blob []byte, namespaces []string, maxBytes int, domain *age.X25519Identity, legacy []*age.X25519Identity) ([]byte, resealOutcome, error) {
+func resealBlobInNamespace(blob []byte, namespaces []string, maxBytes int, domain *agekey.Identity, legacy []*agekey.Identity) ([]byte, resealOutcome, error) {
 	ns, plaintext, err := secretbox.OpenBytesMulti(legacy, blob)
 	if err != nil {
-		if _, _, domainErr := secretbox.OpenBytesMulti([]*age.X25519Identity{domain}, blob); domainErr == nil {
+		if _, _, domainErr := secretbox.OpenBytesMulti([]*agekey.Identity{domain}, blob); domainErr == nil {
 			return nil, resealCurrent, nil
 		}
 		return nil, resealFailed, nil
@@ -162,7 +161,7 @@ func resealBlobInNamespace(blob []byte, namespaces []string, maxBytes int, domai
 	if !slices.Contains(namespaces, ns) {
 		return nil, resealFailed, nil
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{domain.Recipient()}, ns, plaintext, maxBytes)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{domain.Recipient()}, ns, plaintext, maxBytes)
 	if err != nil {
 		return nil, resealFailed, err
 	}

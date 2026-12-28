@@ -33,8 +33,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/secretscan"
@@ -448,7 +447,7 @@ func TestHandlerSetters_Mega4(t *testing.T) {
 
 	ops := &wire.OpsMetrics{}
 	aud := &audit.Auditor{}
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 
 	chain := h.
 		WithFunctionRunnerNode22("/r/node22").

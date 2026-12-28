@@ -81,12 +81,13 @@ NATIVE_RECOVERY_UNIT_TESTS = (
     "TestNativeImageInventoryLoadsAnEpochPublishedAfterItsDirectorySnapshot",
 )
 # The native snapshot opens rerun inside faas-vmmd.service's sandbox, where
-# RestrictSUIDSGID answers openat2 with ENOSYS (rc.411). One log, three
-# packages.
+# RestrictSUIDSGID answers openat2 with ENOSYS (rc.411); so does the bridge
+# socket sharing, whose modes it filters too. One log, four packages.
 UNIT_SANDBOX_CHECKS = {
     "pkg/openat2": ("TestWalkUnderVMMDUnit",),
     "pkg/storage": ("TestExclusiveStorageUnderVMMDUnit",),
     "pkg/fcvm": ("TestNativeSnapshotPublicationUnderVMMDUnit",),
+    "pkg/vmmdgrpc": ("TestForwardGroupSharingUnderVMMDUnit",),
 }
 # pkg/e2etest.VMMDUnitEvidencePrefix: the harness vmmd ran as a transient
 # service carrying the production unit's sandbox.
@@ -272,6 +273,40 @@ def files_contracts_verdict(host, root, exits):
                             "other runtimes/profiles and native production release qualification remain open"]}
 
 
+PYTHON_DATA_CASES = ("cold_boot_default_limits", "template_restores", "no_network", "payload_erasure_and_single_usage_entry")
+
+
+def python_data_verdict(host, root, exits):
+    validate_host(host)
+    if any(exits.get(name) != 0 for name in ("python_data", "leakcheck_before", "leakcheck_after")):
+        raise ValueError("python-data journey and both leakchecks must exit zero")
+    tests = coverage(root / "python-data.jsonl", SOURCE,
+        ["TestSourcePythonDataMetal"] + ["TestSourcePythonDataMetal/" + name for name in PYTHON_DATA_CASES])
+    return {"schema": "gregale.run-python-data-functional/v1", "cohort": "python-data", "functional_pass": True,
+            "bare_metal_host": host.get("virtualization") == "none", "runtime_release_eligibility": False,
+            "host": host, "tests": tests,
+            "limitations": ["published profile image with this source's guest init",
+                            "artifacts are pinned by the fixture; catalog resolution is covered by unit tests",
+                            "fixture scan is not runtime provenance or vulnerability evidence"]}
+
+
+NETWORK_CASES = ("named_host_and_nothing_else", "another_runs_names_do_not_carry_over", "a_run_without_names_has_no_network", "payload_erasure_and_single_usage_entry")
+
+
+def network_verdict(host, root, exits):
+    validate_host(host)
+    if any(exits.get(name) != 0 for name in ("network", "leakcheck_before", "leakcheck_after")):
+        raise ValueError("network journey and both leakchecks must exit zero")
+    tests = coverage(root / "network.jsonl", SOURCE,
+        ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in NETWORK_CASES])
+    return {"schema": "gregale.run-network-functional/v1", "cohort": "network", "functional_pass": True,
+            "bare_metal_host": host.get("virtualization") == "none", "runtime_release_eligibility": False,
+            "host": host, "tests": tests,
+            "limitations": ["node24 on the node's own egress address; the agent gateway route is covered by sandbox evidence",
+                            "public example domains; the blocklist, connection rates and abuse hold are covered by sandbox evidence",
+                            "fixture scan is not runtime provenance or vulnerability evidence"]}
+
+
 def extended_environment_verdict(host, root, exits):
     validate_host(host)
     if any(exits.get(name) != 0 for name in ("extended_environments", "leakcheck_before", "leakcheck_after")):
@@ -423,7 +458,7 @@ def task_verdict(host, root, exits, cohort="tasks"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--cohort", choices=("controls", "tasks", "baseline", "warm-oom", "template-clones", "native-recovery", "files-contracts", "extended-environments", "system-environments", "report-agent-json", "report-agent-files", "report-agent-hosted", "report-agent-setup", "report-agent-recovery", "report-agent-background"), default="baseline")
+    parser.add_argument("--cohort", choices=("controls", "tasks", "baseline", "warm-oom", "template-clones", "native-recovery", "files-contracts", "python-data", "network", "extended-environments", "system-environments", "report-agent-json", "report-agent-files", "report-agent-hosted", "report-agent-setup", "report-agent-recovery", "report-agent-background"), default="baseline")
     args = parser.parse_args()
     root = args.directory
     try:
@@ -440,6 +475,12 @@ def main():
         elif args.cohort == "extended-environments":
             result = extended_environment_verdict(host, root, exits)
             log_names = ("extended-environments.jsonl",)
+        elif args.cohort == "network":
+            result = network_verdict(host, root, exits)
+            log_names = ("network.jsonl",)
+        elif args.cohort == "python-data":
+            result = python_data_verdict(host, root, exits)
+            log_names = ("python-data.jsonl",)
         elif args.cohort == "files-contracts":
             result = files_contracts_verdict(host, root, exits)
             log_names = ("files-contracts.jsonl",)

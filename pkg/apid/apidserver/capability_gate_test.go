@@ -201,15 +201,16 @@ func TestCapabilitiesReportGateDecision(t *testing.T) {
 	if !enabled["crons"] {
 		t.Error("a GA capability the plan includes must be enabled")
 	}
-	// Core realtime is beta (ADR-20261123074615); queues is still preview.
-	if enabled["queues"] {
+	// Core realtime and queues are beta (ADR-20261123074615,
+	// ADR-20261224183000); application messaging is still preview.
+	if enabled["application-messaging"] {
 		t.Error("a preview capability must be unavailable until its flag includes the account")
 	}
 	hidden := map[string]bool{}
 	for _, id := range out.HiddenCapabilities {
 		hidden[id] = true
 	}
-	if !hidden["queues"] || !hidden["realtime-push"] || !hidden["service-map"] || hidden["crons"] {
+	if !hidden["application-messaging"] || hidden["queues"] || !hidden["realtime-push"] || !hidden["service-map"] || hidden["crons"] {
 		t.Errorf("hidden_capabilities = %v, want preview, sub-feature and internal capabilities but not GA crons", out.HiddenCapabilities)
 	}
 }
@@ -279,9 +280,14 @@ func TestCapabilitySettingsRefuseFieldsTheirFlagHides(t *testing.T) {
 	if prob := srv.CheckManifestSettings(acct, &gregalemanifest.Manifest{Triggers: []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindCron}}}); prob != nil {
 		t.Fatalf("a cron trigger (GA crons) must pass: %+v", prob)
 	}
-	prob := srv.CheckManifestSettings(acct, &gregalemanifest.Manifest{Triggers: []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindKafka}}})
+	kafka := &gregalemanifest.Manifest{Triggers: []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindKafka}}}
+	if prob := srv.CheckManifestSettings(acct, kafka); prob != nil {
+		t.Fatalf("a Kafka trigger (beta event triggers) must pass: %+v", prob)
+	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "event-triggers"), platformflags.Definition{Enabled: true, Default: false})
+	prob := srv.CheckManifestSettings(acct, kafka)
 	if prob == nil || prob.Code != api.CodeCapabilityNotReleased {
-		t.Fatalf("a Kafka trigger (preview event triggers) must be refused, got %+v", prob)
+		t.Fatalf("a Kafka trigger with its flag off must be refused, got %+v", prob)
 	}
 }
 

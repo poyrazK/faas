@@ -162,6 +162,16 @@ func TestWebSandboxDomainPolicy(t *testing.T) {
 	grant := func(name string, last byte) error {
 		return m.AllowResolvedEgressNamed(t.Context(), source, owner, name, []netip.Addr{netip.AddrFrom4([4]byte{198, 51, 100, last})}, time.Minute, 0)
 	}
+	// The resolver asks about a name, with no addresses, before looking it up.
+	ask := func(name string) error {
+		return m.AllowResolvedEgressNamed(t.Context(), source, owner, name, nil, 0, 0)
+	}
+	if err := ask("docs.example.com"); err != nil {
+		t.Fatalf("asking about an allowed name: %v", err)
+	}
+	if err := ask("example.org"); ResolvedEgressRefusal(err) == "" {
+		t.Fatalf("asking about a refused name = %v; want the policy's refusal", err)
+	}
 	if err := grant("docs.example.com", 1); err != nil {
 		t.Fatalf("an allowed name was refused: %v", err)
 	}

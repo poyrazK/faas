@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	q "github.com/onebox-faas/faas/pkg/apid/mailoutbox/sqlc"
 	"github.com/onebox-faas/faas/pkg/internalmail"
@@ -27,8 +27,8 @@ const (
 
 type credentialConfig struct {
 	origin, keyID string
-	writer        *age.X25519Identity
-	readers       map[string]*age.X25519Identity
+	writer        *agekey.Identity
+	readers       map[string]*agekey.Identity
 	sender        recoverySender
 	enabled       func() bool
 }
@@ -72,13 +72,13 @@ func (s *Service) ConfigureVerification(ctx context.Context, getenv func(string)
 	return nil
 }
 
-func credentialReaders(getenv func(string) string) (string, *age.X25519Identity, map[string]*age.X25519Identity, error) {
+func credentialReaders(getenv func(string) string) (string, *agekey.Identity, map[string]*agekey.Identity, error) {
 	writer, err := readVerificationIdentity(getenv(VerificationIdentityEnv))
 	if err != nil {
 		return "", nil, nil, errors.New("verification outbox current encryption identity unavailable")
 	}
 	keyID := verificationKeyID(writer)
-	readers := map[string]*age.X25519Identity{keyID: writer}
+	readers := map[string]*agekey.Identity{keyID: writer}
 	if path := getenv(VerificationPreviousIdentityEnv); path != "" {
 		previous, err := readVerificationIdentity(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -114,12 +114,12 @@ func verificationOrigin(raw string) (string, error) {
 	return "https://" + strings.ToLower(u.Host), nil
 }
 
-func verificationKeyID(id *age.X25519Identity) string {
+func verificationKeyID(id *agekey.Identity) string {
 	digest := sha256.Sum256([]byte(id.Recipient().String()))
 	return hex.EncodeToString(digest[:])
 }
 
-func readVerificationIdentity(path string) (*age.X25519Identity, error) {
+func readVerificationIdentity(path string) (*agekey.Identity, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, internalmail.ErrInvalid
 	}
@@ -137,5 +137,5 @@ func readVerificationIdentity(path string) (*age.X25519Identity, error) {
 	if err != nil || len(raw) > api.InternalMailVerificationIdentityMaxBytes {
 		return nil, internalmail.ErrInvalid
 	}
-	return age.ParseX25519Identity(strings.TrimSpace(string(raw)))
+	return agekey.ParseIdentity(strings.TrimSpace(string(raw)))
 }

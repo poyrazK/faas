@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -36,7 +35,7 @@ type EdgeLister interface {
 // destination's exact ciphertext. Run it only after every gatewayd-internal
 // holds the domain identity: a re-sealed credential no longer opens with the
 // fleet identity.
-func MigrateEdge(ctx context.Context, store EdgeStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateEdge(ctx context.Context, store EdgeStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: edge migration needs the store, the domain identity and the legacy identities")
 	}
@@ -49,7 +48,7 @@ func MigrateEdge(ctx context.Context, store EdgeStore, domain *age.X25519Identit
 // only once Pending and Skipped are zero. A managed row the domain does not
 // open is Skipped: only a new version of its application standard's log
 // destination replaces it.
-func CheckEdge(ctx context.Context, store EdgeLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckEdge(ctx context.Context, store EdgeLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: edge check needs the store and the domain identity")
 	}
@@ -58,7 +57,7 @@ func CheckEdge(ctx context.Context, store EdgeLister, domain *age.X25519Identity
 
 // walkEdge visits every listed edge credential. With reseal nil it only
 // counts.
-func walkEdge(ctx context.Context, store EdgeLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(ctx context.Context, c state.EdgeSealedCredential, sealed []byte) (bool, error)) (MigrationReport, error) {
+func walkEdge(ctx context.Context, store EdgeLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(ctx context.Context, c state.EdgeSealedCredential, sealed []byte) (bool, error)) (MigrationReport, error) {
 	report := MigrationReport{Domain: sealdomain.Edge, Target: domain.Recipient().String()}
 	afterKind, afterID := "", ""
 	for {
@@ -70,7 +69,7 @@ func walkEdge(ctx context.Context, store EdgeLister, domain *age.X25519Identity,
 			report.Scanned++
 			afterKind, afterID = c.Kind, c.ID
 			if c.Managed {
-				if _, _, err := secretbox.OpenBytesMulti([]*age.X25519Identity{domain}, c.Sealed); err == nil {
+				if _, _, err := secretbox.OpenBytesMulti([]*agekey.Identity{domain}, c.Sealed); err == nil {
 					report.Current++
 				} else {
 					report.Skipped++

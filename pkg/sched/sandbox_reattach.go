@@ -22,6 +22,10 @@ import (
 // reattach (its grace ended, vmmd restarted, or the node is gone).
 var ErrSandboxNotDetached = errors.New("sched: no running VM of the sandbox session to reattach")
 
+// ErrSandboxVMEnded: the VM of a session that had booted is gone: its
+// process exited by itself. Nothing is left to reattach.
+var ErrSandboxVMEnded = errors.New("sched: the sandbox session's VM ended")
+
 // reattachSandbox books the session's running VM on its node and serves it.
 func (r *AgentRunner) reattachSandbox(ctx context.Context, a SandboxAdmission, placed func(AgentRunPlacement) error, hooks SandboxHooks,
 	control <-chan SandboxControl) error {

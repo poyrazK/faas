@@ -29,3 +29,9 @@
   - Deciding the pre-authentication 404 from the request's credentials would duplicate authentication before routing.
   - A second environment list beside the flag would repeat the drift ADR-1700 removed.
   - Evaluating plan rules in the gateway would need the account's plan on every request.
+
+## Amendment 2026-12-24: invited accounts can read the guide
+
+`docs/api-monetization.md` is a preview page in the shipped docs index: `gregale guide` and the management MCP docs tools show it to an account whose `api-monetization` capability is on, and to nobody else. The page names that capability itself, because `api-consumers` links to the same page. The public site still does not serve it. Before this, an admitted seller had no way to read how to sell, and API error links led to the billing page.
+
+The page is written for sellers. Decision records and operator steps moved to `docs/ops/api-monetization-release.md`, which now has the checklist for inviting a seller.

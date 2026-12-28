@@ -81,7 +81,7 @@ func main() {
 	for _, f := range added {
 		fmt.Println(message(f))
 	}
-	fmt.Printf("\nteststorecheck: %d addition(s). A type that implements an optional store interface a statetest wrapper\nwould hide may keep its embedding; mark the field with // %s <reason>.\n", len(added), allowMarker)
+	fmt.Printf("\nteststorecheck: %d addition(s). For an optional store interface that a statetest wrapper would hide, look the\ninterface up with optional.As (pkg/state/optional); where the type assertion cannot change, keep the embedding\nand mark the field with // %s <reason>.\n", len(added), allowMarker)
 	os.Exit(1)
 }
 

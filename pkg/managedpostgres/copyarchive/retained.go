@@ -8,8 +8,8 @@ import (
 	"io"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -39,13 +39,13 @@ func validOwnedKey(d copyinventory.DatabaseExport, key string) bool {
 // and age payload before returning a length/hash receipt. This does not parse
 // every pg_restore TOC entry or establish imported/global dataset readiness.
 // The caller pins the backend and selects the retained recipient identity.
-func ReadBack(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*age.X25519Identity, maxCipherBytes int64) (Receipt, error) {
+func ReadBack(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*agekey.Identity, maxCipherBytes int64) (Receipt, error) {
 	return readRetainedTo(ctx, backend, key, d, identities, maxCipherBytes, api.PostgresCopyArchiveMaxBytes, io.Discard)
 }
 
 // Every consumer authenticates the complete encrypted stream before its output
 // may supply authority. Import staging writes only to a private unlinked file.
-func readRetainedTo(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*age.X25519Identity, maxCipherBytes, maxPlainBytes int64, output io.Writer) (Receipt, error) {
+func readRetainedTo(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*agekey.Identity, maxCipherBytes, maxPlainBytes int64, output io.Writer) (Receipt, error) {
 	if backend == nil || output == nil || !validRequirement(d) || !validOwnedKey(d, key) || maxCipherBytes < 1 || maxCipherBytes > api.PostgresCopyArchiveCiphertextMaxBytes ||
 		maxPlainBytes < 5 || maxPlainBytes > api.PostgresCopyArchiveMaxBytes {
 		return Receipt{}, pgerrors.ErrInvalid
@@ -146,7 +146,7 @@ func SameReceipt(a, b Receipt) bool {
 // uncertain writes through ReadBack; they must never repeat/overwrite the Put.
 // The producer respects cancellation and returns only a finalized Export result.
 // Put errors after commit can recover through independently verified readback.
-func Upload(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*age.X25519Identity, maxCipherBytes int64, produce Produce) (Receipt, error) {
+func Upload(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*agekey.Identity, maxCipherBytes int64, produce Produce) (Receipt, error) {
 	if backend == nil || produce == nil || !validRequirement(d) || !validOwnedKey(d, key) || maxCipherBytes < 1 || maxCipherBytes > api.PostgresCopyArchiveCiphertextMaxBytes {
 		return Receipt{}, pgerrors.ErrInvalid
 	}

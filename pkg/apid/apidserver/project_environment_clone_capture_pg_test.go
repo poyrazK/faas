@@ -48,7 +48,7 @@ func TestPGCloneCoordinatorDrivesFrozenConfigurationCapture(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			(*(*f.Store()).LoseCaptureAck()) = mode == "lost_capture_ack"
+			*f.Faults().LoseCaptureAck() = mode == "lost_capture_ack"
 			err := (*f.Srv()).ProcessNextProjectEnvironmentClone(ctx, (*f.Store()))
 			if mode == "lost_capture_ack" {
 				if err == nil {
@@ -70,7 +70,9 @@ func TestPGCloneCoordinatorDrivesFrozenConfigurationCapture(t *testing.T) {
 				t.Fatal(err)
 			}
 			current, err := (*f.Store()).ProjectEnvironmentCloneOperationByID(ctx, op.AccountID, op.ProjectID, op.ID)
-			if err != nil || current.Status != state.CloneOperationCopying || current.SourceRevisionHash != op.SourceRevisionHash || current.TargetReleaseSetID != "" || len(current.Resources) != 14 {
+			// A clone without databases or buckets is captured, copied and
+			// published in one pass.
+			if err != nil || current.Status != state.CloneOperationReady || current.SourceRevisionHash != op.SourceRevisionHash || current.TargetReleaseSetID == "" || len(current.Resources) != 14 {
 				t.Fatalf("automatic capture did not preserve its source: %+v, %v", current, err)
 			}
 			for _, resource := range current.Resources {

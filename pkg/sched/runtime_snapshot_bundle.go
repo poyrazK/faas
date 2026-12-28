@@ -25,7 +25,7 @@ func RuntimeSnapshotBundleDigest(ctx context.Context, backend storage.StorageBac
 		return "", ErrRuntimeSnapshotUnwired
 	}
 	key, err := snapshot.Identity.Key()
-	if err != nil || snapshot.Identity.FormatVersion != 2 || !executionTemplateStorageKey(snapshot.StorageKey) {
+	if err != nil || !bundledRuntimeSnapshotFormat(snapshot.Identity.FormatVersion) || !executionTemplateStorageKey(snapshot.StorageKey) {
 		return "", errors.Join(ErrRuntimeSnapshotCorrupt, err)
 	}
 	if snapshot.MemBytes != int64(snapshot.Identity.MemoryMB)<<20 || snapshot.VMStateBytes <= 0 || snapshot.VMStateBytes > api.ExecutionTemplateVMStateMaxBytes {

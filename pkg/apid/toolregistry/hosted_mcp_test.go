@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
@@ -119,8 +119,8 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	}
 	live := true
 	newBridge := func() *toolregistry.HostedMCP {
-		e := toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{Enabled: true, ConnectionIdentities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{m.AccountIdentity} }, ConnectionRecipients: func() ([]*age.X25519Recipient, error) {
-			return []*age.X25519Recipient{m.AccountIdentity.Recipient()}, nil
+		e := toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{Enabled: true, ConnectionIdentities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{m.AccountIdentity} }, ConnectionRecipients: func() ([]*agekey.Recipient, error) {
+			return []*agekey.Recipient{m.AccountIdentity.Recipient()}, nil
 		}, HTTP: &http.Client{Transport: transport}})
 		t.Cleanup(e.Close)
 		return e.HostedMCP(pool, func(context.Context, agentmcp.Thread) bool { return live })

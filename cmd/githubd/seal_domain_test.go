@@ -4,14 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func stagedSourceIdentity(t *testing.T) (string, *age.X25519Identity) {
+func stagedSourceIdentity(t *testing.T) (string, *agekey.Identity) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +23,7 @@ func stagedSourceIdentity(t *testing.T) (string, *age.X25519Identity) {
 
 func TestLoadSourceSealDomain(t *testing.T) {
 	path, domain := stagedSourceIdentity(t)
-	fleetID, err := age.GenerateX25519Identity()
+	fleetID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +76,7 @@ func TestLoadSourceSealDomain(t *testing.T) {
 
 func TestSourceSealDomainReaders(t *testing.T) {
 	path, domain := stagedSourceIdentity(t)
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +94,7 @@ func TestSourceSealDomainReaders(t *testing.T) {
 		t.Fatalf("readers = %v; want the domain, then the fleet identity once", got)
 	}
 	// A token sealed to the domain alone opens with the readers.
-	blob, err := secretbox.SealTo([]*age.X25519Recipient{domain.Recipient()}, secretbox.Envelope{installTokenSealKey: "ghs_test"})
+	blob, err := secretbox.SealTo([]*agekey.Recipient{domain.Recipient()}, secretbox.Envelope{installTokenSealKey: "ghs_test"})
 	if err != nil {
 		t.Fatal(err)
 	}

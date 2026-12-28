@@ -4,6 +4,12 @@ import (
 	"strings"
 )
 
+// Why the packer leaves out a directory without being told to.
+const (
+	packReasonBuildArtifact = "default build-artifact exclusion"
+	packReasonPythonVenv    = "Python virtual environment"
+)
+
 type packSelection struct {
 	excluded bool
 	reason   string
@@ -32,9 +38,9 @@ func (r packRules) selection(rel string, isDir bool) packSelection {
 		case base == "vendor" && r.goVendor != nil && r.goVendor(rel):
 			result.reason = "Go module vendoring"
 		case defaultExcludeDirs[base]:
-			result = packSelection{excluded: true, reason: "default build-artifact exclusion"}
+			result = packSelection{excluded: true, reason: packReasonBuildArtifact}
 		case r.pythonVenv != nil && r.pythonVenv(rel):
-			result = packSelection{excluded: true, reason: "Python virtual environment"}
+			result = packSelection{excluded: true, reason: packReasonPythonVenv}
 		default:
 			result.reason = "source directory"
 		}

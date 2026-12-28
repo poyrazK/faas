@@ -70,6 +70,15 @@ func (s *server) resolveSandboxCheckout(ctx context.Context, acct state.Account,
 	return req, nil
 }
 
+func (s *server) resolveTriggerRepository(ctx context.Context, acct state.Account, req api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem) {
+	repo, installation, prob := s.sandboxCheckoutRepository(ctx, acct.ID, req)
+	if prob != nil {
+		return req, 0, prob
+	}
+	req.Repository, req.InstallationID = repo.FullName, installation
+	return req, repo.ID, nil
+}
+
 func (s *server) sandboxCheckoutRepository(ctx context.Context, accountID string, req api.SandboxCheckoutRequest) (Repo, int64, *api.Problem) {
 	var install int64
 	var prob *api.Problem

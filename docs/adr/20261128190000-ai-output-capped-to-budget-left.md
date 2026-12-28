@@ -5,6 +5,8 @@
 - **Amends:** ADR-991 (AI reservations make caps hard), cost-control review
   2026-11-19 N17 (a call naming no output ceiling reserves its model's
   longest response).
+- **Amended by:** ADR-20261224143815 (proposed), §3: an agent run's call that does not
+  fit the run's spend cap is capped even when it names a ceiling.
 
 ## Context
 

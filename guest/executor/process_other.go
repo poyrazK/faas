@@ -5,6 +5,7 @@ package executor
 import (
 	"os"
 	"os/exec"
+	"time"
 )
 
 func configureProcess(_ *exec.Cmd) {}
@@ -18,3 +19,6 @@ func terminateProcess(cmd *exec.Cmd) {
 // peakMemoryMBOf is Linux-only: the guest is always Linux, and other systems
 // report the resident set in different units.
 func peakMemoryMBOf(_ *os.ProcessState) int { return 0 }
+
+// processCPUTime is Linux-only, like peakMemoryMBOf.
+func processCPUTime(_ int) time.Duration { return 0 }

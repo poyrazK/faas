@@ -18,8 +18,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest/migrationprobe"
 	probesql "github.com/onebox-faas/faas/pkg/e2etest/migrationprobe/sqlc"
@@ -60,7 +60,7 @@ func newPromotionMigrationNativeConfigured(t *testing.T, mode string, coordinate
 	if os.Getenv("GREGALE_POSTGRES_NATIVE_SQL_IP") == "" {
 		t.Fatal("promotion migrations require the guarded isolated SQL proxy address")
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	mustProjectWorkerNative(t, err)
 	keys := t.TempDir()
 	private, public := filepath.Join(keys, "host.age"), filepath.Join(keys, "host.age.pub")

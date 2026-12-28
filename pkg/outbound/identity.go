@@ -76,6 +76,17 @@ type AgentRunIdentity struct {
 type AgentRunGrant struct {
 	TenantID           string
 	AIBudgetMillicents int64
+	// CustomerKey reports a run sold on the customer's own provider key
+	// (ADR-20261222164500 slice 3).
+	CustomerKey bool
+	// Context is the package the agent's model calls inject; nil: none.
+	Context *BindingContext
+	// RecordContent: the run's version keeps what its model calls read and
+	// wrote (ADR-20261222121500 amendment 1).
+	RecordContent bool
+	// TurnMessage is the start of the user's message when the run is a
+	// conversation's turn (ADR-20261224213000).
+	TurnMessage string
 }
 
 // AgentRunAuthorizer checks, for every request, that the run is running

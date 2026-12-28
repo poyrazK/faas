@@ -1,6 +1,31 @@
 package state
 
-import "context"
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/onebox-faas/faas/pkg/state/optional"
+)
+
+// AppInProductionRelease reports whether app serves from its project's active
+// production release. Its deployments read the production scope only, so a
+// value or bucket saved without a scope belongs there (ADR-20261223170000); in
+// default it would never be delivered.
+func AppInProductionRelease(ctx context.Context, store Store, app App) (bool, error) {
+	reader, ok := optional.As[ProjectReleaseSetReader](store)
+	if !ok || app.ProjectID == "" {
+		return false, nil
+	}
+	release, err := reader.ActiveProjectReleaseSet(ctx, app.AccountID, app.ProjectID, "production")
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(release.Members, func(m ProjectReleaseMember) bool { return m.AppID == app.ID }), nil
+}
 
 // EnvironmentOwnsScope reports whether a deployment in scope belongs to a
 // project environment. Production is one serving lane with two scope names

@@ -65,6 +65,9 @@ type batchEstimate struct {
 	tokens   int64
 	cost     int64
 	models   map[string]int
+	// unpriced marks a batch with a request whose model has no price: cost
+	// leaves that request out.
+	unpriced bool
 }
 
 func (e *batchEstimate) add(integration Integration, model string, bodyBytes int, outputCeiling int64) {
@@ -79,7 +82,9 @@ func (e *batchEstimate) add(integration Integration, model string, bodyBytes int
 		model = "unknown"
 	}
 	e.models[model]++
-	e.cost += batchCost(aiCallCostMillicents(integration, AIUsage{Model: model, Known: true, InputTokens: input, OutputTokens: outputCeiling}))
+	usage := AIUsage{Model: model, Known: true, InputTokens: input, OutputTokens: outputCeiling}
+	e.unpriced = e.unpriced || !aiModelPriced(integration, usage)
+	e.cost += batchCost(aiCallCostMillicents(integration, usage))
 }
 
 // model is the batch's most frequent model.
@@ -368,6 +373,7 @@ func (h *Handler) planBatch(w http.ResponseWriter, r *http.Request, integration 
 	model := estimate.model()
 	plan.reserve = aiReservation{tokens: estimate.tokens, cost: estimate.cost,
 		estimate: AIUsage{Model: model, Known: true, InputTokens: estimate.tokens}}
+	plan.batchUnpriced = estimate.unpriced
 	caller := appID
 	if caller == "" {
 		caller = AIUsageCallerRuns
@@ -399,9 +405,13 @@ func (h *Handler) dropUnconfirmedBatch(ctx context.Context, batch *AIBatch) {
 // finishBatchCreation passes the provider's answer through. A created batch
 // opens with its provider ID; a refused one is dropped; a created batch
 // without a readable ID cannot be polled, so it settles at its reservation.
-func (h *Handler) finishBatchCreation(ctx context.Context, w http.ResponseWriter, resp *http.Response, batch *AIBatch, metricIntegrationID string) {
+// A batch an agent run created counts against the run's spend cap at its
+// reservation, here: a batch mostly ends after the run that created it, too
+// late for its real cost to bound the run.
+func (h *Handler) finishBatchCreation(ctx context.Context, w http.ResponseWriter, resp *http.Response, batch *AIBatch, leaseID, metricIntegrationID string) {
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		h.settleAgentRunSpend(ctx, leaseID, batch.ReservedCostMillicents, metricIntegrationID)
 		backend := h.Backend.(AIBatchBackend)
 		if id := batchProviderID(head); id != "" {
 			batch.ProviderBatchID = id

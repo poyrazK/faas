@@ -38,6 +38,37 @@ func (c *Client) SetSandboxToolPrice(ctx context.Context, name string, req SetSa
 	return out, c.do(ctx, "PUT", "/v1/sandbox-tools/"+url.PathEscape(name)+"/price", req, &out)
 }
 
+// SetSandboxToolSpendCap caps what other accounts' calls of a tool may cost
+// the owner in a month.
+func (c *Client) SetSandboxToolSpendCap(ctx context.Context, name string, req SetSandboxToolSpendCapRequest) (SandboxTool, error) {
+	var out SandboxTool
+	return out, c.do(ctx, "PUT", "/v1/sandbox-tools/"+url.PathEscape(name)+"/spend-cap?"+req.Terms().Encode(), req, &out)
+}
+
+// DeleteSandboxToolSpendCap removes a tool's monthly cap.
+func (c *Client) DeleteSandboxToolSpendCap(ctx context.Context, name string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name)+"/spend-cap", nil, nil)
+}
+
+const sandboxToolBillingPolicyPath = "/v1/sandbox-tool-statements/billing-policy"
+
+// GetSandboxToolBillingPolicy reads the overdue rule and who it refuses.
+func (c *Client) GetSandboxToolBillingPolicy(ctx context.Context) (SandboxToolBillingPolicy, error) {
+	var out SandboxToolBillingPolicy
+	return out, c.do(ctx, "GET", sandboxToolBillingPolicyPath, nil, &out)
+}
+
+// PutSandboxToolBillingPolicy sets the overdue rule.
+func (c *Client) PutSandboxToolBillingPolicy(ctx context.Context, req PutSandboxToolBillingPolicyRequest) (SandboxToolBillingPolicy, error) {
+	var out SandboxToolBillingPolicy
+	return out, c.do(ctx, "PUT", sandboxToolBillingPolicyPath+"?"+req.Terms().Encode(), req, &out)
+}
+
+// DeleteSandboxToolBillingPolicy removes the overdue rule.
+func (c *Client) DeleteSandboxToolBillingPolicy(ctx context.Context) error {
+	return c.do(ctx, "DELETE", sandboxToolBillingPolicyPath, nil, nil)
+}
+
 // DeleteSandboxTool deletes a tool and all its versions.
 func (c *Client) DeleteSandboxTool(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name), nil, nil)

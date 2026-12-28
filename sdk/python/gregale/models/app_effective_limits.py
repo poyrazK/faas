@@ -6,6 +6,10 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.app_effective_limits_issue_capture import (
+    AppEffectiveLimitsIssueCapture,
+    check_app_effective_limits_issue_capture,
+)
 from ..models.app_effective_limits_pause import AppEffectiveLimitsPause, check_app_effective_limits_pause
 from ..types import UNSET, Unset
 
@@ -65,6 +69,9 @@ class AppEffectiveLimits:
     pause: AppEffectiveLimitsPause | Unset = UNSET
     """When the platform may pause the VM: the declared value or the default for the app's type. Apps on a private
     network are never paused."""
+    issue_capture: AppEffectiveLimitsIssueCapture | Unset = UNSET
+    """Whether unhandled framework errors become Gregale Issues without code. Absent means the setting was never
+    chosen, which is off."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -110,6 +117,10 @@ class AppEffectiveLimits:
         if not isinstance(self.pause, Unset):
             pause = self.pause
 
+        issue_capture: str | Unset = UNSET
+        if not isinstance(self.issue_capture, Unset):
+            issue_capture = self.issue_capture
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -138,6 +149,8 @@ class AppEffectiveLimits:
             field_dict["idle_timeout_s"] = idle_timeout_s
         if pause is not UNSET:
             field_dict["pause"] = pause
+        if issue_capture is not UNSET:
+            field_dict["issue_capture"] = issue_capture
 
         return field_dict
 
@@ -189,6 +202,13 @@ class AppEffectiveLimits:
         else:
             pause = check_app_effective_limits_pause(_pause)
 
+        _issue_capture = d.pop("issue_capture", UNSET)
+        issue_capture: AppEffectiveLimitsIssueCapture | Unset
+        if isinstance(_issue_capture, Unset):
+            issue_capture = UNSET
+        else:
+            issue_capture = check_app_effective_limits_issue_capture(_issue_capture)
+
         app_effective_limits = cls(
             memory_limit_mb=memory_limit_mb,
             plan_memory_max_mb=plan_memory_max_mb,
@@ -210,6 +230,7 @@ class AppEffectiveLimits:
             request_body_max_bytes=request_body_max_bytes,
             idle_timeout_s=idle_timeout_s,
             pause=pause,
+            issue_capture=issue_capture,
         )
 
         app_effective_limits.additional_properties = d

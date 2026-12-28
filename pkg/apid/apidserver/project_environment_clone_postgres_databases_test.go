@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copydatabases"
@@ -162,8 +162,8 @@ func TestPGClonePostgresDatabaseWorkerRetainsCompleteOriginalPlanBeforeCreateAnd
 		t.Fatal(err)
 	}
 	oldKey := mfaIdentities()[0]
-	current, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, oldKey} }
+	current, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, oldKey} }
 	setSecretRecipient = nil
 	service := x.f.srv.managedPostgres
 	x.f.srv.managedPostgres = nil
@@ -316,7 +316,7 @@ func TestPGClonePostgresDatabaseWorkerRecipientAndProviderFailuresBeforeRetentio
 			f := cloneDatabaseWorkerFixture(t)
 			x := f.x
 			if fault == "recipient" {
-				setSecretRecipient = func() *age.X25519Recipient { key, _ := age.GenerateX25519Identity(); return key.Recipient() }
+				setSecretRecipient = func() *agekey.Recipient { key, _ := agekey.GenerateClassicIdentity(); return key.Recipient() }
 			}
 			if fault == "provider pre" {
 				x.beforeSQL = func(context.Context) error { return managedpostgres.ErrConflict }

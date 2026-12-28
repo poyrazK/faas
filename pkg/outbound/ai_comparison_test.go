@@ -17,11 +17,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// ADR-20261217151500 covers the dark launch and scored sample threshold.
-func TestComparisonDarkAndCoverage(t *testing.T) {
-	if platformflags.NewSet(nil).Snapshot().GloballyEnabled(platformflags.AIGatewayModelComparisons) {
-		t.Fatal("comparison gate is on by default")
-	}
+// ADR-20261217151500 covers the accounts without comparisons and the scored
+// sample threshold.
+func TestComparisonGateAndCoverage(t *testing.T) {
 	var items []AIEvaluationItem
 	for i := range 20 {
 		v := api.OutboundAIEvaluationItemWin

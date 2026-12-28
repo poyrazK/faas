@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/secretscan"
 )
 
@@ -399,6 +400,10 @@ func detectGitArchiveShape(srcPath, sourceRoot string) (shape, string, string, e
 		switch lower {
 		case "package.json", "requirements.txt", "pyproject.toml", "pipfile", "setup.py", "go.mod", "dockerfile":
 			appMarker = true
+		case "gregale.yaml", "gregale.toml":
+			if agentsOnlyManifest(rel, tr) {
+				return shapeApp, "", "", nil
+			}
 		}
 		if functionHandlerFiles[lower] {
 			if handler != "" {
@@ -421,6 +426,21 @@ func detectGitArchiveShape(srcPath, sourceRoot string) (shape, string, string, e
 	default:
 		return shapeUnknown, "", "", nil
 	}
+}
+
+// agentsOnlyManifest reports whether the archived manifest releases agents and
+// no app. One that does not parse is refused by the deploy itself.
+func agentsOnlyManifest(name string, body io.Reader) bool {
+	b, err := io.ReadAll(io.LimitReader(body, api.SourceManifestMaxBytes+1))
+	if err != nil || len(b) > api.SourceManifestMaxBytes {
+		return false
+	}
+	parse := gregalemanifest.ParseBytes
+	if strings.HasSuffix(name, ".toml") {
+		parse = gregalemanifest.ParseTOMLBytes
+	}
+	m, err := parse(b)
+	return err == nil && m != nil && m.AgentsOnly
 }
 
 // readGitArchiveRules builds the file-selection policy from the archive

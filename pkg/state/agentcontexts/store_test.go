@@ -30,23 +30,30 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', status text NOT NULL DEFAULT 'active');
 		INSERT INTO accounts (id) VALUES ('`+acct+`'), ('`+other+`'), ('`+free+`');
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
 			PRIMARY KEY (app_id, integration_id));
-		CREATE TABLE agent_runs (id uuid PRIMARY KEY, state text NOT NULL DEFAULT 'queued');
+		CREATE TABLE agents (id uuid PRIMARY KEY, account_id uuid NOT NULL, name text NOT NULL, state text NOT NULL DEFAULT 'active');
+		CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid, state text NOT NULL DEFAULT 'queued');
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261222214633100_agent_context_packages.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	if _, err := pool.Exec(ctx, up); err != nil {
-		t.Fatalf("apply migration: %v", err)
+	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224200337100_agent_context_git_sync.sql",
+		"20261224200337200_agent_context_agent_bindings.sql", "20261226010000100_agent_context_checks.sql",
+		"20261226020000100_agent_context_proposal_pull_requests.sql",
+		"20261226020000200_agent_context_proposal_pull_requests_validate.sql",
+		"20261226030000100_agent_context_semantic_search.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
 	}
 	return agentcontexts.New(pool), pool
 }

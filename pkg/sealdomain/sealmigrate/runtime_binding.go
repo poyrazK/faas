@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -46,12 +45,12 @@ var errForeignBinding = errors.New("sealmigrate: envelope is bound to another ac
 // recipient alone; the runtime migration's precondition therefore applies.
 // A complete pass leaves every envelope bound, so a rerun re-seals nothing.
 // A document rewritten between read and write is left for the next run.
-func BindRuntime(ctx context.Context, store RuntimeBindingStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (BindingReport, error) {
+func BindRuntime(ctx context.Context, store RuntimeBindingStore, domain *agekey.Identity, legacy []*agekey.Identity) (BindingReport, error) {
 	if store == nil || domain == nil {
 		return BindingReport{}, errors.New("sealmigrate: the binding pass needs the store and the domain identity")
 	}
 	recipient := domain.Recipient()
-	identities := append([]*age.X25519Identity{domain}, legacy...)
+	identities := append([]*agekey.Identity{domain}, legacy...)
 	report := BindingReport{MigrationReport: MigrationReport{Domain: sealdomain.Runtime, Target: recipient.String()}}
 	after := ""
 	for {
@@ -75,7 +74,7 @@ func BindRuntime(ctx context.Context, store RuntimeBindingStore, domain *age.X25
 	}
 }
 
-func bindRuntimeDocument(ctx context.Context, store RuntimeBindingStore, doc state.SecretBindingDocument, identities []*age.X25519Identity, recipient *age.X25519Recipient, report *BindingReport) error {
+func bindRuntimeDocument(ctx context.Context, store RuntimeBindingStore, doc state.SecretBindingDocument, identities []*agekey.Identity, recipient *agekey.Recipient, report *BindingReport) error {
 	if doc.AccountID == "" {
 		report.Failed++
 		return nil
@@ -100,7 +99,7 @@ func bindRuntimeDocument(ctx context.Context, store RuntimeBindingStore, doc sta
 				return e, nil
 			}
 		}
-		sealed, err := secretbox.SealBound([]*age.X25519Recipient{recipient}, binding, values)
+		sealed, err := secretbox.SealBound([]*agekey.Recipient{recipient}, binding, values)
 		if err != nil {
 			return e, fmt.Errorf("sealmigrate: bind %s %s: %w", doc.Kind, doc.ID, err)
 		}

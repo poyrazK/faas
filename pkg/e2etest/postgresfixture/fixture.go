@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	mp "github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -43,7 +43,7 @@ func roleAbsent(err error) bool {
 
 // New uses a separate, empty customer database. host/port optionally address a
 // TLS passthrough proxy reachable by guests; they never redirect catalog SQL.
-func New(t *testing.T, catalog *pgxpool.Pool, identity *age.X25519Identity, hmac []byte, host string, port uint16) *Fixture {
+func New(t *testing.T, catalog *pgxpool.Pool, identity *agekey.Identity, hmac []byte, host string, port uint16) *Fixture {
 	t.Helper()
 	data := pgtest.OpenDatabase(t)
 	if data == nil {
@@ -101,7 +101,7 @@ func New(t *testing.T, catalog *pgxpool.Pool, identity *age.X25519Identity, hmac
 		t.Fatal(err)
 	}
 	secrets := state.NewPgStore(catalog)
-	sink, err := credentialdelivery.New(secrets, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return hmac })
+	sink, err := credentialdelivery.New(secrets, func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return hmac })
 	if err != nil {
 		t.Fatal(err)
 	}

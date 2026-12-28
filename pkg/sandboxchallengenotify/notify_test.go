@@ -300,3 +300,36 @@ func TestDesktopHelpRequestsNameTheReasonAndTheDesktopView(t *testing.T) {
 		t.Errorf("subject: %s", mail.sent[0])
 	}
 }
+
+// adr: 20261202083459 amendment 1 — a browser agent's help request names
+// what it needs, the site and the browser's live view, never as a CAPTCHA.
+func TestBrowserHelpRequestsNameTheReasonAndTheLiveView(t *testing.T) {
+	verified := time.Now()
+	challenges := &fakeChallenges{finished: map[string]string{}, bound: map[string][]string{"acct-1": {"ch-slack"}},
+		due: []agentstore.BrowserChallenge{{ID: "h-1", AccountID: "acct-1", SandboxID: "sbx-1", Provider: "browser",
+			Kind: agentstore.ChallengeKindBrowserHelp, Reason: "payment", PageOrigin: "https://shop.example",
+			CreatedAt: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}}}
+	channels := &fakeChannels{all: map[string][]state.NotificationChannel{"acct-1": {{ID: "ch-slack", Name: "ops-slack"}}}}
+	mail := &fakeMail{}
+	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Mail: mail, ChannelList: channels, Channels: channels,
+		Accounts: fakeAccounts{"acct-1": {ID: "acct-1", Email: "a@example.com", EmailVerifiedAt: &verified}}}
+	if err := n.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mail.sent) != 1 || len(channels.sent) != 1 {
+		t.Fatalf("emails %d, channel sends %d", len(mail.sent), len(channels.sent))
+	}
+	for _, text := range []string{mail.sent[0], channels.sent[0].Summary} {
+		for _, want := range []string{"sbx-1", "entering payment details", "https://shop.example", "gregale sandbox browser watch sbx-1 --control"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("message lacks %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(strings.ToLower(text), "captcha (") || strings.Contains(strings.ToLower(text), "token") {
+			t.Errorf("message reads as a CAPTCHA or names a token:\n%s", text)
+		}
+	}
+	if !strings.Contains(mail.sent[0], "|The agent using your sandbox browser is asking for help|") {
+		t.Errorf("subject: %s", mail.sent[0])
+	}
+}

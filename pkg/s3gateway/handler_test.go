@@ -791,6 +791,51 @@ func TestGatewayRejectsUnsupportedSemanticHeaders(t *testing.T) {
 	}
 }
 
+// Backup tools and upload libraries name the default storage class. It asks
+// for what every Gregale object already is, so it is accepted and ignored.
+func TestGatewayIgnoresStandardStorageClass(t *testing.T) {
+	var uploads int
+	handler, _, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionReadWrite, func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("X-Amz-Storage-Class") != "" {
+			t.Errorf("storage class reached the provider: %q", r.Header.Get("X-Amz-Storage-Class"))
+		}
+		uploads++
+		header := make(http.Header)
+		header.Set("ETag", `"etag"`)
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})
+	body := []byte("hello")
+	sum := sha256.Sum256(body)
+	for _, test := range []struct {
+		class string
+		want  int
+	}{
+		{"STANDARD", http.StatusOK},
+		{"STANDARD_IA", http.StatusNotImplemented},
+		{"GLACIER", http.StatusNotImplemented},
+	} {
+		t.Run(test.class, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPut, "https://s3.gregale.dev/assets/folder/hello.txt?x-id=PutObject", bytes.NewReader(body))
+			request.Host = "s3.gregale.dev"
+			request.Header.Set("X-Amz-Content-Sha256", hex.EncodeToString(sum[:]))
+			request.Header.Set("X-Amz-Date", "20260907T120000Z")
+			request.Header.Set("Content-Type", "application/octet-stream")
+			request.Header.Set("X-Amz-Storage-Class", test.class)
+			if err := awsv4.NewSigner(func(o *awsv4.SignerOptions) { o.DisableURIPathEscaping = true }).SignHTTP(context.Background(), aws.Credentials{AccessKeyID: testAccess, SecretAccessKey: testSecret}, request, hex.EncodeToString(sum[:]), "s3", "us-east-1", time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)); err != nil {
+				t.Fatal(err)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != test.want {
+				t.Fatalf("PUT with x-amz-storage-class %s = %d %s", test.class, recorder.Code, recorder.Body.String())
+			}
+		})
+	}
+	if uploads != 1 {
+		t.Fatalf("provider uploads = %d, want only the STANDARD one", uploads)
+	}
+}
+
 func TestGatewayIgnoresPrivateCannedACL(t *testing.T) {
 	var uploads int
 	handler, _, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionReadWrite, func(r *http.Request) (*http.Response, error) {

@@ -10,22 +10,22 @@ package fcvm
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestSandboxTypedCredential(t *testing.T) {
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	m, _, _ := newPureManager()
-	m.SetHostIdentities([]*age.X25519Identity{fleet})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
 	set := "4f0c8a52-6a8e-4f2e-9a43-1d2c3b4a5f60"
 	ns := api.SandboxCredentialsNamespace(set)
 	groupValue, err := secretbox.SealBytes(fleet.Recipient(), ns, []byte("from-a-group"), 4096)
@@ -46,19 +46,33 @@ func TestSandboxTypedCredential(t *testing.T) {
 	}
 	req := SandboxWakeRequest{CredentialsSealed: seal(ns), CredentialsSet: set}
 	for name, want := range map[string]string{"acme": "hunter2", "acme-2fa": "287082", "group": "from-a-group"} {
-		value, sites, err := m.SandboxTypedCredential(req, name, time.Unix(59, 0))
-		if err != nil || value != want || len(sites) != 1 {
+		value, sites, code, err := m.SandboxTypedCredential(req, name, time.Unix(59, 0))
+		if err != nil || value != want || len(sites) != 1 || code != (name == "acme-2fa") {
 			t.Fatalf("%s: %q %v %v; want %q", name, value, sites, err, want)
 		}
 	}
-	if _, _, err := m.SandboxTypedCredential(req, "other", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
+	// Typed credentials need no broker: this manager has no egress gateway.
+	req.Network = api.SandboxNetworkWeb
+	if creds, err := m.openSandboxCredentials(req); err != nil || creds != nil {
+		t.Fatalf("typed only, no gateway: %+v %v; want no broker", creds, err)
+	}
+	brokered, _ := json.Marshal(api.SandboxCredentialsSealed{Credentials: []api.SandboxSealedCredential{{Env: "TOKEN"}}})
+	blob, err := secretbox.SealBytes(fleet.Recipient(), ns, brokered, api.SandboxCredentialsSealedPlainMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.openSandboxCredentials(SandboxWakeRequest{CredentialsSealed: blob, CredentialsSet: set, Network: api.SandboxNetworkWeb}); !errors.Is(err, ErrCredentialBrokerUnsupported) ||
+		!strings.Contains(err.Error(), "no agent egress proxy") {
+		t.Fatalf("brokered, no gateway: %v", err)
+	}
+	if _, _, _, err := m.SandboxTypedCredential(req, "other", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
 		t.Fatalf("unknown name: %v", err)
 	}
 	other := SandboxWakeRequest{CredentialsSealed: seal(api.SandboxCredentialsNamespace("other-set")), CredentialsSet: set}
-	if _, _, err := m.SandboxTypedCredential(other, "acme", time.Now()); !errors.Is(err, ErrCredentialBrokerUnsupported) {
+	if _, _, _, err := m.SandboxTypedCredential(other, "acme", time.Now()); !errors.Is(err, ErrCredentialBrokerUnsupported) {
 		t.Fatalf("another session's blob: %v", err)
 	}
-	if _, _, err := m.SandboxTypedCredential(SandboxWakeRequest{}, "acme", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
+	if _, _, _, err := m.SandboxTypedCredential(SandboxWakeRequest{}, "acme", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
 		t.Fatalf("no credentials: %v", err)
 	}
 }

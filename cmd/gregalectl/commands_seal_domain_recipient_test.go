@@ -7,8 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -31,8 +30,8 @@ func TestSealDomainVerifyRecipientPostgres(t *testing.T) {
 	osStdout = &out
 	t.Cleanup(func() { osStdout = previous })
 
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +39,7 @@ func TestSealDomainVerifyRecipientPostgres(t *testing.T) {
 	}
 	reader, stranger := newID(), newID()
 	dir := t.TempDir()
-	stage := func(id *age.X25519Identity) {
+	stage := func(id *agekey.Identity) {
 		path := sealdomain.IdentityPath(dir, sealdomain.Build) + ".pub"
 		// The recipient file is written read-only.
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -52,7 +51,7 @@ func TestSealDomainVerifyRecipientPostgres(t *testing.T) {
 	}
 	verify := func() (sealDomainVerifyReport, error) {
 		out.Reset()
-		err := verifySealDomainRecipient(sealdomain.Build, dir, dsn, "", true)
+		err := verifySealDomainRecipient(sealdomain.Build, dir, dsn, "", nil, true)
 		var report sealDomainVerifyReport
 		if err == nil {
 			if jerr := json.Unmarshal(out.Bytes(), &report); jerr != nil {
@@ -73,7 +72,7 @@ func TestSealDomainVerifyRecipientPostgres(t *testing.T) {
 	if err := state.NewPgStore(pool).UpsertSealDomainProbe(ctx, string(sealdomain.Build), reader.Recipient().String(), blob); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := verify(); err != nil || !report.ProbePublished || !report.Ready || report.Recipient != reader.Recipient().String() {
+	if report, err := verify(); err != nil || !report.ProbePublished || !report.Ready || report.Recipient != reader.Recipient().String() || report.Kind != reader.Recipient().Kind() {
 		t.Fatalf("matching recipient = %+v, %v; want ready", report, err)
 	}
 	stage(stranger)

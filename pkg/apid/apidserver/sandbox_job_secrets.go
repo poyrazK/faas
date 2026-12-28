@@ -3,8 +3,7 @@ package apidserver
 import (
 	"net/http"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -18,7 +17,7 @@ func authorizeSandboxJobSecretRead(r *http.Request) *api.Problem {
 }
 
 func sealSandboxJobSecret(namespace string, value []byte) ([]byte, error) {
-	var legacy *age.X25519Recipient
+	var legacy *agekey.Recipient
 	if mfaRecipient != nil {
 		legacy = mfaRecipient()
 	}

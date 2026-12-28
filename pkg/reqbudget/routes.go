@@ -147,6 +147,12 @@ var longWaitRoutes = []struct{ method, path string }{
 	// revoke, and the reset's own retry never ran (2026-12-22).
 	{http.MethodPost, "/v1/projects/*/environments/*/branch/reset"},
 	{http.MethodPost, "/v1/orgs/*/projects/*/environments/*/branch/reset"},
+	// ?wait=N holds a sandbox tool call's request until the call is done, up
+	// to SandboxToolCallWaitMaxSec. A call takes about 6 s on prod, so under
+	// the 5 s default every waiting call answered an error although the call
+	// itself succeeded (TestSandboxTools, 2026-12-23).
+	{http.MethodPost, "/v1/sandbox-tools/*/calls"},
+	{http.MethodGet, "/v1/sandbox-tools/*/calls/*"},
 
 	{http.MethodPost, "/v1/notification-channels/*/test"},
 	{http.MethodPost, "/v1/apps/*/alert-presets/*/test"},

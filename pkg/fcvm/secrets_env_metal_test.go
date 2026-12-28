@@ -40,8 +40,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -75,7 +74,7 @@ func TestMetalSecretsEnvReachesGuest(t *testing.T) {
 		nil,
 	)
 	withCgroupRootAt(t, "/sys/fs/cgroup")
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen host identity: %v", err)
 	}
@@ -174,7 +173,7 @@ func ensureSecretsProbeLayer(t *testing.T, dir string) string {
 
 // mustSeal seals env against id and fatals on error. Kept here so the
 // test reads top-to-bottom without import noise.
-func mustSeal(t *testing.T, id *age.X25519Identity, env secretbox.Envelope) []byte {
+func mustSeal(t *testing.T, id *agekey.Identity, env secretbox.Envelope) []byte {
 	t.Helper()
 	blob, err := secretbox.Seal(id.Recipient(), env)
 	if err != nil {

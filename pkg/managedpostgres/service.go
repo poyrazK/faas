@@ -35,8 +35,12 @@ type ServiceOptions struct {
 	NewID               func() string
 	NewLeaseToken       func() string
 	Admit               func(context.Context, string) error
-	AdmitResize         func(context.Context, string, Spec) error
-	AutoGrowAllowance   func(context.Context, string) (int64, error)
+	// AdmitRestore, when set, replaces Admit for a restore a customer asked
+	// for, alone or as a database switch's copy (ADR-20261222122624).
+	// Branches, environment copies and restore drills use Admit.
+	AdmitRestore      func(context.Context, string) error
+	AdmitResize       func(context.Context, string, Spec) error
+	AutoGrowAllowance func(context.Context, string) (int64, error)
 	// MaxDatabasesPerAccount supplies the customer-specific reservation limit.
 	// It is evaluated immediately before the store's atomic reservation so
 	// plan entitlements remain race-safe while the service stays provider-neutral.
@@ -70,6 +74,7 @@ type Service struct {
 	newID                  func() string
 	newLeaseToken          func() string
 	admit                  func(context.Context, string) error
+	admitRestore           func(context.Context, string) error
 	admitResize            func(context.Context, string, Spec) error
 	autoGrowAllowance      func(context.Context, string) (int64, error)
 	maxDatabasesPerAccount func(context.Context, string) (int, error)
@@ -193,6 +198,7 @@ func NewService(registry *Registry, store Store, options ServiceOptions) (*Servi
 		newID:                  options.NewID,
 		newLeaseToken:          options.NewLeaseToken,
 		admit:                  options.Admit,
+		admitRestore:           options.AdmitRestore,
 		admitResize:            options.AdmitResize,
 		autoGrowAllowance:      options.AutoGrowAllowance,
 		maxDatabasesPerAccount: options.MaxDatabasesPerAccount,
@@ -474,7 +480,11 @@ func (s *Service) prepareRestore(ctx context.Context, request RestoreDatabaseReq
 		}
 		source.Spec = target.Spec
 	}
-	reservationLimit, err := s.AdmitRestoreReservation(ctx, request.AccountID, RestoreSourceDefinition{
+	admit := s.admit
+	if s.admitRestore != nil && drill == nil && request.SourceDefinition == nil && request.TTL == 0 {
+		admit = s.admitRestore
+	}
+	reservationLimit, err := s.admitRestoreReservation(ctx, request.AccountID, admit, RestoreSourceDefinition{
 		Spec: target.Spec, BackendID: target.BackendID, BackendFingerprint: target.BackendFingerprint, ProviderResourceID: source.ProviderResourceID, DataResourceID: source.DataResourceID})
 	if err != nil {
 		return restorePlan{}, err
@@ -587,6 +597,10 @@ func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabase
 // the target with its owner and live source lineage. This grants no access to
 // an existing private database.
 func (s *Service) AdmitRestoreReservation(ctx context.Context, accountID string, definition RestoreSourceDefinition) (int, error) {
+	return s.admitRestoreReservation(ctx, accountID, s.admit, definition)
+}
+
+func (s *Service) admitRestoreReservation(ctx context.Context, accountID string, admit func(context.Context, string) error, definition RestoreSourceDefinition) (int, error) {
 	if !s.operationsEnabled() || !s.provisioningAllowed(ctx, accountID) {
 		return 0, ErrProvisioningClosed
 	}
@@ -594,8 +608,8 @@ func (s *Service) AdmitRestoreReservation(ctx context.Context, accountID string,
 		definition.DataResourceID != "" && !validDataResourceID(definition.DataResourceID) {
 		return 0, ErrInvalid
 	}
-	if s.admit != nil {
-		if err := s.admit(ctx, PolicySubject(ctx, accountID)); err != nil {
+	if admit != nil {
+		if err := admit(ctx, PolicySubject(ctx, accountID)); err != nil {
 			return 0, err
 		}
 	}

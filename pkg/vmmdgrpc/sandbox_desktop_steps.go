@@ -6,7 +6,8 @@ package vmmdgrpc
 // as the next action's round trip used to; the last runs as the action's
 // own command, with its screenshot. The action stops at the first step that
 // fails and answers, as JSON, how many steps ran, which failed and why,
-// with the screen then.
+// with the screen then. A desktop_wait step runs no command: vmmd pauses
+// for it (ADR-20261215080439 amendment 5).
 
 import (
 	"context"
@@ -39,6 +40,9 @@ var (
 type desktopStep struct {
 	move  []string
 	inner []string
+	// pause is a desktop_wait step's, which has no command.
+	pause time.Duration
+	wait  bool
 }
 
 // desktopSteps checks a desktop_steps action's steps and returns each
@@ -49,9 +53,20 @@ func desktopSteps(d *vmmdpb.RunSandboxDesktopAction) ([]desktopStep, string) {
 		return nil, fmt.Sprintf("steps needs 1 to %d steps", api.SandboxDesktopActionStepsMax)
 	}
 	typed := 0
+	var waits time.Duration
 	out := make([]desktopStep, 0, len(steps))
 	for i, st := range steps {
 		sd := st.GetDesktop()
+		if st.GetKind() == api.SandboxDesktopStepWait {
+			// settle_ms carries the pause.
+			if sd == nil || len(sd.GetSteps()) > 0 || sd.GetSettleMs() < 0 {
+				return nil, fmt.Sprintf("step %d: a wait needs its time", i+1)
+			}
+			pause := time.Duration(sd.GetSettleMs()) * time.Millisecond
+			waits += pause
+			out = append(out, desktopStep{pause: pause, wait: true})
+			continue
+		}
 		if !slices.Contains(api.SandboxDesktopStepKinds, st.GetKind()) || sd == nil || len(sd.GetSteps()) > 0 {
 			return nil, fmt.Sprintf("step %d is not one of the step kinds", i+1)
 		}
@@ -68,6 +83,9 @@ func desktopSteps(d *vmmdpb.RunSandboxDesktopAction) ([]desktopStep, string) {
 	}
 	if typed > api.SandboxDesktopActionTypeMaxChars {
 		return nil, fmt.Sprintf("steps type at most %d characters together", api.SandboxDesktopActionTypeMaxChars)
+	}
+	if waits > time.Duration(api.SandboxDesktopStepsWaitMaxMS)*time.Millisecond {
+		return nil, fmt.Sprintf("steps wait at most %d ms together", api.SandboxDesktopStepsWaitMaxMS)
 	}
 	return out, ""
 }
@@ -122,6 +140,16 @@ func (s *Server) runDesktopSteps(ctx context.Context, runner sandboxTaskRunner, 
 	run := &desktopStepsRun{}
 	last := len(steps) - 1
 	for i, st := range steps {
+		if st.wait {
+			// As the last step it is followed by the action's screenshot.
+			if why := pauseDesktopSteps(ctx, st.pause, deadline); why != "" {
+				return 0, run, s.desktopStepFailed(ctx, runner, wake, a, run, i, why, deadline)
+			}
+			if i < last {
+				run.answer.StepsDone = i + 1
+			}
+			continue
+		}
 		if st.move != nil {
 			if why := runDesktopStepCommand(ctx, runner, wake, st.move, deadline, maxOutput, nil); why != "" {
 				return 0, run, s.desktopStepFailed(ctx, runner, wake, a, run, i, why, deadline)
@@ -144,6 +172,20 @@ func (s *Server) runDesktopSteps(ctx context.Context, runner sandboxTaskRunner, 
 		return 0, run, s.desktopStepFailed(ctx, runner, wake, a, run, last, "the steps ran out of the action's time", deadline)
 	}
 	return left, run, nil
+}
+
+// pauseDesktopSteps is a wait step within the action's deadline; it answers
+// why it failed, or "".
+func pauseDesktopSteps(ctx context.Context, d time.Duration, deadline time.Time) string {
+	if d >= time.Until(deadline) {
+		return "the steps ran out of the action's time"
+	}
+	select {
+	case <-time.After(d):
+		return ""
+	case <-ctx.Done():
+		return "the action was cancelled"
+	}
 }
 
 // runDesktopStepSettled runs one step's command as act --wait, so the

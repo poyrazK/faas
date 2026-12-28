@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpointselection"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -68,7 +68,7 @@ func (s *server) projectEnvironmentClonePostgresCheckpointSelection(ctx context.
 	return openCloneCheckpointSelection(ctx, identities, scope, r.Sealed)
 }
 
-func openCloneCheckpointSelection(ctx context.Context, identities []*age.X25519Identity, scope checkpointselection.Scope, sealed checkpointselection.Sealed) (checkpointselection.Selection, error) {
+func openCloneCheckpointSelection(ctx context.Context, identities []*agekey.Identity, scope checkpointselection.Scope, sealed checkpointselection.Sealed) (checkpointselection.Selection, error) {
 	selection, err := checkpointselection.Open(identities, scope, sealed)
 	if err == nil {
 		err = ctx.Err()

@@ -28,7 +28,10 @@ type ProductCatalogSpec struct {
 	Team        *ProductTeamPolicy   `json:"team,omitempty"`
 	// Signup lets visitors create their own workspace through the portal
 	// (ADR-20261022100735); omitted when off.
-	Signup   *ProductSignupPolicy      `json:"signup,omitempty"`
+	Signup *ProductSignupPolicy `json:"signup,omitempty"`
+	// MCP serves the customer's features to their AI agents as MCP tools
+	// (ADR-20261223083954); omitted when off.
+	MCP      *ProductMCPPolicy         `json:"mcp,omitempty"`
 	Currency string                    `json:"currency"`
 	Features map[string]ProductFeature `json:"features"`
 	Plans    map[string]ProductPlan    `json:"plans"`

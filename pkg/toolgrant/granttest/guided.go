@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -35,7 +35,7 @@ type guidedCode struct {
 // 5 omitted refresh token, 6 redirect, 7 oversized token response.
 type GuidedFixture struct {
 	Private          *PrivateFixture
-	AccountIdentity  *age.X25519Identity
+	AccountIdentity  *agekey.Identity
 	Provider         *httptest.Server
 	Connection       api.ToolOAuthConnectionRecord
 	Mode             atomic.Int32
@@ -54,11 +54,11 @@ type GuidedFixture struct {
 func NewGuided(t *testing.T, store state.Store, agentToken string) *GuidedFixture {
 	t.Helper()
 	f := New(t, store, agentToken, true)
-	runtimeID, err := age.GenerateX25519Identity()
+	runtimeID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	accountID, err := age.GenerateX25519Identity()
+	accountID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +88,8 @@ func (m *GuidedFixture) RestartExecutor(t *testing.T) {
 	if f.PrivateExecutor != nil {
 		f.PrivateExecutor.Close()
 	}
-	f.PrivateExecutor = toolregistry.NewPrivateExecutor(f.Store, toolregistry.PrivateExecutionOptions{Enabled: true, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{p.Identity} }, ConnectionIdentities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{m.AccountIdentity} }, ConnectionRecipients: func() ([]*age.X25519Recipient, error) {
-		return []*age.X25519Recipient{m.AccountIdentity.Recipient()}, nil
+	f.PrivateExecutor = toolregistry.NewPrivateExecutor(f.Store, toolregistry.PrivateExecutionOptions{Enabled: true, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{p.Identity} }, ConnectionIdentities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{m.AccountIdentity} }, ConnectionRecipients: func() ([]*agekey.Recipient, error) {
+		return []*agekey.Recipient{m.AccountIdentity.Recipient()}, nil
 	}, Endpoint: func(context.Context, state.App, state.Deployment) (string, error) { return f.PreviewURL, nil }, VerifyPin: func(context.Context, api.ToolInvocationTarget, string) error { return nil }, HTTP: p.Runtime.Server.Client()})
 	t.Cleanup(f.PrivateExecutor.Close)
 }

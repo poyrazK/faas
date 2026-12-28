@@ -53,9 +53,21 @@ export interface GregaleDesktopRun {
   createdAt: string;
   finishedAt?: string;
   trace?: { n: number; note?: string; actions: GregaleDesktopRunAction[] }[];
+  /** How a browser run's repeat of a recipe went (ADR-20261226090000 §4). */
+  recipe?: GregaleRunRecipe;
 }
 
-type RunView = {
+export interface GregaleRunRecipe {
+  name: string;
+  revision: number;
+  steps: number;
+  state: 'replaying' | 'completed' | 'model_took_over' | 'interrupted';
+  /** Where, from 1, and why the model took over. */
+  stoppedAtStep?: number;
+  reason?: string;
+}
+
+export type RunView = {
   id: string;
   sandbox_id: string;
   state: GregaleDesktopRunState;
@@ -71,6 +83,7 @@ type RunView = {
   created_at: string;
   finished_at?: string;
   trace?: { n: number; note?: string; actions: { member: string; input?: unknown; seq?: number; screenshot_url?: string; error?: string }[] }[];
+  recipe?: { name: string; revision: number; steps: number; state: GregaleRunRecipe['state']; stopped_at_step?: number; reason?: string };
 };
 
 const ENDED = new Set<GregaleDesktopRunState>(['succeeded', 'failed', 'cancelled']);
@@ -80,7 +93,7 @@ export function desktopRunEnded(run: GregaleDesktopRun): boolean {
   return ENDED.has(run.state);
 }
 
-function runOf(v: RunView): GregaleDesktopRun {
+export function runOf(v: RunView): GregaleDesktopRun {
   return {
     id: v.id,
     sandboxId: v.sandbox_id,
@@ -116,7 +129,25 @@ function runOf(v: RunView): GregaleDesktopRun {
           })),
         }
       : {}),
+    ...(v.recipe
+      ? {
+          recipe: {
+            name: v.recipe.name,
+            revision: v.recipe.revision,
+            steps: v.recipe.steps,
+            state: v.recipe.state,
+            ...(v.recipe.stopped_at_step ? { stoppedAtStep: v.recipe.stopped_at_step } : {}),
+            ...(v.recipe.reason ? { reason: v.recipe.reason } : {}),
+          },
+        }
+      : {}),
   };
+}
+
+/** How long to wait for a run, and what to call when it waits for a person. */
+export interface RunWaitOptions {
+  timeoutMs?: number;
+  onWaiting?: (run: GregaleDesktopRun) => void;
 }
 
 /** The run calls of one session; GregaleSandboxSession wraps them. */
@@ -159,12 +190,17 @@ export class DesktopRuns {
    * run starts waiting for a person; timeoutMs bounds the whole wait.
    */
   async run(
-    options: GregaleDesktopRunOptions & { timeoutMs?: number; onWaiting?: (run: GregaleDesktopRun) => void },
+    options: GregaleDesktopRunOptions & RunWaitOptions,
   ): Promise<GregaleDesktopRun> {
-    let run = await this.start(options);
+    return this.wait(await this.start(options), options);
+  }
+
+  /** Waits for a run of this session to end. */
+  async wait(started: GregaleDesktopRun, options: RunWaitOptions = {}): Promise<GregaleDesktopRun> {
+    let run = started;
     const deadline = Date.now() + (options.timeoutMs ?? 60 * 60_000);
     while (!desktopRunEnded(run)) {
-      if (Date.now() > deadline) throw new Error(`desktop run ${run.id} did not end in time; it is ${run.state}`);
+      if (Date.now() > deadline) throw new Error(`run ${run.id} did not end in time; it is ${run.state}`);
       const next = await this.get(run.id, { waitSeconds: 25, since: run.state });
       if (next.state === 'waiting_for_person' && run.state !== 'waiting_for_person') options.onWaiting?.(next);
       run = next;

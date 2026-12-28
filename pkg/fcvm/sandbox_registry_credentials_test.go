@@ -13,21 +13,20 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestOpenSandboxRegistryCredentials(t *testing.T) {
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
 	withAgentProxy(t, m, &fakeAgentProxy{unregistered: make(chan netip.Addr, 2)})
-	m.SetHostIdentities([]*age.X25519Identity{fleet})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
 	set := "4f0c8a52-6a8e-4f2e-9a43-1d2c3b4a5f60"
 	ns := api.SandboxCredentialsNamespace(set)
 	password, err := secretbox.SealBytes(fleet.Recipient(), ns, []byte("ghp_registry_secret"), 4096)

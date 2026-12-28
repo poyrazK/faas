@@ -73,7 +73,7 @@ func (s *server) publishProjectReleaseSet(w http.ResponseWriter, r *http.Request
 	}
 	if errors.Is(err, state.ErrConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-			"Release set cannot be published", "all project workloads need a live eligible deployment (traffic-bearing, explicitly dark, or retained) and revision_pin_ttl_seconds at least as long as the release TTL"))
+			"Release set cannot be published", s.releaseSetConflictDetail(r.Context(), environment, members)))
 		return
 	}
 	if err != nil {

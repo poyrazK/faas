@@ -14,24 +14,24 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
 
 func stageRealArchive(t *testing.T, f archiveFixture) (*StagedArchive, *memoryArchiveBackend, string) {
 	t.Helper()
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	key := "postgres-copies/" + f.requirement.Scope.OperationID + "/" + uuid.NewString() + ".age"
 	b := &memoryArchiveBackend{}
-	r, err := Upload(t.Context(), b, key, f.requirement, []*age.X25519Identity{id}, 8<<20, func(ctx context.Context, w io.Writer) (Receipt, error) {
+	r, err := Upload(t.Context(), b, key, f.requirement, []*agekey.Identity{id}, 8<<20, func(ctx context.Context, w io.Writer) (Receipt, error) {
 		return Export(ctx, f.source, f.requirement, f.pgDump, id.Recipient(), w, 4<<20)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := StageRetained(t.Context(), b, key, f.requirement, []*age.X25519Identity{id}, r, t.TempDir(), 4<<20, 8<<20)
+	s, err := StageRetained(t.Context(), b, key, f.requirement, []*agekey.Identity{id}, r, t.TempDir(), 4<<20, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

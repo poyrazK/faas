@@ -12,8 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -71,7 +70,7 @@ func TestHoneytokenPostgres(t *testing.T) {
 	if err := os.WriteFile(hmacPath, hmacKey, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := age.GenerateX25519Identity()
+	reader, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

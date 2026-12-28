@@ -40,12 +40,68 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	// steps are the run's checkpoints; countedAfter is the run and step whose
+	// later tool calls were counted.
+	steps        agentstore.RunSteps
+	countedAfter string
+	countErr     error
+	// content is what RunEventContent answers.
+	content agentstore.RunEventContent
+	// failures is what RunFailures answers for failureDays.
+	failures    agentstore.RunFailures
+	failureDays int
+	// What the memory routes answer and were asked.
+	memories     []agentstore.RunMemory
+	memoryFilter agentstore.RunMemoryFilter
+	memoryChange agentstore.RunMemoryChange
+	forgot       []agentstore.MemoryTenant
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
+	// target and declared are what a deploy asked to resolve.
+	target   agentstore.DeployTarget
+	declared []agentstore.DeployedAgent
+	// calls are the caller-tool calls, and answered what was posted.
+	calls    []agentstore.CallerCall
+	answered string
+}
+
+func (f *fakeStore) RunCallerCalls(context.Context, string, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) WaitingCallerCalls(context.Context, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) AnswerCallerCall(_ context.Context, _, _, id, content string, _ bool) (agentstore.CallerCall, error) {
+	f.answered = content
+	return agentstore.CallerCall{ID: id, Answered: true}, f.err
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
 	return f.approvals, f.err
+}
+
+func (f *fakeStore) RunFailures(_ context.Context, _, _ string, days int) (agentstore.RunFailures, error) {
+	f.failureDays = days
+	return f.failures, f.err
+}
+
+func (f *fakeStore) RunMemories(_ context.Context, _, _ string, filter agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error) {
+	f.memoryFilter = filter
+	return f.memories, f.err
+}
+
+func (f *fakeStore) ChangeRunMemory(_ context.Context, _, _, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error) {
+	f.memoryChange = change
+	return agentstore.RunMemory{ID: id, Text: change.Text, State: api.AgentMemoryActive}, f.err
+}
+
+func (f *fakeStore) DeleteRunMemory(context.Context, string, string, string) error { return f.err }
+
+func (f *fakeStore) DeleteRunMemories(_ context.Context, _, _ string, tenant agentstore.MemoryTenant) (int64, error) {
+	f.forgot = append(f.forgot, tenant)
+	return 2, f.err
 }
 
 func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error) {
@@ -61,6 +117,15 @@ func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, d
 func (f *fakeStore) CreateAgent(_ context.Context, _, name, description string, spec agentstore.VersionSpec, maxAgents int) (agentstore.Agent, agentstore.Version, error) {
 	f.spec, f.maxAgents = spec, maxAgents
 	return agentstore.Agent{ID: "a1", Name: name, Description: description, LatestVersion: 1}, agentstore.Version{Version: 1, VersionSpec: spec}, f.err
+}
+
+func (f *fakeStore) ResolveDeployment(_ context.Context, target agentstore.DeployTarget, declared []agentstore.DeployedAgent, maxAgents int) (map[string]int, error) {
+	f.target, f.declared, f.maxAgents = target, declared, maxAgents
+	pins := map[string]int{}
+	for i, d := range declared {
+		pins[d.Name] = i + 1
+	}
+	return pins, f.err
 }
 
 func (f *fakeStore) AddVersion(_ context.Context, _, name string, spec agentstore.VersionSpec, _ int) (agentstore.Agent, agentstore.Version, error) {
@@ -85,6 +150,9 @@ func (f *fakeStore) DeleteAgent(context.Context, string, string) error { return 
 
 func (f *fakeStore) AdmitRun(_ context.Context, a agentstore.Admission) (agentstore.Run, bool, error) {
 	f.admission = a
+	if f.run != nil {
+		return *f.run, f.existing, f.err
+	}
 	return agentstore.Run{ID: runID, AgentName: a.Agent, State: agentstore.StateQueued, QueuedAt: time.Now()}, f.existing, f.err
 }
 
@@ -141,7 +209,8 @@ func TestCreateAgentValidation(t *testing.T) {
 		code             string
 	}{
 		{"preset", "pro", codexAgent, http.StatusCreated, ""},
-		{"image", "pro", `{"name":"mine","harness":{"image":"ghcr.io/acme/agent:1.4","run":["agent","{prompt}"],"models":{"openai":"OPENAI_BASE_URL"}},"prompt_template":"p","ram_mb":2048,"timeout_sec":900}`, http.StatusCreated, ""},
+		// ADR-20261223120000 §6: images are built from a source, never named.
+		{"image", "pro", `{"name":"mine","harness":{"image":"ghcr.io/acme/agent:1.4","run":["agent","{prompt}"],"models":{"openai":"OPENAI_BASE_URL"}},"prompt_template":"p","ram_mb":2048,"timeout_sec":900}`, http.StatusBadRequest, api.CodeValidation},
 		{"free plan", "free", codexAgent, http.StatusForbidden, api.CodeAgentLimit},
 		{"bad name", "pro", `{"name":"Triage","harness":{"preset":"codex"},"prompt_template":"p"}`, http.StatusBadRequest, api.CodeValidation},
 		{"both harnesses", "pro", `{"name":"t","harness":{"preset":"codex","image":"x:1","run":["x"]},"prompt_template":"p"}`, http.StatusBadRequest, api.CodeValidation},
@@ -158,7 +227,9 @@ func TestCreateAgentValidation(t *testing.T) {
 		{"timeout over plan", "hobby", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","timeout_sec":301}`, http.StatusForbidden, api.CodeAgentLimit},
 		{"unknown field", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","gpu":true}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"},"ai_budget_millicents":90000}`, http.StatusCreated, ""},
-		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"acme":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration for another preset, which a fan-out may run", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b","anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3c"}}`, http.StatusCreated, ""},
+		{"integration for another preset only", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration not an ID", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"my-key"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"negative budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":-1}`, http.StatusBadRequest, api.CodeValidation},
 		{"huge budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":1000000000001}`, http.StatusBadRequest, api.CodeValidation},
@@ -176,6 +247,14 @@ func TestCreateAgentValidation(t *testing.T) {
 		{"bucket with field", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"bucket","bucket":"b0c4e700-0000-4000-8000-000000000001","field":"x"}]}`, http.StatusBadRequest, api.CodeValidation},
 		{"comment with bucket", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"github_comment","bucket":"b0c4e700-0000-4000-8000-000000000001"}]}`, http.StatusBadRequest, api.CodeValidation},
 		{"email delivery", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"email","field":"digest"}]}`, http.StatusCreated, ""},
+		// adr: 20261224190100
+		{"result schema", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"object","required":["verdict"],"properties":{"verdict":{"type":"string"}}}}`, http.StatusCreated, ""},
+		{"schema not an object", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":["x"]}`, http.StatusBadRequest, api.CodeValidation},
+		{"schema does not compile", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"nonsense"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"schema with a NUL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"object","title":"\u0000"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"schema too large", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"object","title":"` + strings.Repeat("x", api.AgentResultSchemaMaxBytes) + `"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"GitHub results", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"github_review"},{"type":"github_check","field":"gate"},{"type":"github_pull_request"}]}`, http.StatusCreated, ""},
+		{"review with bucket", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"github_review","bucket":"b0c4e700-0000-4000-8000-000000000001"}]}`, http.StatusBadRequest, api.CodeValidation},
 		{"email with bucket", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"email","bucket":"b0c4e700-0000-4000-8000-000000000001"}]}`, http.StatusBadRequest, api.CodeValidation},
 	} {
 		store := &fakeStore{}
@@ -280,6 +359,8 @@ func TestStoreErrorsMapToProblems(t *testing.T) {
 		{agentstore.ErrGitHubUnavailable, http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable},
 		{agentstore.ErrDeliveryTargetMissing, http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing},
 		{agentstore.ErrBucketNotFound, http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound},
+		{agentstore.ErrNotReleased, http.StatusConflict, api.CodeAgentNotReleased},
+		{&agentstore.ManagedError{Agent: "triage", App: "shop"}, http.StatusConflict, api.CodeAgentManaged},
 	} {
 		rec := serve(newHandler(&fakeStore{err: tc.err}).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{}`, map[string]string{"agent": "triage"})
 		if rec.Code != tc.status || problemCode(t, rec) != tc.code {
@@ -314,7 +395,7 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	a := store.admission
-	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 300, RAMMBMax: 1024}
+	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 900, RAMMBMax: 1024, FanoutMax: 2, CustomerStartsPerDay: 50}
 	if a.Agent != "triage" || a.Version != 2 || a.TenantID == "" || a.DedupeKey != "pr-7" || *a.Prompt != "look" ||
 		string(a.Inputs) != `{"pr":7}` || a.Trigger != "api" || a.Limits != want {
 		t.Fatalf("admission %+v", a)
@@ -359,6 +440,12 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("github run: %d %+v", rec.Code, store.admission.GitHub)
 	}
 
+	store = &fakeStore{}
+	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"ai_budget_millicents":250000}`, path); rec.Code != http.StatusAccepted ||
+		store.admission.AIBudgetMillicents != 250_000 {
+		t.Fatalf("run with a budget: %d %+v", rec.Code, store.admission)
+	}
+
 	store = &fakeStore{existing: true}
 	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"dedupe_key":"pr-7"}`, path); rec.Code != http.StatusOK || len(store.audits) != 0 {
 		t.Fatalf("deduped run: %d, audits %v", rec.Code, store.audits)
@@ -370,6 +457,8 @@ func TestCreateRun(t *testing.T) {
 		"context version":  `{"context":"shop@0"}`,
 		"context checkout": `{"context":"shop","checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":42}}`,
 		"negative version": `{"version":-1}`,
+		"negative budget":  `{"ai_budget_millicents":-1}`,
+		"huge budget":      `{"ai_budget_millicents":1000000000001}`,
 		"spaced key":       `{"dedupe_key":"pr 7"}`,
 		"long key":         `{"dedupe_key":"` + strings.Repeat("k", 201) + `"}`,
 		"array inputs":     `{"inputs":[1]}`,
@@ -430,6 +519,7 @@ func TestGetVersionRejectsBadNumbers(t *testing.T) {
 func TestIsAgentPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/agents": true, "/v1/agents/triage/runs": true, "/v1/agent-runs/" + runID: true,
+		"/v1/oauth-clients": true, "/v1/tenant-connections/" + runID: true, "/v1/tenant-connectionsx": false,
 		"/v1/agentsx": false, "/v1/agent-runsy": false, "/v1/apps": false,
 		"/v1/apps/shop/session-agents": true, "/v1/apps/shop/session-agentsx": false,
 		"/v1/apps/shop/workflows/review/agent-sessions/id": true, "/v1/apps/shop/workflows/review/runs": false,
@@ -448,7 +538,7 @@ func (f *fakeStore) RunOutputs(context.Context, string, string) (agentstore.Outp
 
 func TestGetRunOutputs(t *testing.T) {
 	path := map[string]string{"id": runID}
-	for state, want := range map[string]int{agentstore.StateSucceeded: http.StatusOK, agentstore.StateRunning: http.StatusConflict} {
+	for state, want := range map[string]int{agentstore.StateSucceeded: http.StatusOK, agentstore.StateTimedOut: http.StatusOK, agentstore.StateRunning: http.StatusConflict} {
 		store := &fakeStore{run: &agentstore.Run{ID: runID, State: state}}
 		rec := serve(newHandler(store).GetRunOutputs, api.PlanPro, http.MethodGet, "/v1/agent-runs/"+runID+"/outputs", "", path)
 		if rec.Code != want {
@@ -457,6 +547,7 @@ func TestGetRunOutputs(t *testing.T) {
 		if want == http.StatusOK {
 			var out api.AgentRunOutputs
 			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Files) != 2 || out.LogTail != "done" ||
+				out.Partial != (state != agentstore.StateSucceeded) ||
 				strings.Contains(rec.Body.String(), "agents/outputs") {
 				t.Fatalf("outputs %+v %v", out, err)
 			}

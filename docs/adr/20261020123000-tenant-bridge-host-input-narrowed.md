@@ -1,7 +1,7 @@
 # Guests reach only the bridge services and the public edge on the host
 
 Date: 2026-10-20
-Status: Accepted
+Status: Accepted; decision 1 narrowed to fixed ports by ADR-20261224101500
 Related: spec §11 ("nftables default-drop inbound"), ADR-169/384 (bridge service proxy), ADR-170 (bridge resolver), ADR-361 (egress ports), ADR-373 (DNS-gated egress), ADR-576 (private TCP services)
 
 This record has a date-and-time identifier because date-only identifiers

@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -174,7 +174,7 @@ func TestProjectBackupScheduleChangeHTTP(t *testing.T) {
 	}
 
 	third := plan()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1433,7 +1433,7 @@ func (f postgresFirstRunTestTransport) RoundTrip(r *http.Request) (*http.Respons
 	return f(r)
 }
 
-func deliverPostgresFirstRunWebhook(t *testing.T, store state.Store, identity *age.X25519Identity, secret []byte,
+func deliverPostgresFirstRunWebhook(t *testing.T, store state.Store, identity *agekey.Identity, secret []byte,
 	hook state.AppWebhook, deliveryID, checkPath string, run api.ProjectBackupScheduleFirstRun) {
 	t.Helper()
 	deliverSignedPostgresFirstRunWebhook(t.Context(), t, store, identity, secret, hook, deliveryID, func(event string, raw json.RawMessage) {
@@ -1446,7 +1446,7 @@ func deliverPostgresFirstRunWebhook(t *testing.T, store state.Store, identity *a
 	})
 }
 
-func deliverSignedPostgresFirstRunWebhook(ctx context.Context, t *testing.T, store state.Store, identity *age.X25519Identity, secret []byte,
+func deliverSignedPostgresFirstRunWebhook(ctx context.Context, t *testing.T, store state.Store, identity *agekey.Identity, secret []byte,
 	hook state.AppWebhook, deliveryID string, check func(string, json.RawMessage)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -1455,7 +1455,7 @@ func deliverSignedPostgresFirstRunWebhook(ctx context.Context, t *testing.T, sto
 	requests := make(chan string, 2)
 	dispatcher := webhook.NewDispatcher(store, nil, slog.Default()).WithTick(10 * time.Millisecond).
 		WithBackoffs(map[state.AppWebhookRetryPolicy][]time.Duration{state.AppWebhookRetryDefault: {20 * time.Millisecond}})
-	dispatcher.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	dispatcher.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	dispatcher.HTTPClient = &http.Client{Transport: postgresFirstRunTestTransport(func(req *http.Request) (*http.Response, error) {
 		body, err := io.ReadAll(req.Body)
 		timestamp, timestampErr := strconv.ParseInt(req.Header.Get("X-Faas-Webhook-Timestamp"), 10, 64)

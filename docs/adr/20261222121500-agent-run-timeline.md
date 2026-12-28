@@ -84,3 +84,154 @@ One event's `data` is at most 4 KiB.
   totals and refusals, not each call, and have no common order.
 - **`NOTIFY` for followers.** It adds a listener per apid for a delay users do
   not notice; the poll reads an indexed range.
+
+## Amendment 1 (2026-12-22): a version can record content
+
+Metadata shows that a run went wrong, not why. The owner approved full content
+as an opt-in of the agent version.
+
+1. **`record_content` on an agent version**, off by default. The SQL function
+   `append_agent_run_event_content` checks the run's version itself, so no
+   writer can record a run that did not opt in.
+2. **What is kept**, in `agent_run_event_contents`, beside the event it belongs
+   to: a tool call's arguments and result, a model call's new messages and
+   answer, and the text the harness printed. A harness resends its whole
+   conversation with every call, so a model call keeps only the messages since
+   the model's last answer. System prompts, tool declarations, thinking, pictures and
+   files are left out.
+3. **Always redacted, before it is bounded** (`pkg/agentcontent`): credentials
+   by `pkg/redact`'s rules, and emails, cards and IBANs by ADR-997's detectors.
+   JSON is redacted value by value. IP addresses and phone numbers stay. It
+   cannot be switched off, and it is best effort.
+4. **Read one event at a time**: `GET /v1/agent-runs/{id}/events/{seq}/content`,
+   with the run's read scope, as the log tail has. The timeline only says
+   `has_content`, so following a run stays light.
+5. **Stored in Postgres in plain form**, as the run's prompt, result and log
+   tail are, and deleted after `AgentRunContentRetentionDays` (7) on every plan.
+
+| Limit (`pkg/api/limits.go`) | Value |
+|---|---|
+| `AgentRunContentPartMaxBytes` | 32 KiB for each side of an event |
+| `AgentRunContentRunMaxBytes` | 4 MiB per run |
+| `AgentRunContentDayMaxBytes` | 0 / 32 MiB / 256 MiB / 1 GiB held by an account's runs of the last 24 hours, by plan, before a further run starts recording |
+| `AgentRunContentCaptureMaxBytes` | 1 MiB of a model's response read to find its answer |
+
+Past a limit events continue without content and `content_dropped` counts them.
+The daily limit is checked when a run records its first content, so runs already
+recording can pass it by at most one run's limit each.
+
+Consequences: a model answer served from the AI cache makes no `model_call`
+event, so it has no content either. A run's output waits for the end of its line
+before it is recorded, so a secret is seen whole.
+
+Rejected: recording on every run with an opt-out (content can hold a customer's
+personal data), and content inside the event (a follower would receive it all).
+
+## Amendment 2 (2026-12-26): a model call names the tools around it
+
+The timeline showed the tool calls that go through Gregale. A harness runs most
+of its tools, such as shell commands and file edits, inside the run's own
+machine, so the trace of a coding agent was mostly gaps.
+
+1. **The gateway reads the harness's tools from the model calls.** An answer
+   names each tool call with an ID, and the harness's next request returns the
+   result under that ID. `model_call` events carry both: `tool_calls` (`id`,
+   `name`) and `tool_results` (`id`, `error`). A reader links them, so the
+   timeline is a tree without a parent column, any outboundd replica can write
+   any event, and the guest does not change.
+2. **More about the call itself:** `duration_ms`, `first_byte_ms`,
+   `cached_input_tokens`, and `thread`, which tells a run's conversations apart.
+   It is a digest of the conversation's first user message, salted with the run.
+3. **An answer from Gregale's response cache is a `model_call` too**, with
+   `cached` and no tokens or cost. This replaces the consequence noted in
+   amendment 1. The run's `usage` still counts provider calls only.
+4. **Still metadata.** Arguments and results stay in recorded content. A tool's
+   name is kept, as the AI request log already does.
+
+Limits: 16 calls and 16 results per event (`OutboundAIToolCallsPerResponseMax`),
+IDs of 48 bytes, so an event stays under 4 KiB. A tool's time is an upper bound,
+because the gateway sees only the model calls around it. The Chat, Responses and
+Gemini formats do not mark a failed tool. A request too large to buffer has no
+results or thread.
+
+No migration: `data` has no fixed fields, and readers ignore those they do not
+know. outboundd alone writes them.
+
+Rejected: events from guest-init (it sees processes, not the harness's tools,
+and would need a release of every node), and hooks inside each harness (they
+differ, and an image of the customer's own has none).
+
+5. **A run is one OpenTelemetry trace.** `pkg/agenttrace` builds spans from the
+   run and its timeline, with the GenAI conventions' names. The trace ID is the
+   run's UUID and span IDs are digests of the step, so nothing new is stored and
+   an export can be repeated. `gregale agent run trace --otlp` prints it as
+   OTLP/JSON. Amendment 4 sends finished runs by itself.
+
+## Amendment 3 (2026-12-26): statistics of an agent's versions
+
+`GET /v1/agents/{agent}/stats` and `gregale agent stats` compare an agent's
+versions: runs, successes, failures, model spend, median and p95 time, and each
+tool's calls and failures.
+
+1. **Read when asked, from the runs and timelines.** Nothing is aggregated in
+   advance. The read is bounded instead: 90 days, the latest 5,000 finished
+   runs, and for tools the timelines of the latest 100 (`AgentStats*` in
+   `pkg/api/limits.go`).
+2. **A failure is one the agent caused**, by the rule release tests and
+   rollouts use. Cancelled runs and those Gregale ended count as runs alone.
+3. **Tools need timelines**, which are deleted 7 / 30 / 90 days after a run ends.
+   Before amendment 2 a timeline has no harness tools.
+
+Rejected: a rollup table, until an agent has enough runs for the read to be
+slow, and writing runs to product analytics, which is the customer's own data
+about their users and has its own quota.
+
+## Amendment 4 (2026-12-27): finished runs go to the customer's tracing tool
+
+The owner decided on 2026-12-27: Hobby, Pro and Scale; ready-made setups for
+common tools and any public HTTPS endpoint; the credential is an existing
+Gregale secret; steps only, with recorded text as an opt-in.
+
+1. **An account has telemetry destinations.** `/v1/agent-telemetry` and
+   `gregale agent telemetry` create, change and delete them. A preset fills in the
+   endpoint, region and headers of Braintrust, Grafana Cloud, Honeycomb,
+   Langfuse or LangSmith. Any other OTLP/HTTP receiver is added by its URL.
+2. **The credential is a secret group's value**, named as `GROUP/KEY`, because
+   an agent belongs to an account and an app's secret does not. The destination
+   never holds it. secretd opens it for each delivery, through
+   `OpenA2ACredential` and apid's `a2a-credentials` leaf: sending an account's
+   own secret to an outside endpoint it chose is the act that RPC exists for. A
+   rotated value is used by the next delivery.
+3. **A trigger on `agent_runs` queues a run when it ends**, once per enabled
+   destination, so every writer that ends a run is covered. The run waits 15 s,
+   because the gateway's last events can commit just after the end. Runs that
+   ended before a destination existed are not sent.
+4. **apid sends.** Any replica claims a due destination under a 5-minute lease,
+   sends each run as gzip OTLP protobuf through the egress-guarded client, and
+   settles. It follows no redirect, which would carry the credential to another
+   host. 400, 413, 422 and rejected spans drop the run and count it. Everything
+   else is retried each minute, and every 5 minutes after 10 minutes of failure.
+5. **At least once.** A lease that ends early sends a run again, with the same
+   trace and span IDs as amendment 2's export.
+6. **Content needs two choices:** the version records it (amendment 1) and the
+   destination asks for it. It is the redacted, shortened copy. Once sent,
+   Gregale's 7-day deletion does not reach it.
+
+| Limit (`pkg/api/limits.go`) | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| Destinations (`AgentTelemetryDestinationsMax`) | 0 | 1 | 3 | 10 |
+
+On every plan a run waits at most 24 hours, an export reads 5,000 events of a
+run, and a request holds 512 spans or 1 MiB.
+
+Rollout: release the migration and apid, turn on secretd's
+`faas_a2a_group_credentials_enabled` (without it only destinations with no
+secret work), then `FAAS_AGENT_TELEMETRY=1` on apid. Rollback: unset the
+switch. Queued runs then wait and are not sent. The trigger keeps queueing for
+existing destinations, and nothing expires while apid's sender is off, so
+set `enabled = false` on them in SQL for a long rollback.
+
+Rejected: sending from outboundd (it does not see a run end, and holds no
+secret group credentials), a queue row written by each code path that ends a
+run (one would be missed), and a credential sealed in the destination itself (a
+second place to rotate).

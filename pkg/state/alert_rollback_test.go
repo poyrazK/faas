@@ -119,6 +119,38 @@ func alertRollbackSuite(t *testing.T, s state.Store) {
 			}
 		}
 	})
+	t.Run("unfinished list has failed and blocked receipts only", func(t *testing.T) {
+		acct, app, _, _ := bindingReleaseRecoveryFixtureCtx(ctx, t, s)
+		pending := claimAlertRollback(ctx, t, s, alertRollbackRule(ctx, t, s, acct, app))
+		unfinished := func(since time.Time) string {
+			t.Helper()
+			rows, err := s.(state.UnfinishedAlertRollbackStore).ListUnfinishedAlertRollbacks(ctx, since)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.ID == pending.ID {
+					return r.Status
+				}
+			}
+			return ""
+		}
+		since := time.Now().Add(-time.Hour)
+		if got := unfinished(since); got != "" {
+			t.Fatalf("pending receipt listed as %q", got)
+		}
+		for _, status := range []string{"blocked", "failed"} {
+			if err := store.UpdateAlertRollback(ctx, pending, status, "test_reason", nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := unfinished(since); got != status {
+				t.Fatalf("listed as %q, want %q", got, status)
+			}
+		}
+		if got := unfinished(time.Now().Add(time.Hour)); got != "" {
+			t.Fatalf("receipt older than since listed as %q", got)
+		}
+	})
 	t.Run("binding fences remain fresh", func(t *testing.T) {
 		acct, app, predecessor, candidate := bindingReleaseRecoveryFixtureCtx(ctx, t, s)
 		rule := alertRollbackRule(ctx, t, s, acct, app)

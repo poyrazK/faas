@@ -240,6 +240,8 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 	registerSandboxBrowserRequestRules(s, m)
 	registerSandboxBrowserStorageState(s, m)
 	registerSandboxBrowserPDF(s, m)
+	registerSandboxBrowserHelp(s, m)
+	registerSandboxBrowserSecret(s, m)
 	registerSandboxBrowserExtract(s, m)
 }
 

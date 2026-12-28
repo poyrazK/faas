@@ -40,8 +40,7 @@ import (
 	"errors"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -55,7 +54,7 @@ import (
 // ADR-057 / the secrets rotation runbook) — the unsealer
 // picks up the new identities on the next boot.
 type publicAuthUnsealer struct {
-	identities func() []*age.X25519Identity
+	identities func() []*agekey.Identity
 }
 
 // newPublicAuthUnsealer wraps a closure that returns the
@@ -64,7 +63,7 @@ type publicAuthUnsealer struct {
 // (mode='basic' returns 500 if hit) so unit tests + dev
 // boxes that don't load host.age get the same behaviour
 // they had pre-#477.
-func newPublicAuthUnsealer(identitiesLoader func() []*age.X25519Identity) gateway.PublicAuthUnsealer {
+func newPublicAuthUnsealer(identitiesLoader func() []*agekey.Identity) gateway.PublicAuthUnsealer {
 	if identitiesLoader == nil {
 		return nil
 	}

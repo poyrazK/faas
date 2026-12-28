@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -35,16 +35,16 @@ func (s *checkpointObjectValueLostReplyStore) PrepareProjectEnvironmentCloneChec
 	}
 	return out, err
 }
-func checkpointObjectValueIdentity(t *testing.T) *age.X25519Identity {
+func checkpointObjectValueIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient, oldIdentities, oldHMAC := setSecretRecipient, mfaIdentities, hostHMACKey
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities, hostHMACKey = oldRecipient, oldIdentities, oldHMAC })
-	setSecretRecipient = func() *age.X25519Recipient { return id.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{id} }
+	setSecretRecipient = func() *agekey.Recipient { return id.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{id} }
 	hostHMACKey = func() []byte { return []byte("object-checkpoint-test-hmac") }
 	return id
 }
@@ -147,8 +147,8 @@ func TestPGCloneCheckpointObjectCredentialValuesRecovery(t *testing.T) {
 	if out, err := store.PgStore.ProjectEnvironmentCloneCheckpointObjectPublicationPlan(t.Context(), old, retention); !errors.Is(err, state.ErrConflict) || out.SHA256 != "" {
 		t.Fatal("stale worker read publication plan", err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
-	mfaIdentities = func() []*age.X25519Identity { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
+	mfaIdentities = func() []*agekey.Identity { return nil }
 	hostHMACKey = func() []byte { return nil }
 	var recovered state.ProjectEnvironmentCloneCheckpointObjectCredentialValues
 	f.lease, recovered, err = f.srv.prepareCheckpointObjectCredentialValues(t.Context(), f.lease, d)
@@ -262,7 +262,7 @@ func TestPGCloneCheckpointObjectCredentialValuesRollbackAndMigration(t *testing.
 func TestCheckpointObjectCredentialValuesEmptyWithoutKeys(t *testing.T) {
 	old := setSecretRecipient
 	t.Cleanup(func() { setSecretRecipient = old })
-	setSecretRecipient = func() *age.X25519Recipient { t.Fatal("empty matrix requested encryption keys"); return nil }
+	setSecretRecipient = func() *agekey.Recipient { t.Fatal("empty matrix requested encryption keys"); return nil }
 	s := &server{}
 	r := state.ProjectEnvironmentCloneCheckpointObjectCredentialReservation{Inputs: state.ProjectEnvironmentCloneCheckpointObjectCredentialInputs{OperationID: "operation"}, SHA256: strings.Repeat("a", 64)}
 	out, err := s.newCheckpointObjectCredentialValues(t.Context(), r)

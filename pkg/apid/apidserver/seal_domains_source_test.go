@@ -12,8 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -62,8 +61,8 @@ func TestSetGithubWebhookSecret_FollowsTheSourceDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for who, want := range map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
-				opened, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{who}, got.Sealed)
+			for who, want := range map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
+				opened, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{who}, got.Sealed)
 				if ok := err == nil && bytes.Equal(opened, secret); ok != want {
 					t.Errorf("%s opens = %v, want %v", who.Recipient(), ok, want)
 				}
@@ -106,7 +105,7 @@ func TestLoadSealDomainsSource(t *testing.T) {
 	}
 }
 
-func withSourceRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withSourceRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevDomain, prevMode := *apidserver.SetSecretRecipient, *apidserver.SourceDomainRecipient, *apidserver.SourceWriteMode
 	t.Cleanup(func() {
@@ -114,11 +113,11 @@ func withSourceRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool,
 	})
 	*apidserver.SetSecretRecipient = nil
 	if fleet != nil {
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.SourceDomainRecipient = nil
 	if staged {
-		*apidserver.SourceDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.SourceDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.SourceWriteMode = mode
 }

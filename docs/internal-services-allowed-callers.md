@@ -99,6 +99,10 @@ call](compose-service-calls.md#limit-which-services-a-service-may-call) for
 Compose, and [Choose a policy](internal-services-without-compose.md#choose-a-policy)
 for a standalone app.
 
+## Sandbox sessions
+
+This policy covers apps. A sandbox session is not an app: it reaches a service only when the service lists the environment in `sandbox_caller_environments` and the session names it. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
+
 ## Related
 
 - [How calls are authorized](internal-services.md#how-calls-are-authorized)

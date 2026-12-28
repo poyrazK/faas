@@ -54,6 +54,10 @@ func TestCapabilityGatewayTaintHoldsActingCalls(t *testing.T) {
 	if len(store.requests) != 1 || store.requests[0].Reason != api.AgentRunApprovalReasonTaint {
 		t.Fatalf("requests %+v", store.requests)
 	}
+	// ADR-20261224110000: open and snapshot only read; the click acted.
+	if !slices.Equal(store.readOnly, []bool{true, true, false}) {
+		t.Errorf("calls counted as read-only %v, want open, snapshot and not click", store.readOnly)
+	}
 	if len(store.taints) != 1 {
 		t.Errorf("a tainted run was marked again: %v", store.taints)
 	}

@@ -144,8 +144,14 @@ func driveRouteSplitTraffic(t *testing.T, base string) {
 				}
 			}
 		case grow[minute-1]:
-			if r := get(base + "/release"); r.status != http.StatusOK {
+			r := get(base + "/release")
+			if r.status != http.StatusOK {
 				t.Fatalf("GET /release in minute %d: %s", minute, r)
+			}
+			// Memory still held makes the next /grow no fresh rise, and the
+			// detector then has too few peaks to suggest a split.
+			if doc := object(t, r.body); field(doc, "buffers_mb") == nil || num(doc, "buffers_mb") >= 128 {
+				t.Fatalf("GET /release in minute %d did not free what /grow held: %s", minute, r)
 			}
 		}
 	}

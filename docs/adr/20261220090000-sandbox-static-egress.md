@@ -60,12 +60,15 @@ or `sandbox_dedicated`.
   adds no alias and no SNAT for it: the node already leaves from it. An
   operator adds it with `gregalectl static-egress-ips set --ip A --node N
   --kind sandbox_pool`; apid refuses a pool row whose node already has one.
+  A node with IPv6 has a second pool row, its own public IPv6 (§4); no other
+  kind takes IPv6.
 - A `sandbox_dedicated` row is an additional provider-routed IPv4 assigned to
   one account, as for apps. An address is one kind; an account's app address
   is never a sandbox address.
 
 `GET /v1/sandbox-egress-addresses` lists the pool's addresses and the
-account's dedicated ones (`{"shared": [...], "dedicated": [...]}`), so a
+account's dedicated ones (`{"shared": [...], "shared6": [...], "dedicated": [...]}`; `shared6` is
+absent while the pool has no IPv6 row), so a
 customer can allowlist them. Docs name the endpoint as the source of truth:
 the list changes when an operator changes the pool, and every change is
 audited.
@@ -87,7 +90,9 @@ Nothing changes. A session on a pool node leaves from that node's address,
 through node egress or the node's agent gateway. IPv6 stays as configured
 for the node: the pool is an IPv4 list, and IPv6 egress (ADR-20261213134629)
 leaves from the node's IPv6 address, which the published list also names
-(`shared6`), when the node has IPv6.
+(`shared6`), when the node has IPv6. Placement reads only the IPv4 rows, so a
+node is in the pool only with its IPv4 address. (Implemented 2026-12-24: the
+first release published IPv4 only.)
 
 ### 5. Data path: dedicated address (behind the flag)
 

@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	rolesql "github.com/onebox-faas/faas/pkg/managedpostgres/copyroles/sqlc"
@@ -92,7 +92,7 @@ func assertMembershipGraph(t *testing.T, f membershipFixture) {
 
 func TestMembershipsOrdinaryOwnerPreservesExactGrantorOptionsAndOriginalSource(t *testing.T) {
 	f := newMembershipFixture(t, false)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	sealed, err := SealMemberships(key.Recipient(), f.plan)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestMembershipsOrdinaryOwnerPreservesExactGrantorOptionsAndOriginalSource(t
 	}
 	c.Memberships[0].Grantor = "caller-changed"
 	c.Roles.Roles[0].Name = "caller-changed"
-	if _, err = OpenMemberships([]*age.X25519Identity{key}, f.sourcePlan, f.seed, sealed); err != nil {
+	if _, err = OpenMemberships([]*agekey.Identity{key}, f.sourcePlan, f.seed, sealed); err != nil {
 		t.Fatalf("worker catalogue aliases original inventory: %v", err)
 	}
 	r, err := ApplyMemberships(t.Context(), f.target, f.plan, allow)
@@ -176,22 +176,22 @@ func TestMembershipsPreserveMultipleGrantorsDependenciesAndRemoveConflictingTarg
 
 func TestMembershipsSealingRejectsRotationRelabelSeedScopeAndCatalogueSubstitution(t *testing.T) {
 	f := newMembershipFixture(t, false)
-	key, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
+	other, _ := agekey.GenerateClassicIdentity()
 	s, err := SealMemberships(key.Recipient(), f.plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = OpenMemberships([]*age.X25519Identity{other, nil, key}, f.sourcePlan, f.seed, s); err != nil {
+	if _, err = OpenMemberships([]*agekey.Identity{other, nil, key}, f.sourcePlan, f.seed, s); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := RecoverMemberships([]*age.X25519Identity{other, nil, key}, f.sourcePlan, f.seed.plan, s)
+	recovered, err := RecoverMemberships([]*agekey.Identity{other, nil, key}, f.sourcePlan, f.seed.plan, s)
 	if err != nil || !reflect.DeepEqual(recovered.body, f.plan.body) {
 		t.Fatalf("SQL-free recovery lost original seed identities/time or graph: %v", err)
 	}
 	changedRolePlan := f.seed.plan
 	changedRolePlan.body.TargetFingerprint = strings.Repeat("f", 64)
-	if _, err = RecoverMemberships([]*age.X25519Identity{key}, f.sourcePlan, changedRolePlan, s); err == nil {
+	if _, err = RecoverMemberships([]*agekey.Identity{key}, f.sourcePlan, changedRolePlan, s); err == nil {
 		t.Fatal("SQL-free recovery accepted a different original role plan")
 	}
 	for _, fault := range []string{"recipient", "scope", "inventory", "target", "seed", "namespace", "source"} {
@@ -217,7 +217,7 @@ func TestMembershipsSealingRejectsRotationRelabelSeedScopeAndCatalogueSubstituti
 			case "source":
 				source = copyinventory.ExportPlan{}
 			}
-			if _, err := OpenMemberships([]*age.X25519Identity{key, other}, source, seed, changed); err == nil {
+			if _, err := OpenMemberships([]*agekey.Identity{key, other}, source, seed, changed); err == nil {
 				t.Fatal("substituted membership plan recovered")
 			}
 		})
@@ -260,14 +260,14 @@ func TestMembershipsSQLFreeRecoveryStillRequiresOriginalTargetSeedJournalBeforeG
 		t.Fatal(err)
 	}
 	changed.body.SeedReceipt.SeededAt = changed.body.SeedReceipt.SeededAt.AddDate(0, 0, 1)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	sealed, err := SealMemberships(key.Recipient(), changed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Metadata recovery does not claim that the embedded seed was committed.
 	// The authenticated target's original transaction journal decides that.
-	plan, err := RecoverMemberships([]*age.X25519Identity{key}, f.sourcePlan, f.seed.plan, sealed)
+	plan, err := RecoverMemberships([]*agekey.Identity{key}, f.sourcePlan, f.seed.plan, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestMembershipsOriginalMetadataAndTargetBaselineCannotBeRebased(t *testing.
 	t.Run("source", func(t *testing.T) {
 		f := newMembershipFixture(t, false)
 		original := f.sourcePlan
-		key, _ := age.GenerateX25519Identity()
+		key, _ := agekey.GenerateClassicIdentity()
 		sealed, err := SealMemberships(key.Recipient(), f.plan)
 		if err != nil {
 			t.Fatal(err)
@@ -415,10 +415,10 @@ func TestMembershipsOriginalMetadataAndTargetBaselineCannotBeRebased(t *testing.
 		if _, err = NewMembershipPlan(f.sourcePlan, f.seed, i); !errors.Is(err, pgerrors.ErrConflict) {
 			t.Fatalf("new source graph rebased original seed: %v", err)
 		}
-		if _, err = OpenMemberships([]*age.X25519Identity{key}, f.sourcePlan, f.seed, sealed); !errors.Is(err, pgerrors.ErrConflict) {
+		if _, err = OpenMemberships([]*agekey.Identity{key}, f.sourcePlan, f.seed, sealed); !errors.Is(err, pgerrors.ErrConflict) {
 			t.Fatalf("new source graph reopened original membership plan: %v", err)
 		}
-		p, err := OpenMemberships([]*age.X25519Identity{key}, original, f.seed, sealed)
+		p, err := OpenMemberships([]*agekey.Identity{key}, original, f.seed, sealed)
 		if err != nil {
 			t.Fatal(err)
 		}

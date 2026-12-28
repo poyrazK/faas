@@ -165,7 +165,38 @@
     "gregale_get_handoff",
     "gregale_accept_handoff",
     "gregale_complete_handoff",
-    "gregale_cancel_handoff"
+    "gregale_cancel_handoff",
+    "gregale_decline_handoff",
+    "gregale_request_input",
+    "gregale_answer_handoff"
+  ],
+  "missions": [
+    "gregale_start_mission",
+    "gregale_get_mission",
+    "gregale_get_mission_timeline",
+    "gregale_finish_mission",
+    "gregale_cancel_mission"
+  ],
+  "mission-channel": [
+    "gregale_mission_post",
+    "gregale_mission_read",
+    "gregale_mission_subscribe"
+  ],
+  "mission-tasks": [
+    "gregale_mission_task_create",
+    "gregale_mission_task_list",
+    "gregale_mission_task_get",
+    "gregale_mission_task_claim",
+    "gregale_mission_task_update",
+    "gregale_mission_task_subscribe"
+  ],
+  "directory": [
+    "gregale_find_agent"
+  ],
+  "market": [
+    "gregale_market_search",
+    "gregale_market_call",
+    "gregale_market_result"
   ],
   "locks": [
     "gregale_acquire_lock",

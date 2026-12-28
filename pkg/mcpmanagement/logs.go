@@ -91,7 +91,7 @@ func (m *management) getLogs(ctx context.Context, args logsArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := m.logsClient().StreamAppLogs(ctx, args.App, args.DeploymentID, false, api.LogFilter{Level: args.Level, Grep: args.Grep, Since: args.Since})
+	body, err := m.edgeClient().StreamAppLogs(ctx, args.App, args.DeploymentID, false, api.LogFilter{Level: args.Level, Grep: args.Grep, Since: args.Since})
 	if err != nil {
 		return nil, err
 	}
@@ -113,11 +113,13 @@ func (m *management) getLogs(ctx context.Context, args logsArgs) (any, error) {
 	return result, err
 }
 
-// logsClient returns the client for app log streams: the connection's own
-// client, or one for LogsAPIBase with the same credential. App logs are served
-// by the compute gateway behind the public edge; apid's loopback listener,
-// which the hosted bridge uses for everything else, answers them 404.
-func (m *management) logsClient() *api.Client {
+// edgeClient returns the client for app log streams and sandbox data calls:
+// the connection's own client, or one for LogsAPIBase with the same
+// credential. The compute gateway behind the public edge serves both; apid's
+// loopback listener, which the hosted bridge uses for everything else,
+// answers them 404. Every call that carries a sandbox session token goes
+// through it.
+func (m *management) edgeClient() *api.Client {
 	if m.opts.LogsAPIBase == "" || m.opts.LogsAPIBase == m.opts.APIBase {
 		return m.client
 	}

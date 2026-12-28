@@ -27,7 +27,8 @@ hidden, and the CLI and MCP server leave its commands and tools out.
   is taken from a paused persistent session, and a volume's versions are
   stored as its writer pauses.
 - **Metal evidence:** `make test-metal` with the sandbox checkpoint and named
-  volume tests passed on a native KVM host for this release.
+  volume tests passed on a native KVM host for this release (the section
+  "Native KVM run" below). A nested-KVM run does not count.
 
 ## 1. Switch on
 
@@ -68,9 +69,12 @@ after section 3 passes.
    account both must read `false`. Before section 2 (or on an account without
    the flags) the same step passes with both hidden, and the other three
    skip.
-2. By hand once: create a session with a volume, write a file, pause it,
-   checkpoint it, create a second session from the checkpoint, read the file
-   back, then delete both sessions, the checkpoint and the volume.
+2. By hand once: write a file from a persistent session that writes a
+   volume, wait a few seconds, pause it, and read the file from a second,
+   read-only session. Delete the writer. Pause, resume and checkpoint a
+   persistent reader (a writer cannot be checkpointed), start a session from
+   the checkpoint and read the file back. Then delete the sessions, the
+   checkpoint and the volume.
 3. Watch agentd for a day:
    - `sandbox_sessions_volume_behind` stays 0
      ([FaasSandboxSessionsVolumeBehind](FaasSandboxSessionsVolumeBehind.md));
@@ -84,6 +88,81 @@ after section 3 passes.
 Drop the `unpublished` field from the `sandbox-checkpoints-volumes` entry in
 `docs/customer-pages.json`, so `docs/sandbox-checkpoints-volumes.md` goes out
 with the next docs build.
+
+## Faster volumes
+
+Four more switches (ADR-20261227150000), all off. Turn them on one at a time,
+in this order, and watch each for a day. **Every compute node's vmmd must run
+the release before the first one:** an older vmmd's backups do not check for a
+running collection and could lose a chunk to it.
+
+1. **Delete unused chunks:** `faas_agentd_sandbox_volume_chunk_gc: true`, then
+   converge agentd. The first chunks go a day later. Watch
+   `sandbox_volume_chunk_collections_total{outcome="error"}` and
+   `sandbox_volume_chunks_deleted_total`, and restore an old version by hand.
+2. **Back up every minute:** `faas_sandbox_volume_backup_sec: 60` for the
+   control plane and the compute nodes. agentd does not start with less than
+   600 while the first switch is off, so set that one first. Watch the shared
+   store's request rate and `sandbox_volume_backup_seconds`.
+3. **Load volumes on demand:** `vmmd_sandbox_volume_lazy_load: true` on one
+   compute node, then the rest. It needs Linux 6.14 or newer; vmmd logs
+   "sandbox volumes cannot load on demand on this host" on an older one and
+   restores volumes whole. Watch vmmd's `SandboxVolumeDemandChunk` and
+   `SandboxVolumeLoad` operations and their errors. Restart vmmd while a volume
+   loads once: that session ends and starts again, and no file reads as zeros.
+4. **Fork a writer:** `faas_sandbox_fork_written_volumes: true`, once agentd,
+   schedd and every compute node's vmmd run the release. Then add to
+   `docs/sandbox-checkpoints-volumes.md` that a fork of a session writing a
+   volume gets a private copy that is deleted when the fork ends, and how to
+   keep it: publish a version of it and create a volume from that version.
+
+**Back off:** set the switch back and converge. Turning 3 off drops the node
+copies of volumes still loading; they come from their newest backup again.
+Before a compute node goes back to a release without these switches, turn 1
+off. Put
+the interval back to 600 before turning the collection off.
+
+## Native KVM run
+
+Required before any account other than the owner's gets the flags.
+
+- **Host:** x86_64, no tenants, `/dev/kvm`, root, cgroup v2 only, at least 16
+  CPUs and 64 GB RAM, and `systemd-detect-virt` prints `none`: a
+  rented bare-metal machine, not a VM. Never a production node: the run needs the
+  host's jail uids and network namespaces to itself.
+- **Set up:** `ansible-playbook -i inventory/native-acceptance.ini
+  native-acceptance-host.yml`. Put `/srv/fc` on XFS with reflink.
+- **Firecracker and kernel:** the same files the compute nodes run. Production
+  runs our patched build (`deploy/firecracker/patches/`), but the playbook
+  installs the upstream one, and both report 1.17.0. After the playbook, install
+  `bin/firecracker-vmm` from the production release's bundle over the file that
+  `/usr/local/bin/firecracker` links to, and the guest kernel from the same
+  bundle. Then compare SHA-256 with a compute node; the version is not enough:
+
+  ```sh
+  sha256sum "$(readlink -f /usr/local/bin/firecracker)"
+  ```
+
+  The nested run of 2026-12-26 used 1.10.0, so it says nothing about this build.
+- **Commit:** the release that production runs.
+- **Run, in order:** `leakcheck`; the tests below in `pkg/fcvm`, three times
+  each; `leakcheck` again.
+  - `TestMetalSandboxNamedVolumeAndCheckpoint`
+  - `TestMetalSandboxNamedVolumeIdleWriter`
+  - `TestMetalSandboxForkOfANamedVolumeWriter` and
+    `TestMetalVolumeGateHoldsAccessesUntilLoaded` (Linux 6.14 or newer)
+  - `TestMetalSandboxDiskOnlyStart`
+  - `TestMetalSandboxFork`
+  - `TestMetalSandboxPauseAndResume`
+  - `TestMetalSandboxPauseColdBootsOnItsDrive`
+  - `TestMetalSandboxFilesystemPause`
+  - `TestMetalSandboxVolume`
+  - `TestMetalSandboxWorkspaceDisk`
+  - `TestMetalSandboxCaptureDeltaChain` (also needs the desktop base)
+- **Pass:** every test passes three times, none skips, and both leakchecks are
+  clean. Record the commit, the Firecracker and kernel SHA-256, host type and log in the pull request
+  that widens the flags.
+- **After:** copy the logs off, then delete the machine and its disks.
 
 ## Off switch
 

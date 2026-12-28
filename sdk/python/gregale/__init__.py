@@ -4,7 +4,7 @@ This package covers generally available and beta capabilities
 (ADR-20261023115741): the client generated from `sdk/openapi.yaml` under
 `gregale.api` and `gregale.models`, and the helpers below. Preview and
 internal capabilities (realtime, operations, events, durable entities,
-queues, object storage, managed Postgres, disposable runs, issues, commit,
+object storage, managed Postgres, disposable runs, issues, commit,
 data repair, AI gateway, flags, and more) are in `gregale.preview`, which
 re-exports this package too.
 
@@ -35,6 +35,7 @@ Public surface:
 """
 
 from ._async_request import RequestOptions, RequestTimeoutError, ResponseInfo, ResponseObserver, RetryPolicy
+from ._function_batch import batched
 from ._pagination import AsyncPagination, PaginationError, PaginationOptions, PaginationPage
 from ._project_inspection import (
     ProjectBuild,
@@ -178,6 +179,7 @@ from .pre_auth_target import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
 from .release_context import (
     GREGALE_ASYNC_HOP_HEADER,
     GREGALE_DEADLINE_MS_HEADER,
+    GREGALE_PLATFORM_TENANT_FEATURES_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
     GREGALE_REVISION_HEADER,
@@ -189,6 +191,7 @@ from .release_context import (
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
+    tenant_has_feature,
     with_gregale_release,
     with_gregale_request_context,
 )
@@ -253,6 +256,7 @@ __all__ = (
     "ProjectWorkloadOutcome",
     "ProjectWorkloadStatus",
     "load_project_application_state",
+    "batched",
     "function",
     "FunctionHookContext",
     "FaaSClient",
@@ -333,6 +337,7 @@ __all__ = (
     "current_idempotency_key",
     "GREGALE_ASYNC_HOP_HEADER",
     "GREGALE_DEADLINE_MS_HEADER",
+    "GREGALE_PLATFORM_TENANT_FEATURES_HEADER",
     "GREGALE_RELEASE_HEADER",
     "GREGALE_REQUEST_DEADLINE_HEADER",
     "current_gregale_async_hop",
@@ -345,6 +350,7 @@ __all__ = (
     "AsyncGregaleReleaseTransport",
     "current_gregale_release",
     "current_gregale_customer",
+    "tenant_has_feature",
     "with_gregale_release",
     "verify_webhook",
     "VerifiedWebhook",

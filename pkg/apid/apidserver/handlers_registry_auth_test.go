@@ -31,8 +31,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 )
@@ -362,7 +361,7 @@ func TestRegistryAuth_RecipientMissing_503(t *testing.T) {
 	// Override the recipient var to return nil — same posture as
 	// TestSecrets_RecipientMissing_503 (handlers_secrets_test.go).
 	prev := (*apidserver.SetSecretRecipient)
-	(*apidserver.SetSecretRecipient) = func() *age.X25519Recipient { return nil }
+	(*apidserver.SetSecretRecipient) = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { (*apidserver.SetSecretRecipient) = prev })
 	app := apidserver.CreateApp(t, e, "no-recip-app")
 	rec := e.Do(t, "PUT", "/v1/apps/"+app.Slug+"/registry-credentials",

@@ -8,8 +8,8 @@ import (
 	"io"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -57,7 +57,7 @@ func (s SealedTarget) ValidateMetadata() error {
 	if len(s.Ciphertext) > api.PostgresCopyCiphertextMaxBytes {
 		return pgerrors.ErrQuotaExceeded
 	}
-	recipient, err := age.ParseX25519Recipient(s.KeyID)
+	recipient, err := agekey.ParseRecipient(s.KeyID)
 	if err != nil || recipient.String() != s.KeyID || len(s.Ciphertext) == 0 || !targetDigest(s.Fingerprint) || !targetDigest(s.CiphertextSHA256) {
 		return pgerrors.ErrInvalid
 	}
@@ -79,7 +79,7 @@ type privateTargetEnvelope struct {
 	Target  privateTargetPins `json:"target"`
 }
 
-func SealTarget(recipient *age.X25519Recipient, target RestoreTarget) (SealedTarget, error) {
+func SealTarget(recipient *agekey.Recipient, target RestoreTarget) (SealedTarget, error) {
 	if recipient == nil {
 		return SealedTarget{}, pgerrors.ErrInvalid
 	}
@@ -106,7 +106,7 @@ func SealTarget(recipient *age.X25519Recipient, target RestoreTarget) (SealedTar
 
 // Open only committed private pins in their original scope. Current/previous
 // identities support key rotation without re-observing or reselecting SQL IDs.
-func OpenTarget(identities []*age.X25519Identity, expected copyinventory.Scope, sealed SealedTarget) (RestoreTarget, error) {
+func OpenTarget(identities []*agekey.Identity, expected copyinventory.Scope, sealed SealedTarget) (RestoreTarget, error) {
 	if expected.Validate() != nil {
 		return RestoreTarget{}, pgerrors.ErrInvalid
 	}
@@ -116,7 +116,7 @@ func OpenTarget(identities []*age.X25519Identity, expected copyinventory.Scope, 
 	if !expected.Equal(sealed.Scope) {
 		return RestoreTarget{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, id := range identities {
 		if id != nil && id.Recipient().String() == sealed.KeyID {
 			matching = append(matching, id)

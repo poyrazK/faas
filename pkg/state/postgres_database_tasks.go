@@ -119,8 +119,9 @@ type CreatePostgresDatabaseTaskParams struct {
 }
 
 // PostgresDatabaseTaskCredentialMaxBytes bounds a sealed console login, as
-// the table's login CHECK does.
-const PostgresDatabaseTaskCredentialMaxBytes = 16 << 10
+// the table's login CHECK does, with room for hybrid stanzas
+// (ADR-20261203090749 §4).
+const PostgresDatabaseTaskCredentialMaxBytes = 16<<10 + api.SealedHybridOverheadBytes
 
 func (p CreatePostgresDatabaseTaskParams) validate() error {
 	if _, err := uuid.Parse(p.ID); err != nil {

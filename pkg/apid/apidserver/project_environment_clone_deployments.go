@@ -65,6 +65,9 @@ func (s *server) prepareProjectEnvironmentCloneDeployments(ctx context.Context, 
 		if err != nil {
 			return nil, false, fmt.Errorf("prepare clone workload %q: %w", view.WorkloadSlug, err)
 		}
+		if err := copyDeploymentAgentCard(ctx, store, view.SourceDeploymentID, d.ID); err != nil {
+			return nil, false, err
+		}
 		if s.durable.ValidatorReleaseGateEnabled && s.durable.Apps[view.AppID] {
 			if s.durable.ValidatorArtifacts == nil {
 				return nil, false, errors.New("shared validator artifacts are required for cloning")

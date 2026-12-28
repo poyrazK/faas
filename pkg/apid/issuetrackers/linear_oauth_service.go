@@ -3,7 +3,7 @@ package issuetrackers
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -18,8 +18,8 @@ type LinearOAuthService struct {
 	// Recipients seal OAuth credentials and consent flows: the account seal
 	// domain and the fleet recipient while the domain rolls out (ADR
 	// 20261022111812). Identities open them, the domain first.
-	Recipients []*age.X25519Recipient
-	Identities []*age.X25519Identity
+	Recipients []*agekey.Recipient
+	Identities []*agekey.Identity
 }
 
 func (s LinearOAuthService) Start(ctx context.Context, app, account, issue string, revision int64) (string, string, error) {

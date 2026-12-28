@@ -10,7 +10,10 @@ It checks:
   control plane, the deployment bundle's `manifest.json`);
 - every process whose executable is under `/opt/faas`: it must run from an
   installed release that verifies, and from a file not replaced or removed
-  since it started. `prestage/`, `cloudflared/` and `canaries/` are skipped.
+  since it started. A replaced file whose bytes are still the signed release's
+  passes: installing a release again replaces its files, and vmmd's stream
+  bridges keep running the earlier copy. `prestage/`, `cloudflared/` and
+  `canaries/` are skipped.
 
 It writes `faas_release_integrity_ok`, `faas_release_integrity_failures`,
 `faas_release_integrity_checked_timestamp_seconds` and

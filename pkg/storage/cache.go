@@ -265,6 +265,10 @@ type LocalCacheBackend struct {
 	// evictionOwner is set while this process holds the cache's eviction
 	// owner lock (cache_owner.go).
 	evictionOwner bool
+	// nodeOnly holds the eviction groups this process wrote node-only
+	// (NodeOnly). They rank as live until the tier function knows them:
+	// nothing else holds their bytes. Guarded by mu.
+	nodeOnly map[string]struct{}
 	// routes maps a generation-routed key to its name in the parent
 	// (cache_generation.go, ADR-20261026181418). Guarded by routesMu.
 	routesMu sync.RWMutex
@@ -1159,6 +1163,9 @@ func (c *LocalCacheBackend) materializeCache(ctx context.Context, key string, sr
 	return &cacheFileReader{File: f, cache: c}, nil
 }
 
+// cacheEntryMode lets every daemon in the cache's group replace an entry.
+const cacheEntryMode = 0o664
+
 // installLocked renames a durable fill into place as the entry for key and
 // enforces the budget. Caller holds c.mu.
 func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
@@ -1166,7 +1173,7 @@ func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("cache install %q: %w", path, err)
 	}
-	_ = os.Chmod(path, 0o664)
+	_ = os.Chmod(path, cacheEntryMode)
 	_ = os.Remove(path + ".generation")
 	// The sidecar names the file's own key: a routed entry's parent name,
 	// which resolves to this file in every daemon, routed or not.
@@ -1302,6 +1309,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 	// A deferred fill of a deleted key must not be installed afterwards.
 	delete(c.pending, key)
 	delete(c.memDeltaBases, key)
+	delete(c.nodeOnly, cacheEvictionGroup(key))
 	path, metaPath := c.cacheFileFor(key)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = err
@@ -1313,6 +1321,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 		_ = err
 	}
 	_ = os.Remove(path + localOnlySuffix)
+	_ = os.Remove(shareClonePath(path))
 }
 
 // enforceBudgetLocked walks the cache directory, sums allocated filesystem
@@ -1425,6 +1434,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		if err := os.Remove(e.path); err == nil {
 			footprint.drop(i)
 		}
+		delete(c.nodeOnly, group)
 		metaPath := e.path + ".meta"
 		if err := os.Remove(metaPath); err == nil {
 			_ = err
@@ -1432,6 +1442,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		if !c.parentLocalArtifactExists(e.key) {
 			_ = os.Remove(e.path + ".generation")
 		}
+		_ = os.Remove(shareClonePath(e.path))
 	}
 	return nil
 }

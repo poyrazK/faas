@@ -24,7 +24,7 @@ class FakeGitHub:
         if path == "actions/caches":
             assert params["ref"] == "refs/heads/main"
             return {"actions_caches": [{"key": k} for k in self.keys if k.startswith(params["key"])]}
-        assert path == "actions/workflows/ci-light.yml/runs"
+        assert path == "actions/workflows/main-caches.yml/runs"
         return {"workflow_runs": self.runs}
 
     def post(self, path, body):
@@ -46,7 +46,7 @@ class WarmTest(unittest.TestCase):
         for gh in (FakeGitHub(day="2026-12-22"), FakeGitHub(families=wm.FAMILIES[1:]),
                    FakeGitHub(families=(), runs=[run("completed", "2026-12-22T21:59:00Z")])):
             self.assertEqual(self.warm(gh)[1], 1)
-            self.assertEqual(gh.posted, [("actions/workflows/ci-light.yml/dispatches", {"ref": "main"})])
+            self.assertEqual(gh.posted, [("actions/workflows/main-caches.yml/dispatches", {"ref": "main"})])
 
     def test_an_active_or_recent_run_holds_the_dispatch(self):
         for r in (run("in_progress", "2026-12-22T10:00:00Z"), run("queued", "2026-12-23T00:59:00Z"),

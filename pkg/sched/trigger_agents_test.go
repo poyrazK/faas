@@ -127,6 +127,7 @@ func TestAgentTriggerRecordOutcomes(t *testing.T) {
 		{"plan limit", `{}`, &agentstore.LimitError{Limit: "concurrent_runs", Max: 2, Observed: 2}, 0, true, false, ""},
 		// A refusal no retry can fix dead-letters the record.
 		{"agent gone", `{}`, agentstore.ErrNotFound, 0, true, false, "customer_disabled"},
+		{"agent not released", `{}`, agentstore.ErrNotReleased, 0, true, false, "customer_disabled"},
 		{"too large", `{"blob":"` + strings.Repeat("x", api.AgentRunInputsMaxBytes) + `"}`, nil, 0, true, false, "payload_too_large"},
 		{"admitted", `{}`, nil, 1, false, true, ""},
 	}
@@ -153,5 +154,18 @@ func TestAgentTriggerRecordOutcomes(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// adr: 20261224190100 — no retry gives a trigger's or a step's run the target
+// or checkout its agent's deliveries need.
+func TestMissingDeliveryTargetsAreNotRetried(t *testing.T) {
+	for _, err := range []error{agentstore.ErrDeliveryTargetMissing, agentstore.ErrDeliveryCheckoutMissing} {
+		if status, _, message := sched.AgentTriggerOutcome(err); status != "dead_letter" || message == "" {
+			t.Errorf("trigger, %v: %s %q", err, status, message)
+		}
+		if sched.AgentAdmissionFailure(err) == "" {
+			t.Errorf("workflow step, %v: retried", err)
+		}
 	}
 }

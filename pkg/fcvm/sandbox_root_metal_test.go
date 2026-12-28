@@ -113,6 +113,7 @@ func TestMetalSandboxRootStaysInsideTheVM(t *testing.T) {
 		t.Skip("set FAAS_TEST_KERNEL (a guest kernel from scripts/build-firecracker-kernel.sh) and FAAS_TEST_AGENT_RUN_BASE (an agent-base ext4 with this checkout's guest-init)")
 	}
 	withCgroupRootAt(t, "/sys/fs/cgroup")
+	useMetalHostFirewall(t)
 	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second), Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	const instance, sandboxID = "sbx-root", "sbx-root-1"
 	ctx := context.Background()

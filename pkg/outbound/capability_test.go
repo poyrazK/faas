@@ -24,6 +24,7 @@ type fakeCapabilityStore struct {
 	err       error
 	calls     int
 	budgets   []int
+	readOnly  []bool
 	decisions []string
 	taints    []string
 	taintErr  error
@@ -34,10 +35,11 @@ func (f *fakeCapabilityStore) AgentRunCapabilities(context.Context, AgentRunIden
 	return f.caps, f.running, f.err
 }
 
-func (f *fakeCapabilityStore) ReserveToolCall(_ context.Context, _ AgentRunIdentity, budget int) (bool, error) {
+func (f *fakeCapabilityStore) ReserveToolCall(_ context.Context, _ AgentRunIdentity, budget int, readsOnly bool) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.budgets = append(f.budgets, budget)
+	f.readOnly = append(f.readOnly, readsOnly)
 	if f.calls >= budget {
 		return false, nil
 	}
@@ -92,6 +94,12 @@ func allow(tools ...string) *api.AgentCapabilityPolicy {
 // serveCapabilities serves the gateway as an agent run's relay would.
 func serveCapabilities(t *testing.T, store AgentCapabilityStore, tools ...CapabilityTool) *httptest.Server {
 	t.Helper()
+	srv, _ := serveCapabilityGateway(t, store, tools...)
+	return srv
+}
+
+func serveCapabilityGateway(t *testing.T, store AgentCapabilityStore, tools ...CapabilityTool) (*httptest.Server, *CapabilityGateway) {
+	t.Helper()
 	metrics, err := NewCapabilityMetrics(prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +114,7 @@ func serveCapabilities(t *testing.T, store AgentCapabilityStore, tools ...Capabi
 		h.ServeHTTP(w, r.WithContext(withRelayPrincipal(r.Context(), relayPrincipal{agentRun: &run})))
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, g
 }
 
 func connect(t *testing.T, srv *httptest.Server) *mcp.ClientSession {

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -101,9 +101,9 @@ func TestPGClonePostgresTargetSQLPinsWorkerRecoversCommittedReplyAndOriginalKeyW
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, _ := age.GenerateX25519Identity()
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, previous} }
+	current, _ := agekey.GenerateClassicIdentity()
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, previous} }
 	f.srv.managedPostgres = nil
 	setSecretRecipient = nil
 	got, err := f.srv.projectEnvironmentClonePostgresTargetSQLPins(t.Context(), f.lease, source)
@@ -126,12 +126,12 @@ func TestPGClonePostgresTargetSQLPinsWorkerNeverReplacesUnreadableCommittedPins(
 		t.Fatal(err)
 	}
 	previous := mfaIdentities()[0]
-	current, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current} }
+	current, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current} }
 	if _, err := f.srv.projectEnvironmentClonePostgresTargetSQLPins(t.Context(), f.lease, source); !errors.Is(err, managedpostgres.ErrUnavailable) || p.targetSQLInspections != 1 {
 		t.Fatalf("missing key rediscovered target SQL pins: %v", err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{previous} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{previous} }
 	if _, err := f.pool.Exec(t.Context(), "UPDATE project_environment_clone_postgres_target_sql_pins SET ciphertext=decode('00','hex') WHERE operation_id=$1", f.lease.Operation.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -156,8 +156,8 @@ func TestPGClonePostgresTargetSQLPinsWorkerRejectsMissingKeysSourceAndInFlightOw
 			case "recipient":
 				setSecretRecipient = nil
 			case "key":
-				other, _ := age.GenerateX25519Identity()
-				setSecretRecipient = func() *age.X25519Recipient { return other.Recipient() }
+				other, _ := agekey.GenerateClassicIdentity()
+				setSecretRecipient = func() *agekey.Recipient { return other.Recipient() }
 			case "source":
 				source.hash = strings.Repeat("f", 64)
 			case "stale":

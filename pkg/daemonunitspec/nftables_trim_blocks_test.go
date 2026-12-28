@@ -46,7 +46,8 @@ print(Template(pathlib.Path(sys.argv[1]).read_text(), trim_blocks=True).render(p
 	lines := strings.Split(string(output), "\n")
 	for _, want := range []string{
 		`    iif lo accept`,
-		`    iifname "br-tenants" ip daddr 10.100.0.0/16 accept`,
+		`    iifname "br-tenants" ip daddr 10.100.0.0/16 tcp dport { 53,5354,5356,5357,10080,10081,10082,10083,10084,10085 } accept`,
+		`    iifname "br-tenants" ip daddr 10.100.0.0/16 udp dport { 53,5354,5356,5357 } accept`,
 		`    iifname "br-tenants" drop`,
 	} {
 		found := false

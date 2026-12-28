@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
@@ -51,13 +51,13 @@ func TestGCSLiveCLIQualification(t *testing.T) {
 			t.Fatal("unsafe fixture bucket")
 		}
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prevR, prevI, prevH := (*apidserver.SetSecretRecipient), (*apidserver.MfaIdentities), (*apidserver.HostHMACKey)
-	(*apidserver.SetSecretRecipient) = func() *age.X25519Recipient { return ident.Recipient() }
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	(*apidserver.SetSecretRecipient) = func() *agekey.Recipient { return ident.Recipient() }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	hmac := make([]byte, 32)
 	if _, err = rand.Read(hmac); err != nil {
 		t.Fatal(err)

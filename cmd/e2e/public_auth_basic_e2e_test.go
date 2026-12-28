@@ -18,8 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -28,11 +27,11 @@ import (
 // gatewayd-internal read them in production, and returns the daemon env.
 func basicAuthFleetEnv(t *testing.T) []string {
 	t.Helper()
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := age.GenerateX25519Identity()
+	host, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

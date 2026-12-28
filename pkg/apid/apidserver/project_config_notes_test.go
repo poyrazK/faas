@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 )
@@ -61,7 +61,7 @@ func TestProjectDeploySecretsGoOnlyToServicesThatNameThem(t *testing.T) {
 	spool := t.TempDir()
 	t.Setenv("FAAS_SCAN_SPOOL_ROOT", spool)
 	t.Setenv("FAAS_SPOOL_ROOT", spool)
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +69,8 @@ func TestProjectDeploySecretsGoOnlyToServicesThatNameThem(t *testing.T) {
 	t.Cleanup(func() {
 		*apidserver.SetSecretRecipient, *apidserver.MfaIdentities, *apidserver.HostHMACKey = prevRecipient, prevIDs, prevHMAC
 	})
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return ident.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return ident.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	*apidserver.HostHMACKey = func() []byte { return bytes.Repeat([]byte{1}, 32) }
 	e, _ := apidserver.NewTestServerWithCapturingNotifier(t, api.PlanPro)
 	compose := "services:\n  billing:\n    image: nginx:1.27\n    ports: [\"8080:80\"]\n    environment:\n      STRIPE_KEY: ${STRIPE_KEY}\n" +

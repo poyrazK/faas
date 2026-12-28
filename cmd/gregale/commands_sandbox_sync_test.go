@@ -50,6 +50,7 @@ type syncSandbox struct {
 	// extraManifest are lines a tampered guest adds to every manifest;
 	// onFetch runs before a fetch is answered; failSyncs fails that many
 	// pushes before applying them.
+	noDirs        bool // a session from before directory lists
 	extraManifest []api.SandboxManifestLine
 	onFetch       func()
 	failSyncs     int
@@ -162,19 +163,19 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:manifest":
 		s.manifests.Add(1)
 		var req api.SandboxManifestRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path != "app" {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Path != "app" && req.Path != ".") {
 			s.t.Errorf("manifest request %+v, %v", req, err)
 		}
 		m, err := wsync.NewMatcher(req.Ignore)
 		if err != nil {
 			s.t.Errorf("ignore patterns: %v", err)
 		}
-		if _, err := s.root.Stat("app"); err != nil {
+		if _, err := s.root.Stat(req.Path); err != nil {
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusNotFound, api.CodeSandboxEntryNotFound, "Not found", "app does not exist"))
 			return
 		}
-		res, err := wsync.Scan(r.Context(), s.root, "app", wsync.ScanOptions{Matcher: m, Limits: wsync.ScanLimits{MaxEntries: 100}})
+		res, err := wsync.Scan(r.Context(), s.root, req.Path, wsync.ScanOptions{Matcher: m, Dirs: req.Dirs && !s.noDirs, Limits: wsync.ScanLimits{MaxEntries: 100}})
 		if err != nil {
 			s.t.Errorf("scan: %v", err)
 		}
@@ -182,10 +183,13 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		for _, e := range res.Entries {
 			_ = enc.Encode(api.SandboxManifestLine{Path: e.Path, Type: e.Type, Mode: e.Mode, Size: e.Size, Hash: e.Hash})
 		}
+		for _, p := range res.Dirs.List() {
+			_ = enc.Encode(api.SandboxManifestLine{Path: p, Type: wsync.TypeDir})
+		}
 		for _, l := range s.extraManifest {
 			_ = enc.Encode(l)
 		}
-		_ = enc.Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: len(res.Entries), Bytes: res.Bytes}})
+		_ = enc.Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: len(res.Entries), Bytes: res.Bytes, Dirs: res.Dirs != nil}})
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:fetch":
 		s.fetches++
 		data, _ := io.ReadAll(r.Body)
@@ -219,7 +223,7 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, err := wsync.Apply(r.Context(), s.root, r.URL.Query().Get("path"), r.Body,
-			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 100, MaxBytes: 1 << 30,
+			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 1000, MaxBytes: 1 << 30,
 				Chunks: s.chunkSource(s.store())})
 		if err != nil && !errors.As(err, new(*wsync.ApplyError)) {
 			s.t.Errorf("apply: %v", err)
@@ -230,6 +234,11 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &missing) && missing.Code == wsync.ApplyCodeMissingChunk {
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusConflict, api.CodeSandboxSyncMissingChunks, "Missing chunks", err.Error()))
+			return
+		}
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusBadRequest, "sandbox_invalid_request", "Sync refused", err.Error()))
 			return
 		}
 		if !res.Applied {
@@ -652,6 +661,18 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 	if sb.failNextPush.Load() {
 		t.Fatal("the push never failed: the test did not test a retry")
 	}
+	// Deleting many files is held, while other changes keep syncing; a
+	// one-time sync with --allow-deletes then makes the deletes.
+	writeFiles(t, local, bulkFiles("bulk", 30))
+	waitFor("the bulk files to reach the sandbox", func() bool { return countFiles(t, filepath.Join(remote, "app/bulk")) == 30 })
+	if err := os.RemoveAll(filepath.Join(local, "bulk")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, local, map[string]string{"g.txt": "beside held deletes"})
+	waitFor("the edit beside the held deletes", hasFile(filepath.Join(remote, "app/g.txt"), "beside held deletes"))
+	if n := countFiles(t, filepath.Join(remote, "app/bulk")); n != 30 {
+		t.Fatalf("the watch deleted files it should hold: %d left", n)
+	}
 	cancel()
 	select {
 	case code := <-done:
@@ -679,7 +700,11 @@ func gitSyncRepos(t *testing.T) (string, func(dir string, args ...string) string
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"} {
+		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+		// A fetch starts maintenance in the background, which may still
+		// write to a repository while the test removes it.
+		"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
+		"GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false"} {
 		t.Setenv(k, v)
 	}
 	git := func(dir string, args ...string) string {
@@ -976,6 +1001,170 @@ func syncFixture(t *testing.T, localFiles, remoteFiles map[string]string) (local
 	return local, remote, sb, sync, out, errOut
 }
 
+// TestSandboxSessionSyncKeepsHashes: hashes are kept between runs, and an
+// edit that keeps the size and modification time still syncs.
+func TestSandboxSessionSyncKeepsHashes(t *testing.T) {
+	local, remote, _, sync, _, stderr := syncFixture(t, map[string]string{"a.txt": "one", "b.txt": "two"}, nil)
+	time.Sleep(2100 * time.Millisecond) // hashes of files changed just now are not kept
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync: %s", stderr)
+	}
+	kept, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), "*", "*", "gregale", "sync", "*.hashes"))
+	if other, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_CACHE_HOME"), "gregale", "sync", "*.hashes")); len(kept)+len(other) == 0 {
+		t.Fatal("the sync kept no hashes")
+	}
+	file := filepath.Join(local, "a.txt")
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, local, map[string]string{"a.txt": "ONE"})
+	if err := os.Chtimes(file, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 {
+		t.Fatalf("second sync: %s", stderr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(remote, "app", "a.txt")); string(got) != "ONE" {
+		t.Fatalf("the sandbox holds %q, want the edit", got)
+	}
+}
+
+// bulkFiles are n files with different contents under dir.
+func bulkFiles(dir string, n int) map[string]string {
+	out := map[string]string{}
+	for i := range n {
+		out[fmt.Sprintf("%s/f%02d", dir, i)] = fmt.Sprintf("file %d", i)
+	}
+	return out
+}
+
+func countFiles(t *testing.T, dir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
+
+// TestSandboxSessionSyncStopsBulkDeletes: an emptied directory, on either
+// side, does not empty the other one until --allow-deletes.
+func TestSandboxSessionSyncStopsBulkDeletes(t *testing.T) {
+	for _, side := range []string{"local", "sandbox"} {
+		t.Run(side, func(t *testing.T) {
+			local, remote, sb, sync, stdout, stderr := syncFixture(t, bulkFiles("src", 20), nil)
+			if code := sync(); code != 0 {
+				t.Fatalf("first sync: %s", stderr)
+			}
+			gone, kept := filepath.Join(local, "src"), filepath.Join(remote, "app/src")
+			if side == "sandbox" {
+				gone, kept = kept, gone
+			}
+			if err := os.RemoveAll(gone); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, local, map[string]string{"new.txt": "n"})
+			pushes := sb.pushes
+			if code := sync(); code != 1 || !strings.Contains(stderr.String(), "20 of 20 synced files") || !strings.Contains(stderr.String(), "--allow-deletes") {
+				t.Fatalf("code %d: %s", code, stderr)
+			}
+			if n := countFiles(t, kept); n != 20 || sb.pushes != pushes {
+				t.Fatalf("a stopped sync changed something: %d files left, %d pushes", n, sb.pushes-pushes)
+			}
+			if code := sync("--dry-run"); code != 0 || !strings.Contains(stdout.String(), "needs --allow-deletes") {
+				t.Fatalf("dry run %d: %s%s", code, stdout, stderr)
+			}
+			if code := sync("--json"); code != 1 || !strings.Contains(stderr.String(), api.CodeSandboxSyncBulkDelete) {
+				t.Fatalf("json: %s", stderr)
+			}
+			if code := sync("--allow-deletes"); code != 0 || countFiles(t, kept) != 0 {
+				t.Fatalf("allowed sync %d: %s", code, stderr)
+			}
+			if got, err := os.ReadFile(filepath.Join(remote, "app/new.txt")); err != nil || string(got) != "n" {
+				t.Fatalf("the rest did not sync: %q %v", got, err)
+			}
+		})
+	}
+}
+
+// TestSandboxSessionSyncRenamedDirectory: a rename moves files, so its
+// deletes need no permission.
+func TestSandboxSessionSyncRenamedDirectory(t *testing.T) {
+	local, remote, _, sync, _, stderr := syncFixture(t, bulkFiles("old", 60), nil)
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync: %s", stderr)
+	}
+	if err := os.Rename(filepath.Join(local, "old"), filepath.Join(local, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 || countFiles(t, filepath.Join(remote, "app/new")) != 60 || countFiles(t, filepath.Join(remote, "app/old")) != 0 {
+		t.Fatalf("rename %d: %s", code, stderr)
+	}
+}
+
+// TestSandboxSessionSyncRestore: local files a pull replaced or deleted are
+// kept, listed and restored; one edited since needs --force, and a restore
+// can itself be undone.
+func TestSandboxSessionSyncRestore(t *testing.T) {
+	local, remote, _, sync, stdout, stderr := syncFixture(t, map[string]string{"edit.txt": "mine", "dir/gone.txt": "precious", "same.txt": "s"}, nil)
+	if err := os.Chmod(filepath.Join(local, "dir/gone.txt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 || strings.Contains(stdout.String(), "undo") {
+		t.Fatalf("a push replaces nothing here: %d %s%s", code, stdout, stderr)
+	}
+	writeFiles(t, remote, map[string]string{"app/edit.txt": "agent"})
+	if err := os.Remove(filepath.Join(remote, "app/dir/gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "undo") {
+		t.Fatalf("pull: %d %s%s", code, stdout, stderr)
+	}
+	restore := func(extra ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run(append([]string{"sandbox", "session", "undo", local}, extra...))
+	}
+	read := func(p string) string {
+		data, err := os.ReadFile(filepath.Join(local, p))
+		if err != nil {
+			return err.Error()
+		}
+		return string(data)
+	}
+	if code := restore(); code != 0 || !strings.Contains(stdout.String(), "1 replaced, 1 deleted") || !strings.Contains(stdout.String(), "dir/gone.txt") {
+		t.Fatalf("list: %d %s%s", code, stdout, stderr)
+	}
+	// One file, then all: the edited one is a conflict and nothing changes.
+	if code := restore("--from", "latest", "--path", "dir"); code != 0 || read("dir/gone.txt") != "precious" || read("edit.txt") != "agent" {
+		t.Fatalf("restore one: %d %s%s", code, stdout, stderr)
+	}
+	if info, err := os.Stat(filepath.Join(local, "dir/gone.txt")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the restored mode: %v %v", info, err)
+	}
+	writeFiles(t, local, map[string]string{"edit.txt": "edited since"})
+	if code := restore("--from", "latest"); code != 1 || !strings.Contains(stderr.String(), "--force") || read("edit.txt") != "edited since" {
+		t.Fatalf("a changed file: %d %s%s", code, stdout, stderr)
+	}
+	if code := restore("--from", "latest", "--force"); code != 0 || read("edit.txt") != "mine" {
+		t.Fatalf("forced: %d %s%s", code, stdout, stderr)
+	}
+	if code := restore("--from", "latest"); code != 0 || read("edit.txt") != "edited since" {
+		t.Fatalf("undo the restore: %d %s%s", code, stdout, stderr)
+	}
+	// The restored file goes back up.
+	if code := sync(); code != 0 {
+		t.Fatalf("sync after restore: %s", stderr)
+	}
+	if data, err := os.ReadFile(filepath.Join(remote, "app/dir/gone.txt")); err != nil || string(data) != "precious" {
+		t.Fatalf("the sandbox did not get the restored file: %q %v", data, err)
+	}
+	if code := restore("--from", "nope"); code != 1 {
+		t.Fatal("an unknown ID was accepted")
+	}
+}
+
 // TestSandboxSessionSyncPullTradesNames: the sandbox replaces a directory
 // with a file of its name, and back; each pull converges in one sync.
 func TestSandboxSessionSyncPullTradesNames(t *testing.T) {
@@ -1066,5 +1255,78 @@ func TestSandboxSessionSyncJSONCapsLists(t *testing.T) {
 	}
 	if len(report.Planned) != 500 || report.Totals["planned"] != 620 {
 		t.Fatalf("planned %d, totals %v", len(report.Planned), report.Totals)
+	}
+}
+
+// adr: 20261218140941 amendment 12 — empty directories follow each way, into
+// a directory the sandbox does not have yet too, and a session from before
+// directory lists syncs its files as ever.
+func TestSandboxSessionSyncEmptyDirectories(t *testing.T) {
+	sb, local, run := syncFixtureForDirs(t)
+	mkdir := func(root string, names ...string) {
+		t.Helper()
+		for _, n := range names {
+			if err := os.MkdirAll(filepath.Join(root, n), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	isDir := func(root, name string) bool {
+		info, err := os.Stat(filepath.Join(root, name))
+		return err == nil && info.IsDir()
+	}
+	app := filepath.Join(sb.root.Name(), "app")
+	mkdir(local, "mine/deep")
+	if out := run(0); !isDir(app, "mine/deep") || !strings.Contains(out, "Empty directories made or removed: 1.") {
+		t.Fatalf("the first sync: %s", out)
+	}
+	mkdir(app, "theirs")
+	if err := os.RemoveAll(filepath.Join(local, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	run(0)
+	if isDir(app, "mine") || !isDir(local, "theirs") {
+		t.Fatal("a removed and a new directory did not follow")
+	}
+	if out := run(0); !strings.Contains(out, "Already in sync") {
+		t.Fatalf("a sync with nothing to do: %s", out)
+	}
+	sb.noDirs = true
+	mkdir(local, "later")
+	writeFiles(t, local, map[string]string{"a.txt": "a"})
+	run(0)
+	if isDir(app, "later") || !isDir(local, "theirs") {
+		t.Fatal("a session from before directory lists was asked for one")
+	}
+	sb.noDirs = false
+	run(0)
+	if !isDir(app, "later") {
+		t.Fatal("the directory did not follow once the session could take it")
+	}
+}
+
+// syncFixtureForDirs is a fake session without the synced directory, an empty
+// local directory, and a sync of the two that must exit as told.
+func syncFixtureForDirs(t *testing.T) (*syncSandbox, string, func(int) string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local := t.TempDir()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	sb := &syncSandbox{t: t, root: root}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	return sb, local, func(want int) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}); code != want {
+			t.Fatalf("sync exited %d, want %d: %s %s", code, want, stdout, stderr)
+		}
+		return stdout.String()
 	}
 }

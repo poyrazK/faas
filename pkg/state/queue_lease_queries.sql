@@ -875,3 +875,11 @@ SELECT ''::text,'gregale_sleep'::text,s.schedule_id,NULL::timestamptz FROM manag
  WHERE s.endpoint_id=sqlc.arg(endpoint_id)::uuid AND s.channel=sqlc.arg(channel)::text
  AND s.status IN ('pending','paused') AND s.schedule_id LIKE 'agent-sleep-%'
  AND s.metadata->>'thread_id'=sqlc.arg(lane)::text AND s.metadata->>'message_id'=sqlc.arg(message_id)::text;
+
+-- name: RecordAgentMissionJobs :exec
+-- ADR-20261218143724 slice 1b: a mission member's enqueue names its jobs on
+-- its reservation in the transaction that makes them claimable, so a worker
+-- that claims one at once still joins the mission.
+UPDATE agent_mission_work SET refs = sqlc.arg(refs)::text[]
+WHERE id = sqlc.arg(id)::uuid AND endpoint_id = sqlc.arg(endpoint_id)::uuid AND thread_id = sqlc.arg(thread_id)::text
+    AND kind = 'job' AND state = 'reserved';

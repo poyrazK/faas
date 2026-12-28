@@ -252,6 +252,7 @@ func (s *server) createDashboardWizardApp(ctx context.Context, r *http.Request, 
 	if problem != nil {
 		return state.App{}, problem
 	}
+	s.defaultIssueCapture(&app, flagSubject(r, acct), acct.Plan)
 	created, err := s.createAppIfUnderQuotaWithActivity(ctx, r, acct, app, limits)
 	if err != nil {
 		var quotaErr *state.QuotaError

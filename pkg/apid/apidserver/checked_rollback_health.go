@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/databaseswitch"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) requireRollbackHealth(app state.App, req *api.RollbackRequest) *api.Problem {
@@ -51,10 +52,10 @@ func (s *server) requireRollbackHealth(app state.App, req *api.RollbackRequest) 
 	if len(state.RollbackHealthPaths(app)) == 0 {
 		return api.ErrValidation("verification requires a public production HTTP app with valid release probe paths")
 	}
-	if _, ok := s.store.(state.RollbackTrafficReader); req.VerifyLiveTraffic && !ok {
+	if _, ok := optional.As[state.RollbackTrafficReader](s.store); req.VerifyLiveTraffic && !ok {
 		return api.ErrCapacity("production route monitoring is unavailable")
 	}
-	if _, ok := s.store.(state.ProgressiveRollbackStore); req.Progressive && !ok {
+	if _, ok := optional.As[state.ProgressiveRollbackStore](s.store); req.Progressive && !ok {
 		return api.ErrCapacity("progressive rollback routing is unavailable")
 	}
 	autoUndo := req.UndoOnHealthFailure || req.UndoOnLiveTrafficFailure || req.UndoOnLatencyFailure
@@ -145,7 +146,7 @@ func (s *server) runRollbackHealthRound(ctx context.Context, store state.Rollbac
 	}
 	if op.LiveTraffic != nil && op.LiveTraffic.Status == "checking" {
 		var observation state.RollbackTrafficObservation
-		if reader, ok := s.store.(state.RollbackTrafficReader); ok {
+		if reader, ok := optional.As[state.RollbackTrafficReader](s.store); ok {
 			got, err := reader.ObserveRollbackTraffic(ctx, op)
 			if err == nil {
 				observation = got

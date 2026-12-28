@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -53,7 +52,7 @@ func TestEvaluator_DeliveredAtIsWhenTheReceiverAccepted(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 10},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identities: func() []*age.X25519Identity { return []*age.X25519Identity{ident} },
+		Identities: func() []*agekey.Identity { return []*agekey.Identity{ident} },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { clock = clock.Add(time.Second); return clock },
 		Log:        discardLog(),

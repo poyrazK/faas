@@ -21,9 +21,9 @@ export type OutboundIntegrationOffer = {
    */
   runs_enabled: boolean;
   /**
-   * Who supplies the provider Authorization value.
+   * Who supplies the provider Authorization value; gregale marks the integration for models Gregale supplies.
    */
-  credential_source: 'operator_env' | 'customer_sealed';
+  credential_source: 'operator_env' | 'customer_sealed' | 'gregale';
   /**
    * Whether the selected source currently has a credential; never reveals its value.
    */

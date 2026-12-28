@@ -88,6 +88,7 @@ var protectedChangeExempt = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/promote":                                  "promotions are approved by an owner or admin already (decision 1)",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback":          "undoes an approved promotion; its traffic is decided as any release's",
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/rollback":                    "release-set activation is refused to developers (protectedDeployProblem)",
+	"POST /v1/projects/{slug}/environments/{environment}/release-sets/start":                       "release-set publication is refused to developers (protectedDeployProblem)",
 	"POST /v1/projects/{slug}/rollbacks":                                                           "refused in preflight to callers who do not act directly (projectRollbackHoldProblem)",
 	"POST /v1/projects/{slug}/rollbacks/{operation}/pause":                                         "pausing is never held (decision 5)",
 	"POST /v1/projects/{slug}/rollbacks/{operation}/resume":                                        "resumes a rollback already started",

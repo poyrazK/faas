@@ -148,7 +148,7 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
 
 - cgroups v2 only; host `unprivileged_userns_clone=0`; nothing runs as root except vmmd.
 - Every VM via jailer: unique uid/gid (20000–29999), chroot, seccomp, cgroup scope
-  `memory.max = plan + 8 MB + 24 MB VMM headroom` (`api.AppVMMemoryMaxMB`, ADR-20261116191801;
+  `memory.max = plan + 8 MB + VMM headroom (RAM/32, at least 24 MB)` (`api.AppVMMemoryMaxMB`, ADR-20261116191801;
   admission and billing stay at plan + 8 MB).
 - Tenant egress: deny 25/465/587, deny RFC1918 + link-local + metadata ranges.
 - No shared host directories with guests — block devices only. virtio-rng always attached.
@@ -161,6 +161,8 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
 - Use the current acceptance gates in spec §14 and `docs/STATUS.md`. Milestone
   labels are historical context; a feature is not complete until its current
   capability, operational, and recovery evidence is green.
+- Draft PRs run no CI, and their checks show as skipped, not passed. Run `make test-changed` and
+  `make lint-changed`, then mark the PR ready (`gh pr ready`) to start CI.
 - Small PRs (reviewable in ~10 min). PR description names the milestone; architecture
   changes name an ADR. New quota/limit → add to `pkg/api/limits.go` + docs, never inline.
 - A GA customer feature also gets a journey in `tests/journeys` (black-box, CLI and
@@ -217,13 +219,16 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
   `statetest.NewMem(fake)` (or `NewPg`, `NewStore`) where a store is needed. Overriding a method
   for the first time needs a dispatch method in `pkg/state/statetest/dispatch.go`; the
   constructor panics with that instruction if it is missing.
+- A fake that adds a capability `MemStore` lacks (an optional store interface) follows the same
+  rule. Look the capability up with `optional.As[T](store)` (`pkg/state/optional`) instead of
+  `store.(T)`: it also finds the fake behind the wrapper. The fake must implement all of `T`.
 - Test code must not declare its own interface that embeds `state.Store` (named or as a literal
   parameter type): the compiler generates a wrapper for every method of every interface a package
   declares and converts to, ~10 MB per Store-sized interface. In `pkg/state` contract tests, alias
   the shared one (`type fooTestStore = contractTestStore`) and add any new optional store
   interface to `contractTestStore`. `scripts/ci/teststorecheck` (ci-light, `make lint-changed`)
-  fails a change that adds either kind; a fake that must keep an embedding, because it implements
-  an optional interface a statetest wrapper would hide, marks the field
+  fails a change that adds either kind; a fake that must keep an embedding, because code outside
+  apid type-asserts the optional interface it adds, marks the field
   `// teststorecheck:allow <reason>`.
 - No code, production included, may embed `state.Store` in an unnamed interface
   (`s.store.(interface{ state.Store; ... })`): the compiler spells the full method list out in

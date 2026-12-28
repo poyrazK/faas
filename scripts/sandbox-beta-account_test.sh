@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for sandbox-beta-account.sh against a fake gregalectl that records its
-# calls and answers from files: a Free or suspended account is refused before
-# any flag write, enable allows then confirms, disable revokes then confirms.
+# calls and answers from files: a suspended account is refused before any
+# flag write, a Free account is let in like any other, enable allows then confirms, disable revokes then confirms.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,7 +67,7 @@ run check pro active false "" "" -- check --account-id "$ACCOUNT"
 [[ "$calls" != *"flags allow"* && "$calls" != *"flags revoke"* ]] || fail "check wrote a flag: $calls"
 
 run free free active false "" "" -- enable --account-id "$ACCOUNT" --yes
-[[ $code != 0 && "$out" == *"Free holds no sandbox sessions"* && "$calls" != *"flags allow"* ]] || fail "free: $code $out / $calls"
+[[ $code == 0 && "$out" == *"plan=free status=active"* && "$calls" == *"flags allow --key agents"* ]] || fail "free: $code $out / $calls"
 
 run suspended pro suspended false "" "" -- enable --account-id "$ACCOUNT" --yes
 [[ $code != 0 && "$out" == *"not active"* && "$calls" != *"flags allow"* ]] || fail "suspended: $code $out / $calls"

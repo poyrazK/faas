@@ -12,20 +12,20 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func cloneTargetSQLPinsFixture(t *testing.T, ready bool) (*state.PgStore, context.Context, *pgxpool.Pool, state.ProjectEnvironmentCloneLease, copyarchive.RestoreTarget, copyarchive.SealedTarget, string, *age.X25519Identity) {
+func cloneTargetSQLPinsFixture(t *testing.T, ready bool) (*state.PgStore, context.Context, *pgxpool.Pool, state.ProjectEnvironmentCloneLease, copyarchive.RestoreTarget, copyarchive.SealedTarget, string, *agekey.Identity) {
 	t.Helper()
 	s, ctx, pool, l, r := clonePostgresImportFixture(t, ready)
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	sealed, err := copyarchive.SealTarget(id.Recipient(), r.Target)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestPgClonePostgresTargetSQLPinsWriteOnceConcurrentCaptureAndWorkerHandoff(
 	if created != 1 {
 		t.Fatal("target SQL pins captured more than once")
 	}
-	opened, err := copyarchive.OpenTarget([]*age.X25519Identity{key}, target.Scope, original.Sealed)
+	opened, err := copyarchive.OpenTarget([]*agekey.Identity{key}, target.Scope, original.Sealed)
 	if err != nil || opened != target {
 		t.Fatalf("durable encrypted pins: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestPgClonePostgresTargetSQLPinsRejectScopeIdentityAndCiphertextReplacement
 			case "endpoint":
 				changed.EndpointID = "ep-other"
 			case "key":
-				other, _ := age.GenerateX25519Identity()
+				other, _ := agekey.GenerateClassicIdentity()
 				recipient = other.Recipient()
 			}
 			input, err := copyarchive.SealTarget(recipient, changed)

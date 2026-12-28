@@ -74,6 +74,16 @@ func TestBringUpScanCheck_RefusalTitlesSchedulerFailsOverOn(t *testing.T) {
 		wantTitle: api.ScanCriticalTitleSidecarMissing,
 		nodeLocal: true,
 	}, {
+		// builderd waits on this title while imaged scans a replaced builder
+		// base; it must not re-place a wake.
+		name: "scan still running or failed",
+		manager: func(*testing.T) *Manager {
+			m := &Manager{}
+			m.WithStorage(&memStorage{blobs: map[string][]byte{scanKey: []byte(scan("", wire.BaseScanFailedCount))}})
+			return m
+		},
+		wantTitle: api.ScanCriticalTitleScanUnavailable,
+	}, {
 		name: "fixable critical finding refuses on every node",
 		manager: func(*testing.T) *Manager {
 			m := &Manager{}

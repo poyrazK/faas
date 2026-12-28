@@ -56,6 +56,39 @@ func SweepRunsOnce(ctx context.Context, s RunSweeper, now time.Time, log *slog.L
 			return suites.SweepSuites(ctx, now, api.AgentContextRunSweepBatch)
 		}, log)
 	}
+	if syncs, ok := s.(GitSyncSweeper); ok {
+		sweepBatches(ctx, "context git sync", func() (int64, error) {
+			return syncs.SweepGitSyncs(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
+	}
+	if checks, ok := s.(CheckSweeper); ok {
+		sweepBatches(ctx, "context check", func() (int64, error) {
+			return checks.SweepChecks(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
+	}
+	if vectors, ok := s.(EmbeddingSweeper); ok {
+		sweepBatches(ctx, "context embedding", func() (int64, error) {
+			return vectors.SweepEmbeddings(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
+	}
+}
+
+// CheckSweeper is the optional store side of the pull request check
+// retention sweep (amendment 11).
+type CheckSweeper interface {
+	SweepChecks(ctx context.Context, now time.Time, batch int) (int64, error)
+}
+
+// EmbeddingSweeper is the optional store side of removing unused vectors
+// (amendment 13).
+type EmbeddingSweeper interface {
+	SweepEmbeddings(ctx context.Context, now time.Time, batch int) (int64, error)
+}
+
+// GitSyncSweeper is the optional store side of the git sync retention
+// sweep (amendment 10).
+type GitSyncSweeper interface {
+	SweepGitSyncs(ctx context.Context, now time.Time, batch int) (int64, error)
 }
 
 func sweepBatches(ctx context.Context, what string, batch func() (int64, error), log *slog.Logger) {

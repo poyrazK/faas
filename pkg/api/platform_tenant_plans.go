@@ -187,6 +187,15 @@ type PlatformTenantSelfPlan struct {
 	// AI daily limits per customer in every AI integration.
 	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit,omitempty"`
 	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
+	// Features are what the plan includes, by key; null when it includes
+	// everything (ADR-20261221215854).
+	Features []PlatformTenantSelfPlanFeature `json:"features"`
+}
+
+// PlatformTenantSelfPlanFeature is a feature a plan includes.
+type PlatformTenantSelfPlanFeature struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 // PlatformTenantSelfPlanChange is a tenant's plan change: kind upgrade

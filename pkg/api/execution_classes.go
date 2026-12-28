@@ -28,6 +28,16 @@ func (c ExecutionClass) ValidTimeout(ms int) bool {
 	return c.Valid() && ms >= ExecutionTimeoutMinMS && ms <= max
 }
 
+// ForProfile applies a dependency profile's own defaults for omitted limits.
+// The plan's maxima are unchanged and still bound them.
+func (l ExecutionPlanLimits) ForProfile(p ExecutionProfile) ExecutionPlanLimits {
+	if p == ExecutionProfilePythonDataV1 {
+		l.DefaultTimeoutMS = min(ExecutionPythonDataTimeoutDefaultMS, l.MaxTimeoutMS)
+		l.DefaultCPUMillicores = min(ExecutionPythonDataCPUMillicoresDefault, l.MaxCPUMillicores)
+	}
+	return l
+}
+
 func (l ExecutionPlanLimits) ForClass(c ExecutionClass) ExecutionPlanLimits {
 	if !c.Valid() {
 		return ExecutionPlanLimits{}

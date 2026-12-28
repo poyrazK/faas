@@ -24,6 +24,7 @@ func edgeCheckoutConfig(rewrite string, killed bool) flags.Config {
 // still publish, and changed routes are refused.
 func TestFeatureFlagEdgeRoutesFollowThePlatformFlag(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
+	(*e.S()).SeedPlatformFlag(platformflags.EdgeFlags, platformflags.Definition{})
 	(*e.S()).EnablePlatformFlagForAll(platformflags.CustomerFlags)
 	if _, err := (*e.Store()).CreateProject(t.Context(), state.Project{AccountID: (*e.Acct()).ID, Slug: "site", ProductionBranch: "main", ScanSource: state.ProjectScanSourceCompose}); err != nil {
 		t.Fatal(err)

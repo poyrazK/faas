@@ -54,13 +54,12 @@ func (h secretSyncHost) LoadApp(w http.ResponseWriter, r *http.Request, acct sta
 }
 
 func (h secretSyncHost) AppScope(ctx context.Context, app state.App, scope string) (string, *api.Problem) {
-	if scope == "" {
-		scope = defaultEnvScope
+	if scope != "" {
+		if prob := api.ValidateScope(scope); prob != nil {
+			return "", prob
+		}
 	}
-	if prob := api.ValidateScope(scope); prob != nil {
-		return "", prob
-	}
-	return h.s.appValueScope(ctx, app, scope)
+	return h.s.requestedAppScope(ctx, app, scope)
 }
 
 func (h secretSyncHost) ConfigProblem(ctx context.Context, app state.App, scope string) *api.Problem {

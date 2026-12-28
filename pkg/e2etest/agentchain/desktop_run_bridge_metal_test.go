@@ -12,6 +12,7 @@ package agentchain_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,11 +124,25 @@ type desktopRunEvalRequest struct {
 	// OpenAIScript stands in for an OpenAI model (amendment 3): each entry
 	// is one turn's Responses output items, stored unchanged.
 	OpenAIScript []json.RawMessage `json:"openai_script,omitempty"`
+	// The rest is a browser run's (TestMetalBrowserRun): its view and
+	// confirm rule, turn as a script that reads the steps so far (nil calls
+	// answer the run), what a person does once the run waits for one, and
+	// the model key when the environment does not hold it.
+	view, confirm, key string
+	turn               func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall
+	waiting            func(reason string) error
+	// runID is a run that already exists, such as a one-call run.
+	runID string
+	// think stands in for the whole of outboundd's turn (TestMetalBrowserRecipes).
+	think func(c agentstore.ClaimedSandboxDesktopRun) error
 }
 
 type scriptedCall struct {
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input,omitempty"`
+	// Toolset is a computer member's in a browser run, whose other calls
+	// are Gregale's own tools.
+	Toolset string `json:"toolset,omitempty"`
 }
 
 type desktopRunEvalResult struct {
@@ -154,8 +169,8 @@ type desktopRunEvalResult struct {
 // until it ends.
 func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequest) (desktopRunEvalResult, error) {
 	res := desktopRunEvalResult{AgentdSteps: os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS") == "1"}
-	key := os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY")
-	if key == "" && req.Script == nil && req.OpenAIScript == nil {
+	key := cmp.Or(req.key, os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY"))
+	if key == "" && req.Script == nil && req.OpenAIScript == nil && req.turn == nil && req.think == nil {
 		return res, errors.New("set FAAS_E2E_ANTHROPIC_API_KEY for hosted runs")
 	}
 	if req.Model == "" {
@@ -169,13 +184,18 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 	}
 	timeout := time.Duration(max(req.TimeoutS, 60)) * time.Second
 	began := time.Now()
-	id, _, err := d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
-		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps}, nil, 100, 100)
-	if err != nil {
-		return res, fmt.Errorf("create run: %w", err)
+	id := req.runID
+	if id == "" {
+		var err error
+		if id, _, err = d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
+			Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps,
+			View: req.view, Confirm: req.confirm}, nil, 100, 100); err != nil {
+			return res, fmt.Errorf("create run: %w", err)
+		}
 	}
 	res.RunID = id
 	var acting time.Time
+	answered := -1 // the step whose request for a person was answered
 	for {
 		run, err := d.agents.GetSandboxDesktopRun(ctx, d.account, req.SessionID, id)
 		if err != nil {
@@ -193,6 +213,12 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			res.State = "timed_out"
 			break
 		}
+		if run.State == api.SandboxDesktopRunWaitingForPerson && req.waiting != nil && run.Steps != answered {
+			if err := req.waiting(run.HelpReason); err != nil {
+				return res, err
+			}
+			answered = run.Steps
+		}
 		c, ok, err := d.agents.ClaimSandboxDesktopRun(ctx, 5*time.Minute)
 		if err != nil {
 			return res, fmt.Errorf("claim run: %w", err)
@@ -205,8 +231,12 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			res.ActS = append(res.ActS, time.Since(acting).Seconds())
 		}
 		called := time.Now()
-		if req.OpenAIScript != nil {
+		if req.think != nil {
+			err = req.think(c)
+		} else if req.OpenAIScript != nil {
 			err = scriptedOpenAIDesktopRunTurn(ctx, d.agents, c, req.OpenAIScript)
+		} else if req.turn != nil {
+			err = scriptedBrowserRunTurn(ctx, d.agents, c, req.turn)
 		} else if req.Script != nil {
 			err = scriptedDesktopRunTurn(ctx, d.agents, c, req.Script)
 		} else {
@@ -247,7 +277,7 @@ func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c
 	if err != nil {
 		return err
 	}
-	in := desktoprun.Input{Model: c.Model, Goal: c.Goal}
+	in := desktoprun.Input{Model: c.Model, Goal: c.Goal, View: c.View, Confirm: c.Confirm}
 	for _, st := range steps {
 		step := desktoprun.Step{Content: st.Content}
 		for _, r := range st.Results {
@@ -302,20 +332,46 @@ func scriptedDesktopRunTurn(ctx context.Context, store *agentstore.Store, c agen
 		_, err := store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: &answer})
 		return err
 	}
+	return recordScriptedTurn(ctx, store, c, len(steps), script[len(steps)], desktoprun.ToolsetName)
+}
+
+// scriptedBrowserRunTurn stores the turn the script writes from the steps so
+// far, or answers once it writes none.
+func scriptedBrowserRunTurn(ctx context.Context, store *agentstore.Store, c agentstore.ClaimedSandboxDesktopRun,
+	turn func([]agentstore.SandboxDesktopRunStep) []scriptedCall) error {
+	steps, err := store.SandboxDesktopRunSteps(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	calls := turn(steps)
+	if calls == nil {
+		answer := "scripted"
+		_, err := store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: &answer})
+		return err
+	}
+	return recordScriptedTurn(ctx, store, c, len(steps), calls, "")
+}
+
+// recordScriptedTurn stores calls as the run's step n, of toolset's members
+// when it names one.
+func recordScriptedTurn(ctx context.Context, store *agentstore.Store, c agentstore.ClaimedSandboxDesktopRun, n int, calls []scriptedCall, toolset string) error {
 	var blocks []map[string]any
-	for k, call := range script[len(steps)] {
+	for k, call := range calls {
 		input := call.Input
 		if len(input) == 0 {
 			input = json.RawMessage("{}")
 		}
-		blocks = append(blocks, map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", len(steps), k), "name": call.Name,
-			"toolset_name": desktoprun.ToolsetName, "input": input})
+		block := map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", n, k), "name": call.Name, "input": input}
+		if ts := cmp.Or(call.Toolset, toolset); ts != "" {
+			block["toolset_name"] = ts
+		}
+		blocks = append(blocks, block)
 	}
 	content, err := json.Marshal(blocks)
 	if err != nil {
 		return err
 	}
-	c.Steps = len(steps)
+	c.Steps = n
 	_, err = store.RecordSandboxDesktopRunTurn(ctx, c, agentstore.SandboxDesktopRunTurn{Content: content})
 	return err
 }
@@ -416,11 +472,14 @@ func runScriptedOpenAIDesktopRun(t *testing.T, ctx context.Context, d *desktopTo
 	t.Logf("scripted OpenAI run, agentd steps %t: %d actions, %.1f s in all", res.AgentdSteps, res.Actions, res.AgentS)
 }
 
-// anthropicMessages posts one Messages request.
+// anthropicMessages posts one Messages request, to Anthropic or to the base
+// URL FAAS_E2E_ANTHROPIC_BASE_URL names, such as an AI gateway integration
+// (https://ai.<domain>/i/<integration>), whose access token is then the key.
 func anthropicMessages(ctx context.Context, key string, body []byte) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		cmp.Or(os.Getenv("FAAS_E2E_ANTHROPIC_BASE_URL"), "https://api.anthropic.com")+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -463,6 +522,8 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 		{{Name: "mouse_move", Input: in(map[string]any{"coordinate": []int{640, 400}})},
 			{Name: "type", Input: in(map[string]string{"text": "echo steps-ok > /tmp/run-steps-check"})},
 			{Name: "key", Input: in(map[string]string{"text": "Return"})},
+			// Amendment 5: a wait stays in the group.
+			{Name: "wait", Input: in(map[string]any{"duration": 1})},
 			{Name: "type", Input: in(map[string]string{"text": "echo two >> /tmp/run-steps-check"})},
 			{Name: "key", Input: in(map[string]string{"text": "Return"})},
 			{Name: "screenshot"}},
@@ -496,13 +557,52 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 			t.Errorf("a turn ending with an action got no screen after it: %+v", last)
 		}
 	} else if len(seqs) != len(chain) {
-		t.Errorf("ungrouped chain ran as %d actions, want %d", len(seqs), len(chain))
+		// The wait is no action: its Seq 0 counts as the odd one.
+		t.Errorf("ungrouped chain ran as %d actions, want %d", len(seqs)-1, len(chain)-1)
 	}
 	got, err := d.exec(ctx, session, []string{"cat", "/tmp/run-steps-check"}, false, false, 20*time.Second)
 	if err != nil || got.Stdout != "steps-ok\ntwo\n" {
 		t.Fatalf("the typed commands did not run: %v %q", err, got.Stdout)
 	}
 	t.Logf("scripted run, agentd steps %t: %d actions, act per turn %.2v s, %.1f s in all", res.AgentdSteps, res.Actions, res.ActS, res.AgentS)
+}
+
+// runOneCallDesktopRun opens a desktop and its run in one call (amendment
+// 7). The first turn asks for the screen as soon as the session is ready,
+// as a model does, and the session closes with the run.
+func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
+	t.Helper()
+	raw, err := d.http(ctx, http.MethodPost, "/v1/desktop-runs", map[string]any{"goal": "write a file", "model": "scripted",
+		"integration_id": makeOneCallIntegration(t, ctx, d, "one-call-desktop"), "resolution": "1280x800", "network": map[string]any{"mode": "none"}},
+		http.StatusAccepted)
+	var run api.SandboxDesktopRun
+	if err != nil || json.Unmarshal(raw, &run) != nil || run.SandboxID == "" {
+		t.Fatalf("one-call desktop run: %v %s", err, raw)
+	}
+	in := func(v any) json.RawMessage {
+		raw, _ := json.Marshal(v)
+		return raw
+	}
+	script := [][]scriptedCall{
+		{{Name: "screenshot"}},
+		{{Name: "key", Input: in(map[string]string{"text": "ctrl+alt+t"})}, {Name: "screenshot"}},
+	}
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: run.SandboxID, runID: run.ID, Script: script, TimeoutS: 420})
+	steps, _ := d.agents.SandboxDesktopRunSteps(ctx, run.ID)
+	if err != nil || res.State != api.SandboxDesktopRunSucceeded || len(steps) != len(script) {
+		t.Fatalf("one-call desktop run: %v %+v (%d steps)", err, res, len(steps))
+	}
+	for i, st := range steps {
+		for _, r := range st.Results {
+			if r.IsError || r.Member == "screenshot" && r.ShotSeq == 0 {
+				t.Errorf("turn %d: %s answered %+v", i, r.Member, r)
+			}
+		}
+	}
+	if closed := waitSandboxClosed(t, ctx, d, run.SandboxID); closed != "run_ended" {
+		t.Errorf("the desktop closed as %q, want run_ended", closed)
+	}
+	t.Logf("one-call desktop run: %.1f s with the desktop's start, act per turn %.2v s", res.AgentS, res.ActS)
 }
 
 // desktopStoreAction runs one desktop action the way agentd's runs do: the

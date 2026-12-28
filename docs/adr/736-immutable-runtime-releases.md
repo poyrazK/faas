@@ -1,6 +1,6 @@
 # ADR-736: Immutable runtime releases and read-only upgrade previews
 
-Status: accepted · 2026-10-05
+Status: accepted · 2026-10-05; amended 2026-12-23 (amendment 1)
 
 ## Context
 
@@ -115,3 +115,39 @@ The VM lifecycle acceptance gates remain mandatory before deployment: run
 macOS environment cannot satisfy them. The configured `faas-acceptance-1`
 project was inaccessible during implementation (GCP reported its consumer
 project suspended), so local tests do not claim native runtime qualification.
+
+## Amendment 1 (2026-12-23): a serving imaged publishes releases before the first deploy
+
+**Problem.** The guest-init is part of a release's identity, and every
+platform release ships its own. So after a rollout no function runtime has a
+published release, and the first deploy of each runtime built it inline.
+During the rc.418 rollout the first python312 deploy on bhs-3 waited almost
+seven minutes (`extract_ms` 392288) for its base. The staging also held
+imaged's one runtime-base lock, so function deploys on other runtimes would
+have waited behind it.
+
+**Decision.**
+
+- Once a serving imaged is ready, it publishes in the background, one at a
+  time, the release its refs and guest-init select for every function runtime
+  that already has a published release. A node that finds a release already
+  published verifies it, which also fills that node's cache.
+- Readiness and deploys never wait for this pass. A failure is only logged,
+  and the deploy that needs the release stages it inline as before.
+- A runtime nobody has deployed stays lazy. This ADR has no release garbage
+  collector, so publishing unused runtimes would only grow the store.
+- The lock around staging is now per release input (runtime, architecture,
+  source ref, guest-init, layout). A published release takes no lock.
+- After the build, imaged looks for a canonical release again before it copies
+  its own bytes to the final key. Nodes that restart together would otherwise
+  each leave an unreferenced base in the store.
+
+**Consequences.** Up to one more base build and Grype scan can run beside the
+two deployments that ADR-20261029174438 prepares at once, inside the unit's
+`MemoryMax=6G`. A rollout publishes one base for each runtime in use, which
+its first deploys would have published anyway.
+
+The rollout pre-stage (ADR-20261024191249) is unchanged. It publishes the
+mutable bases that vmmd admits by generation, before activation. It could also
+publish these releases, but it runs while its node is drained, and that would
+make every rollout longer.

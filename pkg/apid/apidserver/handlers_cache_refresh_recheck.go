@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) loadConfirmedCacheRefreshReceipt(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.ResponseCachePublication, bool) {
@@ -23,9 +24,9 @@ func (s *server) loadConfirmedCacheRefreshReceipt(w http.ResponseWriter, r *http
 		return app, state.ResponseCachePublication{}, false
 	}
 	ctx := r.Context()
-	reader, ok := s.store.(interface {
+	reader, ok := optional.As[interface {
 		GetResponseCachePublication(context.Context, string, string, string) (state.ResponseCachePublication, error)
-	})
+	}](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("cache refresh receipt"))
 		return app, state.ResponseCachePublication{}, false

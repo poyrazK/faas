@@ -76,10 +76,28 @@ func TestExecutionArtifactCatalogResolvesFromCurrentRunnerBase(t *testing.T) {
 			t.Fatalf("pinned runtime = %+v, %v", got, err)
 		}
 	})
-	t.Run("non_standard_profile_stays_pinned", func(t *testing.T) {
+	t.Run("data_profile_uses_its_own_base", func(t *testing.T) {
 		data := api.ExecutionSnapshotShape{Profile: api.ExecutionProfilePythonDataV1, Runtime: api.ExecutionRuntimePython313, MemoryMB: 512, EphemeralDiskMB: 512}
-		if got, err := catalog.resolve(context.Background(), api.ExecutionRuntimePython313, data); err != nil || got.BaseKey != "pinned" {
-			t.Fatalf("profile = %+v, %v", got, err)
+		// The plain python313 base must never stand in for the profile's.
+		if _, err := catalog.resolve(context.Background(), api.ExecutionRuntimePython313, data); !errors.Is(err, sched.ErrExecutionRuntimeArtifactsUnavailable) {
+			t.Fatalf("unstaged profile: err = %v", err)
+		}
+		dataKey, dataBase := "base/runner-python-data-v1-"+runtime.GOARCH+".ext4", strings.Repeat("d", 64)
+		c, _ := newExecutionArtifactCatalog(fakeBaseProducers{key: catalogProducer(key, base, init), dataKey: catalogProducer(dataKey, dataBase, init)}, "1.17.0", func(k string) string { return env[k] }, pinned)
+		got, err := c.resolve(context.Background(), api.ExecutionRuntimePython313, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Profile != api.ExecutionProfilePythonDataV1 || got.BaseKey != dataKey || got.BaseImageDigest != dataBase || got.LayerKey != "layers/run-python-data-v1.ext4" {
+			t.Fatalf("artifacts = %+v", got)
+		}
+		env["FAAS_EXECUTION_PYTHON313_PYTHON_DATA_V1_BASE_KEY"] = "base/pinned.ext4"
+		defer delete(env, "FAAS_EXECUTION_PYTHON313_PYTHON_DATA_V1_BASE_KEY")
+		if got, err := c.resolve(context.Background(), api.ExecutionRuntimePython313, data); err != nil || got.BaseKey != "pinned" {
+			t.Fatalf("pinned profile = %+v, %v", got, err)
+		}
+		if got, err := c.resolve(context.Background(), api.ExecutionRuntimePython313, shape); err != nil || got.BaseKey != key {
+			t.Fatalf("a profile pin changed plain python313: %+v, %v", got, err)
 		}
 	})
 	t.Run("producer_without_guest_init_refused", func(t *testing.T) {

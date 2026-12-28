@@ -59,6 +59,12 @@ const (
 	// CodeSandboxToolPeriodOpen: the month to finalize has not ended, or
 	// a priced grantee call of it still runs (409).
 	CodeSandboxToolPeriodOpen = "sandbox_tool_period_open"
+	// CodeSandboxToolSpendCap: grantees' calls of the tool reached the
+	// monthly cap its owner set (403).
+	CodeSandboxToolSpendCap = "sandbox_tool_spend_cap_reached"
+	// CodeSandboxToolInvoiceOverdue: the grantee's statement invoice from
+	// the tool's owner is overdue past the owner's rule (402).
+	CodeSandboxToolInvoiceOverdue = "sandbox_tool_invoice_overdue"
 )
 
 // SandboxToolIODir is the guest directory a call's input and result use:
@@ -150,6 +156,66 @@ type SandboxTool struct {
 	LatestN   int                  `json:"latest_version,omitempty"`
 	CreatedAt time.Time            `json:"created_at"`
 	Versions  []SandboxToolVersion `json:"versions,omitempty"`
+	// SpendCapMillicents is the most grantees' calls may cost the owner in
+	// a UTC month (USD millicents); absent without a cap. GranteeSpend is
+	// this month so far, on a single tool's read.
+	SpendCapMillicents int64             `json:"spend_cap_millicents,omitempty"`
+	GranteeSpend       *SandboxToolSpend `json:"grantee_spend,omitempty"`
+}
+
+// SandboxToolSpend is what other accounts' calls of a tool cost its owner in
+// a month, their measured sandbox time at the overage rate. HeldMillicents
+// is the most the calls still running or being measured may add.
+type SandboxToolSpend struct {
+	Period          string `json:"period"`
+	SpentMillicents int64  `json:"spent_millicents"`
+	HeldMillicents  int64  `json:"held_millicents"`
+}
+
+// SetSandboxToolSpendCapRequest is PUT /v1/sandbox-tools/{name}/spend-cap:
+// refuse grantees' calls once they could cost the owner more than
+// MonthlyMillicents in a UTC month. The owner's own calls never count.
+type SetSandboxToolSpendCapRequest struct {
+	MonthlyMillicents int64 `json:"monthly_millicents"`
+}
+
+// Terms are the cap as a query parameter, for the approval page (see
+// GrantSandboxToolRequest.Terms).
+func (r SetSandboxToolSpendCapRequest) Terms() url.Values {
+	return url.Values{"monthly_millicents": {strconv.FormatInt(r.MonthlyMillicents, 10)}}
+}
+
+// PutSandboxToolBillingPolicyRequest is PUT
+// /v1/sandbox-tool-statements/billing-policy: refuse a grantee's calls once
+// its statement invoice is this many days past due (0: at once).
+type PutSandboxToolBillingPolicyRequest struct {
+	BlockOverdueAfterDays *int `json:"block_overdue_after_days"`
+}
+
+// Terms are the rule as a query parameter, for the approval page.
+func (r PutSandboxToolBillingPolicyRequest) Terms() url.Values {
+	v := url.Values{}
+	if r.BlockOverdueAfterDays != nil {
+		v.Set("block_overdue_after_days", strconv.Itoa(*r.BlockOverdueAfterDays))
+	}
+	return v
+}
+
+// SandboxToolBillingPolicy is the owner's overdue rule and the grantees it
+// refuses now.
+type SandboxToolBillingPolicy struct {
+	BlockOverdueAfterDays int                         `json:"block_overdue_after_days"`
+	Blocked               []SandboxToolBlockedGrantee `json:"blocked"`
+}
+
+// SandboxToolBlockedGrantee is a grantee whose calls are refused, with its
+// oldest overdue statement.
+type SandboxToolBlockedGrantee struct {
+	Grantee         SandboxToolGrantee `json:"grantee"`
+	StatementID     string             `json:"statement_id"`
+	Period          string             `json:"period"`
+	TotalMillicents int64              `json:"total_millicents"`
+	DueAt           time.Time          `json:"due_at"`
 }
 
 // PublishSandboxToolResponse answers a publish: the tool and the version

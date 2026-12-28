@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -224,17 +224,17 @@ func TestExecutionWorkflowSummariesRespectKeyFamilyBoundaries(t *testing.T) {
 	}
 }
 
-func enableExecutionAPIForTest(t *testing.T, e *testEnv) *age.X25519Identity {
+func enableExecutionAPIForTest(t *testing.T, e *testEnv) *agekey.Identity {
 	t.Helper()
 	previousHMAC := hostHMACKey
 	hostHMACKey = func() []byte { return []byte("execution-admission-test-host-key") }
 	t.Cleanup(func() { hostHMACKey = previousHMAC })
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	e.s.WithExecutionAPIEnabled(true)
 	return identity
@@ -305,7 +305,7 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil || decoded.Profile != req.Profile {
 		t.Fatalf("sealed profile=%q, %v", decoded.Profile, err)
 	}
@@ -382,7 +382,7 @@ func TestCreateExecutionKeepsIntegrationAllowlistOutOfGuestPayload(t *testing.T)
 	if len(claim.OutboundIntegrationIDs) != 1 || claim.OutboundIntegrationIDs[0] != offer.ID {
 		t.Fatalf("scheduler claim integration IDs = %v, want [%s]", claim.OutboundIntegrationIDs, offer.ID)
 	}
-	resolved, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	resolved, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("DecodeRequest: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestCreateExecutionSealsPayloadAndReturnsQueuedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimExecution: %v", err)
 	}
-	source, input, err := executionpayload.Decode(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	source, input, err := executionpayload.Decode(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("Decode sealed claim: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestCreateExecutionFreePlanRejectedBeforeSealing(t *testing.T) {
 	e := setup(t, api.PlanFree)
 	e.s.WithExecutionAPIEnabled(true)
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeExecutionsNotAllowed) {
@@ -467,7 +467,7 @@ func TestCreateExecutionFailsClosedWithoutHostRecipient(t *testing.T) {
 	e := setup(t, api.PlanHobby)
 	e.s.WithExecutionAPIEnabled(true)
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), api.CodeCapacity) {
@@ -642,5 +642,82 @@ func TestExecutionAPIGateEnv(t *testing.T) {
 	}
 	if executionAPIEnabledFromEnv(getenv(map[string]string{"FAAS_EXECUTION_API_ENABLED": "true"})) {
 		t.Fatal("non-canonical execution API value enabled execution API")
+	}
+}
+
+// adr: 20261224120000 — the switch opens plain Runs to Free and nothing else.
+func TestFreePlanExecutionsBehindTheirSwitch(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	enableExecutionAPIForTest(t, &e)
+	e.s.WithExecutionV2Enabled(true)
+	entitled := func() bool {
+		t.Helper()
+		rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil)
+		var out api.ExecutionCapabilitiesResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.ExtendedAdmissions || out.FileLimits != nil || len(out.ExecutionClasses) > 1 {
+			t.Fatalf("Free is offered run extensions: %s", rec.Body.String())
+		}
+		return out.PlanEntitled && out.AdmissionAvailable && out.Limits != nil && out.Limits.MaxConcurrentRuns == 1
+	}
+	if entitled() {
+		t.Fatal("Free is entitled with the switch off")
+	}
+	e.s.WithFreePlanExecutionsEnabled(true)
+	if !entitled() {
+		t.Fatal("Free is not entitled with the switch on")
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("first Free run = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), api.CodePlanLimitConcur) {
+		t.Fatalf("second Free run = %d %s, want the concurrency limit", rec.Code, rec.Body.String())
+	}
+	stored := executionRequest()
+	stored.ArtifactStorage = api.ExecutionArtifactStored
+	if rec := e.do(t, http.MethodPost, "/v2/executions", stored, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeExecutionsNotAllowed) {
+		t.Fatalf("Free stored output = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+}
+
+// adr: 20261224160000 — naming hosts is refused until its switch is on, then
+// admitted, stored and reported back; a run without it stays networkless.
+func TestExecutionNetworkAllowlistBehindItsSwitch(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	enableExecutionAPIForTest(t, &e)
+	modes := func() []api.ExecutionNetworkMode {
+		t.Helper()
+		var out api.ExecutionCapabilitiesResponse
+		rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.NetworkModes
+	}
+	request := executionRequest()
+	request.Network = &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkAllowlist, Allow: []string{"pypi.org", "api.example.com"}}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", request, nil); rec.Code != http.StatusNotImplemented || len(modes()) != 1 {
+		t.Fatalf("switch off: %d %s, modes %v; want 501 and only none", rec.Code, rec.Body.String(), modes())
+	}
+	e.s.WithExecutionNetworkAllowlistEnabled(true)
+	if got := modes(); len(got) != 2 || got[1] != api.ExecutionNetworkAllowlist {
+		t.Fatalf("switch on: modes %v", got)
+	}
+	rec := e.do(t, http.MethodPost, "/v1/executions", request, nil)
+	var created api.ExecutionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || rec.Code != http.StatusAccepted {
+		t.Fatalf("switch on: %d %s", rec.Code, rec.Body.String())
+	}
+	if created.Network == nil || created.Network.Mode != api.ExecutionNetworkAllowlist || strings.Join(created.Network.Allow, ",") != "api.example.com,pypi.org" {
+		t.Fatalf("network = %+v, want the canonical names", created.Network)
+	}
+	row, err := e.store.ExecutionByID(context.Background(), e.acct.ID, created.ID)
+	if err != nil || row.NetworkMode != api.ExecutionNetworkAllowlist || len(row.NetworkAllow) != 2 {
+		t.Fatalf("stored network = %q %v, %v", row.NetworkMode, row.NetworkAllow, err)
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), `"network"`) {
+		t.Fatalf("plain run: %d %s, want no network field", rec.Code, rec.Body.String())
 	}
 }

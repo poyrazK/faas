@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -161,7 +160,7 @@ func checkPagerDutyRepromotion(t *testing.T, originalKey string, tc pagerDutyHan
 					afterClaim()
 				}
 			}}), PromQL: prom,
-			Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now },
+			Identity: func() *agekey.Identity { return ident }, Now: func() time.Time { return now },
 			Channels: channels, Log: discardLog(), Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		})
 	}

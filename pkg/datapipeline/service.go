@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -21,7 +21,7 @@ type Service struct {
 	EnsureMirror             func(context.Context, Setup) error
 	MirrorState              func(context.Context, string, string) (string, error)
 	Store                    Store
-	Recipient                *age.X25519Recipient
+	Recipient                *agekey.Recipient
 	Allowed                  func(context.Context, string) bool
 	CanCreate                func(context.Context, string) bool
 	ValidateTarget           func(context.Context, string, string) error

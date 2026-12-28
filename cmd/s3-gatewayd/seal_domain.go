@@ -3,8 +3,7 @@ package main
 import (
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -15,7 +14,7 @@ const envSealDomainStorageIdentity = "FAAS_SEAL_DOMAIN_STORAGE_IDENTITY_PATH"
 
 // loadStorageSealDomain loads the storage seal-domain identity and its
 // previous twin once the role stages them; nil before.
-func loadStorageSealDomain(getenv func(string) string) ([]*age.X25519Identity, error) {
+func loadStorageSealDomain(getenv func(string) string) ([]*agekey.Identity, error) {
 	path := getenv(envSealDomainStorageIdentity)
 	if path == "" {
 		return nil, nil
@@ -30,10 +29,10 @@ func loadStorageSealDomain(getenv func(string) string) ([]*age.X25519Identity, e
 // storageReaders returns the identities that open S3 credentials: the
 // storage domain first, then legacy (the fleet and host identities) for
 // credentials sealed before the domain, each once.
-func storageReaders(storage, legacy []*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(storage)+len(legacy))
+func storageReaders(storage, legacy []*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(storage)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), storage...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), storage...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}

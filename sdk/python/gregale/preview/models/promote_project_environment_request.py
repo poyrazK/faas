@@ -20,6 +20,8 @@ class PromoteProjectEnvironmentRequest:
     """Exact promotion token returned by the preview endpoint."""
     approval_token: str | Unset = UNSET
     """Short-lived approval for a protected target environment."""
+    skip_release_command: bool | Unset = UNSET
+    """Promote although the preview lists skipped_release_commands. Run them in the target environment first."""
     override_freeze: str | Unset = UNSET
     """Promote into production while a deploy freeze covers one of the apps; the reason is audited."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -30,6 +32,8 @@ class PromoteProjectEnvironmentRequest:
         promotion_token = self.promotion_token
 
         approval_token = self.approval_token
+
+        skip_release_command = self.skip_release_command
 
         override_freeze = self.override_freeze
 
@@ -43,6 +47,8 @@ class PromoteProjectEnvironmentRequest:
         )
         if approval_token is not UNSET:
             field_dict["approval_token"] = approval_token
+        if skip_release_command is not UNSET:
+            field_dict["skip_release_command"] = skip_release_command
         if override_freeze is not UNSET:
             field_dict["override_freeze"] = override_freeze
 
@@ -57,12 +63,15 @@ class PromoteProjectEnvironmentRequest:
 
         approval_token = d.pop("approval_token", UNSET)
 
+        skip_release_command = d.pop("skip_release_command", UNSET)
+
         override_freeze = d.pop("override_freeze", UNSET)
 
         promote_project_environment_request = cls(
             from_environment=from_environment,
             promotion_token=promotion_token,
             approval_token=approval_token,
+            skip_release_command=skip_release_command,
             override_freeze=override_freeze,
         )
 

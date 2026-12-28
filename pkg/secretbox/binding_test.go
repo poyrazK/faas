@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // adr: 20261023173624 — runtime secret envelopes are bound to their account.
 
 func TestSealBoundRoundTrip(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +23,7 @@ func TestSealBoundRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, got, err := OpenMultiBound([]*age.X25519Identity{id}, blob)
+	env, got, err := OpenMultiBound([]*agekey.Identity{id}, blob)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,14 +39,14 @@ func TestSealBoundRoundTrip(t *testing.T) {
 		}
 	}
 	// Generic readers still open bound envelopes; they only drop the binding.
-	plain, err := OpenMulti([]*age.X25519Identity{id}, blob)
+	plain, err := OpenMulti([]*agekey.Identity{id}, blob)
 	if err != nil || plain["DATABASE_URL"] != "postgres://x" {
 		t.Fatalf("OpenMulti(bound) = %v, %v", plain, err)
 	}
 }
 
 func TestUnboundEnvelopesStayCompatible(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestUnboundEnvelopesStayCompatible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, binding, err := OpenMultiBound([]*age.X25519Identity{id}, legacy)
+	env, binding, err := OpenMultiBound([]*agekey.Identity{id}, legacy)
 	if err != nil || !binding.IsZero() || env["API_KEY"] != "k" {
 		t.Fatalf("OpenMultiBound(legacy) = %v, %+v, %v", env, binding, err)
 	}
@@ -74,7 +75,7 @@ func TestUnboundEnvelopesStayCompatible(t *testing.T) {
 // A bound envelope must fail that decode, so the previous release refuses
 // it rather than handing the binding fields to a workload as values.
 func TestPreBindingReaderRefusesBoundEnvelope(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestRequireRefusesUnboundEnvelopes(t *testing.T) {
 }
 
 func TestBoundEnvelopeRejectsMalformedPlaintext(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,13 +119,13 @@ func TestBoundEnvelopeRejectsMalformedPlaintext(t *testing.T) {
 		"missing account": `{"v":1,"binding":{"account_id":""},"values":{"A":"1"}}`,
 		"bad account":     `{"v":1,"binding":{"account_id":"a b"},"values":{"A":"1"}}`,
 		"unknown field":   `{"v":1,"binding":{"account_id":"acct-1"},"values":{"A":"1"},"extra":1}`,
-		"bad key":         `{"v":1,"binding":{"account_id":"acct-1"},"values":{"lower":"1"}}`,
+		"bad key":         `{"v":1,"binding":{"account_id":"acct-1"},"values":{"1A":"1"}}`,
 	} {
-		blob, err := sealPlaintext([]*age.X25519Recipient{id.Recipient()}, []byte(plaintext))
+		blob, err := sealPlaintext([]*agekey.Recipient{id.Recipient()}, []byte(plaintext))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := OpenMultiBound([]*age.X25519Identity{id}, blob); err == nil {
+		if _, _, err := OpenMultiBound([]*agekey.Identity{id}, blob); err == nil {
 			t.Errorf("%s: opened", name)
 		}
 	}
@@ -133,7 +134,7 @@ func TestBoundEnvelopeRejectsMalformedPlaintext(t *testing.T) {
 	}
 }
 
-func decrypt(t *testing.T, id *age.X25519Identity, blob []byte) []byte {
+func decrypt(t *testing.T, id *agekey.Identity, blob []byte) []byte {
 	t.Helper()
 	r, err := age.Decrypt(bytes.NewReader(blob), id)
 	if err != nil {

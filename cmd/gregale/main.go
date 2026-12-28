@@ -714,8 +714,22 @@ func run(args []string) (status int) {
 		return cmdSandboxTools(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-preview-domains":
+		return cmdSandboxPreviewDomains(args[1:])
+	case "sandbox-connector":
+		return cmdSandboxConnector(args[1:])
+	case "sandbox-preview-policy":
+		return cmdSandboxPreviewPolicy(args[1:])
+	case "sandbox-telemetry":
+		return cmdSandboxTelemetry(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
+	case "sandbox-egress-addresses":
+		return cmdSandboxEgressAddresses(args[1:])
+	case "sandbox-dev":
+		return cmdSandboxDev(args[1:])
+	case "sandbox-handoff":
+		return cmdSandboxHandoff(args[1:])
 	case "sandbox-sdk":
 		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":
@@ -723,6 +737,9 @@ func run(args []string) (status int) {
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])
+	case "web-agents":
+		// Agents for websites and apps (ADR-20261223163000).
+		return cmdWebAgents(args[1:])
 	case "sites":
 		return cmdSites(args[1:])
 	case "tenant-surfaces":
@@ -813,6 +830,9 @@ func run(args []string) (status int) {
 	case "channels":
 		// ADR-749: Slack, PagerDuty and email alert destinations.
 		return cmdChannels(args[1:])
+	case "market":
+		// ADR-20261224104108: the service marketplace.
+		return cmdMarket(args[1:])
 	case "dashboards":
 		// ADR-20261022173833: saved custom dashboards.
 		return cmdDashboards(args[1:])

@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey; amendment 14 (2026-12-27): small Runs start on a full CPU, off by default
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -32,6 +32,7 @@ is unchanged. Sampled peak RSS stays telemetry. The append-only
 `execution_usage_ledger` is the billing source; it gains the allocated
 `memory_mb` so the bill does not depend on the payload-bearing `executions`
 row. Free stays not entitled (`ExecutionConcurrentPerAccount[Free] = 0`).
+(ADR-20261224120000 gives Free one plain run behind a switch that starts off.)
 
 **Retention.** Source and input are erased at terminalization (unchanged).
 The terminal result, stdout and stderr are kept for the plan's log archive
@@ -239,6 +240,7 @@ default Run had ever restored from a template, and no test had noticed.
    (`api.ExecutionStartPath`), absent until the Run is running and on Runs
    that never started. It is the same value the histogram's `path` label
    counts: the claim resolver attached a template snapshot, or none.
+   (2026-12-26: a template vmmd did not use counts as `cold_boot`.)
 2. **Storage.** `executions.start_path` (nullable, CHECK), written by schedd
    in the same compare-and-set that marks the Run running
    (`MarkExecutionRunningVia`). Rows started by an older schedd stay null, and
@@ -379,3 +381,144 @@ the beta. Cold boot stays the fallback.
 release-mode cohort still applies to the release that carries this change.
 `vmmd run-release preflight` still accepts `preview-virtualized` only for a
 preview; it gates native process recovery, which production keeps off.
+
+## Amendment 11 (2026-12-23): dependency profiles resolve from the catalog
+
+ADR-383 had an operator hand-set eight artifact fields for `python-data-v1`
+and publish its marker layer by hand, so no release carried the profile and
+production never offered it.
+
+**Decision.**
+
+1. imaged publishes `layers/run-python-data-v1.ext4`, with the profile's
+   marker, on a node that stages the profile's base.
+2. schedd resolves a dependency profile from its own base's producer record,
+   as amendment 1 does for the plain runtimes. A missing base makes the profile
+   unavailable; the plain `python313` base never stands in for it. An explicit
+   `FAAS_EXECUTION_PYTHON313_PYTHON_DATA_V1_*` pin still wins.
+3. The deploy roles carry one switch each for the data profile, stored files,
+   the five-minute class and dependency environments. All default off, and the
+   role refuses combinations apid would not serve.
+4. A data run that sets no limits gets 15 s (10 s on Hobby, its maximum) and a full CPU. Importing NumPy and
+   pandas used about 2 s of CPU in the VM cohort, which on the standard
+   defaults (5 s, a quarter CPU) would end every such run in the import.
+
+**Unchanged.** ADR-383's gates before production: native residency, latency
+and peak memory measurements, `make test-metal` and `make leakcheck`. The
+extensions stay preview.
+
+## Amendment 12 (2026-12-24): data templates restore with NumPy and pandas loaded
+
+A `python-data-v1` template was captured before any Python process existed, so
+every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
+
+**Decision.**
+
+1. A data guest starts its one interpreter and imports the profile before its
+   Run arrives. The interpreter then waits on a pipe and runs exactly one Run
+   through the unchanged wrapper. vmmd captures the template once the guest
+   reports `execution-warm`. No customer byte exists in the guest at that point.
+2. Before it reads any customer code, the interpreter reseeds what the imports
+   had seeded: `random`, NumPy's global generator and `tempfile`'s names
+   (invariant 5). `os.urandom`, `secrets`, `uuid4` and
+   `numpy.random.default_rng` read the kernel pool, which the resume hook
+   already reseeds.
+3. Warming is an optimisation. A cold boot does not wait for it to report
+   ready. A guest whose import fails reports `execution-import-failed` first
+   and starts a fresh interpreter for the Run; vmmd logs it. A guest that never reports `execution-warm` (a base staged by an older
+   release) is captured after 30 s without it.
+4. CPU spent before the Run arrived is not reported as the Run's.
+5. A warm interpreter leaves without tearing its libraries down. In a restored
+   guest each page of them is read back from the template when first touched,
+   and teardown touches all of them: 0.6 s of a 0.8 s Run. It still waits for
+   the program's threads, runs its exit handlers, writes out the
+   regular files left open, finalizes what the program's own module holds and
+   flushes its output. It does not run `__del__` on other objects that are
+   alive at the end, which Python does not promise either. A program that raises or calls `sys.exit` exits as
+   usual.
+
+On the AWS test host a small Run restored from a template now takes 0.2–0.4 s
+instead of 1.9–2.7 s
+([evidence](../ops/evidence/20261224-run-data-warm-template/README.md)).
+
+**Accepted sharing.** Runs restored from one template also share what Python
+fixes at start: the string-hash secret, the address layout and the stack
+canary. A customer who learns them from their own Run knows them for other
+Runs of that template. They protect a process against its own input, not one
+customer from another; the VM boundary does that. Code that must resist
+hash-flooding from untrusted input should not rely on this profile's secret.
+
+**Unchanged.** The plain runtimes import nothing and are captured as before.
+The profile stays off by default, and ADR-383's gates before production still
+apply.
+
+## Amendment 13 (2026-12-26): a claim reuses a recent template check
+
+schedd hashed the whole template (memory file, machine state and frozen drive)
+before every restored Run. The Run waited for it, and the time showed in no
+metric.
+
+**Decision.**
+
+1. The template loop still reads every template in full each minute. schedd
+   remembers which file versions passed: inode, size and modification time of
+   all four objects, with the catalog digest.
+2. A claim reuses that check for up to five minutes while all four files are
+   still those versions. A changed, replaced or missing file, another digest or
+   an older check is read in full, as before, and a mismatch still cold boots.
+3. A full read that fails forgets the check, so damage the loop finds stops the
+   next claim. Damage that leaves the file's size and time alone, such as a bad
+   disk block, can now reach Runs until the loop's next pass, about a minute.
+   A schedd that captures no templates has no loop; there the limit is the five
+   minutes.
+4. Only objects opened as plain local files are remembered. Any other backend
+   is hashed on every claim.
+5. `schedd_execution_phase_duration_seconds` gains the phase `resolve`: the
+   time from the claim to the restore request.
+
+**Unchanged.** vmmd still checks the kernel and base a template was captured
+with on every restore (ADR-510). A template is written once under its own key,
+in a tree only vmmd writes.
+
+## Amendment 14 (2026-12-27): a small Run starts on a full CPU
+
+The default Run has a quarter of a CPU. Its first moments (reading the restored
+memory, starting the interpreter, running a short script) are all CPU work, so
+the quota stretched a Run that needs 0.2 s of CPU to over a second. Apps already
+get a start-up boost; Runs did not, because the boost ended at an app's
+readiness check and a Run has none.
+
+**Decision.**
+
+1. A Run below one CPU may use one full CPU while its VM starts and for one
+   second after (`ExecutionStartupCPUBoost` in `pkg/api/limits.go`): from the
+   end of a restore, or from the start of a cold VM, whose guest boots in that
+   time. vmmd then puts the Run's own quota back, and kills the VM if it cannot.
+2. schedd decides and asks for it (`startup_cpu_boost` on `RestoreExecution`),
+   and books the extra CPU in the node ledger for 5 s. The ledger's CPU count
+   steers placement and refuses nothing, as for apps.
+3. Off by default: `faas_code_runs_startup_cpu_boost` on compute nodes
+   (`FAAS_EXECUTION_STARTUP_CPU_BOOST` on schedd). A vmmd without the field
+   ignores it.
+4. Only disposable Runs get it. Sandbox sessions, agent runs, data repair and
+   template captures keep their quotas.
+
+**Billing is unchanged**: memory times running seconds, with no CPU charge. A
+short Run can finish within one billed second instead of two, which lowers its
+price.
+
+**Evidence.** AWS nested-KVM test box, 2026-12-27: a one-line node24 Run, 256 MB,
+ten runs per row, median admission to finish. The box was shared, so compare the
+rows, not the absolute times.
+
+| Run | No boost | 1 s | 1.5 s | 2 s | Full-CPU Run |
+|---|---|---|---|---|---|
+| 250 millicores, restored | 2,323 ms | 1,228 ms | - | - | 1,273 ms |
+| 250 millicores, cold boot | 3,546 ms | 1,767 ms | 1,894 ms | 1,799 ms | 1,895 ms |
+
+CPU time stayed at about 0.2 s in every row, and the restored Run went from two
+billed seconds to one. `TestSourceNetworkAllowlistMetal` watches `cpu.max` on
+the host and shows a Run going back to its quarter while its code still runs,
+restored and cold; the leak check was clean. The merged code with the final
+one-second boost passed the same test and leak check on 2026-12-28, and the
+production switch followed.

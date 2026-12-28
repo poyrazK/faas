@@ -78,6 +78,9 @@ type ExecutionRestoreRequest struct {
 	// integration grant and are never copied into the guest request or manifest.
 	LeaseToken             string   `json:"-"`
 	OutboundIntegrationIDs []string `json:"-"`
+	// NetworkAllow holds the domain names an allowlist Run may reach
+	// (ADR-20261224160000); it is set exactly when NetworkMode is allowlist.
+	NetworkAllow []string
 	// Machine fields are resolved by the scheduler from the immutable runtime
 	// snapshot catalog. They are payload-free and are forwarded only to vmmd's
 	// dedicated RestoreExecution RPC.
@@ -88,6 +91,9 @@ type ExecutionRestoreRequest struct {
 	VcpuCount     int
 	MemSizeMiB    int
 	CPUMillicores int
+	// StartupCPUBoost asks vmmd for one full CPU while the Run starts and
+	// shortly after (ADR-171 amendment 14).
+	StartupCPUBoost bool
 }
 
 // ExecutionPayload stays opaque to the coordinator. The future vmmd adapter
@@ -481,6 +487,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 	var resolveErr error
 	if c.claimResolver != nil {
 		request, resolveErr = c.claimResolver.ResolveExecutionClaim(workCtx, claim)
+		c.observeExecutionPhase(claim.Runtime, "resolve", restoreStarted)
 	}
 	if resolveErr != nil {
 		c.observeExecutionPhase(claim.Runtime, "restore", restoreStarted)
@@ -530,7 +537,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())
 	}
-	startPath := executionStartPath(request)
+	startPath := executionStartPath(request, session)
 	c.observeExecutionRestore(claim.Runtime, startPath, restoreStarted)
 
 	markAt := c.now().UTC()
@@ -800,14 +807,21 @@ func (c *ExecutionCoordinator) observeExecutionPhase(runtime api.ExecutionRuntim
 	c.metrics.ObserveExecutionPhase(string(runtime), phase, c.now().Sub(started))
 }
 
-// executionStartPath is the start path a restore request takes: the claim
-// resolver attaches a template snapshot, or none for a cold boot. The Run
-// records it (ADR-171 amendment 6) and the restore histogram is labelled by it.
-func executionStartPath(request ExecutionRestoreRequest) api.ExecutionStartPath {
-	if request.Snapshot.StorageKey != "" {
-		return api.ExecutionStartPathTemplate
+// coldBootReporter is a session that knows its guest cold booted.
+type coldBootReporter interface{ coldBooted() bool }
+
+// executionStartPath is the start path a Run took: a template only when the
+// claim resolver attached one and the session does not report a cold boot
+// instead. The Run records it (ADR-171 amendment 6) and the restore histogram
+// is labelled by it.
+func executionStartPath(request ExecutionRestoreRequest, session ExecutionSession) api.ExecutionStartPath {
+	if request.Snapshot.StorageKey == "" {
+		return api.ExecutionStartPathColdBoot
 	}
-	return api.ExecutionStartPathColdBoot
+	if reporter, ok := session.(coldBootReporter); ok && reporter.coldBooted() {
+		return api.ExecutionStartPathColdBoot
+	}
+	return api.ExecutionStartPathTemplate
 }
 
 // observeExecutionRestore records which start path a successful restore took.

@@ -50,6 +50,11 @@ func TestClassify(t *testing.T) {
 		{"POST /v1/apps/{slug}/event-recoveries", api.AgentApprovalProduction, TargetApp},
 		{"PUT /v1/apps/{slug}/consumers/{consumer_id}/spend-cap", api.AgentApprovalBilling, TargetNone},
 		{"PUT /v1/billing/budgets/{id}", api.AgentApprovalBilling, TargetNone},
+		// ADR-20261223121730: AI evaluation writes ask; estimates do not.
+		{"POST /v1/apps/{slug}/ai-development/tokens", api.AgentApprovalCredentials, TargetNone},
+		{"POST /v1/apps/{slug}/ai-rollouts", api.AgentApprovalProduction, TargetApp},
+		{"POST /v1/apps/{slug}/ai-rollouts/{rollout}/decision", api.AgentApprovalProduction, TargetApp},
+		{"POST /v1/outbound/ai-routes/{route}/comparisons", api.AgentApprovalProduction, TargetNone},
 		// ADR-20261119190000: experiment start/ship, workflow publish, schema versions and registration.
 		{"POST /v1/projects/{slug}/environments/{environment}/experiments/{key}/start", api.AgentApprovalProduction, TargetNone},
 		{"POST /v1/projects/{slug}/environments/{environment}/experiments/{key}/ship", api.AgentApprovalProduction, TargetNone},
@@ -88,6 +93,10 @@ func TestClassify(t *testing.T) {
 		{"PATCH /v1/account/plan", api.AgentApprovalBilling, TargetNone},
 		{"PATCH /v1/orgs/{slug}/plan", api.AgentApprovalBilling, TargetNone},
 		{"POST /v1/sandbox-tools/{name}/grants", api.AgentApprovalBilling, TargetNone},
+		{"PUT /v1/sandbox-tools/{name}/spend-cap", api.AgentApprovalBilling, TargetNone},
+		{"DELETE /v1/sandbox-tools/{name}/spend-cap", api.AgentApprovalBilling, TargetNone},
+		{"PUT /v1/sandbox-tool-statements/billing-policy", api.AgentApprovalBilling, TargetNone},
+		{"DELETE /v1/sandbox-tool-statements/billing-policy", api.AgentApprovalBilling, TargetNone},
 		{"POST /v1/billing/cancel", api.AgentApprovalBilling, TargetNone},
 		{"PUT /v1/orgs/{slug}/billing/email", api.AgentApprovalBilling, TargetNone},
 		{"PUT /v1/account/billing-connections/{provider}", api.AgentApprovalBilling, TargetNone},

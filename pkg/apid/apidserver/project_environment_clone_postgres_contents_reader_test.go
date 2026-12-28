@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -145,9 +145,9 @@ func TestPGClonePostgresContentsOwnedReaderCapturesSelectedAndRecoversWithoutSou
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated, _ := age.GenerateX25519Identity()
-	setSecretRecipient = func() *age.X25519Recipient { return rotated.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{rotated, x.identity} }
+	rotated, _ := agekey.GenerateClassicIdentity()
+	setSecretRecipient = func() *agekey.Recipient { return rotated.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{rotated, x.identity} }
 	checks := f.p.placementChecks
 	f.source, f.cfg = capturedProjectEnvironmentDatabasePlan{}, copycontents.Config{}
 	x.f.srv.managedPostgres = nil

@@ -204,6 +204,9 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 	if len(timeouts) != 2 {
 		t.Fatalf("terminal starts = %d, want 2", len(timeouts))
 	}
+	if start.limit != 5*time.Minute {
+		t.Errorf("terminal limit = %s", start.limit)
+	}
 	if initial, negotiated := <-timeouts, <-timeouts; initial != 1_500_000 || negotiated != 300_000 {
 		t.Fatalf("terminal timeouts = %d then %d", initial, negotiated)
 	}
@@ -231,5 +234,30 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 		}
 	default:
 		t.Error("no input reached the sandbox")
+	}
+}
+
+// TestSandboxTerminalTimeLimit: a terminal the plan's limit stopped says so.
+func TestSandboxTerminalTimeLimit(t *testing.T) {
+	for _, timedOut := range []bool{true, false} {
+		exit := 1
+		out := sandboxproto.ExecOutput{Command: sandboxproto.Command{TTY: true, ExitCode: &exit, TimedOut: timedOut}}
+		terminal := &sandboxTerminal{}
+		code, err := followSandboxTerminal(context.Background(), terminal, out, &bytes.Buffer{})
+		if want := sandboxCommandExitCode(1, 0, timedOut); err != nil || code != want {
+			t.Errorf("timed out %t: code %d %v, want %d", timedOut, code, err, want)
+		}
+		if strings.Contains(terminal.exitedNote(), "time limit") != timedOut {
+			t.Errorf("timed out %t: said %q", timedOut, terminal.exitedNote())
+		}
+	}
+}
+
+func TestSandboxTerminalDetachedNote(t *testing.T) {
+	if note := (&sandboxTerminal{}).detachedNote(); !strings.Contains(note, "still running") {
+		t.Errorf("session terminal: %q", note)
+	}
+	if note := (&sandboxTerminal{reconnect: "x"}).detachedNote(); strings.Contains(note, "still running") {
+		t.Errorf("handoff terminal: %q", note)
 	}
 }

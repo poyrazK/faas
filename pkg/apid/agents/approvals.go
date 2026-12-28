@@ -79,6 +79,7 @@ func decidedBy(r *http.Request) string {
 
 func approvalJSON(a agentstore.Approval, now time.Time) api.AgentRunApproval {
 	return api.AgentRunApproval{ID: a.ID, RunID: a.RunID, Tool: a.Tool, ArgumentsSHA256: a.ArgumentsSHA256,
-		ArgumentsSummary: a.ArgumentsSummary, Reason: a.Reason, State: a.State(now), Note: a.Note, CreatedAt: a.CreatedAt,
+		ArgumentsSummary: a.ArgumentsSummary, ArgumentsIncomplete: api.AgentRunArgumentsIncomplete(a.ArgumentsSummary, a.ArgumentsSHA256),
+		Reason: a.Reason, State: a.State(now), Note: a.Note, CreatedAt: a.CreatedAt,
 		ExpiresAt: a.ExpiresAt, DecidedAt: a.DecidedAt}
 }

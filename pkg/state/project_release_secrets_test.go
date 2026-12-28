@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -28,7 +28,7 @@ func testProjectReleaseSecrets(t *testing.T, factory func(*testing.T) Store) {
 			app, err := store.CreateApp(ctx, App{AccountID: account.ID, ProjectID: project.ID, Slug: "secrets-api", WorkloadName: "api", WorkloadClass: WorkloadClassHTTP, Manifest: AppManifest{RevisionPinTTLSeconds: 3600}})
 			mustReleaseSecret(t, err)
 			mustReleaseSecret(t, store.UpsertAppEnvInScope(ctx, account.ID, app.ID, "production", "MODE", "old-mode"))
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			mustReleaseSecret(t, err)
 			oldCipher, err := secretbox.SealOne(identity.Recipient(), "TOKEN", "old-private-value", 4096)
 			mustReleaseSecret(t, err)
@@ -222,7 +222,7 @@ func testProjectReleaseSecrets(t *testing.T, factory func(*testing.T) Store) {
 			}
 			if outcome == "rekey_rollback" {
 				previous := identity
-				identity, err = age.GenerateX25519Identity()
+				identity, err = agekey.GenerateClassicIdentity()
 				mustReleaseSecret(t, err)
 				rekey := store.(SecretRekeyStore)
 				docs, err := rekey.ListSecretRekeyDocuments(ctx, identity.Recipient().String(), "", 100)

@@ -39,10 +39,20 @@ type ExecutionTemplatePublisher struct {
 	store    state.RuntimeSnapshotStore
 	backend  storage.StorageBackend
 	capturer ExecutionTemplateCapturer
+	checks   *RuntimeSnapshotVerificationCache
 }
 
 func NewExecutionTemplatePublisher(store state.RuntimeSnapshotStore, backend storage.StorageBackend, capturer ExecutionTemplateCapturer) *ExecutionTemplatePublisher {
-	return &ExecutionTemplatePublisher{store: store, backend: backend, capturer: capturer}
+	return &ExecutionTemplatePublisher{store: store, backend: backend, capturer: capturer, checks: NewRuntimeSnapshotVerificationCache(backend)}
+}
+
+// WithVerificationCache shares the publisher's full template checks with the
+// claims that restore those templates. The cache must read the same backend.
+func (p *ExecutionTemplatePublisher) WithVerificationCache(checks *RuntimeSnapshotVerificationCache) *ExecutionTemplatePublisher {
+	if checks != nil {
+		p.checks = checks
+	}
+	return p
 }
 
 // Ensure is idempotent for a verified ready identity. A retirement is never
@@ -56,14 +66,14 @@ func (p *ExecutionTemplatePublisher) Ensure(ctx context.Context, spec ExecutionT
 	if err := ctx.Err(); err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	shape := api.ExecutionSnapshotShape{Profile: spec.Identity.Profile, Runtime: spec.Identity.Runtime, MemoryMB: spec.Identity.MemoryMB, EphemeralDiskMB: spec.Identity.EphemeralDiskMB}
-	if uuid.Validate(spec.AccountID) != nil || spec.NodeID == "" || spec.Identity.FormatVersion != 2 || !strings.HasPrefix(spec.Artifacts.BaseKey, "base/") || !strings.HasPrefix(spec.Artifacts.LayerKey, "layers/run-") {
+	shape := api.ExecutionSnapshotShape{Profile: spec.Identity.Profile, Runtime: spec.Identity.Runtime, MemoryMB: spec.Identity.MemoryMB, EphemeralDiskMB: spec.Identity.EphemeralDiskMB, Networked: spec.Identity.Networked()}
+	if uuid.Validate(spec.AccountID) != nil || spec.NodeID == "" || !bundledRuntimeSnapshotFormat(spec.Identity.FormatVersion) || !strings.HasPrefix(spec.Artifacts.BaseKey, "base/") || !strings.HasPrefix(spec.Artifacts.LayerKey, "layers/run-") {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotInvalid
 	}
 	if err := spec.Artifacts.validate(spec.Identity.Runtime, shape); err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	want := RuntimeSnapshotRequest{FCVersion: spec.Artifacts.FCVersion, Shape: shape, Architecture: spec.Artifacts.Architecture, KernelDigest: spec.Artifacts.KernelDigest, GuestExecutorDigest: spec.Artifacts.GuestExecutorDigest, BaseImageDigest: spec.Artifacts.BaseImageDigest, FormatVersion: 2, NodeID: spec.Identity.NodeID}.Identity()
+	want := RuntimeSnapshotRequest{FCVersion: spec.Artifacts.FCVersion, Shape: shape, Architecture: spec.Artifacts.Architecture, KernelDigest: spec.Artifacts.KernelDigest, GuestExecutorDigest: spec.Artifacts.GuestExecutorDigest, BaseImageDigest: spec.Artifacts.BaseImageDigest, FormatVersion: RuntimeSnapshotFormat(shape), NodeID: spec.Identity.NodeID}.Identity()
 	if !want.equal(spec.Identity) || (spec.Identity.NodeID != "" && spec.Identity.NodeID != spec.NodeID) {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotInvalid
 	}
@@ -91,7 +101,8 @@ func (p *ExecutionTemplatePublisher) Ensure(ctx context.Context, spec ExecutionT
 		return p.capturer.RetireExecutionTemplate(cleanup, capture)
 	}
 	entry := RuntimeSnapshot{Identity: spec.Identity, StorageKey: capture.Snapshot.StorageKey, MemBytes: capture.Snapshot.MemBytes, VMStateBytes: capture.VMStateBytes, Sanitized: true, PayloadFree: true, State: RuntimeSnapshotReady, CreatedAt: time.Now().UTC()}
-	if !capture.Snapshot.Networkless || capture.Snapshot.FCVersion != spec.Artifacts.FCVersion {
+	// A vmmd from before networked templates answers with a networkless one.
+	if capture.Snapshot.Networkless == spec.Identity.Networked() || capture.Snapshot.FCVersion != spec.Artifacts.FCVersion {
 		return RuntimeSnapshot{}, errors.Join(ErrRuntimeSnapshotInvalid, retire())
 	}
 	entry.SnapshotDigest, err = RuntimeSnapshotBundleDigest(ctx, p.backend, entry)
@@ -130,7 +141,7 @@ func (p *ExecutionTemplatePublisher) existing(ctx context.Context, key string) (
 	if entry.State != RuntimeSnapshotReady {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotConflict
 	}
-	if err := NewStorageRuntimeSnapshotVerifier(p.backend).VerifyRuntimeSnapshot(ctx, entry); err != nil {
+	if err := p.checks.Reverify(ctx, entry); err != nil {
 		return RuntimeSnapshot{}, err
 	}
 	return entry, nil

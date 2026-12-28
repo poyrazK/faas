@@ -490,6 +490,10 @@ func TestIsLongWaitRequest(t *testing.T) {
 		{http.MethodPost, "/v1/orgs/acme/projects/shop/environments/try/branch/reset", true},
 		{http.MethodPost, "/v1/projects/shop/environments/try/branch/extend", false},
 		{http.MethodGet, "/v1/projects/shop/environments/try/branch", false},
+		{http.MethodPost, "/v1/sandbox-tools/analyze/calls", true},
+		{http.MethodGet, "/v1/sandbox-tools/analyze/calls/c1", true},
+		{http.MethodGet, "/v1/sandbox-tools/analyze/calls", false},
+		{http.MethodPost, "/v1/sandbox-tools", false},
 		// Handlers with their own longer timeouts that the 5 s default cut.
 		{http.MethodPost, "/v1/notification-channels/c1/test", true},
 		{http.MethodPost, "/v1/apps/demo/alert-presets/latency/test", true},

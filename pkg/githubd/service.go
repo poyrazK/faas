@@ -164,10 +164,16 @@ type WritePreviewDestroyComment = WritePreviewDestroyCommentFunc
 // silently downgrading to full fan-out.
 type Service struct {
 	DeliveryTargets DeliveryTargetStore
+	// AgentContexts requests syncs of context packages that follow a branch
+	// (ADR-20261218233807 amendment 10); nil requests none.
+	AgentContexts AgentContextSyncs
 	// eventAccountID is set only on a delivery-local copy during account fan-out.
 	eventAccountID string
 	Log            *slog.Logger
 	IssueCallbacks state.IssueTrackerCallbackStore
+	// AgentComments reads who wrote a comment for an agent; without it such
+	// comments start nothing.
+	AgentComments  AgentCommentClient
 	RepairComments interface {
 		Enqueue(context.Context, githubrepair.Comment) error
 	}
@@ -243,6 +249,9 @@ type Service struct {
 	// AutomationEvents forwards pull_request deliveries to apid as
 	// gregale.github events (ADR-20261027090010 §9); nil forwards none.
 	AutomationEvents AutomationEventPublisher
+	// SandboxJobEvents hands apid the pushes and the requests to run a Check
+	// again that start sandbox jobs (ADR-20261223224611); nil ignores them.
+	SandboxJobEvents AutomationEventPublisher
 	// PullRequestBranches asks apid for branch-backed PR previews
 	// (ADR-20261113121342); nil keeps every pull request on app previews.
 	PullRequestBranches PullRequestBranchClient
@@ -304,7 +313,11 @@ func unprocessableWebhook(err error) error {
 func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body []byte) error {
 	switch eventType {
 	case "issue_comment":
-		return s.handleRepairComment(ctx, body)
+		// A comment is a repair command, a request to an agent, or neither.
+		if err := s.handleRepairComment(ctx, body); err != nil {
+			return err
+		}
+		return s.handleAgentComment(ctx, body)
 	case "issues":
 		return s.handleIssueCallback(ctx, body)
 	case "push":
@@ -314,6 +327,13 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 		}
 		if event.Installation.ID <= 0 {
 			return unprocessableWebhook(errors.New("githubd: push missing installation.id"))
+		}
+		if err := s.syncAgentContextsForPush(ctx, event); err != nil {
+			return err
+		}
+		// Jobs come first: a push that deploys nothing ends in an error.
+		if err := s.forwardSandboxJobPush(ctx, event); err != nil {
+			return err
 		}
 		_, err = s.HandlePushRequest(ctx, body)
 		return err
@@ -332,6 +352,9 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 		}
 		if event.Installation.ID <= 0 {
 			return unprocessableWebhook(errors.New("githubd: pull_request missing installation.id"))
+		}
+		if err := s.syncAgentContextsForPullRequest(ctx, event); err != nil {
+			return err
 		}
 		_, err = s.handlePullRequest(ctx, body)
 		return err
@@ -1634,6 +1657,10 @@ const (
 // details link opens the preview app's dashboard page, whose app menu
 // tears the preview environment down.
 func previewCommentBody(marker, previewSlug, previewURL, commitSHA, status, detail string) string {
+	if previewURL == "" {
+		return fmt.Sprintf("%s\n### Gregale preview — %s\n\n%s\n\n[Preview details and teardown](%s)\n\nCommit: `%s`",
+			marker, status, detail, DashboardAppURL(previewSlug), commitSHA)
+	}
 	return fmt.Sprintf("%s\n### Gregale preview — %s\n\n%s\n\n[Open preview](%s) · [Preview details and teardown](%s)\n\nCommit: `%s`",
 		marker, status, detail, previewURL, DashboardAppURL(previewSlug), commitSHA)
 }
@@ -2420,6 +2447,9 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 	//     only wire WritePreviewDestroyComment retain the original
 	//     close-only destroy hint as a compatibility fallback.
 	previewURL := "https://" + previewHostnameForSlug(previewSlugVal)
+	if parentApp.Type == state.AppTypeAgents {
+		previewURL = "" // nothing answers (ADR-20261223120000 §9)
+	}
 	if s.WritePreviewCommentForInstallation != nil {
 		marker := previewCommentMarker(previewSlugVal)
 		status, detail := "queued", previewCommentQueued

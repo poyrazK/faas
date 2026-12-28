@@ -42,6 +42,56 @@
       notify: grub rebuild
 
 
+# Gather Data Sampling ("Downfall", CVE-2022-40982) lets one guest read
+# vector-register data another guest left on the same core. Ubuntu builds its
+# 7.0 kernel without CONFIG_MITIGATION_GDS, so on an affected Intel CPU the
+# kernel leaves the microcode fix off unless gather_data_sampling=force asks
+# for it. The flag is written only where the kernel reports plain "Vulnerable"
+# (or the fix already on), which means the microcode has the fix: without it
+# the same flag would turn AVX off, and snapshots taken with AVX would not
+# restore. AMD and unaffected CPUs report "Not affected" and get no flag.
+# It takes effect at the next boot: kernel_patch_reboot.yml does that behind a
+# drain (docs/runbooks/host-kernel-patch.md).
+- name: grub — read the Gather Data Sampling state
+  ansible.builtin.command: cat /sys/devices/system/cpu/vulnerabilities/gather_data_sampling
+  register: grub_gds_state
+  changed_when: false
+  failed_when: false # kernels before 6.5 have no such file
+  check_mode: false
+
+- name: grub — turn the Gather Data Sampling fix on at boot
+  ansible.builtin.copy:
+    dest: /etc/default/grub.d/60-faas-gds.cfg
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by the grub role: CVE-2022-40982, off by default in this kernel.
+      GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX gather_data_sampling=force"
+  when: grub_gds_state.stdout | trim in grub_gds_microcode_states
+
+- name: grub — drop the Gather Data Sampling flag where the microcode lacks the fix
+  ansible.builtin.file:
+    path: /etc/default/grub.d/60-faas-gds.cfg
+    state: absent
+  when: grub_gds_state.stdout | trim not in grub_gds_microcode_states
+
+# Compared with the generated menu rather than notified: handlers are skipped
+# when a later task fails, and the next run would see nothing left to change.
+- name: grub — rebuild the boot menu when it does not match the flag
+  ansible.builtin.shell: |
+    set -euo pipefail
+    want=0; have=0
+    if test -f /etc/default/grub.d/60-faas-gds.cfg; then want=1; fi
+    if grep -q 'gather_data_sampling=force' /boot/grub/grub.cfg; then have=1; fi
+    if test "$want" = "$have"; then exit 0; fi
+    update-grub
+    echo rebuilt
+  args:
+    executable: /bin/bash
+  register: grub_gds_menu
+  changed_when: "'rebuilt' in grub_gds_menu.stdout"
+
 - name: "grub — sysctl: disable unprivileged user namespaces (spec §11)"
   ansible.builtin.copy:
     dest: /etc/sysctl.d/99-faas.conf

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
@@ -33,13 +33,13 @@ func TestSlackOAuthDashboardAndSignedCallbacksPostgres(t *testing.T) {
 	app := apidserver.SeedPGApp(t, e, "slack-install")
 	dep := apidserver.IssueSeedDeployment(t, e, app, 1)
 	st := state.NewPgStore(*e.Pool())
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient, oldIdentities := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIdentities })
 	cfg := issueslack.OAuthConfig{ClientID: "123.456", ClientSecret: strings.Repeat("c", 32), RedirectURI: "https://gregale.example/oauth/slack/callback", SlackAppID: "A0123456789", SigningSecret: strings.Repeat("a", 32)}
 	exchanges := 0
@@ -194,7 +194,7 @@ func TestSlackOAuthDashboardAndSignedCallbacksPostgres(t *testing.T) {
 	if ingest.Code != 202 {
 		t.Fatal(ingest.Code)
 	}
-	worker := issueslack.Worker{Store: st, Client: client, OpenToken: func(b []byte) (string, error) { return issueslack.OpenToken([]*age.X25519Identity{identity}, b) }, DashboardBase: "https://gregale.example"}
+	worker := issueslack.Worker{Store: st, Client: client, OpenToken: func(b []byte) (string, error) { return issueslack.OpenToken([]*agekey.Identity{identity}, b) }, DashboardBase: "https://gregale.example"}
 	if ok, e := worker.Step(t.Context()); e != nil || !ok {
 		t.Fatal(ok, e)
 	}

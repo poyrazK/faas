@@ -23,6 +23,7 @@ import (
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -84,7 +85,7 @@ func (l *Loop) tendCrashCaptures(ctx context.Context, now time.Time) {
 	l.stageCrashCaptures(ctx, be, identities, now)
 }
 
-func (l *Loop) encryptCrashCaptures(ctx context.Context, be storage.StorageBackend, identities []*age.X25519Identity, now time.Time) {
+func (l *Loop) encryptCrashCaptures(ctx context.Context, be storage.StorageBackend, identities []*agekey.Identity, now time.Time) {
 	due, err := l.store.CrashCapturesToEncrypt(ctx, now, crashCaptureCryptoBatch)
 	if err != nil {
 		l.log.Warn("imaged: crash capture encrypt list", "err", err)
@@ -151,7 +152,7 @@ func (l *Loop) purgeCrashCapture(ctx context.Context, be storage.StorageBackend,
 	}
 }
 
-func (l *Loop) stageCrashCaptures(ctx context.Context, be storage.StorageBackend, identities []*age.X25519Identity, now time.Time) {
+func (l *Loop) stageCrashCaptures(ctx context.Context, be storage.StorageBackend, identities []*agekey.Identity, now time.Time) {
 	due, err := l.store.CrashCapturesToStage(ctx, now, crashCaptureCryptoBatch)
 	if err != nil || len(due) == 0 {
 		if err != nil {
@@ -180,12 +181,12 @@ func (l *Loop) stageCrashCaptures(ctx context.Context, be storage.StorageBackend
 // encryptCrashCapture writes the encrypted twin of every object and returns
 // the capture's identity sealed to recipient. Memory and vmstate must exist;
 // the private drive and backing identity are optional.
-func encryptCrashCapture(ctx context.Context, be storage.StorageBackend, recipient *age.X25519Recipient, capture state.CrashCapture) ([]byte, error) {
+func encryptCrashCapture(ctx context.Context, be storage.StorageBackend, recipient *agekey.Recipient, capture state.CrashCapture) ([]byte, error) {
 	keys := crashCaptureKeys(capture)
 	if len(keys) < 2 {
 		return nil, errors.New("crash capture has no storage keys")
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return nil, fmt.Errorf("generate capture key: %w", err)
 	}
@@ -203,7 +204,7 @@ func encryptCrashCapture(ctx context.Context, be storage.StorageBackend, recipie
 
 // decryptCrashCapture restores every plaintext object from its encrypted
 // twin. An optional object that was never there has no twin.
-func decryptCrashCapture(ctx context.Context, be storage.StorageBackend, identities []*age.X25519Identity, capture state.CrashCapture) error {
+func decryptCrashCapture(ctx context.Context, be storage.StorageBackend, identities []*agekey.Identity, capture state.CrashCapture) error {
 	// crashcrypt owns the capture key format (the same namespace and bound
 	// as crashCaptureNamespace and crashCaptureSealedKeyMax).
 	identity, err := crashcrypt.OpenKey(identities, capture.ID, capture.SealedKey)

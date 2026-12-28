@@ -133,11 +133,32 @@ func (c *RealtimeConfig) EndpointsFor(app, defaultApp string) ([]RealtimeEndpoin
 	return out, true
 }
 
+// Targets reports whether a deploy of app applies the trigger. A realtime
+// trigger that names no app belongs to the app being deployed.
+func (t Trigger) Targets(app string) bool {
+	return t.App == app || t.App == "" && t.Kind == TriggerKindRealtime
+}
+
 func (e RealtimeEndpoint) app(defaultApp string) string {
 	if e.App != "" {
 		return e.App
 	}
 	return defaultApp
+}
+
+// AppRequiredForRealtimeTriggers refuses realtime triggers that name no app.
+// Project deploys apply no triggers from a manifest, so they call it and such
+// a trigger is never dropped silently.
+func (m *Manifest) AppRequiredForRealtimeTriggers() error {
+	if m == nil {
+		return nil
+	}
+	for i, t := range m.Triggers {
+		if t.Kind == TriggerKindRealtime && t.App == "" {
+			return fmt.Errorf("trigger[%d]: realtime trigger %q names no app, so only `gregale deploy` of its own folder creates it", i, t.Slug)
+		}
+	}
+	return nil
 }
 
 // validateRealtime checks the realtime section and the realtime triggers
@@ -172,7 +193,11 @@ func (m *Manifest) validateRealtime() error {
 			continue
 		}
 		if !declared[t.App+"/"+ref] && !declared["/"+ref] {
-			return fmt.Errorf("trigger[%d]: endpoint %q is not declared under realtime.endpoints for app %s", i, ref, t.App)
+			owner := "app " + t.App
+			if t.App == "" {
+				owner = "the deployed app; name the endpoint's app on the trigger too"
+			}
+			return fmt.Errorf("trigger[%d]: endpoint %q is not declared under realtime.endpoints for %s", i, ref, owner)
 		}
 	}
 	return nil

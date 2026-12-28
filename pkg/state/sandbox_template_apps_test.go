@@ -73,3 +73,41 @@ func TestSandboxTemplateAppsHaveTheirOwnPool(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261223120000 §6 — the build apps of agent images have a pool of
+// their own beside the account's sandbox templates.
+func TestAgentImageAppsHaveTheirOwnPool(t *testing.T) {
+	for name, open := range map[string]func(t *testing.T) Store{
+		"mem": func(*testing.T) Store { return NewMemStore() },
+		"pg":  func(t *testing.T) Store { return newPgStore(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, ctx := open(t), context.Background()
+			acct, err := s.CreateAccount(ctx, "aim-"+uuid.NewString()[:8]+"@example.com", api.PlanHobby)
+			if err != nil {
+				t.Fatal(err)
+			}
+			limits := api.MustLimitsFor(api.PlanHobby)
+			create := func(kind string) error {
+				_, err := s.CreateAppIfUnderQuota(ctx, App{AccountID: acct.ID, Slug: "sbt-" + uuid.NewString()[:12], Status: AppActive,
+					SandboxTemplate: true, WorkloadClass: WorkloadClassJob, ManagedKind: kind}, limits)
+				return err
+			}
+			limit := api.AgentImagesPerAccount[api.PlanHobby.PlanIndex()]
+			for i := range limit {
+				if err := create(AppManagedKindAgentImage); err != nil {
+					t.Fatalf("image app %d: %v", i, err)
+				}
+			}
+			var qe *QuotaError
+			if err := create(AppManagedKindAgentImage); !errors.As(err, &qe) || qe.Kind != QuotaErrorKindAgentImages || qe.Limit != limit || qe.Observed != limit {
+				t.Fatalf("image app past the pool = %v", err)
+			}
+			for i := range api.SandboxTemplatesMax[api.PlanHobby.PlanIndex()] {
+				if err := create(""); err != nil {
+					t.Fatalf("sandbox template %d after the image pool filled: %v", i, err)
+				}
+			}
+		})
+	}
+}

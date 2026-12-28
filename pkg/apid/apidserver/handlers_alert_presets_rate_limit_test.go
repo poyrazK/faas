@@ -11,8 +11,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -24,7 +23,7 @@ func TestSendTestAlertPresetCore_RateLimitedPerAccount(t *testing.T) {
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	t.Cleanup(receiver.Close)
 
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +33,7 @@ func TestSendTestAlertPresetCore_RateLimitedPerAccount(t *testing.T) {
 	}
 	prev := *apidserver.HostIdentitiesForUnseal
 	t.Cleanup(func() { *apidserver.HostIdentitiesForUnseal = prev })
-	*apidserver.HostIdentitiesForUnseal = func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	*apidserver.HostIdentitiesForUnseal = func(context.Context) []*agekey.Identity { return []*agekey.Identity{ident} }
 
 	ctx := context.Background()
 	store := state.NewMemStore()

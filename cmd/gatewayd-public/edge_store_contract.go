@@ -37,4 +37,6 @@ var (
 	_ state.CustomDomainTLSKnownHostReader  = (*state.EdgeStore)(nil)
 	_ state.CustomDomainTLSRecentHostReader = (*state.EdgeStore)(nil)
 	_ state.APIKeyProjectLimitReader        = (*state.EdgeStore)(nil)
+	// product_mcp_route.go (ADR-20261223083954)
+	_ state.ProductMCPHostReader = (*state.EdgeStore)(nil)
 )

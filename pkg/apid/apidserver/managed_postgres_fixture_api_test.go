@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest/postgresfixture"
@@ -41,7 +41,7 @@ func TestManagedPostgresFixturePublicRotation(t *testing.T) {
 	t.Setenv("FAAS_SPOOL_ROOT", t.TempDir())
 	t.Setenv("FAAS_SCAN_SPOOL_ROOT", t.TempDir())
 	pool := pgtest.OpenMigrated(t)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,10 +78,10 @@ func TestManagedPostgresFixturePublicRotation(t *testing.T) {
 		}
 	})
 	previousRecipient, previousHMAC, previousIdentities, previousIdentity := setSecretRecipient, hostHMACKey, mfaIdentities, mfaIdentity
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	hostHMACKey = func() []byte { return hmac }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
-	mfaIdentity = func() *age.X25519Identity { return identity }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
+	mfaIdentity = func() *agekey.Identity { return identity }
 	t.Cleanup(func() {
 		setSecretRecipient = previousRecipient
 		hostHMACKey = previousHMAC

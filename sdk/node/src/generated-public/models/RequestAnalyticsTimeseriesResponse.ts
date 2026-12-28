@@ -47,7 +47,7 @@ export type RequestAnalyticsTimeseriesResponse = {
    * Included for an ungrouped series filtered to an exact route and method.
    */
   window_totals?: RequestAnalyticsWindowTotals;
-  group_by?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id';
+  group_by?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'status_class' | 'consumer_id';
   /**
    * The `status` filter the series was read with (a code or a class); absent when the series counts every status.
    */

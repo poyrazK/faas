@@ -1,8 +1,9 @@
 from typing import Literal
 
-ExecutionCapabilitiesResponseNetworkModesItem = Literal["none"]
+ExecutionCapabilitiesResponseNetworkModesItem = Literal["allowlist", "none"]
 
 EXECUTION_CAPABILITIES_RESPONSE_NETWORK_MODES_ITEM_VALUES: set[ExecutionCapabilitiesResponseNetworkModesItem] = {
+    "allowlist",
     "none",
 }
 

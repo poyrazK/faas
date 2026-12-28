@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/basicverifier"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -29,7 +28,7 @@ type VerifierReport struct {
 // that does not open is counted Failed and left; gateways in verifier mode
 // then open it with their sealed fallback, or refuse it in verifier-only
 // mode.
-func BackfillBasicAuthVerifiers(ctx context.Context, lister EdgeLister, store state.BasicAuthVerifierStore, identities []*age.X25519Identity) (VerifierReport, error) {
+func BackfillBasicAuthVerifiers(ctx context.Context, lister EdgeLister, store state.BasicAuthVerifierStore, identities []*agekey.Identity) (VerifierReport, error) {
 	var report VerifierReport
 	if lister == nil || store == nil || len(identities) == 0 {
 		return report, errors.New("sealmigrate: verifier backfill needs the store and the edge identities")
@@ -73,7 +72,7 @@ func BackfillBasicAuthVerifiers(ctx context.Context, lister EdgeLister, store st
 	}
 }
 
-func openBasicAuth(sealed []byte, identities []*age.X25519Identity) (user, pass string, ok bool) {
+func openBasicAuth(sealed []byte, identities []*agekey.Identity) (user, pass string, ok bool) {
 	ns, plaintext, err := secretbox.OpenBytesMulti(identities, sealed)
 	if err != nil || ns != api.AppPublicAuthBasicSealNamespace {
 		return "", "", false

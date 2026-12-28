@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,11 +40,11 @@ func testGuidedOAuth(t *testing.T, store state.Store) {
 	if _, err = monitor.ConfigureMCPCatalogMonitor(ctx, acct.ID, app.ID, config); err != nil {
 		t.Fatal(err)
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	exchanges := 0
 	challenge := ""
 	reconfigure := false
-	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 		exchanges++
 		if e := req.ParseForm(); e != nil {
 			t.Fatal(e)
@@ -208,9 +208,9 @@ func TestGuidedOAuthIncompatibleMetadataDoesNotCreateFlow(t *testing.T) {
 	if _, e = store.ConfigureMCPCatalogMonitor(ctx, acct.ID, app.ID, cfg); e != nil {
 		t.Fatal(e)
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	calls := 0
-	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.Method != "GET" || req.Header.Get("Authorization") != "" {
 			t.Fatal("preflight sent credentials or attempted token exchange")

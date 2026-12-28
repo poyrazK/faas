@@ -320,3 +320,24 @@ func TestFOCUSExportLimitsAndEmptyDataset(t *testing.T) {
 		t.Fatal("oversized export accepted")
 	}
 }
+
+// spec: §4.7
+func TestFOCUSExportsAICreditPacks(t *testing.T) {
+	pack := fixtureInvoice()
+	pack.ID, pack.ProviderInvoiceID = "invoice-2", "order-2"
+	pack.PeriodStart = time.Date(2026, 9, 12, 8, 0, 0, 0, time.UTC)
+	pack.PeriodEnd = pack.PeriodStart
+	pack.Details = &state.InvoiceDetails{AICreditPack: true}
+	found := false
+	for _, row := range readRecords(t, buildFixture(t, fixtureInvoice(), pack)) {
+		if row["InvoiceId"] == "order-2" {
+			found = true
+			if row["BillingPeriodStart"] != "2026-09-12T08:00:00Z" || row["BillingPeriodEnd"] != "2026-09-12T08:00:01Z" {
+				t.Fatalf("pack period = %s to %s", row["BillingPeriodStart"], row["BillingPeriodEnd"])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the credit pack is missing from the export")
+	}
+}

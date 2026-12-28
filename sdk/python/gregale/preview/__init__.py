@@ -239,6 +239,20 @@ from ._pipeline_tool_protocol import PIPELINE_TOOL_SCHEMA
 from ._stripe_webhook_protocol import STRIPE_WEBHOOK_SCHEMA
 from ._work_inbox_protocol import WORK_INBOX_SCHEMA
 from ._wrapper import FaaSClient as FaaSClient
+from .agent_context import (
+    AGENT_CONTEXT_HEADER,
+    AGENT_CONTEXT_RUN_HEADER,
+    AddedAgentContext,
+    AgentContext,
+    AgentContextError,
+    AgentContextHit,
+    AgentContextNeed,
+    AgentContextTool,
+    added_agent_context,
+    agent_context,
+    is_valid_agent_context,
+    is_valid_context_run,
+)
 from .ai_gateway import (
     AI_CALL_HEADER,
     AI_CUSTOMER_HEADER,
@@ -1181,6 +1195,18 @@ __all__ = (
     "AI_TRACE_HEADER",
     "AI_USER_HEADER",
     "AIGatewayError",
+    "AGENT_CONTEXT_HEADER",
+    "AGENT_CONTEXT_RUN_HEADER",
+    "AddedAgentContext",
+    "AgentContext",
+    "AgentContextError",
+    "AgentContextHit",
+    "AgentContextNeed",
+    "AgentContextTool",
+    "added_agent_context",
+    "agent_context",
+    "is_valid_agent_context",
+    "is_valid_context_run",
     "ai_gateway_feedback",
     "ai_gateway_headers",
     "ai_gateway_url",

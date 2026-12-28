@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/promql"
@@ -57,7 +57,7 @@ func TestMCPProtocolCustomerAlertEvaluation(t *testing.T) {
 				prom := &mcpProtocolProm{app: rule.AppID, count: tc.count, value: tc.value, sustained: tc.sustained, countErr: tc.countErr, sustainedErr: tc.sustainedErr}
 				now := time.Now().Add(11 * time.Minute)
 				dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, PromQL: prom, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, PromQL: prom, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 				stats, err := evaluator.RunOnce(t.Context())
 				if err != nil || stats.Fired != tc.fired || stats.SkippedInsufficient != tc.insufficient || stats.SkippedDegraded != tc.degraded {
 					t.Fatalf("unexpected stats: %+v %v", stats, err)

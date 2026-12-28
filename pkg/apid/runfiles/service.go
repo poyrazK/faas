@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/runfile"
 	"github.com/onebox-faas/faas/pkg/runfilestore"
@@ -27,8 +27,8 @@ type Service struct {
 	GrantTokenHash func(string) ([]byte, bool)
 	Store          state.ExecutionFileStore
 	Storage        storage.StorageBackend
-	Recipients     []*age.X25519Recipient
-	Identities     []*age.X25519Identity
+	Recipients     []*agekey.Recipient
+	Identities     []*agekey.Identity
 }
 
 func UploadID(a Access, size int64, digest string) string {

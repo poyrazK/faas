@@ -105,7 +105,8 @@ def sync_detailed(
 
      The run's state changes, tool calls, approvals, model calls and
     output volume in one order. Events hold metadata only: no prompts,
-    tool arguments, results or output text. With `Accept:
+    tool arguments, results or output text. An event with `has_content`
+    has them at `/v1/agent-runs/{id}/events/{seq}/content`. With `Accept:
     text/event-stream` the response follows the run: each event is sent
     with its `seq` as the event ID, and an `end` event closes the stream
     once the run has ended. A stream closes after 5 minutes; reconnect
@@ -152,7 +153,8 @@ def sync(
 
      The run's state changes, tool calls, approvals, model calls and
     output volume in one order. Events hold metadata only: no prompts,
-    tool arguments, results or output text. With `Accept:
+    tool arguments, results or output text. An event with `has_content`
+    has them at `/v1/agent-runs/{id}/events/{seq}/content`. With `Accept:
     text/event-stream` the response follows the run: each event is sent
     with its `seq` as the event ID, and an `end` event closes the stream
     once the run has ended. A stream closes after 5 minutes; reconnect
@@ -194,7 +196,8 @@ async def asyncio_detailed(
 
      The run's state changes, tool calls, approvals, model calls and
     output volume in one order. Events hold metadata only: no prompts,
-    tool arguments, results or output text. With `Accept:
+    tool arguments, results or output text. An event with `has_content`
+    has them at `/v1/agent-runs/{id}/events/{seq}/content`. With `Accept:
     text/event-stream` the response follows the run: each event is sent
     with its `seq` as the event ID, and an `end` event closes the stream
     once the run has ended. A stream closes after 5 minutes; reconnect
@@ -239,7 +242,8 @@ async def asyncio(
 
      The run's state changes, tool calls, approvals, model calls and
     output volume in one order. Events hold metadata only: no prompts,
-    tool arguments, results or output text. With `Accept:
+    tool arguments, results or output text. An event with `has_content`
+    has them at `/v1/agent-runs/{id}/events/{seq}/content`. With `Accept:
     text/event-stream` the response follows the run: each event is sent
     with its `seq` as the event ID, and an `end` event closes the stream
     once the run has ended. A stream closes after 5 minutes; reconnect

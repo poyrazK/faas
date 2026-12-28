@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -109,6 +110,9 @@ type AgentRunAdmission struct {
 	ContextDepsKey string
 	// ContextPkgKey is the context's package image (ADR-20261218233807 §2).
 	ContextPkgKey string
+	// ImageKey is the agent's own image (ADR-20261223120000 §6); empty: the
+	// preset. Such a run cold boots.
+	ImageKey string
 	// PauseDuringModelCalls is the version's model-wait pause opt-in.
 	PauseDuringModelCalls bool
 	// HistoryPeakMB is the version's p95 private peak (ADR-20261027090015
@@ -117,6 +121,10 @@ type AgentRunAdmission struct {
 	// DeadlineSec is the seller's timeout when the run's timeout_sec is a
 	// guest ceiling above it (ADR-20261027090016 amendment 3); 0: none.
 	DeadlineSec int
+	// Attempt is the run's attempt, from 1; 0 reads as the first. AvoidNodeID
+	// is where the last one was lost (ADR-20261224110000); empty: none.
+	Attempt     int
+	AvoidNodeID string
 }
 
 // AgentRunRelay is the placement data vmmd mints a run's relay assertion
@@ -196,6 +204,8 @@ type AgentRunner struct {
 	// snapMu. cfg.SandboxSnapshotStore, if set, keeps them over a restart.
 	sandboxSnaps     map[sandboxSnapshotShape]sandboxSnapshot
 	sandboxCapturing map[sandboxSnapshotShape]bool
+	// sandboxCaptureFailed is when a shape's last capture failed.
+	sandboxCaptureFailed map[sandboxSnapshotShape]time.Time
 }
 
 // NewAgentRunner returns a runner, or ErrAgentRunsDisabled when the config
@@ -225,7 +235,8 @@ func NewAgentRunner(engine *Engine, router agentRunRouter, cfg AgentRunConfig) (
 	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool, basePool: basePool,
 		prewarmSalt: uuid.NewString(),
 		snapshots:   map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
-		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{}}, nil
+		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{},
+		sandboxCaptureFailed: map[sandboxSnapshotShape]time.Time{}}, nil
 }
 
 // Run admits one agent run, streams it on the chosen node's vmmd, and
@@ -236,8 +247,7 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	if err := a.validate(); err != nil {
 		return agentrunproto.Result{}, err
 	}
-	placement, release, err := r.admit(ctx, Request{Instance: AgentRunInstanceID(a.RunID), Plan: a.Plan, RAMMB: a.RAMMB,
-		VCPU: a.VCPU, CPUMillicores: a.CPUMillicores, AgentPeakMB: max(a.HistoryPeakMB, 0)})
+	placement, release, err := r.admitRun(ctx, a)
 	if err != nil {
 		return agentrunproto.Result{}, err
 	}
@@ -256,10 +266,11 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	spec := AgentRunSpec{Instance: placement.Instance, AccountID: a.AccountID, Plan: a.Plan, BaseKey: r.cfg.BaseKey,
 		LayerKey: r.cfg.LayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Relay: a.Relay,
 		InputKey: a.InputKey, ContextSrcKey: a.ContextSrcKey, ContextDepsKey: a.ContextDepsKey, ContextPkgKey: a.ContextPkgKey,
+		ImageKey: a.ImageKey,
 		Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
-	if spec.ContextSrcKey != "" {
-		// Preset snapshots carry no context drives yet, so a run with a
-		// context cold boots (ADR-20261027090019 §3). Sending the snapshot
+	if spec.ContextSrcKey != "" || spec.ImageKey != "" {
+		// Preset snapshots carry no context drives yet and hold the preset's
+		// layer, so a run with a context or an image of its own cold boots (ADR-20261027090019 §3). Sending the snapshot
 		// would also drop it below as if it had failed.
 		spec.Snapshot = nil
 	}
@@ -355,6 +366,22 @@ func (r *AgentRunner) captureID(shape agentSnapshotShape) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// admitRun admits a run on the agent pool. A restarted run goes to the node
+// it was lost on only when no other node has room: a dead node can still be
+// listed as active for a while.
+func (r *AgentRunner) admitRun(ctx context.Context, a AgentRunAdmission) (AgentRunPlacement, func(), error) {
+	req := Request{Instance: AgentRunInstanceID(a.RunID, a.Attempt), Plan: a.Plan, RAMMB: a.RAMMB,
+		VCPU: a.VCPU, CPUMillicores: a.CPUMillicores, AgentPeakMB: max(a.HistoryPeakMB, 0)}
+	if a.AvoidNodeID != "" {
+		elsewhere := req
+		elsewhere.ExcludeNodeIDs = []string{a.AvoidNodeID}
+		if placement, release, err := r.admit(ctx, elsewhere); err == nil || !isCapacityProblem(err) {
+			return placement, release, err
+		}
+	}
+	return r.admit(ctx, req)
+}
+
 // admit places req on the agent pool as an agent-run reservation; sandbox
 // sessions are admitted the same way (ADR-20261027090013 §7).
 func (r *AgentRunner) admit(ctx context.Context, req Request) (AgentRunPlacement, func(), error) {
@@ -396,8 +423,14 @@ func (a AgentRunAdmission) validate() error {
 }
 
 // AgentRunInstanceID names a run's VM. The jailer accepts the result: the
-// run ID is a UUID, so it is short and of letters, digits and hyphens.
-func AgentRunInstanceID(runID string) string { return "agent-" + runID }
+// run ID is a UUID, so it is short and of letters, digits and hyphens. Each
+// attempt after the first has a name of its own.
+func AgentRunInstanceID(runID string, attempt int) string {
+	if attempt > 1 {
+		return "agent-" + runID + "-" + strconv.Itoa(attempt)
+	}
+	return "agent-" + runID
+}
 
 // agentPoolNodes keeps the nodes of the agent pool.
 func agentPoolNodes(nodes []state.ComputeNode, pool map[string]bool) []state.ComputeNode {

@@ -4,7 +4,7 @@ package sched_test
 import (
 	"bytes"
 	"encoding/json"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/triggerconfig"
 	"io"
 	"log/slog"
@@ -220,11 +220,11 @@ func auditNATSTokenHealth(t *testing.T, store state.Store) {
 				userinfo = "svc:" + marker
 			}
 			config, _ := json.Marshal(map[string]string{"url": "nats://" + userinfo + "@127.0.0.1:1", "stream": "ORDERS", "subject": "orders.*", "durable": "audit"})
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
-			sealed, err := triggerconfig.Seal(api.TriggerKindNATS, config, []*age.X25519Recipient{identity.Recipient()})
+			sealed, err := triggerconfig.Seal(api.TriggerKindNATS, config, []*agekey.Recipient{identity.Recipient()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -237,7 +237,7 @@ func auditNATSTokenHealth(t *testing.T, store state.Store) {
 			}
 			var log bytes.Buffer
 			engine := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
-			loop := sched.NewLoop(nil, engine, slog.New(slog.NewTextHandler(&log, nil))).WithTriggerSecretIdentities([]*age.X25519Identity{identity})
+			loop := sched.NewLoop(nil, engine, slog.New(slog.NewTextHandler(&log, nil))).WithTriggerSecretIdentities([]*agekey.Identity{identity})
 			dispatchErr := loop.DispatchOneTrigger(ctx, trigger, store, func(string) api.Plan { return api.PlanPro })
 			if dispatchErr == nil {
 				t.Fatal("connection to denied loopback unexpectedly succeeded")

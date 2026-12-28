@@ -266,7 +266,7 @@ func readAICallFacts(endpoint aiEndpoint, body []byte) aiCallFacts {
 	switch endpoint.format {
 	case aiFormatOpenAI:
 		facts.ceilingKnown = endpoint.openAIOutputField != ""
-		for _, name := range []string{"max_completion_tokens", "max_tokens", "max_output_tokens"} {
+		for _, name := range openAIOutputFields {
 			facts.outputCeiling = max(facts.outputCeiling, jsonInt(fields[name]))
 		}
 	case aiFormatAnthropic:
@@ -689,15 +689,19 @@ func withOutputCeiling(endpoint aiEndpoint, body []byte, ceiling int64) ([]byte,
 		if endpoint.openAIOutputField == "" {
 			return nil, false
 		}
-		fields[endpoint.openAIOutputField] = value
+		setOpenAIOutputCeiling(endpoint, fields, value)
 	case aiFormatAnthropic, aiFormatBedrockInvoke:
 		fields["max_tokens"] = value
+		if !lowerThinkingBudget(fields, ceiling) {
+			return nil, false
+		}
 	case aiFormatGemini:
-		if !setNestedField(fields, "generationConfig", "maxOutputTokens", value) {
+		object, field := geminiOutputField(fields)
+		if !setNestedField(fields, object, field, value) {
 			return nil, false
 		}
 	case aiFormatBedrockConverse:
-		if !setNestedField(fields, "inferenceConfig", "maxTokens", value) {
+		if !setNestedField(fields, "inferenceConfig", "maxTokens", value) || !lowerConverseThinkingBudget(fields, ceiling) {
 			return nil, false
 		}
 	default:
@@ -705,6 +709,72 @@ func withOutputCeiling(endpoint aiEndpoint, body []byte, ceiling int64) ([]byte,
 	}
 	rewritten, err := json.Marshal(fields)
 	return rewritten, err == nil
+}
+
+// openAIOutputFields are the names an OpenAI-format body can give its output
+// ceiling.
+var openAIOutputFields = []string{"max_completion_tokens", "max_tokens", "max_output_tokens"}
+
+// setOpenAIOutputCeiling replaces every ceiling the caller named, or adds the
+// path's own field: a second name beside the caller's would leave the
+// caller's in force, or be refused by the provider.
+func setOpenAIOutputCeiling(endpoint aiEndpoint, fields map[string]json.RawMessage, value json.RawMessage) {
+	named := false
+	for _, name := range openAIOutputFields {
+		if raw, ok := fields[name]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			fields[name], named = value, true
+		}
+	}
+	if !named {
+		fields[endpoint.openAIOutputField] = value
+	}
+}
+
+// geminiOutputField is where a Gemini body names its output ceiling, in the
+// caller's spelling, or where to add one.
+func geminiOutputField(fields map[string]json.RawMessage) (object, field string) {
+	object = "generationConfig"
+	if _, camel := fields[object]; !camel && len(fields["generation_config"]) > 0 {
+		object = "generation_config"
+	}
+	if jsonObjectField(fields[object], "max_output_tokens") != nil {
+		return object, "max_output_tokens"
+	}
+	return object, "maxOutputTokens"
+}
+
+// lowerThinkingBudget keeps an Anthropic body's fixed thinking budget under
+// its output ceiling, as the Messages API requires, leaving room for the
+// answer. It reports false when the ceiling is too low for any budget.
+func lowerThinkingBudget(fields map[string]json.RawMessage, ceiling int64) bool {
+	budget := jsonInt(jsonObjectField(fields["thinking"], "budget_tokens"))
+	most := ceiling - api.OutboundAIBudgetOutputCapMinTokens
+	if budget <= most || budget == 0 {
+		return true
+	}
+	if most < api.OutboundAIThinkingBudgetMinTokens {
+		return false
+	}
+	value, err := json.Marshal(most)
+	return err == nil && setNestedField(fields, "thinking", "budget_tokens", value)
+}
+
+// converseModelFields is where a Converse body carries the fields of the
+// model's own API, a Claude thinking budget among them.
+const converseModelFields = "additionalModelRequestFields"
+
+// lowerConverseThinkingBudget is lowerThinkingBudget for a Bedrock Converse
+// body, whose thinking budget Claude checks against inferenceConfig.maxTokens.
+func lowerConverseThinkingBudget(fields map[string]json.RawMessage, ceiling int64) bool {
+	thinking := jsonObjectField(fields[converseModelFields], "thinking")
+	if thinking == nil {
+		return true
+	}
+	model := map[string]json.RawMessage{"thinking": thinking}
+	if !lowerThinkingBudget(model, ceiling) {
+		return false
+	}
+	return bytes.Equal(model["thinking"], thinking) || setNestedField(fields, converseModelFields, "thinking", model["thinking"])
 }
 
 func setNestedField(fields map[string]json.RawMessage, object, field string, value json.RawMessage) bool {

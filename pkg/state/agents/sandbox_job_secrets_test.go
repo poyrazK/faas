@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -75,7 +75,7 @@ func TestSandboxJobSecretDispatchRotationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestSandboxJobSecretDispatchRotationAndRevocation(t *testing.T) {
 			},
 			Open: func(value []byte) (string, []byte, error) {
 				opened.Add(1)
-				return secretbox.OpenBytesMulti([]*age.X25519Identity{identity}, value)
+				return secretbox.OpenBytesMulti([]*agekey.Identity{identity}, value)
 			},
 			Authorize: func(r *http.Request) *api.Problem {
 				if r.Header.Get("Authorization") == "Bearer allowed" {

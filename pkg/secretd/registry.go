@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/oci"
@@ -60,7 +60,7 @@ var registryReturnHeaders = []string{"Content-Type", "Content-Length", "Docker-C
 
 // WithBuildIdentities lets secretd open registry passwords (current first,
 // then previous) for RegistryFetch (ADR-20261110210000 slice 3j).
-func (s *Server) WithBuildIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithBuildIdentities(ids []*agekey.Identity) *Server {
 	s.buildIdentities = ids
 	return s
 }

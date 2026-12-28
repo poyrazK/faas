@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -114,7 +114,7 @@ func TestManagedPostgresDurableAPIRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestManagedPostgresDurableAPIRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sink, err := apidserver.NewAppSecretCredentialSink(secretStore, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return hmac })
+		sink, err := apidserver.NewAppSecretCredentialSink(secretStore, func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return hmac })
 		if err != nil {
 			t.Fatal(err)
 		}

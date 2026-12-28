@@ -55,6 +55,24 @@ class ReportTest(unittest.TestCase):
         self.assertIn("2 passed, 1 failed, 0 known bugs, 1 skipped", out)
         self.assertNotIn("TestAppLifecycle  FAIL", out)
 
+    def test_a_step_that_fails_after_its_subtests_is_a_failure(self):
+        events = stream(
+            {"Action": "run", "Test": "TestSandboxes"},
+            {"Action": "run", "Test": "TestSandboxes/implicit_resume"},
+            {"Action": "run", "Test": "TestSandboxes/implicit_resume/public_tcp_before_pause"},
+            {"Action": "skip", "Test": "TestSandboxes/implicit_resume/public_tcp_before_pause", "Elapsed": 0.2},
+            {"Action": "output", "Test": "TestSandboxes/implicit_resume", "Output": "    sandboxes_access_test.go:488: HTTP 404\n"},
+            {"Action": "fail", "Test": "TestSandboxes/implicit_resume", "Elapsed": 6.3},
+            {"Action": "fail", "Test": "TestSandboxes", "Elapsed": 277.0},
+            {"Action": "fail", "Elapsed": 280.0},
+        )
+        r = report.Report()
+        for line in events.splitlines():
+            r.feed(json.loads(line))
+        self.assertEqual(r.new_failures(), ["TestSandboxes/implicit_resume"])
+        self.assertEqual(r.counts(), {"pass": 0, "fail": 1, "skip": 1, "known": 0})
+        self.assertIn("HTTP 404", r.text())
+
     def test_failure_log_and_metrics(self):
         _, out = run(EVENTS, "--quiet")
         self.assertIn("--- FAIL TestAppLifecycle/http_request_logs", out)

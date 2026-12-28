@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,6 +233,35 @@ func TestPublicPortAnswersAnyoneWithoutPlatformHeaders(t *testing.T) {
 	}
 }
 
+// The guest's server gets the client address gatewayd-public pinned, never
+// one the caller wrote.
+func TestPreviewPassesTheTrueClientAddress(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, host(8080, sandboxID), "/", "X-Forwarded-For", "203.0.113.7", "X-Real-Ip", "9.9.9.9",
+		"True-Client-Ip", "9.9.9.9", "Forwarded", "for=9.9.9.9", "X-Client-Ip", "9.9.9.9")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	got := <-f.seen
+	if xff := got.Header.Values("X-Forwarded-For"); len(xff) != 1 || xff[0] != "203.0.113.7" || got.Header.Get("X-Real-Ip") != "203.0.113.7" {
+		t.Fatalf("client address headers = %v", got.Header)
+	}
+	for _, name := range []string{"True-Client-Ip", "Forwarded", "X-Client-Ip"} {
+		if v := got.Header.Get(name); v != "" {
+			t.Errorf("the caller's %s reached the guest: %q", name, v)
+		}
+	}
+
+	// Without a pinned address the guest is told none, not the caller's.
+	rec = f.do(t, host(8080, sandboxID), "/", "X-Real-Ip", "9.9.9.9")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	if got = <-f.seen; got.Header.Get("X-Real-Ip") != "" || got.Header.Get("X-Forwarded-For") != "" {
+		t.Fatalf("an unpinned request carried a client address: %v", got.Header)
+	}
+}
+
 func TestPrivatePortNeedsItsToken(t *testing.T) {
 	f := newFixture(t)
 	h := host(3000, sandboxID)
@@ -301,6 +331,38 @@ func TestPreviewModeComesFromTheToken(t *testing.T) {
 	f.do(t, host(8080, sandboxID), "/", sandboxtoken.PreviewModeHeader, "control")
 	if got := (<-f.seen).Header.Values(sandboxtoken.PreviewModeHeader); len(got) != 1 || got[0] != "view" {
 		t.Fatalf("a public port's request was mode %q", got)
+	}
+}
+
+// adr: 20261223210000 §1 — the guest reads the user data the token carries,
+// and nothing a caller sends under that name.
+func TestPreviewUserDataComesFromTheToken(t *testing.T) {
+	f := newFixture(t)
+	const data = `{"user_id":"u_1"}`
+	sign := func(userData string) string {
+		tok, err := f.signer.SignPreview(sandboxtoken.PreviewClaims{SandboxID: sandboxID, AccountID: account, Port: 3000,
+			IssuedAt: testNow, ExpiresAt: testNow.Add(time.Hour), UserData: userData})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	forged := `{"user_id":"someone else"}`
+	for _, tc := range []struct {
+		name, host, tok string
+		want            []string
+	}{
+		{"a token with user data", host(3000, sandboxID), sign(data), []string{data}},
+		{"a token without", host(3000, sandboxID), sign(""), nil},
+		{"a public port", host(8080, sandboxID), "", nil},
+	} {
+		rec := f.do(t, tc.host, "/", "Authorization", "Bearer "+tc.tok, sandboxtoken.PreviewUserDataHeader, forged)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", tc.name, rec.Code)
+		}
+		if got := (<-f.seen).Header.Values(sandboxtoken.PreviewUserDataHeader); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: the guest saw user data %q", tc.name, got)
+		}
 	}
 }
 

@@ -116,6 +116,7 @@ import type { ProjectReleaseSecretStageResponse } from '../models/ProjectRelease
 import type { ProjectReleaseSetListResponse } from '../models/ProjectReleaseSetListResponse.js';
 import type { ProjectReleaseSetResponse } from '../models/ProjectReleaseSetResponse.js';
 import type { ProjectReleaseStage } from '../models/ProjectReleaseStage.js';
+import type { ProjectReleaseStartPlan } from '../models/ProjectReleaseStartPlan.js';
 import type { ProjectResponse } from '../models/ProjectResponse.js';
 import type { ProjectRollbackHistory } from '../models/ProjectRollbackHistory.js';
 import type { ProjectRollbackOperation } from '../models/ProjectRollbackOperation.js';
@@ -143,6 +144,8 @@ import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProj
 import type { StageProjectReleaseRequest } from '../models/StageProjectReleaseRequest.js';
 import type { StartProjectBackupScheduleRecoveryRequest } from '../models/StartProjectBackupScheduleRecoveryRequest.js';
 import type { StartProjectEnvironmentBackupBatchRequest } from '../models/StartProjectEnvironmentBackupBatchRequest.js';
+import type { StartProjectReleaseRequest } from '../models/StartProjectReleaseRequest.js';
+import type { StartProjectReleaseResponse } from '../models/StartProjectReleaseResponse.js';
 import type { UpdateProjectEnvironmentConfigRequest } from '../models/UpdateProjectEnvironmentConfigRequest.js';
 import type { UpdateProjectEnvironmentEdgePolicyRequest } from '../models/UpdateProjectEnvironmentEdgePolicyRequest.js';
 import type { UpdateProjectEnvironmentRequest } from '../models/UpdateProjectEnvironmentRequest.js';
@@ -1823,6 +1826,7 @@ export class ProjectsService {
   public static getProjectEnvironment({
     slug,
     environment,
+    include,
   }: {
     /**
      * Project slug owning the environment.
@@ -1832,6 +1836,10 @@ export class ProjectsService {
      * Environment slug.
      */
     environment: string,
+    /**
+     * Set to `deletion` to also list the databases and buckets that deleting the environment removes.
+     */
+    include?: 'deletion',
   }): CancelablePromise<ProjectEnvironmentResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1839,6 +1847,9 @@ export class ProjectsService {
       path: {
         'slug': slug,
         'environment': environment,
+      },
+      query: {
+        'include': include,
       },
       errors: {
         401: `code: unauthorized`,
@@ -3870,6 +3881,101 @@ export class ProjectsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Plan a project's first production release set (preview).
+   * Lists the running deployment each app keeps, the names of the variables and secrets copied with it, and everything that blocks the start. It changes nothing and returns no value.
+   * @returns ProjectReleaseStartPlan The plan, with the plan_hash that confirms it.
+   * @throws ApiError
+   */
+  public static planProjectReleaseStart({
+    slug,
+    environment,
+    replaceProductionValues = false,
+  }: {
+    /**
+     * Project that starts using production releases.
+     */
+    slug: string,
+    /**
+     * Always production; other environments are refused.
+     */
+    environment: 'production',
+    /**
+     * Plan to replace production values that no deployment reads today and that differ from the served ones.
+     */
+    replaceProductionValues?: boolean,
+  }): CancelablePromise<ProjectReleaseStartPlan> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/start',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'replace_production_values': replaceProductionValues,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Publish a project's first production release set (preview).
+   * Copies each app's running deployment, variables and secrets to a production release without a build, waits until every public web app's copy answers, then moves production to all copies in one step. A failure before that step leaves production as it was. The request waits for the copies, up to two minutes. Replacing production values also needs the secrets:write and env:write scopes.
+   * @returns StartProjectReleaseResponse The project's first production release set, now serving.
+   * @throws ApiError
+   */
+  public static startProjectRelease({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Project that starts using production releases.
+     */
+    slug: string,
+    /**
+     * Always production; other environments are refused.
+     */
+    environment: 'production',
+    requestBody: StartProjectReleaseRequest,
+  }): CancelablePromise<StartProjectReleaseResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/start',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -5985,11 +6091,11 @@ export class ProjectsService {
      */
     from: string,
     /**
-     * Opt in to copying the source's non-secret configuration atomically with the target release graph.
+     * Preview, not covered by the beta. Opt in to copying the source's non-secret configuration atomically with the target release graph.
      */
     syncConfig?: boolean,
     /**
-     * Require destination HTTP probes before cutover and success; requires snapshot-aware sync_config and qualified operator admission.
+     * Preview, not covered by the beta. Require destination HTTP probes before cutover and success; requires snapshot-aware sync_config and qualified operator admission.
      */
     verify?: boolean,
     /**
@@ -6108,9 +6214,10 @@ export class ProjectsService {
    * Revalidates the supplied promotion token against current live
    * deployments and environment configuration before promoting immutable
    * source artifacts. Protected targets also require an approval token
-   * issued for that exact promotion. After cutover, every target artifact
-   * is verified against its source release and target environment. A
-   * failed verification automatically rolls back the promotion. Target
+   * issued for that exact promotion. After cutover, the recorded target
+   * deployments are compared with the source release. This sends no
+   * request to the application; set `verify` in the preview for HTTP
+   * health checks. A failed comparison rolls back the promotion. Target
    * configuration remains target-scoped unless the token was created with
    * `sync_config=true`; secrets are never copied from the source environment.
    * A health-gated promotion returns 202 with status=running. A leased worker
@@ -7829,6 +7936,7 @@ export class ProjectsService {
     organization,
     slug,
     environment,
+    include,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -7842,6 +7950,10 @@ export class ProjectsService {
      * Registered environment in the addressed organization project.
      */
     environment: string,
+    /**
+     * Set to `deletion` to also list the databases and buckets that deleting the environment removes.
+     */
+    include?: 'deletion',
   }): CancelablePromise<ProjectEnvironmentResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -7850,6 +7962,9 @@ export class ProjectsService {
         'organization': organization,
         'slug': slug,
         'environment': environment,
+      },
+      query: {
+        'include': include,
       },
       errors: {
         401: `code: unauthorized`,

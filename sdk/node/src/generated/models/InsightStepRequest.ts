@@ -8,7 +8,7 @@
 export type InsightStepRequest = {
   event: string;
   /**
-   * Property values the step's events must carry.
+   * Property values the step's events must carry. With unit subject, a profile.KEY entry keeps users whose profile holds the value.
    */
   where?: Record<string, string>;
 };

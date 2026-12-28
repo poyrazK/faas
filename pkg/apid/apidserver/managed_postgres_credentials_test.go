@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -23,14 +22,14 @@ func TestManagedPostgresCredentialSinkSealsURLAndRecoversUncommittedPut(t *testi
 }
 
 func testManagedPostgresCredentialSinkSealsURL(t *testing.T, access managedpostgres.CredentialAccess) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := state.NewMemStore()
 	sink, err := apidserver.NewAppSecretCredentialSink(
 		store,
-		func() *age.X25519Recipient { return identity.Recipient() },
+		func() *agekey.Recipient { return identity.Recipient() },
 		func() []byte { return []byte("0123456789abcdef0123456789abcdef") },
 	)
 	if err != nil {
@@ -93,14 +92,14 @@ func testManagedPostgresCredentialSinkSealsURL(t *testing.T, access managedpostg
 }
 
 func TestManagedPostgresCredentialSinkDeleteRecoversDuringPartialRotation(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := state.NewMemStore()
 	sink, err := apidserver.NewAppSecretCredentialSink(
 		store,
-		func() *age.X25519Recipient { return identity.Recipient() },
+		func() *agekey.Recipient { return identity.Recipient() },
 		func() []byte { return []byte("0123456789abcdef0123456789abcdef") },
 	)
 	if err != nil {
@@ -195,7 +194,7 @@ func TestManagedPostgresConnectionURLFailsClosedOnUnrepresentableTrustOrHost(t *
 }
 
 func TestManagedPostgresCredentialSinkFailsClosedWithoutSealKeys(t *testing.T) {
-	sink, err := apidserver.NewAppSecretCredentialSink(state.NewMemStore(), func() *age.X25519Recipient { return nil }, func() []byte { return nil })
+	sink, err := apidserver.NewAppSecretCredentialSink(state.NewMemStore(), func() *agekey.Recipient { return nil }, func() []byte { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,12 +210,12 @@ func TestManagedPostgresCredentialSinkFailsClosedWithoutSealKeys(t *testing.T) {
 
 // adr: 464 — sealing for cutover does not publish or replace app secrets.
 func TestManagedPostgresCredentialSealerDoesNotPublish(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := state.NewMemStore()
-	sink, err := apidserver.NewAppSecretCredentialSink(store, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return []byte("0123456789abcdef0123456789abcdef") })
+	sink, err := apidserver.NewAppSecretCredentialSink(store, func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return []byte("0123456789abcdef0123456789abcdef") })
 	if err != nil {
 		t.Fatal(err)
 	}

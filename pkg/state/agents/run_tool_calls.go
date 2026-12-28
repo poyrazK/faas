@@ -142,7 +142,8 @@ func (r SandboxTaskResult) Ended() bool {
 }
 
 // CloseEndedRunSandboxSessions ends the sessions that runs opened through
-// the gateway once their run is no longer running or was asked to cancel:
+// the gateway once their run is no longer running or was asked to cancel,
+// and those a one-call browser run opened once it ended:
 // a queued session closes here, and a claimed one is asked to close, which
 // its agentd carries out. It returns how many of each.
 func (s *Store) CloseEndedRunSandboxSessions(ctx context.Context) (closed, asked int64, err error) {
@@ -158,5 +159,10 @@ func (s *Store) CloseEndedRunSandboxSessions(ctx context.Context) (closed, asked
 	for _, id := range ids {
 		s.nudgeSandboxSession(ctx, id)
 	}
-	return closed, int64(len(ids)), nil
+	queued, err := s.q.CloseQueuedSessionsOfEndedOneCallRuns(ctx, s.pool)
+	if err != nil {
+		return closed, int64(len(ids)), fmt.Errorf("close queued sessions of ended browser runs: %w", err)
+	}
+	oneCall, err := s.requestOneCallCloses(ctx, []string{})
+	return closed + queued, int64(len(ids) + oneCall), err
 }

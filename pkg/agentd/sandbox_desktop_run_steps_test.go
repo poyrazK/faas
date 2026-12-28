@@ -2,6 +2,7 @@ package agentd_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,7 +64,7 @@ func TestDesktopRunGroupPlan(t *testing.T) {
 			kind: api.SandboxDesktopActionSteps, end: 2, shot: -1, steps: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kind, args, start, end, shotAt, screenAfter, ok := agentd.DesktopRunGroupPlan(tc.uses, tc.i, tc.answered, 1280, 800)
+			kind, args, start, end, shotAt, screenAfter, ok := agentd.DesktopRunGroupPlan(tc.uses, tc.i, tc.answered, 1280, 800, false)
 			if ok != tc.ok {
 				t.Fatalf("ok = %t, want %t", ok, tc.ok)
 			}
@@ -89,18 +90,18 @@ func TestDesktopRunGroupPlanLimits(t *testing.T) {
 	for i := range api.SandboxDesktopActionStepsMax + 3 {
 		uses = append(uses, use(string(rune('a'+i)), "key", `{"text":"Tab"}`))
 	}
-	_, args, _, end, _, _, ok := agentd.DesktopRunGroupPlan(uses, 0, nil, 1280, 800)
+	_, args, _, end, _, _, ok := agentd.DesktopRunGroupPlan(uses, 0, nil, 1280, 800, false)
 	if !ok || len(args.Steps) != api.SandboxDesktopActionStepsMax || end != api.SandboxDesktopActionStepsMax {
 		t.Fatalf("steps cap: ok %t, %d steps, end %d", ok, len(args.Steps), end)
 	}
 	long := strings.Repeat("x", api.SandboxDesktopActionTypeMaxChars/2+1)
 	text, _ := json.Marshal(map[string]string{"text": long})
 	typing := []desktoprun.ToolUse{use("1", "type", string(text)), use("2", "type", string(text)), use("3", "key", `{"text":"Return"}`)}
-	_, args, _, end, _, _, ok = agentd.DesktopRunGroupPlan(typing, 0, nil, 1280, 800)
+	_, args, _, end, _, _, ok = agentd.DesktopRunGroupPlan(typing, 0, nil, 1280, 800, false)
 	if ok || end != 1 {
 		t.Fatalf("typed cap: ok %t end %d, want the first type alone", ok, end)
 	}
-	_, args, start, end, _, _, ok := agentd.DesktopRunGroupPlan(typing, 1, nil, 1280, 800)
+	_, args, start, end, _, _, ok := agentd.DesktopRunGroupPlan(typing, 1, nil, 1280, 800, false)
 	if !ok || start != 1 || end != 3 || len(args.Steps) != 2 {
 		t.Fatalf("after the cut: ok %t [%d,%d) %d steps", ok, start, end, len(args.Steps))
 	}
@@ -133,6 +134,59 @@ func TestDesktopRunGroupProgress(t *testing.T) {
 			done, failed, why := agentd.DesktopRunGroupProgress(tc.n, tc.res)
 			if done != tc.done || failed != tc.failed || why != tc.why {
 				t.Errorf("got %d done, failed %d (%q); want %d, %d (%q)", done, failed, why, tc.done, tc.failed, tc.why)
+			}
+		})
+	}
+}
+
+// adr: 20261215080439 amendment 5 — with waits on, a wait after the first
+// action is a step of the group; one that nothing of the group follows, or
+// that comes first, still runs alone.
+func TestDesktopRunGroupPlanWaits(t *testing.T) {
+	click := use("c", "left_click", `{"coordinate":[10,10]}`)
+	typ := use("t", "type", `{"text":"hello"}`)
+	shot := use("s", "screenshot", "")
+	wait := use("w", "wait", `{"duration":1.5}`)
+	long := use("l", "wait", `{"duration":600}`)
+	help := desktoprun.ToolUse{ID: "h", Name: desktoprun.ToolRequestHelp}
+	for _, tc := range []struct {
+		name        string
+		uses        []desktoprun.ToolUse
+		ok          bool
+		end, shot   int
+		screenAfter bool
+		waits       []int // each step's wait_ms, -1 for an action
+	}{
+		{"waits between actions", []desktoprun.ToolUse{click, wait, typ, wait, shot}, true, 4, 4, false, []int{-1, 1500, -1, 1500}},
+		{"one action, a wait and a screenshot", []desktoprun.ToolUse{click, wait, shot}, true, 2, 2, false, []int{-1, 1500}},
+		{"a wait ends the turn", []desktoprun.ToolUse{click, wait}, true, 2, -1, true, []int{-1, 1500}},
+		{"a wait is clamped", []desktoprun.ToolUse{click, long, typ}, true, 3, -1, true, []int{-1, api.SandboxDesktopStepsWaitMaxMS, -1}},
+		{"waits past the cap cut the chain", []desktoprun.ToolUse{click, typ, long, wait, typ}, true, 2, -1, false, []int{-1, -1}},
+		{"a wait before help is left alone", []desktoprun.ToolUse{click, typ, wait, wait, help}, true, 2, -1, false, []int{-1, -1}},
+		{"one action, a wait, then help", []desktoprun.ToolUse{click, wait, help}, false, 0, 0, false, nil},
+		{"a leading wait runs alone", []desktoprun.ToolUse{wait, click}, false, 0, 0, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind, args, _, end, shotAt, screenAfter, ok := agentd.DesktopRunGroupPlan(tc.uses, 0, nil, 1280, 800, true)
+			if ok != tc.ok {
+				t.Fatalf("ok = %t, want %t", ok, tc.ok)
+			}
+			if !ok {
+				return
+			}
+			var got []int
+			for _, st := range args.Steps {
+				if st.Kind == api.SandboxDesktopStepWait {
+					got = append(got, st.WaitMS)
+				} else {
+					got = append(got, -1)
+				}
+			}
+			if end != tc.end || shotAt != tc.shot || screenAfter != tc.screenAfter || !slices.Equal(got, tc.waits) {
+				t.Errorf("got end %d shot %d screenAfter %t steps %v", end, shotAt, screenAfter, got)
+			}
+			if refusal := agentstore.ValidateDesktopAction(kind, args); refusal != "" {
+				t.Errorf("the group's action does not validate: %s", refusal)
 			}
 		})
 	}

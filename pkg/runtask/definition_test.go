@@ -2,8 +2,8 @@ package runtask_test
 
 import (
 	"encoding/json"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/runtask"
 	"testing"
@@ -15,18 +15,18 @@ func TestDefinitionBindingAndImmutability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	account, id := uuid.NewString(), uuid.NewString()
-	blob, err := runtask.Seal([]*age.X25519Recipient{identity.Recipient()}, account, id, meta.Digest, normalized)
+	blob, err := runtask.Seal([]*agekey.Recipient{identity.Recipient()}, account, id, meta.Digest, normalized)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := runtask.Open([]*age.X25519Identity{identity}, account, id, meta.Digest, blob)
+	got, err := runtask.Open([]*agekey.Identity{identity}, account, id, meta.Digest, blob)
 	if err != nil || got.Definition.Source != request.Definition.Source {
 		t.Fatal("round trip", err)
 	}
 	for _, binding := range [][3]string{{uuid.NewString(), id, meta.Digest}, {account, uuid.NewString(), meta.Digest}, {account, id, "bad-digest"}} {
-		if _, err := runtask.Open([]*age.X25519Identity{identity}, binding[0], binding[1], binding[2], blob); err == nil {
+		if _, err := runtask.Open([]*agekey.Identity{identity}, binding[0], binding[1], binding[2], blob); err == nil {
 			t.Fatal("accepted transplanted definition")
 		}
 	}

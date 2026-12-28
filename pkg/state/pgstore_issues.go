@@ -1269,6 +1269,11 @@ func (s *PgStore) MaintainIssueRetention(ctx context.Context, now time.Time) (bo
 			return false, err
 		}
 		more = more || n >= api.IssueMaintenanceBatch
+		n, err = q.IssueEraseExpiredExplanations(ctx, s.pool, sqlc.IssueEraseExpiredExplanationsParams{Plan: string(plan), Before: issueTime(now.AddDate(0, 0, -plan.IssueLimits().RetentionDays)), BatchLimit: api.IssueMaintenanceBatch})
+		if err != nil {
+			return false, err
+		}
+		more = more || n >= api.IssueMaintenanceBatch
 	}
 	n, err := q.IssuePurgeExpiredTokens(ctx, s.pool, sqlc.IssuePurgeExpiredTokensParams{Now: issueTime(now), BatchLimit: api.IssueMaintenanceBatch})
 	if err != nil {

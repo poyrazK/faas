@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 )
@@ -20,7 +20,7 @@ import (
 func TestRegistryFetchBuildScope(t *testing.T) {
 	reg := newFakeRegistry(t, false)
 	f := newFixture(t, 0)
-	build, err := age.GenerateX25519Identity()
+	build, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestRegistryFetchBuildScope(t *testing.T) {
 		"b-empty":      running(true),
 		"b-unrecorded": running(false),
 	}
-	f.server.WithRegistryHTTPClient(reg.srv.Client()).WithBuildIdentities([]*age.X25519Identity{build})
+	f.server.WithRegistryHTTPClient(reg.srv.Client()).WithBuildIdentities([]*agekey.Identity{build})
 	f.caller = "peer-node"
 	fetch := func(buildID, path string) codes.Code {
 		req := &secretdpb.RegistryFetchRequest{BuildId: buildID, Method: "GET", Url: reg.srv.URL + path}

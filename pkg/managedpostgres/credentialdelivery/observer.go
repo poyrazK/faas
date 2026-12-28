@@ -9,10 +9,10 @@ import (
 	"errors"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	probesql "github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery/sqlc"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -30,7 +30,7 @@ type SecretReader interface {
 // private worker input; they must never enter a qualification report or log.
 type Observer struct {
 	Store         SecretReader
-	Identity      *age.X25519Identity
+	Identity      *agekey.Identity
 	HMACKey       []byte
 	PostgresMajor int
 	RunID         string

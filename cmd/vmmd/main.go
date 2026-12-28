@@ -34,9 +34,9 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/builderslots"
@@ -73,6 +73,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
 )
@@ -323,10 +324,10 @@ type runDeps struct {
 	// hostKey plumbing — function-typed so tests can drive first-boot
 	// (LoadHostKey returns ErrHostKeyNotFound → GenerateAndSaveHostKey)
 	// and restart (LoadHostKey returns id) paths without touching disk.
-	loadHostKey    func(path string) (*age.X25519Identity, error)
-	loadHostKeys   func(dir string) ([]*age.X25519Identity, error)
-	genAndSaveKey  func(path string) (*age.X25519Identity, error)
-	writeRecipient func(path string, id *age.X25519Identity) error
+	loadHostKey    func(path string) (*agekey.Identity, error)
+	loadHostKeys   func(dir string) ([]*agekey.Identity, error)
+	genAndSaveKey  func(path string) (*agekey.Identity, error)
+	writeRecipient func(path string, id *agekey.Identity) error
 	// popCounters: PR-E egress-deny poll seam. nil → netns.PopCounters
 	// (metal) / netns.PopCounters non-metal stub (unit tests on dev box).
 	// Tests inject a stub map-returning func to drive runEgressPoll
@@ -771,7 +772,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR 20261022111812, contract step: a contracted vmmd does not read the
 	// fleet and host identities at all. host.age above stays, since the
 	// node's other units and the join check still load it.
-	var legacyIdentities []*age.X25519Identity
+	var legacyIdentities []*agekey.Identity
 	if !cfg.RuntimeSealDomainContracted {
 		legacyIdentities, err = loadHostIdentities(deps, filepath.Dir(keyPath))
 		if err != nil {
@@ -807,7 +808,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	// ADR-20261110210000 slice 3e: a retired node holds no runtime
 	// identity and seals capture keys to the runtime recipient.
-	var captureRecipient *age.X25519Recipient
+	var captureRecipient *agekey.Recipient
 	// A retired domain is not reported at all, so
 	// FaasSealDomainIdentityMissing does not read the node as one that lost
 	// its identity.
@@ -1112,6 +1113,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithFreePageReporting(freePageReporting).
 		// The squeeze inflates the free-page-reporting balloon.
 		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
+		WithSandboxCoreScheduling(cfg.SandboxCoreScheduling).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).
@@ -1358,6 +1360,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	mgr.WithManagedPostgresDrainNodeID(nodeID)
+	if !cfg.NativeProcessRecovery {
+		// ADR-20261222135238: no journal, so the host itself is the evidence.
+		mgr.WithObservedManagedPostgresDrain()
+	}
 	// ADR-20261213134629 §6: IPv6 egress for VMs leaving from the node, when
 	// the uplink holds a global IPv6 address and the IPv6 default route.
 	// Decided before adoption, which takes IPv6 from survivors when it is off.
@@ -1900,6 +1906,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err := mgr.RegisterSandboxCLIReceiver(ctx, jailer, nodeID, agentstore.New(pool), store); err != nil {
 			return fmt.Errorf("register sandbox CLI receiver: %w", err)
 		}
+		if err := mgr.RegisterSandboxPrivateRelay(ctx, jailer, nodeID, dialSandboxPrivate); err != nil {
+			return fmt.Errorf("register sandbox private relay: %w", err)
+		}
 	}
 	// ADR-20261207161113 §6: Docker sessions pull Docker Hub through a
 	// node-local cache on their vsock.
@@ -2057,6 +2066,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if identityErr != nil {
 		log.Warn("vmmd: workload identity signer unavailable", "err", identityErr)
 	}
+	if identitySigner != nil {
+		mgr.UseSandboxIdentitySigner(identitySigner)
+	}
+	// ADR-20261226130000: the key that signs browser sessions' requests.
+	// Without one, sessions that ask browse unsigned.
+	if requestSigner, err := webbotauth.FromEnv(os.Getenv); err != nil {
+		log.Warn("vmmd: browser request signer unavailable", "err", err)
+	} else if requestSigner != nil {
+		mgr.UseSandboxRequestSigner(requestSigner)
+	}
 	identityRecv, identityRecvErr := StartWorkloadIdentityReceiver(ctx, log, mgr, identitySigner, jailer)
 	if identityRecvErr != nil {
 		log.Warn("vmmd: workload identity receiver unavailable", "err", identityRecvErr, "goos", runtime.GOOS)
@@ -2071,7 +2090,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// relay. An unset target, or one whose mTLS material is missing (for
 	// example before the outboundd-client leaf is issued), leaves the relay
 	// closed instead of failing VM hosting; plaintext TCP is never used.
-	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv)
+	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv, log)
 	if relayTargetErr != nil {
 		log.Log(ctx, outboundRelayDisabledLevel(relayTargetErr), "vmmd: outbound relay disabled", "err", relayTargetErr)
 		relayDial = nil
@@ -2275,6 +2294,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.ChainStreamInterceptor(vmmdgrpc.CallerPolicyStreamInterceptor()),
 		vmmdgrpc.StreamWorkers(),
 	)...)
+	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,
@@ -2293,20 +2313,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
 		WithSandboxReclaimWatermark(cfg.SandboxReclaimWatermarkPercent, cfg.ComputeNode.AdmissionCeilingMB).
 		WithSandboxFreezeDropCaches(cfg.SandboxFreezeDropCaches).
+		WithSandboxDeadGuestKill(cfg.SandboxDeadGuestKill).
 		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).
 		WithSandboxWorkspaces(storageBackend).
 		// ADR-20261122132055 §4: persistent sessions' workspace volumes.
-		WithSandboxVolumes(fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot))
+		WithSandboxVolumes(sandboxVolumes).
+		// ADR-20261227150000 §2: how often a named volume writer is backed up.
+		WithSandboxVolumeBackupEvery(cfg.SandboxVolumeBackupEvery)
 	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
-	// ADR-20261209094558 §2.4: named volume read copies the last process
-	// left are removed before any session can take one.
-	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2362,6 +2382,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// reattach, which its first stream to this vmmd is.
 		impl.AdoptSandboxes(ctx)
 	}
+	// After the adoption, which keeps no VM whose volume still loads, and
+	// before the first session is served (ADR-20261227150000).
+	startSandboxVolumeLoads(sandboxVolumes, storageBackend, fdStore, cfg.SandboxVolumeLazyLoad, ops, log)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one, and after the VMs of
+	// those still loading ended: their load records go with them.
+	impl.RemoveStaleNamedVolumeReads()
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.
@@ -2851,7 +2878,7 @@ heartbeat:
 // Returns the identity plus the resolved paths so the caller can log
 // them. Extracted so tests can drive the lifecycle without booting
 // the full gRPC + listener stack.
-func loadOrGenerateHostIdentity(deps runDeps, keyPath, pubPath string) (*age.X25519Identity, string, string, error) {
+func loadOrGenerateHostIdentity(deps runDeps, keyPath, pubPath string) (*agekey.Identity, string, string, error) {
 	id, err := deps.loadHostKey(keyPath)
 	if errors.Is(err, secretbox.ErrHostKeyNotFound) {
 		id, err = deps.genAndSaveKey(keyPath)
@@ -2880,7 +2907,7 @@ func loadOrGenerateHostIdentity(deps runDeps, keyPath, pubPath string) (*age.X25
 // derives the dir from the FAAS_HOST_KEY_PATH the boot-time
 // loadOrGenerateHostIdentity call already validated, so this
 // helper does not need a separate env-var lookup.
-func loadHostIdentities(deps runDeps, dir string) ([]*age.X25519Identity, error) {
+func loadHostIdentities(deps runDeps, dir string) ([]*agekey.Identity, error) {
 	ids, err := deps.loadHostKeys(dir)
 	if err != nil {
 		return nil, err

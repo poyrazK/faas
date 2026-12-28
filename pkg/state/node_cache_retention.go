@@ -34,8 +34,8 @@ const (
 	// CaptureStale is a stale snapshot's capture: kept until imaged deletes
 	// the row, but it can no longer be restored.
 	CaptureStale CaptureUse = iota + 1
-	// CaptureOther is a branch capture, a crash capture or an in-flight live
-	// migration.
+	// CaptureOther is a branch capture, a crash capture, an in-flight live
+	// migration or a sandbox session's capture.
 	CaptureOther
 	// CaptureLive is a non-stale snapshot's capture.
 	CaptureLive

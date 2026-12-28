@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/billing/stripeinvoice"
@@ -135,13 +135,13 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func withBillingKeys(t *testing.T) {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prevRecipient, prevIdentities := *apidserver.MfaRecipient, *apidserver.MfaIdentities
-	*apidserver.MfaRecipient = func() *age.X25519Recipient { return ident.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	*apidserver.MfaRecipient = func() *agekey.Recipient { return ident.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	t.Cleanup(func() { *apidserver.MfaRecipient, *apidserver.MfaIdentities = prevRecipient, prevIdentities })
 }
 

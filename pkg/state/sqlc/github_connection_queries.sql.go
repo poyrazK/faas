@@ -98,6 +98,28 @@ func (q *Queries) DisconnectGitHubConnectionProjects(ctx context.Context, db DBT
 	return err
 }
 
+const failAgentContextGitSyncs = `-- name: FailAgentContextGitSyncs :exec
+UPDATE agent_context_git_syncs y SET state='failed', finished_at=now(), owner='', lease_until=NULL,
+ error_code='agent_context_repository_unreadable',
+ error='the Gregale GitHub App no longer has access to '||s.repository||'; give it access again and the package follows the branch as before'
+FROM agent_context_git_sources s
+WHERE s.account_id=y.account_id AND s.name=y.name AND y.pr_number=0 AND s.installation_id=$1
+AND (cardinality($2::text[])=0 OR lower(s.repository)=ANY($2::text[]))
+`
+
+type FailAgentContextGitSyncsParams struct {
+	InstallationID int64
+	Repositories   []string
+}
+
+// Context packages that follow a branch through an installation that lost the
+// repository (ADR-20261218233807 amendment 10): their status says so instead
+// of showing the last good sync. No repositories means all of them.
+func (q *Queries) FailAgentContextGitSyncs(ctx context.Context, db DBTX, arg FailAgentContextGitSyncsParams) error {
+	_, err := db.Exec(ctx, failAgentContextGitSyncs, arg.InstallationID, arg.Repositories)
+	return err
+}
+
 const gitHubConnectionApps = `-- name: GitHubConnectionApps :many
 SELECT a.id::text FROM apps a
 LEFT JOIN projects p ON p.id = a.project_id

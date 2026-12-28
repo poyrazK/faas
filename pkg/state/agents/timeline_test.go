@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentcontent"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -69,6 +70,7 @@ func TestRunTimelineFollowsTheRun(t *testing.T) {
 		if err := s.Requeue(ctx, run, claim()); err != nil {
 			t.Fatal(err)
 		}
+		retryNow(t, pool)
 	}
 	lease := claim()
 	if err := s.MarkRunning(ctx, run, lease, "agents-1", "agent-"+run, 1000); err != nil {
@@ -77,10 +79,10 @@ func TestRunTimelineFollowsTheRun(t *testing.T) {
 	if err := s.RecordBoot(ctx, run, lease, 900*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutput(ctx, account, run, lease, 42); err != nil {
+	if err := s.RecordOutput(ctx, account, run, lease, 42, agentcontent.Part{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutput(ctx, account, run, uuid.NewString(), 7); !errors.Is(err, agents.ErrLeaseLost) {
+	if err := s.RecordOutput(ctx, account, run, uuid.NewString(), 7, agentcontent.Part{}); !errors.Is(err, agents.ErrLeaseLost) {
 		t.Fatalf("a replica without the lease recorded output: %v", err)
 	}
 	if page, err := s.RunEvents(ctx, account, run, 0, 100); err != nil || page.Finished {
@@ -94,7 +96,7 @@ func TestRunTimelineFollowsTheRun(t *testing.T) {
 	if err := s.FinishRun(ctx, account, run, lease, agents.Finish{State: agents.StateCancelled, OutcomeCode: "cancelled"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutput(ctx, account, run, lease, 7); !errors.Is(err, agents.ErrLeaseLost) {
+	if err := s.RecordOutput(ctx, account, run, lease, 7, agentcontent.Part{}); !errors.Is(err, agents.ErrLeaseLost) {
 		t.Fatalf("a finished run recorded output: %v", err)
 	}
 	page, err := s.RunEvents(ctx, account, run, 0, 100)

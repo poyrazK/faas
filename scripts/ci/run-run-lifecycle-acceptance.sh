@@ -6,7 +6,7 @@ umask 077
 die() { echo "Run lifecycle acceptance: $*" >&2; exit 1; }
 cohort=${FAAS_RUN_LIFECYCLE_COHORT:-baseline}
 case "$cohort" in
-  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
+  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|network|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
   *) die 'unknown qualification cohort' ;;
 esac
 [[ $EUID == 0 && $(uname -sm) == 'Linux x86_64' ]] || die 'root on Linux x86_64 is required'
@@ -105,7 +105,7 @@ fc_version=$(firecracker --version 2>/dev/null)
 jailer_version=$(jailer --version 2>/dev/null)
 [[ ${fc_version%%$'\n'*} == "Firecracker v$FAAS_TEST_FC_VERSION" ]] || die 'Firecracker version does not match the selected fixture'
 [[ ${jailer_version%%$'\n'*} == "Jailer v$FAAS_TEST_FC_VERSION" ]] || die 'jailer version does not match the selected fixture'
-if [[ $cohort == extended-environments || $cohort == system-environments || $cohort == report-agent-hosted || $cohort == report-agent-setup || $cohort == report-agent-recovery ]]; then
+if [[ $cohort == network || $cohort == extended-environments || $cohort == system-environments || $cohort == report-agent-hosted || $cohort == report-agent-setup || $cohort == report-agent-recovery ]]; then
   FAAS_PUBLIC_IFACE=$(ip -json route show default | python3 -c 'import json,sys; values={r["dev"] for r in json.load(sys.stdin) if r.get("dst")=="default" and r.get("dev")}; assert len(values)==1, "one outward interface is required"; print(next(iter(values)))')
   [[ $FAAS_PUBLIC_IFACE =~ ^[A-Za-z0-9_.:-]+$ ]] || die 'invalid outward interface'
   ip link show dev "$FAAS_PUBLIC_IFACE" >/dev/null || die 'outward interface unavailable'
@@ -343,6 +343,47 @@ if [[ $cohort == extended-environments || $cohort == system-environments ]]; the
   ((warm_oom_rc == 0)) || die 'extended/environment journey failed; inspect retained logs'
   exit 0
 fi
+if [[ $cohort == network ]]; then
+  sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  echo 'Run acceptance: a Run reaches the hosts it names and nothing else'
+  set +e
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourceNetworkAllowlistMetal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
+  warm_oom_rc=$?
+  set -e
+  ((warm_oom_rc == 0)) || die 'network allowlist journey failed; inspect retained logs'
+  exit 0
+fi
+if [[ $cohort == python-data ]]; then
+  : "${FAAS_RUN_PYTHON_DATA_BASE:?select an ext4 of the published execution-python-data-v1 image}"
+  export FAAS_TEST_PYTHON_DATA_BASE=$stage/work/run-python-data.ext4
+  cp --reflink=auto --sparse=always "$FAAS_RUN_PYTHON_DATA_BASE" "$FAAS_TEST_PYTHON_DATA_BASE"
+  chmod 0600 "$FAAS_TEST_PYTHON_DATA_BASE"
+  # Wolfi links /sbin to usr/sbin or usr/bin, depending on its release.
+  data_sbin=$(debugfs -R 'stat /sbin' "$FAAS_TEST_PYTHON_DATA_BASE" 2>>"$output/build.log")
+  case "$data_sbin" in
+    *'Type: directory'*) data_init=/sbin/init ;;
+    *'Fast link dest: "usr/sbin"'*|*'Fast link dest: "/usr/sbin"'*) data_init=/usr/sbin/init ;;
+    *'Fast link dest: "usr/bin"'*|*'Fast link dest: "/usr/bin"'*) data_init=/usr/bin/init ;;
+    *) die 'unsupported python-data /sbin layout' ;;
+  esac
+  {
+    debugfs -w -R "rm $data_init" "$FAAS_TEST_PYTHON_DATA_BASE"
+    debugfs -w -R "write $FAAS_GUEST_INIT $data_init" "$FAAS_TEST_PYTHON_DATA_BASE"
+    debugfs -w -R "set_inode_field $data_init mode 0100755" "$FAAS_TEST_PYTHON_DATA_BASE"
+    debugfs -R "dump /sbin/init $stage/work/staged-data-init" "$FAAS_TEST_PYTHON_DATA_BASE"
+  } >>"$output/build.log" 2>&1
+  cmp "$FAAS_GUEST_INIT" "$stage/work/staged-data-init" || die 'python-data init staging changed bytes'
+  e2fsck -fn "$FAAS_TEST_PYTHON_DATA_BASE" >>"$output/build.log" 2>&1 || die 'staged python-data base is inconsistent'
+  chmod 0444 "$FAAS_TEST_PYTHON_DATA_BASE"
+  sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_RUN_PYTHON_DATA_BASE" "$FAAS_TEST_PYTHON_DATA_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  echo 'Run acceptance: python-data-v1 cold boot, template restore and isolation'
+  set +e
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourcePythonDataMetal$' ./pkg/e2etest/runlifecycle >"$output/python-data.jsonl" 2>"$output/python-data.stderr"
+  warm_oom_rc=$?
+  set -e
+  ((warm_oom_rc == 0)) || die 'python-data journey failed; inspect retained logs'
+  exit 0
+fi
 if [[ $cohort == files-contracts ]]; then
   sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
   echo 'Run acceptance: stored-file, contract, CLI and concurrent warm-clone journey'
@@ -371,8 +412,9 @@ if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-rec
     "$FAAS_RUN_LIFECYCLE_GO" test -json -race -ldflags=-w -count=1 -timeout=3m -run '^TestExecutionTemplateGCProtectsCatalogAndReclaimsOnlyOldOrphans$' ./pkg/imaged >"$output/template-retention-checks.jsonl" 2>"$output/template-retention-checks.stderr"
     # vmmd opens the native snapshot tree under faas-vmmd.service's sandbox,
     # where RestrictSUIDSGID answers openat2 with ENOSYS (rc.411); rerun those
-    # opens inside a transient service carrying the unit's sandbox.
-    "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=12m -run '^Test(WalkUnderVMMDUnit|ExclusiveStorageUnderVMMDUnit|NativeSnapshotPublicationUnderVMMDUnit)$' ./pkg/openat2 ./pkg/storage ./pkg/fcvm >"$output/template-unit-sandbox-checks.jsonl" 2>"$output/template-unit-sandbox-checks.stderr"
+    # opens inside a transient service carrying the unit's sandbox. The same
+    # setting refuses a setgid mode, which vmmd's bridge sharing must not need.
+    "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=12m -run '^Test(WalkUnderVMMDUnit|ExclusiveStorageUnderVMMDUnit|NativeSnapshotPublicationUnderVMMDUnit|ForwardGroupSharingUnderVMMDUnit)$' ./pkg/openat2 ./pkg/storage ./pkg/fcvm ./pkg/vmmdgrpc >"$output/template-unit-sandbox-checks.jsonl" 2>"$output/template-unit-sandbox-checks.stderr"
     if [[ $cohort == native-recovery ]]; then
       "$FAAS_RUN_LIFECYCLE_GO" test -json -race -ldflags=-w -count=1 -timeout=3m ./pkg/jailsetup >"$output/template-device-checks.jsonl" 2>"$output/template-device-checks.stderr"
     fi

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -94,6 +95,12 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 	if promotion.HealthPolicy != nil {
 		if err := sqlc.New().LockPromotionAdmission(ctx, tx); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, mapErr(err)
+		}
+	}
+
+	if promotion.HealthPolicy == nil {
+		if err := refuseConcurrentPromotionTx(ctx, tx, promotion); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, err
 		}
 	}
 
@@ -211,6 +218,33 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 		return ProjectEnvironmentPromotion{}, nil, fmt.Errorf("state: commit environment promotion: %w", err)
 	}
 	return created, createdWorkloads, nil
+}
+
+// ErrProjectEnvironmentPromotionRunning refuses an unverified promotion while
+// another one into the same environment is still being executed.
+var ErrProjectEnvironmentPromotionRunning = errors.New("state: another promotion into this environment is running")
+
+// refuseConcurrentPromotionTx admits one unverified promotion per target
+// environment at a time: each replaces the target's services one by one, so
+// two of them would leave a mix of both. A request that died stops counting
+// once it can no longer be executing. A replay of the same key passes, so the
+// caller resumes it. Verified promotions queue and lease on their own.
+func refuseConcurrentPromotionTx(ctx context.Context, tx pgx.Tx, promotion ProjectEnvironmentPromotion) error {
+	q := sqlc.New()
+	if err := q.LockEnvironmentPromotionTarget(ctx, tx, promotion.ProjectID+"/"+promotion.ToEnvironment); err != nil {
+		return mapErr(err)
+	}
+	running, err := q.EnvironmentPromotionRunning(ctx, tx, sqlc.EnvironmentPromotionRunningParams{
+		ProjectID: mustPgUUID(promotion.ProjectID), ToEnvironment: promotion.ToEnvironment, IdempotencyKey: promotion.IdempotencyKey,
+		StaleSeconds: api.ProjectEnvironmentPromotionInterruptedAfter.Seconds(),
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if running {
+		return ErrProjectEnvironmentPromotionRunning
+	}
+	return nil
 }
 
 func (s *PgStore) ProjectEnvironmentPromotionByID(ctx context.Context, accountID, projectSlug, targetEnvironment, id string) (ProjectEnvironmentPromotion, []ProjectEnvironmentPromotionWorkload, error) {

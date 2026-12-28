@@ -49,7 +49,7 @@ func TestResultReportsCPUTimeAndPeakMemory(t *testing.T) {
 }
 
 func TestProcessUsageWithoutAProcess(t *testing.T) {
-	if cpu, peak := processUsage(nil); cpu != 0 || peak != 0 {
+	if cpu, peak := processUsage(nil, 0); cpu != 0 || peak != 0 {
 		t.Fatalf("usage = %d ms, %d MB; want 0, 0", cpu, peak)
 	}
 }

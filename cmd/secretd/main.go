@@ -20,10 +20,10 @@ import (
 	"strconv"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/internalsvc"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -139,7 +139,7 @@ func configFromEnv(getenv func(string) string) (config, error) {
 
 // loadIdentities loads the runtime domain identity and, during a rotation,
 // its previous twin (the credential named <name>_previous beside it).
-func loadIdentities(path string) ([]*age.X25519Identity, error) {
+func loadIdentities(path string) ([]*agekey.Identity, error) {
 	ids, err := sealdomain.LoadReaderIdentities(path)
 	if err != nil {
 		return nil, fmt.Errorf("secretd: runtime identity: %w", err)
@@ -167,7 +167,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return errors.New("secretd: invalid PostgreSQL fingerprint key credential")
 		}
 	}
-	var edgeIdentities, deliveryIdentities, buildIdentities []*age.X25519Identity
+	var edgeIdentities, deliveryIdentities, buildIdentities []*agekey.Identity
 	if cfg.edgeIdentityPath != "" {
 		if edgeIdentities, err = sealdomain.LoadReaderIdentities(cfg.edgeIdentityPath); err != nil {
 			return fmt.Errorf("secretd: edge identity: %w", err)
@@ -183,19 +183,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return fmt.Errorf("secretd: build identity: %w", err)
 		}
 	}
-	var consumerIdentities []*age.X25519Identity
+	var consumerIdentities []*agekey.Identity
 	if cfg.consumerIdentityPath != "" {
 		if consumerIdentities, err = sealdomain.LoadReaderIdentities(cfg.consumerIdentityPath); err != nil {
 			return fmt.Errorf("secretd: consumer identity: %w", err)
 		}
 	}
-	var controlIdentities []*age.X25519Identity
+	var controlIdentities []*agekey.Identity
 	if cfg.controlIdentityPath != "" {
 		if controlIdentities, err = sealdomain.LoadReaderIdentities(cfg.controlIdentityPath); err != nil {
 			return fmt.Errorf("secretd: control identity: %w", err)
 		}
 	}
-	var sandboxRecipient *age.X25519Recipient
+	var sandboxRecipient *agekey.Recipient
 	if cfg.sandboxRecipientPath != "" {
 		if sandboxRecipient, err = secretbox.LoadRecipient(cfg.sandboxRecipientPath); err != nil {
 			return fmt.Errorf("secretd: sandbox credential recipient: %w", err)
@@ -314,7 +314,7 @@ func sweepGrants(ctx context.Context, store grantSweeper, log *slog.Logger) {
 
 // clusterKeyLoader opens the cluster signing key with the control seal
 // domain (ADR-20261110210000 slice 3k); nil without the identity.
-func clusterKeyLoader(store *state.PgStore, identities []*age.X25519Identity) secretd.InternalServiceKeyLoader {
+func clusterKeyLoader(store *state.PgStore, identities []*agekey.Identity) secretd.InternalServiceKeyLoader {
 	if len(identities) == 0 {
 		return nil
 	}

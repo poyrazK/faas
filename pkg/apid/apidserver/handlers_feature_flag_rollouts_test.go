@@ -13,12 +13,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type rolloutEvidenceStore struct {
-	*state.MemStore
-	rows  []sqlc.FeatureFlagRequestOutcomesRow
-	query sqlc.FeatureFlagRequestOutcomesParams
+	MemStore *state.MemStore
+	rows     []sqlc.FeatureFlagRequestOutcomesRow
+	query    sqlc.FeatureFlagRequestOutcomesParams
 	// promotionHeld is the flag version an unfinished promotion still owns.
 	promotionHeld int64
 }
@@ -33,7 +34,7 @@ type rolloutStageClockStore struct {
 }
 
 func (s *rolloutStageClockStore) GetFeatureFlags(ctx context.Context, scope state.FeatureFlagScope, version int64) (state.FeatureFlagVersion, error) {
-	v, err := s.rolloutEvidenceStore.GetFeatureFlags(ctx, scope, version)
+	v, err := s.MemStore.GetFeatureFlags(ctx, scope, version)
 	if err == nil && version == 0 {
 		v.CreatedAt = s.stageStartedAt
 	}
@@ -79,7 +80,7 @@ func setupProgressiveRollout(t *testing.T, evidence []sqlc.FeatureFlagRequestOut
 		t.Fatal(err)
 	}
 	evidenceStore := &rolloutEvidenceStore{MemStore: (*e.Store()), rows: evidence}
-	(*(*e.S()).Store()) = evidenceStore
+	(*(*e.S()).Store()) = statetest.NewMem(evidenceStore)
 	return e, scope, evidenceStore
 }
 
@@ -195,7 +196,7 @@ func setupAutomaticProgressiveRollout(t *testing.T, evidence []sqlc.FeatureFlagR
 		t.Fatal(err)
 	}
 	clockStore := &rolloutStageClockStore{rolloutEvidenceStore: evidenceStore, stageStartedAt: stageStartedAt}
-	(*(*e.S()).Store()) = clockStore
+	(*(*e.S()).Store()) = statetest.NewMem(clockStore)
 	return e, scope, clockStore
 }
 

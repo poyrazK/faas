@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
@@ -19,8 +18,8 @@ import (
 // The contract steps of the compute domains (ADR 20261022111812, step 4):
 // each check writes nothing and counts what still opens with the fleet key.
 
-func recipientsOf(ids ...*age.X25519Identity) []*age.X25519Recipient {
-	var rs []*age.X25519Recipient
+func recipientsOf(ids ...*agekey.Identity) []*agekey.Recipient {
+	var rs []*agekey.Recipient
 	for _, id := range ids {
 		rs = append(rs, id.Recipient())
 	}
@@ -29,7 +28,7 @@ func recipientsOf(ids ...*age.X25519Identity) []*age.X25519Recipient {
 
 func TestCheckEdge(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
-	seal := func(to ...*age.X25519Identity) []byte {
+	seal := func(to ...*agekey.Identity) []byte {
 		b, err := secretbox.SealBytesTo(recipientsOf(to...), api.AppPublicAuthBasicSealNamespace, []byte("user:pass"), api.AppPublicAuthBasicMaxBytes)
 		if err != nil {
 			t.Fatal(err)
@@ -46,7 +45,7 @@ func TestCheckEdge(t *testing.T) {
 	} {
 		f.rows[c.Kind+"|"+c.ID] = c
 	}
-	report, err := sealmigrate.CheckEdge(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckEdge(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,14 +62,14 @@ func TestCheckControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &clusterKeyStore{key: state.ClusterSigningKey{KeyID: "k", SealedBlob: sealed}}
-	report, err := sealmigrate.CheckControl(context.Background(), s, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckControl(context.Background(), s, domain, []*agekey.Identity{fleet})
 	if err != nil || report.Pending != 1 || !bytes.Equal(s.key.SealedBlob, sealed) {
 		t.Fatalf("check = %+v, %v; want one pending and the key untouched", report, err)
 	}
-	if _, err := sealmigrate.MigrateControl(context.Background(), s, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateControl(context.Background(), s, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := sealmigrate.CheckControl(context.Background(), s, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Current != 1 {
+	if report, err := sealmigrate.CheckControl(context.Background(), s, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Current != 1 {
 		t.Fatalf("after the re-seal the check = %+v, %v; want it current", report, err)
 	}
 	if report, err := sealmigrate.CheckControl(context.Background(), &clusterKeyStore{missing: true}, domain, nil); err != nil || report.Scanned != 0 {
@@ -89,7 +88,7 @@ func TestDeliveryCoversTriggerConfigs(t *testing.T) {
 	f := &deliveryValues{rows: map[string]map[string]state.DeliverySealedValue{}}
 	f.put(state.DeliverySealedValue{Kind: state.DeliverySealedTriggerConfig, ID: "t1", Sealed: sealedConfig, TriggerKind: string(api.TriggerKindKafka)})
 	f.put(state.DeliverySealedValue{Kind: state.DeliverySealedTriggerConfig, ID: "t2", Sealed: plain, TriggerKind: string(api.TriggerKindKafka)})
-	legacy := []*age.X25519Identity{fleet}
+	legacy := []*agekey.Identity{fleet}
 
 	report, err := sealmigrate.CheckDelivery(context.Background(), f, domain, legacy)
 	if err != nil || report.Pending != 2 || report.Scanned != 2 {

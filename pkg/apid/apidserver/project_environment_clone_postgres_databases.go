@@ -7,8 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copydatabases"
@@ -19,7 +19,7 @@ import (
 // Database workers require the original projected export plan explicitly. The
 // role-only helper cannot reconstruct pre-fence admission intent. Verify every
 // retained capture byte/scope before using that logical projection for databases.
-func (s *server) clonePostgresDatabaseInput(ctx context.Context, l state.ProjectEnvironmentCloneLease, source capturedProjectEnvironmentDatabasePlan, ids []*age.X25519Identity, exports copyinventory.ExportPlan) (clonePostgresRoleInput, error) {
+func (s *server) clonePostgresDatabaseInput(ctx context.Context, l state.ProjectEnvironmentCloneLease, source capturedProjectEnvironmentDatabasePlan, ids []*agekey.Identity, exports copyinventory.ExportPlan) (clonePostgresRoleInput, error) {
 	i, err := s.clonePostgresRoleInput(ctx, l, source, ids)
 	if err != nil {
 		return i, err
@@ -31,7 +31,7 @@ func (s *server) clonePostgresDatabaseInput(ctx context.Context, l state.Project
 	return i, nil
 }
 
-func (i clonePostgresRoleInput) openDatabases(ids []*age.X25519Identity, roleOwner state.ProjectEnvironmentClonePostgresRolePlan, owner state.ProjectEnvironmentClonePostgresDatabasePlan) (copydatabases.Plan, error) {
+func (i clonePostgresRoleInput) openDatabases(ids []*agekey.Identity, roleOwner state.ProjectEnvironmentClonePostgresRolePlan, owner state.ProjectEnvironmentClonePostgresDatabasePlan) (copydatabases.Plan, error) {
 	if owner.TargetDatabaseID != i.target.OwnerID || owner.InventoryCiphertextSHA256 != i.inventory.Sealed.CiphertextSHA256 || owner.TargetPinsCiphertextSHA256 != i.pins.Sealed.CiphertextSHA256 || owner.RolePlanCiphertextSHA256 != roleOwner.Sealed.CiphertextSHA256 {
 		return copydatabases.Plan{}, managedpostgres.ErrConflict
 	}

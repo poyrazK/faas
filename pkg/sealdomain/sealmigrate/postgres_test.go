@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -52,7 +52,7 @@ func TestPostgresSealDomainProbe(t *testing.T) {
 	if probe.Recipient != domain.Recipient().String() {
 		t.Fatalf("probe recipient = %s", probe.Recipient)
 	}
-	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*age.X25519Identity{domain}, probe.SealedBlob); err != nil {
+	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*agekey.Identity{domain}, probe.SealedBlob); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpsertSealDomainProbe(ctx, "Outbound!", domain.Recipient().String(), blob); err == nil {
@@ -64,7 +64,7 @@ func TestPostgresGithubWebhookSecretSealing(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()
 	fleet := mustIdentity(t)
-	recipients := []*age.X25519Recipient{fleet.Recipient()}
+	recipients := []*agekey.Recipient{fleet.Recipient()}
 	base := rand.Int64N(1<<40) + 1<<41
 	legacyID, sealedID := base, base+1
 
@@ -108,7 +108,7 @@ func TestPostgresGithubWebhookSecretSealing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{fleet}, legacy.Sealed)
+	opened, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{fleet}, legacy.Sealed)
 	if err != nil || string(opened) != "legacy-secret-0123456789" {
 		t.Fatalf("backfilled copy opens to %q, %v", opened, err)
 	}
@@ -155,14 +155,14 @@ func TestPostgresMigrateRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := sealmigrate.MigrateRuntime(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateRuntime(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Resealed != 2 || report.Failed != 0 || report.Changed != 0 {
 		t.Fatalf("report = %+v, want the app and the project secret re-sealed", report)
 	}
-	again, err := sealmigrate.MigrateRuntime(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateRuntime(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Scanned != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing left to re-seal", again, err)
 	}
@@ -241,7 +241,7 @@ func TestPostgresMigrateSource(t *testing.T) {
 	base := rand.Int64N(1<<40) + 1<<42
 	sealedID, plainID := base, base+1
 	sealedSecret, plainSecret := []byte("fleet-sealed-secret-0123"), []byte("plaintext-only-secret-01")
-	fleetCopy, err := sealdomain.SealGithubWebhookSecret([]*age.X25519Recipient{fleet.Recipient()}, sealedSecret)
+	fleetCopy, err := sealdomain.SealGithubWebhookSecret([]*agekey.Recipient{fleet.Recipient()}, sealedSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestPostgresMigrateSource(t *testing.T) {
 	if updated, err := store.ResealGithubWebhookSecret(ctx, sealedID, []byte("not-the-stored-copy"), fleetCopy); err != nil || updated {
 		t.Fatalf("re-sealing against a changed copy = %v, %v; want no write", updated, err)
 	}
-	report, err := sealmigrate.MigrateSource(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateSource(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,14 +266,14 @@ func TestPostgresMigrateSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if opened, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{domain}, got.Sealed); err != nil || !bytes.Equal(opened, want) {
+		if opened, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{domain}, got.Sealed); err != nil || !bytes.Equal(opened, want) {
 			t.Fatalf("installation %d: domain open = %q, %v", id, opened, err)
 		}
-		if _, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{fleet}, got.Sealed); err == nil {
+		if _, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{fleet}, got.Sealed); err == nil {
 			t.Fatalf("installation %d: the fleet identity still opens the copy", id)
 		}
 	}
-	again, err := sealmigrate.MigrateSource(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateSource(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 || again.Current < 2 {
 		t.Fatalf("second run = %+v, %v; want both rows current", again, err)
 	}
@@ -301,7 +301,7 @@ func TestPostgresMigrateBuild(t *testing.T) {
 	if err := store.UpsertAppRegistryCredential(ctx, account.ID, app.ID, "ghcr.io", "octocat", sealed); err != nil {
 		t.Fatal(err)
 	}
-	report, err := sealmigrate.MigrateBuild(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateBuild(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestPostgresMigrateBuild(t *testing.T) {
 	if _, _, err := secretbox.OpenBytes(fleet, got.PasswordEncrypted); err == nil {
 		t.Fatal("the fleet identity still opens the re-sealed registry password")
 	}
-	again, err := sealmigrate.MigrateBuild(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateBuild(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}
@@ -337,7 +337,7 @@ func TestPostgresGithubWebhookSecretWithoutPlaintext(t *testing.T) {
 	fleet, domain := mustIdentity(t), mustIdentity(t)
 	id := rand.Int64N(1<<40) + 1<<43
 	secret := []byte("sealed-only-secret-0123456")
-	sealed, err := sealdomain.SealGithubWebhookSecret([]*age.X25519Recipient{fleet.Recipient()}, secret)
+	sealed, err := sealdomain.SealGithubWebhookSecret([]*agekey.Recipient{fleet.Recipient()}, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,14 +348,14 @@ func TestPostgresGithubWebhookSecretWithoutPlaintext(t *testing.T) {
 	if err != nil || got.Value != nil || !bytes.Equal(got.Sealed, sealed) {
 		t.Fatalf("GetGithubWebhookSecret = %+v, %v; want the sealed copy and no plaintext", got, err)
 	}
-	if _, err := sealmigrate.MigrateSource(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateSource(ctx, store, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = store.GetGithubWebhookSecret(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opened, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{domain}, got.Sealed); err != nil || !bytes.Equal(opened, secret) {
+	if opened, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{domain}, got.Sealed); err != nil || !bytes.Equal(opened, secret) {
 		t.Fatalf("migrated copy opens to %q, %v", opened, err)
 	}
 	if _, _, err := store.UpsertGithubWebhookSecret(ctx, id+1, state.GithubWebhookSecret{}, "test"); err == nil {
@@ -399,7 +399,7 @@ func TestPostgresMigrateEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := sealmigrate.MigrateEdge(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateEdge(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestPostgresMigrateEdge(t *testing.T) {
 	if ns, plain, err := secretbox.OpenBytes(domain, gotHeader); err != nil || ns != "APP_LOG_DRAIN_AUTH_HEADER" || string(plain) != "Authorization: Bearer d" {
 		t.Fatalf("drain header domain open = %q %q, %v", ns, plain, err)
 	}
-	again, err := sealmigrate.MigrateEdge(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateEdge(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}
@@ -471,7 +471,7 @@ func TestPostgresMigrateAlerting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := sealmigrate.MigrateAlerting(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAlerting(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +495,7 @@ func TestPostgresMigrateAlerting(t *testing.T) {
 	if ns, _, err := secretbox.OpenBytes(domain, gotChannel.TargetSealed); err != nil || ns != "alert_channel_target" {
 		t.Fatalf("channel destination domain open = %q, %v", ns, err)
 	}
-	again, err := sealmigrate.MigrateAlerting(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateAlerting(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}
@@ -544,7 +544,7 @@ func TestPostgresMigrateStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := sealmigrate.MigrateStorage(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateStorage(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +570,7 @@ func TestPostgresMigrateStorage(t *testing.T) {
 	if _, _, err := secretbox.OpenBytes(fleet, got.SecretSealed); err == nil {
 		t.Fatal("the fleet identity still opens the re-sealed credential")
 	}
-	again, err := sealmigrate.MigrateStorage(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateStorage(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}
@@ -591,7 +591,7 @@ func TestPostgresMigrateControl(t *testing.T) {
 	if _, err := store.CreateClusterSigningKeyIfAbsent(ctx, state.ClusterSigningKey{KeyID: "abcdefghijklmnopqrstuv", PublicKeyPEM: "-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----\n", SealedBlob: sealed}); err != nil {
 		t.Fatal(err)
 	}
-	report, err := sealmigrate.MigrateControl(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateControl(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || report.Resealed != 1 {
 		t.Fatalf("report = %+v, %v; want the cluster key re-sealed", report, err)
 	}
@@ -602,7 +602,7 @@ func TestPostgresMigrateControl(t *testing.T) {
 	if ns, plain, err := secretbox.OpenBytes(domain, got.SealedBlob); err != nil || ns != "internal_svc" || !bytes.Equal(plain, pemKey) {
 		t.Fatalf("domain open = %q, %v", ns, err)
 	}
-	again, err := sealmigrate.MigrateControl(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateControl(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Current != 1 {
 		t.Fatalf("second run = %+v, %v; want current", again, err)
 	}
@@ -654,17 +654,17 @@ func TestPostgresAlertingIncidentCopies(t *testing.T) {
 	if err != nil || len(copies) != 1 || copies[0].Kind != state.AlertingRoutingCopyPrimary || copies[0].ID != incident || !bytes.Equal(copies[0].Sealed, key) {
 		t.Fatalf("open copies = %+v, %v; want the incident's primary key", copies, err)
 	}
-	report, err := sealmigrate.CheckAlerting(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckAlerting(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || report.Pending != 0 || report.Skipped != 1 {
 		t.Fatalf("check = %+v, %v; want the incident copy left on the fleet key", report, err)
 	}
-	if report, err := sealmigrate.MigrateAlerting(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Skipped != 1 {
+	if report, err := sealmigrate.MigrateAlerting(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Skipped != 1 {
 		t.Fatalf("migration = %+v, %v; want the incident copy skipped", report, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE mcp_readiness_incidents SET resolved_at=now() WHERE id=$1`, incident); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := sealmigrate.CheckAlerting(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Skipped != 0 {
+	if report, err := sealmigrate.CheckAlerting(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Skipped != 0 {
 		t.Fatalf("check once the incident resolved = %+v, %v; want nothing left", report, err)
 	}
 }
@@ -685,7 +685,7 @@ func TestPostgresSourceUnexpiredTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := secretbox.SealTo([]*age.X25519Recipient{fleet.Recipient()}, secretbox.Envelope{"GITHUB_INSTALL_TOKEN": "ghs_" + suffix})
+	token, err := secretbox.SealTo([]*agekey.Recipient{fleet.Recipient()}, secretbox.Envelope{"GITHUB_INSTALL_TOKEN": "ghs_" + suffix})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,13 +697,13 @@ func TestPostgresSourceUnexpiredTokens(t *testing.T) {
 	if err != nil || len(tokens) != 1 || tokens[0].AccountID != account.ID || tokens[0].InstallationID != 42 || !bytes.Equal(tokens[0].Sealed, token) {
 		t.Fatalf("unexpired tokens = %+v, %v; want the installation's token", tokens, err)
 	}
-	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Skipped != 1 {
+	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Skipped != 1 {
 		t.Fatalf("check = %+v, %v; want the token left on the fleet key", report, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE github_installations SET token_expires_at=now()-interval '1 minute' WHERE account_id=$1`, account.ID); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Skipped != 0 {
+	if report, err := sealmigrate.CheckSource(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Skipped != 0 {
 		t.Fatalf("check once the token expired = %+v, %v; want nothing left", report, err)
 	}
 }

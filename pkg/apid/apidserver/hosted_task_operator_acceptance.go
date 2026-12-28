@@ -10,8 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/taskrehearsal"
@@ -93,7 +92,7 @@ func hostedTaskAcceptanceServer(ctx context.Context, cfg *Config, store *state.P
 		if err != nil {
 			return nil, errors.New("load enrolled fleet seal recipient")
 		}
-		setSecretRecipient = func() *age.X25519Recipient { return recipient }
+		setSecretRecipient = func() *agekey.Recipient { return recipient }
 	}
 	if err := loadSealDomains(getenv, log); err != nil || runtimeSecretRecipient() == nil {
 		return nil, errors.New("load enrolled account and runtime seal domains")
