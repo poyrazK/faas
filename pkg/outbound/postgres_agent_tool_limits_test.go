@@ -14,9 +14,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-func limitedRun(t *testing.T, pool *pgxpool.Pool) (AgentRunIdentity, *PostgresAgentRuns) {
+func limitedRun(ctx context.Context, t *testing.T, pool *pgxpool.Pool) (AgentRunIdentity, *PostgresAgentRuns) {
 	t.Helper()
-	ctx := context.Background()
 	account := uuid.NewString()
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, plan) VALUES ($1, 'scale')`, account); err != nil {
 		t.Fatal(err)
@@ -70,7 +69,7 @@ func TestPostgresAgentToolLimits(t *testing.T) {
 		"approved past deny": {limit: api.AgentToolLimit{Tool: "refund", Calls: 3}, amount: "0", approved: true, budget: 100, want: 3, refused: CallOverLimit, total: "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			run, a := limitedRun(t, pool)
+			run, a := limitedRun(ctx, t, pool)
 			use := ToolUse{Tool: "refund", Limit: tc.limit, Amount: tc.amount, Approved: tc.approved}
 			if over, err := a.ToolLimitReached(ctx, run, use); err != nil || over {
 				t.Fatalf("a fresh run is over its limit: %v %v", over, err)
@@ -118,7 +117,7 @@ func TestPostgresAgentToolLimits(t *testing.T) {
 func TestPostgresApprovalKeepsRuleDetail(t *testing.T) {
 	pool := agentRunsPool(t)
 	ctx := context.Background()
-	run, a := limitedRun(t, pool)
+	run, a := limitedRun(ctx, t, pool)
 	req := approvalRequest("refund", []byte(`{"amount":70}`))
 	req.Reason, req.Detail = api.AgentRunApprovalReasonRule, "amount more_than 50"
 	if _, err := a.RequestApproval(ctx, run, req); err != nil {
