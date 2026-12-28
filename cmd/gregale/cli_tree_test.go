@@ -109,6 +109,8 @@ var cliTreeReadNouns = []string{
 	"tests",
 	// `agent mission participants` and `feed` (ADR-20261225073835).
 	"participants", "feed",
+	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
+	"questions",
 }
 
 // Rule 6: hyphens only inside these compound words.
