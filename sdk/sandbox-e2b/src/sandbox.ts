@@ -2,6 +2,7 @@
 // (ADR-20261027090013 §12). Written from E2B's public documentation; code
 // moves by changing the import and the API key.
 
+import { randomBytes } from 'node:crypto';
 import { Api, toSandboxError, type ApiOptions } from './api.js';
 import * as browser from './browser.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
@@ -20,6 +21,14 @@ import { controlCall, deleted } from './volume.js';
 const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
+
+/**
+ * How getOrCreate says its session is still being set up (ADR-20261224200000
+ * amendment 2): the label holds a value of that call's own, and the file gets
+ * it once the setup is done. All the SDKs use the same two.
+ */
+const SETUP_LABEL = 'gregale-workspace';
+const SETUP_FILE = `${WORKSPACE}/.gregale-workspace`;
 
 /** A browser session's viewport (ADR-20261205144118 §1). */
 export type Viewport = {
@@ -418,6 +427,12 @@ export class Sandbox {
    * these options when there is none. Two calls at once get the same session.
    * The options shape only a new session: an open one is returned as it is,
    * resumed first when it is paused.
+   *
+   * A session another getOrCreate is still setting up (envs, folders, ports,
+   * storageState) is returned once that is done. If it is not within
+   * readyTimeoutMs, or that call failed, this one throws. A new session with
+   * any of those gets the label gregale-workspace and the file
+   * /workspace/.gregale-workspace for that.
    */
   static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
@@ -427,11 +442,19 @@ export class Sandbox {
   }
 
   static async #open(cls: typeof Sandbox, opts: SandboxOpts, getOrCreate: boolean): Promise<Sandbox> {
+    const setsUp = Object.keys(opts.envs ?? {}).length > 0 || !!opts.folders?.length || !!opts.ports?.length || opts.storageState !== undefined;
+    const setup = getOrCreate && setsUp ? randomBytes(8).toString('hex') : undefined;
+    const body = createBody(opts);
+    if (setup) {
+      // A checkpoint's own labels apply only when the request has none.
+      const labels = opts.metadata ?? (opts.checkpoint ? (await Sandbox.getCheckpoint(opts.checkpoint, opts)).labels : undefined);
+      body.labels = { ...labels, [SETUP_LABEL]: setup };
+    }
     const api = new Api(opts);
     let view: SandboxView;
     try {
       view = await api.control<SandboxView>('POST', '/v1/sandboxes', {
-        json: { ...createBody(opts), get_or_create: getOrCreate || undefined },
+        json: { ...body, get_or_create: getOrCreate || undefined },
         signal: opts.signal,
         timeoutMs: opts.requestTimeoutMs,
       });
@@ -444,16 +467,42 @@ export class Sandbox {
       // Someone else's work may be in it: a failure here never closes it.
       await resumeIfPaused(conn, opts.signal);
       await conn.waitReady({ signal: opts.signal });
+      const pending = view.labels?.[SETUP_LABEL];
+      if (pending) await sandbox.#waitForSetup(pending, opts.signal);
       await sandbox.#loadPorts();
       return sandbox;
     }
     try {
       await sandbox.#start(opts);
+      if (setup) await sandbox.files.write(SETUP_FILE, setup, { signal: opts.signal });
     } catch (err) {
-      await sandbox.kill().catch(() => undefined);
+      // With nothing to set up, another getOrCreate may already work in it.
+      // Otherwise the others are still waiting, and a half-made session under
+      // the name would only make them wait in vain.
+      if (setup || !getOrCreate) await sandbox.kill().catch(() => undefined);
       throw err;
     }
     return sandbox;
+  }
+
+  /** Waits until the getOrCreate that started the session has set it up. */
+  async #waitForSetup(setup: string, signal?: AbortSignal): Promise<void> {
+    const deadline = Date.now() + this.#conn.readyTimeoutMs;
+    for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+      try {
+        if ((await this.files.read(SETUP_FILE, { signal })) === setup) return;
+      } catch (err) {
+        if (!(err instanceof NotFoundError)) throw err;
+      }
+      if (Date.now() >= deadline) {
+        throw new TimeoutError(
+          `sandbox ${this.sandboxId} is still being set up by the getOrCreate that started it, or that call stopped partway: close it to start again, or use it as it is with Sandbox.connect`,
+        );
+      }
+      await sleep(delay);
+      // Throws once the call that started it has given up and closed it.
+      await this.#conn.waitReady({ signal });
+    }
   }
 
   /**
