@@ -24,10 +24,12 @@ type sandboxCheckpointArgs struct {
 }
 
 type startSandboxCheckpointArgs struct {
-	Name   string            `json:"name" jsonschema:"Ready checkpoint name or ID"`
-	Count  int               `json:"count,omitempty" jsonschema:"Sessions to start, 1 (default) to the plan's SandboxForkMax; all or none start"`
-	Kind   string            `json:"kind,omitempty" jsonschema:"Kind of the sessions: ephemeral (default) or persistent"`
-	Labels map[string]string `json:"labels,omitempty" jsonschema:"Labels for the sessions; default the checkpoint's"`
+	Name string `json:"name" jsonschema:"Ready checkpoint name or ID"`
+	// Name is the checkpoint's, so the sessions' is SessionName.
+	SessionName string            `json:"session_name,omitempty" jsonschema:"Name of the session among the account's open ones; with count, name-1, name-2 and so on. A taken name starts none"`
+	Count       int               `json:"count,omitempty" jsonschema:"Sessions to start, 1 (default) to the plan's SandboxForkMax; all or none start"`
+	Kind        string            `json:"kind,omitempty" jsonschema:"Kind of the sessions: ephemeral (default) or persistent"`
+	Labels      map[string]string `json:"labels,omitempty" jsonschema:"Labels for the sessions; default the checkpoint's"`
 }
 
 type createSandboxVolumeArgs struct {
@@ -117,7 +119,7 @@ func (m *management) startSandboxCheckpoint(ctx context.Context, a startSandboxC
 	if a.Kind != "" && a.Kind != api.SandboxKindEphemeral && a.Kind != api.SandboxKindPersistent {
 		return nil, invalid("invalid_argument", "kind must be ephemeral or persistent")
 	}
-	res, err := m.client.StartSandboxCheckpoint(ctx, a.Name, api.StartSandboxCheckpointRequest{Count: a.Count, Kind: a.Kind, Labels: a.Labels})
+	res, err := m.client.StartSandboxCheckpoint(ctx, a.Name, api.StartSandboxCheckpointRequest{Name: a.SessionName, Count: a.Count, Kind: a.Kind, Labels: a.Labels})
 	if err != nil {
 		return nil, err
 	}

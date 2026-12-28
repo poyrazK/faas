@@ -239,6 +239,9 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanout `json:"fanout,omitempty"`
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
@@ -643,13 +646,16 @@ type Agent struct {
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
+// IssueFixerAgentPrefix names those that draft fixes for issues.
+const IssueFixerAgentPrefix = "gregale-issue-fixer-"
+
 // FailureExplainerAgentPrefix names those that explain failed agent runs.
 const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
 
 // PlatformAgent reports whether the platform made the agent, not the
 // customer.
 func PlatformAgent(name string) bool {
-	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, IssueFixerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
 }
 
 // AgentList is a page of agents by name; NextAfter continues it.
@@ -682,6 +688,8 @@ type CreateAgentRunRequest struct {
 	// (ADR-20261223080000). Version, tenant, checkout and github come from
 	// that run and must be omitted; so do its inputs unless given.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// Fanout replaces the version's fan-out for this run; count 1 runs once.
+	Fanout *AgentFanout `json:"fanout,omitempty"`
 	// FromStep goes back to a step of that run instead of its end: the new
 	// run starts from the files and the conversation as they were just before
 	// that model call was answered (ADR-20261224211500).
@@ -808,6 +816,11 @@ type AgentRun struct {
 	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
+	// Fanout is set on a run that fans out, and FanoutMember on the runs it
+	// started; only reading one run sets them. A run that fans out has no VM:
+	// its usage is its members' and its outputs are the winner's.
+	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
+	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -938,6 +951,7 @@ type AgentRunList struct {
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
 	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "IssueFixesPerDay" ||
 		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}

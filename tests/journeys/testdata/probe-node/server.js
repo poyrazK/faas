@@ -12,6 +12,8 @@
 //   GET  /sse         three server-sent events, then closes
 //   GET  /egress      tries a fixed set of outbound connections (never a
 //                     caller-chosen target) and reports which connected
+//   GET  /sandbox?session=ID  connects to a sandbox session that lets this
+//                     app in, at ID.sandbox.internal:8080, and reports it
 //   GET  /entropy     16 fresh random bytes and the guest clock, to prove
 //                     restored instances reseed their RNG and step the clock
 //   GET  /ready       readiness for a gregale.yaml health override
@@ -59,7 +61,8 @@
 //                     headers; customer names the platform tenant the call
 //                     serves in X-Gregale-AI-Customer; context and run name
 //                     an agent context package (X-Gregale-Agent-Context) and
-//                     a context run (X-Gregale-Context-Run). model=NAME calls
+//                     a context run (X-Gregale-Context-Run); mission tags
+//                     the call with an agent mission. model=NAME calls
 //                     another model; case=stream reads a streamed answer and
 //                     case=store sends a field Gregale models refuse
 //   GET  /ai-rollout?rollout=ID&op=enroll&count=N  enrolls N new tasks (1-50)
@@ -438,7 +441,7 @@ async function enrollRollout(rollout, count) {
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens, customer, context, run, model, variant) {
+async function callAI(maxTokens, customer, context, run, model, variant, mission) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
@@ -454,6 +457,7 @@ async function callAI(maxTokens, customer, context, run, model, variant) {
   if (customer) headers["x-gregale-ai-customer"] = customer;
   if (context) headers["x-gregale-agent-context"] = context;
   if (run) headers["x-gregale-context-run"] = run;
+  if (mission) headers["x-gregale-ai-tags"] = `mission=${mission}`;
   try {
     const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
@@ -652,6 +656,18 @@ const server = http.createServer((req, res) => {
       });
       return;
     }
+    case "/sandbox": {
+      // Only a sandbox session's own private name, on the journey's port.
+      const session = url.searchParams.get("session") || "";
+      if (!uuidPattern.test(session)) return json(res, 400, { error: "session must be a UUID" });
+      const call = http.get({ host: `${session}.sandbox.internal`, port: 8080, path: "/", timeout: 15000 }, (answer) => {
+        let body = "";
+        answer.on("data", (c) => (body += c)).on("end", () => json(res, 200, { connected: true, body: body.slice(0, 200) }));
+      });
+      call.once("timeout", () => call.destroy(new Error("timeout")));
+      call.once("error", (err) => json(res, 200, { connected: false, error: err.code || err.message }));
+      return;
+    }
     case "/outbound": {
       const integration = url.searchParams.get("integration") || "";
       const route = url.searchParams.get("route") || "";
@@ -705,7 +721,11 @@ const server = http.createServer((req, res) => {
       if (model && !/^[a-z0-9][a-z0-9._\/-]{0,127}$/.test(model)) {
         return json(res, 400, { error: "model must be a model name" });
       }
-      callAI(maxTokens, customer, url.searchParams.get("context"), url.searchParams.get("run"), model, url.searchParams.get("case"))
+      const mission = url.searchParams.get("mission") || "";
+      if (mission && !uuidPattern.test(mission)) {
+        return json(res, 400, { error: "mission must be a UUID" });
+      }
+      callAI(maxTokens, customer, url.searchParams.get("context"), url.searchParams.get("run"), model, url.searchParams.get("case"), mission)
         .then((out) => json(res, 200, out));
       return;
     }

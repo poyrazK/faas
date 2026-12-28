@@ -308,6 +308,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs get` | `gregale agent run get` |
 | `gregale agents runs list` | `gregale agent run list` |
 | `gregale agents runs rewind` | `gregale agent run rewind` |
+| `gregale agents runs start` | `gregale agent run start` |
 | `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents runs trace` | `gregale agent run trace` |
 | `gregale agents stats` | `gregale agent stats` |
@@ -647,6 +648,10 @@ touch them. The tables below map each earlier name.
 | `gregale issues compound-alerts` | `gregale debug issue compound-alert` |
 | `gregale issues create-token` | `gregale debug issue token create` |
 | `gregale issues explanations` | `gregale debug issue explanation list` |
+| `gregale issues fix-open-pr` | `gregale debug issue fix open-pr` |
+| `gregale issues fix-show` | `gregale debug issue fix get` |
+| `gregale issues fix` | `gregale debug issue fix start` |
+| `gregale issues fixes` | `gregale debug issue fix list` |
 | `gregale issues frequency-alerts` | `gregale debug issue frequency get` |
 | `gregale issues frequency-alerts` | `gregale debug issue frequency set` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert get` |

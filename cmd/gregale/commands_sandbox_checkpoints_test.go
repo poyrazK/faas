@@ -179,14 +179,14 @@ func TestSandboxCheckpointCreateWaits(t *testing.T) {
 // `start` sends the count and never prints the sessions' tokens.
 func TestSandboxCheckpointStart(t *testing.T) {
 	f := &fakeCheckpointAPI{}
-	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "checkpoint", "start", "warm", "--count", "2", "--json")
+	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "checkpoint", "start", "warm", "--count", "2", "--name", "run", "--json")
 	if code != 0 {
 		t.Fatalf("code = %d; out %q", code, out)
 	}
 	var req api.StartSandboxCheckpointRequest
 	_ = json.Unmarshal(f.bodies["POST /v1/sandbox-checkpoints/warm/start"], &req)
-	if req.Count != 2 {
-		t.Fatalf("count = %d", req.Count)
+	if req.Count != 2 || req.Name != "run" {
+		t.Fatalf("request = %+v", req)
 	}
 	if !strings.Contains(out, "sbx-2") || !strings.Contains(out, "sbx-3") || strings.Contains(out, "secret") {
 		t.Fatalf("out = %q", out)

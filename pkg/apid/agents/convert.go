@@ -34,7 +34,7 @@ func versionJSON(v agentstore.Version) api.AgentVersion {
 			PromptTemplate: v.PromptTemplate, RAMMB: v.RAMMB, TimeoutSec: v.TimeoutSec,
 			Integrations: v.Integrations, AIBudgetMillicents: v.AIBudgetMillicents, Deliveries: deliveriesJSON(v.Deliveries),
 			PauseDuringModelCalls: &pause, CapabilityPolicy: policy, RecordContent: v.RecordContent,
-			KeepWorkspace: v.KeepWorkspace, Checkpoints: v.Checkpoints, Memory: v.Memory, ResultSchema: v.ResultSchema,
+			KeepWorkspace: v.KeepWorkspace, Checkpoints: v.Checkpoints, Memory: v.Memory, ResultSchema: v.ResultSchema, Fanout: v.Fanout,
 		},
 		CreatedAt: v.CreatedAt,
 	}
@@ -81,6 +81,7 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	}
 	out.ContinuedFromStep = r.ContinuedFromStep
 	out.ContinuedFrom, out.Workspace = r.ContinuedFrom, workspaceJSON(r.Workspace, time.Now())
+	out.Fanout, out.FanoutMember = fanoutJSON(r.Fanout), r.Member
 	return out
 }
 
