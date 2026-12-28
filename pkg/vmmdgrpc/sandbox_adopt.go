@@ -119,11 +119,11 @@ func (s *Server) recordSandboxAdoption(adopter sandboxAdopter, act *sandboxActiv
 
 // endForHandoff ends a handed-off session's stream: its domain log and
 // usage so far, then Unavailable.
-func (s *Server) endForHandoff(stream vmmdpb.Vmmd_RunSandboxServer, instance string, act *sandboxActivity) error {
+func (s *Server) endForHandoff(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxServer, instance string, act *sandboxActivity) error {
 	if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 		return err
 	}
-	if err := s.flushSandboxTraffic(stream.Context(), stream, instance, act); err != nil {
+	if err := s.flushSandboxTraffic(ctx, stream, instance, act); err != nil {
 		return err
 	}
 	if u := act.handoffUsage; u != nil {

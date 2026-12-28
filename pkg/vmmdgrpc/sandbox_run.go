@@ -837,7 +837,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		case <-closeSaved:
 			return finishClose(true)
 		case <-act.handoff:
-			return s.endForHandoff(stream, instance, act)
+			return s.endForHandoff(ctx, stream, instance, act)
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:
