@@ -47,7 +47,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		-- ADR-20261027090013: claiming a run counts the account's live
@@ -61,6 +62,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE outbound_admission_leases (lease_id uuid PRIMARY KEY, ai_call jsonb);
 		CREATE TABLE outbound_ai_settlements (lease_id uuid PRIMARY KEY);
 		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
+		CREATE TABLE agent_missions (id uuid PRIMARY KEY);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');`); err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +85,17 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
 		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 		"20261226074231400_agent_customer_schedules.sql",
-		"20261225144905100_agent_run_results.sql", "20261227160000100_agent_long_runs.sql", "20261227160000200_agent_long_runs_validate.sql", "20261227160000300_agent_run_caller_calls.sql", "20261227160000600_agent_prompt_fixes.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
+		// ADR-20261225073835: a run's claim reads the mission task it works on.
+		"20261227143718200_agent_mission_task_records.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
-		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
+		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
+		"20261227200529100_agent_run_issue_fixes.sql",
+
+		"20261228001103100_agent_run_fanouts.sql",
+		// ADR-20261227160000.
+		"20261228005800100_agent_long_runs.sql", "20261228005800200_agent_long_runs_validate.sql", "20261228005800300_agent_run_caller_calls.sql", "20261228005800600_agent_prompt_fixes.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -447,6 +447,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/platform-tenant-upgrade.css":                                          true,
 	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
+	"GET /v1/customer-outreach/stop":                                               true, // hosted HTML stop page (ADR-20261224150000)
+	"POST /v1/customer-outreach/stop":                                              true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
 	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
@@ -559,6 +561,17 @@ var routeExclude = map[string]bool{
 	"POST /v1/platform-tenant-self/agents/{agent}/schedules":                 true,
 	"PUT /v1/platform-tenant-self/agent-schedules/{id}":                      true,
 	"DELETE /v1/platform-tenant-self/agent-schedules/{id}":                   true,
+	"GET /v1/platform-tenant-self/agent-webhook":                             true,
+	"PUT /v1/platform-tenant-self/agent-webhook":                             true,
+	"DELETE /v1/platform-tenant-self/agent-webhook":                          true,
+	"POST /v1/platform-tenant-self/agents/{agent}/files":                     true,
+	"POST /v1/platform-tenant-self/agents/{agent}/conversations":             true,
+	"GET /v1/platform-tenant-self/agent-conversations":                       true,
+	"GET /v1/platform-tenant-self/agent-conversations/{id}":                  true,
+	"DELETE /v1/platform-tenant-self/agent-conversations/{id}":               true,
+	"GET /v1/platform-tenant-self/agent-conversations/{id}/messages":         true,
+	"POST /v1/platform-tenant-self/agent-conversations/{id}/messages":        true,
+	"POST /v1/platform-tenant-self/agent-conversations/{id}/stop":            true,
 	"GET /v1/account/platform-tenants/{id}/agent-schedules":                  true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-schedules/{schedule_id}": true,
 	"GET /v1/account/agent-page":                                             true,
@@ -847,6 +860,11 @@ var routeExclude = map[string]bool{
 	"OPTIONS /v1/agent-chat/messages":                                     true,
 	"OPTIONS /v1/agent-chat/stream":                                       true,
 	"OPTIONS /v1/agent-chat/stop":                                         true,
+	"GET /v1/agent-telemetry":                                             true,
+	"POST /v1/agent-telemetry":                                            true,
+	"PATCH /v1/agent-telemetry/{name}":                                    true,
+	"DELETE /v1/agent-telemetry/{name}":                                   true,
+	"GET /v1/agents/{agent}/stats":                                        true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
 	"GET /v1/agent-runs/{id}/inputs":                                      true,
@@ -3462,6 +3480,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "store.go"),
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
+		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3473,6 +3492,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"Options":                       "WorkflowAgentSessionOptions",
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
+		"AgentRunFanout":                "HostedAgentRunFanout",
+		"AgentRunFanoutCandidate":       "HostedAgentRunFanoutCandidate",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",

@@ -3588,6 +3588,7 @@
       "app_id",
       "created_at",
       "created_by_account_id",
+      "customer_owned",
       "data_change_filter",
       "delivery_format",
       "enabled",
@@ -21396,6 +21397,26 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_caller_cursors",
+    "columns": [
+      "app_id",
+      "last_index"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_callers",
+    "columns": [
+      "address_index",
+      "app_id",
+      "environment",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",
@@ -22392,6 +22413,7 @@
     "table": "sandbox_workspace_snapshots",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",
@@ -26337,6 +26359,7 @@
       "checkpoints",
       "created_at",
       "deliveries",
+      "fanout",
       "harness_image",
       "harness_models",
       "harness_preset",
@@ -26344,6 +26367,7 @@
       "keep_workspace",
       "memory",
       "model_integrations",
+      "offer",
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
@@ -26419,6 +26443,7 @@
       "agent_id",
       "created_at",
       "latest_revision",
+      "managed_version",
       "state",
       "updated_at"
     ],
@@ -26431,11 +26456,15 @@
       "agent_version",
       "ai_markup_basis_points",
       "charge_failed_runs",
+      "chat",
+      "chat_messages_max",
+      "chat_pricing",
       "compute_millicents_per_gb_hour",
       "connections",
       "created_at",
       "customer_start",
       "description",
+      "files",
       "input_schema",
       "model_key",
       "price_millicents",
@@ -26502,6 +26531,62 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_customer_files",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "expires_at",
+      "files",
+      "id",
+      "ready_at",
+      "sha256",
+      "tenant_id"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_limit_events",
+    "columns": [
+      "account_id",
+      "agent",
+      "created_at",
+      "limit_name",
+      "period_start",
+      "tenant_id"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_run_fanout_members",
+    "columns": [
+      "account_id",
+      "fanout_run_id",
+      "ordinal",
+      "reason",
+      "role",
+      "run_id",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_fanouts",
+    "columns": [
+      "account_id",
+      "ai_budget_millicents",
+      "created_at",
+      "decided_at",
+      "picked_by",
+      "reason",
+      "run_id",
+      "spec",
+      "winner_run_id",
+      "workflow_event"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_notices",
     "columns": [
       "account_id",
@@ -26545,6 +26630,7 @@
   {
     "table": "agent_run_charge_queue",
     "columns": [
+      "conversation_id",
       "max_millicents",
       "run_id",
       "trial"
@@ -26560,6 +26646,7 @@
       "amount_millicents",
       "capped",
       "compute_mb_ms",
+      "conversation_id",
       "created_at",
       "finished_at",
       "offer_revision",
@@ -26603,6 +26690,18 @@
       "metered_mb_ms",
       "mode",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_overrides",
+    "columns": [
+      "account_id",
+      "harness_preset",
+      "keep_workspace",
+      "models_only",
+      "run_id",
+      "test_command"
     ],
     "kind": "operational"
   },
@@ -27270,7 +27369,11 @@
       "app_id",
       "created_at",
       "deployment_id",
+      "explanation_run_id",
       "issue_id",
+      "kind",
+      "pull_request_number",
+      "pull_request_url",
       "run_id"
     ],
     "kind": "operational"
@@ -27460,6 +27563,7 @@
     "columns": [
       "account_id",
       "calls",
+      "mission_refusal",
       "refused_at",
       "run_id",
       "spent_millicents",
@@ -27642,6 +27746,43 @@
     "kind": "operational"
   },
   {
+    "table": "agent_trace_destinations",
+    "columns": [
+      "account_id",
+      "auth",
+      "auth_header",
+      "created_at",
+      "dropped_total",
+      "enabled",
+      "endpoint",
+      "failing_since",
+      "headers",
+      "id",
+      "include_content",
+      "last_error",
+      "last_success_at",
+      "lease_until",
+      "name",
+      "next_attempt_at",
+      "preset",
+      "secret_group",
+      "secret_key",
+      "sent_total",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_exports",
+    "columns": [
+      "created_at",
+      "destination_id",
+      "ready_at",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
@@ -27700,6 +27841,8 @@
       "checkout_installation_id",
       "checkout_repository",
       "created_at",
+      "customer_files_id",
+      "customer_started",
       "dedupe_key",
       "deleted_at",
       "expires_at",
@@ -27708,6 +27851,7 @@
       "inputs",
       "last_message_at",
       "next_seq",
+      "offer_revision",
       "tenant_id",
       "version_fixed"
     ],
@@ -29836,6 +29980,7 @@
     "table": "sandbox_browser_profiles",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",

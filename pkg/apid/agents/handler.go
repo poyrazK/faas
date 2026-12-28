@@ -95,6 +95,10 @@ type Handler struct {
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
+	// IssueFixGitHub reads and writes the repositories of issue fixes; nil:
+	// their diffs and pull requests are unavailable (issue_fixes.go).
+	IssueFixGitHub *IssueFixGitHub
+	fixSlots       issueFixSlots
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
 	// InProductionRelease reports whether that app's buckets are in the
@@ -141,6 +145,13 @@ type Handler struct {
 	// workspaces and its runs continue one (the agent_run_workspaces
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
+	// RunFanoutEnabled reports whether the account's runs may fan out (the
+	// agent_run_fanout platform flag, on once every agentd scores them).
+	RunFanoutEnabled func(acct state.Account) bool
+	// CheckOffer checks the offer block of an agent a deployment declares;
+	// nil refuses the block. deployed holds every declared agent, with nil for
+	// one that has no block.
+	CheckOffer func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem)
 	// MemoryEnabled reports whether the account's versions may remember
 	// facts between runs (the agent_memory platform flag).
 	MemoryEnabled func(acct state.Account) bool
@@ -324,7 +335,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -399,7 +410,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -466,6 +477,10 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
 	admission.Limits = agentstore.PlanLimits(acct.Plan)
+	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	run, existing, err := h.Store.AdmitRun(r.Context(), admission)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_run.create", err))
@@ -543,6 +558,21 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// TraceRun reads a run with its usage, for an export of its trace.
+func (h *Handler) TraceRun(ctx context.Context, accountID, runID string) (api.AgentRun, error) {
+	run, err := h.Store.Run(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	totals, err := h.Store.RunTotals(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	out := runJSON(run)
+	out.Usage = usageJSON(totals)
+	return out, nil
 }
 
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's
@@ -698,6 +728,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
 	var spendCap *agentstore.SpendCapError
+	var fanout *agentstore.FanoutError
 	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
 		return p
 	}
@@ -744,12 +775,19 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeAgentBusy, "Agent has unfinished runs", "cancel or wait for the agent's runs before deleting it")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.As(err, &fanout):
+		return invalidFanout(fanout.Err, acct.Plan)
+	case errors.Is(err, agentstore.ErrFanoutSold):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunFanoutUnavailable, "Sold runs do not fan out",
+			"the agent is offered to platform tenants, and a run charged to one runs once; omit fanout")
 	case errors.Is(err, agentstore.ErrPresetNotOfferable):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
 			"the agent is offered to platform tenants, but this version uses the claude-code preset, which cannot be sold on your model key")
 	case errors.As(err, &customerKey):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Customer model key required",
 			"the agent runs on the customer's own model key, and the tenant has stored none for "+strings.Join(customerKey.Providers, ", "))
+	case errors.Is(err, agentstore.ErrOfferConnection):
+		return api.ErrValidation("the offer's connections may name only providers the agent's own connections use")
 	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
 			"the agent is offered on the customer's own model key, but this version names no model integration, or one that is not on the provider's own API")

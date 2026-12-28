@@ -201,6 +201,28 @@ func TestRunOpensAPullRequest(t *testing.T) {
 	}
 }
 
+// The fix of an issue returns its changes with no delivery to open a pull
+// request (ADR-20261226173000); an explanation of it does not.
+func TestIssueFixReturnsItsChanges(t *testing.T) {
+	const app, issue = "a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000001"
+	for explanation, want := range map[string]bool{"": false, "d0000000-0000-4000-8000-000000000001": true} {
+		pool, store := openStore(t)
+		if _, err := pool.Exec(context.Background(), `INSERT INTO apps (id, account_id, slug) VALUES ('`+app+`', '`+account+`', 'shop');
+			INSERT INTO app_issues (id, app_id) VALUES ('`+issue+`', '`+app+`');`); err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeSchedd{result: json.RawMessage(`{"summary":"s"}`)}
+		source, _ := checkouts(t, &fakeSource{archive: repoArchive(t)})
+		a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RunResults = true }).WithCheckouts(source)
+		drive(t, store, a, agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"}}, agentstore.Admission{
+			Checkout: &agentstore.Checkout{Repository: "acme/app", Commit: commit, InstallationID: 42},
+			Issue:    &agentstore.IssueLink{AppID: app, IssueID: issue, ExplanationRunID: explanation, PerDay: 5}})
+		if got := fake.run.Changes != nil; got != want {
+			t.Errorf("explanation %q: asked for the changes %v, want %v", explanation, got, want)
+		}
+	}
+}
+
 // jsonb writes 1e4000 out in full. A schema that grew over the limit costs the
 // repair turn, not the run; and a reason that quotes a long value still ends it.
 func TestRunsEndWithLargeSchemasAndReasons(t *testing.T) {

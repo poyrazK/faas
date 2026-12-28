@@ -243,6 +243,21 @@ func TestRestoreCountsItsArchives(t *testing.T) {
 	}
 }
 
+func TestCheckpointConversationHeaders(t *testing.T) {
+	for want, headers := range map[bool][][]string{
+		true:  {nil, {"X-Session-Id"}, {"a", "b", "c", "d"}},
+		false: {{""}, {"X Session"}, {"a:b"}, {"a", "b", "c", "d", "e"}},
+	} {
+		for _, h := range headers {
+			req := checkpointRequest()
+			req.Checkpoints.ConversationHeaders = h
+			if err := req.Validate(); (err == nil) != want {
+				t.Errorf("%q: %v", h, err)
+			}
+		}
+	}
+}
+
 func checkpointRequest() agentrunproto.Request {
 	k := keep()
 	return agentrunproto.Request{Version: agentrunproto.Version, RunID: "run", Command: []string{"true"}, TimeoutSec: 60, MaxLogBytes: 1 << 10,

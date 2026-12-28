@@ -331,6 +331,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
 		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 	}
+	// ADR-20261225073835 §6: a mission's model calls stop at its budget.
+	if handler.MissionStops, err = outbound.NewPostgresMissionStops(pool); err != nil {
+		return err
+	}
+	handler.MissionStopEnabled = func(accountID string, plan api.Plan) bool {
+		return outbound.MissionModelStopEnabled(aiGatewayFlags.Snapshot(), accountID, plan)
+	}
 	handler.Development = aidev.New(pool)
 	// The subject carries the plan, as apid's check does, so a flag rule
 	// targeted by plan decides the same way in both daemons. Callers read

@@ -906,6 +906,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
 		// ADR-20261220191127: customers' health scores and their events.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
+		// ADR-20261224150000: the emails to customers that pass queued.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerOutreachSender(ctx) })
 		// ADR-20261222164500 amendment 8: runs customers scheduled, and
 		// their emails.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentCustomerWork(ctx) })
@@ -983,6 +985,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureA2ACredentials(ctx, os.Getenv); err != nil {
 			slog.Error("apid: outside agents refuse secret group credentials", "err", err)
 		}
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentTelemetry(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })

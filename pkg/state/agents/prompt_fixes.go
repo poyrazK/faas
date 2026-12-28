@@ -249,6 +249,7 @@ func (s *Store) StartPromptFixReplay(ctx context.Context, fix PromptFix, positio
 		spec.PromptTemplate = fix.Prompt
 		spec.Deliveries, spec.Triggers, spec.Tests, spec.Rollout, spec.Memory = nil, nil, nil, nil, nil
 		spec.KeepWorkspace, spec.Checkpoints = false, false
+		spec.Fanout = nil
 		spec.CapabilityPolicy = agenttests.Policy(spec.CapabilityPolicy, nil)
 		row, err := s.q.UpsertDevAgent(ctx, tx, sqlc.UpsertDevAgentParams{AccountID: fix.AccountID, Name: fix.Agent})
 		if err != nil {

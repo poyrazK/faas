@@ -292,13 +292,33 @@ func TestCustomerOutreachClaimChecksAgainPG(t *testing.T) {
 func TestCustomerOutreachSendPG(t *testing.T) {
 	f := newOutreachFixture(t)
 	f.mode(state.CustomerOutreachAuto, outreachNow, state.CustomerOutreachTriggers...)
+	keyRefused := state.CustomerOutreachResult{Status: state.CustomerOutreachStatusFailed, Reason: state.CustomerOutreachReasonKeyRefused}
 	refused := f.tenant("refused")
 	f.mustCreate(refused, state.CustomerOutreachUpgrade, outreachNow)
 	c := f.claim(outreachNow)
-	f.finish(c, state.CustomerOutreachResult{Status: state.CustomerOutreachStatusFailed, Reason: state.CustomerOutreachReasonKeyRefused}, outreachNow)
-	next := f.mustCreate(refused, state.CustomerOutreachUpgrade, outreachNow)
-	f.finish(f.claim(outreachNow), outreachSent, outreachNow)
+	f.finish(c, keyRefused, outreachNow)
+	f.wantBlock(refused, state.CustomerOutreachUpgrade, outreachNow.Add(api.CustomerOutreachFailedPause-time.Second), state.CustomerOutreachBlockFailed)
+	paused := outreachNow.Add(api.CustomerOutreachFailedPause)
+	next := f.mustCreate(refused, state.CustomerOutreachUpgrade, paused)
+	f.finish(f.claim(paused), outreachSent, paused)
 	f.wantStatus(next.ID, state.CustomerOutreachStatusSent, "")
+
+	// A new key ends the pause early.
+	rekeyed := f.tenant("rekeyed")
+	first := f.mustCreate(rekeyed, state.CustomerOutreachUpgrade, outreachNow)
+	c = f.claim(outreachNow)
+	stop := sha256.Sum256([]byte("rekeyed"))
+	if err := f.s.SetCustomerOutreachPayload(f.ctx, first.ID, c.LeaseID, state.CustomerOutreachPayload{Sealed: []byte("sealed"),
+		StopTokenSHA256: stop[:], AppID: f.app, OrgID: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	f.finish(c, keyRefused, outreachNow)
+	f.wantBlock(rekeyed, state.CustomerOutreachUpgrade, outreachNow.Add(time.Hour), state.CustomerOutreachBlockFailed)
+	if err := f.s.SaveCustomerOutreachKey(f.ctx, f.account, f.app, []byte("new key"), outreachNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f.mustCreate(rekeyed, state.CustomerOutreachUpgrade, outreachNow.Add(time.Hour))
+	f.finish(f.claim(outreachNow.Add(time.Hour)), outreachSent, outreachNow.Add(time.Hour))
 
 	lost := f.tenant("lost")
 	m := f.mustCreate(lost, state.CustomerOutreachUpgrade, outreachNow)

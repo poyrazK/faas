@@ -1,6 +1,7 @@
 package agentd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,6 +23,7 @@ type Machine struct {
 
 // prepare turns a claimed run into its machine and its guest request. Gregale
 // renders the prompt; the guest never renders templates (ADR-20261027090010 §3).
+// The claim has its overrides applied (overridden).
 func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	plan := api.Plan(claim.Plan)
 	if !plan.Valid() || plan == api.PlanFree {
@@ -33,7 +35,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	vcpu := api.AgentRunVCPUMax[idx]
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
-	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs)
+	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	if claim.Override.ModelsOnly && claim.Prompt != nil {
+		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
+	}
 	command := claim.Harness.Run
 	if len(command) == 0 && isPreset {
 		command = preset.Run
@@ -64,6 +69,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
 	capabilityEnv(env, claim.CapabilityPolicy, claim.Memory)
+	if claim.Override.TestCommand != "" {
+		env[testCommandEnv] = claim.Override.TestCommand
+	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}
@@ -209,4 +217,23 @@ func ownAIBudget(claim agentstore.Claim) int64 {
 		return 0
 	}
 	return api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]
+}
+
+// customerFilesNote tells the harness which files the customer sent and where
+// they are (ADR-20261222164500 amendment 9). The names are the customer's, so
+// they are quoted as JSON. A continued run gets the note too: only a resumed
+// session still holds it, and that takes the new prompt alone.
+func customerFilesNote(claim agentstore.Claim) string {
+	if claim.Source == nil || len(claim.CustomerFiles) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(claim.CustomerFiles))
+	for _, f := range claim.CustomerFiles {
+		names = append(names, f.Name)
+	}
+	list, err := json.Marshal(names)
+	if err != nil { // strings always encode
+		return ""
+	}
+	return "\n\nFiles sent with this request, in /input/" + agentrunproto.CheckoutDir + "/" + agentrunproto.CustomerFilesDir + ": " + string(list)
 }

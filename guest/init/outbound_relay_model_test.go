@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // modelRelay serves a relay in front of handler and returns its URL and a
@@ -29,10 +28,7 @@ func modelRelay(t *testing.T, log func(string), handler http.HandlerFunc) string
 		}
 		return conn.(*net.TCPConn), nil
 	}
-	relayModelCalls.Store(newModelCallRelay(dial, func(*http.Request) func() {
-		log("before")
-		return func() { log("after") }
-	}, slog.New(slog.DiscardHandler)))
+	relayModelCalls.Store(newModelCallRelay(dial, func(*http.Request) { log("before") }, slog.New(slog.DiscardHandler)))
 	t.Cleanup(func() { relayModelCalls.Store(nil) })
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -66,9 +62,9 @@ func TestModelCallsAreHeldAndTheRestIsNot(t *testing.T) {
 	for _, tc := range []struct {
 		method, path, want string
 	}{
-		{"POST", "/i/ab/v1/messages?beta=true;x", "before host after"},
-		{"POST", "/i/ab/v1/responses", "before host after"},
-		{"POST", "/i/ab/v1/chat/completions", "before host after"},
+		{"POST", "/i/ab/v1/messages?beta=true;x", "before host"},
+		{"POST", "/i/ab/v1/responses", "before host"},
+		{"POST", "/i/ab/v1/chat/completions", "before host"},
 		{"POST", "/i/ab/v1/messages/count_tokens", "host"},
 		{"GET", "/i/ab/v1/responses", "host"},
 		{"POST", "/mcp/messages", "host"},
@@ -84,9 +80,6 @@ func TestModelCallsAreHeldAndTheRestIsNot(t *testing.T) {
 		}
 		body, _ := io.ReadAll(res.Body)
 		_ = res.Body.Close()
-		for i := 0; i < 100 && log.all() != tc.want; i++ { // "after" follows the answer
-			time.Sleep(10 * time.Millisecond)
-		}
 		if log.all() != tc.want {
 			t.Errorf("%s %s: %q, want %q", tc.method, tc.path, log.all(), tc.want)
 		}

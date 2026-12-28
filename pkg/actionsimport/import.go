@@ -127,7 +127,7 @@ func Convert(raw []byte, name string) (Result, error) {
 	if j.Uses != "" {
 		return Result{}, fmt.Errorf("job %s calls the workflow %s: import that file instead", name, j.Uses)
 	}
-	c := converter{Result: Result{Job: name, Notes: []string{}}, defaults: j.Defaults}
+	c := converter{Result: Result{Job: name, Notes: []string{}}, defaults: j.Defaults, jobCondition: fixed(true)}
 	if c.defaults.Run.Shell == "" {
 		c.defaults.Run.Shell = w.Defaults.Run.Shell
 	}
@@ -143,6 +143,10 @@ func Convert(raw []byte, name string) (Result, error) {
 	}
 	c.addEnv("the workflow's env", w.Env)
 	c.addEnv("the job's env", j.Env)
+	if err := c.convertJobCondition(string(j.If)); err != nil {
+		return Result{}, err
+	}
+	c.readSteps(j.Steps)
 	for i, s := range j.Steps {
 		c.convertStep(i, s)
 	}
@@ -151,6 +155,9 @@ func Convert(raw []byte, name string) (Result, error) {
 	}
 	if n := len(c.Spec.Steps); n > api.SandboxJobStepsMax {
 		return Result{}, fmt.Errorf("job %s has %d steps, and a sandbox job holds %d. Join some steps, or split the job, and import it again", name, n, api.SandboxJobStepsMax)
+	}
+	if len(j.Needs) > 0 && slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return namesEvent(s.Command[len(s.Command)-1]) }) {
+		c.note("Steps use the event or the branch. A pipeline does not pass these on, so these steps fail as a stage of one")
 	}
 	c.convertTrigger(&w.On, matrix)
 	return c.Result, nil
@@ -184,6 +191,23 @@ type converter struct {
 	// matrix maps a GitHub matrix key to the job's environment variable.
 	matrix map[string]string
 	names  map[string]bool
+
+	jobCondition test
+	// matrixTypes has the YAML types of each matrix key's values.
+	matrixTypes map[string]map[string]bool
+	// own holds the variables of the step whose script is being converted, and
+	// stepOwn their values while its condition is.
+	own     map[string]scalar
+	stepOwn []variable
+	// wanted has the steps whose outputs others read, and outputs those that
+	// are converted. refused says why an upload-artifact step is not.
+	wanted, outputs map[string]bool
+	refused         map[int]error
+	// envFile and pathFile say that an earlier step writes GITHUB_ENV or
+	// GITHUB_PATH.
+	envFile, pathFile bool
+	// loose has the variables that only such a file can set.
+	loose map[string]bool
 }
 
 type variable struct{ name, value string }
@@ -200,9 +224,6 @@ func (c *converter) convertRunner(j *job) error {
 	if len(j.Needs) > 0 {
 		c.note("The job needs %s first. A saved job runs on its own. To keep the order, run the saved jobs as a pipeline", strings.Join(j.Needs, ", "))
 	}
-	if j.If != "" {
-		c.note("The job's condition %q is not converted, so the job always runs", j.If)
-	}
 	if !j.Services.IsZero() {
 		c.note("Service containers are not converted. Set \"docker\": true in the file and start them in a step")
 	}
@@ -216,9 +237,26 @@ func (c *converter) convertRunner(j *job) error {
 	return nil
 }
 
+// convertJobCondition makes the job's condition a part of each step's.
+func (c *converter) convertJobCondition(text string) error {
+	status, condition, err := c.condition(text)
+	if err != nil {
+		c.note("The job's condition is not converted, so the job always runs: %v", err)
+		condition = fixed(true)
+	}
+	if status == api.SandboxJobIfFailure {
+		c.note("The job runs only after a failure in GitHub Actions. The saved job always runs")
+	}
+	if condition.known && !condition.value {
+		return fmt.Errorf("job %s never runs in a sandbox: its condition is false there", c.Job)
+	}
+	c.jobCondition = condition
+	return nil
+}
+
 // convertMatrix records the variables that the steps may use.
 func (c *converter) convertMatrix(node *yaml.Node) api.SandboxJobMatrix {
-	c.matrix = map[string]string{}
+	c.matrix, c.matrixTypes = map[string]string{}, map[string]map[string]bool{}
 	if node.IsZero() {
 		return nil
 	}
@@ -251,6 +289,7 @@ func (c *converter) convertMatrix(node *yaml.Node) api.SandboxJobMatrix {
 		for _, value := range values {
 			out[name] = append(out[name], string(value))
 		}
+		c.matrixTypes[key] = valueTypes(node.Content[i+1])
 		keys[key] = name
 	}
 	if len(out) == 0 {
@@ -262,6 +301,20 @@ func (c *converter) convertMatrix(node *yaml.Node) api.SandboxJobMatrix {
 	}
 	c.matrix = keys
 	return out
+}
+
+func valueTypes(list *yaml.Node) map[string]bool {
+	if list.Kind == yaml.AliasNode {
+		list = list.Alias
+	}
+	types := map[string]bool{}
+	for _, value := range list.Content {
+		if value.Kind == yaml.AliasNode {
+			value = value.Alias
+		}
+		types[value.Tag] = true
+	}
+	return types
 }
 
 func variableName(key string) string {
@@ -290,10 +343,7 @@ func (c *converter) addEnv(where string, env map[string]scalar) {
 		delete(c.lost, name)
 		if err != nil {
 			c.note("%s in %s is left out, and so are the steps that name it: %v", name, where, err)
-			if c.lost == nil {
-				c.lost = map[string]error{}
-			}
-			c.lost[name] = err
+			c.lose(name, err)
 			continue
 		}
 		c.env = append(c.env, variable{name, value})

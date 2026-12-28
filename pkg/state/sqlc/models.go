@@ -968,6 +968,9 @@ type AgentConversation struct {
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
 	VersionFixed           bool
+	CustomerStarted        bool
+	CustomerFilesID        pgtype.UUID
+	OfferRevision          pgtype.Int4
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -1017,6 +1020,27 @@ type AgentCustomerEmail struct {
 	NoticesSent      int32
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerFile struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Sha256    string
+	Bytes     int64
+	Files     []byte
+	ReadyAt   pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+type AgentCustomerLimitEvent struct {
+	AccountID   pgtype.UUID
+	TenantID    pgtype.UUID
+	LimitName   string
+	Agent       string
+	PeriodStart pgtype.Date
+	CreatedAt   pgtype.Timestamptz
 }
 
 type AgentCustomerSchedule struct {
@@ -1714,6 +1738,7 @@ type AgentOffer struct {
 	LatestRevision int32
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	ManagedVersion pgtype.Int4
 }
 
 type AgentOfferRevision struct {
@@ -1733,6 +1758,10 @@ type AgentOfferRevision struct {
 	CreatedAt                  pgtype.Timestamptz
 	TrialRuns                  int32
 	Connections                []byte
+	Files                      string
+	Chat                       bool
+	ChatPricing                string
+	ChatMessagesMax            pgtype.Int4
 }
 
 type AgentPageSession struct {
@@ -1839,38 +1868,6 @@ type AgentPostgresExport struct {
 	ToolCallID    string
 	RequestSha256 []byte
 	Receipt       []byte
-}
-
-// ADR-20261227160000 §3: prompts a model suggested for an agent, with how their tests ended. prompt is model text.
-type AgentPromptFix struct {
-	ID                pgtype.UUID
-	AccountID         pgtype.UUID
-	AgentID           pgtype.UUID
-	ExplanationRunID  pgtype.UUID
-	GroupID           string
-	BaseVersion       int32
-	Prompt            string
-	Untrusted         bool
-	BudgetMillicents  int64
-	State             string
-	Detail            string
-	PullRequestNumber pgtype.Int8
-	PullRequestUrl    pgtype.Text
-	AppliedVersion    pgtype.Int4
-	DueAt             pgtype.Timestamptz
-	CreatedAt         pgtype.Timestamptz
-	FinishedAt        pgtype.Timestamptz
-}
-
-type AgentPromptFixReplay struct {
-	FixID       pgtype.UUID
-	Position    int32
-	PastRunID   pgtype.UUID
-	ReplayRunID pgtype.UUID
-	Capped      bool
-	Verdict     string
-	Changes     int32
-	Detail      string
 }
 
 type AgentQueueCall struct {
@@ -2052,6 +2049,8 @@ type AgentRunAiSpend struct {
 	UpdatedAt       pgtype.Timestamptz
 	// ADR-20261224190100: the run's latest model call was refused by its spend cap.
 	RefusedAt pgtype.Timestamptz
+	// ADR-20261225073835: the mission stop that refused the run's latest model call; tagged_ when only the call's tag named the mission. NULL when the run's own cap refused it.
+	MissionRefusal pgtype.Text
 }
 
 // ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.
@@ -2103,29 +2102,6 @@ type AgentRunCallback struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
-// ADR-20261227160000 §2: the answer to a waiting call, written once by apid and removed when outboundd takes it.
-type AgentRunCallerAnswer struct {
-	CallID     pgtype.UUID
-	AccountID  pgtype.UUID
-	Content    string
-	IsError    bool
-	AnsweredAt pgtype.Timestamptz
-}
-
-// ADR-20261227160000 §2: calls of tools the account's own code runs, written by outboundd. arguments is untrusted agent text, kept only while the call waits.
-type AgentRunCallerCall struct {
-	ID        pgtype.UUID
-	RunID     pgtype.UUID
-	AccountID pgtype.UUID
-	Tool      string
-	Arguments string
-	Tainted   bool
-	Answered  bool
-	CreatedAt pgtype.Timestamptz
-	ExpiresAt pgtype.Timestamptz
-	ClosedAt  pgtype.Timestamptz
-}
-
 // ADR-20261027090016 amendment 1: capability calls outboundd refused, by policy (denied), exhausted budget (budget) or a tool switched off (disabled).
 type AgentRunCapabilityDecision struct {
 	ID        pgtype.UUID
@@ -2167,12 +2143,14 @@ type AgentRunCharge struct {
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
+	ConversationID   pgtype.UUID
 }
 
 type AgentRunChargeQueue struct {
-	RunID         pgtype.UUID
-	MaxMillicents int64
-	Trial         bool
+	RunID          pgtype.UUID
+	MaxMillicents  int64
+	Trial          bool
+	ConversationID pgtype.UUID
 }
 
 type AgentRunChargeWaiver struct {
@@ -2255,6 +2233,31 @@ type AgentRunFailureExplanation struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261224162000: runs that fan out into member runs, and the member that won.
+type AgentRunFanout struct {
+	RunID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Spec               []byte
+	AiBudgetMillicents pgtype.Int8
+	WinnerRunID        pgtype.UUID
+	PickedBy           pgtype.Text
+	Reason             pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	DecidedAt          pgtype.Timestamptz
+	WorkflowEvent      pgtype.Text
+}
+
+// ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.
+type AgentRunFanoutMember struct {
+	RunID       pgtype.UUID
+	FanoutRunID pgtype.UUID
+	AccountID   pgtype.UUID
+	Role        string
+	Ordinal     int16
+	Verdict     pgtype.Text
+	Reason      pgtype.Text
+}
+
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
@@ -2263,6 +2266,12 @@ type AgentRunIssue struct {
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
+	// ADR-20261226173000: whether the run explains the issue or fixes it.
+	Kind string
+	// ADR-20261226173000: the explanation a fix started from.
+	ExplanationRunID  pgtype.UUID
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
 }
 
 // ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
@@ -2309,6 +2318,16 @@ type AgentRunOutput struct {
 	LogTail      string
 	LogTruncated bool
 	CreatedAt    pgtype.Timestamptz
+}
+
+// ADR-20261224162000: a run on another preset than its version, a run of a test command (no models, no tools), or a judge (models only).
+type AgentRunOverride struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	HarnessPreset pgtype.Text
+	TestCommand   pgtype.Text
+	KeepWorkspace bool
+	ModelsOnly    bool
 }
 
 // ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.
@@ -2439,6 +2458,37 @@ type AgentTaskCharge struct {
 	ChargedAt       pgtype.Timestamptz
 }
 
+type AgentTraceDestination struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LeaseUntil     pgtype.Timestamptz
+	NextAttemptAt  pgtype.Timestamptz
+	FailingSince   pgtype.Timestamptz
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentTraceExport struct {
+	DestinationID pgtype.UUID
+	RunID         pgtype.UUID
+	ReadyAt       pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentUndoRecord struct {
 	ID                pgtype.UUID
 	ActivityID        pgtype.UUID
@@ -2485,6 +2535,8 @@ type AgentVersion struct {
 	Rollout          []byte
 	Memory           []byte
 	Checkpoints      bool
+	Offer            []byte
+	Fanout           []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -4856,6 +4908,7 @@ type AppWebhook struct {
 	PreviousSecretExpiresAt         pgtype.Timestamptz
 	// ADR-20261129210000 Data API change rules {"rules":[{"table","ops","changed"}]} for event data_api.change; NULL otherwise.
 	DataChangeFilter []byte
+	CustomerOwned    bool
 }
 
 type AppWebhookDelivery struct {
@@ -22712,6 +22765,7 @@ type SandboxBrowserProfile struct {
 	ExpiryNoticeAt  pgtype.Timestamptz
 	ExpiryMailAfter pgtype.Timestamptz
 	ExpiryMailedAt  pgtype.Timestamptz
+	AppReadTenantID pgtype.UUID
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -23310,6 +23364,20 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxPrivateCaller struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCallerCursor struct {
+	AppID     pgtype.UUID
+	LastIndex int32
+}
+
 type SandboxPrivateMember struct {
 	SandboxID pgtype.UUID
 	AccountID pgtype.UUID
@@ -23891,6 +23959,7 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+	AppReadTenantID   pgtype.UUID
 }
 
 type SavedAccountCohort struct {

@@ -24,15 +24,26 @@ type rewindAPI struct {
 	dropped int64
 	refuse  bool
 	// lost: an attempt that took a step and called a tool came before.
-	lost    bool
+	lost bool
+	// overlap: step 3 began before the web_fetch ended, as with a subagent.
+	overlap bool
+	// untimed: step 2 does not say when it began.
+	untimed bool
 	created *api.CreateAgentRunRequest
 }
 
 func (f *rewindAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
-	events := []api.AgentRunEvent{}
-	for i, e := range [][2]string{{"state", `{"state":"running"}`}, {"model_call", `{"model":"m\u001b[2J","step":1}`}, {"tool_started", `{"tool":"web_fetch"}`},
-		{"tool_finished", `{"tool":"web_fetch","status":"ok"}`}, {"model_call", `{"model":"m","step":2}`}, {"model_call", `{"model":"m","step":3}`},
+	events, third := []api.AgentRunEvent{}, `{"model":"m","step":3,"step_ms":1}`
+	second := `{"model":"m","step":2,"step_ms":1}`
+	if f.untimed {
+		second = `{"model":"m","step":2}`
+	}
+	if f.overlap {
+		third = `{"model":"m","step":3,"step_ms":150000}`
+	}
+	for i, e := range [][2]string{{"state", `{"state":"running"}`}, {"model_call", `{"model":"m\u001b[2J","step":1,"step_ms":1}`}, {"tool_started", `{"tool":"web_fetch"}`},
+		{"tool_finished", `{"tool":"web_fetch","status":"ok"}`}, {"model_call", second}, {"model_call", third},
 		{"tool_finished", `{"tool":"github.merge","status":"ok"}`}} {
 		events = append(events, api.AgentRunEvent{Seq: int64(i + 1), Type: e[0], At: at.Add(time.Duration(i) * time.Minute), Data: json.RawMessage(e[1])})
 	}
@@ -123,6 +134,8 @@ func TestAgentRunRewind(t *testing.T) {
 		"asks": {args: []string{"--step", "1"}, wantErr: []string{"does not undo 2 tool calls", "web_fetch", "github.merge", "going back to a step"}},
 		"asks about later calls only": {args: []string{"--step", "2"}, wantErr: []string{"does not undo 1 tool call made", "github.merge"},
 			notErr: []string{"web_fetch"}},
+		"asks about a subagent's calls": {args: []string{"--step", "3"}, api: rewindAPI{overlap: true}, wantErr: []string{"does not undo 2 tool calls", "web_fetch", "github.merge"}},
+		"a step without its time":       {args: []string{"--step", "2"}, api: rewindAPI{untimed: true}, wantErr: []string{"does not undo 1 tool call", "timeline is incomplete"}},
 		"a lost attempt's calls": {args: []string{"--step", "1"}, api: rewindAPI{lost: true}, wantErr: []string{"does not undo 2 tool calls"},
 			notErr: []string{"web_search"}},
 		"incomplete timeline": {args: []string{"--step", "1"}, api: rewindAPI{dropped: 4}, wantErr: []string{"timeline is incomplete"}},

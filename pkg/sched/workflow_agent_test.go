@@ -22,7 +22,10 @@ type fakeAgents struct {
 	admissions []agentstore.Admission
 	ends       []agentstore.WorkflowRunEnd
 	err        error
+	fansOut    bool
 }
+
+func (f *fakeAgents) WorkflowRunFansOut(context.Context, string) (bool, error) { return f.fansOut, nil }
 
 func (f *fakeAgents) AdmitRun(_ context.Context, a agentstore.Admission) (agentstore.Run, bool, error) {
 	f.mu.Lock()
@@ -191,4 +194,34 @@ func TestWorkflowAgentStepThatCannotRun(t *testing.T) {
 
 func refusing(store state.Store, err error) *sched.WorkflowOrchestrator {
 	return sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: err})
+}
+
+// adr: 20261224162000 — a step without a timeout of its own waits longer for
+// a run that fans out: past the time it waits for one run, it still waits.
+func TestWorkflowAgentStepWaitsForAFanout(t *testing.T) {
+	sched.GuardOrchestrationStores(t, func(t *testing.T, store state.Store) {
+		for _, fansOut := range []bool{false, true} {
+			run := agentStepRun(t, store)
+			orchestrator := sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{fansOut: fansOut})
+			if err := orchestrator.DispatchTick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.GetWorkflowRun(context.Background(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Parking again answers when the step started.
+			_, deadline, err := store.ParkWorkflowEvent(context.Background(), run.ID, "review", api.WorkflowAgentEventName(run.ID, "review", 1), time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := api.WorkflowAgentStepDefaultTimeout
+			if fansOut {
+				want = api.WorkflowAgentFanoutStepDefaultTimeout
+			}
+			if wait := got.ScheduledFor.Sub(deadline.Add(-time.Minute)); wait < want-time.Second || wait > want+time.Second {
+				t.Errorf("fans out %v: waits %s, want %s", fansOut, wait, want)
+			}
+		}
+	})
 }

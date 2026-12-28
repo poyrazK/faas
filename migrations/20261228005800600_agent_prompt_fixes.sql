@@ -1,4 +1,4 @@
--- filename: 20261227160000600_agent_prompt_fixes.sql
+-- filename: 20261228005800600_agent_prompt_fixes.sql
 -- migration-compat: expand
 
 -- +goose Up
