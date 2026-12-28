@@ -49,7 +49,9 @@ func cmdAgentDev(args []string) int {
 	if o.local {
 		return cmdAgentDevLocal(o)
 	}
-	req, err := agentDevRequest(o)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	req, err := agentDevRequest(ctx, o)
 	if err != nil {
 		return printErr("Could not read the agent", err)
 	}
@@ -57,8 +59,6 @@ func cmdAgentDev(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	runner, err := newAgentDevRunner(client, o.dir, o.name)
 	if err != nil {
 		return printErr("Could not read the agent's build folder", err)
@@ -116,11 +116,11 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 
 // agentDevRequest reads the manifest, the agent's prompt and the run's
 // inputs, with the offline checks of `gregale agent validate`.
-func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
+func agentDevRequest(ctx context.Context, o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver}
 	_, inCode := localCodeAgent(o)
 	if !inCode {
-		if _, err := validateAgentSource(o.dir, api.PlanScale); err != nil {
+		if _, err := validateAgentSource(ctx, o.dir, api.PlanScale); err != nil {
 			return req, err
 		}
 	}
@@ -133,7 +133,7 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 		return req, fmt.Errorf("gregale.yaml declares no agent named %q", o.name)
 	}
 	if inCode {
-		if _, req.Definition, err = localAgentCode(context.Background(), o.dir, m.Agents[i], api.PlanScale); err != nil {
+		if _, req.Definition, err = localAgentCode(ctx, o.dir, m.Agents[i], api.PlanScale); err != nil {
 			return req, err
 		}
 	} else {

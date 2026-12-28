@@ -39,7 +39,7 @@ func TestValidateAgentSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.prompt(t, filepath.Join(dir, "agents", "triage.md"))
-			report, err := validateAgentSource(dir, api.PlanPro)
+			report, err := validateAgentSource(t.Context(), dir, api.PlanPro)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("error %v, want %q", err, tc.want)

@@ -145,7 +145,7 @@ func TestAgentDevRequestRefusals(t *testing.T) {
 		"github":        {name: "triage", dir: dir, github: "acme/shop"},
 		"no manifest":   {name: "triage", dir: t.TempDir()},
 	} {
-		if _, err := agentDevRequest(o); err == nil {
+		if _, err := agentDevRequest(t.Context(), o); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}

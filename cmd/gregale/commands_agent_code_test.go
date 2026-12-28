@@ -47,3 +47,17 @@ func TestAgentCodeEnvLeavesKeysOut(t *testing.T) {
 		t.Fatalf("env = %s", env)
 	}
 }
+
+func TestAgentExportRefusesAnAgentInCode(t *testing.T) {
+	dir := writeAgentCodeFiles(t, "package.json", "agents/a.ts")
+	if err := os.WriteFile(filepath.Join(dir, "gregale.yaml"), []byte("agents_only: true\nagents:\n  - name: support\n    code: agents/a.ts\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "tasks")
+	if _, err := exportAgentTests(t.Context(), agentExportOptions{agent: "support", dir: dir, output: output}); err == nil || !strings.Contains(err.Error(), "written in code") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("the output directory was made: %v", err)
+	}
+}

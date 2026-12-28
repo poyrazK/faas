@@ -46,7 +46,9 @@ func cmdAgentValidate(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale agent validate [--path DIR] [--plan PLAN] [--json]", "agents")
 		return 1
 	}
-	report, err := validateAgentSource(*dir, api.Plan(*plan))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	report, err := validateAgentSource(ctx, *dir, api.Plan(*plan))
 	if err != nil {
 		return printErr("Agents are not valid", err)
 	}
@@ -89,7 +91,7 @@ func resolveLocalAgents(dir string, manifest *gregalemanifest.Manifest) error {
 	})
 }
 
-func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
+func validateAgentSource(ctx context.Context, dir string, plan api.Plan) (agentValidation, error) {
 	if _, ok := api.LimitsFor(plan); !ok {
 		return agentValidation{}, errors.New("--plan must be free, hobby, pro or scale")
 	}
@@ -116,7 +118,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		a := &manifest.Agents[i]
 		code := a.Code
 		if code != "" {
-			resolved, err := validateAgentCode(dir, *a, plan)
+			resolved, _, err := localAgentCode(ctx, dir, *a, plan)
 			if err != nil {
 				return agentValidation{}, err
 			}
@@ -133,12 +135,4 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		report.Agents = append(report.Agents, validated)
 	}
 	return report, nil
-}
-
-// validateAgentCode builds a code agent and reads its settings.
-func validateAgentCode(dir string, a gregalemanifest.AgentConfig, plan api.Plan) (gregalemanifest.AgentConfig, error) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	resolved, _, err := localAgentCode(ctx, dir, a, plan)
-	return resolved, err
 }
