@@ -31,8 +31,9 @@ class HostedAgentApproval:
     arguments_incomplete: bool | Unset = UNSET
     """True when the call sends more than arguments_summary shows. Absent otherwise."""
     reason: HostedAgentApprovalReason | Unset = UNSET
-    """Why the request waits: the agent version asks for approval (policy), or the run has read outside content
-    (taint)."""
+    """What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit."""
+    detail: str | Unset = UNSET
+    """What the rule or limit that holds the call says. Absent for the other reasons."""
     note: str | Unset = UNSET
     decided_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -60,6 +61,8 @@ class HostedAgentApproval:
         if not isinstance(self.reason, Unset):
             reason = self.reason
 
+        detail = self.detail
+
         note = self.note
 
         decided_at: str | Unset = UNSET
@@ -84,6 +87,8 @@ class HostedAgentApproval:
             field_dict["arguments_incomplete"] = arguments_incomplete
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if detail is not UNSET:
+            field_dict["detail"] = detail
         if note is not UNSET:
             field_dict["note"] = note
         if decided_at is not UNSET:
@@ -119,6 +124,8 @@ class HostedAgentApproval:
         else:
             reason = check_hosted_agent_approval_reason(_reason)
 
+        detail = d.pop("detail", UNSET)
+
         note = d.pop("note", UNSET)
 
         _decided_at = d.pop("decided_at", UNSET)
@@ -139,6 +146,7 @@ class HostedAgentApproval:
             expires_at=expires_at,
             arguments_incomplete=arguments_incomplete,
             reason=reason,
+            detail=detail,
             note=note,
             decided_at=decided_at,
         )
