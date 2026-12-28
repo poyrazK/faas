@@ -264,6 +264,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
 		// ADR-20261225075804: apps that connect to sessions.
 		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
+		"20261228010000100_agent_public_page.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

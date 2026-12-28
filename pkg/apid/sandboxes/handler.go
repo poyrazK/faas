@@ -266,6 +266,9 @@ type Handler struct {
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// KeepAwake is FAAS_SANDBOX_KEEP_AWAKE: session tokens allow keep_awake
+	// commands (ADR-20261227143703 amendment 1).
+	KeepAwake bool
 	// FilesystemPause is FAAS_SANDBOX_FILESYSTEM_PAUSE: a pause may keep the
 	// disk alone (ADR-20261224185300). Off, mode filesystem is
 	// sandbox_unsupported.
@@ -1058,10 +1061,15 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		expires = notAfter.UTC()
 	}
 	idx := acct.Plan.PlanIndex()
-	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
+	claims := sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
 		NodeID: sb.NodeID, InstanceID: sb.InstanceID, IssuedAt: now, ExpiresAt: expires,
 		ExecTimeoutMaxMillis: int64(api.SandboxExecTimeoutMaxSec[idx]) * 1000, ExecOutputMaxBytes: int64(api.SandboxExecOutputMaxBytes[idx]),
-		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20})
+		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20}
+	if h.KeepAwake {
+		claims.KeepAwakeMaxMillis = int64(api.SandboxKeepAwakeMaxSec(acct.Plan, sb.Kind)) * 1000
+		claims.HourMillicentsMax = api.SandboxHourMillicentsMax(sb.RAMMB)
+	}
+	token, err := h.Tokens.Sign(claims)
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Error("sign sandbox token", "sandbox_id", sb.ID, "err", err)

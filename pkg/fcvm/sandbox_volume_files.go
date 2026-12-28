@@ -76,8 +76,11 @@ func (v *SandboxVolumes) WriteFiles(ctx context.Context, store storage.StorageBa
 		if err != nil {
 			return b, nil, err
 		}
-		if stopped < 0 {
+		if stopped < 0 && len(refused) < len(w.Files) {
 			break
+		}
+		if stopped < 0 {
+			return b, refused, nil
 		}
 		// A file that did not fit left part of itself behind: start over
 		// without it. If a second one does not fit either, only the files
