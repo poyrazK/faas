@@ -23025,6 +23025,22 @@ type SandboxCliApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxConnector struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	TokenSha256 []byte
+	CreatedAt   pgtype.Timestamptz
+}
+
+type SandboxConnectorDial struct {
+	TicketSha256 []byte
+	ConnectorID  pgtype.UUID
+	SandboxID    pgtype.UUID
+	Service      string
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxCredentialSealAudit struct {
 	ID            int64
 	AccountID     pgtype.UUID
@@ -23449,6 +23465,46 @@ type SandboxPort struct {
 	AllowedIps []string
 }
 
+// ADR-20261225220552 wildcard certificates of sandbox preview domains; edgednsd is the only writer.
+type SandboxPreviewCertificate struct {
+	DomainID      pgtype.UUID
+	Ca            string
+	Failures      int32
+	LastError     string
+	AttemptedAt   pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	Sha256        pgtype.Text
+	ChainPem      pgtype.Text
+	KeySealed     []byte
+	KeyKid        pgtype.Text
+	NotBefore     pgtype.Timestamptz
+	NotAfter      pgtype.Timestamptz
+}
+
+// ADR-20261225220552 customer domains that serve sandbox previews, written by apid.
+type SandboxPreviewDomain struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Domain         string
+	ChallengeToken string
+	VerifiedAt     pgtype.Timestamptz
+	MissingSince   pgtype.Timestamptz
+	RoutingOk      bool
+	DelegationOk   bool
+	CheckedAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261225220552 chosen names of exposed sandbox ports, written by apid.
+type SandboxPreviewName struct {
+	DomainID  pgtype.UUID
+	Label     string
+	AccountID pgtype.UUID
+	SandboxID pgtype.UUID
+	Port      int32
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
 type SandboxPreviewPolicy struct {
 	AccountID  pgtype.UUID
@@ -23483,6 +23539,14 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+type SandboxPrivateService struct {
+	SandboxID              pgtype.UUID
+	ConnectorID            pgtype.UUID
+	Service                string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 type SandboxRegistryCredentialSealAudit struct {

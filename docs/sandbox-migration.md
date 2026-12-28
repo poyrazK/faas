@@ -279,6 +279,34 @@ The SDKs take a port's list the same way:
 
 The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
 
+## Serve previews on your own domain
+
+On Pro and Scale, your sandboxes can answer on a domain you own instead of ours: `https://3000-<sandbox id>.preview.example-sandboxes.com`. One registration covers every sandbox of the account.
+
+```
+gregale sandbox preview domain create preview.example-sandboxes.com
+```
+
+The answer lists three DNS records to publish:
+
+| Type | Name | What it does |
+|---|---|---|
+| TXT | `_faas-verify.<domain>` | Proves you own the domain |
+| CNAME | `*.<domain>` | Sends previews to Gregale |
+| CNAME | `_acme-challenge.<domain>` | Lets Gregale get and renew the wildcard certificate |
+
+Then run `gregale sandbox preview domain verify <domain>`, or wait: Gregale checks a new domain every few minutes. The state goes from `pending` to `issuing` to `active`, usually within a few minutes of the records being visible. Once it is active, a port's answer lists its addresses on your domains in `custom_urls`, beside the `url` that keeps working.
+
+To give a port a fixed name, expose it with `hostname`: `POST /v1/sandboxes/{id}/ports` with `{"port": 3000, "hostname": "demo.preview.example.com"}`. The name must be one label under a verified preview domain. It stays with the port until you close the port, end the session, or send `"hostname": ""`; then another sandbox can take it. A private port still needs its token on that name.
+
+- **Use a separate domain, not one under your main site.** Code in a sandbox on `preview.example.com` receives every cookie your site sets for `.example.com`, and can set cookies there.
+- Keep all three records. Without the `_acme-challenge` record the certificate cannot renew. A domain whose TXT record is gone for 7 days stops serving.
+- With a DNS proxy such as Cloudflare's, set the `*` record to DNS only.
+- Preview tokens, public ports and IP allowlists work as they do on the platform address. Public TCP ports keep their own address.
+- Pro has 2 domains and Scale 10 (`SandboxPreviewDomainsMax`).
+
+The API is `GET` and `POST /v1/sandbox-preview-domains`, `GET` and `DELETE /v1/sandbox-preview-domains/{domain}`, and `POST /v1/sandbox-preview-domains/{domain}/verify`.
+
 ## Snapshots and checkpoints
 
 E2B's `createSnapshot()` captures the whole sandbox. The Gregale call with that name saves less, and does not fail when your code expects more:
@@ -709,7 +737,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 
 ## Call internal apps and other sessions
 
-A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
+A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. A session can also reach services of your own network through a connector you run there. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
 
 ## Reach your own hosts and ports
 
@@ -726,10 +754,12 @@ gregale sandbox session network update $SANDBOX_ID \
 | `db.example.com:5432` | the same names, port 5432 only |
 | `203.0.113.0/24` or `203.0.113.7` | that range (an address is a `/32`), ports 80 and 443 |
 | `203.0.113.0/24:22` | that range, port 22 only |
+| `203.0.113.7:3478/udp` | that one address, UDP port 3478 only |
 
 - **One port per rule.** Write one rule per port. A rule with a port does not open 80 or 443 too; add the bare rule for those.
 - **Ports.** Any TCP port but mail (25, 465, 587, 2525) and DNS (53, 853), which stays on Gregale's resolver.
 - **Ranges.** Public IPv4 only, no wider than `/16`. Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges are refused, as are Gregale's own. Range traffic is not checked against DNS: every host in the range is reachable on that port. Gregale shows ranges canonically (`203.0.113.7` becomes `203.0.113.7/32`).
+- **UDP.** `203.0.113.7:3478/udp` opens one UDP port of one public address, for a TURN server, a game server or a metrics collector of yours. Names and ranges cannot open UDP, so HTTP/3 to websites stays off and clients use HTTP/2. A policy takes 20 UDP rules, and a session sends at most 1,000 UDP packets a second to all of them together; more are dropped.
 - **Deny.** `deny` takes names and ranges, without a port, and closes them on every port.
 - **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.

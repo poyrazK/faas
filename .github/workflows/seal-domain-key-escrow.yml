@@ -28,7 +28,7 @@ on:
         required: false
         type: choice
         default: none
-        options: [none, outbound, source, alerting, storage, control, delivery, account, runtime, build, edge, edge_tls, neon, consumer]
+        options: [none, outbound, source, alerting, storage, control, delivery, account, runtime, build, edge, edge_tls, preview_tls, neon, consumer]
 
 permissions:
   contents: read
@@ -70,6 +70,7 @@ jobs:
           SEAL_DOMAIN_BUILD_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_BUILD_AGE_KEY || '' }}
           SEAL_DOMAIN_EDGE_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_EDGE_AGE_KEY || '' }}
           SEAL_DOMAIN_EDGE_TLS_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_EDGE_TLS_AGE_KEY || '' }}
+          SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY || '' }}
           SEAL_DOMAIN_NEON_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_NEON_AGE_KEY || '' }}
           SEAL_DOMAIN_CONSUMER_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_CONSUMER_AGE_KEY || '' }}
         run: |
@@ -95,7 +96,7 @@ jobs:
           done <<<"$scanned"
           [[ -s "$work/known_hosts" ]] || { echo "::error::$CP_HOST presented no host key listed in COMPUTE_KNOWN_HOSTS" >&2; exit 1; }
           export KEY_ESCROW_HOST="$CP_HOST" KEY_ESCROW_SSH_KEY="$work/key" KEY_ESCROW_KNOWN_HOSTS="$work/known_hosts"
-          names=(fleet outbound source alerting storage control delivery account runtime build edge edge_tls neon consumer)
+          names=(fleet outbound source alerting storage control delivery account runtime build edge edge_tls preview_tls neon consumer)
           case "$MODE" in
             put)
               scripts/ci/key_escrow.sh put "${names[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

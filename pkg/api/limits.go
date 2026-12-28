@@ -14156,6 +14156,13 @@ var (
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.
 	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxEgressUDPRulesMax bounds the rules that open UDP in one policy,
+	// on the plans with SandboxEgressAddressRules (ADR-20261226104500).
+	// SandboxEgressUDPPacketsPerSec and SandboxEgressUDPBurstPackets bound
+	// the packets a session sends to all of them together; more are dropped.
+	SandboxEgressUDPRulesMax      = 20
+	SandboxEgressUDPPacketsPerSec = 1000
+	SandboxEgressUDPBurstPackets  = 2000
 	// SandboxStaticEgressShared says whether a plan's sessions may ask for
 	// static_egress "shared", the published pool of the compute nodes' own
 	// addresses (ADR-20261220090000 §1). Included in paid plans; Free keeps
@@ -14555,6 +14562,10 @@ var (
 	// sandbox port's allowed_ips (ADR-20261224140700 §3). Free may only
 	// clear a list.
 	SandboxPreviewAllowedIPsMax = [4]int{0, 8, 16, 64}
+	// SandboxPreviewDomainsMax bounds the customer domains that serve an
+	// account's sandbox previews (ADR-20261225220552 §1): the plans with app
+	// wildcards. A gateway stops serving them after a downgrade to 0.
+	SandboxPreviewDomainsMax = [4]int{0, 0, 2, 10}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
@@ -24989,6 +25000,20 @@ const (
 	EdgeCertificateOrderTimeout    = 10 * time.Minute
 	EdgeCertificateNamesMax        = 10
 	EdgeCertificateKeepAfterExpiry = 90 * 24 * time.Hour
+	// Sandbox preview domains' wildcard certificates (ADR-20261225220552 §4):
+	// 90-day ones from the CA's default profile, renewed
+	// SandboxPreviewCertRenewBefore their expiry. A failed order waits
+	// SandboxPreviewCertRetryMin, doubling to SandboxPreviewCertRetryMax. At
+	// most SandboxPreviewCertOrdersPerHour orders start in an hour, and
+	// SandboxPreviewCertAccountOrdersPerHour of one account, far below Let's
+	// Encrypt's 300 per 3 hours for the ACME account they share.
+	SandboxPreviewCertRenewBefore          = 30 * 24 * time.Hour
+	SandboxPreviewCertLifetimeMax          = 100 * 24 * time.Hour
+	SandboxPreviewCertRetryMin             = time.Hour
+	SandboxPreviewCertRetryMax             = 24 * time.Hour
+	SandboxPreviewCertOrdersPerHour        = 20
+	SandboxPreviewCertAccountOrdersPerHour = 5
+	SandboxPreviewCertCheckInterval        = 30 * time.Second
 	// A compute edge reloads the certificates on each pg_notify and at
 	// least every EdgeCertificateReloadInterval, which covers a notice
 	// missed while its LISTEN connection was down; it reconnects after
@@ -25490,6 +25515,26 @@ const (
 	SandboxPrivateRequestBurst      = 200
 	SandboxPrivateLookupsPerNode    = 3
 	SandboxPrivateConnectTimeoutSec = 10
+)
+
+// SandboxConnectorsMax bounds the connectors an account registers to let its
+// sandbox sessions reach services of its own network (ADR-20261226073706).
+// Free registers none.
+var SandboxConnectorsMax = [4]int{0, 1, 5, 20}
+
+// Sandbox connectors (ADR-20261226073706 §5), the same on every plan that has
+// them: the services one connector serves and one session names, the places
+// one connector runs in at once, and the open connections through one
+// connector, of one account and of the relay. A gateway's ticket for one
+// connection lasts SandboxConnectorTicketTTLSec.
+const (
+	SandboxConnectorServicesMax       = 50
+	SandboxPrivateServicesMax         = 20
+	SandboxConnectorReplicasMax       = 4
+	SandboxConnectorConnsPerConnector = 128
+	SandboxConnectorConnsPerAccount   = 256
+	SandboxConnectorConnsPerRelay     = 512
+	SandboxConnectorTicketTTLSec      = 10
 )
 
 // An edit bounds both the original and resulting file, including when
