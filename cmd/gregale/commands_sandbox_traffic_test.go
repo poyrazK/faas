@@ -27,6 +27,8 @@ func serveSandboxTraffic(t *testing.T) *[]string {
 				{"minute":"2026-12-28T10:00:00Z","host":"","port":0,"protocol":"tcp","result":"refused","connections":9,"bytes_up":0,"bytes_down":0}]}`))
 		case "/v1/sandboxes/sb-1/traffic/refusals":
 			_, _ = w.Write([]byte(`{"sandbox_id":"sb-1","retention_days":7,"refusals":[{"at":"2026-12-28T10:00:01Z","host":"evil.example","port":0,"reason":"policy"}]}`))
+		case "/v1/sandboxes/sb-1/network":
+			_, _ = w.Write([]byte(`{"sandbox_id":"sb-1","revision":2,"applied":"now","network":{"mode":"web","enforcement":"report","reported":{"allow":["github.com"],"deny":[]}},"credentials":[]}`))
 		case "/v1/sandboxes/sb-1/egress/suggestion":
 			_, _ = w.Write([]byte(`{"sandbox_id":"sb-1","allow":["api.github.com","db.example.com:5432"],"widened":false,"incomplete":true,
 				"destinations":[{"host":"api.github.com","port":443,"protocol":"tcp","connections":3,"bytes_up":2048,"bytes_down":10}]}`))
@@ -56,6 +58,10 @@ func TestSandboxTrafficCommands(t *testing.T) {
 			[]string{"2026-12-28T10:00:01Z  evil.example ", "policy"}},
 		{[]string{"sandbox", "session", "network", "suggest", "sb-1"}, "GET /v1/sandboxes/sb-1/egress/suggestion",
 			[]string{"api.github.com:443", "do not cover every destination", "network update sb-1 --allow api.github.com --allow db.example.com:5432 --report-only"}},
+		{[]string{"sandbox", "session", "network", "update", "sb-1", "--allow", "github.com", "--report-only"}, "PATCH /v1/sandboxes/sb-1/network",
+			[]string{"revision 2 applies now", "reported, not enforced:", "allow github.com"}},
+		// The spelling from before network had two commands.
+		{[]string{"sandbox", "session", "network", "sb-1", "--allow", "github.com"}, "PATCH /v1/sandboxes/sb-1/network", []string{"revision 2"}},
 	} {
 		*calls = nil
 		out, restore := main.CaptureStdout(t)
