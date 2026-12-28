@@ -1894,6 +1894,7 @@ type AgentPublicPage struct {
 	SignupsPerDay int32
 	AuthApp       pgtype.Text
 	UpdatedAt     pgtype.Timestamptz
+	ShowRatings   bool
 }
 
 type AgentQueueCall struct {

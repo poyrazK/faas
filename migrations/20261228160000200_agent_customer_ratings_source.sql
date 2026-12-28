@@ -16,14 +16,8 @@ END $$;
 -- +goose StatementEnd
 ALTER TABLE agent_run_scores VALIDATE CONSTRAINT agent_run_scores_source_v2_check;
 ALTER TABLE agent_run_scores DROP CONSTRAINT IF EXISTS agent_run_scores_source_check;
--- An account's ratings by age. A cancelled build can leave an invalid index
--- before Goose records the version.
-DROP INDEX CONCURRENTLY IF EXISTS agent_run_scores_customer_idx;
-CREATE INDEX CONCURRENTLY agent_run_scores_customer_idx ON agent_run_scores (account_id, updated_at) WHERE source = 'customer';
 RESET lock_timeout;
 
 -- +goose Down
 -- The wider CHECK stays: ratings that use it may exist.
-SET lock_timeout = '5s';
-DROP INDEX CONCURRENTLY IF EXISTS agent_run_scores_customer_idx;
-RESET lock_timeout;
+SELECT 1;
