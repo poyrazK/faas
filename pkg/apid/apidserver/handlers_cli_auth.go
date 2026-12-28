@@ -406,10 +406,6 @@ func (h *cliAuthHandlers) renderCliAuthPage(w http.ResponseWriter, r *http.Reque
 		h.renderAgentMissionPage(w, r)
 		return
 	}
-	if r.URL.Query().Has("mission") {
-		h.renderMissionPage(w, r)
-		return
-	}
 	if r.URL.Query().Has("secret") {
 		h.renderSecretEntryPage(w, r)
 		return

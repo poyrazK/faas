@@ -38,8 +38,12 @@ type StoredMissionFile struct {
 }
 
 func missionFile(r sqlc.AgentMissionFile) StoredMissionFile {
+	at := r.CreatedAt
+	if r.ReadyAt.Valid {
+		at = r.ReadyAt // when it appeared on the task
+	}
 	return StoredMissionFile{ID: r.ID.String(), AccountID: r.AccountID.String(), Ready: r.ReadyAt.Valid,
-		MissionFile: MissionFile{Task: int(r.Number), Name: r.Name, Bytes: r.Bytes, SHA256: r.Sha256, Author: r.Author, AuthorKind: r.AuthorKind, CreatedAt: r.CreatedAt.Time.UTC()}}
+		MissionFile: MissionFile{Task: int(r.Number), Name: r.Name, Bytes: r.Bytes, SHA256: r.Sha256, Author: r.Author, AuthorKind: r.AuthorKind, CreatedAt: at.Time.UTC()}}
 }
 
 // checkFileName accepts a plain file name: someone who downloads it can write
@@ -122,6 +126,9 @@ func (s *Store) CompleteMissionFile(ctx context.Context, id string, a MissionAct
 			verb = "replaced"
 		}
 		_, err = t.message(ctx, task.Number, TaskComment, "", fmt.Sprintf("%s %s (%s)", verb, out.Name, api.FileSizeText(out.Bytes)), t.acc.self)
+		if full := (*LimitError)(nil); errors.As(err, &full) {
+			return nil // held work can still finish when the thread is full
+		}
 		return err
 	})
 	return out, err

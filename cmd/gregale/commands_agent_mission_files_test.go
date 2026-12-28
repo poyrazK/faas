@@ -118,7 +118,9 @@ type watchAPI struct {
 	state   string
 	fails   int // answers 503 this many times
 	refused bool
-	reads   int
+	// threadFails is how many reads of the question's thread fail first.
+	threadFails int
+	reads       int
 }
 
 func (a *watchAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +154,10 @@ func (a *watchAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/tasks":
 		_ = json.NewEncoder(w).Encode(api.AgentMissionTaskList{Items: []api.AgentMissionTask{{Number: 1, Title: "One", State: "blocked"}}})
 	case "/tasks/1/messages":
+		if a.threadFails--; a.threadFails >= 0 {
+			problem(http.StatusServiceUnavailable)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(api.AgentMissionTaskMessageList{Messages: []api.AgentMissionTaskMessage{question}})
 	default:
 		_ = json.NewEncoder(w).Encode(api.AgentMission{ID: runMission, Title: "Fix", State: a.state, BudgetCents: 500, SpentMillicents: 7000})
@@ -173,7 +179,7 @@ func TestMissionWatch(t *testing.T) {
 		return (&missionWatch{client: api.NewClient(srv.URL, "k"), id: runMission, retry: time.Millisecond, patience: time.Minute}).run(ctx)
 	}
 	for state, want := range map[string]int{"finished": 0, "cancelled": 1, "expired": 1} {
-		a := &watchAPI{state: state, fails: 2}
+		a := &watchAPI{state: state, fails: 2, threadFails: 1}
 		var code int
 		text := stdoutOf(t, func() { code = watch(t.Context(), a) })
 		if code != want || a.reads != 1 {

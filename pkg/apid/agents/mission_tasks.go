@@ -492,6 +492,9 @@ func (h *Handler) waitForFeed(ctx context.Context, store missionTaskStore, a age
 	for {
 		items, next, m, err := store.MissionFeed(ctx, id, a, after, api.AgentMissionTaskPageSize, h.now())
 		out := api.AgentMissionFeed{MissionState: m.State, Items: items, Next: next}
+		if after == api.AgentMissionFeedLatest {
+			after = next // what happens during the wait comes after it
+		}
 		settled := m.State != agentstore.MissionOpen && h.now().Sub(m.FinishedAt) > (api.AgentMissionFeedSettleSeconds+1)*time.Second
 		if err != nil || len(items) > 0 || settled || !time.Now().Before(deadline) {
 			return out, err

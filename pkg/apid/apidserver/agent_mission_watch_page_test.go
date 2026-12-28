@@ -89,8 +89,19 @@ func TestAgentMissionPage(t *testing.T) {
 		}
 	}
 	rec, _ := open("viewer", "")
-	if body := rec.Body.String(); strings.Contains(body, "<form") || !strings.Contains(body, "Which branch?") || !strings.Contains(body, `http-equiv="refresh"`) {
+	if body := rec.Body.String(); strings.Contains(body, "<form") || !strings.Contains(body, "Which branch?") || !strings.Contains(body, `http-equiv="refresh" content="15;url=/cli-auth?mission=`+id) {
 		t.Fatalf("viewer page: %s", body)
+	}
+	// Open pages load often, and don't use up anyone's sign-in attempts.
+	for range 20 {
+		if rec, _ := open("viewer", ""); rec.Code != http.StatusOK {
+			t.Fatalf("reload: %d", rec.Code)
+		}
+	}
+	login := httptest.NewRecorder()
+	srv.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/cli-auth?code=x", nil))
+	if login.Code == http.StatusTooManyRequests {
+		t.Fatal("the mission page used up the sign-in limit")
 	}
 	rec, session := open("owner", "")
 	body := rec.Body.String()
@@ -138,7 +149,7 @@ func TestAgentMissionPage(t *testing.T) {
 	fake.refuse = nil
 	out := post(form[1], url.Values{"question": {"7"}, "answer": {"main"}})
 	if out.Code != http.StatusSeeOther || out.Header().Get("Location") != missionPagePath(id) || len(fake.answers) != 1 ||
-		fake.answers[0].Text != "main" || fake.answers[0].Number != 1 || fake.answers[0].Action != agentstore.TaskDoAnswer {
+		fake.answers[0].Text != "main" || fake.answers[0].Number != 1 || fake.answers[0].Question != 7 || fake.answers[0].Action != agentstore.TaskDoAnswer {
 		t.Fatalf("answer: %d %v %+v", out.Code, out.Header(), fake.answers)
 	}
 

@@ -188,9 +188,15 @@ func (h *Handler) attachRunFiles(ctx context.Context, r agentstore.OpenTaskRun, 
 		return nil, nil
 	}
 	var left []string
+	used := map[string]bool{}
 	for _, f := range files {
-		// A task's files have no folders.
+		// A task's files have no folders, so two names can become one.
 		name := strings.ReplaceAll(f.Name, "/", "-")
+		if used[name] {
+			left = append(left, f.Name)
+			continue
+		}
+		used[name] = true
 		attached, err := h.attachRunFile(ctx, store, r, f, name)
 		if errors.Is(err, agentstore.ErrTaskClaimLost) {
 			return nil, nil // the caller sees it too
@@ -243,9 +249,34 @@ func (h *Handler) readObject(ctx context.Context, key string) ([]byte, error) {
 // taskPromptFile tells a run where one of its task's files is.
 type taskPromptFile struct {
 	Task  int    `json:"task"`
+	Name  string `json:"name"`
 	Bytes int64  `json:"bytes"`
-	Path  string `json:"path"`
+	Path  string `json:"path,omitempty"`
 }
+
+// promptFiles says where a run finds the files. A run that continues task
+// goes on in the workspace of the runs that made the task's own agent files,
+// so those get no path. It is 0 for a run that starts afresh.
+func promptFiles(files []agentstore.MissionFile, continues int) []taskPromptFile {
+	out := make([]taskPromptFile, 0, len(files))
+	for _, f := range files {
+		p := taskPromptFile{Task: f.Task, Name: f.Name, Bytes: f.Bytes}
+		if !madeByRunOf(f, continues) {
+			p.Path = "/input/" + agentrunproto.CheckoutDir + "/" + runFilePath(f)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// madeByRunOf reports a file that a worker's run put on the task itself.
+func madeByRunOf(f agentstore.MissionFile, task int) bool {
+	return f.Task == task && f.AuthorKind == agentstore.ParticipantAgent
+}
+
+// errTaskFilesChanged means the files of a claim are not the ones it was
+// gathered with, so what was decided about its run no longer holds.
+var errTaskFilesChanged = errors.New("the task's files changed while its run was started")
 
 // runFilesMax bounds how many files a run is told of.
 const runFilesMax = 64
@@ -305,7 +336,11 @@ func (h *Handler) runFilesSource(ctx context.Context, acct state.Account, missio
 	gz := gzip.NewWriter(io.MultiWriter(staged, hash))
 	out := tar.NewWriter(gz)
 	for _, f := range files {
-		_, content, err := h.readMissionFile(ctx, mission, owner, f.Task, f.Name)
+		now, content, err := h.readMissionFile(ctx, mission, owner, f.Task, f.Name)
+		// Whether the run is trusted was decided for these contents.
+		if errors.Is(err, agentstore.ErrNotFound) || err == nil && now.SHA256 != f.SHA256 {
+			return nil, errTaskFilesChanged
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -339,10 +374,13 @@ func (h *Handler) runFilesSource(ctx context.Context, acct state.Account, missio
 }
 
 // changedSince reports whether the run that worked on the claim before this
-// one could not have had all of these files.
+// one could not have had all of these files. The files it made itself are in
+// its workspace.
 func changedSince(t agentstore.MissionTaskRun, files []agentstore.MissionFile) bool {
 	i := slices.IndexFunc(t.Task.Claims, func(c agentstore.MissionTaskClaim) bool { return c.Number == t.Claim-1 })
-	return i < 0 || slices.ContainsFunc(files, func(f agentstore.MissionFile) bool { return f.CreatedAt.After(t.Task.Claims[i].ClaimedAt) })
+	return i < 0 || slices.ContainsFunc(files, func(f agentstore.MissionFile) bool {
+		return !madeByRunOf(f, t.Task.Number) && f.CreatedAt.After(t.Task.Claims[i].ClaimedAt)
+	})
 }
 
 // contentDisposition makes a browser save the file under its name.

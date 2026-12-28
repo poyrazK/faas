@@ -680,6 +680,9 @@ type TaskChangeRequest struct {
 	// CostMillicents is the claim's own total so far, as the holder reports
 	// it; nil reports nothing.
 	CostMillicents *int64
+	// Question is the seq of the question an answer is for; 0 answers
+	// whatever the task waits on.
+	Question int64
 }
 
 // taskTextPrefix opens the message of a change that takes an optional text.
@@ -830,6 +833,15 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 	case TaskDoAnswer:
 		if r.State != TaskBlocked {
 			return wrong("blocked")
+		}
+		if in.Question != 0 {
+			open, err := t.s.q.AgentMissionOpenQuestions(ctx, t.tx, t.m.ID)
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(open, func(q sqlc.AgentMissionTaskMessage) bool { return q.Number == r.Number && q.Seq == in.Question }) {
+				return fmt.Errorf("%w: #%d waits on another question", ErrTaskState, r.Number)
+			}
 		}
 		_, err := t.setState(ctx, r.Number, taskChange{state: TaskReady, kind: TaskAnswer, body: in.Text, by: by})
 		return err

@@ -15450,6 +15450,9 @@ const (
 	// What the mission page shows of a mission.
 	AgentMissionPageTasksMax    = 500
 	AgentMissionPageMessagesMax = 30
+	// AgentMissionPageRequestsPerMinute is per address: an open page loads 4
+	// times a minute, and a whole office can share one address.
+	AgentMissionPageRequestsPerMinute = 300
 	// An MCP tool call carries at most this much of a file.
 	AgentMissionFileInlineMaxBytes = 64 << 10
 	// The feed shows a mission event once it is this old, so one that

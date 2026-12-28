@@ -7872,9 +7872,9 @@ func (s *server) handler() http.Handler {
 	// can resume after sign-in. POST uses its own bucket so a customer
 	// retrying `faas login` from a shared NAT doesn't burn the /login
 	// budget.
-	mux.Handle("GET "+cliAuthPath, s.dashboardAuthChain(middleware.AuthLimitConfig{
+	mux.Handle("GET "+cliAuthPath, cli.withMissionPage(s.dashboardAuthChain(middleware.AuthLimitConfig{
 		CountStatuses: []int{middleware.CountEveryAttempt},
-	}, s.sessionAuth(http.HandlerFunc(cli.renderCliAuthPage))))
+	}, s.sessionAuth(http.HandlerFunc(cli.renderCliAuthPage)))))
 	mux.Handle("POST "+cliAuthPath, s.cliAuthSubmitChain(s.sessionAuth(http.HandlerFunc(cli.postCliAuthPage))))
 
 	// Loopback infra probe (issue #85). gatewayd-internal forwards /healthz to

@@ -140,8 +140,11 @@ func (w *missionWatch) overview(ctx context.Context) error {
 		if t.State != "blocked" {
 			continue
 		}
-		thread, err := newestMissionMessages(ctx, w.client, w.id, t.Number)
-		if err != nil {
+		var thread []api.AgentMissionTaskMessage
+		if err := w.try(ctx, func() (err error) {
+			thread, err = newestMissionMessages(ctx, w.client, w.id, t.Number)
+			return err
+		}); err != nil {
 			return err
 		}
 		for i := len(thread) - 1; i >= 0; i-- {

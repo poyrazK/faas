@@ -430,8 +430,13 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   dev run's working files, so they count toward that quota and are removed
   with it. The run's output files are put on the task when it succeeds; a `/`
   in a name becomes `-`. A file that doesn't fit is named in the thread.
+  Files written by a run that asks a question are put on the task too.
 - **Continuing.** An answered question starts a fresh run instead of using the
-  earlier workspace when files were added since the earlier run began.
+  earlier workspace when files were added since the earlier run began. Files
+  that run made itself don't count.
+- **Changes during a start.** A run starts only with the file contents its
+  trust was decided for. If a file changed meanwhile, the claim is gathered
+  again.
 - **Trust.** A file from a profile, key or app, or from an untrusted run,
   makes the run untrusted, like their text does.
 - **Hosted threads** read text files in parts and attach their saved
@@ -442,6 +447,7 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
 - **The mission page** is on apid's signed-in surface, beside the budget
   review page. It shows tasks, holders, questions, files, spend and the
   newest messages. People who work on the mission answer there. An answer is
-  refused when the task has moved on to another question. The page approves
+  refused when the task has moved on to another question. The page has its own
+  request limit per address, apart from sign-in attempts. It approves
   nothing and links to the review page to raise the budget.
 - **Flag.** `agent_mission_tasks`, as planned.

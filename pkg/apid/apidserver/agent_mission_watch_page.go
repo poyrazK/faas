@@ -78,6 +78,22 @@ func (h *cliAuthHandlers) readableMission(r *http.Request, id string) (missionPa
 	return p, ""
 }
 
+// withMissionPage serves the mission page beside the other pages of the path.
+// It updates by itself, so its requests have a limit of their own and don't
+// use up the few sign-in attempts of an address. A request that names a
+// mission gets nothing but the mission page.
+func (h *cliAuthHandlers) withMissionPage(others http.Handler) http.Handler {
+	cfg := middleware.AuthLimitConfig{MaxFailures: api.AgentMissionPageRequestsPerMinute, CountStatuses: []int{middleware.CountEveryAttempt}, Log: h.log}
+	page := middleware.AuthLimitWithLimiter(cfg, middleware.NewLimiter(cfg))(h.srv.dashboardChain(h.srv.sessionAuth(http.HandlerFunc(h.renderMissionPage))))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("mission") {
+			page.ServeHTTP(w, r)
+			return
+		}
+		others.ServeHTTP(w, r)
+	})
+}
+
 func (h *cliAuthHandlers) renderMissionPage(w http.ResponseWriter, r *http.Request) {
 	h.promotionReviewHeaders(w)
 	q := r.URL.Query()
@@ -157,6 +173,8 @@ func missionPageData(m agentstore.MissionOverview) map[string]any {
 	}
 	if open && !asks {
 		data["Refresh"] = int(missionPageRefresh.Seconds())
+		// A refused answer is shown at a URL without the mission.
+		data["RefreshURL"] = missionPagePath(m.ID)
 	}
 	return data
 }
@@ -174,14 +192,13 @@ func (h *cliAuthHandlers) postMissionPage(w http.ResponseWriter, r *http.Request
 	}
 	number, _ := strconv.Atoi(r.PostForm.Get("task"))
 	// The task may wait on another question by now.
-	asked := slices.ContainsFunc(p.seen.Questions, func(q agentstore.MissionTaskMessage) bool {
-		return q.Task == number && strconv.FormatInt(q.Seq, 10) == r.PostForm.Get("question")
-	})
+	question, _ := strconv.ParseInt(r.PostForm.Get("question"), 10, 64)
+	asked := slices.ContainsFunc(p.seen.Questions, func(q agentstore.MissionTaskMessage) bool { return q.Task == number && q.Seq == question })
 	if !asked {
 		h.renderReadableMission(w, r, p, http.StatusConflict, "That question was already answered. Nothing was changed.")
 		return
 	}
-	_, err := p.store.ChangeMissionTask(r.Context(), p.seen.ID, p.actor, agentstore.TaskChangeRequest{Number: number, Action: agentstore.TaskDoAnswer, Text: r.PostForm.Get("answer")}, time.Now())
+	_, err := p.store.ChangeMissionTask(r.Context(), p.seen.ID, p.actor, agentstore.TaskChangeRequest{Number: number, Action: agentstore.TaskDoAnswer, Text: r.PostForm.Get("answer"), Question: question}, time.Now())
 	switch {
 	case err == nil:
 		http.Redirect(w, r, missionPagePath(p.seen.ID), http.StatusSeeOther)

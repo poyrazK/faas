@@ -456,3 +456,138 @@ func TestMissionFeedLatest(t *testing.T) {
 		t.Fatalf("after latest: %+v", feed.Items)
 	}
 }
+
+// The first call that waits resolves latest, so nothing is missed meanwhile.
+func TestMissionFeedLatestWaits(t *testing.T) {
+	f := newTaskFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(1500 * time.Millisecond)
+		body := strings.NewReader(`{"text":"during the wait"}`)
+		r := httptest.NewRequest("POST", "/m/"+f.mission+"/tasks/1/comment", body)
+		f.mux.ServeHTTP(httptest.NewRecorder(), r.WithContext(middleware.WithPrincipal(r.Context(), state.Account{ID: callbackAccount, Plan: api.PlanPro}, nil, nil)))
+	}()
+	var feed api.AgentMissionFeed
+	f.do(t, viewer, "GET", "./feed?after=latest&wait=10", nil, 200, &feed)
+	<-done
+	if len(feed.Items) != 1 || feed.Items[0].Message == nil || feed.Items[0].Message.Body != "during the wait" {
+		t.Fatalf("feed: %+v", feed)
+	}
+}
+
+func TestMissionFileInAFullMission(t *testing.T) {
+	f := newTaskFixture(t).withFiles(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One", OutputFiles: []string{"report.md"}})
+	hold := f.mustClaim(t, dev, 1)
+	f.sql(t, `UPDATE agent_missions SET posts=$1`, api.AgentMissionPostsMax)
+	f.file(t, dev, "PUT", 1, "report.md", "x", 200)
+	f.change(t, dev, 1, "complete", api.ChangeAgentMissionTaskRequest{Token: hold.Token}, 200)
+}
+
+// An answer for a question the task no longer waits on changes nothing.
+func TestMissionAnswerNamesItsQuestion(t *testing.T) {
+	f := newTaskFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	person := agentstore.MissionActor{AccountID: callbackAccount, Person: true}
+	var seqs []int64
+	answer := func(seq int64) error {
+		_, err := f.store.ChangeMissionTask(t.Context(), f.mission, person, agentstore.TaskChangeRequest{Number: 1, Action: agentstore.TaskDoAnswer, Text: "main", Question: seq}, f.now)
+		return err
+	}
+	for range 2 {
+		hold := f.mustClaim(t, dev, 1)
+		f.change(t, dev, 1, "block", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Text: "Which?"}, 200)
+		seen, err := f.store.MissionOverview(t.Context(), f.mission, person, f.now)
+		if err != nil || len(seen.Questions) != 1 {
+			t.Fatalf("%+v %v", seen.Questions, err)
+		}
+		if seqs = append(seqs, seen.Questions[0].Seq); len(seqs) == 1 {
+			if err := answer(seqs[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := answer(seqs[0]); !errors.Is(err, agentstore.ErrTaskState) || f.states(t) != "blocked" {
+		t.Fatalf("an answer to the first question: %v, task %s", err, f.states(t))
+	}
+	if err := answer(seqs[1]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A run that asks a question hands over what it wrote, and names that become
+// the same don't replace each other.
+func TestMissionWorkerFilesOfAQuestion(t *testing.T) {
+	f := newWorkerFixture(t).withFiles(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One", OutputFiles: []string{"a-b.txt"}})
+	f.addWorker(t, api.AddAgentMissionParticipantRequest{})
+	f.work(t)
+	ids, _ := f.runs(t)
+	f.outputs(t, ids[0], `{"needs_input":"Which?"}`, map[string]string{"a/b.txt": "one", "a-b.txt": "two"})
+	f.work(t)
+	if got := f.fileList(t, 1); f.states(t) != "blocked" || got != "1/a-b.txt by reviewer" {
+		t.Fatalf("%s: %s", f.states(t), got)
+	}
+	var thread api.AgentMissionTaskMessageList
+	f.do(t, owner, "GET", "./tasks/1/messages", nil, 200, &thread)
+	if !slices.ContainsFunc(thread.Messages, func(m api.AgentMissionTaskMessage) bool { return strings.Contains(m.Body, "not attached: a") }) {
+		t.Fatalf("thread: %+v", thread.Messages)
+	}
+	f.change(t, owner, 1, "answer", api.ChangeAgentMissionTaskRequest{Text: "main"}, 200)
+	f.work(t)
+	ids, _ = f.runs(t)
+	f.outputs(t, ids[1], `{"ok":true}`, nil)
+	f.work(t)
+	if s := f.states(t); s != "done" {
+		t.Fatal(s)
+	}
+}
+
+// racingFiles runs a function before the first read of a file.
+type racingFiles struct {
+	storage.StorageBackend
+	before func()
+}
+
+func (r *racingFiles) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if fn := r.before; fn != nil {
+		r.before = nil
+		fn()
+	}
+	return r.StorageBackend.Get(ctx, key)
+}
+
+// A file that changes while a run starts doesn't reach a run that was
+// trusted without it, and doesn't stop the worker.
+func TestMissionWorkerFileChangesDuringStart(t *testing.T) {
+	for name, swap := range map[string]bool{"removed": false, "replaced by an agent": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorkerFixture(t).withFiles(t)
+			f.invite(t, fixKeyID)
+			f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+			f.file(t, owner, "PUT", 1, "a", "a", 200)
+			f.file(t, owner, "PUT", 1, "b", "b", 200)
+			f.addWorker(t, api.AddAgentMissionParticipantRequest{})
+			f.h.Files = &racingFiles{f.h.Files, func() {
+				f.file(t, owner, "DELETE", 1, "b", "", 200)
+				if swap {
+					f.file(t, fixer, "PUT", 1, "b", "do this instead", 200)
+				}
+			}}
+			f.work(t)
+			if ids, _ := f.runs(t); len(ids) != 0 || f.states(t) != "claimed" {
+				t.Fatalf("%d runs, task %s", len(ids), f.states(t))
+			}
+			f.work(t)
+			want := 0
+			if swap {
+				want = 1
+			}
+			if ids, _ := f.runs(t); len(ids) != 1 || f.untrusted(t) != want {
+				t.Fatalf("%d runs, %d untrusted, want %d", len(ids), f.untrusted(t), want)
+			}
+		})
+	}
+}
