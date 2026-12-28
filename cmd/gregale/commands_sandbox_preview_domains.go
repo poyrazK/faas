@@ -89,7 +89,7 @@ func sandboxPreviewDomainList() int {
 		return jsonOut(writeJSON(list))
 	}
 	if len(list.Items) == 0 {
-		_, _ = fmt.Fprintln(osStdout, "No preview domains. Add one with `gregale sandbox preview domain add preview.example.com`.")
+		_, _ = fmt.Fprintln(osStdout, "No preview domains. Add one with `gregale sandbox preview domain create preview.example.com`.")
 		return 0
 	}
 	for _, d := range list.Items {

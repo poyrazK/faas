@@ -126,6 +126,8 @@ func (c *Runner) dial(ctx context.Context) (net.Conn, error) {
 }
 
 // serve answers the tunnel's streams until it ends.
+//
+//nolint:staticcheck // x/net/http2 serves one hijacked connection, as pkg/devbridge does
 func (c *Runner) serve(ctx context.Context, conn net.Conn) error {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -208,7 +210,7 @@ func dialWebSocket(ctx context.Context, base *url.URL, path, protocol string, h 
 	target.Path = strings.TrimRight(base.Path, "/") + path
 	target.Scheme = map[string]string{"https": "wss", "http": "ws"}[base.Scheme]
 	dialer := websocket.Dialer{Proxy: proxy, HandshakeTimeout: openTimeout + 5*time.Second, Subprotocols: []string{protocol}}
-	socket, resp, err := dialer.DialContext(ctx, target.String(), h)
+	socket, resp, err := dialer.DialContext(ctx, target.String(), h) //nolint:bodyclose // refusal closes it; an upgraded connection has none
 	if err != nil {
 		return nil, refusal(resp, err)
 	}

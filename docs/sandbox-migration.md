@@ -283,7 +283,7 @@ The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
 On Pro and Scale, your sandboxes can answer on a domain you own instead of ours: `https://3000-<sandbox id>.preview.example-sandboxes.com`. One registration covers every sandbox of the account.
 
 ```
-gregale sandbox preview domain add preview.example-sandboxes.com
+gregale sandbox preview domain create preview.example-sandboxes.com
 ```
 
 The answer lists three DNS records to publish:

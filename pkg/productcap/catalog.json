@@ -226,6 +226,7 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-connector",
         "sandbox-desktop",
         "sandbox-dev",
         "sandbox-egress-addresses",

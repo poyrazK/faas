@@ -48,7 +48,7 @@ type tunnel struct {
 	accountID string
 	services  []string
 	since     time.Time
-	transport *http2.ClientConn
+	transport *http2.ClientConn //nolint:staticcheck // x/net/http2 serves one hijacked connection, as pkg/devbridge does
 	done      chan struct{}
 	close     func()
 }
@@ -61,6 +61,8 @@ type Status struct {
 }
 
 // attach serves a connector's tunnel until it ends or ctx does.
+//
+//nolint:staticcheck // x/net/http2 serves one hijacked connection, as pkg/devbridge does
 func (r *Relay) attach(ctx context.Context, connectorID, accountID string, services []string, socket net.Conn) error {
 	h1 := &http.Transport{HTTP2: &http.HTTP2Config{MaxReceiveBufferPerStream: streamBuffer, MaxReceiveBufferPerConnection: tunnelBuffer}}
 	h2, err := http2.ConfigureTransports(h1)

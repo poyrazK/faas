@@ -7109,7 +7109,7 @@ var cliCommands = []cliCommand{
 			{Name: subList, Short: "List the account's preview domains"},
 			{Name: subAdd, Short: "Register a domain and show the DNS records to publish", Positionals: []string{"<domain>"},
 				Notes:    []string{"Every sandbox of the account then also answers at https://<port>-<sandbox id>.<domain>, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only."},
-				Examples: []string{"gregale sandbox preview domain add preview.example-sandboxes.com"}},
+				Examples: []string{"gregale sandbox preview domain create preview.example-sandboxes.com"}},
 			{Name: subGet, Short: "Show a domain's records, state and certificate", Positionals: []string{"<domain>"}},
 			{Name: "verify", Short: "Check a domain's DNS records now", Positionals: []string{"<domain>"}},
 			{Name: "remove", Short: "Remove a domain; its preview addresses stop answering", Positionals: []string{"<domain>"}},

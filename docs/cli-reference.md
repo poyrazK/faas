@@ -8020,7 +8020,7 @@ Register a domain and show the DNS records to publish
 Examples:
 
 ```sh
-gregale sandbox preview domain add preview.example-sandboxes.com
+gregale sandbox preview domain create preview.example-sandboxes.com
 ```
 
 Every sandbox of the account then also answers at https://&lt;port&gt;-&lt;sandbox id&gt;.&lt;domain&gt;, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only.
