@@ -14326,6 +14326,12 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxKeepAwakeSpendMaxCents is the largest spend limit one keep_awake
+	// command may be given, and SandboxHandoffQuietSec how long a handed-off
+	// Claude Code may print nothing before its session pauses
+	// (ADR-20261227143703 amendment 1).
+	SandboxKeepAwakeSpendMaxCents int64 = 100_000
+	SandboxHandoffQuietSec              = 300
 	// SandboxTCPConnsPerSession bounds a session's open TCP tunnels per
 	// gateway, and SandboxTCPMaxMessageBytes one tunnel message
 	// (ADR-20261027090013 item 17).
