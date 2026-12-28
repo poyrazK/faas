@@ -27720,6 +27720,7 @@
       "finished_at",
       "group_id",
       "id",
+      "opening_at",
       "prompt",
       "pull_request_number",
       "pull_request_url",
