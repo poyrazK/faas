@@ -59,7 +59,7 @@ func uploadConversationFiles(ctx context.Context, client *Client, id string, pat
 }
 
 func uploadConversationFile(ctx context.Context, client *Client, id, path string) (api.AgentConversationUpload, error) {
-	f, err := os.Open(path) // #nosec G304 -- the user names the file
+	f, err := openCustomerFile(path)
 	if err != nil {
 		return api.AgentConversationUpload{}, err
 	}
