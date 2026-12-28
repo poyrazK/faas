@@ -76,6 +76,9 @@ func TestAgentToolsetRelease(t *testing.T) {
 		if h.DirectoryReleased == nil {
 			off = append(off, "directory")
 		}
+		if h.Market == nil || !h.Market.InUse() {
+			off = append(off, "market")
+		}
 		if !h.Observations.StorageReady() {
 			off = append(off, "storage")
 		}
@@ -249,6 +252,10 @@ func TestAgentToolsetRelease(t *testing.T) {
 	h.MissionsReleased = released
 	check(t)
 	h.DirectoryReleased = released
+	shop := &fakeMarket{}
+	h.Market = shop // hidden until a service is listed
+	check(t)
+	shop.inUse = true
 	check(t)
 	h.WorkQueues = nil
 	check(t, "queues", "pools", "publications")

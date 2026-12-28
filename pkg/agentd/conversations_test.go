@@ -96,3 +96,18 @@ func TestSavedReply(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261224213000 amendment 5
+func TestSavedReplyQuestion(t *testing.T) {
+	for result, want := range map[string]string{
+		`{"reply":"Done.","question":{"text":"Ship it?","choices":["Yes","No"]}}`: "Ship it?",
+		`{"question":{"text":" "}}`: "",
+		`{"question":"Ship it?"}`:   "",
+		`{"reply":"Done."}`:         "",
+	} {
+		got := agentd.SavedReply(json.RawMessage(result), nil, false).Question
+		if want == "" && got != nil || want != "" && (got == nil || got.Text != want || len(got.Choices) != 2) {
+			t.Errorf("%s: %+v", result, got)
+		}
+	}
+}

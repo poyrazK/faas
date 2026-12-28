@@ -544,6 +544,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
 	{"agent connect", "web-agents connect"},
+	{"agent questions", "web-agents questions"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -673,6 +674,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
 	{"agent failure explanation list", "agents failures-explanations"},
+	{"agent failure fix create", "agents failures-fix"}, // ADR-20261227160000
+	{"agent failure fix list", "agents failures-fixes"},
+	{"agent failure fix apply", "agents failures-fix-apply"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

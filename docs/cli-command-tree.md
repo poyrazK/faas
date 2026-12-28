@@ -234,6 +234,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents export` | `gregale agent export` |
 | `gregale agents failures-explain` | `gregale agent failure explain` |
 | `gregale agents failures-explanations` | `gregale agent failure explanation list` |
+| `gregale agents failures-fix-apply` | `gregale agent failure fix apply` |
+| `gregale agents failures-fix` | `gregale agent failure fix create` |
+| `gregale agents failures-fixes` | `gregale agent failure fix list` |
 | `gregale agents failures` | `gregale agent failure list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
@@ -982,6 +985,7 @@ touch them. The tables below map each earlier name.
 | `gregale web-agents connect` | `gregale agent connect` |
 | `gregale web-agents create` | `gregale agent create` |
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
+| `gregale web-agents questions` | `gregale agent questions` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

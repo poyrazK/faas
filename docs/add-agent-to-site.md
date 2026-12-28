@@ -233,6 +233,38 @@ throws reaches them without its message.
 
 The README in your agent's directory says how to disconnect each one.
 
+## Hand a chat over to a person
+
+```bash
+gregale agent connect handoff
+```
+
+When the agent cannot help, or a visitor asks for a person, it asks for their
+email address and, once they allow it, sends you the chat. It goes to your
+account's email address, and your reply goes to the visitor. For a Slack
+channel, connect Slack first and add `--to '#support'`. For another address, add
+`--to` and a `--from` on a domain you verified for [email](email.md).
+
+## See what it could not answer
+
+```bash
+gregale agent connect questions
+gregale agent questions
+```
+
+The first command makes the agent save what visitors ask on your site. It is
+off until you run it, the chat tells visitors while it is on, and everything is
+deleted before it is 30 days old. The second command lists the questions the
+agent could not answer, so you can add the answers to `knowledge/` and deploy.
+It needs a paid plan, because the questions are kept in a
+[bucket](object-storage.md).
+
+## Let it book, cancel or refund
+
+Give a tool in the agent's `tools.js` `approve: true`. The chat then shows the
+visitor what it is about to do, and the tool runs only after they press
+**Allow**. The agent's `README.md` has an example.
+
 ## When it does not show on your site
 
 | What you see | What to do |
