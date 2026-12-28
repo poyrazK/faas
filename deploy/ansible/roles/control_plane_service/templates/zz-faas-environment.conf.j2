@@ -148,6 +148,9 @@ Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if ((faas_sandbox_job_steps | defa
 Environment=FAAS_SANDBOX_JOB_SECRETS={{ '1' if (faas_sandbox_job_secrets | default(false) | bool) else '0' }}
 # Template-backed sandbox jobs (faas_sandbox_job_templates).
 Environment=FAAS_SANDBOX_JOB_TEMPLATES={{ '1' if (faas_sandbox_job_templates | default(false) | bool) else '0' }}
+# ADR-20261227143703 amendment 1: commands that keep a sandbox running with
+# nobody connected (faas_sandbox_keep_awake).
+Environment=FAAS_SANDBOX_KEEP_AWAKE={{ '1' if (faas_sandbox_keep_awake | default(false) | bool) else '0' }}
 # ADR-20261223224611: saved jobs started by GitHub. githubd_service renders the
 # same switch for githubd.
 Environment=FAAS_SANDBOX_JOB_PULL_REQUESTS={{ '1' if (faas_sandbox_job_pull_requests | default(false) | bool) else '0' }}
