@@ -186,7 +186,19 @@ The API takes `name` and `get_or_create` on `POST /v1/sandboxes`, and `GET /v1/s
 - **The caller needs access to it.** A session with an identity needs a key with `sandboxes:identity`. If you ask for an identity and the open session has another one or none, the answer is 409 `sandbox_name_taken`.
 - **Two calls at once get the same session.** Both then use it, so take turns if that matters.
 - **Without `get_or_create`** a taken name is refused with 409 `sandbox_name_taken`.
-- A name is 1-63 lowercase letters, digits and inner hyphens. A batch, a fork and a start from a checkpoint take none.
+- A name is 1-63 lowercase letters, digits and inner hyphens.
+
+`client.getOrCreate('triage', { manifest })` in `@gregale/agents-sandbox` does the same for the OpenAI Agents SDK. It writes the manifest's files into a new session only. A second call that finds a session still being filled waits until the files are in it, and throws if they are not within `readyTimeoutMs`; delete the sandbox if the call that started it stopped partway. To know when they are, a new session with files gets the label `gregale-workspace` and the file `/workspace/.gregale-workspace`.
+
+Forks, batches and starts from a checkpoint take a `name` too. One session gets the name itself; several get `name-1`, `name-2` and so on:
+
+```sh
+gregale sandbox session fork $SANDBOX_ID --count 3 --name idea      # idea-1, idea-2, idea-3
+gregale sandbox session create --count 5 --name eval                # eval-1 to eval-5
+gregale sandbox checkpoint start warm-env --name reviewer           # reviewer
+```
+
+If an open session has one of the names, the answer is 409 `sandbox_name_taken`, which says which, and nothing starts. If a fork made with an SDK's `fork` then fails to start, the SDK closes all the forks of that call, so you can retry under the same name. `get_or_create` finds one session, so a fork, a batch and `checkpoint start` do not take it. To get a named session from a checkpoint or make it, use `gregale sandbox session create --checkpoint warm-env --name reviewer --get-or-create`.
 
 ## Keep a session longer
 
@@ -346,6 +358,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `sandbox_template_build_unavailable` | `failed` | Its template has no usable build. |
 | `workspace_unavailable` | `failed` | The snapshot it starts from is gone or could not be unpacked. |
 | `fork_source_ended` | `failed` | The session it was forked from ended before the fork started. |
+| `fork_volume_unavailable` | `failed` | Its own copy of a volume its source was writing could not be made. Fork again. |
 | `browser_profile_unavailable` | `failed` | Its browser profile could not be read. |
 | `docker_unavailable` | `failed` | It asked for Docker, and Docker did not start. |
 | `private_unavailable` | `failed` | It asked for private access, and its node or guest could not give it. |

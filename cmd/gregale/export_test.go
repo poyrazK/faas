@@ -3878,8 +3878,8 @@ func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader)
 func SandboxPausedRetentionFlag(raw string) (int64, error) { return sandboxPausedRetentionFlag(raw) }
 
 // SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
-func SandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
-	return sandboxNameProblem(name, getOrCreate, count, checkpoint)
+func SandboxNameProblem(name string, getOrCreate bool, count int) string {
+	return sandboxNameProblem(name, getOrCreate, count)
 }
 
 // CanaryAudienceFlags builds deploy's customer stage flags.

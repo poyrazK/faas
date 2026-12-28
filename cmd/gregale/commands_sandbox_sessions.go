@@ -22,11 +22,11 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|folder|sync|undo|list|get|usage|stats|update|pause|resume|fork|transfer|compare|network|port-forward|preview-token|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent [--paused-retention DURATION]] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent [--paused-retention DURATION]] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-caller APP[@ENV]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N] | --name NAME"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--mode full|filesystem] [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
-	sandboxSessionForkUsage   = "usage: gregale sandbox session fork <id> [--count N] [--kind ephemeral|persistent]"
+	sandboxSessionForkUsage   = "usage: gregale sandbox session fork <id> [--count N] [--name NAME] [--kind ephemeral|persistent]"
 	sandboxSessionPollDefault = 2 * time.Second
 )
 
@@ -120,6 +120,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	cliApp := fs.String("cli-app", "", "grant the guest CLI read-only access to this personal app")
 	var privateApps multiFlag
 	fs.Var(&privateApps, "private-app", "let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable)")
+	var privateCallers multiFlag
+	fs.Var(&privateCallers, "private-caller", "let this app connect to the session at SESSION_ID.sandbox.internal, on any TCP port (repeatable)")
 	privateGroup := fs.String("private-group", "", "join the sessions of this group; each reaches the others at NAME.sandbox.internal")
 	privateName := fs.String("private-name", "", "with --private-group: this session's name in the group")
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
@@ -162,7 +164,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	fs.Var(&npmCredentialArgs, "npm-credential", "npm installs private packages with this secret group token: GROUP/KEY[@REGISTRY_HOST] (repeatable)")
 	fs.Var(&modelArgs, "model", "give the session an AI gateway integration: INTEGRATION_ID=GROUP/KEY, an access token's secret (repeatable)")
 	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
-	name := fs.String("name", "", "name the session among the account's open ones")
+	name := fs.String("name", "", "name the session among the account's open ones; with --count, NAME-1, NAME-2 and so on")
 	getOrCreate := fs.Bool("get-or-create", false, "with --name: use the open session of that name when there is one")
 	idempotencyKey := fs.String("idempotency-key", "", "reuse this key when retrying; a repeat returns the first call's sessions (24 h)")
 	if err := fs.Parse(flags); err != nil {
@@ -219,7 +221,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	if problem := sandboxNameProblem(*name, *getOrCreate, *count, *checkpoint); problem != "" {
+	if problem := sandboxNameProblem(*name, *getOrCreate, *count); problem != "" {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
@@ -257,7 +259,7 @@ func cmdSandboxSessionCreate(args []string) int {
 			return 1
 		}
 	}
-	if req.Private, err = sandboxPrivateFlags(privateApps, *privateGroup, *privateName, *count); err != nil {
+	if req.Private, err = sandboxPrivateFlags(privateApps, privateCallers, *privateGroup, *privateName, *count); err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
@@ -766,6 +768,7 @@ func cmdSandboxSessionFork(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox session fork", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxForkMax")
+	name := fs.String("name", "", "name the fork among the account's open sessions; with --count, NAME-1, NAME-2 and so on")
 	kind := fs.String("kind", "", "the forks' kind: ephemeral (default) or persistent")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -774,12 +777,16 @@ func cmdSandboxSessionFork(args []string) int {
 		PrintUsage(os.Stderr, sandboxSessionForkUsage, "sandbox-sessions")
 		return 1
 	}
+	if problem := sandboxNamesProblem(*name, *count); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
 	markSandboxFork(context.Background(), client, positional[0])
-	out, err := client.ForkSandbox(context.Background(), positional[0], api.ForkSandboxRequest{Count: *count, Kind: *kind})
+	out, err := client.ForkSandbox(context.Background(), positional[0], api.ForkSandboxRequest{Name: *name, Count: *count, Kind: *kind})
 	if err != nil {
 		return printErr("Could not fork the sandbox session", err)
 	}
@@ -789,9 +796,7 @@ func cmdSandboxSessionFork(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeNDJSON(out.Forks))
 	}
-	for _, f := range out.Forks {
-		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", f.ID, f.State, f.Kind)
-	}
+	printStartedSandboxes(out.Forks)
 	return 0
 }
 

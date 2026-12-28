@@ -298,6 +298,7 @@ type resumeSandboxArgs struct {
 
 type forkSandboxArgs struct {
 	SandboxID string            `json:"sandbox_id" jsonschema:"Running or paused persistent session to fork"`
+	Name      string            `json:"name,omitempty" jsonschema:"Name of the fork among the account's open sessions; with count, name-1, name-2 and so on. A taken name starts none"`
 	Count     int               `json:"count,omitempty" jsonschema:"Forks to start, 1 (default) to the plan's SandboxForkMax"`
 	Kind      string            `json:"kind,omitempty" jsonschema:"Kind of the forks: ephemeral (default) or persistent"`
 	Labels    map[string]string `json:"labels,omitempty" jsonschema:"Labels for the forks"`
@@ -934,7 +935,7 @@ func (m *management) forkSandbox(ctx context.Context, a forkSandboxArgs) (any, e
 		return nil, invalid("invalid_argument", "kind must be ephemeral or persistent")
 	}
 	m.markSandboxFork(ctx, a.SandboxID)
-	res, err := m.client.ForkSandbox(ctx, a.SandboxID, api.ForkSandboxRequest{Count: a.Count, Kind: a.Kind, Labels: a.Labels})
+	res, err := m.client.ForkSandbox(ctx, a.SandboxID, api.ForkSandboxRequest{Name: a.Name, Count: a.Count, Kind: a.Kind, Labels: a.Labels})
 	if err != nil {
 		return nil, err
 	}

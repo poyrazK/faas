@@ -60,6 +60,10 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentRunFanout lets agent runs fan out into several candidates
+	// (ADR-20261224162000). Off until every agentd and outboundd runs a
+	// release that scores them and holds their shared budget.
+	AgentRunFanout = "agent_run_fanout"
 	// AgentMemory lets agent versions remember facts between runs
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
@@ -370,6 +374,16 @@ var catalog = []Spec{
 			"and agent guest runs a release with run workspaces, and agentd has FAAS_AGENTD_RUN_WORKSPACES=1: otherwise nothing is kept.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261223080000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunFanout,
+		Label: "Agent run fan-out",
+		Description: "Let agent versions and runs declare fanout: several candidate runs of one task, scored by checks, a test command or a judge, of which " +
+			"the best one's outputs are delivered. Turn it on only after every agentd and outboundd runs a release with it: an older agentd never ends such a " +
+			"run. While it is off, the fan-out a version declares is ignored and its runs run once. A test command also needs agent_run_workspaces.",
+		Consumers: []string{"apid", "schedd"},
+		ADR:       "ADR-20261224162000",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

@@ -176,6 +176,9 @@ type SandboxCapture struct {
 	// with that backup.
 	VolumeBackupID string
 	HasVolume      bool
+	// NamedVersions are the versions a fork capture took of the named
+	// volumes its session writes (ADR-20261227150000 §4).
+	NamedVersions []SandboxNamedVolumeVersionRef
 	// DeltaBase is the capture whose memory this one's went up as a delta
 	// against, "" for a whole image; DeltaDepth is its place in the chain
 	// and DeltaChainKeys the mem keys of every base, nearest first, the

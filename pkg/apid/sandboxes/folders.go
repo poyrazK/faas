@@ -89,7 +89,7 @@ func (h *Handler) folderSnapshot(ctx context.Context, acct state.Account, sb age
 	if err != nil {
 		return snap, h.snapshotProblem(acct, "sandbox.folder.mount", err)
 	}
-	if snap.RequiresAppRead && !sb.RequiresAppRead {
+	if snap.RequiresAppRead && !sb.RequiresAppRead || !snap.UsableIn(sb.TenantID) {
 		return snap, linkedAppAccessDenied()
 	}
 	if snap.SandboxID != uuid.Nil.String() {

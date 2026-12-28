@@ -457,6 +457,7 @@ class Sandbox:
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
         folders: Optional[Dict[str, str]] = None,
+        name: Optional[str] = None,
         ready_timeout: float = 120.0,
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
@@ -469,7 +470,8 @@ class Sandbox:
         It takes create's options and waits until every session runs. The
         batch is admitted whole or not at all, so a plan cap reached partway
         starts none; if a session then fails to start, every session of the
-        batch is closed and the error is raised.
+        batch is closed and the error is raised. A name names them name-1,
+        name-2 and so on.
         """
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             raise InvalidArgumentException("count must be a whole number of at least 1")
@@ -477,7 +479,7 @@ class Sandbox:
         if storage_state is not None and not opts.get("browser"):
             raise InvalidArgumentException("storage_state needs browser=True")
         connection = {"api_key": api_key, "api_base": api_base, "request_timeout": request_timeout, "transport": transport}
-        body = {**_create_body(resolve_template(template, connection), **opts), "count": count}
+        body = {**_create_body(resolve_template(template, connection), **opts), "name": name or None, "count": count}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             page = api.control("POST", "/v1/sandboxes:batch_create", json_body=body)
@@ -755,15 +757,19 @@ class Sandbox:
         kind: Optional[str] = None,
         metadata: Optional[Dict[str, str]] = None,
         ready_timeout: Optional[float] = None,
+        name: Optional[str] = None,
     ) -> List["Sandbox"]:
         """Gregale only: starts count new sessions from this one's memory and
         /workspace as they are now, and waits until they run.
 
         A running session is captured without stopping; a paused one forks
         from its pause. Forks are ephemeral unless kind="persistent"; their
-        labels are the source's unless metadata is given.
+        labels are the source's unless metadata is given. name names the fork
+        among the account's open sessions, or several forks name-1, name-2 and
+        so on; if one of the names is taken, no fork starts. If a fork then fails
+        to start, every fork of the call is closed and the error is raised.
         """
-        res = self._conn.control("POST", "/fork", json_body={"count": count, "kind": kind, "labels": metadata})
+        res = self._conn.control("POST", "/fork", json_body={"count": count, "name": name or None, "kind": kind, "labels": metadata})
         forks = [
             type(self)(
                 _conn=Connection(self._conn.api, v["id"], None, ready_timeout or self._conn.ready_timeout),
@@ -771,8 +777,14 @@ class Sandbox:
             )
             for v in res["forks"]
         ]
-        for f in forks:
-            f._conn.wait_ready()
+        try:
+            for f in forks:
+                f._conn.wait_ready()
+        except BaseException:
+            # The caller never gets their ids: left open, they would run on
+            # and keep their names.
+            _kill_quietly(forks)
+            raise
         return forks
 
     def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None, allowed_ips: Optional[List[str]] = None) -> str:

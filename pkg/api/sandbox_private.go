@@ -52,6 +52,29 @@ type SandboxPrivate struct {
 	// which reach it at <name>.sandbox.internal on any TCP port.
 	Group string `json:"group,omitempty"`
 	Name  string `json:"name,omitempty"`
+	// Callers are the apps that may connect to the session, on any TCP port
+	// but SandboxPrivateRefusedPorts. Each must also list the environment in
+	// its own sandbox_target_environments (ADR-20261225075804 §1).
+	Callers []SandboxPrivateCaller `json:"callers,omitempty"`
+	// Host is the name those apps connect to, in answers only.
+	Host string `json:"host,omitempty"`
+}
+
+// SandboxPrivateCaller is one app environment that may connect to a session.
+type SandboxPrivateCaller struct {
+	App string `json:"app"`
+	// Environment is the app's environment; empty is production.
+	Environment string `json:"environment,omitempty"`
+}
+
+// SandboxPrivateRefusedPorts are the ports of a session no app reaches: mail
+// submission and DNS, which sandboxes do not serve, and the three the service
+// address block gives to the HTTP service proxy.
+var SandboxPrivateRefusedPorts = append([]int{25, 53, 465, 587}, ServiceTCPReservedPorts()...)
+
+// SandboxPrivateSessionHost is the name an app connects to a session by.
+func SandboxPrivateSessionHost(sandboxID string) string {
+	return sandboxID + "." + SandboxPrivateGroupLabel + ".internal"
 }
 
 // SandboxPrivateApp is one app environment a session may call.
@@ -80,7 +103,7 @@ func SandboxPrivateAppHost(app, environment string) string {
 // NormalizeSandboxPrivate validates p and fills in the defaults. It returns
 // nil for a request that asks for nothing.
 func NormalizeSandboxPrivate(p *SandboxPrivate) (*SandboxPrivate, *Problem) {
-	if p == nil || len(p.Apps) == 0 && p.Group == "" && p.Name == "" {
+	if p == nil || len(p.Apps) == 0 && len(p.Callers) == 0 && p.Group == "" && p.Name == "" {
 		return nil, nil
 	}
 	if len(p.Apps) > SandboxPrivateAppsMax {
@@ -100,6 +123,23 @@ func NormalizeSandboxPrivate(p *SandboxPrivate) (*SandboxPrivate, *Problem) {
 			return nil, ErrValidation(fmt.Sprintf("private.apps names %s twice", grant.Host))
 		}
 		out.Apps = append(out.Apps, grant)
+	}
+	if len(p.Callers) > SandboxPrivateCallersMax {
+		return nil, ErrValidation(fmt.Sprintf("private.callers has %d apps; a session may name at most %d", len(p.Callers), SandboxPrivateCallersMax))
+	}
+	for i, c := range p.Callers {
+		if !ValidAppSlug(c.App) {
+			return nil, ErrValidation(fmt.Sprintf("private.callers[%d].app %q is not an app name", i, c.App))
+		}
+		environment, problem := sandboxPrivateEnvironment(c.Environment)
+		if problem != nil {
+			return nil, problem
+		}
+		caller := SandboxPrivateCaller{App: c.App, Environment: environment}
+		if slices.Contains(out.Callers, caller) {
+			return nil, ErrValidation(fmt.Sprintf("private.callers names %s in %s twice", c.App, SandboxPrivateEnvironmentName(environment)))
+		}
+		out.Callers = append(out.Callers, caller)
 	}
 	if (p.Group == "") != (p.Name == "") {
 		return nil, ErrValidation("private.group and private.name go together")
@@ -134,13 +174,12 @@ func SandboxPrivateEnvironmentName(scope string) string {
 	return scope
 }
 
-// NormalizeSandboxCallerEnvironments validates an app's
-// sandbox_caller_environments: the environments that accept calls from
-// sandbox sessions. It sorts them, drops repeats and returns production as
-// the default scope.
-func NormalizeSandboxCallerEnvironments(names []string) ([]string, *Problem) {
+// NormalizeSandboxEnvironments validates field, one of an app's lists of
+// environments that take part in private sandbox calls. It sorts them, drops
+// repeats and returns production as the default scope.
+func NormalizeSandboxEnvironments(field string, names []string) ([]string, *Problem) {
 	if len(names) > SandboxCallerEnvironmentsMax {
-		return nil, ErrValidation(fmt.Sprintf("sandbox_caller_environments has %d environments; an app may list at most %d", len(names), SandboxCallerEnvironmentsMax))
+		return nil, ErrValidation(fmt.Sprintf("%s has %d environments; an app may list at most %d", field, len(names), SandboxCallerEnvironmentsMax))
 	}
 	out := make([]string, 0, len(names))
 	for _, name := range names {
