@@ -263,7 +263,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261224213000: conversations.
-		"20261225155208100_agent_conversations.sql",
+		"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql",
 		// ADR-20261223120000 §11: gradual rollouts. Not at the end, where every branch adds its own.
 		"20261226012107100_agent_rollouts.sql", "20261226012107200_agent_runs_version_idx.sql", "20261226012107300_agent_runs_version_fixed.sql",
 		// ADR-20261223130000: private app calls and session groups.

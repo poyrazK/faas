@@ -27999,6 +27999,7 @@
       "created_at",
       "dedupe_key",
       "error_code",
+      "question",
       "role",
       "run_id",
       "seq",
@@ -28010,8 +28011,10 @@
   {
     "table": "agent_conversation_drafts",
     "columns": [
+      "activity",
       "call_id",
       "content",
+      "question",
       "run_id",
       "updated_at"
     ],

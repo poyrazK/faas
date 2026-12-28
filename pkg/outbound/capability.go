@@ -115,6 +115,9 @@ type AgentRunCapabilities struct {
 	RecordContent bool
 	// Memory: the run's version remembers (ADR-20261224201500).
 	Memory bool
+	// Conversation: the run is a turn of a conversation, so it has a user to
+	// ask (ADR-20261224213000 amendment 5).
+	Conversation bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -192,8 +195,10 @@ type CapabilityGateway struct {
 	// returns every result whole.
 	Results *AgentToolResults
 	// Memory lets runs of versions with memory search it. Nil is off.
-	Memory  AgentMemorySearcher
-	Metrics *CapabilityMetrics
+	Memory AgentMemorySearcher
+	// Questions lets conversations' turns ask their user. Nil is off.
+	Questions AgentConversationQuestions
+	Metrics   *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
@@ -347,6 +352,10 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	if g.Memory != nil && cr.caps.Memory {
 		registered[searchMemoryTool.Name] = nil // the gateway's own, in no policy
 		s.AddTool(searchMemoryTool, searchMemory(g.Memory, cr.run))
+	}
+	if g.Questions != nil && cr.caps.Conversation {
+		registered[askUserTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(askUserTool, askUser(g.Questions, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s

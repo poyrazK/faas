@@ -25,6 +25,10 @@ The presets are already configured to use it. Your own harness reads the
 same variable. A run is offered only the tools its policy allows, and only
 those Gregale has switched on for your account.
 
+A turn of a [conversation](agent-conversations.md#when-the-agent-asks-a-question)
+also has `gregale_ask_user`, which asks the user a question. You do not name it in
+the policy, and it does not count against `tool_calls`.
+
 ## The default for presets
 
 A new preset agent whose first version has no `capability_policy` gets the
