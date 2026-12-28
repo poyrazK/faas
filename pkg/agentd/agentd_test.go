@@ -268,6 +268,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261228010000100_agent_public_page.sql",
 		// ADR-20261225220552, ADR-20261226073706: preview domains, and the private services a claim reads.
 		"20261228030022100_sandbox_preview_domains.sql", "20261228030022200_sandbox_connectors.sql",
+		// ADR-20261228185458: the sandbox traffic log.
+		"20261228190507100_sandbox_traffic.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
