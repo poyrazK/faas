@@ -251,7 +251,8 @@ SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS 
      AND sb.state IN ('starting','ready','frozen','pausing','resuming')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
-    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
+    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')
+     AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id)) runs
  WHERE a.id=$1::text::uuid
 `
 
@@ -264,9 +265,9 @@ type AccountAgentLoadRow struct {
 
 // Live sandbox sessions share the account's concurrency with live runs
 // (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
-// those customers started. A session being paused still has its VM and one
-// being resumed is getting one, so both are live: a claim checks this load
-// before it moves a paused session to resuming, never after.
+// those customers started. A run that fans out has no VM; its members count.
+// A session being paused still has its VM and one being resumed is getting
+// one, so both are live: a claim checks this load before it moves a paused session to resuming, never after.
 func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID string) (AccountAgentLoadRow, error) {
 	row := db.QueryRow(ctx, accountAgentLoad, accountID)
 	var i AccountAgentLoadRow
@@ -283,6 +284,7 @@ const accountAgentMemory = `-- name: AccountAgentMemory :many
 SELECT coalesce(r.ram_mb, 0)::integer AS ram_mb, coalesce(v.harness_preset, '')::text AS preset, true AS is_run, count(*)::integer AS vms
  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.account_id=$1::text::uuid AND r.state IN ('starting','running','delivering')
+  AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id)
  GROUP BY 1,2
 UNION ALL
 SELECT sb.ram_mb, ''::text, false, count(*)::integer FROM sandbox_sessions sb
@@ -300,7 +302,7 @@ type AccountAgentMemoryRow struct {
 // The plan RAM the account's live runs and sessions hold, by size
 // (ADR-20261226180000). ram_mb is 0 for a run sized by its preset's default,
 // which RunRAMMB resolves. A session that is pausing or resuming holds its
-// VM's memory too.
+// VM's memory too. A run that fans out has no VM.
 func (q *Queries) AccountAgentMemory(ctx context.Context, db DBTX, accountID string) ([]AccountAgentMemoryRow, error) {
 	rows, err := db.Query(ctx, accountAgentMemory, accountID)
 	if err != nil {
@@ -3453,15 +3455,20 @@ WITH w AS (
     SELECT mw.app, mw.kind, CASE WHEN r.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN r.ref::uuid END AS ref_id
       FROM agent_mission_work mw, unnest(mw.refs) AS r(ref)
      WHERE mw.mission_id = $2 AND mw.state = 'started' AND mw.kind IN ('run','task','pipeline','sandbox')
+), runs AS (
+    -- A run that fans out has no spend of its own; its members do.
+    SELECT w.app, w.ref_id AS run_id FROM w WHERE w.kind = 'run' AND w.ref_id IS NOT NULL
+    UNION
+    SELECT w.app, m.run_id FROM w JOIN agent_run_fanout_members m ON w.kind = 'run' AND m.fanout_run_id = w.ref_id
 )
 SELECT s.app::text AS app, s.source::text AS source, COALESCE(sum(s.mb_ms), 0)::bigint AS mb_ms,
        COALESCE(sum(s.millicents), 0)::bigint AS millicents
   FROM (
-    SELECT w.app, 'run_model' AS source, 0::bigint AS mb_ms, x.spent_millicents AS millicents
-      FROM w JOIN agent_run_ai_spend x ON w.kind = 'run' AND x.run_id = w.ref_id AND x.account_id = $1
+    SELECT r.app, 'run_model' AS source, 0::bigint AS mb_ms, x.spent_millicents AS millicents
+      FROM runs r JOIN agent_run_ai_spend x ON x.run_id = r.run_id AND x.account_id = $1
     UNION ALL
-    SELECT w.app, 'run_compute', u.billable_mb_ms, 0::bigint
-      FROM w JOIN agent_run_usage u ON w.kind = 'run' AND u.run_id = w.ref_id AND u.account_id = $1
+    SELECT r.app, 'run_compute', u.billable_mb_ms, 0::bigint
+      FROM runs r JOIN agent_run_usage u ON u.run_id = r.run_id AND u.account_id = $1
     UNION ALL
     SELECT w.app, 'sandbox', u.billable_mb_ms, 0::bigint
       FROM w JOIN sandbox_session_usage u ON w.kind = 'sandbox' AND u.sandbox_id = w.ref_id AND u.account_id = $1
@@ -4392,23 +4399,37 @@ func (q *Queries) AgentRunAccountPlan(ctx context.Context, db DBTX, accountID st
 
 const agentRunBudgetStop = `-- name: AgentRunBudgetStop :one
 SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
+  coalesce(f.ai_budget_millicents, 0)::bigint AS shared_budget_millicents,
+  (CASE WHEN f.ai_budget_millicents IS NOT NULL THEN coalesce((SELECT sum(ms.spent_millicents) FROM agent_run_fanout_members mm
+     JOIN agent_run_ai_spend ms ON ms.run_id=mm.run_id WHERE mm.fanout_run_id=f.run_id), 0) ELSE 0 END)::bigint AS shared_spent_millicents,
   coalesce(s.mission_refusal, '')::text AS mission_refusal
   FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
+  LEFT JOIN agent_run_fanout_members m ON m.run_id=r.id
+  LEFT JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
  WHERE s.run_id=$1::text::uuid AND s.refused_at IS NOT NULL
 `
 
 type AgentRunBudgetStopRow struct {
-	SpentMillicents  int64
-	BudgetMillicents int64
-	MissionRefusal   string
+	SpentMillicents        int64
+	BudgetMillicents       int64
+	SharedBudgetMillicents int64
+	SharedSpentMillicents  int64
+	MissionRefusal         string
 }
 
 // ADR-20261224190100: what a run spent, when its latest model call was
-// refused by its cap, or by a mission (ADR-20261225073835 amendment 4).
+// refused by its cap, or by a mission (ADR-20261225073835 amendment 4). A
+// member of a fan-out also has the budget it shares: 0 when there is none.
 func (q *Queries) AgentRunBudgetStop(ctx context.Context, db DBTX, runID string) (AgentRunBudgetStopRow, error) {
 	row := db.QueryRow(ctx, agentRunBudgetStop, runID)
 	var i AgentRunBudgetStopRow
-	err := row.Scan(&i.SpentMillicents, &i.BudgetMillicents, &i.MissionRefusal)
+	err := row.Scan(
+		&i.SpentMillicents,
+		&i.BudgetMillicents,
+		&i.SharedBudgetMillicents,
+		&i.SharedSpentMillicents,
+		&i.MissionRefusal,
+	)
 	return i, err
 }
 
@@ -4548,9 +4569,10 @@ func (q *Queries) AgentRunEventContents(ctx context.Context, db DBTX, arg AgentR
 }
 
 const agentRunFailureCounts = `-- name: AgentRunFailureCounts :one
-SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
+SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs r
  WHERE account_id=$1::text::uuid AND agent_id=$2::text::uuid
   AND queued_at > now()-make_interval(days=>$3::integer) AND finished_at IS NOT NULL AND state <> 'cancelled' AND trigger NOT IN ('dev','test')
+  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id)
 `
 
 type AgentRunFailureCountsParams struct {
@@ -4578,6 +4600,7 @@ WITH failed AS (
     r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
    FROM (SELECT id, account_id, agent_id, agent_version, tenant_id, trigger, dedupe_key, prompt, inputs, state, ram_mb, timeout_sec, deadline_credit_max_sec, attempt, lease_token, lease_expires_at, cancel_requested_at, outcome_code, outcome_message, queued_at, started_at, running_at, finished_at, updated_at, lease_owner, node_id, instance_id, exit_code, signal, boot_ms, ai_budget_millicents, checkout_repository, checkout_commit, checkout_installation_id, github_repository, github_number, github_installation_id, workflow_run_id, workflow_step, workflow_event, workflow_wait_until, input_untrusted, source_sha256, source_bytes, requested_ai_budget_millicents, version_fixed, offer_revision, customer_started FROM agent_runs x WHERE x.account_id=$1::text::uuid AND x.agent_id=$2::text::uuid
      AND x.queued_at > now()-make_interval(days=>$4::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
+     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=x.id)
      ORDER BY x.queued_at DESC, x.id DESC LIMIT $5::integer) r
    LEFT JOIN LATERAL (
      SELECT e.data->>'tool' AS tool, CASE e.type WHEN 'tool_refused' THEN 'refused' ELSE e.data->>'status' END AS tool_status
@@ -4595,7 +4618,7 @@ SELECT g.state, g.outcome_code::text AS outcome_code, g.tool::text AS tool, g.to
   g.message::text AS message, g.run_ids::text[] AS run_ids,
   (SELECT count(*) FROM agent_runs n WHERE n.account_id=$1::text::uuid AND n.agent_id=$2::text::uuid
     AND n.queued_at > g.last_seen AND n.agent_version > g.last_version AND n.finished_at IS NOT NULL AND n.state <> 'cancelled'
-    AND n.trigger NOT IN ('dev','test')) AS runs_since
+    AND n.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=n.id)) AS runs_since
  FROM grouped g ORDER BY g.runs DESC, g.last_seen DESC, g.state, g.outcome_code, g.tool, g.tool_status, g.exit_code LIMIT $3::integer
 `
 
@@ -4627,7 +4650,8 @@ type AgentRunFailureGroupsRow struct {
 
 // Failure groups (ADR-20261224201600).
 // The window's latest failed runs, grouped by how they ended and the last
-// tool call that went wrong. Dev and test runs are not the agent's failures.
+// tool call that went wrong. Dev and test runs are not the agent's failures,
+// nor are the members of a fan-out: the run they belong to is.
 func (q *Queries) AgentRunFailureGroups(ctx context.Context, db DBTX, arg AgentRunFailureGroupsParams) ([]AgentRunFailureGroupsRow, error) {
 	rows, err := db.Query(ctx, agentRunFailureGroups,
 		arg.AccountID,
@@ -4770,14 +4794,19 @@ const agentStatsByVersion = `-- name: AgentStatsByVersion :many
 SELECT r.agent_version, count(*)::integer AS runs,
   (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
   (count(*) FILTER (WHERE r.state IN ('timed_out','out_of_memory')
-     OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY($1::text[])))::integer AS failed,
+     OR r.state='failed' AND (r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY($1::text[])
+      OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
+       WHERE m.fanout_run_id=r.id AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
+        AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($1::text[]))))))::integer AS failed,
   coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
- FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs
+ FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs v
   WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
   ORDER BY finished_at DESC LIMIT $5::integer) r
- LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+ CROSS JOIN LATERAL (SELECT sum(a.spent_millicents) AS spent_millicents, sum(a.calls) AS calls FROM agent_run_ai_spend a WHERE a.run_id=r.id
+   OR a.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id)) s
  GROUP BY r.agent_version ORDER BY r.agent_version DESC
 `
 
@@ -4803,7 +4832,8 @@ type AgentStatsByVersionRow struct {
 // How an agent's latest finished runs went, by version (ADR-20261222121500
 // amendment 3). failed counts as AgentVersionRunStats does: only runs that say
 // something about the version. Runs that a person cancelled or that Gregale
-// ended are in runs alone.
+// ended are in runs alone. A fan-out is one run that spent what its members
+// did, and fails as AgentVersionRunStats says.
 func (q *Queries) AgentStatsByVersion(ctx context.Context, db DBTX, arg AgentStatsByVersionParams) ([]AgentStatsByVersionRow, error) {
 	rows, err := db.Query(ctx, agentStatsByVersion,
 		arg.JudgingOutcomes,
@@ -4840,10 +4870,13 @@ func (q *Queries) AgentStatsByVersion(ctx context.Context, db DBTX, arg AgentSta
 }
 
 const agentStatsTools = `-- name: AgentStatsTools :many
-WITH picked AS (
-  SELECT id FROM agent_runs
+WITH latest AS (
+  SELECT id FROM agent_runs v
    WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
    ORDER BY finished_at DESC LIMIT $5::integer
+), picked AS (
+  SELECT id FROM latest UNION ALL SELECT m.run_id FROM latest JOIN agent_run_fanout_members m ON m.fanout_run_id=latest.id
 ), ev AS (
   SELECT e.run_id,e.type,e.data FROM picked p CROSS JOIN LATERAL (
     SELECT v.run_id,v.type,v.data FROM agent_run_events v WHERE v.run_id=p.id AND v.type IN ('model_call','tool_finished')
@@ -4881,7 +4914,8 @@ type AgentStatsToolsRow struct {
 
 // The tools of an agent's latest finished runs, from their timelines. A
 // harness tool failed when a later model call sent back its result marked as
-// an error; a retried call repeats its results, so they count once.
+// an error; a retried call repeats its results, so they count once. A fan-out
+// is one of the runs, with the tools of its members.
 func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsToolsParams) ([]AgentStatsToolsRow, error) {
 	rows, err := db.Query(ctx, agentStatsTools,
 		arg.MaxRows,
@@ -4970,6 +5004,8 @@ SELECT count(*)::integer AS runs,
          WHERE u.account_id = $1::text::uuid AND r.agent_id = $2::text::uuid
            AND r.agent_version = $3::integer
            AND (r.checkout_repository IS NOT NULL OR r.source_sha256 IS NOT NULL) = $4::boolean
+           AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = r.id
+             AND (o.harness_preset IS NOT NULL OR o.test_command IS NOT NULL))
            AND u.samples::bigint * 100 >= u.expected_samples::bigint * (100 - $5::integer)
          ORDER BY u.recorded_at DESC
          LIMIT $6::integer) h
@@ -5007,11 +5043,16 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 
 const agentVersionRunStats = `-- name: AgentVersionRunStats :one
 SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
-  coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id)),0)::bigint AS spent_millicents
- FROM (SELECT id,state FROM agent_runs
+  coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id
+    OR s.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))),0)::bigint AS spent_millicents
+ FROM (SELECT id,state FROM agent_runs v
   WHERE agent_id=$1::text::uuid AND agent_version=$2::integer AND finished_at IS NOT NULL
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
-   AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY($3::text[]))
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
+   AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY($3::text[])
+    OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
+     WHERE m.fanout_run_id=v.id AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
+      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($3::text[]))))
    AND NOT version_fixed
    AND ($4::timestamptz IS NULL OR finished_at>=$4::timestamptz)
   ORDER BY finished_at DESC LIMIT $5::integer) r
@@ -5037,6 +5078,9 @@ type AgentVersionRunStatsRow struct {
 // chose the version are not the traffic a rollout compares.
 // since compares the end of a run: the run that starts a rollout is queued at
 // the start of its transaction, just before the rollout's own start.
+// A fan-out (ADR-20261224162000) is one run that spent what its members did.
+// One without a winner says something about the version when one of its
+// candidates does.
 func (q *Queries) AgentVersionRunStats(ctx context.Context, db DBTX, arg AgentVersionRunStatsParams) (AgentVersionRunStatsRow, error) {
 	row := db.QueryRow(ctx, agentVersionRunStats,
 		arg.AgentID,
@@ -9605,9 +9649,11 @@ const countAgentRunsToday = `-- name: CountAgentRunsToday :one
 SELECT count(*)::integer FROM agent_runs
  WHERE account_id=$1::text::uuid
  AND queued_at>=(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+ AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=agent_runs.id)
 `
 
-// Runs admitted since the start of the database's current UTC day.
+// Runs admitted since the start of the database's current UTC day. A run
+// that fans out has no VM; its members count.
 func (q *Queries) CountAgentRunsToday(ctx context.Context, db DBTX, accountID string) (int32, error) {
 	row := db.QueryRow(ctx, countAgentRunsToday, accountID)
 	var column_1 int32
@@ -10776,6 +10822,32 @@ func (q *Queries) CustomerStartSpend(ctx context.Context, db DBTX, tenantID stri
 	var i CustomerStartSpendRow
 	err := row.Scan(&i.ChargedMillicents, &i.ReservedMillicents)
 	return i, err
+}
+
+const decideAgentRunFanout = `-- name: DecideAgentRunFanout :execrows
+UPDATE agent_run_fanouts SET winner_run_id=$1::text::uuid, picked_by=$2::text,
+  reason=$3::text, decided_at=now()
+ WHERE run_id=$4::text::uuid AND decided_at IS NULL
+`
+
+type DecideAgentRunFanoutParams struct {
+	WinnerRunID pgtype.Text
+	PickedBy    pgtype.Text
+	Reason      pgtype.Text
+	RunID       string
+}
+
+func (q *Queries) DecideAgentRunFanout(ctx context.Context, db DBTX, arg DecideAgentRunFanoutParams) (int64, error) {
+	result, err := db.Exec(ctx, decideAgentRunFanout,
+		arg.WinnerRunID,
+		arg.PickedBy,
+		arg.Reason,
+		arg.RunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const decideAgentRunMemory = `-- name: DecideAgentRunMemory :one
@@ -12719,6 +12791,24 @@ func (q *Queries) EnterAgentRunDelivering(ctx context.Context, db DBTX, arg Ente
 	return result.RowsAffected(), nil
 }
 
+const enterAgentRunFanoutDelivering = `-- name: EnterAgentRunFanoutDelivering :execrows
+UPDATE agent_runs SET state='delivering', exit_code=$1::integer, updated_at=now()
+ WHERE id=$2::text::uuid AND state='running' AND lease_token IS NULL
+`
+
+type EnterAgentRunFanoutDeliveringParams struct {
+	ExitCode pgtype.Int4
+	RunID    string
+}
+
+func (q *Queries) EnterAgentRunFanoutDelivering(ctx context.Context, db DBTX, arg EnterAgentRunFanoutDeliveringParams) (int64, error) {
+	result, err := db.Exec(ctx, enterAgentRunFanoutDelivering, arg.ExitCode, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const eraseAgentConversationApprovals = `-- name: EraseAgentConversationApprovals :exec
 UPDATE agent_run_approvals p SET arguments_summary='' FROM agent_conversation_messages m
  WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND p.run_id=m.run_id AND p.arguments_summary<>''
@@ -12882,6 +12972,8 @@ UPDATE agent_run_checkpoints c SET expires_at=now()
  WHERE c.account_id=$1::text::uuid AND c.expires_at > now() AND c.run_id IN (
   SELECT k.run_id FROM agent_run_checkpoints k
    WHERE k.account_id=$1::text::uuid AND k.step=0 AND k.expires_at > now()
+    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
 `
 
@@ -12891,6 +12983,7 @@ type ExpireExtraAgentRunCheckpointsParams struct {
 }
 
 // Expires the checkpoints of all but the account's newest runs that have any.
+// Those of a fan-out's candidates count as their workspaces do.
 func (q *Queries) ExpireExtraAgentRunCheckpoints(ctx context.Context, db DBTX, arg ExpireExtraAgentRunCheckpointsParams) error {
 	_, err := db.Exec(ctx, expireExtraAgentRunCheckpoints, arg.AccountID, arg.Kept)
 	return err
@@ -12902,6 +12995,8 @@ UPDATE agent_run_workspaces w SET expires_at=now()
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=$1::text::uuid AND k.status='kept' AND k.expires_at > now()
     AND k.conversation_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
 `
 
@@ -12911,6 +13006,8 @@ type ExpireExtraAgentRunWorkspacesParams struct {
 }
 
 // Expires the account's oldest kept workspaces past what its plan holds.
+// Of a fan-out's candidates only the winner's files count: a follow-up may
+// continue those.
 func (q *Queries) ExpireExtraAgentRunWorkspaces(ctx context.Context, db DBTX, arg ExpireExtraAgentRunWorkspacesParams) error {
 	_, err := db.Exec(ctx, expireExtraAgentRunWorkspaces, arg.AccountID, arg.Kept)
 	return err
@@ -12934,6 +13031,41 @@ type ExpireExtraConversationWorkspacesParams struct {
 // their transcripts.
 func (q *Queries) ExpireExtraConversationWorkspaces(ctx context.Context, db DBTX, arg ExpireExtraConversationWorkspacesParams) error {
 	_, err := db.Exec(ctx, expireExtraConversationWorkspaces, arg.AccountID, arg.Kept)
+	return err
+}
+
+const expireFanoutCheckpoints = `-- name: ExpireFanoutCheckpoints :exec
+UPDATE agent_run_checkpoints c SET expires_at=now()
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+ WHERE m.fanout_run_id=$1::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND c.run_id=m.run_id AND c.expires_at > now()
+`
+
+func (q *Queries) ExpireFanoutCheckpoints(ctx context.Context, db DBTX, fanoutRunID string) error {
+	_, err := db.Exec(ctx, expireFanoutCheckpoints, fanoutRunID)
+	return err
+}
+
+const expireFanoutWorkspaces = `-- name: ExpireFanoutWorkspaces :exec
+UPDATE agent_run_workspaces w SET expires_at=now()
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+ WHERE m.fanout_run_id=$1::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now()
+`
+
+// A decided fan-out needs only the winner's files.
+func (q *Queries) ExpireFanoutWorkspaces(ctx context.Context, db DBTX, fanoutRunID string) error {
+	_, err := db.Exec(ctx, expireFanoutWorkspaces, fanoutRunID)
+	return err
+}
+
+const expireLateFanoutWorkspace = `-- name: ExpireLateFanoutWorkspace :exec
+UPDATE agent_run_workspaces w SET expires_at=now()
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
+ WHERE m.run_id=$1::text::uuid AND w.run_id=m.run_id AND w.expires_at > now()
+`
+
+// The same for a candidate that ended after the decision.
+func (q *Queries) ExpireLateFanoutWorkspace(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, expireLateFanoutWorkspace, runID)
 	return err
 }
 
@@ -14352,6 +14484,34 @@ func (q *Queries) FinishAgentRun(ctx context.Context, db DBTX, arg FinishAgentRu
 	return result.RowsAffected(), nil
 }
 
+const finishAgentRunFanout = `-- name: FinishAgentRunFanout :execrows
+UPDATE agent_runs SET state=$1::text, outcome_code=$2::text,
+  outcome_message=$3::text, exit_code=$4::integer, finished_at=now(), updated_at=now()
+ WHERE id=$5::text::uuid AND state='running' AND lease_token IS NULL
+`
+
+type FinishAgentRunFanoutParams struct {
+	State          string
+	OutcomeCode    pgtype.Text
+	OutcomeMessage pgtype.Text
+	ExitCode       pgtype.Int4
+	RunID          string
+}
+
+func (q *Queries) FinishAgentRunFanout(ctx context.Context, db DBTX, arg FinishAgentRunFanoutParams) (int64, error) {
+	result, err := db.Exec(ctx, finishAgentRunFanout,
+		arg.State,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
+		arg.ExitCode,
+		arg.RunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishAgentTest = `-- name: FinishAgentTest :exec
 UPDATE deployment_agent_tests SET state=$1::text,detail=$2::text,finished_at=now()
  WHERE id=$3::text::uuid AND state IN ('pending','running')
@@ -15668,6 +15828,93 @@ func (q *Queries) GetAgentRunEventsDropped(ctx context.Context, db DBTX, arg Get
 	return i, err
 }
 
+const getAgentRunFanout = `-- name: GetAgentRunFanout :one
+SELECT spec, coalesce(winner_run_id::text, '')::text AS winner_run_id, coalesce(picked_by, '')::text AS picked_by,
+  coalesce(reason, '')::text AS reason
+ FROM agent_run_fanouts WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetAgentRunFanoutParams struct {
+	RunID     string
+	AccountID string
+}
+
+type GetAgentRunFanoutRow struct {
+	Spec        []byte
+	WinnerRunID string
+	PickedBy    string
+	Reason      string
+}
+
+func (q *Queries) GetAgentRunFanout(ctx context.Context, db DBTX, arg GetAgentRunFanoutParams) (GetAgentRunFanoutRow, error) {
+	row := db.QueryRow(ctx, getAgentRunFanout, arg.RunID, arg.AccountID)
+	var i GetAgentRunFanoutRow
+	err := row.Scan(
+		&i.Spec,
+		&i.WinnerRunID,
+		&i.PickedBy,
+		&i.Reason,
+	)
+	return i, err
+}
+
+const getAgentRunFanoutMember = `-- name: GetAgentRunFanoutMember :one
+SELECT fanout_run_id::text AS fanout_run_id, role, ordinal FROM agent_run_fanout_members WHERE run_id=$1::text::uuid
+`
+
+type GetAgentRunFanoutMemberRow struct {
+	FanoutRunID string
+	Role        string
+	Ordinal     int16
+}
+
+func (q *Queries) GetAgentRunFanoutMember(ctx context.Context, db DBTX, runID string) (GetAgentRunFanoutMemberRow, error) {
+	row := db.QueryRow(ctx, getAgentRunFanoutMember, runID)
+	var i GetAgentRunFanoutMemberRow
+	err := row.Scan(&i.FanoutRunID, &i.Role, &i.Ordinal)
+	return i, err
+}
+
+const getAgentRunFanoutTotals = `-- name: GetAgentRunFanoutTotals :one
+SELECT count(m.run_id)::bigint AS members, coalesce(sum(s.spent_millicents), 0)::bigint AS spent_millicents, coalesce(sum(s.calls), 0)::bigint AS model_calls,
+  coalesce(max(f.ai_budget_millicents), 0)::bigint AS budget_millicents,
+  coalesce(sum(c.tool_calls), 0)::integer AS tool_calls, coalesce(sum(c.refused_calls), 0)::integer AS refused_calls
+ FROM agent_run_fanouts f
+ LEFT JOIN agent_run_fanout_members m ON m.fanout_run_id=f.run_id
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=m.run_id
+ LEFT JOIN agent_run_capability_summaries c ON c.run_id=m.run_id
+ WHERE f.run_id=$1::text::uuid AND f.account_id=$2::text::uuid
+`
+
+type GetAgentRunFanoutTotalsParams struct {
+	RunID     string
+	AccountID string
+}
+
+type GetAgentRunFanoutTotalsRow struct {
+	Members          int64
+	SpentMillicents  int64
+	ModelCalls       int64
+	BudgetMillicents int64
+	ToolCalls        int32
+	RefusedCalls     int32
+}
+
+// A run that fans out used what its members used.
+func (q *Queries) GetAgentRunFanoutTotals(ctx context.Context, db DBTX, arg GetAgentRunFanoutTotalsParams) (GetAgentRunFanoutTotalsRow, error) {
+	row := db.QueryRow(ctx, getAgentRunFanoutTotals, arg.RunID, arg.AccountID)
+	var i GetAgentRunFanoutTotalsRow
+	err := row.Scan(
+		&i.Members,
+		&i.SpentMillicents,
+		&i.ModelCalls,
+		&i.BudgetMillicents,
+		&i.ToolCalls,
+		&i.RefusedCalls,
+	)
+	return i, err
+}
+
 const getAgentRunOutputs = `-- name: GetAgentRunOutputs :one
 SELECT result, files, log_tail, log_truncated FROM agent_run_outputs
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
@@ -15693,6 +15940,30 @@ func (q *Queries) GetAgentRunOutputs(ctx context.Context, db DBTX, arg GetAgentR
 		&i.Files,
 		&i.LogTail,
 		&i.LogTruncated,
+	)
+	return i, err
+}
+
+const getAgentRunOverride = `-- name: GetAgentRunOverride :one
+SELECT coalesce(harness_preset, '')::text AS harness_preset, coalesce(test_command, '')::text AS test_command, keep_workspace, models_only
+ FROM agent_run_overrides WHERE run_id=$1::text::uuid
+`
+
+type GetAgentRunOverrideRow struct {
+	HarnessPreset string
+	TestCommand   string
+	KeepWorkspace bool
+	ModelsOnly    bool
+}
+
+func (q *Queries) GetAgentRunOverride(ctx context.Context, db DBTX, runID string) (GetAgentRunOverrideRow, error) {
+	row := db.QueryRow(ctx, getAgentRunOverride, runID)
+	var i GetAgentRunOverrideRow
+	err := row.Scan(
+		&i.HarnessPreset,
+		&i.TestCommand,
+		&i.KeepWorkspace,
+		&i.ModelsOnly,
 	)
 	return i, err
 }
@@ -15782,7 +16053,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema,fanout FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -15812,6 +16083,7 @@ type GetAgentVersionRow struct {
 	Checkpoints           bool
 	Memory                []byte
 	ResultSchema          []byte
+	Fanout                []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -15837,6 +16109,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.Checkpoints,
 		&i.Memory,
 		&i.ResultSchema,
+		&i.Fanout,
 	)
 	return i, err
 }
@@ -19939,6 +20212,59 @@ func (q *Queries) InsertAgentRunContinuation(ctx context.Context, db DBTX, arg I
 	return err
 }
 
+const insertAgentRunFanout = `-- name: InsertAgentRunFanout :exec
+
+INSERT INTO agent_run_fanouts (run_id, account_id, spec, ai_budget_millicents, workflow_event)
+VALUES ($1::text::uuid, $2::text::uuid, $3::jsonb, $4::bigint,
+  $5::text)
+`
+
+type InsertAgentRunFanoutParams struct {
+	RunID              string
+	AccountID          string
+	Spec               []byte
+	AiBudgetMillicents pgtype.Int8
+	WorkflowEvent      pgtype.Text
+}
+
+// Fan-outs (ADR-20261224162000). A run that fans out stays running, without
+// a lease, until agentd has picked a winner.
+func (q *Queries) InsertAgentRunFanout(ctx context.Context, db DBTX, arg InsertAgentRunFanoutParams) error {
+	_, err := db.Exec(ctx, insertAgentRunFanout,
+		arg.RunID,
+		arg.AccountID,
+		arg.Spec,
+		arg.AiBudgetMillicents,
+		arg.WorkflowEvent,
+	)
+	return err
+}
+
+const insertAgentRunFanoutMember = `-- name: InsertAgentRunFanoutMember :exec
+INSERT INTO agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+  $4::text, $5::smallint)
+`
+
+type InsertAgentRunFanoutMemberParams struct {
+	RunID       string
+	FanoutRunID string
+	AccountID   string
+	Role        string
+	Ordinal     int16
+}
+
+func (q *Queries) InsertAgentRunFanoutMember(ctx context.Context, db DBTX, arg InsertAgentRunFanoutMemberParams) error {
+	_, err := db.Exec(ctx, insertAgentRunFanoutMember,
+		arg.RunID,
+		arg.FanoutRunID,
+		arg.AccountID,
+		arg.Role,
+		arg.Ordinal,
+	)
+	return err
+}
+
 const insertAgentRunFinishedDeliveries = `-- name: InsertAgentRunFinishedDeliveries :execrows
 INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
 SELECT w.id, NULL, w.account_id, 'agent_run.finished', $1::jsonb, $2::text::uuid
@@ -19999,11 +20325,14 @@ INSERT INTO agent_run_memory_jobs (run_id, account_id)
 SELECT r.id, r.account_id FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=$1::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
    AND v.memory IS NOT NULL AND v.record_content
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f LEFT JOIN agent_run_fanout_members m ON m.fanout_run_id=f.run_id AND m.run_id=r.id
+     WHERE (f.run_id=r.id OR m.run_id IS NOT NULL) AND f.winner_run_id IS DISTINCT FROM r.id)
 ON CONFLICT (run_id) DO NOTHING
 `
 
 // Memory of agent runs (ADR-20261224201500).
 // Dev and test runs work with made-up input, so they teach the agent nothing.
+// Of a fan-out only the winner does, once it is known.
 func (q *Queries) InsertAgentRunMemoryJob(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, insertAgentRunMemoryJob, runID)
 	return err
@@ -20037,6 +20366,33 @@ func (q *Queries) InsertAgentRunOutputs(ctx context.Context, db DBTX, arg Insert
 	return err
 }
 
+const insertAgentRunOverride = `-- name: InsertAgentRunOverride :exec
+INSERT INTO agent_run_overrides (run_id, account_id, harness_preset, test_command, keep_workspace, models_only)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text,
+  $4::text, $5::boolean, $6::boolean)
+`
+
+type InsertAgentRunOverrideParams struct {
+	RunID         string
+	AccountID     string
+	HarnessPreset pgtype.Text
+	TestCommand   pgtype.Text
+	KeepWorkspace bool
+	ModelsOnly    bool
+}
+
+func (q *Queries) InsertAgentRunOverride(ctx context.Context, db DBTX, arg InsertAgentRunOverrideParams) error {
+	_, err := db.Exec(ctx, insertAgentRunOverride,
+		arg.RunID,
+		arg.AccountID,
+		arg.HarnessPreset,
+		arg.TestCommand,
+		arg.KeepWorkspace,
+		arg.ModelsOnly,
+	)
+	return err
+}
+
 const insertAgentTaskCharge = `-- name: InsertAgentTaskCharge :exec
 INSERT INTO agent_task_charges (handoff_id, account_id, app_id, consumer_id, caller_account_id, caller_org_id, allowance_id,
  mission_id, skill, price_cents, charged_at)
@@ -20066,15 +20422,15 @@ func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,spec_digest,triggers,tests,result_schema,rollout,offer)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
   $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::jsonb,
-  $20::text,$21::jsonb,$22::jsonb,$23::jsonb,$24::jsonb,$25::json)
+  $20::text,$21::jsonb,$22::jsonb,$23::jsonb,$24::jsonb,$25::json,$26::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema,fanout
 `
 
 type InsertAgentVersionParams struct {
@@ -20103,6 +20459,7 @@ type InsertAgentVersionParams struct {
 	ResultSchema          []byte
 	Rollout               []byte
 	Offer                 []byte
+	Fanout                []byte
 }
 
 type InsertAgentVersionRow struct {
@@ -20125,6 +20482,7 @@ type InsertAgentVersionRow struct {
 	Checkpoints           bool
 	Memory                []byte
 	ResultSchema          []byte
+	Fanout                []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -20154,6 +20512,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.ResultSchema,
 		arg.Rollout,
 		arg.Offer,
+		arg.Fanout,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -20176,6 +20535,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.Checkpoints,
 		&i.Memory,
 		&i.ResultSchema,
+		&i.Fanout,
 	)
 	return i, err
 }
@@ -21975,6 +22335,22 @@ func (q *Queries) IsCrossAccountHandoff(ctx context.Context, db DBTX, arg IsCros
 	return exists, err
 }
 
+const judgeAgentRunFanoutCandidate = `-- name: JudgeAgentRunFanoutCandidate :exec
+UPDATE agent_run_fanout_members SET verdict=$1::text, reason=$2::text
+ WHERE run_id=$3::text::uuid AND verdict IS NULL
+`
+
+type JudgeAgentRunFanoutCandidateParams struct {
+	Verdict string
+	Reason  pgtype.Text
+	RunID   string
+}
+
+func (q *Queries) JudgeAgentRunFanoutCandidate(ctx context.Context, db DBTX, arg JudgeAgentRunFanoutCandidateParams) error {
+	_, err := db.Exec(ctx, judgeAgentRunFanoutCandidate, arg.Verdict, arg.Reason, arg.RunID)
+	return err
+}
+
 const keepAgentRunCheckpoint = `-- name: KeepAgentRunCheckpoint :execrows
 UPDATE agent_run_checkpoints SET status='kept'
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND attempt=$3::integer AND step=$4::integer AND status='saving'
@@ -22084,6 +22460,8 @@ SELECT r.id::text AS id
  AND r.tenant_id IS NOT DISTINCT FROM $4::text::uuid
  AND lower(r.github_repository)=lower($5::text) AND r.github_number=$6::bigint
  AND r.checkout_commit=$7::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+   WHERE m.run_id=r.id AND f.winner_run_id IS DISTINCT FROM r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
 `
 
@@ -22099,7 +22477,8 @@ type LastAgentRunToFollowUpParams struct {
 
 // The newest finished run about the same GitHub target and commit that a
 // follow-up can continue (ADR-20261225190000). Kept workspaces are few per
-// account, so the search starts from them.
+// account, so the search starts from them. Of a fan-out's runs only the
+// winner counts.
 func (q *Queries) LastAgentRunToFollowUp(ctx context.Context, db DBTX, arg LastAgentRunToFollowUpParams) (string, error) {
 	row := db.QueryRow(ctx, lastAgentRunToFollowUp,
 		arg.AccountID,
@@ -23437,6 +23816,81 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 	return items, nil
 }
 
+const listAgentRunFanoutMembers = `-- name: ListAgentRunFanoutMembers :many
+SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
+  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
+  (CASE WHEN $1::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
+  coalesce(s.spent_millicents, 0)::bigint AS spent_millicents,
+  coalesce(w.status, '')::text AS workspace_status, coalesce(w.reason, '')::text AS workspace_reason
+ FROM agent_run_fanout_members m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN agent_run_overrides v ON v.run_id=m.run_id
+ LEFT JOIN agent_run_outputs o ON o.run_id=m.run_id
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=m.run_id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=m.run_id
+ WHERE m.fanout_run_id=$2::text::uuid ORDER BY m.ordinal, m.role
+`
+
+type ListAgentRunFanoutMembersParams struct {
+	WithResults bool
+	FanoutRunID string
+}
+
+type ListAgentRunFanoutMembersRow struct {
+	RunID           string
+	Role            string
+	Ordinal         int16
+	Verdict         string
+	Reason          string
+	HarnessPreset   string
+	State           string
+	OutcomeCode     pgtype.Text
+	ExitCode        pgtype.Int4
+	RunningAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	Result          []byte
+	SpentMillicents int64
+	WorkspaceStatus string
+	WorkspaceReason string
+}
+
+// A result is only read to score a candidate or to hear the judge, so
+// with_results leaves out the others: they can be large.
+func (q *Queries) ListAgentRunFanoutMembers(ctx context.Context, db DBTX, arg ListAgentRunFanoutMembersParams) ([]ListAgentRunFanoutMembersRow, error) {
+	rows, err := db.Query(ctx, listAgentRunFanoutMembers, arg.WithResults, arg.FanoutRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunFanoutMembersRow{}
+	for rows.Next() {
+		var i ListAgentRunFanoutMembersRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Role,
+			&i.Ordinal,
+			&i.Verdict,
+			&i.Reason,
+			&i.HarnessPreset,
+			&i.State,
+			&i.OutcomeCode,
+			&i.ExitCode,
+			&i.RunningAt,
+			&i.FinishedAt,
+			&i.Result,
+			&i.SpentMillicents,
+			&i.WorkspaceStatus,
+			&i.WorkspaceReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentRunMemories = `-- name: ListAgentRunMemories :many
 SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
   coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
@@ -23583,6 +24037,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
            AND p.expires_at > now()
            AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id=p.id)
       )))
+ AND ($5::boolean OR NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id))
  AND ($6::timestamptz IS NULL
       OR (r.queued_at,r.id)<($6::timestamptz,$7::text::uuid))
  ORDER BY r.queued_at DESC, r.id DESC LIMIT $8::integer
@@ -23638,7 +24093,8 @@ type ListAgentRunsRow struct {
 	NoResult               bool
 }
 
-// Newest first, keyset-paged on (queued_at, id).
+// Newest first, keyset-paged on (queued_at, id). The members of a fan-out are
+// left out, unless one of them waits for an approval.
 func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsParams) ([]ListAgentRunsRow, error) {
 	rows, err := db.Query(ctx, listAgentRuns,
 		arg.AccountID,
@@ -24019,7 +24475,8 @@ WITH heads AS (
 )
 SELECT h.account_id::text AS account_id FROM heads h
  CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
-  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
+  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=l.id)) live
  WHERE h.cancel_requested_at IS NOT NULL OR (
   (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>$1::double precision))
   AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
@@ -25219,6 +25676,42 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 			&i.HasVolume,
 			&i.DeltaChainKeys,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenAgentRunFanouts = `-- name: ListOpenAgentRunFanouts :many
+SELECT f.run_id::text AS run_id, f.account_id::text AS account_id
+ FROM agent_run_fanouts f WHERE f.decided_at IS NULL ORDER BY f.created_at, f.run_id
+ LIMIT $2::integer OFFSET $1::integer
+`
+
+type ListOpenAgentRunFanoutsParams struct {
+	Skip    int32
+	MaxRows int32
+}
+
+type ListOpenAgentRunFanoutsRow struct {
+	RunID     string
+	AccountID string
+}
+
+func (q *Queries) ListOpenAgentRunFanouts(ctx context.Context, db DBTX, arg ListOpenAgentRunFanoutsParams) ([]ListOpenAgentRunFanoutsRow, error) {
+	rows, err := db.Query(ctx, listOpenAgentRunFanouts, arg.Skip, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenAgentRunFanoutsRow{}
+	for rows.Next() {
+		var i ListOpenAgentRunFanoutsRow
+		if err := rows.Scan(&i.RunID, &i.AccountID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -28793,6 +29286,48 @@ func (q *Queries) LockLiveSandboxSession(ctx context.Context, db DBTX, arg LockL
 	var state string
 	err := row.Scan(&state)
 	return state, err
+}
+
+const lockOpenAgentRunFanout = `-- name: LockOpenAgentRunFanout :one
+SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted,
+  coalesce(r.tenant_id::text, '')::text AS tenant_id, r.trigger, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  r.requested_ai_budget_millicents AS ai_budget_millicents
+ FROM agent_run_fanouts f JOIN agent_runs r ON r.id=f.run_id JOIN accounts a ON a.id=f.account_id
+ WHERE f.run_id=$1::text::uuid AND f.decided_at IS NULL AND r.state='running'
+ FOR UPDATE OF f SKIP LOCKED
+`
+
+type LockOpenAgentRunFanoutRow struct {
+	Spec               []byte
+	AgentID            string
+	AgentVersion       int32
+	Plan               string
+	Prompt             pgtype.Text
+	Inputs             []byte
+	InputUntrusted     bool
+	TenantID           string
+	Trigger            string
+	CancelRequested    bool
+	AiBudgetMillicents pgtype.Int8
+}
+
+func (q *Queries) LockOpenAgentRunFanout(ctx context.Context, db DBTX, runID string) (LockOpenAgentRunFanoutRow, error) {
+	row := db.QueryRow(ctx, lockOpenAgentRunFanout, runID)
+	var i LockOpenAgentRunFanoutRow
+	err := row.Scan(
+		&i.Spec,
+		&i.AgentID,
+		&i.AgentVersion,
+		&i.Plan,
+		&i.Prompt,
+		&i.Inputs,
+		&i.InputUntrusted,
+		&i.TenantID,
+		&i.Trigger,
+		&i.CancelRequested,
+		&i.AiBudgetMillicents,
+	)
+	return i, err
 }
 
 const lockPendingAgentTest = `-- name: LockPendingAgentTest :one
@@ -36168,6 +36703,7 @@ SELECT v.capability_policy
  WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
  AND r.lease_token=$3::text AND r.agent_id=$4::text::uuid
  AND r.agent_version=$5::integer AND coalesce(r.tenant_id::text, '')=$6::text
+ AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id=r.id AND (o.models_only OR o.test_command IS NOT NULL))
  AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
 `
 
@@ -40108,6 +40644,16 @@ func (q *Queries) StartAgentRun(ctx context.Context, db DBTX, arg StartAgentRunP
 	return result.RowsAffected(), nil
 }
 
+const startAgentRunFanout = `-- name: StartAgentRunFanout :exec
+UPDATE agent_runs SET state='running', started_at=now(), running_at=now(), updated_at=now()
+ WHERE id=$1::text::uuid AND state='queued'
+`
+
+func (q *Queries) StartAgentRunFanout(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, startAgentRunFanout, runID)
+	return err
+}
+
 const startAgentTest = `-- name: StartAgentTest :exec
 UPDATE deployment_agent_tests SET state='running',attempt=attempt+1,run_id=$1::text::uuid,detail=NULL
  WHERE id=$2::text::uuid AND state='pending'
@@ -42198,4 +42744,16 @@ func (q *Queries) WithdrawAgentOffer(ctx context.Context, db DBTX, arg WithdrawA
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const workflowAgentRunFansOut = `-- name: WorkflowAgentRunFansOut :one
+SELECT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.workflow_event=$1::text)::boolean
+`
+
+// An event names one attempt of one step of one workflow run.
+func (q *Queries) WorkflowAgentRunFansOut(ctx context.Context, db DBTX, workflowEvent string) (bool, error) {
+	row := db.QueryRow(ctx, workflowAgentRunFansOut, workflowEvent)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

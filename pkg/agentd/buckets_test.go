@@ -33,6 +33,7 @@ type memStorage struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	failPut error
+	failGet error // answers the next Get
 }
 
 func (m *memStorage) Put(_ context.Context, key string, r io.Reader) error {
@@ -55,6 +56,10 @@ func (m *memStorage) Put(_ context.Context, key string, r io.Reader) error {
 func (m *memStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.failGet; err != nil {
+		m.failGet = nil
+		return nil, err
+	}
 	b, ok := m.objects[key]
 	if !ok {
 		return nil, errors.New("not found")
