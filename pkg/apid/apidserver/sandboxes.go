@@ -105,6 +105,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		FilesystemPause: strings.TrimSpace(getenv("FAAS_SANDBOX_FILESYSTEM_PAUSE")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261227150000 §4.
+		ForkWrittenVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_FORK_WRITTEN_VOLUMES")) == "1",
 		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
 		// boot a checkpoint's disk only.
 		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",

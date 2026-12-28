@@ -15,6 +15,12 @@ func cloneFile(dst, src string) (cloned bool, err error) {
 		return false, fmt.Errorf("storage: clone %s: %w", src, err)
 	}
 	defer func() { _ = in.Close() }()
+	return cloneOpenFile(dst, in)
+}
+
+// cloneOpenFile is cloneFile for a source the caller has open.
+func cloneOpenFile(dst string, in *os.File) (cloned bool, err error) {
+	src := in.Name()
 	info, err := in.Stat()
 	if err != nil {
 		return false, fmt.Errorf("storage: clone %s: %w", src, err)

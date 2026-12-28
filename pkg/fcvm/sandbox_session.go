@@ -255,14 +255,13 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, err
 		}
 		// A fork or checkpoint restores its source's capture with the same
-		// read-only versions (ADR-20261209094558 §2.5); a writer always
-		// cold boots, and so does any other session with named volumes.
-		// A resume restores its own pause capture with its writer's volume
-		// as the pause left it.
+		// read-only versions (ADR-20261209094558 §2.5), and a fork with its
+		// own copies of the volumes its source writes, cloned with the
+		// capture (ADR-20261227150000 §4). A resume restores its own pause
+		// capture with its writer's volume as the pause left it. Any other
+		// session with named volumes cold boots.
 		if !req.SessionCapture {
 			req.Snapshot = nil
-		} else if req.ForkedFrom != "" && !allNamedVolumesReadOnly(req.NamedVolumes) {
-			return nil, errors.New("fcvm: a fork restores read-only named volumes only")
 		}
 	}
 	if req.Snapshot != nil && req.Snapshot.Networkless == networked {

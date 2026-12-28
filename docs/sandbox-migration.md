@@ -354,6 +354,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `sandbox_template_build_unavailable` | `failed` | Its template has no usable build. |
 | `workspace_unavailable` | `failed` | The snapshot it starts from is gone or could not be unpacked. |
 | `fork_source_ended` | `failed` | The session it was forked from ended before the fork started. |
+| `fork_volume_unavailable` | `failed` | Its own copy of a volume its source was writing could not be made. Fork again. |
 | `browser_profile_unavailable` | `failed` | Its browser profile could not be read. |
 | `docker_unavailable` | `failed` | It asked for Docker, and Docker did not start. |
 | `private_unavailable` | `failed` | It asked for private access, and its node or guest could not give it. |
