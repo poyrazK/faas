@@ -34,6 +34,7 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
+	forkWriters  bool // AllowWriters of the last ForkSandbox
 	cliAppGrants bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
@@ -281,6 +282,7 @@ func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, fro
 func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.forkWriters = a.AllowWriters
 	i, err := f.find(a.AccountID, a.SourceID)
 	if err != nil {
 		return nil, err

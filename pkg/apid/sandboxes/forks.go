@@ -69,7 +69,8 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 func (h *Handler) forkAdmission(acct state.Account, src agentstore.Sandbox, body api.ForkSandboxRequest) (agentstore.SandboxForkAdmission, *api.Problem) {
 	idx := acct.Plan.PlanIndex()
 	a := agentstore.SandboxForkAdmission{AccountID: acct.ID, SourceID: src.ID, Count: body.Count, Name: body.Name, Kind: body.Kind,
-		Labels: body.Labels, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]}
+		Labels: body.Labels, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx],
+		AllowWriters: h.ForkWrittenVolumes}
 	if a.Count == 0 {
 		a.Count = 1
 	}

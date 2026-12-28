@@ -57,7 +57,7 @@ func TestRunSandboxNamedVolumesAreCheckedBeforeTheBoot(t *testing.T) {
 		{"no size", namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.SizeGb = 0 })},
 		{"a writer's version", namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.VersionId = namedVolumeID })},
 		{"a version that is no UUID", namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.Mode, v.VersionId = "ro", "v1" })},
-		{"a fork of a writer", func(s *vmmdpb.RunSandboxStart) {
+		{"a fork of a writer without its copy", func(s *vmmdpb.RunSandboxStart) {
 			namedVolume(nil)(s)
 			fromCapture("sbx-src")(s)
 		}},
@@ -79,6 +79,14 @@ func TestRunSandboxNamedVolumesAreCheckedBeforeTheBoot(t *testing.T) {
 				t.Fatalf("code = %v, want InvalidArgument", got)
 			}
 		})
+	}
+	// A fork with a copy of what its source writes passes the checks; without
+	// a store its volume cannot be prepared.
+	if got := startWithVolume(t, cli, func(s *vmmdpb.RunSandboxStart) {
+		namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.LatestVersionId = testCaptureID })(s)
+		fromCapture("sbx-src")(s)
+	}); got == codes.InvalidArgument || got == codes.OK {
+		t.Fatalf("a fork of a writer: code = %v", got)
 	}
 	// A vmmd keeping no volumes refuses them before the boot.
 	if got := startWithVolume(t, newVolumeClient(t, &sandboxRunVMM{}, nil), namedVolume(nil)); got != codes.Unimplemented {

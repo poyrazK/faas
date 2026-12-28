@@ -2284,6 +2284,8 @@ type SandboxNamedVolume struct {
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
 	CopyFromVersionID  pgtype.UUID
+	PrivateSessionID   pgtype.UUID
+	ForkOfVolumeID     pgtype.UUID
 	Labels             []byte
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz

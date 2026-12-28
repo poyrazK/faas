@@ -2272,6 +2272,70 @@
         }
       },
       "description": "ADR-20261225190100: runs a stopping agentd left for the next one. adopted should follow left; lost runs failed."
+    },
+    {
+      "type": "timeseries",
+      "title": "Unused sandbox volume chunks deleted, and collections (per hour)",
+      "id": 41,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 135
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_volume_chunks_deleted_total[1h]))",
+          "legendFormat": "chunks deleted",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_volume_chunk_collections_total[1h])) by (outcome)",
+          "legendFormat": "collections {{outcome}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261227150000 §3: stored chunks deleted because no backup names them, and collections of one account by outcome. A collection that ends in error deletes nothing more until the next one, six hours later."
     }
   ]
 }

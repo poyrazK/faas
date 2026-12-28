@@ -145,6 +145,12 @@ func (s *Sandboxes) nudged(n agentstore.SandboxNudge) {
 	switch n.Channel {
 	case db.NotifySandboxSessionClaimable:
 		s.claimWake()
+		// It may be a fork of a paused session, whose private volumes are
+		// copied before it starts.
+		select {
+		case s.copies <- struct{}{}:
+		default:
+		}
 	case db.NotifySandboxActionCreated, db.NotifySandboxExtractionDone:
 		// An extraction's answer ends its action on the pump's next
 		// pass (ADR-20261210083758 §3), as a new action starts.
@@ -164,6 +170,9 @@ func forkCaptureKeys(c agentstore.SandboxCapture) []string {
 	if c.VolumeBackupID != "" {
 		keys = append(keys, volbackup.ManifestKey(c.AccountID, c.SessionID, c.VolumeBackupID))
 	}
+	for _, v := range c.NamedVersions {
+		keys = append(keys, volbackup.ManifestKey(v.AccountID, v.VolumeID, v.VersionID))
+	}
 	return keys
 }
 
@@ -179,6 +188,11 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 	}
 	if c.VolumeBackupID != "" {
 		if err := s.store.MarkSandboxVolumeBackupStored(ctx, c.VolumeBackupID); err != nil {
+			return true, err
+		}
+	}
+	if len(c.NamedVersions) > 0 {
+		if err := s.fillForkVolumes(ctx); err != nil {
 			return true, err
 		}
 	}

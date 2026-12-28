@@ -1,6 +1,6 @@
 # vmmd's unit refuses kernel calls it never makes
 
-Status: proposed
+Status: proposed; amended by ADR-20261227150000 (`fanotify_init` is allowed)
 
 Amends: spec §11 (security hardening checklist). Follows
 ADR-20261218100939, which left vmmd to its own change.
