@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	sandboxHandoffUsage       = "usage: gregale sandbox handoff [local-directory] [--conversation ID] [--send-conversation] [--to WORKSPACE_DIRECTORY] [--ram-mb N] [--git=false] [--spend-limit USD | --no-open]\n       gregale sandbox handoff attach <id> [--spend-limit USD]"
+	sandboxHandoffUsage       = "usage: gregale sandbox handoff [local-directory] [--conversation ID] [--send-conversation] [--to WORKSPACE_DIRECTORY] [--ram-mb N] [--git=false] [--spend-limit USD | --no-open]\n       gregale sandbox handoff attach <id> [--spend-limit USD]\n       gregale sandbox handoff pull <id>"
 	sandboxHandoffAttachUsage = "usage: gregale sandbox handoff attach <id> [--spend-limit USD]"
 	// sandboxHandoffShell signs in as `sandbox session open` does, then
 	// resumes the conversation named by $1.
@@ -37,7 +37,9 @@ const (
 )
 
 // sandboxHandoffRecord is what this computer remembers of one handoff: how
-// to reconnect, and the exact bytes sent, which a later return compares with.
+// to reconnect, and the bytes both sides had when the conversation was last
+// sent or brought back, which the next return compares with. Conversation is
+// its ID in the sandbox; File is this computer's copy.
 type sandboxHandoffRecord struct {
 	Version      int       `json:"version"`
 	SandboxID    string    `json:"sandbox_id"`
@@ -69,6 +71,9 @@ var (
 func cmdSandboxHandoff(args []string) int {
 	if len(args) > 0 && args[0] == "attach" {
 		return cmdSandboxHandoffAttach(args[1:])
+	}
+	if len(args) > 0 && args[0] == "pull" {
+		return cmdSandboxHandoffPull(args[1:])
 	}
 	o, err := parseSandboxHandoff(args)
 	if errors.Is(err, errSandboxHandoffUsage) {
@@ -320,7 +325,7 @@ func followSandboxHandoff(ctx context.Context, record sandboxHandoffRecord, term
 		_, _ = fmt.Fprintf(osStderr, "Your plan stops this terminal after %d minutes, signing in included, even while Claude works. Attach again to go on.\n", int(terminal.limit.Minutes()))
 	}
 	code := attachSandboxTerminal(ctx, terminal, input, reconnect)
-	_, _ = fmt.Fprintf(osStderr, "Go on with the task:  %s\nBring its files here: gregale sandbox session sync %s %s --to %s\n", terminal.reconnect, record.SandboxID, recoveryArgument(record.Local), recoveryArgument(record.Workdir))
+	_, _ = fmt.Fprintf(osStderr, "Go on with the task: %s\nBring it back here:  gregale sandbox handoff pull %s\n", terminal.reconnect, record.SandboxID)
 	return code
 }
 
@@ -365,7 +370,12 @@ func cmdSandboxHandoffAttach(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, spendCents)
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() {
+		_, _ = fmt.Fprintln(osStderr, "Claude Code was stopped there at its spend limit, or at your plan's limit for a running sandbox. It starts again with the same conversation.")
+		if spendCents == 0 {
+			_, _ = fmt.Fprintln(osStderr, "This time it works only while you stay connected. For more time without you, attach with --spend-limit.")
+		}
+	})
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -415,12 +425,13 @@ func ensureSandboxHandoffConversation(ctx context.Context, client *Client, recor
 }
 
 func askSandboxHandoffAgain() int {
-	return confirmYesNo("Send it again, as it was at the handoff?", "--send-conversation", "sending the conversation")
+	return confirmYesNo("Send it again, as it was when last sent or brought back?", "--send-conversation", "sending the conversation")
 }
 
 // runningSandboxHandoffTerminal resumes a paused session and answers the
-// terminal Claude Code still runs in, or nil when it ended.
-func runningSandboxHandoffTerminal(ctx context.Context, client *Client, record sandboxHandoffRecord, spendCents int64) (*sandboxTerminal, error) {
+// terminal Claude Code still runs in, or nil when it ended. atLimit, if set,
+// is called when a limit ended it while nobody was connected.
+func runningSandboxHandoffTerminal(ctx context.Context, client *Client, record sandboxHandoffRecord, atLimit func()) (*sandboxTerminal, error) {
 	session, err := client.GetSandbox(ctx, record.SandboxID)
 	if err == nil {
 		session, err = resumePausedSandbox(ctx, client, session, "")
@@ -441,11 +452,8 @@ func runningSandboxHandoffTerminal(ctx context.Context, client *Client, record s
 		return nil, err
 	}
 	if !out.Running {
-		if out.TimedOut && out.KeepAwake {
-			_, _ = fmt.Fprintln(osStderr, "Claude Code was stopped there at its spend limit, or at your plan's limit for a running sandbox. It starts again with the same conversation.")
-			if spendCents == 0 {
-				_, _ = fmt.Fprintln(osStderr, "This time it works only while you stay connected. For more time without you, attach with --spend-limit.")
-			}
+		if out.TimedOut && out.KeepAwake && atLimit != nil {
+			atLimit()
 		}
 		return nil, nil
 	}
