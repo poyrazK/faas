@@ -11,9 +11,9 @@
 // pass it on as an idempotency key, or an order may be refunded twice. A tool
 // without approve must only read.
 //
-// run gets (input, { user, signal, key, conversation }). user is null for an anonymous visitor,
-// or { id, name, claims } from your site's token. A tool with signedIn: true
-// is offered to signed-in visitors only. Look records up by user.id, never by
+// run gets (input, { user, signal, key, conversation }). user is null for an
+// anonymous visitor, or { id, name, claims } from your site's token. A tool
+// with signedIn: true is offered to signed-in visitors only. Look records up by user.id, never by
 // an ID from the input: the visitor could ask for someone else's.
 //
 // A tool with public: true is also offered to other AI apps, if the agent has an

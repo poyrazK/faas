@@ -14,6 +14,8 @@ export const keepDays = 30;
 const day = 24 * 60 * 60 * 1000;
 const kinds = ["unanswered", "answered"];
 const missing = "note_unanswered";
+// Only what save wrote is ever deleted.
+const ours = /^(un)?answered\/\d{4}-\d\d-\d\d\/\d{9}-[0-9a-f]{16}-\d+\.json$/;
 
 const tool = {
   name: missing,
@@ -40,14 +42,16 @@ export function createQuestions({ on, endpoint, region, bucket, accessKeyID, sec
     return text;
   }
 
-  // save never fails the answer: the visitor has it already.
-  async function save({ state, turn, reply, user }) {
+  // save never fails the answer: the visitor has it already. A partial answer
+  // is saved for the question it could not answer; the whole one replaces it.
+  async function save({ state, turn, reply, user, partial = false }) {
     if (!saving) return;
     try {
-      const at = new Date(now()).toISOString();
+      const at = new Date(turn.at ?? now()).toISOString();
       const notes = turn.messages.flatMap(({ role, content }) => (role === "assistant" && Array.isArray(content) ? content : []))
         .filter((block) => block.type === "tool_use" && block.name === missing && typeof block.input?.question === "string")
         .map(({ input }) => input.question.slice(0, 500));
+      if (partial && !notes.length) return;
       const name = `${at.slice(11, 23).replace(/\D/g, "")}-${state.id}-${state.turns + 1}.json`;
       await call("PUT", `${notes.length ? "unanswered" : "answered"}/${at.slice(0, 10)}/${name}`,
         { body: JSON.stringify({ at, chat: state.id, question: turn.message, answer: reply, unanswered: notes, signed_in: Boolean(user) }) });
@@ -64,14 +68,15 @@ export function createQuestions({ on, endpoint, region, bucket, accessKeyID, sec
     const oldest = new Date(now() - (keepDays - 2) * day).toISOString().slice(0, 10);
     let deleted = 0;
     for (const kind of kinds) {
-      for (let more = true; more && now() < stop;) {
+      for (let after = `${kind}/`; after && now() < stop;) {
         // Keys are listed in order, so the oldest come first.
-        const page = await call("GET", "", { query: { "list-type": "2", prefix: `${kind}/`, "max-keys": "200" } });
-        const keys = [...page.matchAll(/<Key>([^<]+)<\/Key>/g)].map(([, key]) => key);
-        const old = keys.filter((key) => key.split("/")[1] < oldest);
+        const page = await call("GET", "", { query: { "list-type": "2", prefix: `${kind}/`, "start-after": after, "max-keys": "200" } });
+        const keys = [...page.matchAll(/<Key>([^<]+)<\/Key>/g)].map(([, key]) => unescape(key));
+        const old = keys.filter((key) => ours.test(key) && key.split("/")[1] < oldest);
         for (let i = 0; i < old.length; i += 20) await Promise.all(old.slice(i, i + 20).map((key) => call("DELETE", key)));
         deleted += old.length;
-        more = old.length > 0 && old.length === keys.length;
+        const last = keys.at(-1);
+        after = page.includes("<IsTruncated>true</IsTruncated>") && last < `${kind}/${oldest}` ? last : null;
       }
     }
     json(res, 200, { deleted });
@@ -80,6 +85,8 @@ export function createQuestions({ on, endpoint, region, bucket, accessKeyID, sec
   return { save, cleanup, tool: saving ? tool : null, notice: saving ? `This chat is saved for up to ${keepDays} days to improve our answers.` : null };
 }
 
+const entities = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&#34;": '"', "&#39;": "'" };
+const unescape = (text) => text.replace(/&#?\w+;/g, (entity) => entities[entity] ?? entity);
 const encode = (value) => encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const hmac = (key, value) => createHmac("sha256", key).update(value).digest();
 

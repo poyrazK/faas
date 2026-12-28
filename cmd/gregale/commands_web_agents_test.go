@@ -41,6 +41,8 @@ type fakeWebAgentAPI struct {
 	crons   []api.CreateCronRequest
 	objects map[string]string
 	noBind  bool // a plan without bucket bindings
+	binding *api.ObjectStorageComputeBinding
+	domains []api.EmailDomain // one a page
 }
 
 func (f *fakeWebAgentAPI) serve(t *testing.T) {

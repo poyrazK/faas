@@ -19,7 +19,7 @@ export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, 
     return null;
   }
   const send = byEmail ? mail : slack;
-  let hour = { since: 0, count: 0 };
+  let hour = { since: 0, count: 0, visitors: new Map() };
 
   return {
     name: "contact_team",
@@ -31,17 +31,25 @@ export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, 
       summary: { type: "string", description: "What they need, in one or two sentences" },
     } },
     approve: true,
-    run: async ({ email, summary }, { user, key, conversation }) => {
+    run: async ({ email, summary }, { user, visitor, key, conversation }) => {
       // One plain address: it goes into a mail header.
       if (typeof email !== "string" || email.length > 254 || !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(email)) throw new Error("That is not an email address. Ask the visitor again.");
       if (typeof summary !== "string" || !summary.trim()) throw new Error("Say what the visitor needs.");
-      if (now() - hour.since >= 3_600_000) hour = { since: now(), count: 0 };
+      if (now() - hour.since >= 3_600_000) hour = { since: now(), count: 0, visitors: new Map() };
+      const { visitors } = hour;
+      const mine = visitors.get(visitor) ?? 0;
+      if (mine >= limits.handoffsPerVisitor) throw new Error("This visitor's chat went to the team several times already. Tell them the team will answer.");
       if (hour.count >= limits.handoffsPerHour) throw new Error("The team gets too many messages right now. Ask the visitor to try again later.");
-      hour.count++;
+      const counted = hour;
+      counted.count++;
+      visitors.set(visitor, mine + 1);
       const about = [`Reply to: ${email}`, ...(user ? [`Signed in as: ${[user.name, user.id].filter(Boolean).join(", ")}`] : []), "", summary.trim().slice(0, 2_000)].join("\n");
       try {
         await send({ about, email, key, chat: transcript(conversation, name) });
       } catch (err) {
+        // It reached nobody, so it does not count.
+        counted.count--;
+        visitors.set(visitor, visitors.get(visitor) - 1);
         log.error("a chat was not handed over:", err?.message ?? err);
         throw new Error("It could not be sent. Tell the visitor so, and how else to reach the team if you know.");
       }

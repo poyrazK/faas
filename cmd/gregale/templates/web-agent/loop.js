@@ -44,6 +44,8 @@ export async function runTurn({ client, model, system, tools, pageTools = [], tu
     });
     const result = await stream.finalMessage();
     if (result.stop_reason === "tool_use") {
+      // Nobody would be left to say what these did, so they do not run.
+      if (calls >= limits.modelCallsPerMessage) break;
       // Sent back unchanged: thinking blocks are tied to this conversation.
       messages.push({ role: "assistant", content: result.content });
       const uses = result.content.filter((block) => block.type === "tool_use");

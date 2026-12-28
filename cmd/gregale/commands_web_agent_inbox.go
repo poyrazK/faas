@@ -43,6 +43,9 @@ const (
 
 var webAgentSlackChannel = regexp.MustCompile(`^(#[^\s,@#]{1,80}|[CG][A-Z0-9]{6,20})$`)
 
+// webAgentQuestionKey is how the starter's questions.js names what it saves.
+var webAgentQuestionKey = regexp.MustCompile(`^(un)?answered/\d{4}-\d\d-\d\d/\d{9}-[0-9a-f]{16}-\d+\.json$`)
+
 // running reads what the deployed agent says about itself. ok is false for an
 // agent from before these features.
 func (c *webAgentConnect) running(ctx context.Context) (config map[string]any, ok bool, err error) {
@@ -126,10 +129,11 @@ func (c *webAgentConnect) handoffSender(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("%q is not an email address or a Slack channel such as #support", address)
 		}
 	}
+	toOwner := own && strings.EqualFold(c.to, account.Email)
 	if c.from != "" {
-		return c.from, nil
+		return c.from, c.checkSender(ctx, toOwner)
 	}
-	if !own || !strings.EqualFold(c.to, account.Email) {
+	if !toOwner {
 		return "", errors.New("name the sender with --from, an address on a domain you verified for email; only mail to your account's own address works without one")
 	}
 	domain, err := c.client.CreateEmailTestDomain(ctx)
@@ -137,6 +141,34 @@ func (c *webAgentConnect) handoffSender(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("get your account's test domain: %w", err)
 	}
 	return "agent@" + domain.Name, nil
+}
+
+// checkSender refuses a --from address the account cannot send mail from, so
+// that a visitor's request does not fail later. The test domain only reaches
+// the account's own address.
+func (c *webAgentConnect) checkSender(ctx context.Context, toOwner bool) error {
+	_, name, _ := strings.Cut(c.from, "@")
+	for page := (api.EmailPage{Limit: 100}); ; {
+		domains, err := c.client.ListEmailDomains(ctx, page)
+		if err != nil {
+			return fmt.Errorf("read your email domains: %w", err)
+		}
+		for _, domain := range domains.Domains {
+			if !strings.EqualFold(domain.Name, name) {
+				continue
+			}
+			if domain.Status != "verified" {
+				return fmt.Errorf("%s is not verified for email yet; its status is %s", domain.Name, domain.Status)
+			}
+			if domain.Test && !toOwner {
+				return fmt.Errorf("%s is a test domain, which only sends to your account's own address", domain.Name)
+			}
+			return nil
+		}
+		if page.After = domains.Next; page.After == "" {
+			return fmt.Errorf("you cannot send email from %s; add the domain first: gregale email domain create %s", name, name)
+		}
+	}
 }
 
 // questions turns on saving: a private bucket, a daily cleanup, then the
@@ -153,10 +185,10 @@ func (c *webAgentConnect) questions(ctx context.Context) int {
 	if err := addBucketBindingUnavailable(ctx, c.client); err != nil {
 		return printErr("Questions are not saved", err)
 	}
-	if err := c.cleanupCron(ctx); err != nil {
+	if err := c.questionBucket(ctx); err != nil {
 		return printErr("Questions are not saved", err)
 	}
-	if err := c.questionBucket(ctx); err != nil {
+	if err := c.cleanupCron(ctx); err != nil {
 		return printErr("Questions are not saved", err)
 	}
 	if err := c.turnOn(ctx, []string{webAgentSaveQuestions}, []string{"on"}, func(config map[string]any) bool {
@@ -211,12 +243,24 @@ func (c *webAgentConnect) questionBucket(ctx context.Context) error {
 	if bucket, err = waitForObjectBucket(ctx, c.client, c.slug, bucket, addResourceDefaultWait); err != nil {
 		return err
 	}
+	if found { // another use of the same name; do not mix the two
+		keys, err := c.questionKeys(ctx, bucket.ID, "")
+		if err != nil {
+			return fmt.Errorf("read the bucket %s: %w", bucket.Name, err)
+		}
+		if i := slices.IndexFunc(keys, func(key string) bool { return !webAgentQuestionKey.MatchString(key) }); i >= 0 {
+			return fmt.Errorf("the bucket %s already holds other files, such as %q; move them to another bucket first", bucket.Name, keys[i])
+		}
+	}
 	bindings, err := c.client.ListObjectStorageComputeBindings(ctx, c.slug, bucket.ID)
 	if err != nil {
 		return fmt.Errorf("list bucket bindings: %w", err)
 	}
 	prefix := defaultAddBucketBindingPrefix(bucket.Name)
-	if _, found := findAddBucketBinding(bindings.Items, bucket.Scope, prefix); found {
+	if binding, found := findAddBucketBinding(bindings.Items, bucket.Scope, prefix); found {
+		if binding.Credential.Permission != api.ObjectBucketPermissionReadWrite || binding.KeyPrefix != "" || binding.Keyless {
+			return fmt.Errorf("the agent's binding %s to the bucket %s must be read_write, for the whole bucket and with a stored key; remove it and run this again", binding.ID, bucket.Name)
+		}
 		return nil
 	}
 	if _, err := c.client.CreateObjectStorageComputeBinding(ctx, c.slug, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
@@ -274,11 +318,14 @@ func (c *webAgentConnect) readQuestions(ctx context.Context, all bool, days, lim
 	if err != nil {
 		return nil, false, err
 	}
-	i := slices.IndexFunc(buckets.Items, func(b api.ObjectBucket) bool { return b.Name == webAgentQuestionsBucket && b.State != "deleted" })
-	if i < 0 {
+	found, ok, err := findAddObjectBucket(buckets.Items, webAgentQuestionsBucket, api.DefaultEnvScope)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
 		return nil, false, errors.New("the agent does not save questions; turn it on with gregale agent connect questions")
 	}
-	bucket := buckets.Items[i].ID
+	bucket := found.ID
 	kinds := []string{"unanswered"}
 	if all {
 		kinds = append(kinds, "answered")

@@ -219,7 +219,8 @@ the chat, and answering an email goes straight to the visitor.
   channel, or it cannot post there.
 - Email needs a plan with Gregale email. Another address than your account's
   own needs a sender on a domain you verified (`gregale email`).
-- Your team gets at most 20 chats an hour (`handoffsPerHour`).
+- Your team gets at most 20 chats an hour (`handoffsPerHour`), 3 of them from one
+  visitor (`handoffsPerVisitor`).
 - The address is what the visitor typed. Do not treat it as proof of who they
   are.
 
@@ -293,6 +294,7 @@ app and streams Server-Sent Events:
 | `text` | `{"text"}`: the next piece of the answer |
 | `tool` | `{"name"}`: the agent is running a tool |
 | `page_tools` | `{"state", "calls"}`: run or approve these tools, then continue (below) |
+| `state` | `{"state"}`: keep this one if no `done` or `page_tools` follows; it knows what was done |
 | `done` | `{"state"}`: send it back with the next message |
 | `error` | `{"code", "message"}`: the message is safe to show |
 

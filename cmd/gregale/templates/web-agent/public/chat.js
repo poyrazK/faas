@@ -217,6 +217,9 @@ async function stream(body, turn) {
         $("status").textContent = "Looking that up…";
       } else if (name === "error") {
         return data;
+      } else if (name === "state") {
+        chat.state = data.state;
+        save();
       } else if (name === "page_tools") {
         chat.state = data.state;
         Object.assign(turn, { calls: data.calls, results: [], started: [] });

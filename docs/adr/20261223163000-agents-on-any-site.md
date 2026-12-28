@@ -257,6 +257,10 @@ pauses, the chat shows the card, and a second request brings the decision.
   instance cannot know, so the tool gets a key that is the same for the same
   call, to pass on as an idempotency key.
 - **Closing the page does not stop an action halfway.**
+- **An action is never forgotten.** The browser gets a new state right after the
+  action, before the model speaks. If the answer then fails, the next message
+  tells the model what was done, so it does not do it again. The last model
+  call of an answer runs no tools, because nothing could report the result.
 - **Only where there is a button.** Slack, Discord and MCP are not offered
   these tools.
 
@@ -266,13 +270,20 @@ pauses, the chat shows the card, and a second request brings the decision.
   sees the address and the summary before their chat goes to the team.
 - **It uses what exists:** the agent's Slack bot, or Gregale email with the
   visitor's address as Reply-To. By default mail goes to the owner's own
-  verified address from the account's test domain, which needs no DNS.
+  verified address from the account's test domain, which needs no DNS. A
+  `--from` must be on one of the account's verified email domains.
+- **One visitor cannot use up everybody's handovers:** 3 an hour each, inside the
+  agent's own limit. One that could not be sent does not count.
 - **Questions are not saved unless the owner asks,** the chat then says so, and
   they are deleted before they are 30 days old. The daily cron that deletes
   them is created before saving starts.
 - **One object per answer in a private bucket of the app.** Nothing has to be
   read before it is written, and the CLI finds the unanswered ones by name.
-  Lifecycle rules would replace the cron but are still in preview.
+  Lifecycle rules would replace the cron but are still in preview. The bucket
+  holds nothing else: setup refuses one that has other files, and the cleanup
+  only deletes names the agent writes.
+- **A gap is saved even when the answer does not finish.** The whole answer
+  replaces it later.
 - **The model reports a gap with a tool,** `note_unanswered`, and words the
   question without personal data. That costs a model call only when there is a
   gap. Judging every answer afterwards would cost one each time.

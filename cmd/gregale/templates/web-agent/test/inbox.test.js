@@ -21,6 +21,7 @@ function scripted(...script) {
     const next = script.shift();
     let write = () => {};
     return { on(_, fn) { write = fn; }, async finalMessage() {
+      if (next instanceof Error) throw next;
       for (const b of next.content) if (b.type === "text") write(b.text);
       return next;
     } };
@@ -37,7 +38,7 @@ async function serve(t, client, options = {}) {
     const res = await fetch(`${base}/v1/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (!res.headers.get("content-type").startsWith("text/event-stream")) return { status: res.status, problem: await res.json() };
     const events = (await res.text()).split("\n\n").filter((e) => e.startsWith("event: ")).map((e) => ({ name: e.split("\n")[0].slice(7), data: JSON.parse(e.split("\n")[1].slice(6)) }));
-    return { status: res.status, ...events.at(-1) };
+    return { status: res.status, all: events, ...events.at(-1) };
   } };
 }
 
@@ -97,6 +98,48 @@ test("nobody can approve for someone else, or a tool they were not offered", asy
   assert.equal(ran.length, 0);
 });
 
+test("an action is known to be done even if the answer after it fails", async (t) => {
+  const ran = [];
+  const down = Object.assign(new Error("busy"), { status: 429 });
+  const client = scripted(uses(["b", "cancel", { order: "7" }]), down, says("It is cancelled"));
+  const { chat } = await serve(t, client, { tools: [cancelOrder(ran)] });
+  const asked = await chat({ message: "cancel 7" });
+  const failed = await chat({ state: asked.data.state, results: [{ id: "b", approved: true }] });
+  assert.equal(failed.name, "error");
+  const { state } = failed.all.find(({ name }) => name === "state").data;
+  assert.equal((await chat({ message: "did it work?", state })).name, "done");
+  const history = client.calls.at(-1).messages;
+  assert.match(history[1].content, /cancel \{"order":"7"\}: it was done/);
+  assert.doesNotMatch(history[1].content, /cancelled/, "the visitor can read the state, so no results");
+  assert.equal(ran.length, 1);
+});
+
+test("a visitor who missed the answer still gets the action's outcome", async (t) => {
+  const client = scripted(uses(["b", "cancel"]), says("Done"), says("Yes"));
+  const { chat } = await serve(t, client, { tools: [cancelOrder([])] });
+  const { data: { state } } = await chat({ message: "cancel" });
+  await chat({ state, results: [{ id: "b", approved: true }] });
+  await chat({ message: "well?", state }); // the browser never got the newer state
+  assert.match(client.calls.at(-1).messages[1].content, /it was done/);
+});
+
+test("the last model call runs nothing that nobody could report", async (t) => {
+  const ran = [];
+  const look = { name: "look", description: "d", input_schema: { type: "object" }, run: async () => "seen" };
+  const client = scripted(...Array(limits.modelCallsPerMessage - 1).fill(uses(["a", "look"])), uses(["b", "cancel"]));
+  const { chat } = await serve(t, client, { tools: [look, cancelOrder(ran)] });
+  const out = await chat({ message: "go" });
+  assert.deepEqual([out.name, out.data.code, ran.length], ["error", "too_many_steps", 0]);
+});
+
+test("a page's tool replaces ours of the same name", async (t) => {
+  const client = scripted(uses(["c", "contact_team"]));
+  const { chat } = await serve(t, client, { slack: { signingSecret: "x", botToken: "xoxb-1" }, handoff: { to: "#support" } });
+  const out = await chat({ message: "a person", tools: [{ name: "contact_team", description: "Open the contact form", input_schema: { type: "object" } }] });
+  assert.deepEqual(client.calls[0].tools.map(({ description }) => description), ["Open the contact form"]);
+  assert.deepEqual(out.data.calls, [{ id: "c", name: "contact_team", input: {} }]);
+});
+
 test("other places never offer a tool that needs approval", async (t) => {
   const { base } = await serve(t, scripted(), { tools: [cancelOrder([])], config: { name: "Acme", model: "m", mcp: true } });
   const res = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
@@ -146,16 +189,23 @@ test("a chat goes out by email, to be answered with Reply", async () => {
 });
 
 test("handing over checks the address, has a limit and says when it failed", async () => {
-  const mail = recorder((url) => (url.startsWith("http://id.test") ? Response.json({ access_token: "tok" }) : new Response("no", { status: 403 })));
+  let broken = true;
+  const mail = recorder((url) => (url.startsWith("http://id.test") ? Response.json({ access_token: "tok" }) : new Response("no", { status: broken ? 403 : 202 })));
   let now = 0;
   const tool = handoffTool(email, { name: "Acme", fetch: mail.fetch, log: quiet, now: () => now });
   for (const bad of ["", "ada", "a@b", "a@b.com\r\nBcc: x@y.com", "a@b.com, c@d.com", "<a@b.com>", 7]) await assert.rejects(tool.run({ email: bad, summary: "s" }, context), /not an email address/);
   assert.equal(mail.sent.length, 0);
   now = 3_600_000;
-  for (let i = 0; i < limits.handoffsPerHour; i++) await assert.rejects(tool.run({ email: "a@b.com", summary: "s" }, context), /could not be sent/);
-  await assert.rejects(tool.run({ email: "a@b.com", summary: "s" }, context), /too many/);
+  const ask = (visitor, email = "a@b.com") => tool.run({ email, summary: "s" }, { ...context, visitor });
+  // What reached nobody does not count.
+  for (let i = 0; i <= limits.handoffsPerHour; i++) await assert.rejects(ask("v"), /could not be sent/);
+  broken = false;
+  for (let i = 0; i < limits.handoffsPerVisitor; i++) await ask("v");
+  await assert.rejects(ask("v"), /several times/);
+  for (let i = limits.handoffsPerVisitor; i < limits.handoffsPerHour; i++) await ask(`v${i}`);
+  await assert.rejects(ask("new"), /too many/);
   now += 3_600_000;
-  await assert.rejects(tool.run({ email: "a@b.com", summary: "s" }, context), /could not be sent/);
+  await ask("v");
   assert.equal(handoffTool({}, { name: "Acme", log: quiet }), null);
   assert.equal(handoffTool({ to: "#support" }, { name: "Acme", log: quiet }), null, "Slack is not connected");
 });
@@ -177,6 +227,23 @@ test("saved questions: what it could not answer, without failing an answer", asy
   assert.equal((await broken.chat({ message: "hi" })).name, "done");
 });
 
+test("saved questions: an unfinished answer keeps the question, and the whole one replaces it", async (t) => {
+  const s3 = recorder(() => new Response(""));
+  const client = scripted(uses(["n", "note_unanswered", { question: "Fax?" }]), uses(["b", "cancel"]), says("Bye"),
+    uses(["n", "note_unanswered", { question: "Telex?" }]), new Error("down"), new Error("down"));
+  const { chat } = await serve(t, client, { fetch: s3.fetch, questions: storage, tools: [cancelOrder([])] });
+  const paths = () => s3.sent.map(({ url }) => new URL(url).pathname);
+  const { data: { state } } = await chat({ message: "fax?" });
+  assert.deepEqual(s3.sent[0].body.unanswered, ["Fax?"]);
+  await chat({ state, results: [] });
+  assert.equal(paths()[1], paths()[0]);
+  assert.equal(s3.sent[1].body.answer, "Bye");
+  assert.equal((await chat({ message: "telex?" })).name, "error");
+  assert.deepEqual(s3.sent[2].body.unanswered, ["Telex?"]);
+  await chat({ message: "hi" });
+  assert.equal(s3.sent.length, 3, "a failed answer without a gap is not saved");
+});
+
 test("saved questions: off by default, and then nothing is stored or said", async (t) => {
   for (const questions of [undefined, { ...storage, on: false }, { on: true }]) {
     const s3 = recorder(() => new Response(""));
@@ -191,11 +258,14 @@ test("saved questions: off by default, and then nothing is stored or said", asyn
 
 test("saved questions: the daily cron deletes them before they are 30 days old", async (t) => {
   const now = Date.parse("2026-12-31T03:17:00Z");
-  const objects = new Set(["unanswered/2026-11-01/1.json", "unanswered/2026-12-02/2.json", "unanswered/2026-12-03/3.json", "answered/2026-12-31/4.json", "answered/2026-12-01/5.json"]);
+  const name = "031700000-0123456789abcdef-1.json";
+  const kept = [`answered/2026-12-31/${name}`, `unanswered/2026-12-03/${name}`, "answered/1042.json", "answered/2026-11-01/mine.json", "answered/a.json"];
+  const objects = new Set([...kept, `unanswered/2026-11-01/${name}`, `unanswered/2026-12-02/${name}`, `answered/2026-12-01/${name}`]);
   const fetch = async (url, { method }) => {
     const { pathname, searchParams } = new URL(url);
     if (method === "DELETE") return objects.delete(pathname.slice("/b-1/".length)), new Response(null, { status: 204 });
-    return new Response([...objects].filter((key) => key.startsWith(searchParams.get("prefix"))).sort().slice(0, 1).map((key) => `<Contents><Key>${key}</Key></Contents>`).join(""));
+    const rest = [...objects].filter((key) => key.startsWith(searchParams.get("prefix")) && key > searchParams.get("start-after")).sort();
+    return new Response(`<IsTruncated>${rest.length > 1}</IsTruncated>` + rest.slice(0, 1).map((key) => `<Contents><Key>${key}</Key></Contents>`).join(""));
   };
   // Switched off, it still deletes what was saved before.
   const { cleanup } = createQuestions({ ...storage, on: false }, { fetch, log: quiet, now: () => now });
@@ -205,9 +275,9 @@ test("saved questions: the daily cron deletes them before they are 30 days old",
     return status;
   };
   assert.equal(await run({}), 404);
-  assert.equal(objects.size, 5);
+  assert.equal(objects.size, 8);
   assert.equal(await run({ "x-faas-invocation-source": "cron" }), 200);
-  assert.deepEqual([...objects].sort(), ["answered/2026-12-31/4.json", "unanswered/2026-12-03/3.json"]);
+  assert.deepEqual([...objects].sort(), kept.sort(), "files that are not ours stay");
 });
 
 test("requests to the bucket are signed as AWS documents", () => {

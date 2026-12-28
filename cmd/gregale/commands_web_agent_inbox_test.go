@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,18 @@ func (f *fakeWebAgentAPI) handleInbox(w http.ResponseWriter, r *http.Request, ca
 		return reply(map[string]any{"capabilities": []map[string]any{{"key": "object-storage-compute", "enabled": !f.noBind, "unavailable_detail": "Not on this plan."}}})
 	case call == "POST /v1/email/test-domain":
 		return reply(api.EmailDomain{Name: "acme.test.gregale.dev", Test: true})
+	case call == "GET /v1/email/domains":
+		page := api.ListEmailDomainsResponse{}
+		i, _ := strconv.Atoi(r.URL.Query().Get("after"))
+		if i < len(f.domains) {
+			page.Domains = f.domains[i : i+1]
+		}
+		if i+1 < len(f.domains) {
+			page.Next = strconv.Itoa(i + 1)
+		}
+		return reply(page)
+	case r.Method == http.MethodGet && f.binding != nil && slices.Contains(path, "buckets") && strings.HasSuffix(last, "bindings"):
+		return reply(api.ObjectStorageComputeBindingList{Items: []api.ObjectStorageComputeBinding{*f.binding}})
 	case call == "GET /v1/crons":
 		crons := []api.CronResponse{}
 		for i, cron := range f.crons {
@@ -63,6 +76,7 @@ func (f *fakeWebAgentAPI) handleInbox(w http.ResponseWriter, r *http.Request, ca
 
 func TestCmdWebAgentConnectHandoff(t *testing.T) {
 	p := connectedAgent(t)
+	p.api.domains = []api.EmailDomain{{Name: "acme.test.gregale.dev", Status: "verified", Test: true}, {Name: "pending.test", Status: "pending"}, {Name: "example.test", Status: "verified"}}
 	run := func(args ...string) int {
 		captureAddDatadogStdout(t)
 		return main.CmdWebAgents(append([]string{"connect", "handoff", "--path", "support"}, args...))
@@ -72,6 +86,9 @@ func TestCmdWebAgentConnectHandoff(t *testing.T) {
 		{"--to", "team@example.test"},  // mail to someone else needs a sender
 		{"--to", "Team <a@b.example>"}, // more than an address
 		{"--to", "nobody"},
+		{"--to", "team@example.test", "--from", "agent@other.test"},            // not the account's domain
+		{"--to", "team@example.test", "--from", "agent@pending.test"},          // not verified
+		{"--to", "team@example.test", "--from", "agent@acme.test.gregale.dev"}, // only sends to the owner
 	} {
 		if code := run(args...); code == 0 || p.secret("AGENT_HANDOFF_TO") != "" {
 			t.Fatalf("connect handoff %v = %d and was stored", args, code)
@@ -126,6 +143,35 @@ func TestCmdWebAgentConnectQuestions(t *testing.T) {
 	}
 }
 
+func TestCmdWebAgentConnectQuestionsKeepsWhatIsThere(t *testing.T) {
+	p := connectedAgent(t)
+	good := api.ObjectStorageComputeBinding{ID: "bind-1", Scope: "default", Prefix: "GREGALE_S3_QUESTIONS"}
+	good.Credential.Permission = api.ObjectBucketPermissionReadWrite
+	readOnly, part, keyless := good, good, good
+	readOnly.Credential.Permission = api.ObjectBucketPermissionRead
+	part.KeyPrefix, keyless.Keyless = "a/", true
+	const saved = "answered/2026-12-01/000000002-0123456789abcdef-2.json"
+	for name, tc := range map[string]struct {
+		object  string
+		binding api.ObjectStorageComputeBinding
+		ok      bool
+	}{
+		"set up before": {saved, good, true},
+		"other files":   {"answered/1042.json", good, false},
+		"read only":     {saved, readOnly, false},
+		"part of it":    {saved, part, false},
+		"no stored key": {saved, keyless, false},
+	} {
+		p.api.buckets = []api.ObjectBucket{{ID: "b1", Name: "questions", Scope: "default", State: "ready"}}
+		p.api.objects, p.api.binding = map[string]string{saved: "{}", tc.object: "{}"}, &tc.binding
+		delete(p.api.secrets, "AGENT_SAVE_QUESTIONS")
+		code, _ := connect(t, "questions")
+		if (code == 0) != tc.ok || (p.secret("AGENT_SAVE_QUESTIONS") == "on") != tc.ok {
+			t.Errorf("%s: connect questions = %d, saving %q", name, code, p.secret("AGENT_SAVE_QUESTIONS"))
+		}
+	}
+}
+
 func TestCmdWebAgentQuestions(t *testing.T) {
 	p := connectedAgent(t)
 	questions := func(args ...string) (int, string) {
@@ -136,7 +182,7 @@ func TestCmdWebAgentQuestions(t *testing.T) {
 	if code, _ := questions(); code == 0 {
 		t.Fatal("questions worked before they were turned on")
 	}
-	p.api.buckets = []api.ObjectBucket{{ID: "b1", Name: "questions", Scope: "default", State: "ready"}}
+	p.api.buckets = []api.ObjectBucket{{ID: "b0", Name: "questions", Scope: "staging", State: "ready"}, {ID: "b1", Name: "questions", Scope: "default", State: "ready"}}
 	if code, out := questions(); code != 0 || !strings.Contains(out, "answered every question") {
 		t.Fatalf("no questions = %d %q", code, out)
 	}
@@ -160,6 +206,9 @@ func TestCmdWebAgentQuestions(t *testing.T) {
 	}
 	if code, out = questions("--all", "--limit", "2"); code != 0 || !strings.Contains(out, "Q: Hello?\n  A: Hi!") || !strings.Contains(out, "(not answered)") || !strings.Contains(out, "newest 2") {
 		t.Fatalf("questions --all = %d %q", code, out)
+	}
+	if slices.ContainsFunc(p.api.calls, func(call string) bool { return strings.Contains(call, "/buckets/b0/") }) {
+		t.Fatalf("read another environment's bucket: %v", p.api.calls)
 	}
 	for _, args := range [][]string{{"--days", "31"}, {"--limit", "0"}, {"extra"}} {
 		if code, _ := questions(args...); code == 0 {
