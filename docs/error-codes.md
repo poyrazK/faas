@@ -3628,12 +3628,6 @@ HTTP 403 Forbidden · RAM over plan limit
 
 See [Plans and pricing](plans.md#at-a-glance), [Route resource peaks and route splits](route-splits.md).
 
-### `plan_limit_runs_per_day`
-
-HTTP 429 Too Many Requests · Daily run limit reached
-
-See [Plans and pricing](plans.md).
-
 ### `plan_limit_secret_group_keys`
 
 HTTP 403 Forbidden · Secret group key limit reached
