@@ -449,11 +449,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, prob)
 		return
 	}
-	if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
-		return
-	}
 	if body.Checkpoint != "" {
 		h.createFromCheckpoint(w, r, acct, body)
+		return
+	}
+	if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
@@ -465,7 +465,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
 	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
 		// Another create took the name after the lookup.
-		if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+		if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
 			return
 		}
 		api.WriteProblem(w, api.ErrSandboxNameTaken(body.Name))
@@ -1070,9 +1070,12 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var problem *api.Problem
+	var taken *agentstore.SandboxNameTakenError
 	switch {
 	case errors.As(err, &problem):
 		return problem
+	case errors.As(err, &taken):
+		return api.ErrSandboxNameInUse(taken.Name)
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
 	case privateStoreProblem(err) != nil:

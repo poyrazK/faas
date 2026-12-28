@@ -54,8 +54,9 @@ gregale sandbox checkpoint start warm-env --count 10
 Each session restores the checkpoint's memory and disk, with its own network
 address, tokens, clock and random state. The checkpoint fixes the session's
 shape (preset or image, RAM, vCPUs, network mode, volume size) and its
-named volumes, so a start takes only `kind`, `labels`, `idle_timeout_s` and
-`lifetime_s`; any other field is refused.
+named volumes, so a start takes only `name`, `get_or_create`, `kind`, `labels`,
+`idle_timeout_s` and `lifetime_s`; any other field is refused. See
+[Name a session](sandbox-migration.md#name-a-session).
 
 - **From the API:** `POST /v1/sandboxes` with `{"checkpoint": "warm-env"}` for
   one session, or `POST /v1/sandbox-checkpoints/warm-env/start` with

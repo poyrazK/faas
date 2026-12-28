@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -35,9 +36,11 @@ type SandboxForkAdmission struct {
 	CreatedByKeyID string
 	// Caps bounds the connection's and keyless run's open sessions
 	// (ADR-20261213183141).
-	Caps          CreatorCaps
-	SourceID      string
-	Count         int
+	Caps     CreatorCaps
+	SourceID string
+	Count    int
+	// Name names the forks as api.SandboxNumberedName does; "" names none.
+	Name          string
 	Kind          string
 	Labels        map[string]string
 	ExpiresAt     time.Time
@@ -89,6 +92,10 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	if !forkable(src) {
 		return nil, ErrSandboxNotForkable
 	}
+	// Before the caps, as a create's name is.
+	if err := s.checkSandboxNames(ctx, tx, a.AccountID, a.Name, a.Count); err != nil {
+		return nil, err
+	}
 	paused := src.State == SandboxPaused
 	carried, written, err := s.carriedVolumes(ctx, tx, a.SourceID, a.AllowWriters, paused)
 	if err != nil {
@@ -109,8 +116,9 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 		return nil, fmt.Errorf("notify fork request: %w", err)
 	}
 	ids := make([]string, 0, a.Count)
-	for range a.Count {
+	for i := range a.Count {
 		id, err := s.q.InsertSandboxFork(ctx, tx, sqlc.InsertSandboxForkParams{Kind: a.Kind,
+			Name:      optText(api.SandboxNumberedName(a.Name, i, a.Count)),
 			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, ForkCaptureID: capture,
 			SourceID: a.SourceID, AccountID: a.AccountID, CreatedByKeyID: optText(a.CreatedByKeyID),
 			CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
