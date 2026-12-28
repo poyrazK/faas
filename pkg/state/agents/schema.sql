@@ -85,7 +85,9 @@ CREATE TABLE platform_tenants (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
- name text NOT NULL
+ name text NOT NULL,
+ external_ref text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE app_webhooks (
  id uuid NOT NULL,
@@ -3040,4 +3042,43 @@ CREATE TABLE agent_run_memory_jobs (
  attempts integer NOT NULL DEFAULT 0,
  claimed_until timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261227203000: a seller's public page.
+CREATE TABLE agent_public_pages (
+ account_id uuid PRIMARY KEY,
+ slug text NOT NULL UNIQUE,
+ signup_plan_id uuid,
+ signups_per_day integer NOT NULL,
+ auth_app text,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_signup_links (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ email text NOT NULL,
+ subject_sha256 text NOT NULL,
+ mailbox_sha256 text NOT NULL,
+ new_customer boolean NOT NULL,
+ emailed boolean NOT NULL,
+ link_sha256 text NOT NULL UNIQUE,
+ expires_at timestamptz NOT NULL,
+ used_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_customer_logins (
+ account_id uuid NOT NULL,
+ subject_sha256 text NOT NULL,
+ mailbox_sha256 text NOT NULL,
+ tenant_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, subject_sha256),
+ UNIQUE (account_id, mailbox_sha256)
+);
+CREATE TABLE agent_customer_standing (
+ tenant_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'trial',
+ stripe_customer text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
 );

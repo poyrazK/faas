@@ -154,3 +154,20 @@ func (c *Client) ListTenantAgentSchedules(ctx context.Context, tenantID string) 
 func (c *Client) DeleteTenantAgentSchedule(ctx context.Context, tenantID, scheduleID string) error {
 	return c.do(ctx, "DELETE", tenantAgentPath(tenantID, "/agent-schedules/"+url.PathEscape(scheduleID)), nil, nil)
 }
+
+// ListAgentSignups lists the customers who signed up on the public page,
+// newest first; an empty standing lists all.
+func (c *Client) ListAgentSignups(ctx context.Context, standing string) (AgentSignupList, error) {
+	var out AgentSignupList
+	path := "/v1/account/agent-signups"
+	if standing != "" {
+		path += "?standing=" + url.QueryEscape(standing)
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// SetTenantAgentStanding lets a customer start paid runs (approved) or only
+// free ones (held).
+func (c *Client) SetTenantAgentStanding(ctx context.Context, tenantID, standing string) error {
+	return c.do(ctx, "PUT", tenantAgentPath(tenantID, "/agent-standing"), AgentStandingRequest{Standing: standing}, nil)
+}
