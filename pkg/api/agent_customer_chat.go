@@ -112,15 +112,17 @@ type CustomerAgentConversationList struct {
 // CustomerAgentMessage is one message or reply. Error says in the customer's
 // words why a message got no answer; its Code is stable.
 type CustomerAgentMessage struct {
-	Seq       int64            `json:"seq"`
-	Role      string           `json:"role"`
-	State     string           `json:"state"`
-	Content   string           `json:"content"`
-	Truncated bool             `json:"truncated,omitempty"`
-	ReplyTo   int64            `json:"reply_to,omitempty"`
-	RunID     string           `json:"run_id,omitempty"`
-	Error     *AgentRunOutcome `json:"error,omitempty"`
-	CreatedAt time.Time        `json:"created_at"`
+	Seq       int64  `json:"seq"`
+	Role      string `json:"role"`
+	State     string `json:"state"`
+	Content   string `json:"content"`
+	Truncated bool   `json:"truncated,omitempty"`
+	ReplyTo   int64  `json:"reply_to,omitempty"`
+	RunID     string `json:"run_id,omitempty"`
+	// Question is what the reply asks. The next message is its answer.
+	Question  *AgentConversationQuestion `json:"question,omitempty"`
+	Error     *AgentRunOutcome           `json:"error,omitempty"`
+	CreatedAt time.Time                  `json:"created_at"`
 }
 
 type CustomerAgentMessageList struct {

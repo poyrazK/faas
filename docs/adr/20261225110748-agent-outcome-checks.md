@@ -106,7 +106,7 @@ agents:
   This also limits how many checks one account has open.
 - Cancelling a `verifying` run ends its checks and delivers nothing.
 - A workflow's agent step waits for the run's end.
-  `WorkflowAgentStepDefaultTimeout` (90 minutes) covers the longest run, its
+  `WorkflowAgentStepDefaultTimeout` (90 minutes; 12 hours since ADR-20261227160000) covers the longest run, its
   deliveries and a queue wait, so it grows by the 30 minutes that checks can take.
 - Runs of `agent dev`, release tests and replays skip checks, because their
   effects are withheld. So do runs of a version that is not released to

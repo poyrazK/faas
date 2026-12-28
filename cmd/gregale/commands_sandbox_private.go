@@ -9,8 +9,9 @@ import (
 )
 
 // sandboxPrivateFlags reads --private-app and --private-caller APP[@ENV],
-// --private-group and --private-name (ADR-20261223130000 §1). It returns nil when none is set.
-func sandboxPrivateFlags(apps, callers []string, group, name string, count int) (*api.SandboxPrivate, error) {
+// --connector NAME:SERVICE[,SERVICE], --private-group and --private-name
+// (ADR-20261223130000 §1, ADR-20261226073706 §1). It returns nil when none is set.
+func sandboxPrivateFlags(apps, callers, connectors []string, group, name string, count int) (*api.SandboxPrivate, error) {
 	if (group == "") != (name == "") {
 		return nil, errors.New("--private-group and --private-name go together")
 	}
@@ -26,10 +27,17 @@ func sandboxPrivateFlags(apps, callers []string, group, name string, count int) 
 		app, environment, _ := strings.Cut(v, "@")
 		in.Callers = append(in.Callers, api.SandboxPrivateCaller{App: app, Environment: environment})
 	}
+	for _, v := range connectors {
+		name, services, ok := strings.Cut(v, ":")
+		if !ok || services == "" {
+			return nil, fmt.Errorf("--connector %q is not NAME:SERVICE[,SERVICE]", v)
+		}
+		in.Connectors = append(in.Connectors, api.SandboxPrivateConnector{Connector: name, Services: strings.Split(services, ",")})
+	}
 	if _, problem := api.NormalizeSandboxPrivate(in); problem != nil {
 		return nil, errors.New(problem.Detail)
 	}
-	if len(in.Apps) == 0 && len(in.Callers) == 0 && group == "" {
+	if len(in.Apps) == 0 && len(in.Callers) == 0 && len(in.Connectors) == 0 && group == "" {
 		return nil, nil
 	}
 	return in, nil
@@ -45,6 +53,11 @@ func printSandboxPrivate(p *api.SandboxPrivate) {
 	}
 	for _, c := range p.Callers {
 		_, _ = fmt.Fprintf(osStdout, "  reached at %s by %s in %s; the app must list it in --sandbox-targets\n", p.Host, c.App, c.Environment)
+	}
+	for _, c := range p.Connectors {
+		for _, host := range c.Hosts {
+			_, _ = fmt.Fprintf(osStdout, "  connects to %s  (through the connector %s)\n", host, c.Connector)
+		}
 	}
 	if p.Group != "" {
 		_, _ = fmt.Fprintf(osStdout, "  reached at %s.%s.internal by the group %s\n", p.Name, api.SandboxPrivateGroupLabel, p.Group)

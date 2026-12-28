@@ -6174,7 +6174,7 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6210,6 +6210,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--identity <NAME>` | let processes in the session mint OIDC tokens for this identity name |  |
 | `--private-app <APP[@ENV]>` | let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable) |  |
 | `--private-caller <APP[@ENV]>` | let this app connect to the session at SESSION_ID.sandbox.internal, on any TCP port (repeatable) |  |
+| `--connector <NAME:SERVICE[,SERVICE]>` | let the session reach these services of a connector at SERVICE.NAME.connector.internal (repeatable) |  |
 | `--private-group <GROUP>` | join the sessions of this group; each reaches the others at NAME.sandbox.internal |  |
 | `--private-name <NAME>` | with --private-group: this session&#39;s name in the group |  |
 | `--capture-bodies` | the browser also keeps response and request bodies in its network capture |  |
@@ -6242,6 +6243,7 @@ gregale sandbox session create --docker
 gregale sandbox session create --private-app orders@staging
 gregale sandbox session create --private-caller orders
 gregale sandbox session create --private-group eval-7 --private-name db
+gregale sandbox session create --connector office:orders-db,wiki
 gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405
 gregale sandbox session create --network web --browser --device iphone-15
 gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
@@ -7947,9 +7949,104 @@ gregale sandbox egress address list --json
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
 
+### sandbox connector
+
+Let sandbox sessions reach services of your own network
+
+#### sandbox connector list
+
+List connectors, whether each runs and what it serves
+
+`gregale sandbox connector list`
+
+#### sandbox connector create
+
+Create a connector and print its token once
+
+`gregale sandbox connector create <name>`
+
+Examples:
+
+```sh
+gregale sandbox connector create office
+```
+
+Paid plans only. Keep the token like a password: whoever holds it can answer your sessions&#39; connections.
+
+#### sandbox connector delete
+
+Delete a connector and close its connections
+
+`gregale sandbox connector delete <name>`
+
+#### sandbox connector run
+
+Run a connector inside your network until interrupted
+
+`gregale sandbox connector run [--service <NAME=HOST:PORT>]... [--quiet]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--service <NAME=HOST:PORT>` | a service sessions may reach (repeatable) |  |
+| `--quiet` | do not print a line for each connection |  |
+
+Examples:
+
+```sh
+gregale sandbox connector run --service orders-db=10.0.3.7:5432 --service wiki=wiki.corp:80
+```
+
+Reads the token from GREGALE_CONNECTOR_TOKEN and needs no login. It only dials out over HTTPS and connects sessions to the services listed here, never to another address.
+
+Run it in a few places at once for redundancy; connections spread over them.
+
 ### sandbox preview
 
-Read or change which IP addresses may reach the account&#39;s sandbox ports
+domain · policy
+
+#### sandbox preview domain
+
+Serve sandbox previews on your own domain
+
+`gregale sandbox preview domain <list|create|get|verify|delete>`
+
+##### sandbox preview domain list
+
+List the account&#39;s preview domains
+
+`gregale sandbox preview domain list`
+
+##### sandbox preview domain create
+
+Register a domain and show the DNS records to publish
+
+`gregale sandbox preview domain create <domain>`
+
+Examples:
+
+```sh
+gregale sandbox preview domain create preview.example-sandboxes.com
+```
+
+Every sandbox of the account then also answers at https://&lt;port&gt;-&lt;sandbox id&gt;.&lt;domain&gt;, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only.
+
+##### sandbox preview domain get
+
+Show a domain&#39;s records, state and certificate
+
+`gregale sandbox preview domain get <domain>`
+
+##### sandbox preview domain verify
+
+Check a domain&#39;s DNS records now
+
+`gregale sandbox preview domain verify <domain>`
+
+##### sandbox preview domain delete
+
+Remove a domain; its preview addresses stop answering
+
+`gregale sandbox preview domain delete <domain>`
 
 #### sandbox preview policy
 

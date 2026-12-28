@@ -1,4 +1,4 @@
--- filename: 20261228022630100_sandbox_paused_retention.sql
+-- filename: 20261228185438100_sandbox_paused_retention.sql
 -- migration-compat: expand
 
 -- ADR-20261227171500: how long a persistent sandbox session stays paused

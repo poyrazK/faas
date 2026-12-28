@@ -979,6 +979,8 @@ type AgentConversationDraft struct {
 	CallID    pgtype.UUID
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Activity  string
+	Question  []byte
 }
 
 // ADR-20261224213000: the messages of a conversation and the replies its runs saved.
@@ -993,6 +995,7 @@ type AgentConversationMessage struct {
 	RunID          pgtype.UUID
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+	Question       []byte
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
@@ -1043,6 +1046,14 @@ type AgentCustomerLimitEvent struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentCustomerLogin struct {
+	AccountID     pgtype.UUID
+	SubjectSha256 string
+	MailboxSha256 string
+	TenantID      pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentCustomerSchedule struct {
 	ID           pgtype.UUID
 	AccountID    pgtype.UUID
@@ -1071,6 +1082,15 @@ type AgentCustomerSetting struct {
 	StartsPaused           bool
 	MonthlySpendMillicents pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
+}
+
+type AgentCustomerStanding struct {
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	StripeCustomer pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
@@ -1700,6 +1720,8 @@ type AgentMissionWork struct {
 	CreatedAt       pgtype.Timestamptz
 	CancelAttemptAt pgtype.Timestamptz
 	CancelledAt     pgtype.Timestamptz
+	MarketCallID    pgtype.UUID
+	MaxMillicents   int64
 }
 
 type AgentMissionWorker struct {
@@ -1868,6 +1890,48 @@ type AgentPostgresExport struct {
 	ToolCallID    string
 	RequestSha256 []byte
 	Receipt       []byte
+}
+
+// ADR-20261227160000 §3: prompts a model suggested for an agent, with how their tests ended. prompt is model text.
+type AgentPromptFix struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	AgentID           pgtype.UUID
+	ExplanationRunID  pgtype.UUID
+	GroupID           string
+	BaseVersion       int32
+	Prompt            string
+	Untrusted         bool
+	BudgetMillicents  int64
+	State             string
+	Detail            string
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
+	AppliedVersion    pgtype.Int4
+	DueAt             pgtype.Timestamptz
+	OpeningAt         pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+}
+
+type AgentPromptFixReplay struct {
+	FixID       pgtype.UUID
+	Position    int32
+	PastRunID   pgtype.UUID
+	ReplayRunID pgtype.UUID
+	Capped      bool
+	Verdict     string
+	Changes     int32
+	Detail      string
+}
+
+type AgentPublicPage struct {
+	AccountID     pgtype.UUID
+	Slug          string
+	SignupPlanID  pgtype.UUID
+	SignupsPerDay int32
+	AuthApp       pgtype.Text
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type AgentQueueCall struct {
@@ -2100,6 +2164,29 @@ type AgentRunCallback struct {
 	IssuedAt       pgtype.Timestamptz
 	DeliveredAt    pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261227160000 §2: the answer to a waiting call, written once by apid and removed when outboundd takes it.
+type AgentRunCallerAnswer struct {
+	CallID     pgtype.UUID
+	AccountID  pgtype.UUID
+	Content    string
+	IsError    bool
+	AnsweredAt pgtype.Timestamptz
+}
+
+// ADR-20261227160000 §2: calls of tools the account's own code runs, written by outboundd. arguments is untrusted agent text, kept only while the call waits.
+type AgentRunCallerCall struct {
+	ID        pgtype.UUID
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	Tool      string
+	Arguments string
+	Tainted   bool
+	Answered  bool
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	ClosedAt  pgtype.Timestamptz
 }
 
 // ADR-20261027090016 amendment 1: capability calls outboundd refused, by policy (denied), exhausted budget (budget) or a tool switched off (disabled).
@@ -2442,6 +2529,20 @@ type AgentSellerPage struct {
 	Logo        []byte
 	LogoType    pgtype.Text
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type AgentSignupLink struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Email         string
+	SubjectSha256 string
+	MailboxSha256 string
+	NewCustomer   bool
+	Emailed       bool
+	LinkSha256    string
+	ExpiresAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentTaskCharge struct {
@@ -22929,6 +23030,22 @@ type SandboxCliApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxConnector struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	TokenSha256 []byte
+	CreatedAt   pgtype.Timestamptz
+}
+
+type SandboxConnectorDial struct {
+	TicketSha256 []byte
+	ConnectorID  pgtype.UUID
+	SandboxID    pgtype.UUID
+	Service      string
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxCredentialSealAudit struct {
 	ID            int64
 	AccountID     pgtype.UUID
@@ -23353,6 +23470,46 @@ type SandboxPort struct {
 	AllowedIps []string
 }
 
+// ADR-20261225220552 wildcard certificates of sandbox preview domains; edgednsd is the only writer.
+type SandboxPreviewCertificate struct {
+	DomainID      pgtype.UUID
+	Ca            string
+	Failures      int32
+	LastError     string
+	AttemptedAt   pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	Sha256        pgtype.Text
+	ChainPem      pgtype.Text
+	KeySealed     []byte
+	KeyKid        pgtype.Text
+	NotBefore     pgtype.Timestamptz
+	NotAfter      pgtype.Timestamptz
+}
+
+// ADR-20261225220552 customer domains that serve sandbox previews, written by apid.
+type SandboxPreviewDomain struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Domain         string
+	ChallengeToken string
+	VerifiedAt     pgtype.Timestamptz
+	MissingSince   pgtype.Timestamptz
+	RoutingOk      bool
+	DelegationOk   bool
+	CheckedAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261225220552 chosen names of exposed sandbox ports, written by apid.
+type SandboxPreviewName struct {
+	DomainID  pgtype.UUID
+	Label     string
+	AccountID pgtype.UUID
+	SandboxID pgtype.UUID
+	Port      int32
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
 type SandboxPreviewPolicy struct {
 	AccountID  pgtype.UUID
@@ -23387,6 +23544,14 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+type SandboxPrivateService struct {
+	SandboxID              pgtype.UUID
+	ConnectorID            pgtype.UUID
+	Service                string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 type SandboxRegistryCredentialSealAudit struct {

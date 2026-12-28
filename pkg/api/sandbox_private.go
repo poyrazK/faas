@@ -15,6 +15,9 @@ const (
 	SandboxPrivateGroupLabel = "sandbox"
 	// SandboxPrivateGroupWildcard tells the guest that group names resolve.
 	SandboxPrivateGroupWildcard = "*.sandbox.internal"
+	// SandboxConnectorLabel is the label of a connector's service:
+	// <service>.<connector>.connector.internal (ADR-20261226073706).
+	SandboxConnectorLabel = "connector"
 	// SandboxCallerHeader carries the calling session's id to an app. The
 	// gateway sets it and removes any a guest sent.
 	SandboxCallerHeader = "X-Faas-Caller-Sandbox"
@@ -58,6 +61,19 @@ type SandboxPrivate struct {
 	Callers []SandboxPrivateCaller `json:"callers,omitempty"`
 	// Host is the name those apps connect to, in answers only.
 	Host string `json:"host,omitempty"`
+	// Connectors are services of the account's own network the session may
+	// reach through a connector that runs there (ADR-20261226073706).
+	Connectors []SandboxPrivateConnector `json:"connectors,omitempty"`
+}
+
+// SandboxPrivateConnector is a connector and the services of it a session may
+// reach.
+type SandboxPrivateConnector struct {
+	Connector string   `json:"connector"`
+	Services  []string `json:"services"`
+	// Hosts are the names the session connects to, in the order of Services,
+	// in answers only.
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // SandboxPrivateCaller is one app environment that may connect to a session.
@@ -103,7 +119,7 @@ func SandboxPrivateAppHost(app, environment string) string {
 // NormalizeSandboxPrivate validates p and fills in the defaults. It returns
 // nil for a request that asks for nothing.
 func NormalizeSandboxPrivate(p *SandboxPrivate) (*SandboxPrivate, *Problem) {
-	if p == nil || len(p.Apps) == 0 && len(p.Callers) == 0 && p.Group == "" && p.Name == "" {
+	if p == nil || len(p.Apps) == 0 && len(p.Callers) == 0 && len(p.Connectors) == 0 && p.Group == "" && p.Name == "" {
 		return nil, nil
 	}
 	if len(p.Apps) > SandboxPrivateAppsMax {
@@ -146,6 +162,11 @@ func NormalizeSandboxPrivate(p *SandboxPrivate) (*SandboxPrivate, *Problem) {
 	}
 	if p.Group != "" && (!ValidSandboxPrivateName(p.Group) || !ValidSandboxPrivateName(p.Name)) {
 		return nil, ErrValidation("private.group and private.name are 1 to 63 lowercase letters, digits and inner hyphens")
+	}
+	var problem *Problem
+	out.Connectors, problem = normalizeSandboxConnectors(p.Connectors)
+	if problem != nil {
+		return nil, problem
 	}
 	return out, nil
 }

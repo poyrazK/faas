@@ -453,8 +453,10 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		return "", err
 	}
 	sharesApps := a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0
-	requiresAppRead := a.CLIApp != "" || sharesApps
-	if a.CLIApp != "" && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
+	// A platform tenant's session never reaches the customer's own network.
+	usesConnector := a.Private != nil && len(a.Private.Connectors) > 0
+	requiresAppRead := a.CLIApp != "" || sharesApps || usesConnector
+	if (a.CLIApp != "" || usesConnector) && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
 		return "", ErrSandboxCLIApp
 	}
 	if a.CLIApp != "" {

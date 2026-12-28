@@ -25,6 +25,11 @@ Environment=FAAS_SANDBOX_PRIVATE_APPS=1
 # ADR-20261223130000 §5: sandboxes of a named group reach each other.
 Environment=FAAS_SANDBOX_PRIVATE_GROUPS=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_connectors | default(false) | bool) %}
+# ADR-20261226073706 §6: connectors to a customer's own network. bridged gets
+# the same switch in dev-bridge.env.
+Environment=FAAS_SANDBOX_CONNECTORS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_private_callers | default(false) | bool) %}
 # ADR-20261225075804 §5: apps connect to sandboxes that let them in.
 Environment=FAAS_SANDBOX_PRIVATE_CALLERS=1
@@ -49,6 +54,10 @@ Environment=FAAS_SANDBOX_EGRESS_POLICY=1
 {% if faas_sandbox_egress_address_rules | default(false) | bool %}
 # ADR-20261211105334 §4: rules with a port or a public IPv4 range.
 Environment=FAAS_SANDBOX_EGRESS_ADDRESS_RULES=1
+{% if faas_sandbox_egress_udp_rules | default(false) | bool %}
+# ADR-20261226104500: allow rules that open UDP to a listed address.
+Environment=FAAS_SANDBOX_EGRESS_UDP_RULES=1
+{% endif %}
 {% if faas_sandbox_egress_ipv6 | default(false) | bool %}
 # ADR-20261213134629 §7: public IPv6 ranges in those rules, once compute
 # nodes have IPv6 egress (manifest egress.tenant_ipv6).
@@ -139,6 +148,9 @@ Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if ((faas_sandbox_job_steps | defa
 Environment=FAAS_SANDBOX_JOB_SECRETS={{ '1' if (faas_sandbox_job_secrets | default(false) | bool) else '0' }}
 # Template-backed sandbox jobs (faas_sandbox_job_templates).
 Environment=FAAS_SANDBOX_JOB_TEMPLATES={{ '1' if (faas_sandbox_job_templates | default(false) | bool) else '0' }}
+# ADR-20261227143703 amendment 1: commands that keep a sandbox running with
+# nobody connected (faas_sandbox_keep_awake).
+Environment=FAAS_SANDBOX_KEEP_AWAKE={{ '1' if (faas_sandbox_keep_awake | default(false) | bool) else '0' }}
 # ADR-20261223224611: saved jobs started by GitHub. githubd_service renders the
 # same switch for githubd.
 Environment=FAAS_SANDBOX_JOB_PULL_REQUESTS={{ '1' if (faas_sandbox_job_pull_requests | default(false) | bool) else '0' }}
@@ -165,6 +177,13 @@ Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default
 # ADR-20261224140700 §6: allowed_ips on sandbox ports.
 Environment=FAAS_SANDBOX_PREVIEW_ALLOWLIST=1
 {% endif %}
+{% if faas_sandbox_preview_challenge_zone | default('', true) | length > 0 %}
+Environment=FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE={{ faas_sandbox_preview_challenge_zone }}
+{% endif %}
+{% if faas_sandbox_preview_domains | default(false) | bool %}
+# ADR-20261225220552 §7: sandbox previews on customers' own domains.
+Environment=FAAS_SANDBOX_PREVIEW_DOMAINS=1
+{% endif %}
 {% endif %}
 # ADR-20261027090016 amendment 4: a preset agent's default run tools
 # (group_vars/control_plane/agent_runs.yml); empty means no default.
@@ -172,6 +191,9 @@ Environment=FAAS_AGENT_PRESET_DEFAULT_TOOLS={{ faas_agent_preset_default_tools |
 # ADR-20261027090017: agent connections, with outboundd's half in
 # 98-faas-outboundd-agent-tools.conf (faas_agent_connections).
 Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production' and (faas_agent_connections | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261227160000: longer runs, and tools that the account's own code answers.
+Environment=FAAS_AGENT_LONG_RUNS={{ '1' if (faas_agent_long_runs | default(false) | bool) else '0' }}
+Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}
 {% if faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) %}
 # ADR-20261124075005 amendment 2: admit preset desktop on the shared desktop
 # base; its live view needs the preview domain.

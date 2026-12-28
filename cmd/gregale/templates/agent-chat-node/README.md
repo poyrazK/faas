@@ -1,7 +1,8 @@
 # agent-chat-node
 
 A chat page for a hosted agent: replies appear while the agent writes them,
-and each visitor has one conversation that survives a reload.
+the page says what the agent is doing, the agent can ask questions with
+buttons to answer, and each visitor has one conversation that survives a reload.
 
 This starter is a preview. Your account needs agents and agent conversations.
 
@@ -47,7 +48,9 @@ Open the site and sign in with any name and your demo password.
   own database, and set `ai_budget_millicents` in `agent.json`: it is what one
   message may spend on models.
 - What visitors write is untrusted. The agent's sensitive tools wait for your
-  approval, as `gregale agent run approval list <run-id>` shows.
+  approval: the page says so, and `gregale agent conversation watch <id>` or
+  the `agent_run.approval_requested` webhook tells you. A visitor never
+  approves.
 - The page shows the agent's text as text. If you render Markdown, sanitize it.
 
 ## Settings

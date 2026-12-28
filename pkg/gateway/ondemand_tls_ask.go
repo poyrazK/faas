@@ -83,6 +83,9 @@ const (
 	// OnDemandTLSDenyNotAllowlisted: the wildcard has a host allowlist
 	// that does not name the host.
 	OnDemandTLSDenyNotAllowlisted = "deny_not_allowlisted"
+	// OnDemandTLSDenySandboxPreview: the host is a sandbox's on a preview
+	// domain, which one wildcard certificate covers (ADR-20261225220552 §5).
+	OnDemandTLSDenySandboxPreview = "deny_sandbox_preview"
 )
 
 // OnDemandTLSStore is the state the policy reads, plus the wildcard
@@ -105,10 +108,12 @@ type OnDemandTLSPolicy struct {
 	store OnDemandTLSStore
 	// owned are the deployment's own domains: none of them, and no name
 	// below them, is a customer's domain.
-	owned     []string
-	now       func() time.Time
-	log       *slog.Logger
-	decisions *prometheus.CounterVec
+	owned []string
+	// previewDomain, when set, reports a host below a sandbox preview domain.
+	previewDomain func(host string) bool
+	now           func() time.Time
+	log           *slog.Logger
+	decisions     *prometheus.CounterVec
 
 	mu              sync.Mutex
 	tokens          float64
@@ -162,6 +167,23 @@ func (p *OnDemandTLSPolicy) RefuseOwned(domains []string) *OnDemandTLSPolicy {
 	return p
 }
 
+// RefuseSandboxPreviews never issues for a sandbox's host on a preview domain
+// covers reports: every sandbox is a new name, and one each would use up the
+// registered domain's weekly budget. Other names below the domain are decided
+// as ever.
+func (p *OnDemandTLSPolicy) RefuseSandboxPreviews(covers func(host string) bool) *OnDemandTLSPolicy {
+	p.previewDomain = covers
+	return p
+}
+
+func (p *OnDemandTLSPolicy) sandboxPreview(host string) bool {
+	if p.previewDomain == nil {
+		return false
+	}
+	_, _, _, ok := api.SplitSandboxPreviewHost(host)
+	return ok && p.previewDomain(host)
+}
+
 func (p *OnDemandTLSPolicy) ownsHost(host string) bool {
 	for _, d := range p.owned {
 		if host == d || strings.HasSuffix(host, "."+d) {
@@ -183,6 +205,9 @@ func (p *OnDemandTLSPolicy) Decide(ctx context.Context, rawHost string) (bool, s
 	}
 	if p.ownsHost(host) {
 		return false, OnDemandTLSDenyPlatform
+	}
+	if p.sandboxPreview(host) {
+		return false, OnDemandTLSDenySandboxPreview
 	}
 	if p.store == nil {
 		return false, OnDemandTLSDenyError

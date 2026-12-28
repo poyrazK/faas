@@ -236,6 +236,9 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 	if c.RunID != "" || c.Queued > 0 {
 		out.State = api.AgentConversationWorking
 	}
+	if c.WaitsApproval {
+		out.WaitingFor = api.AgentConversationWaitsApproval
+	}
 	if !c.LastMessageAt.IsZero() {
 		out.LastMessageAt = &c.LastMessageAt
 	}
@@ -247,7 +250,7 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 
 func messageJSON(m agentstore.Message) api.AgentConversationMessage {
 	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated,
-		ReplyTo: m.ReplyTo, RunID: m.RunID, CreatedAt: m.CreatedAt}
+		ReplyTo: m.ReplyTo, RunID: m.RunID, Question: m.Question, CreatedAt: m.CreatedAt}
 	switch {
 	case m.ErrorCode != "" && m.ErrorCode != agentstore.StateCancelled:
 		out.Error = &api.AgentRunOutcome{Code: m.ErrorCode, Message: refusedMessages[m.ErrorCode]}
@@ -271,6 +274,7 @@ var refusedMessages = map[string]string{
 	"customer_limit_reached": "the tenant reached one of its limits before the message's turn came",
 	"connection_required":    "the tenant has not connected an account the agent works on",
 	"spend_held":             "the tenant reached its spend cap or has an overdue invoice",
+	"payment_required":       "the tenant used its free runs and has no saved card or approval",
 	"starts_paused":          "the tenant's new runs are paused",
 	"files_missing":          "the files the tenant sent are gone",
 	"checkout_unavailable":   "the GitHub installation of the conversation's repository is gone",

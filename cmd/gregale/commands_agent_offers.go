@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|key list|key delete|page get|page set|schedule list|schedule delete> [args]"
+	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|key list|key delete|page get|page set|signup list|signup approve|signup hold|schedule list|schedule delete> [args]"
 	// agentOfferNone clears an optional limit.
 	agentOfferNone = "none"
 	// agentOfferSchemaMaxBytes stops a wrong file before it is sent; the API
@@ -45,20 +45,24 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"get":  {args: 1, run: agentOfferGet, usage: "get <agent>"},
 	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "chat-pricing", "chat-messages-max", "connect"},
 		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--chat-pricing message|conversation] [--chat-messages-max N] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
-	"delete":          {args: 1, run: agentOfferDelete, usage: "delete <agent>"},
-	"plans":           {need: []string{"plan"}, run: agentOfferPlans, usage: "plan list --plan NAME"},
-	"plan-set":        {args: 1, need: []string{"plan"}, optional: []string{"included-runs", "max-runs-per-day", "max-concurrent"}, run: agentOfferPlanSet, usage: "plan set <agent> --plan NAME [--included-runs N] [--max-runs-per-day N|none] [--max-concurrent N|none]"},
-	"plan-delete":     {args: 1, need: []string{"plan"}, run: agentOfferPlanDelete, usage: "plan delete <agent> --plan NAME"},
-	"limits":          {optional: []string{"tenant"}, run: agentOfferLimits, usage: "limits get [--tenant UUID]"},
-	"limits-set":      {optional: []string{"tenant", "monthly-spend", "starts"}, run: agentOfferLimitsSet, usage: "limits set [--tenant UUID] [--monthly-spend USD|none] [--starts on|paused]"},
-	"link-create":     {need: []string{"tenant"}, optional: []string{"allow", "seller-name"}, run: agentOfferLinkCreate, usage: "link create --tenant UUID [--allow run,approve,keys,connect] [--seller-name NAME]"},
-	"link-revoke":     {need: []string{"tenant"}, run: agentOfferLinkRevoke, usage: "link revoke --tenant UUID"},
-	"charges":         {need: []string{"tenant"}, optional: []string{"month", "before", "limit"}, run: agentOfferCharges, usage: "charge list --tenant UUID [--month YYYY-MM] [--limit N] [--before RUN_ID]"},
-	"charge-waive":    {args: 1, need: []string{"tenant", "reason"}, run: agentOfferChargeWaive, usage: "charge waive <run-id> --tenant UUID --reason TEXT"},
-	"keys":            {need: []string{"tenant"}, run: agentOfferKeys, usage: "key list --tenant UUID"},
-	"key-delete":      {args: 1, need: []string{"tenant"}, run: agentOfferKeyDelete, usage: "key delete <provider> --tenant UUID"},
-	"page":            {run: agentOfferPage, usage: "page get"},
-	"page-set":        {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo"}, run: agentOfferPageSet, usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] (none clears a field)"},
+	"delete":       {args: 1, run: agentOfferDelete, usage: "delete <agent>"},
+	"plans":        {need: []string{"plan"}, run: agentOfferPlans, usage: "plan list --plan NAME"},
+	"plan-set":     {args: 1, need: []string{"plan"}, optional: []string{"included-runs", "max-runs-per-day", "max-concurrent"}, run: agentOfferPlanSet, usage: "plan set <agent> --plan NAME [--included-runs N] [--max-runs-per-day N|none] [--max-concurrent N|none]"},
+	"plan-delete":  {args: 1, need: []string{"plan"}, run: agentOfferPlanDelete, usage: "plan delete <agent> --plan NAME"},
+	"limits":       {optional: []string{"tenant"}, run: agentOfferLimits, usage: "limits get [--tenant UUID]"},
+	"limits-set":   {optional: []string{"tenant", "monthly-spend", "starts"}, run: agentOfferLimitsSet, usage: "limits set [--tenant UUID] [--monthly-spend USD|none] [--starts on|paused]"},
+	"link-create":  {need: []string{"tenant"}, optional: []string{"allow", "seller-name"}, run: agentOfferLinkCreate, usage: "link create --tenant UUID [--allow run,approve,keys,connect] [--seller-name NAME]"},
+	"link-revoke":  {need: []string{"tenant"}, run: agentOfferLinkRevoke, usage: "link revoke --tenant UUID"},
+	"charges":      {need: []string{"tenant"}, optional: []string{"month", "before", "limit"}, run: agentOfferCharges, usage: "charge list --tenant UUID [--month YYYY-MM] [--limit N] [--before RUN_ID]"},
+	"charge-waive": {args: 1, need: []string{"tenant", "reason"}, run: agentOfferChargeWaive, usage: "charge waive <run-id> --tenant UUID --reason TEXT"},
+	"keys":         {need: []string{"tenant"}, run: agentOfferKeys, usage: "key list --tenant UUID"},
+	"key-delete":   {args: 1, need: []string{"tenant"}, run: agentOfferKeyDelete, usage: "key delete <provider> --tenant UUID"},
+	"page":         {run: agentOfferPage, usage: "page get"},
+	"page-set": {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo", "public-name", "signup-plan", "signups-per-day", "auth-app"}, run: agentOfferPageSet,
+		usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] [--public-name NAME --signup-plan PLAN] [--signups-per-day N] [--auth-app NAME] (none clears a field; --public-name none stops sign-ups)"},
+	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved|held]"},
+	"signup-approve":  {args: 1, run: agentOfferSignupApprove, usage: "signup approve <tenant-id>"},
+	"signup-hold":     {args: 1, run: agentOfferSignupHold, usage: "signup hold <tenant-id>"},
 	"schedules":       {need: []string{"tenant"}, run: agentOfferSchedules, usage: "schedule list --tenant UUID"},
 	"schedule-delete": {args: 1, need: []string{"tenant"}, run: agentOfferScheduleDelete, usage: "schedule delete <schedule-id> --tenant UUID"},
 }
@@ -81,6 +85,8 @@ type agentOfferFlags struct {
 	chatMessagesMax                                  int
 	connect                                          connectFlag
 	homeURL, accentColor, domain, logo               string
+	publicName, signupPlan, standing, authApp        string
+	signupsPerDay                                    int
 	set                                              map[string]bool
 }
 
@@ -117,6 +123,11 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.accentColor, "accent-color", "", "color of the page's buttons (#rrggbb), or none")
 	fs.StringVar(&f.domain, "domain", "", "verified custom domain that serves only the page, or none")
 	fs.StringVar(&f.logo, "logo", "", "PNG or JPEG file, or none")
+	fs.StringVar(&f.publicName, "public-name", "", "name of the public page where strangers sign up, or none to stop sign-ups")
+	fs.StringVar(&f.signupPlan, "signup-plan", "", "tenant plan new customers start on; the page lists its agents")
+	fs.IntVar(&f.signupsPerDay, "signups-per-day", 0, "new customers the page takes in one UTC day")
+	fs.StringVar(&f.authApp, "auth-app", "", "Gregale Auth app people may sign in with too, or none")
+	fs.StringVar(&f.standing, "standing", "", "only customers in this state: trial, card, approved or held")
 	fs.StringVar(&f.reason, "reason", "", "why the charge is waived")
 }
 
@@ -518,7 +529,7 @@ func agentOfferPage(ctx context.Context, c *Client, _ *agentOfferFlags) (any, er
 // agentOfferPageSet changes the fields given and keeps the others.
 func agentOfferPageSet(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	if len(f.set) == 0 {
-		return nil, errors.New("give at least one of --seller-name, --home-url, --accent-color, --domain and --logo")
+		return nil, errors.New("give at least one of --seller-name, --home-url, --accent-color, --domain, --logo, --public-name, --signup-plan, --signups-per-day and --auth-app")
 	}
 	var logo []byte
 	if f.set["logo"] && f.logo != agentOfferNone {
@@ -532,8 +543,11 @@ func agentOfferPageSet(ctx context.Context, c *Client, f *agentOfferFlags) (any,
 	if err != nil {
 		return nil, err
 	}
-	req := api.AgentSellerPageRequest{SellerName: page.SellerName, HomeURL: page.HomeURL, AccentColor: page.AccentColor, Domain: page.Domain}
-	changed := false
+	req := api.AgentSellerPageRequest{SellerName: page.SellerName, HomeURL: page.HomeURL, AccentColor: page.AccentColor, Domain: page.Domain, Public: page.Public}
+	changed, err := agentOfferPublicPage(ctx, c, f, &req)
+	if err != nil {
+		return nil, err
+	}
 	for name, field := range map[string]struct{ from, to *string }{"seller-name": {&f.sellerName, &req.SellerName}, "home-url": {&f.homeURL, &req.HomeURL},
 		"accent-color": {&f.accentColor, &req.AccentColor}, "domain": {&f.domain, &req.Domain}} {
 		if !f.set[name] {
@@ -555,6 +569,60 @@ func agentOfferPageSet(ctx context.Context, c *Client, f *agentOfferFlags) (any,
 		return page, c.PutAgentSellerPageLogo(ctx, logo)
 	}
 	return page, c.DeleteAgentSellerPageLogo(ctx)
+}
+
+// agentOfferPublicPage changes the public part of the page the flags name.
+func agentOfferPublicPage(ctx context.Context, c *Client, f *agentOfferFlags, req *api.AgentSellerPageRequest) (bool, error) {
+	if !f.set["public-name"] && !f.set["signup-plan"] && !f.set["signups-per-day"] && !f.set["auth-app"] {
+		return false, nil
+	}
+	if f.publicName == agentOfferNone {
+		if f.set["signup-plan"] || f.set["signups-per-day"] || f.set["auth-app"] {
+			return false, errors.New("--public-name none stops sign-ups, so it takes no --signup-plan, --signups-per-day or --auth-app")
+		}
+		req.Public = nil
+		return true, nil
+	}
+	public := api.AgentPublicPageSettings{}
+	if req.Public != nil {
+		public = *req.Public
+	}
+	if f.set["public-name"] {
+		public.Slug = strings.TrimSpace(f.publicName)
+	}
+	if f.set["signups-per-day"] {
+		public.SignupsPerDay = f.signupsPerDay
+	}
+	if f.set["auth-app"] {
+		if public.AuthApp = strings.TrimSpace(f.authApp); public.AuthApp == agentOfferNone {
+			public.AuthApp = ""
+		}
+	}
+	if f.set["signup-plan"] {
+		plan, err := findTenantPlan(ctx, c, f.signupPlan)
+		if err != nil {
+			return false, err
+		}
+		public.SignupPlanID = plan.ID
+	}
+	if public.Slug == "" || public.SignupPlanID == "" {
+		return false, errors.New("a public page needs --public-name and --signup-plan")
+	}
+	req.Public = &public
+	return true, nil
+}
+
+func agentOfferSignups(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.ListAgentSignups(ctx, f.standing)
+}
+
+func agentOfferSignupApprove(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return agentOfferDone{OK: true, Message: "Approved. The customer can start paid runs now."}, c.SetTenantAgentStanding(ctx, f.arg, api.AgentStandingApproved)
+}
+
+func agentOfferSignupHold(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return agentOfferDone{OK: true, Message: "The customer can start only free runs now. Runs already started continue."},
+		c.SetTenantAgentStanding(ctx, f.arg, api.AgentStandingHeld)
 }
 
 func readAgentPageLogo(path string) ([]byte, error) {
@@ -591,6 +659,24 @@ func printAgentPage(tw io.Writer, p api.AgentSellerPage) {
 	}
 	_, _ = fmt.Fprintf(tw, "Page\t%s\nSeller name\t%s\nYour page\t%s\nColor\t%s\nLogo\t%s\nDomain\t%s\n", p.URL, dashIfEmpty(terminalSafe(p.SellerName)),
 		dashIfEmpty(p.HomeURL), dashIfEmpty(p.AccentColor), yesNo(p.HasLogo), domain)
+	if p.Public != nil {
+		_, _ = fmt.Fprintf(tw, "Public page\t%s\nSign-up plan\t%s\nNew customers a day\t%d\n", p.PublicURL, p.Public.SignupPlanID, p.Public.SignupsPerDay)
+		if p.Public.AuthApp != "" {
+			_, _ = fmt.Fprintf(tw, "Sign in with\temail, or Auth app %s (its --redirect-urls must allow the public page)\n", p.Public.AuthApp)
+		}
+	} else if p.PublicURL != "" {
+		_, _ = fmt.Fprintf(tw, "Public page\t%s (takes no new customers)\n", p.PublicURL)
+	}
+	for _, warning := range p.Warnings {
+		_, _ = fmt.Fprintf(tw, "Warning\t%s\n", terminalSafe(warning.Message))
+	}
+}
+
+func printAgentSignups(tw io.Writer, items []api.AgentSignup) {
+	_, _ = fmt.Fprintln(tw, "TENANT\tCUSTOMER\tSTANDING\tSTATUS\tSIGNED UP")
+	for _, c := range items {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.TenantID, terminalSafe(terminalSafeLine(c.Name, 60)), c.Standing, c.Status, c.CreatedAt.UTC().Format(time.RFC3339))
+	}
 }
 
 func printAgentSchedules(tw io.Writer, items []api.CustomerAgentSchedule) {
@@ -650,6 +736,8 @@ func printAgentOffers(w io.Writer, out any) error {
 		printAgentRunCharges(tw, api.BillingCurrency, []api.AgentRunCharge{v})
 	case api.AgentSellerPage:
 		printAgentPage(tw, v)
+	case api.AgentSignupList:
+		printAgentSignups(tw, v.Items)
 	case api.CustomerAgentScheduleList:
 		printAgentSchedules(tw, v.Items)
 	case api.AgentModelKeyList:

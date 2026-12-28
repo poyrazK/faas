@@ -71,6 +71,15 @@ func (h *Handler) addressRules(acct state.Account, allow, deny []string, proxied
 	if !api.SandboxEgressAddressRules[acct.Plan.PlanIndex()] {
 		return api.ErrAgentLimit(acct.Plan, "SandboxEgressAddressRules", 0, 1)
 	}
+	if n := api.SandboxEgressUDPRules(allow); n > 0 {
+		if !h.EgressUDPRules {
+			return api.ErrSandboxUnsupported("network.allow", "egress rules that open UDP are not on for this control plane yet")
+		}
+		if n > api.SandboxEgressUDPRulesMax {
+			return api.ErrValidation(fmt.Sprintf("an egress policy opens UDP in at most %d rules; it has %d", api.SandboxEgressUDPRulesMax, n)).
+				WithLimit(int64(api.SandboxEgressUDPRulesMax), int64(n))
+		}
+	}
 	if proxied && extendedAllow {
 		return api.ErrValidation("a session with network.egress_proxy reaches ports 80 and 443 through its proxy only; " +
 			"remove the allow rules that name a port or an address range, or start the session without the proxy")

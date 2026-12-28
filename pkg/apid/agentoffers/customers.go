@@ -583,6 +583,9 @@ func (c customer) startProblem(ctx context.Context, err error) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeAgentStartsPaused, "Agent runs paused", "new runs are paused; runs already started continue")
 	case errors.Is(err, agentstore.ErrTenantSpendHeld):
 		return api.NewProblem(http.StatusPaymentRequired, api.CodeAgentSpendHeld, "Spending on hold", "you reached your spend cap or have an overdue invoice")
+	case errors.Is(err, agentstore.ErrCustomerPaymentRequired):
+		return api.NewProblem(http.StatusPaymentRequired, api.CodeAgentPaymentRequired, "Payment needed",
+			"you have no free runs left; paid runs start when you save a card or the seller approves you")
 	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantInactive, "Account not active", "your account is suspended")
 	case errors.Is(err, agentstore.ErrCustomerFilesOff):
