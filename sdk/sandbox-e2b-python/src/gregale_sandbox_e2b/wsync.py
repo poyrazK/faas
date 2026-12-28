@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Protocol, Sequence, Set, Tuple, Union
 
 STAGING_PREFIX = ".gregale-sync-"
-DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
+DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store", ".gregale-workspace"]
 MAX_PATTERNS = 4096
 MAX_PATTERN_BYTES = 1024
 #: A rebased line: a pattern under its directory's (escaped) path and "/**/".
