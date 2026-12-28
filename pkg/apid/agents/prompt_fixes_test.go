@@ -37,7 +37,9 @@ type promptFixStore struct {
 	cancelled  int
 }
 
-func (f *promptFixStore) RunInputUntrusted(context.Context, string, string) (bool, error) { return true, nil }
+func (f *promptFixStore) RunInputUntrusted(context.Context, string, string) (bool, error) {
+	return true, nil
+}
 func (f *promptFixStore) AdmitDevRun(context.Context, agentstore.Admission, agentstore.DeployTarget, agentstore.DeployedAgent) (agentstore.Run, error) {
 	return agentstore.Run{}, errors.New("unused")
 }
