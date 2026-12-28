@@ -73,7 +73,7 @@ func TestAgentTrace(t *testing.T) {
 		}
 	}
 	requests = nil
-	for _, args := range []string{"", "list x", "list --limit 101", "get", "delete", "stats --days 91", "settings --record-content maybe"} {
+	for _, args := range []string{"unknown", "list x", "list --limit 101", "get", "delete", "stats --days 91", "settings --record-content maybe"} {
 		if code, _ := runAgentRuns(t, append([]string{"agent", "trace"}, strings.Fields(args)...)...); code == 0 || len(requests) != 0 {
 			t.Errorf("%s: exit %d, requests %q", args, code, requests)
 		}
