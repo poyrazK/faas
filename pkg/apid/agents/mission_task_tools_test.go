@@ -158,9 +158,12 @@ func newWorkerFixture(t *testing.T) *taskFixture {
 		return state.Account{ID: id, Plan: api.PlanPro}, true, nil
 	}
 	if _, _, err := f.store.CreateAgent(t.Context(), callbackAccount, reviewer, "", agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"},
-		PromptTemplate: "Review.", TimeoutSec: 300}, 10); err != nil {
+		PromptTemplate: "Review.", TimeoutSec: 300, Fanout: &api.AgentFanout{Count: 2, Pick: api.AgentFanoutPickCheapest}}, 10); err != nil {
 		t.Fatal(err)
 	}
+	// One run holds a task's claim, so a worker's runs do not fan out
+	// (ADR-20261224162000 §5).
+	f.store.WithRunFanout(func(string, api.Plan) bool { return true })
 	return f
 }
 
@@ -459,6 +462,32 @@ func TestMissionModelCallsStopAtTheBudget(t *testing.T) {
 	}
 	f.do(t, owner, "POST", "./cancel", nil, 200, nil)
 	want("cancelled", api.CodeAgentMissionClosed)
+}
+
+// adr: 20261224162000 — a mission's thread starts the run that fans out, and
+// the model calls are its members'.
+func TestMissionStopReachesTheMembersOfAFanout(t *testing.T) {
+	f := newWorkerFixture(t)
+	if _, _, err := f.store.AdmitRun(t.Context(), agentstore.Admission{AccountID: callbackAccount, Agent: reviewer, Trigger: "api",
+		Limits: agentstore.PlanLimits(api.PlanPro), Fanout: &api.AgentFanout{Count: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	var parent, member string
+	if err := f.pool.QueryRow(t.Context(), `SELECT fanout_run_id::text, run_id::text FROM agent_run_fanout_members LIMIT 1`).Scan(&parent, &member); err != nil {
+		t.Fatal(err)
+	}
+	f.sql(t, `INSERT INTO agent_mission_work(mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, units, refs, issued_at, state, created_at)
+		VALUES ($1, 'run', $2, 'thread', 'call', $3, 'app', 0, 1, ARRAY[$4::text], now(), 'started', now())`, f.mission, eventEndpoint, eventApp, parent)
+	f.sql(t, `UPDATE agent_missions SET budget_reached_at=now() WHERE id=$1`, f.mission)
+	stops, err := outbound.NewPostgresMissionStops(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []string{parent, member} {
+		if code, err := stops.RunMissionStop(t.Context(), callbackAccount, run); err != nil || code != api.CodeAgentMissionBudgetReached {
+			t.Errorf("run %s: %q %v", run, code, err)
+		}
+	}
 }
 
 // What the gateway recorded decides whether a stopped run costs an attempt,

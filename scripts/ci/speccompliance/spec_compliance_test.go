@@ -3475,6 +3475,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "store.go"),
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
+		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3486,6 +3487,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"Options":                       "WorkflowAgentSessionOptions",
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
+		"AgentRunFanout":                "HostedAgentRunFanout",
+		"AgentRunFanoutCandidate":       "HostedAgentRunFanoutCandidate",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",
