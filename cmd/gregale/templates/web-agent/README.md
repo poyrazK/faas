@@ -178,6 +178,76 @@ To disconnect, run `gregale env unset --app <slug> SLACK_BOT_TOKEN --restart`, o
 the same with `DISCORD_PUBLIC_KEY`, or set `"mcp": false` in `agent.json` and
 deploy.
 
+## Let the agent change things on your server
+
+A tool in `tools.js` that books, cancels or refunds needs `approve: true`. The
+chat shows its `title` and every value it was given, and the tool runs only
+after the visitor presses **Allow**.
+
+```js
+{
+  name: "cancel_order",
+  title: "Cancel this order?",
+  description: "Cancel one of the visitor's orders that has not shipped.",
+  input_schema: { type: "object", properties: { order: { type: "string" } }, required: ["order"], additionalProperties: false },
+  signedIn: true,
+  approve: true,
+  run: async ({ order }, { user, key }) => cancelOrder(order, { owner: user.id, idempotencyKey: key }),
+}
+```
+
+- **Check that it is theirs.** Approval proves that the visitor said yes, not
+  that the order belongs to them. Use `signedIn: true` and `user.id`.
+- **Pass `key` on** as an idempotency key. A browser can send an approval twice,
+  and the key is then the same.
+- These tools work in the website's chat only. Slack, Discord and MCP have
+  no button to approve with, so they are not offered there.
+
+## Hand a chat over to a person
+
+```sh
+gregale agent connect handoff                  # to your account's email address
+gregale agent connect handoff --to '#support'  # to a Slack channel
+gregale agent connect handoff --to help@example.com --from agent@example.com
+```
+
+When the agent cannot help, or a visitor asks for a person, it asks for their
+email address and shows what it will send. Once they allow it, your team gets
+the chat, and answering an email goes straight to the visitor.
+
+- Slack needs `gregale agent connect slack` first. Invite the agent to the
+  channel, or it cannot post there.
+- Email needs a plan with Gregale email. Another address than your account's
+  own needs a sender on a domain you verified (`gregale email`).
+- Your team gets at most 20 chats an hour (`handoffsPerHour`), 3 of them from one
+  visitor (`handoffsPerVisitor`).
+- The address is what the visitor typed. Do not treat it as proof of who they
+  are.
+
+To stop, run `gregale env unset --app <slug> AGENT_HANDOFF_TO --restart`.
+
+## See what it could not answer
+
+```sh
+gregale agent connect questions   # once
+gregale agent questions
+```
+
+The first command makes the agent save what visitors ask in the chat, in a
+private bucket of your app. The second lists the questions it could not
+answer; `--all` shows the others and the answers too. Add what is missing to a
+file in `knowledge/` and deploy.
+
+- It is off until you turn it on. While it is on, the chat says that it is
+  saved. Mention it in your privacy policy as well.
+- A daily cron deletes everything before it is 30 days old.
+- Visitors may write personal data into a chat, so treat the bucket as such.
+  Chats in Slack and Discord, and calls over MCP, are not saved.
+- Your own interface shows no such notice: show `notice` from `/config.json`.
+
+To stop, run `gregale env unset --app <slug> AGENT_SAVE_QUESTIONS --restart`.
+What was saved is still deleted on time, as long as the cron stays.
+
 ## Make it yours
 
 | File | What it holds |
@@ -202,7 +272,7 @@ files are the agent's code: change one, and updates ask you to move your change
 over by hand.
 
 Everything in `agent.md` and `knowledge/` can reach a visitor. Keep secrets
-out, and keep the tools in `tools.js` read-only.
+out, and give every tool in `tools.js` that changes something `approve: true`.
 
 **Another model.** `model` in `agent.json` names a Claude model. A model that
 Gregale supplies needs no key: `gregale ai model list` shows them, and
@@ -223,7 +293,8 @@ app and streams Server-Sent Events:
 |---|---|
 | `text` | `{"text"}`: the next piece of the answer |
 | `tool` | `{"name"}`: the agent is running a tool |
-| `page_tools` | `{"state", "calls"}`: run these tools, then continue (below) |
+| `page_tools` | `{"state", "calls"}`: run or approve these tools, then continue (below) |
+| `state` | `{"state"}`: keep this one if no `done` or `page_tools` follows; it knows what was done |
 | `done` | `{"state"}`: send it back with the next message |
 | `error` | `{"code", "message"}`: the message is safe to show |
 
@@ -241,6 +312,10 @@ same answer with a second request:
 ```json
 {"state": "...", "results": [{"id": "...", "content": "...", "is_error": false}]}
 ```
+
+A call with `"approve": true` runs on the server. Show the person its `title` and
+`input`, and answer with `{"id": "...", "approved": true}` only if they agree.
+Anything else counts as no.
 
 A backend that calls this route is one visitor to the app: all its users share
 one address and one set of limits. Send `user_token` with each request, a token

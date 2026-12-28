@@ -40,6 +40,7 @@ type sandboxAPI struct {
 	resumes      []api.ResumeSandboxRequest
 	refuseResume bool
 	pauses       []api.PauseSandboxRequest
+	updates      []api.UpdateSandboxRequest
 	dataAuth     []string
 	statsReads   int
 	// execAnswer, when set, answers foreground execs instead of "hello".
@@ -190,6 +191,11 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
 			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
+	case op == "" && r.Method == http.MethodPatch:
+		var req api.UpdateSandboxRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.updates = append(f.updates, req)
+		_ = json.NewEncoder(w).Encode(f.session(id))
 	case op == "/pause":
 		var req api.PauseSandboxRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -959,6 +965,20 @@ func TestSandboxFileRangeTool(t *testing.T) {
 	}
 	if len(f.execs) != 0 || len(f.dataAuth) != 6 {
 		t.Fatalf("got %d execs, %d data calls", len(f.execs), len(f.dataAuth))
+	}
+}
+
+// gregale_update_sandbox passes a paused retention on, 0 (the plan's) too
+// (ADR-20261227171500).
+func TestUpdateSandboxPausedRetention(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	callTool(t, ctx, cs, "gregale_update_sandbox", map[string]any{"sandbox_id": "sbx-paused", "paused_retention_s": 3153600000}, false)
+	callTool(t, ctx, cs, "gregale_update_sandbox", map[string]any{"sandbox_id": "sbx-paused", "paused_retention_s": 0}, false)
+	callTool(t, ctx, cs, "gregale_update_sandbox", map[string]any{"sandbox_id": "sbx-paused"}, true)
+	if len(f.updates) != 2 || f.updates[0].PausedRetentionS == nil || *f.updates[0].PausedRetentionS != 3153600000 ||
+		f.updates[1].PausedRetentionS == nil || *f.updates[1].PausedRetentionS != 0 {
+		t.Fatalf("updates = %+v", f.updates)
 	}
 }
 

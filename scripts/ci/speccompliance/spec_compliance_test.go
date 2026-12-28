@@ -728,6 +728,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
 	"GET /v1/sandboxes/{id}/egress/suggestion":                            true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"GET /v1/sandboxes/{id}/traffic":                                      true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG

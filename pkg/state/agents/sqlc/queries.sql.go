@@ -6513,6 +6513,34 @@ func (q *Queries) CancelWaitingBrowserRunItems(ctx context.Context, db DBTX, bat
 	return err
 }
 
+const capUnpaidPausedSandboxSessions = `-- name: CapUnpaidPausedSandboxSessions :execrows
+UPDATE sandbox_sessions sb SET expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
+  FROM accounts a
+ WHERE a.id=sb.account_id AND sb.state='paused'
+   AND (a.plan=ANY($2::text[]) OR a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL
+     OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org
+       AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))
+   AND sb.expires_at > now()+make_interval(secs=>$1::double precision)
+`
+
+type CapUnpaidPausedSandboxSessionsParams struct {
+	CapSeconds float64
+	Plans      []string
+}
+
+// ADR-20261227171500 §4: an account whose plan has no persistent sessions,
+// or that is blocked as in SandboxAccountBlocked (its organization too),
+// pays for no storage, so its paused sessions end at most cap_seconds from
+// when the sweep first sees it. A session already due
+// sooner keeps its end, and one capped is not moved again.
+func (q *Queries) CapUnpaidPausedSandboxSessions(ctx context.Context, db DBTX, arg CapUnpaidPausedSandboxSessionsParams) (int64, error) {
+	result, err := db.Exec(ctx, capUnpaidPausedSandboxSessions, arg.CapSeconds, arg.Plans)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const chargeSandboxSessionBudgets = `-- name: ChargeSandboxSessionBudgets :many
 WITH totals AS (
   SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, k.account_id,
@@ -8178,7 +8206,7 @@ func (q *Queries) ClaimSandboxCachePolicy(ctx context.Context, db DBTX, accountI
 const claimSandboxDesktopRun = `-- name: ClaimSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), updated_at = now()
  WHERE r.id = (SELECT p.id FROM sandbox_desktop_runs p
-   WHERE p.state IN ('queued', 'thinking')
+   WHERE p.state IN ('queued', 'thinking') AND p.ending IS NULL
    AND (p.claimed_at IS NULL OR p.claimed_at < now() - make_interval(secs => $1::integer))
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
@@ -8186,7 +8214,7 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
   coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
   r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
-  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason, coalesce(r.files_mode, '')::text AS files_mode
 `
 
 type ClaimSandboxDesktopRunRow struct {
@@ -8212,6 +8240,7 @@ type ClaimSandboxDesktopRunRow struct {
 	SkipAnswer       bool
 	ReplayStopStep   int32
 	ReplayStopReason string
+	FilesMode        string
 }
 
 // outboundd's worker claims the run that has waited longest for the model:
@@ -8243,6 +8272,7 @@ func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec 
 		&i.SkipAnswer,
 		&i.ReplayStopStep,
 		&i.ReplayStopReason,
+		&i.FilesMode,
 	)
 	return i, err
 }
@@ -12951,6 +12981,35 @@ func (q *Queries) EndAgentMissionTaskClaim(ctx context.Context, db DBTX, arg End
 	return err
 }
 
+const endHeldSandboxDesktopRun = `-- name: EndHeldSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
+  answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  files = $1::jsonb, files_left_out = $2::integer, files_error = $3::text
+ WHERE id = $4::text::uuid AND state = 'acting' AND ending IS NOT NULL
+RETURNING session_id::text AS session_id
+`
+
+type EndHeldSandboxDesktopRunParams struct {
+	Files        []byte
+	FilesLeftOut int32
+	FilesError   pgtype.Text
+	RunID        string
+}
+
+// ...and agentd ends it as ending says, with the files it stored or why it
+// stored none.
+func (q *Queries) EndHeldSandboxDesktopRun(ctx context.Context, db DBTX, arg EndHeldSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, endHeldSandboxDesktopRun,
+		arg.Files,
+		arg.FilesLeftOut,
+		arg.FilesError,
+		arg.RunID,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
 const endOpenSandboxActions = `-- name: EndOpenSandboxActions :one
 WITH ended AS (
   UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
@@ -13702,6 +13761,44 @@ func (q *Queries) ExpiredCustomerFiles(ctx context.Context, db DBTX) (ExpiredCus
 	return i, err
 }
 
+const expiredSandboxDesktopRunFiles = `-- name: ExpiredSandboxDesktopRunFiles :many
+SELECT id::text AS id, files FROM sandbox_desktop_runs
+ WHERE files IS NOT NULL AND files_deleted_at IS NULL
+ AND finished_at < now() - make_interval(secs => $1::integer)
+ ORDER BY finished_at LIMIT $2::integer
+`
+
+type ExpiredSandboxDesktopRunFilesParams struct {
+	RetentionS int32
+	MaxRows    int32
+}
+
+type ExpiredSandboxDesktopRunFilesRow struct {
+	ID    string
+	Files []byte
+}
+
+// Runs whose kept files are past retention_s, for agentd's sweep to delete.
+func (q *Queries) ExpiredSandboxDesktopRunFiles(ctx context.Context, db DBTX, arg ExpiredSandboxDesktopRunFilesParams) ([]ExpiredSandboxDesktopRunFilesRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxDesktopRunFiles, arg.RetentionS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxDesktopRunFilesRow{}
+	for rows.Next() {
+		var i ExpiredSandboxDesktopRunFilesRow
+		if err := rows.Scan(&i.ID, &i.Files); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
 SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -13841,7 +13938,7 @@ func (q *Queries) ExtendConversationWorkspaces(ctx context.Context, db DBTX, arg
 const failActingSandboxDesktopRun = `-- name: FailActingSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_at = now(),
   error_code = $1::text, error_detail = $2::text
- WHERE id = $3::text::uuid AND state IN ('acting', 'waiting_for_person')
+ WHERE id = $3::text::uuid AND state IN ('acting', 'waiting_for_person') AND ending IS NULL
 RETURNING session_id::text AS session_id
 `
 
@@ -14076,10 +14173,13 @@ func (q *Queries) FailSandboxCheckpoints(ctx context.Context, db DBTX, arg FailS
 }
 
 const failSandboxDesktopRunsOfEndedSessions = `-- name: FailSandboxDesktopRunsOfEndedSessions :many
-UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
-  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the session ended before the run did'
+UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed'), finished_at = now(), updated_at = now(),
+  claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
+  error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
+  error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
- WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
+ WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
  AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
 RETURNING r.id::text AS id, r.session_id::text AS session_id
 `
@@ -14089,7 +14189,9 @@ type FailSandboxDesktopRunsOfEndedSessionsRow struct {
 	SessionID string
 }
 
-// Active runs whose session ended fail (§2).
+// Active runs whose session ended fail (§2). One that was only having its
+// files stored (amendment 8) ends as it was to, without them; so does one an
+// agentd from before that amendment sent back to the model.
 func (q *Queries) FailSandboxDesktopRunsOfEndedSessions(ctx context.Context, db DBTX) ([]FailSandboxDesktopRunsOfEndedSessionsRow, error) {
 	rows, err := db.Query(ctx, failSandboxDesktopRunsOfEndedSessions)
 	if err != nil {
@@ -17749,7 +17851,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 
 const getSandboxSession = `-- name: GetSandboxSession :one
 SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,coalesce(paused_retention_sec, 0)::bigint AS paused_retention_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -17794,6 +17896,7 @@ type GetSandboxSessionRow struct {
 	State                       string
 	IdleTimeoutSec              int32
 	LifetimeSec                 int32
+	PausedRetentionSec          int64
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
 	OutcomeCode                 pgtype.Text
@@ -17868,6 +17971,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.State,
 		&i.IdleTimeoutSec,
 		&i.LifetimeSec,
+		&i.PausedRetentionSec,
 		&i.ExpiresAt,
 		&i.Labels,
 		&i.OutcomeCode,
@@ -18789,6 +18893,67 @@ type HastenStatementInvoiceSyncParams struct {
 func (q *Queries) HastenStatementInvoiceSync(ctx context.Context, db DBTX, arg HastenStatementInvoiceSyncParams) error {
 	_, err := db.Exec(ctx, hastenStatementInvoiceSync, arg.WaitSeconds, arg.ExportID)
 	return err
+}
+
+const holdEndingSandboxDesktopRun = `-- name: HoldEndingSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = $1::jsonb, updated_at = now(), claimed_at = NULL,
+  calls = r.calls + $2::integer, input_tokens = r.input_tokens + $3::bigint,
+  output_tokens = r.output_tokens + $4::bigint,
+  cache_read_tokens = r.cache_read_tokens + $5::bigint
+ FROM sandbox_sessions sb
+ WHERE r.id = $6::text::uuid AND r.state = 'thinking' AND r.claimed_at = $7::timestamptz
+ AND r.files_mode IS NOT NULL AND r.steps > 0 AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen')
+ AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id
+`
+
+type HoldEndingSandboxDesktopRunParams struct {
+	Ending          []byte
+	Calls           int32
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
+	RunID           string
+	ClaimedAt       pgtype.Timestamptz
+}
+
+// ADR-20261215080439 amendment 8: a claimed run with an output folder, whose
+// desktop is live, goes to agentd with how it ends and the last call's usage.
+// agentd stores the folder's files and ends the run with them.
+func (q *Queries) HoldEndingSandboxDesktopRun(ctx context.Context, db DBTX, arg HoldEndingSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, holdEndingSandboxDesktopRun,
+		arg.Ending,
+		arg.Calls,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.RunID,
+		arg.ClaimedAt,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
+const holdFailingSandboxDesktopRun = `-- name: HoldFailingSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = $1::jsonb, updated_at = now()
+ FROM sandbox_sessions sb
+ WHERE r.id = $2::text::uuid AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
+ AND r.files_mode IS NOT NULL AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id
+`
+
+type HoldFailingSandboxDesktopRunParams struct {
+	Ending []byte
+	RunID  string
+}
+
+// ...and so does a run agentd itself fails, while its desktop is live.
+func (q *Queries) HoldFailingSandboxDesktopRun(ctx context.Context, db DBTX, arg HoldFailingSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, holdFailingSandboxDesktopRun, arg.Ending, arg.RunID)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
 }
 
 const holdSandboxBrowserProfile = `-- name: HoldSandboxBrowserProfile :exec
@@ -22030,13 +22195,13 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status')) AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files')) AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN $1::text IN ('desktop_help_status', 'browser_help_status') THEN true
+ AND CASE WHEN $1::text IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files') THEN true
    WHEN $1::text = ANY($4::text[])
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
@@ -22071,7 +22236,8 @@ type InsertSandboxAPIActionRow struct {
 // pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
 // §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
 // desktop_help_status or browser_help_status, which a waiting run polls,
-// counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4). The count is checked in the same statement that takes the seq: two actions
+// counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4), and
+// neither does a run's desktop_run_files (amendment 8). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -22348,16 +22514,16 @@ func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
 
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer, files_mode)
 SELECT sb.id, sb.account_id, $1::text, $2::text,
   $3::text::uuid, $4::text, $5::jsonb,
   $6::integer, $7::jsonb, $8::text, $9::text,
   $10::text, $11::boolean, $12::text, $13::integer,
-  $14::jsonb, $15::boolean
+  $14::jsonb, $15::boolean, $16::text
  FROM sandbox_sessions sb
- WHERE sb.id = $16::text::uuid AND sb.account_id = $17::text::uuid
+ WHERE sb.id = $17::text::uuid AND sb.account_id = $18::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $18::integer
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $19::integer
 ON CONFLICT (session_id, idempotency_key) DO NOTHING
 RETURNING id::text AS id, created_at
 `
@@ -22378,6 +22544,7 @@ type InsertSandboxDesktopRunParams struct {
 	RecipeRevision   pgtype.Int4
 	Replay           []byte
 	SkipAnswer       bool
+	FilesMode        pgtype.Text
 	SessionID        string
 	AccountID        string
 	MaxRuns          int32
@@ -22410,6 +22577,7 @@ func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg Inse
 		arg.RecipeRevision,
 		arg.Replay,
 		arg.SkipAnswer,
+		arg.FilesMode,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxRuns,
@@ -22512,7 +22680,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -22523,7 +22691,9 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
   src.credentials_sealed,src.credentials_set,src.credentials,
-  $5::text::uuid, $6::text::uuid, $7::text
+  $5::text::uuid, $6::text::uuid,
+  -- A persistent fork keeps its source's paused retention (ADR-20261227171500 §3).
+  CASE WHEN $1::text='persistent' THEN src.paused_retention_sec END, $7::text
  FROM sandbox_sessions src WHERE src.id=$8::text::uuid AND src.account_id=$9::text::uuid
 RETURNING id::text AS id
 `
@@ -22569,7 +22739,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -22584,7 +22754,8 @@ SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, 
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$8::text::uuid,
-  $9::text::uuid, $10::boolean, $11::text
+  $9::text::uuid, $10::boolean,
+  CASE WHEN $2::text='persistent' THEN src.paused_retention_sec END, $11::text
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$6::text::uuid AND k.source_session_id=src.id
  WHERE src.id=$12::text::uuid AND src.account_id=$13::text::uuid
 RETURNING id::text AS id
@@ -22884,7 +23055,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name,paused_retention_sec)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -22905,7 +23076,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $51::text::uuid,$52::text,
   $53::text,$54::integer,
   $55::bytea,$56::text::uuid,$57::jsonb,
-  $58::text::uuid,$59::text::uuid,$60::integer,$61::text,$62::text)
+  $58::text::uuid,$59::text::uuid,$60::integer,$61::text,$62::text,$63::bigint)
 RETURNING id::text AS id
 `
 
@@ -22972,6 +23143,7 @@ type InsertSandboxSessionParams struct {
 	LifetimeSec                 pgtype.Int4
 	Name                        pgtype.Text
 	IdentityName                pgtype.Text
+	PausedRetentionSec          pgtype.Int8
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -23038,6 +23210,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.LifetimeSec,
 		arg.Name,
 		arg.IdentityName,
+		arg.PausedRetentionSec,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -23584,6 +23757,18 @@ func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAg
 	var conversation_id string
 	err := row.Scan(&conversation_id)
 	return conversation_id, err
+}
+
+const keepSandboxDesktopRunFilesInFolder = `-- name: KeepSandboxDesktopRunFilesInFolder :exec
+UPDATE sandbox_desktop_runs SET files_mode = 'folder', updated_at = now()
+ WHERE id = $1::text::uuid AND files_mode = 'downloads'
+`
+
+// agentd could not have the browser download into the output folder: the
+// run's next prompts no longer say that it does.
+func (q *Queries) KeepSandboxDesktopRunFilesInFolder(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, keepSandboxDesktopRunFilesInFolder, runID)
+	return err
 }
 
 const lastAgentRunToFollowUp = `-- name: LastAgentRunToFollowUp :one
@@ -27809,7 +27994,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -27856,6 +28042,10 @@ type ListSandboxDesktopRunsRow struct {
 	SkipAnswer       bool
 	ReplayStopStep   int32
 	ReplayStopReason string
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       string
+	FilesDeletedAt   pgtype.Timestamptz
 }
 
 // The account's session's runs, newest first.
@@ -27902,6 +28092,10 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.SkipAnswer,
 			&i.ReplayStopStep,
 			&i.ReplayStopReason,
+			&i.Files,
+			&i.FilesLeftOut,
+			&i.FilesError,
+			&i.FilesDeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -28629,7 +28823,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 
 const listSandboxSessions = `-- name: ListSandboxSessions :many
 SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,coalesce(paused_retention_sec, 0)::bigint AS paused_retention_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -28683,6 +28877,7 @@ type ListSandboxSessionsRow struct {
 	State                       string
 	IdleTimeoutSec              int32
 	LifetimeSec                 int32
+	PausedRetentionSec          int64
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
 	OutcomeCode                 pgtype.Text
@@ -28771,6 +28966,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.State,
 			&i.IdleTimeoutSec,
 			&i.LifetimeSec,
+			&i.PausedRetentionSec,
 			&i.ExpiresAt,
 			&i.Labels,
 			&i.OutcomeCode,
@@ -31582,6 +31778,55 @@ func (q *Queries) LockWaitingPromptFixReplay(ctx context.Context, db DBTX, arg L
 	return position, err
 }
 
+const lostSandboxDesktopRunFiles = `-- name: LostSandboxDesktopRunFiles :many
+SELECT r.id::text AS run_id, r.account_id::text AS account_id, r.session_id::text AS session_id, a.id::text AS action_id
+ FROM sandbox_desktop_runs r
+ JOIN sandbox_actions a ON a.session_id = r.session_id AND a.kind = 'desktop_run_files' AND a.args->>'text' = 'collect'
+ WHERE r.files_mode IS NOT NULL AND r.files IS NULL AND r.files_deleted_at IS NULL
+ AND (r.files_error IS NOT NULL OR r.state = 'cancelled')
+ AND r.finished_at < now() - make_interval(secs => $1::integer)
+ ORDER BY r.finished_at LIMIT $2::integer
+`
+
+type LostSandboxDesktopRunFilesParams struct {
+	AgeS    int32
+	MaxRows int32
+}
+
+type LostSandboxDesktopRunFilesRow struct {
+	RunID     string
+	AccountID string
+	SessionID string
+	ActionID  string
+}
+
+// Runs that ended age_s ago without the answer of the collect that was storing
+// their files: it may have stored some that no run lists.
+func (q *Queries) LostSandboxDesktopRunFiles(ctx context.Context, db DBTX, arg LostSandboxDesktopRunFilesParams) ([]LostSandboxDesktopRunFilesRow, error) {
+	rows, err := db.Query(ctx, lostSandboxDesktopRunFiles, arg.AgeS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LostSandboxDesktopRunFilesRow{}
+	for rows.Next() {
+		var i LostSandboxDesktopRunFilesRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.AccountID,
+			&i.SessionID,
+			&i.ActionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markAgentA2AAnswerDelivered = `-- name: MarkAgentA2AAnswerDelivered :exec
 UPDATE agent_handoffs SET a2a_delivered = $1 WHERE id = $2 AND a2a_delivered < $1 AND a2a_answered >= $1
 `
@@ -31982,6 +32227,15 @@ func (q *Queries) MarkSandboxCheckpointsReady(ctx context.Context, db DBTX) (int
 	return result.RowsAffected(), nil
 }
 
+const markSandboxDesktopRunFilesDeleted = `-- name: MarkSandboxDesktopRunFilesDeleted :exec
+UPDATE sandbox_desktop_runs SET files_deleted_at = now() WHERE id = $1::text::uuid AND files_mode IS NOT NULL
+`
+
+func (q *Queries) MarkSandboxDesktopRunFilesDeleted(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, markSandboxDesktopRunFilesDeleted, runID)
+	return err
+}
+
 const markSandboxForkCaptureUploaded = `-- name: MarkSandboxForkCaptureUploaded :execrows
 UPDATE sandbox_session_captures SET uploaded_at=now()
  WHERE id=$1::text::uuid AND uploaded_at IS NULL
@@ -32116,7 +32370,8 @@ WITH session AS (
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
   resume_requested_at=CASE WHEN $1::boolean AND sb.close_requested_at IS NULL THEN now() ELSE sb.resume_requested_at END,
   node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(secs=>$2::double precision), updated_at=now()
+  -- The session's own retention over its plan's (ADR-20261227171500).
+  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, $2::double precision)), updated_at=now()
  WHERE sb.id IN (SELECT session_id FROM capture)
 `
 
@@ -33492,7 +33747,8 @@ func (q *Queries) PauseCustomerSchedule(ctx context.Context, db DBTX, arg PauseC
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(days=>($1::integer[])[array_position($2::text[], a.plan)]),
+  expires_at=now()+CASE WHEN sb.paused_retention_sec IS NOT NULL THEN make_interval(secs=>sb.paused_retention_sec::double precision)
+    ELSE make_interval(days=>($1::integer[])[array_position($2::text[], a.plan)]) END,
   updated_at=now()
   FROM accounts a
  WHERE a.id=sb.account_id
@@ -33511,8 +33767,8 @@ type PauseExpiredPersistentSandboxSessionsParams struct {
 
 // A persistent session with a volume whose replica stopped renewing lost
 // its VM, not its files: it goes back to paused without a capture and
-// resumes cold from its volume (ADR-20261122132055 §4), kept for its plan's
-// paused retention. A running one's VM waits on its node for a reattach
+// resumes cold from its volume (ADR-20261122132055 §4), kept for its own
+// or its plan's paused retention. A running one's VM waits on its node for a reattach
 // until grace_seconds past its lease (§7), as in FailExpiredLiveSandboxSessions.
 // Run before FailExpiredLiveSandboxSessions.
 func (q *Queries) PauseExpiredPersistentSandboxSessions(ctx context.Context, db DBTX, arg PauseExpiredPersistentSandboxSessionsParams) (int64, error) {
@@ -33526,7 +33782,8 @@ func (q *Queries) PauseExpiredPersistentSandboxSessions(ctx context.Context, db 
 const pauseLostSandboxSession = `-- name: PauseLostSandboxSession :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
+  -- The session's own retention over its plan's (ADR-20261227171500).
+  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, $1::double precision)), updated_at=now()
  WHERE sb.id=$2::text::uuid AND sb.lease_token=$3::text
    AND sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing')
    AND EXISTS (SELECT 1 FROM sandbox_volumes v WHERE v.session_id=sb.id)
@@ -33686,6 +33943,29 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 	var g_port int32
 	err := row.Scan(&g_port)
 	return g_port, err
+}
+
+const pinPersistentSandboxImages = `-- name: PinPersistentSandboxImages :execrows
+UPDATE sandbox_sessions sb SET pinned_registry_rootfs_key=j.image_storage_key
+  FROM jobs j
+ WHERE sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing','paused') AND sb.image_job_id IS NOT NULL
+   AND sb.pinned_registry_rootfs_key IS NULL AND sb.pinned_template_rootfs_key IS NULL AND NOT sb.requires_app_read
+   AND j.id=sb.image_job_id AND j.account_id=sb.account_id AND j.image_ref=sb.image_ref AND j.status <> 'deleted'
+   AND j.image_materialization_status='ready' AND j.image_storage_key <> '' AND j.image_storage_key <> 'jobs/' || j.id::text || '.ext4'
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=j.image_storage_key AND r.state <> 'retained')
+`
+
+// ADR-20261227171500 §6: a persistent session keeps the prepared layer of its
+// image. A paused one does not hold its runner job against eviction, or paused
+// sessions could fill the account's image cache for years; the pin keeps the
+// layer alone. A running session does hold its job, so it is pinned before it
+// can pause. A job's own unversioned layer can be overwritten: not pinned.
+func (q *Queries) PinPersistentSandboxImages(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, pinPersistentSandboxImages)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const promoteAgentLocks = `-- name: PromoteAgentLocks :exec
@@ -39430,7 +39710,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE id = $1::text::uuid AND session_id = $2::text::uuid
  AND account_id = $3::text::uuid
@@ -39476,6 +39757,10 @@ type SandboxDesktopRunRow struct {
 	SkipAnswer       bool
 	ReplayStopStep   int32
 	ReplayStopReason string
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       string
+	FilesDeletedAt   pgtype.Timestamptz
 }
 
 // One run of the account's session.
@@ -39516,6 +39801,10 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.SkipAnswer,
 		&i.ReplayStopStep,
 		&i.ReplayStopReason,
+		&i.Files,
+		&i.FilesLeftOut,
+		&i.FilesError,
+		&i.FilesDeletedAt,
 	)
 	return i, err
 }
@@ -39546,6 +39835,17 @@ func (q *Queries) SandboxDesktopRunIDByKey(ctx context.Context, db DBTX, arg San
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const sandboxDesktopRunKeepsFiles = `-- name: SandboxDesktopRunKeepsFiles :one
+SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs WHERE id = $1::text::uuid AND files IS NOT NULL)::boolean AS keeps
+`
+
+func (q *Queries) SandboxDesktopRunKeepsFiles(ctx context.Context, db DBTX, runID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxDesktopRunKeepsFiles, runID)
+	var keeps bool
+	err := row.Scan(&keeps)
+	return keeps, err
 }
 
 const sandboxDesktopRunSteps = `-- name: SandboxDesktopRunSteps :many
@@ -39592,7 +39892,8 @@ func (q *Queries) SandboxDesktopRunSteps(ctx context.Context, db DBTX, runID str
 
 const sandboxDesktopRunsToAct = `-- name: SandboxDesktopRunsToAct :many
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results,
+  coalesce(r.files_mode, '')::text AS files_mode, (r.ending IS NOT NULL)::boolean AS ending
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY($1::text[]::uuid[])
@@ -39612,6 +39913,8 @@ type SandboxDesktopRunsToActRow struct {
 	View        string
 	Content     []byte
 	Results     []byte
+	FilesMode   string
+	Ending      bool
 }
 
 // agentd's runs to work for the sessions it holds: acting ones, and ones
@@ -39637,6 +39940,8 @@ func (q *Queries) SandboxDesktopRunsToAct(ctx context.Context, db DBTX, sessionI
 			&i.View,
 			&i.Content,
 			&i.Results,
+			&i.FilesMode,
+			&i.Ending,
 		); err != nil {
 			return nil, err
 		}
@@ -41662,7 +41967,7 @@ WITH step AS (
     acted_at = CASE WHEN $1::boolean THEN now() ELSE NULL END
    FROM sandbox_desktop_runs r
    WHERE s.run_id = r.id AND s.n = r.steps AND r.id = $3::text::uuid AND r.steps = $4::integer
-   AND r.state IN ('acting', 'waiting_for_person')
+   AND r.state IN ('acting', 'waiting_for_person') AND r.ending IS NULL
   RETURNING s.run_id)
 UPDATE sandbox_desktop_runs r SET updated_at = now(),
   state = CASE WHEN $1::boolean THEN 'thinking' ELSE r.state END,
@@ -42281,6 +42586,40 @@ func (q *Queries) SetSandboxBrowserProfileGeneration(ctx context.Context, db DBT
 		arg.RequiresAppRead,
 		arg.TenantID,
 		arg.ProfileID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSandboxPausedRetention = `-- name: SetSandboxPausedRetention :execrows
+UPDATE sandbox_sessions SET paused_retention_sec=$1::bigint,
+  expires_at=CASE WHEN state IN ('paused','resuming')
+    THEN now()+make_interval(secs=>coalesce($1::bigint, $2::bigint)::double precision)
+    ELSE expires_at END,
+  updated_at=now()
+ WHERE id=$3::text::uuid AND account_id=$4::text::uuid
+ AND kind='persistent' AND close_requested_at IS NULL AND state NOT IN ('closed','expired','failed')
+`
+
+type SetSandboxPausedRetentionParams struct {
+	PausedRetentionSec pgtype.Int8
+	PlanRetentionSec   int64
+	SessionID          string
+	AccountID          string
+}
+
+// How long a persistent session is kept while paused (ADR-20261227171500);
+// NULL is the plan's. A paused session's clock starts again from now, and so
+// does a resuming one's, which goes back to paused if its resume fails. A
+// running one's expires_at is its next pause and stays.
+func (q *Queries) SetSandboxPausedRetention(ctx context.Context, db DBTX, arg SetSandboxPausedRetentionParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxPausedRetention,
+		arg.PausedRetentionSec,
+		arg.PlanRetentionSec,
+		arg.SessionID,
+		arg.AccountID,
 	)
 	if err != nil {
 		return 0, err
@@ -44927,7 +45266,7 @@ func (q *Queries) WaitPromptFix(ctx context.Context, db DBTX, arg WaitPromptFixP
 const waitSandboxDesktopRun = `-- name: WaitSandboxDesktopRun :execrows
 UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = $1::text,
   help_asked_at = now(), updated_at = now()
- WHERE id = $2::text::uuid AND state = 'acting' AND steps = $3::integer
+ WHERE id = $2::text::uuid AND state = 'acting' AND steps = $3::integer AND ending IS NULL
 `
 
 type WaitSandboxDesktopRunParams struct {

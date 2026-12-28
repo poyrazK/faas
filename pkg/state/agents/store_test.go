@@ -305,6 +305,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261225075804: apps that connect to sessions.
 		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
 		"20261228010000100_agent_public_page.sql",
+		// ADR-20261227171500: a session's own paused retention.
+		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
+		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
+		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -74,12 +74,15 @@ type Sandbox struct {
 	// LifetimeSec is the run time the session was admitted with, counted
 	// from the claim that starts it; 0 is a session whose ExpiresAt stays
 	// as admitted (a row older than the column).
-	LifetimeSec      int
-	ExpiresAt        time.Time
-	Labels           map[string]string
-	OutcomeCode      string
-	OutcomeMessage   string
-	CloseRequestedAt *time.Time
+	LifetimeSec int
+	// PausedRetentionSec is how long the session itself asks to stay paused
+	// before it ends; 0 is its plan's (ADR-20261227171500).
+	PausedRetentionSec int64
+	ExpiresAt          time.Time
+	Labels             map[string]string
+	OutcomeCode        string
+	OutcomeMessage     string
+	CloseRequestedAt   *time.Time
 	// NodeID and InstanceID place a session once agentd has booted it.
 	NodeID         string
 	InstanceID     string
@@ -255,8 +258,11 @@ type SandboxAdmission struct {
 	// LifetimeSec, when set, is the run time ExpiresAt was computed from:
 	// agentd counts it again from the claim that starts the session.
 	LifetimeSec int
-	Labels      map[string]string
-	QueuedMax   int
+	// PausedRetentionSec is a persistent session's own paused retention; 0
+	// is its plan's.
+	PausedRetentionSec int64
+	Labels             map[string]string
+	QueuedMax          int
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
@@ -537,7 +543,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, BrowserSignedRequests: a.SignedRequests, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name), IdentityName: optText(a.Identity)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name), IdentityName: optText(a.Identity),
+		PausedRetentionSec: optInt8(a.PausedRetentionSec)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -734,6 +741,26 @@ func (s *Store) UpdateSandboxTimeouts(ctx context.Context, accountID, id string,
 	return sb, err
 }
 
+// SetSandboxPausedRetention sets how long a persistent session stays paused
+// before it ends; 0 seconds goes back to planRetention. A paused session's
+// clock starts again from now (ADR-20261227171500).
+// ErrFinished: the session ended or is closing.
+func (s *Store) SetSandboxPausedRetention(ctx context.Context, accountID, id string, seconds int64, planRetention time.Duration) (Sandbox, error) {
+	if !isUUID(id) {
+		return Sandbox{}, ErrNotFound
+	}
+	n, err := s.q.SetSandboxPausedRetention(ctx, s.pool, sqlc.SetSandboxPausedRetentionParams{PausedRetentionSec: optInt8(seconds),
+		PlanRetentionSec: int64(planRetention / time.Second), SessionID: id, AccountID: accountID})
+	if err != nil {
+		return Sandbox{}, fmt.Errorf("set sandbox paused retention: %w", err)
+	}
+	sb, err := s.Sandbox(ctx, accountID, id)
+	if err == nil && n == 0 {
+		return sb, ErrFinished
+	}
+	return sb, err
+}
+
 // CloseSandbox closes a queued session, or asks agentd to close a claimed
 // one. Closing an ended session changes nothing.
 func (s *Store) CloseSandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
@@ -906,7 +933,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 	sb := Sandbox{ID: row.ID, Name: row.Name, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
-		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
+		LifetimeSec: int(row.LifetimeSec), PausedRetentionSec: row.PausedRetentionSec, ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: optTime(row.ClosedAt),
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,

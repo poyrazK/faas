@@ -29,6 +29,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound/relaywire"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
@@ -47,6 +48,7 @@ type gatewayHost struct {
 	Identity   [3]string     `json:"identity"` // account, app, instance
 	ProviderCA string        `json:"provider_ca"`
 	RenewMin   time.Duration `json:"renew_min"`
+	Listen     string        `json:"listen"`
 }
 
 // TestAIGatewayHostProcess is not a test: startGatewayHost runs this binary
@@ -90,7 +92,7 @@ func TestAIGatewayHostProcess(t *testing.T) {
 		platformflags.AIGateway: on, platformflags.AIGatewayTaskCanaries: on})
 	identity := WorkloadIdentity{AccountID: host.Identity[0], AppID: host.Identity[1], InstanceID: host.Identity[2],
 		Environment: workloadidentity.DefaultEnvironment}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", host.Listen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,10 +110,15 @@ func TestAIGatewayHostProcess(t *testing.T) {
 // func that kills it as a lost machine would: no drain, no settlement.
 func (f *aiPreviewFixture) startGatewayHost(instance string, renewMin time.Duration) (string, func()) {
 	f.t.Helper()
+	return f.startGatewayHostAt("127.0.0.1:0", instance, renewMin)
+}
+
+func (f *aiPreviewFixture) startGatewayHostAt(listen, instance string, renewMin time.Duration) (string, func()) {
+	f.t.Helper()
 	config := f.pool.Config().ConnConfig
 	raw, err := json.Marshal(gatewayHost{Database: config.Database, SearchPath: config.RuntimeParams["search_path"],
 		Identity:   [3]string{f.account.ID, f.app.ID, instance},
-		ProviderCA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.upstream.Certificate().Raw})), RenewMin: renewMin})
+		ProviderCA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.upstream.Certificate().Raw})), RenewMin: renewMin, Listen: listen})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -419,6 +426,84 @@ func TestAIGatewayHostLoss(t *testing.T) {
 			t.Errorf("review reasons %v", reasons)
 		}
 	})
+}
+
+// TestAIGatewayFailover loses gateways under callers that reach them as a
+// compute node does, through relaywire.Dialer: no call may fail.
+func TestAIGatewayFailover(t *testing.T) {
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("DATABASE_URL unset; the gateway hosts need it")
+	}
+	const calls = 8
+	var finished atomic.Int64
+	f := newAIPreviewFixture(t, holdingProvider(&finished), state.OutboundAIPolicy{})
+	if err := f.store.SetOutboundRequestPolicy(t.Context(), f.account.ID, f.offer.ID, api.OutboundRequestPolicy{
+		RatePerSecond: 100, Burst: 100, MaxInFlight: 2 * calls, RequestTimeoutMS: 30_000}); err != nil {
+		t.Fatal(err)
+	}
+	_, instance := f.seedCanary()
+	relay := func(t *testing.T, addresses ...string) *http.Client {
+		t.Helper()
+		var gateways []relaywire.Gateway
+		for _, address := range addresses {
+			address = strings.TrimPrefix(address, "http://")
+			gateways = append(gateways, relaywire.Gateway{Name: address, Dial: func(ctx context.Context) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+			}})
+		}
+		dialer, err := relaywire.NewDialer(gateways, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Client{Transport: &http.Transport{DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dialer.Dial(ctx) }}}
+	}
+	// callAll makes calls at once, runs during while they are out, and
+	// returns the slowest.
+	callAll := func(t *testing.T, client *http.Client, during func()) time.Duration {
+		t.Helper()
+		got := make([]gatewayCall, calls)
+		var wg sync.WaitGroup
+		for i := range got {
+			wg.Go(func() {
+				got[i] = streamCall(t.Context(), client, http.MethodPost, "http://gateway"+Prefix+f.offer.ID+"/v1/chat/completions",
+					fmt.Sprintf(hostLossBody, "go"), nil)
+			})
+		}
+		during()
+		wg.Wait()
+		var slowest time.Duration
+		for i, call := range got {
+			if !call.complete {
+				t.Errorf("call %d failed: %+v", i, call)
+			}
+			slowest = max(slowest, call.total)
+		}
+		return slowest
+	}
+
+	t.Run("a second gateway takes over", func(t *testing.T) {
+		first, kill := f.startGatewayHost(instance, aiLeaseRenewMin)
+		second, _ := f.startGatewayHost(instance, aiLeaseRenewMin)
+		client := relay(t, first, second)
+		callAll(t, client, func() {})
+		kill()
+		slowest := callAll(t, client, func() {})
+		t.Logf("%d calls after the first gateway died: slowest %s", calls, slowest.Round(time.Millisecond))
+	})
+	t.Run("the only gateway restarts", func(t *testing.T) {
+		only, kill := f.startGatewayHost(instance, aiLeaseRenewMin)
+		client := relay(t, only)
+		kill()
+		slowest := callAll(t, client, func() {
+			time.Sleep(2 * time.Second) // the unit's RestartSec
+			f.startGatewayHostAt(strings.TrimPrefix(only, "http://"), instance, aiLeaseRenewMin)
+		})
+		t.Logf("%d calls while the only gateway restarted: slowest %s", calls, slowest.Round(time.Millisecond))
+	})
+	if requests, _ := f.settledCalls(); requests != 3*calls || finished.Load() != 3*calls {
+		t.Errorf("settled %d calls, provider served %d; want %d of each", requests, finished.Load(), 3*calls)
+	}
 }
 
 // loadPhase is one way to make a call under load.
