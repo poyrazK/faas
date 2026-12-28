@@ -6174,7 +6174,7 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6195,6 +6195,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--record` | record the browser session |  |
 | `--max-actions <N>` | the most browser actions the session runs (default: the plan&#39;s) |  |
 | `--lifetime <DURATION>` | end the session after this long (default: the plan&#39;s longest) |  |
+| `--paused-retention <DURATION>` | with --kind persistent: keep the session this long while paused, such as 180d (default: the plan&#39;s days) |  |
 | `--profile <NAME>` | start the browser with this saved browser profile |  |
 | `--profile-org <ORG>` | the organization that owns --profile |  |
 | `--profile-mode <MODE>` | read_write (default) or read_only | one of `read_write` · `read_only` |
@@ -6548,22 +6549,26 @@ gregale sandbox session list --name triage
 
 #### sandbox session update
 
-Move a session&#39;s end or change its idle timeout
+Move a session&#39;s end, or change its idle timeout or paused retention
 
-`gregale sandbox session update [--lifetime <DURATION>] [--idle-timeout <DURATION>] <id>`
+`gregale sandbox session update [--lifetime <DURATION>] [--idle-timeout <DURATION>] [--paused-retention <DURATION|plan>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--lifetime <DURATION>` | end the session this long after its start, within the plan&#39;s longest |  |
 | `--idle-timeout <DURATION>` | end or pause the session after this long without a call |  |
+| `--paused-retention <DURATION|plan>` | keep a persistent session this long while paused, such as 180d (1h to 36500d), or plan for the plan&#39;s |  |
 
 Examples:
 
 ```sh
 gregale sandbox session update $SANDBOX_ID --lifetime 3h
+gregale sandbox session update $SANDBOX_ID --paused-retention 180d
 ```
 
 The lifetime counts from the session&#39;s start, not from now. A persistent session has none: it pauses when idle.
+
+A paused session&#39;s retention counts from this command. Its stored bytes are kept, and count toward your storage, until then.
 
 #### sandbox session get
 

@@ -14344,7 +14344,17 @@ var (
 	SandboxPersistentIdlePauseSec = [4]int{0, 300, 600, 1800}
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
-	SandboxResumeWaitSec          = 30
+	// SandboxPausedRetentionMinSec and SandboxPausedRetentionMaxSec bound the
+	// paused retention a session asks for itself over its plan's: 1 hour to
+	// 100 years of 365 days, E2B's range (ADR-20261227171500). How much an
+	// account stores is bounded by SandboxPersistentMax sessions, not by it.
+	SandboxPausedRetentionMinSec int64 = 3600
+	SandboxPausedRetentionMaxSec int64 = 100 * 365 * 86_400
+	// SandboxUnpaidPausedRetentionDays is the longest a paused session is
+	// kept once its account is suspended or on a plan without persistent
+	// sessions.
+	SandboxUnpaidPausedRetentionDays = 90
+	SandboxResumeWaitSec             = 30
 	// SandboxKeepAwakeSpendMaxCents is the largest spend limit one keep_awake
 	// command may be given, and SandboxHandoffQuietSec how long a handed-off
 	// Claude Code may print nothing before its session pauses
