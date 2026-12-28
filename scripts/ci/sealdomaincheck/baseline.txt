@@ -206,6 +206,9 @@ plain runtime_upgrade_native_public_startups.envelope
 plain runtime_upgrade_native_public_startups.review
 # ADR-20261117065818 §2: a browser action's page snapshot or failure text, not a credential.
 plain sandbox_actions.output
+# ADR-20261226073706: connector tokens and one-use dial tickets are stored as SHA-256 digests.
+plain sandbox_connector_dials.ticket_sha256
+plain sandbox_connectors.token_sha256
 # ADR-20261116182615 §3: a sandbox task's command output (a fetched page's text), not a credential.
 plain sandbox_sessions.task_output
 plain stored_workflow_live_verifications.request_fingerprint

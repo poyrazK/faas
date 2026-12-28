@@ -30,6 +30,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/labels"
+	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -56,8 +57,8 @@ type Store interface {
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
 	CancelSandboxSnapshot(ctx context.Context, accountID, id string) error
-	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool) (agentstore.SandboxPort, error)
-	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int) (agentstore.SandboxPort, error)
+	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool, opts ...agentstore.PortOption) (agentstore.SandboxPort, error)
+	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int, opts ...agentstore.PortOption) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
 	UnexposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int) error
 }
@@ -166,6 +167,11 @@ type Handler struct {
 	// FAAS_SANDBOX_PRIVATE_GROUPS: they admit private.apps and private.group
 	// (ADR-20261223130000 §5).
 	PrivateApps, PrivateGroups bool
+	// Connectors is FAAS_SANDBOX_CONNECTORS: sessions may reach services of the
+	// account's own network through a connector (ADR-20261226073706).
+	// ConnectorStatus asks bridged which connectors run.
+	Connectors      bool
+	ConnectorStatus func(ctx context.Context, accountID string) (map[string]sandboxconnector.Status, error)
 	// PrivateCallers, PrivateOrgApps and PrivateTenants are
 	// FAAS_SANDBOX_PRIVATE_CALLERS, _ORG_APPS and _TENANTS: they admit
 	// private.callers, organizations' apps in private access, and private
@@ -262,10 +268,16 @@ type Handler struct {
 	// non-empty allowed_ips on a port (ADR-20261224140700 §6), once every
 	// gateway enforces it. Off, it is sandbox_unsupported.
 	PreviewAllowlist bool
+	// PreviewDomains wires previews on customers' own domains
+	// (ADR-20261225220552).
+	PreviewDomains PreviewDomainOptions
 	// Persistent is FAAS_SANDBOX_PERSISTENT: it admits kind persistent and
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// KeepAwake is FAAS_SANDBOX_KEEP_AWAKE: session tokens allow keep_awake
+	// commands (ADR-20261227143703 amendment 1).
+	KeepAwake bool
 	// FilesystemPause is FAAS_SANDBOX_FILESYSTEM_PAUSE: a pause may keep the
 	// disk alone (ADR-20261224185300). Off, mode filesystem is
 	// sandbox_unsupported.
@@ -342,6 +354,10 @@ type Handler struct {
 	// rules with a port or an address range (ADR-20261211105334 §4), on
 	// once vmmd, schedd and agentd enforce them.
 	EgressAddressRules bool
+	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
+	// one UDP port of one address (ADR-20261226104500), once every vmmd
+	// renders them.
+	EgressUDPRules bool
 	// EgressIPv6 is FAAS_SANDBOX_EGRESS_IPV6: IPv6 ranges in those rules
 	// (ADR-20261213134629 §7), on once nodes have IPv6 egress.
 	EgressIPv6 bool
@@ -609,7 +625,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
 	if src.Pull == api.ImageRunPullAlways {
-		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0 {
+		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers)+len(a.Private.Connectors) > 0 {
 			return protectedSandboxPullAlways()
 		}
 		if a.WorkspaceSnapshotID != "" {
@@ -1052,10 +1068,15 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		expires = notAfter.UTC()
 	}
 	idx := acct.Plan.PlanIndex()
-	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
+	claims := sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
 		NodeID: sb.NodeID, InstanceID: sb.InstanceID, IssuedAt: now, ExpiresAt: expires,
 		ExecTimeoutMaxMillis: int64(api.SandboxExecTimeoutMaxSec[idx]) * 1000, ExecOutputMaxBytes: int64(api.SandboxExecOutputMaxBytes[idx]),
-		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20})
+		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20}
+	if h.KeepAwake {
+		claims.KeepAwakeMaxMillis = int64(api.SandboxKeepAwakeMaxSec(acct.Plan, sb.Kind)) * 1000
+		claims.HourMillicentsMax = api.SandboxHourMillicentsMax(sb.RAMMB)
+	}
+	token, err := h.Tokens.Sign(claims)
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Error("sign sandbox token", "sandbox_id", sb.ID, "err", err)

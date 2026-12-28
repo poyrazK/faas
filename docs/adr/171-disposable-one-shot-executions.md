@@ -519,4 +519,6 @@ rows, not the absolute times.
 CPU time stayed at about 0.2 s in every row, and the restored Run went from two
 billed seconds to one. `TestSourceNetworkAllowlistMetal` watches `cpu.max` on
 the host and shows a Run going back to its quarter while its code still runs,
-restored and cold; the leak check was clean.
+restored and cold; the leak check was clean. The merged code with the final
+one-second boost passed the same test and leak check on 2026-12-28, and the
+production switch followed.
