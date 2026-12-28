@@ -17,17 +17,20 @@ import (
 )
 
 // Live text (ADR-20261224213000 §11): while a model answers a conversation's
-// turn, the gateway keeps what it has said so far as a draft that clients
-// follow. A draft is best effort: it never delays or fails a call, and the
+// turn, the gateway keeps what it has said so far, and the tool it asked for
+// last (amendment 5), as a draft that clients follow. A draft is best effort: it never delays or fails a call, and the
 // saved reply replaces it.
 
 // AgentConversationDrafts stores the text a turn's model is writing. The run
 // spend ledger may implement it.
 type AgentConversationDrafts interface {
-	// SaveConversationDraft replaces the run's draft with the text of one
-	// model call, while the run holds its lease.
-	SaveConversationDraft(ctx context.Context, run AgentRunIdentity, callID, text string) error
+	// SaveConversationDraft replaces the run's draft with what one model
+	// call said and does, while the run holds its lease.
+	SaveConversationDraft(ctx context.Context, run AgentRunIdentity, callID string, said turnDraft) error
 }
+
+// turnDraft is what a model call said so far, and the tool it asked for since.
+type turnDraft struct{ text, activity string }
 
 const (
 	draftFlushEvery  = 300 * time.Millisecond
@@ -35,25 +38,29 @@ const (
 	// draftMessageMatch is how much of the user's message a request must
 	// repeat to be the conversation's own.
 	draftMessageMatch = 200
+	// draftToolNameMaxBytes is the longest tool name a draft repeats.
+	draftToolNameMaxBytes = 128
 )
 
 // conversationDraft follows one streamed answer. Write runs on the call's
 // goroutine and only parses; saves run on their own, one at a time.
 type conversationDraft struct {
-	save   func(text string)
+	save   func(turnDraft)
 	now    func() time.Time
 	stream answerStream
 	line   []byte
 	said   strings.Builder
+	tool   string // asked for last, if nothing was said since
 	saved  time.Time
-	last   string        // the text of the last save
+	last   *turnDraft    // the last save
 	busy   chan struct{} // holds one token while a save runs
 	ended  bool          // the provider finished the answer
 }
 
-func newConversationDraft(save func(text string)) *conversationDraft {
+func newConversationDraft(save func(turnDraft)) *conversationDraft {
 	d := &conversationDraft{save: save, now: time.Now, busy: make(chan struct{}, 1)}
 	d.stream.heard = d.hear
+	d.stream.called = func(tool string) { d.tool = toolName(tool) }
 	return d
 }
 
@@ -67,10 +74,10 @@ func (h *Handler) conversationDraft(ctx context.Context, run AgentRunIdentity, g
 		return nil
 	}
 	ctx, callID := context.WithoutCancel(ctx), uuid.NewString()
-	return newConversationDraft(func(text string) {
+	return newConversationDraft(func(said turnDraft) {
 		ctx, cancel := context.WithTimeout(ctx, draftSaveTimeout)
 		defer cancel()
-		_ = drafts.SaveConversationDraft(ctx, run, callID, text)
+		_ = drafts.SaveConversationDraft(ctx, run, callID, said)
 	})
 }
 
@@ -97,6 +104,9 @@ func answersMessage(body []byte, message string) bool {
 // hear takes prose as the stream parser reads it; a tool call ends a
 // paragraph and is told as "".
 func (d *conversationDraft) hear(text string) {
+	if strings.TrimSpace(text) != "" {
+		d.tool = ""
+	}
 	if text == "" && d.said.Len() > 0 {
 		text = "\n\n"
 	}
@@ -126,14 +136,15 @@ func (d *conversationDraft) Write(p []byte) {
 	if d.now().Sub(d.saved) < draftFlushEvery {
 		return
 	}
-	text := d.text()
-	if text == d.last {
+	// The first save also ends what the call before it did.
+	now := d.draft()
+	if d.last != nil && now == *d.last {
 		return
 	}
 	select {
 	case d.busy <- struct{}{}:
-		d.saved, d.last = d.now(), text
-		go d.flush(text)
+		d.saved, d.last = d.now(), &now
+		go d.flush(now)
 	default: // the next write tries again
 	}
 }
@@ -145,45 +156,65 @@ func (d *conversationDraft) end() {
 	}
 }
 
-// Close saves the last text after the save that runs, without making the
+// Close saves the last draft after the save that runs, without making the
 // call wait for either.
 func (d *conversationDraft) Close() {
 	if d == nil {
 		return
 	}
-	text := d.text()
+	now := d.draft()
+	if d.last == nil && now == (turnDraft{}) {
+		return
+	}
 	go func() {
 		d.busy <- struct{}{}
-		d.flush(text)
+		d.flush(now)
 	}()
 }
 
-// text is what was said so far. Until the answer has ended its last word is
+// draft is what was said so far. Until the answer has ended its last word is
 // held back: half a secret would not be recognized.
-func (d *conversationDraft) text() string {
+func (d *conversationDraft) draft() turnDraft {
 	text := d.said.String()
 	if !d.ended {
 		text = text[:strings.LastIndexAny(text, agentcontent.WordEnds)+1]
 	}
-	return text
+	return turnDraft{text: text, activity: d.tool}
 }
 
-func (d *conversationDraft) flush(text string) {
+func (d *conversationDraft) flush(said turnDraft) {
 	defer func() { <-d.busy }()
-	if text != "" {
-		d.save(agentcontent.Clean(text))
+	if said.text != "" {
+		said.text = agentcontent.Clean(said.text)
 	}
+	d.save(said)
+}
+
+// toolName is a tool as clients may see it. The model writes the name, so
+// one that cannot be a tool's is not repeated.
+func toolName(name string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-.:", r)
+	}
+	if len(name) > draftToolNameMaxBytes || strings.TrimFunc(name, plain) != "" || agentcontent.Clean(name) != name {
+		return "tool"
+	}
+	return name
 }
 
 // SaveConversationDraft implements AgentConversationDrafts. A run that ended
-// writes nothing.
-func (a *PostgresAgentRuns) SaveConversationDraft(ctx context.Context, run AgentRunIdentity, callID, text string) error {
+// writes nothing. A call that has said nothing yet keeps the text of the one
+// before it, so that clients do not see it vanish.
+func (a *PostgresAgentRuns) SaveConversationDraft(ctx context.Context, run AgentRunIdentity, callID string, said turnDraft) error {
 	if _, err := a.pool.Exec(ctx, `
-		INSERT INTO agent_conversation_drafts (run_id, call_id, content)
-		SELECT run.id, $3::uuid, $4 FROM agent_runs run
+		INSERT INTO agent_conversation_drafts AS d (run_id, call_id, content, activity)
+		SELECT run.id, $3::uuid, $4, $5 FROM agent_runs run
 		 WHERE run.id = $1::uuid AND run.lease_token = $2 AND run.state = 'running'
-		ON CONFLICT (run_id) DO UPDATE SET call_id = excluded.call_id, content = excluded.content, updated_at = now()`,
-		run.RunID, run.LeaseToken, callID, safetext.Truncate(text, api.AgentConversationDraftMaxBytes)); err != nil {
+		ON CONFLICT (run_id) DO UPDATE SET
+		       call_id = CASE WHEN excluded.content = '' THEN d.call_id ELSE excluded.call_id END,
+		       content = CASE WHEN excluded.content = '' THEN d.content ELSE excluded.content END,
+		       activity = excluded.activity, updated_at = now()`,
+		run.RunID, run.LeaseToken, callID, safetext.Truncate(said.text, api.AgentConversationDraftMaxBytes), said.activity); err != nil {
 		return fmt.Errorf("save conversation draft: %w", err)
 	}
 	return nil
