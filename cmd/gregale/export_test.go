@@ -3963,6 +3963,6 @@ func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffR
 
 // RunningSandboxHandoffTerminal answers whether attach would reconnect.
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, nil)
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
 }

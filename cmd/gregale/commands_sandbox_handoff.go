@@ -370,12 +370,7 @@ func cmdSandboxHandoffAttach(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() {
-		_, _ = fmt.Fprintln(osStderr, "Claude Code was stopped there at its spend limit, or at your plan's limit for a running sandbox. It starts again with the same conversation.")
-		if spendCents == 0 {
-			_, _ = fmt.Fprintln(osStderr, "This time it works only while you stay connected. For more time without you, attach with --spend-limit.")
-		}
-	})
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(spendCents) })
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -389,6 +384,14 @@ func cmdSandboxHandoffAttach(args []string) int {
 		return code
 	}
 	return openSandboxHandoff(ctx, client, record, input, spendCents)
+}
+
+// saySandboxHandoffAtLimit says why attach starts Claude Code again.
+func saySandboxHandoffAtLimit(spendCents int64) {
+	_, _ = fmt.Fprintln(osStderr, "Claude Code was stopped there at its spend limit, or at your plan's limit for a running sandbox. It starts again with the same conversation.")
+	if spendCents == 0 {
+		_, _ = fmt.Fprintln(osStderr, "This time it works only while you stay connected. For more time without you, attach with --spend-limit.")
+	}
 }
 
 // ensureSandboxHandoffConversation sends the conversation again when the
