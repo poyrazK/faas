@@ -472,7 +472,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
-	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Header)
+	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Context(), r.Header)
 	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
 		api.WriteProblem(w, prob)
 		return

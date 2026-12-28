@@ -302,13 +302,14 @@ func (t *connectionTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		return &http.Response{StatusCode: http.StatusMethodNotAllowed, Status: "405 Method Not Allowed", Proto: "HTTP/1.1",
 			ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
-	req = req.Clone(req.Context())
+	ctx := req.Context()
+	req = req.Clone(ctx)
 	req.Header.Set("Authorization", t.target.authorization)
 	req.Header.Del(api.AgentConnectionRunHeader)
 	req.Header.Del(api.AgentConnectionTenantHeader)
 	// Only the seller's own server learns whose run it is.
 	if t.target.grant == nil {
-		setRunTrace(req.Context(), req.Header, t.run)
+		setRunTrace(ctx, req.Header, t.run)
 		req.Header.Set(api.AgentConnectionRunHeader, t.run.RunID)
 	}
 	if t.target.grant == nil && t.run.TenantID != "" {

@@ -13,8 +13,10 @@ import (
 
 // callerTrace is the trace context a request carries, or nil without a valid
 // one (ADR-20261222121500 amendment 6).
-func callerTrace(h http.Header) *agentstore.TraceContext {
-	sc := trace.SpanContextFromContext(propagation.TraceContext{}.Extract(context.Background(), propagation.HeaderCarrier(h)))
+func callerTrace(ctx context.Context, h http.Header) *agentstore.TraceContext {
+	// Without the span that apid itself serves the request in.
+	ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
+	sc := trace.SpanContextFromContext(propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(h)))
 	if !sc.IsValid() {
 		return nil
 	}
