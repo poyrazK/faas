@@ -23,7 +23,7 @@ import (
 )
 
 type promptGitHub struct {
-	githubdgrpc.UnimplementedService
+	githubdgrpc.AgentResultService // the other results are not asked for
 	binding    state.GitHubBinding
 	bindingErr error
 	noBranch   bool
