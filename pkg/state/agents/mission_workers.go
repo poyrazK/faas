@@ -313,6 +313,8 @@ type OpenTaskRun struct {
 	MissionRefusal string
 	// ClaimEnded is whether the task was taken back while the run was going.
 	ClaimEnded bool
+	// FilesLeft names output files that could not be put on the task.
+	FilesLeft []string
 }
 
 // stoppedByMission reports a run that ended after its own mission refused its
@@ -399,6 +401,12 @@ func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.Ra
 		if err := in.check(); err != nil {
 			return lost(fmt.Sprintf("result.json of run %s: %v", r.RunID, err))
 		}
+		if len(r.FilesLeft) > 0 {
+			_, err := t.message(ctx, task.Number, TaskComment, "", clipMessage("not attached: "+strings.Join(r.FilesLeft, ", ")), t.acc.self)
+			if full := (*LimitError)(nil); err != nil && !errors.As(err, &full) {
+				return err
+			}
+		}
 		err = t.complete(ctx, task, in)
 		if mismatch := (*TaskResultError)(nil); errors.As(err, &mismatch) {
 			return lost(fmt.Sprintf("run %s: %v", r.RunID, mismatch))
@@ -406,6 +414,9 @@ func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.Ra
 		return err
 	})
 }
+
+// NeedsInput reports a result.json that asks for input.
+func NeedsInput(result json.RawMessage) bool { return neededInput(result) != "" }
 
 // neededInput is the question of a result.json that asks for input.
 func neededInput(result json.RawMessage) string {

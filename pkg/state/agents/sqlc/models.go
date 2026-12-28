@@ -648,6 +648,22 @@ type AgentMissionEvent struct {
 	Outside   bool
 }
 
+type AgentMissionFile struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	MissionID  pgtype.UUID
+	Number     int32
+	Name       string
+	Bytes      int64
+	Sha256     string
+	AuthorID   pgtype.UUID
+	Author     string
+	AuthorKind string
+	CreatedAt  pgtype.Timestamptz
+	ReadyAt    pgtype.Timestamptz
+	RemovedAt  pgtype.Timestamptz
+}
+
 type AgentMissionParkedCall struct {
 	ID              pgtype.UUID
 	MissionID       pgtype.UUID
@@ -729,6 +745,7 @@ type AgentMissionTask struct {
 	LeaseUntil    pgtype.Timestamptz
 	Result        []byte
 	FinishedAt    pgtype.Timestamptz
+	OutputFiles   []string
 }
 
 type AgentMissionTaskClaim struct {
