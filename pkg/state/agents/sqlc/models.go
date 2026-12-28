@@ -1506,14 +1506,16 @@ type ApiKey struct {
 }
 
 type App struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	OrgID           pgtype.UUID
-	ProjectID       pgtype.UUID
-	PreviewOfSlug   pgtype.Text
-	Slug            string
-	Status          string
-	SandboxTemplate bool
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	OrgID               pgtype.UUID
+	ProjectID           pgtype.UUID
+	PreviewOfSlug       pgtype.Text
+	Slug                string
+	Status              string
+	SandboxTemplate     bool
+	ServiceAddressIndex pgtype.Int4
+	DeletedAt           pgtype.Timestamptz
 }
 
 type AppWebhook struct {
@@ -1853,6 +1855,7 @@ type SandboxBrowserProfile struct {
 	ExpiryMailAfter   pgtype.Timestamptz
 	ExpiryMailedAt    pgtype.Timestamptz
 	Kind              string
+	AppReadTenantID   pgtype.UUID
 }
 
 type SandboxBrowserProfileSafe struct {
@@ -2401,6 +2404,20 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxPrivateCaller struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCallerCursor struct {
+	AppID     pgtype.UUID
+	LastIndex int32
+}
+
 type SandboxPrivateMember struct {
 	SandboxID pgtype.UUID
 	AccountID pgtype.UUID
@@ -2917,6 +2934,7 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+	AppReadTenantID   pgtype.UUID
 }
 
 type ScenarioTestActionPolicy struct {

@@ -93,7 +93,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
 		"20261227200529100_agent_run_issue_fixes.sql",
 
-		"20261227223304100_agent_run_fanouts.sql"} {
+		"20261228001103100_agent_run_fanouts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

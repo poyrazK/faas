@@ -16,7 +16,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -72,6 +74,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// once every node's vmmd and gatewayd-internal carry them.
 		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
 		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
+		// ADR-20261225075804 §5: apps that connect to sessions,
+		// organizations' apps, and platform tenants' sessions.
+		PrivateCallers: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_CALLERS")) == "1",
+		PrivateOrgApps: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_ORG_APPS")) == "1",
+		PrivateTenants: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_TENANTS")) == "1",
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
@@ -314,6 +321,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			h.Orgs = o
 			h.OrgAudit = loadOrgAuditFrom(s.audit)
 		}
+		h.ReadableOrgApp = s.sandboxReadableOrgApp
 	}
 	if s.sessions != nil {
 		// Ed25519, derived from apid's session key: gateways verify with
@@ -486,4 +494,25 @@ func sandboxSDKArchive() string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(exe), sandboxes.SDKArchiveName)
+}
+
+// sandboxReadableOrgApp implements sandboxes.Handler.ReadableOrgApp: a company
+// organization's app that the account's current role may read.
+func (s *server) sandboxReadableOrgApp(ctx context.Context, accountID, slug string) (string, error) {
+	app, err := s.store.AppBySlug(ctx, slug)
+	if errors.Is(err, state.ErrNotFound) || err == nil && app.OrgID == "" {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	org, err := s.store.OrgByID(ctx, app.OrgID)
+	if err != nil {
+		return "", err
+	}
+	standing, err := appaccess.Standing(ctx, s.store, accountID, app, authz.OrgActionReadApp)
+	if err != nil || !standing || org.Personal {
+		return "", err
+	}
+	return app.ID, nil
 }
