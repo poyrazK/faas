@@ -398,10 +398,10 @@ func TestCustomerSavesACard(t *testing.T) {
 		want int
 	}{
 		"the seller's reference": {func(f *fake) { f.cards.ownRef = true }, http.StatusConflict},
-		"no live Stripe":        {func(f *fake) { f.cards.off = true }, http.StatusConflict},
-		"held by the seller":    {func(f *fake) { f.stands = agentstore.StandingHeld }, http.StatusConflict},
-		"the seller's customer": {func(f *fake) { f.stands = "" }, http.StatusNotFound},
-		"Stripe refuses":        {func(f *fake) { f.cards.refuse = api.ErrValidation("sk_secret detail") }, http.StatusConflict},
+		"no live Stripe":         {func(f *fake) { f.cards.off = true }, http.StatusConflict},
+		"held by the seller":     {func(f *fake) { f.stands = agentstore.StandingHeld }, http.StatusConflict},
+		"the seller's customer":  {func(f *fake) { f.stands = "" }, http.StatusNotFound},
+		"Stripe refuses":         {func(f *fake) { f.cards.refuse = api.ErrValidation("sk_secret detail") }, http.StatusConflict},
 	} {
 		for which, h := range map[string]serve{"begin": begin, "complete": complete} {
 			f := publicFake()

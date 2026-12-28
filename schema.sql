@@ -41586,8 +41586,10 @@ CREATE TABLE public.agent_customer_limit_events (
 CREATE TABLE public.agent_customer_logins (
     account_id uuid NOT NULL,
     subject_sha256 text NOT NULL,
+    mailbox_sha256 text NOT NULL,
     tenant_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_logins_mailbox_sha256_check CHECK ((mailbox_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_customer_logins_subject_sha256_check CHECK ((subject_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
 
@@ -44717,6 +44719,7 @@ CREATE TABLE public.agent_signup_links (
     account_id uuid NOT NULL,
     email text NOT NULL,
     subject_sha256 text NOT NULL,
+    mailbox_sha256 text NOT NULL,
     new_customer boolean NOT NULL,
     emailed boolean NOT NULL,
     link_sha256 text NOT NULL,
@@ -44725,6 +44728,7 @@ CREATE TABLE public.agent_signup_links (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_signup_links_email_check CHECK (((octet_length(email) >= 3) AND (octet_length(email) <= 254))),
     CONSTRAINT agent_signup_links_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_signup_links_mailbox_sha256_check CHECK ((mailbox_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_signup_links_subject_sha256_check CHECK ((subject_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
 
@@ -88235,6 +88239,14 @@ ALTER TABLE ONLY public.agent_customer_files
 
 ALTER TABLE ONLY public.agent_customer_limit_events
     ADD CONSTRAINT agent_customer_limit_events_pkey PRIMARY KEY (tenant_id, limit_name, agent, period_start);
+
+
+--
+-- Name: agent_customer_logins agent_customer_logins_mailbox_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_mailbox_key UNIQUE (account_id, mailbox_sha256);
 
 
 --

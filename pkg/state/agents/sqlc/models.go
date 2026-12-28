@@ -269,6 +269,7 @@ type AgentCustomerLimitEvent struct {
 type AgentCustomerLogin struct {
 	AccountID     pgtype.UUID
 	SubjectSha256 string
+	MailboxSha256 string
 	TenantID      pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 }
@@ -1427,6 +1428,7 @@ type AgentSignupLink struct {
 	AccountID     pgtype.UUID
 	Email         string
 	SubjectSha256 string
+	MailboxSha256 string
 	NewCustomer   bool
 	Emailed       bool
 	LinkSha256    string
