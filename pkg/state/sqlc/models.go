@@ -1043,6 +1043,14 @@ type AgentCustomerLimitEvent struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentCustomerLogin struct {
+	AccountID     pgtype.UUID
+	SubjectSha256 string
+	MailboxSha256 string
+	TenantID      pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentCustomerSchedule struct {
 	ID           pgtype.UUID
 	AccountID    pgtype.UUID
@@ -1071,6 +1079,15 @@ type AgentCustomerSetting struct {
 	StartsPaused           bool
 	MonthlySpendMillicents pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
+}
+
+type AgentCustomerStanding struct {
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	StripeCustomer pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
@@ -1878,6 +1895,15 @@ type AgentPostgresExport struct {
 	Receipt       []byte
 }
 
+type AgentPublicPage struct {
+	AccountID     pgtype.UUID
+	Slug          string
+	SignupPlanID  pgtype.UUID
+	SignupsPerDay int32
+	AuthApp       pgtype.Text
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type AgentQueueCall struct {
 	ID               pgtype.UUID
 	AccountID        pgtype.UUID
@@ -2450,6 +2476,20 @@ type AgentSellerPage struct {
 	Logo        []byte
 	LogoType    pgtype.Text
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type AgentSignupLink struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Email         string
+	SubjectSha256 string
+	MailboxSha256 string
+	NewCustomer   bool
+	Emailed       bool
+	LinkSha256    string
+	ExpiresAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentTaskCharge struct {
