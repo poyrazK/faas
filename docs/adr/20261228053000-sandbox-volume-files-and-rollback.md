@@ -38,7 +38,8 @@ The chunks are shared, so it costs one small object whatever the size.
   its own copy of a volume unless the store has a later backup, so an old stamp
   would have undone the rollback silently on that node.
 - **A damaged newest version does not stop it.** The time then comes from the
-  version's row. If the chosen version is the one that cannot be read, the
+  version's row. Writes a lost session never stored are given up: the owner
+  chose another state, and may do so because no session starts on this one. If the chosen version is the one that cannot be read, the
   rollback is dropped and the volume keeps its newest version.
 - **Versions are kept longer.** A version stays for 24 hours after a later one
   replaced it. Before, it stayed for 24 hours after it was taken, so a volume
@@ -63,8 +64,9 @@ and every answer names it.
   read.
 - **Bounds:** 1,000 entries a page, 1 GiB a file, a journal of 1 GiB, and 64
   MiB of chunks kept in an apid. An account has four listings and downloads at
-  once and an apid 64. At most eight read chunks at any moment, and none while
-  it waits for its client. A download takes byte ranges.
+  once and an apid 64. At most eight read chunks at any moment, two of them of
+  one account, and none while it waits for its client. Opening a version and
+  finding a path, whose cost its writer decides, ends after 30 seconds. A download takes byte ranges.
 
 ### 3. Uploading a file
 
@@ -76,16 +78,30 @@ and every answer names it.
   the agent pool. **vmmd** there makes a copy of the newest version, writes the
   files with debugfs in the guest disk sandbox (ADR-20261025090100), stores the
   copy as a new version (reason `upload`) and deletes it.
+- **An apid receives 64 uploads at once**, four of them of one account: each is
+  staged on its disk.
 - **A volume no session writes.** An upload is refused under a writer. While
   uploads are pending a session can attach the volume read-only and not
   read-write, so neither overwrites the other. A volume changes in one place at
   a time.
 - **One file fails alone.** A path below a file, a directory at the path or a
   full volume fails that upload with the reason. The rest go into the version.
-  Of two uploads of one path the later wins.
+  Of two uploads of one path the later wins. An error without a known reason
+  fails the try. After two tries together the uploads are tried one at a time,
+  so a bad one does not take the others with it.
+- **A path that cannot be read** is reported as damage only from a whole copy.
+  In one that loads on demand the store may be away, so the try fails.
+- **Not over unsaved writes.** A writer that ran and ended without a final
+  version leaves its last writes in its node's copy, which the next writer there
+  keeps. An uploaded version would replace that copy, so the upload is refused
+  until a writer stores a version or the volume is rolled back.
 - **A node that is away or busy** is passed over for another, and one that does
   not answer has half the time left. The upload is tried five times over a few
-  minutes. Then it fails and the volume can be written again.
+  minutes. Then it fails and the volume can be written again. After a failed try
+  every upload of the volume begun over 30 minutes ago fails too, so a volume
+  that takes a node's full ten minutes each time is held for 40 at most.
+- **One volume of an account** is written at a time, so its slow ones do not
+  hold up other accounts' uploads.
 - **Every version tried is remembered** with its uploads. One a node stored
   whose answer was lost is deleted when the uploads are forgotten, a day later.
 - **Paths** hold letters, digits and `. _ @ + - /`. The edit tool reads a

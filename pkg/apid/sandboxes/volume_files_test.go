@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -233,6 +234,7 @@ func TestRollbackVolume(t *testing.T) {
 		api.CodeSandboxVolumeInUse:           &agentstore.NamedVolumeInUseError{Volume: "data", Writer: "sbx-1"},
 		api.CodeSandboxVolumeCopying:         agentstore.ErrNamedVolumeCopying,
 		api.CodeSandboxVolumeUploading:       agentstore.ErrNamedVolumeUploading,
+		api.CodeSandboxVolumeVersionBehind:   agentstore.ErrNamedVolumeUnsaved,
 		api.CodeSandboxVolumeVersionNotFound: agentstore.ErrNamedVolumeVersionNotFound,
 		api.CodeSandboxVolumeNotFound:        agentstore.ErrNamedVolumeNotFound,
 	} {
@@ -510,6 +512,82 @@ func TestSlowVolumeDownloads(t *testing.T) {
 	if w := list(pro()); w.Code != http.StatusOK {
 		t.Errorf("afterwards = %d %s", w.Code, w.Body)
 	}
+}
+
+// Uploads being received are staged on apid's disk: an account has a few.
+func TestVolumeUploadsAtOnce(t *testing.T) {
+	f, _ := volumeFilesFixture(t)
+	var wg sync.WaitGroup
+	var bodies []*io.PipeWriter
+	for range api.SandboxVolumeReceivesPerAccount {
+		r, w := io.Pipe()
+		bodies = append(bodies, w)
+		wg.Go(func() {
+			if got := do(f.h.UploadVolumeFile, http.MethodPut, "/x?path=/a", r, nil); got.Code != http.StatusAccepted {
+				t.Errorf("upload = %d %s", got.Code, got.Body)
+			}
+		})
+		// Taken once apid reads the body.
+		if _, err := w.Write([]byte("a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := do(f.h.UploadVolumeFile, http.MethodPut, "/x?path=/a", strings.NewReader("a"), nil); problemCode(w) != api.ErrCapacity("").Code {
+		t.Errorf("one more = %d %s", w.Code, w.Body)
+	}
+	for _, w := range bodies {
+		_ = w.Close()
+	}
+	wg.Wait()
+	if w := do(f.h.UploadVolumeFile, http.MethodPut, "/x?path=/a", strings.NewReader("a"), nil); w.Code != http.StatusAccepted {
+		t.Errorf("afterwards = %d %s", w.Code, w.Body)
+	}
+}
+
+// slowChunks is a store whose chunks never come; opened tells of each asked.
+type slowChunks struct {
+	storage.StorageBackend
+	opened chan struct{}
+}
+
+func (s slowChunks) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.Contains(key, filesVersion) {
+		return s.StorageBackend.Get(ctx, key)
+	}
+	select {
+	case s.opened <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Opening a version a customer made slow ends in 30 s, for a download too,
+// and an account has only some of the reads meanwhile.
+func TestOpeningAVolumeIsBounded(t *testing.T) {
+	f, _ := volumeFilesFixture(t)
+	storeVersion(t, f, filesVersion, map[string]string{"a.txt": "hello"})
+	slow := slowChunks{StorageBackend: f.h.Files, opened: make(chan struct{}, 1)}
+	synctest.Test(t, func(t *testing.T) {
+		f.h.Files = slow
+		started := time.Now()
+		var wg sync.WaitGroup
+		for range api.SandboxVolumeOpensPerAccount {
+			wg.Go(func() {
+				if w := do(f.h.DownloadVolumeFile, http.MethodGet, "/x?path=/a.txt", nil, nil); problemCode(w) != api.ErrCapacity("").Code {
+					t.Errorf("download = %d %s", w.Code, w.Body)
+				}
+			})
+		}
+		synctest.Wait()
+		if n := f.h.VolumeReadsHeld(); n != api.SandboxVolumeReadsPerAccount {
+			t.Errorf("the account holds %d reads", n)
+		}
+		wg.Wait()
+		if took := time.Since(started); took > time.Minute || f.h.VolumeReadsHeld() != 0 {
+			t.Errorf("held for %s, %d still", took, f.h.VolumeReadsHeld())
+		}
+	})
 }
 
 type zeros struct{}

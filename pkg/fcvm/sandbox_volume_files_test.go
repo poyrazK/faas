@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -267,5 +268,50 @@ func TestPendingBackupsLeaveOutFileWrites(t *testing.T) {
 	}
 	if got := v.PendingBackups(); len(got) != 1 || got[0].SandboxID != backupSandbox || got[0].ID != "b1" {
 		t.Fatalf("pending = %+v", got)
+	}
+}
+
+// A path that cannot be read is damage in a whole copy, and in one still
+// loading maybe a store that is away: that write is tried again.
+func TestWriteFilesToAnUnreadablePath(t *testing.T) {
+	ctx := context.Background()
+	v := fileVolumes(t)
+	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/dir/a", []byte("a")))); err != nil {
+		t.Fatal(err)
+	}
+	// The directory's one block is outside the filesystem.
+	damage := func(path string) {
+		t.Helper()
+		cmd := exec.Command(realE2fsTool(t, "debugfs"), "-w", "-f", "-", path)
+		cmd.Stdin = strings.NewReader("sif /dir flags 0\nsif /dir block[0] 4000000000\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("debugfs: %v: %s", err, out)
+		}
+	}
+	for _, loading := range []bool{false, true} {
+		w := volumeWrite("v1", "v2", upload("b", "/dir/b", []byte("b")))
+		scratch := SandboxVolumeEditPrefix + w.VersionID
+		if _, err := v.placeVolumeEdit(ctx, store, w, scratch); err != nil {
+			t.Fatal(err)
+		}
+		path, _ := v.Path(w.AccountID, scratch)
+		damage(path)
+		if loading {
+			if err := os.WriteFile(path+volumeLoadingSuffix, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		refused := map[string]string{}
+		_, err := v.writeVolumeFiles(ctx, w, scratch, refused)
+		if loading && (!errors.Is(err, guestdisk.ErrUnreadable) || len(refused) != 0) || !loading && (err != nil || refused["b"] != volumeFileDamaged) {
+			t.Fatalf("loading %v: refused %v, %v", loading, refused, err)
+		}
+		if err := v.Remove(w.AccountID, scratch); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

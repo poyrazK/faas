@@ -281,7 +281,7 @@ func TestSandboxVolumeUploadsRetryAndExpire(t *testing.T) {
 		if _, ok, _ := s.ClaimSandboxVolumeUploads(ctx); ok {
 			t.Fatal("claimed before its wait ran out")
 		}
-		if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET claimed_until=now()-interval '1 second' WHERE claimed_until IS NOT NULL`); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET retry_at=now()-interval '1 second' WHERE retry_at IS NOT NULL`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -427,4 +427,172 @@ func TestSandboxVolumeUploadsAreClaimedOnce(t *testing.T) {
 
 func sameIDs(a, b []string) bool {
 	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// A volume whose uploads fail together gets them one at a time, so only the
+// bad one fails; and none holds the volume for long.
+func TestSandboxVolumeUploadsTriedAlone(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	vol, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 1, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ups []agents.SandboxVolumeUpload
+	for _, p := range []string{"/good", "/bad", "/good2"} {
+		ups = append(ups, receiveUpload(t, s, "data", p, 1))
+	}
+	claim := func(paths ...string) agents.SandboxVolumeUploadJob {
+		t.Helper()
+		job, ok, err := s.ClaimSandboxVolumeUploads(ctx)
+		var got []string
+		for _, u := range job.Uploads {
+			got = append(got, u.Path)
+		}
+		if err != nil || !ok || !slices.Equal(got, paths) {
+			t.Fatalf("claimed %v, %v; want %v", got, err, paths)
+		}
+		return job
+	}
+	retry := func(job agents.SandboxVolumeUploadJob) {
+		t.Helper()
+		if err := s.RetrySandboxVolumeUploads(ctx, job, 0, "gave up"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(i int) string {
+		u, _ := s.SandboxVolumeUpload(ctx, account, vol.ID, ups[i].ID)
+		return u.State
+	}
+	for range api.SandboxVolumeUploadBatchTries {
+		retry(claim("/good", "/bad", "/good2"))
+	}
+	apply := func(job agents.SandboxVolumeUploadJob) {
+		t.Helper()
+		if done, err := s.FinishSandboxVolumeUploads(ctx, job, agents.SandboxVolumeUploadResult{VersionID: job.VersionID, NodeID: "n", SizeBytes: 1, DataChunks: 1}); err != nil || !done {
+			t.Fatalf("finish = %v, %v", done, err)
+		}
+	}
+	apply(claim("/good"))
+	for range api.SandboxVolumeUploadAttempts - api.SandboxVolumeUploadBatchTries {
+		retry(claim("/bad"))
+	}
+	last := claim("/good2")
+	if state(0) != "applied" || state(1) != "failed" || state(2) != "pending" {
+		t.Fatalf("states = %s %s %s", state(0), state(1), state(2))
+	}
+	// Past the time limit a failed try ends every upload of the volume.
+	ups = append(ups, receiveUpload(t, s, "data", "/late", 1))
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET created_at=now()-interval '31 minutes', attempts=1 WHERE state='pending'`); err != nil {
+		t.Fatal(err)
+	}
+	retry(last)
+	if state(2) != "failed" || state(3) != "failed" {
+		t.Fatalf("past the limit = %s %s", state(2), state(3))
+	}
+}
+
+// One account's slow volumes leave agentd's writers to others.
+func TestSandboxVolumeUploadsOneVolumeAnAccount(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	for _, name := range []string{"one", "two"} {
+		if _, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: name, SizeGB: 1, Max: 5}); err != nil {
+			t.Fatal(err)
+		}
+		receiveUpload(t, s, name, "/a", 1)
+	}
+	var claims atomic.Int32
+	var first agents.SandboxVolumeUploadJob
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if job, ok, err := s.ClaimSandboxVolumeUploads(ctx); err != nil {
+				t.Error(err)
+			} else if ok && claims.Add(1) == 1 {
+				first = job
+			}
+		})
+	}
+	wg.Wait()
+	if claims.Load() != 1 {
+		t.Fatalf("%d volumes of the account are written at once", claims.Load())
+	}
+	// One that waits for another try is not being written.
+	if err := s.RetrySandboxVolumeUploads(ctx, first, time.Hour, "gave up"); err != nil {
+		t.Fatal(err)
+	}
+	if job, ok, err := s.ClaimSandboxVolumeUploads(ctx); err != nil || !ok || job.VolumeID == first.VolumeID {
+		t.Fatalf("the other volume = %+v, %v, %v", job, ok, err)
+	}
+}
+
+// A writer that had a VM and ended without a final version left its last
+// writes on its node only: an upload would replace them.
+func TestSandboxVolumeUploadAfterUnsavedWrites(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	vol, ids := storedVolume(t, pool, s, "data", 2)
+	lose := func(node any) {
+		t.Helper()
+		sess := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW}}}) //nolint:contextcheck // the helper has its own.
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='failed', node_id=$2, closed_at=now()-interval '2 minutes' WHERE id=$1`, sess.ID, node); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil || n != 1 {
+			t.Fatalf("release = %d, %v", n, err)
+		}
+	}
+	begin := func() error {
+		u, err := s.BeginSandboxVolumeUpload(ctx, account, "data", "/a", 0o644)
+		if err == nil {
+			err = s.DropSandboxVolumeUpload(ctx, u.ID)
+		}
+		return err
+	}
+	lose(nil)
+	if err := begin(); err != nil {
+		t.Fatalf("after a session that never ran: %v", err)
+	}
+	begun, err := s.BeginSandboxVolumeUpload(ctx, account, "data", "/b", 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lose("agents-1")
+	if err := begin(); !errors.Is(err, agents.ErrNamedVolumeUnsaved) {
+		t.Fatalf("after a lost writer: %v", err)
+	}
+	if _, err := s.ReceiveSandboxVolumeUpload(ctx, account, vol.ID, begun.ID, 1, strings.Repeat("a", 64)); !errors.Is(err, agents.ErrNamedVolumeUnsaved) {
+		t.Fatalf("an upload begun before it: %v", err)
+	}
+	// A later writer's version has them.
+	next := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW}}})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', lease_token='tok', lease_expires_at=now()+interval '1 minute', node_id='agents-1' WHERE id=$1`, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := s.RecordSandboxNamedVolumeVersion(ctx, next.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: vol.ID, VersionID: uuid.NewString(),
+		NodeID: "agents-1", SizeBytes: 1, DataChunks: 1, Final: true}); err != nil || !ok {
+		t.Fatalf("final version = %v, %v", ok, err)
+	}
+	if err := begin(); err != nil {
+		t.Fatalf("after the next writer: %v", err)
+	}
+	// A rollback gives them up.
+	lose("agents-1")
+	if _, err := s.RollbackSandboxNamedVolume(ctx, account, "data", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.PendingSandboxNamedVolumeCopies(ctx, 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("copies = %+v, %v", jobs, err)
+	}
+	if ok, err := s.FinishSandboxNamedVolumeCopy(ctx, jobs[0], uuid.NewString()); err != nil || !ok {
+		t.Fatalf("rollback = %v, %v", ok, err)
+	}
+	if err := begin(); err != nil {
+		t.Fatalf("after a rollback: %v", err)
+	}
 }

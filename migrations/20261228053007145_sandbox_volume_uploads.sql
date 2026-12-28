@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS sandbox_volume_uploads (
  -- seq is the order they were received in: a later one of the same path wins.
  seq bigint GENERATED ALWAYS AS IDENTITY,
  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+ -- claimed_until: a node may be writing it. retry_at: it waits after a try.
  claimed_until timestamptz,
+ retry_at timestamptz,
  version_id uuid,
  -- tried_version_ids are the versions it was claimed for: one a node stored
  -- and nobody recorded is deleted with the upload.
@@ -39,6 +41,10 @@ CREATE INDEX IF NOT EXISTS sandbox_volume_uploads_account ON sandbox_volume_uplo
 COMMENT ON TABLE sandbox_volume_uploads IS
     'ADR-20261228053000 §3: a file uploaded to a named sandbox volume, until agentd has it written into a version.';
 
+-- A writer ended without storing its last writes: only its node's copy of the
+-- volume has them, and the next writer there keeps them.
+ALTER TABLE sandbox_named_volumes ADD COLUMN IF NOT EXISTS unsaved_writes boolean NOT NULL DEFAULT false;
+
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -52,4 +58,5 @@ END $$;
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE sandbox_named_volume_versions DROP CONSTRAINT IF EXISTS sandbox_named_volume_versions_reason_v2_chk;
+ALTER TABLE sandbox_named_volumes DROP COLUMN IF EXISTS unsaved_writes;
 DROP TABLE IF EXISTS sandbox_volume_uploads;

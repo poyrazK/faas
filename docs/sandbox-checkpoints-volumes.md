@@ -151,9 +151,15 @@ gregale sandbox volume file upload data config.json /models/config.json
 - **Upload** needs a volume no session writes. The file goes into a new version
   and replaces what was at its path; missing directories are created. The
   command waits until the file is in the volume. Until then no session can
-  attach the volume read-write.
+  attach the volume read-write. An upload that keeps failing is given up after
+  about half an hour.
+- **After a lost session.** If the last session that wrote the volume ended
+  before its last writes were stored, an upload is refused with
+  `409 sandbox_volume_version_behind`. Start a session that attaches the volume
+  read-write and close it, then upload. A rollback gives those writes up.
 - **Limits.** An upload is at most 16 MiB, and its path holds letters, digits
-  and `. _ @ + - /` only. A download is at most 1 GiB. For anything else, and to
+  and `. _ @ + - /` only. A download is at most 1 GiB. An account runs four
+  listings and downloads and sends four uploads at once. For anything else, and to
   delete files, use a session that attaches the volume.
 - **Symlinks** are listed with their target and are not followed.
 

@@ -22,8 +22,9 @@ const (
 	// volumeUploadTick is how often uploads are looked for without a
 	// notification.
 	volumeUploadTick = 5 * time.Second
-	// volumeUploadWriters is how many volumes a replica has written at once.
-	volumeUploadWriters = 2
+	// volumeUploadWriters is how many volumes a replica has written at once,
+	// each of another account (SandboxVolumeUploadWritersPerAccount).
+	volumeUploadWriters = 4
 	// volumeUploadFailed is what an upload says once every try failed.
 	volumeUploadFailed = "the file could not be written; upload it again"
 )

@@ -23364,6 +23364,7 @@ type SandboxNamedVolume struct {
 	PrivateSessionID pgtype.UUID
 	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
 	ForkOfVolumeID pgtype.UUID
+	UnsavedWrites  bool
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -24084,6 +24085,7 @@ type SandboxVolumeUpload struct {
 	Seq             int64
 	Attempts        int32
 	ClaimedUntil    pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
 	VersionID       pgtype.UUID
 	TriedVersionIds []pgtype.UUID
 	Error           string

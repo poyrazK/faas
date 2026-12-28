@@ -410,7 +410,9 @@ type Handler struct {
 	// NamedVolumes once agentd, schedd and vmmd carry them. It needs Files.
 	VolumeFiles bool
 
-	volumeReads      volumeReads
+	volumeReads volumeReads
+	// volumeReceives counts the uploads being received.
+	volumeReceives   volumeUses
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
 

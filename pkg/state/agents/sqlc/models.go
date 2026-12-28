@@ -2400,6 +2400,7 @@ type SandboxNamedVolume struct {
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
 	CopyFromVersionID  pgtype.UUID
+	UnsavedWrites      bool
 	PrivateSessionID   pgtype.UUID
 	ForkOfVolumeID     pgtype.UUID
 	Labels             []byte
@@ -3054,6 +3055,7 @@ type SandboxVolumeUpload struct {
 	Seq             pgtype.Int8
 	Attempts        int32
 	ClaimedUntil    pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
 	VersionID       pgtype.UUID
 	TriedVersionIds []pgtype.UUID
 	Error           string

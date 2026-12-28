@@ -1122,7 +1122,7 @@ var ErrVolumeWriteBusy = errors.New("sched: the node is writing another volume's
 // WriteSandboxVolumeFiles has the preferred node store the version, or the
 // first of the pool's that can. A busy one is passed over, and one that does
 // not answer has at most half the time left while others are untried. When
-// every node that answers is busy they are asked again until ctx ends.
+// none could, the busy ones are asked again until ctx ends.
 func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolumeWrite) (string, *vmmdpb.WriteSandboxVolumeFilesResponse, error) {
 	router, ok := r.router.(sandboxVolumeWriteRouter)
 	if !ok {
@@ -1140,20 +1140,23 @@ func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolu
 	})
 	err := ErrNoVolumeWriteNode
 	for {
-		busy := false
+		var busy []state.ComputeNode
 		for i, n := range nodes {
 			var resp *vmmdpb.WriteSandboxVolumeFilesResponse
 			if resp, err = writeVolumeFilesOn(ctx, router, n.ID, w.Request, i == len(nodes)-1); err == nil {
 				return n.ID, resp, nil
 			}
-			busy = busy || errors.Is(err, ErrVolumeWriteBusy)
+			if errors.Is(err, ErrVolumeWriteBusy) {
+				busy = append(busy, n)
+			}
 			if ctx.Err() != nil {
 				return "", nil, err
 			}
 		}
-		if !busy {
+		if len(busy) == 0 {
 			return "", nil, err
 		}
+		nodes = busy
 		select {
 		case <-ctx.Done():
 			return "", nil, err

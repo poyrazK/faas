@@ -53,6 +53,9 @@ func (s *Store) BeginSandboxVolumeUpload(ctx context.Context, accountID, ref, pa
 		if err != nil {
 			return err
 		}
+		if vol.UnsavedWrites {
+			return ErrNamedVolumeUnsaved
+		}
 		volume = vol.ID
 		n, err := s.q.CountSandboxVolumeUploads(ctx, tx, vol.ID)
 		if err != nil {
@@ -81,8 +84,12 @@ func (s *Store) ReceiveSandboxVolumeUpload(ctx context.Context, accountID, volum
 		return SandboxVolumeUpload{}, ErrVolumeUploadNotFound
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := s.lockIdleNamedVolume(ctx, tx, accountID, volumeID); err != nil {
+		vol, err := s.lockIdleNamedVolume(ctx, tx, accountID, volumeID)
+		if err != nil {
 			return err
+		}
+		if vol.UnsavedWrites {
+			return ErrNamedVolumeUnsaved
 		}
 		n, err := s.q.ReceivedSandboxVolumeUpload(ctx, tx, sqlc.ReceivedSandboxVolumeUploadParams{ID: id, SizeBytes: size, Sha256: sha256})
 		if err != nil {
@@ -163,11 +170,15 @@ func (j SandboxVolumeUploadJob) IDs() []string {
 	return out
 }
 
-// ClaimSandboxVolumeUploads claims the volume that waited longest. ok is
-// false when none waits.
+// ClaimSandboxVolumeUploads claims the volume that waited longest, of an
+// account with fewer than SandboxVolumeUploadWritersPerAccount written now.
+// ok is false when none waits.
 func (s *Store) ClaimSandboxVolumeUploads(ctx context.Context) (job SandboxVolumeUploadJob, ok bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		v, err := s.q.ClaimSandboxVolumeForUploads(ctx, tx)
+		if err := s.q.LockSandboxVolumeUploadClaims(ctx, tx); err != nil {
+			return err
+		}
+		v, err := s.q.ClaimSandboxVolumeForUploads(ctx, tx, int32(api.SandboxVolumeUploadWritersPerAccount))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -176,8 +187,8 @@ func (s *Store) ClaimSandboxVolumeUploads(ctx context.Context) (job SandboxVolum
 		}
 		version := uuid.NewString()
 		rows, err := s.q.ClaimSandboxVolumeUploads(ctx, tx, sqlc.ClaimSandboxVolumeUploadsParams{VolumeID: v.VolumeID, VersionID: version,
-			LeaseSeconds: float64(api.SandboxVolumeUploadLeaseSec),
-			MaxFiles:     int32(api.SandboxVolumeUploadBatchFiles), MaxBytes: int64(api.SandboxVolumeUploadBatchBytes)}) //nolint:gosec // G115: small constants.
+			LeaseSeconds: float64(api.SandboxVolumeUploadLeaseSec), BatchTries: int32(api.SandboxVolumeUploadBatchTries),
+			MaxFiles: int32(api.SandboxVolumeUploadBatchFiles), MaxBytes: int64(api.SandboxVolumeUploadBatchBytes)}) //nolint:gosec // G115: small constants.
 		if err != nil {
 			return err
 		}
@@ -255,10 +266,12 @@ func (s *Store) FinishSandboxVolumeUploads(ctx context.Context, job SandboxVolum
 }
 
 // RetrySandboxVolumeUploads gives a job back to be claimed after wait, or
-// fails the uploads tried SandboxVolumeUploadAttempts times, with why.
+// fails, with why, the uploads tried SandboxVolumeUploadAttempts times and
+// the volume's begun SandboxVolumeUploadGiveUpSec ago.
 func (s *Store) RetrySandboxVolumeUploads(ctx context.Context, job SandboxVolumeUploadJob, wait time.Duration, why string) error {
-	if err := s.q.RetrySandboxVolumeUploads(ctx, s.pool, sqlc.RetrySandboxVolumeUploadsParams{Ids: job.IDs(), VersionID: job.VersionID, Error: why,
-		MaxAttempts: int32(api.SandboxVolumeUploadAttempts), RetrySeconds: wait.Seconds()}); err != nil {
+	if err := s.q.RetrySandboxVolumeUploads(ctx, s.pool, sqlc.RetrySandboxVolumeUploadsParams{VolumeID: job.VolumeID, Ids: job.IDs(), VersionID: job.VersionID, Error: why,
+		MaxAttempts: int32(api.SandboxVolumeUploadAttempts), RetrySeconds: wait.Seconds(),
+		GiveUpSeconds: float64(api.SandboxVolumeUploadGiveUpSec)}); err != nil {
 		return fmt.Errorf("retry sandbox volume uploads: %w", err)
 	}
 	return nil

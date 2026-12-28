@@ -6041,7 +6041,8 @@ SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
   coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
-  EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')::boolean AS uploading
+  EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')::boolean AS uploading,
+  v.unsaved_writes
  FROM sandbox_named_volumes v
  WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
    AND (v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
@@ -6094,30 +6095,36 @@ SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.path, u.mode, u.size_
  FROM sandbox_volume_uploads u
  WHERE u.id=sqlc.arg(id)::text::uuid AND u.volume_id=sqlc.arg(volume_id)::text::uuid AND u.account_id=sqlc.arg(account_id)::text::uuid;
 
+-- name: LockSandboxVolumeUploadClaims :exec
+-- Claims take turns, so each sees what the one before it holds.
+SELECT pg_advisory_xact_lock(hashtext('sandbox_volume_upload_claims')::bigint);
+
 -- name: ClaimSandboxVolumeForUploads :one
--- The volume that waited longest for its uploads to be written, unless
--- another replica holds them. The caller locks its uploads next.
+-- The volume that waited longest for its uploads to be written, unless a
+-- replica holds them, or they wait after a try, or its account has
+-- account_writers volumes written now. The caller claims its uploads next.
 SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id
  FROM sandbox_named_volumes v
  WHERE v.deleted_at IS NULL AND v.writer_session_id IS NULL AND v.copy_from_version_id IS NULL
    AND EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')
-   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending' AND u.claimed_until > now())
+   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending'
+     AND (u.claimed_until > now() OR u.retry_at > now()))
+   AND (SELECT count(DISTINCT held.volume_id) FROM sandbox_volume_uploads held
+     WHERE held.account_id=v.account_id AND held.state='pending' AND held.claimed_until > now()) < sqlc.arg(account_writers)::integer
  ORDER BY (SELECT min(u.seq) FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')
  LIMIT 1 FOR UPDATE OF v SKIP LOCKED;
 
 -- name: ClaimSandboxVolumeUploads :many
--- The volume's oldest pending uploads that fit one version. The volume's row
--- is locked by now: a replica that claimed them since ClaimSandboxVolumeForUploads
--- looked is seen here.
+-- The volume's oldest pending uploads that fit one version, or the oldest
+-- alone once it was tried batch_tries times.
 WITH next AS (
   SELECT u.id, sum(u.size_bytes) OVER (ORDER BY u.seq) AS bytes FROM sandbox_volume_uploads u
    WHERE u.volume_id=sqlc.arg(volume_id)::text::uuid AND u.state='pending'
-     AND NOT EXISTS (SELECT 1 FROM sandbox_volume_uploads held WHERE held.volume_id=sqlc.arg(volume_id)::text::uuid
-       AND held.state='pending' AND held.claimed_until > now())
-   ORDER BY u.seq LIMIT sqlc.arg(max_files)::integer
+   ORDER BY u.seq LIMIT (SELECT CASE WHEN o.attempts >= sqlc.arg(batch_tries)::integer THEN 1 ELSE sqlc.arg(max_files)::integer END
+     FROM sandbox_volume_uploads o WHERE o.volume_id=sqlc.arg(volume_id)::text::uuid AND o.state='pending' ORDER BY o.seq LIMIT 1)
 )
-UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision),
+UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision), retry_at=NULL,
   attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, sqlc.arg(version_id)::text::uuid), updated_at=now()
  FROM next WHERE u.id=next.id AND next.bytes <= sqlc.arg(max_bytes)::bigint
 RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq;
@@ -6149,15 +6156,25 @@ UPDATE sandbox_volume_uploads SET state='failed', error=sqlc.arg(error)::text, c
 
 -- name: RetrySandboxVolumeUploads :exec
 -- The node could not write them now: they wait retry_seconds, and fail
--- after max_attempts. Not those another replica claimed since.
-UPDATE sandbox_volume_uploads SET
-  state=CASE WHEN attempts >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE state END,
-  error=CASE WHEN attempts >= sqlc.arg(max_attempts)::integer THEN sqlc.arg(error)::text ELSE '' END,
-  claimed_until=CASE WHEN attempts >= sqlc.arg(max_attempts)::integer THEN NULL
-    ELSE now() + make_interval(secs => sqlc.arg(retry_seconds)::double precision) END,
+-- after max_attempts. Not those another replica claimed since. The volume's
+-- uploads begun give_up_seconds ago fail too, unless they are held: its
+-- owner waits for them to write the volume.
+WITH ended AS (
+  SELECT u.id, u.attempts >= sqlc.arg(max_attempts)::integer
+      OR u.created_at < now() - make_interval(secs => sqlc.arg(give_up_seconds)::double precision) AS final
+   FROM sandbox_volume_uploads u
+  WHERE u.volume_id=sqlc.arg(volume_id)::text::uuid AND u.state='pending'
+    AND (u.id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND u.tried_version_ids[cardinality(u.tried_version_ids)]=sqlc.arg(version_id)::text::uuid
+      OR u.created_at < now() - make_interval(secs => sqlc.arg(give_up_seconds)::double precision)
+        AND (u.claimed_until IS NULL OR u.claimed_until < now()))
+)
+UPDATE sandbox_volume_uploads u SET
+  state=CASE WHEN e.final THEN 'failed' ELSE u.state END,
+  error=CASE WHEN e.final THEN sqlc.arg(error)::text ELSE '' END,
+  claimed_until=NULL,
+  retry_at=CASE WHEN e.final THEN NULL ELSE now() + make_interval(secs => sqlc.arg(retry_seconds)::double precision) END,
   updated_at=now()
- WHERE id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND state='pending'
-   AND tried_version_ids[cardinality(tried_version_ids)]=sqlc.arg(version_id)::text::uuid;
+ FROM ended e WHERE u.id=e.id AND u.state='pending';
 
 -- name: ExpiredSandboxVolumeUploads :many
 -- Uploads whose bytes and row go: final for keep_hours, never finished
@@ -6219,7 +6236,8 @@ WITH pending AS (
   ON CONFLICT (id) DO NOTHING
   RETURNING volume_id
 )
-UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, copy_from_version_id=NULL, updated_at=now()
+UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, copy_from_version_id=NULL,
+  unsaved_writes=false, updated_at=now()
  FROM version x WHERE v.id=x.volume_id
 RETURNING v.id::text AS id;
 
@@ -6498,7 +6516,7 @@ UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text:
   -- it; a final one ends the writer, and with it any request.
   version_requested_at=CASE WHEN sqlc.arg(final)::boolean THEN NULL
     WHEN v.version_requested_at <= sqlc.arg(requested_before)::timestamptz THEN NULL ELSE v.version_requested_at END,
-  updated_at=now()
+  unsaved_writes=false, updated_at=now()
  FROM version x WHERE v.id=x.volume_id
 RETURNING v.id::text AS id, (SELECT h.prev_node FROM holder h)::text AS previous_node_id;
 
@@ -6517,8 +6535,12 @@ RETURNING v.version_requested_at;
 -- name: ReleaseEndedSandboxNamedVolumeWriters :many
 -- A writer that ended without a final version (its node was lost, or the
 -- backup failed) gives the lease up after a minute; the next writer starts
--- from the newest stored version.
-UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
+-- from the newest stored version, or on the same node from its copy. That one
+-- has writes no version has when the writer had a VM (a pause clears node_id)
+-- or its pause stored no version (ADR-20261228053000 §3).
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now(),
+  unsaved_writes=v.unsaved_writes OR s.node_id IS NOT NULL OR EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a
+    WHERE a.session_id=s.id AND a.volume_id=v.id AND a.pause_version_missing_at IS NOT NULL)
   FROM sandbox_sessions s
  WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
 RETURNING v.id::text AS id, v.account_id::text AS account_id;

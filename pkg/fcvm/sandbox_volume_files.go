@@ -163,6 +163,8 @@ func (v *SandboxVolumes) writeVolumeFiles(ctx context.Context, w SandboxVolumeWr
 	if err != nil {
 		return 0, err
 	}
+	// Asked first: what is loaded meanwhile may still have failed debugfs.
+	loading := volumeLoading(path)
 	img, err := ed.Open(path)
 	if err != nil {
 		return 0, err
@@ -186,11 +188,13 @@ func (v *SandboxVolumes) writeVolumeFiles(ctx context.Context, w SandboxVolumeWr
 			refused[f.UploadID] = volumeFileParent
 		case errors.Is(err, guestdisk.ErrIsDirectory):
 			refused[f.UploadID] = volumeFileDirectory
-		case errors.Is(err, guestdisk.ErrUnreadable):
+		case errors.Is(err, guestdisk.ErrUnreadable) && !loading:
 			refused[f.UploadID] = volumeFileDamaged
 		case volumeFull(err):
 			return i, nil
 		default:
+			// Among them an unreadable path in a copy that loads on demand: the
+			// store may be away, and the volume sound.
 			return 0, fmt.Errorf("fcvm: write volume file: %w", err)
 		}
 	}

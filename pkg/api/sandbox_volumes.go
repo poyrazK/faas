@@ -52,7 +52,8 @@ const (
 	// whose newest copy only its pause's node holds, and that node has not
 	// taken the resume back within SandboxPinnedResumeWaitSec. It resumes
 	// only once the owner accepts booting from the newest stored version
-	// (ADR-20261209094558 amendment 1).
+	// (ADR-20261209094558 amendment 1). Also an upload to a volume whose last
+	// writer ended without storing its last writes.
 	CodeSandboxVolumeVersionBehind = "sandbox_volume_version_behind"
 )
 
@@ -340,6 +341,15 @@ func ErrSandboxVolumeUploading() *Problem {
 	retry := true
 	p.Retryable = &retry
 	return p
+}
+
+// ErrSandboxVolumeUnsaved is an upload to a volume whose last writer ended
+// before its last writes were stored: the version the file would go into
+// does not have them, and would replace the copy that does.
+func ErrSandboxVolumeUnsaved() *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeVersionBehind, "Sandbox volume has unsaved writes",
+		"the session that wrote the volume last ended before all its writes were stored, and a file uploaded now would replace them. "+
+			"Start a session that attaches the volume read-write and close it, then upload; or roll the volume back to a version to give them up")
 }
 
 // ErrSandboxVolumeRWAttached is a fork or checkpoint of a session holding

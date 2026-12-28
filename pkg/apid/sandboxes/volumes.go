@@ -342,6 +342,8 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrSandboxVolumeCopying()
 	case errors.Is(err, agentstore.ErrNamedVolumeUploading):
 		return api.ErrSandboxVolumeUploading()
+	case errors.Is(err, agentstore.ErrNamedVolumeUnsaved):
+		return api.ErrSandboxVolumeUnsaved()
 	case errors.Is(err, agentstore.ErrNamedVolumeTwice):
 		return api.ErrValidation("a session attaches a volume once; two of its volumes name the same one, by name and by ID")
 	case errors.Is(err, agentstore.ErrNamedVolumeNoVersion):

@@ -142,7 +142,7 @@ func TestSandboxVolumeUploads(t *testing.T) {
 	if wrote, _ := sbx.WriteVolumeUploadsOnce(ctx); wrote {
 		t.Fatal("tried again at once")
 	}
-	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET claimed_until=now()`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET retry_at=NULL`); err != nil {
 		t.Fatal(err)
 	}
 

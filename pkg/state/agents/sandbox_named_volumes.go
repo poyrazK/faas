@@ -45,6 +45,9 @@ var (
 	// ErrNamedVolumeUploading: files uploaded to the volume are not in a
 	// version yet; try again shortly.
 	ErrNamedVolumeUploading = errors.New("agents: sandbox volume uploads not stored yet")
+	// ErrNamedVolumeUnsaved: the volume's last writer ended without storing
+	// its last writes, and only its node's copy may have them.
+	ErrNamedVolumeUnsaved = errors.New("agents: sandbox volume's last writes are not stored")
 	// ErrNamedVolumeShrink: a grow asks for less than the volume's size.
 	ErrNamedVolumeShrink = errors.New("agents: a sandbox volume never shrinks")
 	// ErrSandboxVolumeAttached: a fork or checkpoint of a session holding a

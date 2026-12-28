@@ -93,4 +93,9 @@ func TestWriteSandboxVolumeFilesPastSlowNodes(t *testing.T) {
 	if node, err := write(last, time.Minute); err != nil || node != last || len(router.volumeAsked) != 4 {
 		t.Fatalf("a busy node = %q, %v after %v", node, err, router.volumeAsked)
 	}
+	// Only the busy one is asked again: the others failed.
+	router.volumeBusy = map[string]int{last: 2}
+	if node, err := write(last, time.Minute); err != nil || node != last || len(router.volumeAsked) != 5 {
+		t.Fatalf("a node busy twice = %q, %v after %v", node, err, router.volumeAsked)
+	}
 }

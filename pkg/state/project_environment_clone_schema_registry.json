@@ -22291,6 +22291,7 @@
       "node_id",
       "private_session_id",
       "size_gb",
+      "unsaved_writes",
       "updated_at",
       "version_requested_at",
       "writer_session_id"
@@ -22327,6 +22328,7 @@
       "id",
       "mode",
       "path",
+      "retry_at",
       "seq",
       "sha256",
       "size_bytes",

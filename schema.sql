@@ -82408,6 +82408,7 @@ CREATE TABLE public.sandbox_named_volumes (
     deleted_at timestamp with time zone,
     private_session_id uuid,
     fork_of_volume_id uuid,
+    unsaved_writes boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -83907,6 +83908,7 @@ CREATE TABLE public.sandbox_volume_uploads (
     seq bigint NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
     claimed_until timestamp with time zone,
+    retry_at timestamp with time zone,
     version_id uuid,
     tried_version_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     error text DEFAULT ''::text NOT NULL,
