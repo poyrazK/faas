@@ -46,6 +46,11 @@ func TestWorkflowAgentStepValidation(t *testing.T) {
 	if WorkflowAgentStepTimeout(WorkflowStepSpec{}) != WorkflowAgentStepDefaultTimeout || WorkflowAgentStepTimeout(ok) != 30*time.Minute {
 		t.Fatal("agent step timeout")
 	}
+	// The default outlasts the longest run with its approval waits.
+	longest := time.Duration(AgentRunTimeoutMaxSec[PlanScale.PlanIndex()]+AgentRunApprovalCreditMaxSec) * time.Second
+	if WorkflowAgentStepDefaultTimeout < longest+time.Hour {
+		t.Fatalf("default wait %s for runs of up to %s", WorkflowAgentStepDefaultTimeout, longest)
+	}
 }
 
 func TestWorkflowAgentStepWireShapes(t *testing.T) {

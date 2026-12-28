@@ -49,6 +49,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
 			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
 			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
+		CREATE TABLE dead_letter_events (source text NOT NULL, source_id uuid NOT NULL, event_payload jsonb NOT NULL);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		-- ADR-20261027090013: claiming a run counts the account's live
@@ -93,7 +94,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
 		"20261227200529100_agent_run_issue_fixes.sql",
-		"20261228001103100_agent_run_fanouts.sql", "20261228010000100_agent_public_page.sql"} {
+		"20261228001103100_agent_run_fanouts.sql", "20261228010000100_agent_public_page.sql",
+		// ADR-20261227160000.
+		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

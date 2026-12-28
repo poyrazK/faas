@@ -3419,6 +3419,70 @@ SELECT h.id, h.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.
  FROM held h WHERE h.expires_at > clock_timestamp()
 ON CONFLICT (approval_id) DO NOTHING;
 
+-- name: ListAgentRunCallerCalls :many
+-- ADR-20261227160000 §2: a run's calls of caller tools, oldest first.
+SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
+  c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
+  (c.answered OR EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id))::boolean AS answered,
+  (c.closed_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+ ORDER BY c.created_at, c.id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListWaitingAgentCallerCalls :many
+-- The account's calls that still wait for an answer, oldest first.
+SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
+  c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
+  (c.answered OR EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id))::boolean AS answered,
+  (c.closed_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.closed_at IS NULL AND c.expires_at > now()
+   AND r.state='running' AND r.cancel_requested_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id)
+ ORDER BY c.created_at, c.id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: GetAgentRunCallerCall :one
+SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
+  c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
+  (c.answered OR EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id))::boolean AS answered,
+  (c.closed_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.id=sqlc.arg(call_id)::text::uuid AND c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: InsertAgentRunCallerAnswer :execrows
+-- Serializes with cancellation and with outboundd's end of the wait, and
+-- checks the expiry again after it has the locks.
+WITH held AS (
+ SELECT c.id, c.account_id, c.expires_at
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.id=sqlc.arg(call_id)::text::uuid AND c.run_id=sqlc.arg(run_id)::text::uuid
+   AND c.account_id=sqlc.arg(account_id)::text::uuid AND c.closed_at IS NULL
+   AND r.state='running' AND r.cancel_requested_at IS NULL
+ FOR UPDATE OF r, c
+)
+INSERT INTO agent_run_caller_answers (call_id, account_id, content, is_error)
+SELECT h.id, h.account_id, sqlc.arg(content)::text, sqlc.arg(is_error)::boolean
+ FROM held h WHERE h.expires_at > clock_timestamp()
+ON CONFLICT (call_id) DO NOTHING;
+
+-- name: CloseAgentRunCallerCalls :exec
+-- Ends the calls a lost attempt still waited for. A trigger removes their
+-- answers and the webhooks' copy of the arguments.
+UPDATE agent_run_caller_calls SET closed_at=now(), arguments=''
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND closed_at IS NULL;
+
+-- name: CloseStaleAgentRunCallerCalls :exec
+-- Ends the calls whose outboundd did not: it was killed, or could not write.
+-- One that still waits gives up before grace_seconds passed.
+UPDATE agent_run_caller_calls SET closed_at=now(), arguments='' WHERE id IN (
+ SELECT c.id FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id
+  WHERE c.closed_at IS NULL AND (r.state <> 'running' OR c.expires_at < now()-make_interval(secs=>sqlc.arg(grace_seconds)::integer))
+  LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF c SKIP LOCKED);
+
+-- name: EraseAgentConversationCallerCalls :exec
+DELETE FROM agent_run_caller_calls c USING agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND c.run_id=m.run_id;
+
 -- name: CountSandboxBrowserProfiles :one
 -- ADR-20261128180713 §2: an account's profiles of one kind, against
 -- SandboxBrowserProfilesMax or SandboxDesktopProfilesMax (ADR-20261124075005
@@ -10125,7 +10189,7 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
   sqlc.arg(version)::integer, sqlc.arg(untrusted)::boolean, sqlc.arg(had_content)::boolean);
 
 -- name: ListFailureExplanations :many
-SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+SELECT l.run_id::text AS run_id, l.group_id, l.version, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
   coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
   coalesce((SELECT v.prompt_template FROM agent_versions v WHERE v.agent_id=l.agent_id AND v.version=l.version), '')::text AS prompt_template,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
@@ -10142,6 +10206,99 @@ WITH done AS (
      WHERE NOT l.inputs_cleared AND r.finished_at IS NOT NULL ORDER BY l.created_at LIMIT sqlc.arg(max_rows)::integer)
   RETURNING run_id)
 UPDATE agent_runs r SET inputs='{}' FROM done WHERE r.id=done.run_id;
+
+-- name: ActivePromptFix :one
+SELECT id::text AS id FROM agent_prompt_fixes
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at IS NULL;
+
+-- name: CountPromptFixesToday :one
+-- A fix that failed before any replay started does not count.
+SELECT count(*)::integer FROM agent_prompt_fixes f
+ WHERE f.account_id=sqlc.arg(account_id)::text::uuid AND f.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+   AND (f.state <> 'failed' OR EXISTS (SELECT 1 FROM agent_prompt_fix_replays p WHERE p.fix_id=f.id AND p.replay_run_id IS NOT NULL));
+
+-- name: ReplayableRuns :many
+-- ADR-20261227160000 §3: runs that can start again from what they started
+-- with, newest first: the named failed ones that a prompt can have caused, or
+-- the last successful ones. The members of a fan-out all repeat one input.
+SELECT r.id::text AS id FROM agent_runs r
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.agent_id=sqlc.arg(agent_id)::text::uuid
+   AND r.queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND r.finished_at IS NOT NULL
+   AND r.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_continuations k WHERE k.run_id=r.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id)
+   AND CASE WHEN sqlc.arg(succeeded)::boolean THEN r.state='succeeded'
+       ELSE r.id::text=ANY(sqlc.arg(run_ids)::text[]) AND (r.state IN ('timed_out','out_of_memory')
+         OR (r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code, '')=ANY(sqlc.arg(outcomes)::text[]))) END
+ ORDER BY r.queued_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: InsertPromptFix :one
+INSERT INTO agent_prompt_fixes (account_id, agent_id, explanation_run_id, group_id, base_version, prompt, untrusted, budget_millicents)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(explanation_run_id)::text::uuid, sqlc.arg(group_id)::text,
+  sqlc.arg(base_version)::integer, sqlc.arg(prompt)::text, sqlc.arg(untrusted)::boolean, sqlc.arg(budget_millicents)::bigint)
+RETURNING id::text;
+
+-- name: InsertPromptFixReplays :exec
+INSERT INTO agent_prompt_fix_replays (fix_id, position, past_run_id)
+SELECT sqlc.arg(fix_id)::text::uuid, row_number() OVER ()::integer, x::uuid FROM unnest(sqlc.arg(run_ids)::text[]) AS x;
+
+-- name: GetPromptFix :one
+SELECT f.id::text AS id, f.account_id::text AS account_id, f.agent_id::text AS agent_id, a.name AS agent,
+  coalesce((SELECT p.id::text FROM apps p WHERE p.id=a.app_id AND p.account_id=a.account_id AND p.status<>'deleted'), '')::text AS app_id,
+  f.explanation_run_id::text AS explanation_run_id, f.group_id, f.base_version, f.prompt, f.state, f.detail, f.untrusted, f.budget_millicents,
+  coalesce(f.pull_request_number, 0)::bigint AS pull_request_number, coalesce(f.pull_request_url, '')::text AS pull_request_url,
+  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at
+ FROM agent_prompt_fixes f JOIN agents a ON a.id=f.agent_id AND a.account_id=f.account_id
+ WHERE f.id=sqlc.arg(id)::text::uuid AND f.account_id=sqlc.arg(account_id)::text::uuid AND f.agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: ListPromptFixReplays :many
+SELECT p.position, p.past_run_id::text AS past_run_id, r.state AS past_state, coalesce(p.replay_run_id::text, '')::text AS replay_run_id,
+  p.capped, p.verdict, p.detail, p.changes,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=p.replay_run_id),0)::bigint AS spend_millicents
+ FROM agent_prompt_fix_replays p JOIN agent_runs r ON r.id=p.past_run_id
+ WHERE p.fix_id=sqlc.arg(fix_id)::text::uuid ORDER BY p.position;
+
+-- name: ListPromptFixes :many
+SELECT id::text AS id FROM agent_prompt_fixes
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+ ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClaimPromptFixes :many
+UPDATE agent_prompt_fixes SET due_at=now()+make_interval(secs=>sqlc.arg(lease_seconds)::integer)
+ WHERE id IN (SELECT f.id FROM agent_prompt_fixes f WHERE f.finished_at IS NULL AND f.due_at <= now()
+   ORDER BY f.due_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+RETURNING id::text AS id, account_id::text AS account_id, agent_id::text AS agent_id;
+
+-- name: LockWaitingPromptFixReplay :one
+SELECT p.position FROM agent_prompt_fix_replays p JOIN agent_prompt_fixes f ON f.id=p.fix_id
+ WHERE p.fix_id=sqlc.arg(fix_id)::text::uuid AND p.position=sqlc.arg(position)::integer AND p.replay_run_id IS NULL AND p.verdict=''
+   AND f.state='testing' FOR UPDATE;
+
+-- name: StartPromptFixReplay :exec
+UPDATE agent_prompt_fix_replays SET replay_run_id=sqlc.arg(run_id)::text::uuid, capped=sqlc.arg(capped)::boolean
+ WHERE fix_id=sqlc.arg(fix_id)::text::uuid AND position=sqlc.arg(position)::integer;
+
+-- name: JudgePromptFixReplay :exec
+UPDATE agent_prompt_fix_replays SET verdict=sqlc.arg(verdict)::text, changes=sqlc.arg(changes)::integer, detail=sqlc.arg(detail)::text
+ WHERE fix_id=sqlc.arg(fix_id)::text::uuid AND position=sqlc.arg(position)::integer AND verdict='';
+
+-- name: WaitPromptFix :exec
+UPDATE agent_prompt_fixes SET due_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::integer), detail=sqlc.arg(detail)::text
+ WHERE id=sqlc.arg(id)::text::uuid AND finished_at IS NULL;
+
+-- name: OpenPromptFix :exec
+UPDATE agent_prompt_fixes SET state='opening', detail='', due_at=now(), opening_at=now() WHERE id=sqlc.arg(id)::text::uuid AND state='testing';
+
+-- name: FinishPromptFix :exec
+UPDATE agent_prompt_fixes SET state=sqlc.arg(state)::text, detail=sqlc.arg(detail)::text, finished_at=now(),
+  pull_request_number=NULLIF(sqlc.arg(pull_request_number)::bigint, 0), pull_request_url=NULLIF(sqlc.arg(pull_request_url)::text, '')
+ WHERE id=sqlc.arg(id)::text::uuid AND finished_at IS NULL;
+
+-- name: LockReadyPromptFix :one
+-- The number of the fix's pull request, or 0 for a draft.
+SELECT coalesce(pull_request_number, 0)::bigint FROM agent_prompt_fixes WHERE id=sqlc.arg(id)::text::uuid AND state='ready' FOR UPDATE;
+
+-- name: ApplyPromptFix :exec
+UPDATE agent_prompt_fixes SET state='applied', applied_version=sqlc.arg(applied_version)::integer WHERE id=sqlc.arg(id)::text::uuid;
 
 -- name: InsertPageLink :one
 INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)

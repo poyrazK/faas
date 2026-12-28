@@ -76,6 +76,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/environmentgitops"
 	"github.com/onebox-faas/faas/pkg/environmentsync"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
@@ -3305,4 +3306,13 @@ var LocalSpansWriterTarget = localSpansWriterTarget
 // (ADR-20261226110000 §3).
 func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
 	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}
+
+// NewPromptRepositoryForTest opens prompt-fix pull requests on fakes
+// (ADR-20261227160000 §3).
+func NewPromptRepositoryForTest(bindings interface {
+	GitHubBindingForApp(ctx context.Context, appID string) (state.GitHubBinding, error)
+}, head func(context.Context, string, int64, string, string) (string, bool, error),
+	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
+	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
 }
