@@ -1,0 +1,9 @@
+# Managed by the seal_domains role (ADR-20261225220552 §5): the public edge opens
+# sandbox preview domains' certificate keys with the preview-tls identity, and
+# with the previous one during a rotation.
+[Service]
+LoadCredential=faas_seal_domain_preview_tls:/etc/faas/secrets/domains/preview-tls.age
+{% if faas_seal_domain_preview_tls_previous_identity_src | length > 0 %}
+LoadCredential=faas_seal_domain_preview_tls_previous:/etc/faas/secrets/domains/preview-tls.age.previous
+{% endif %}
+Environment=FAAS_SEAL_DOMAIN_PREVIEW_TLS_IDENTITY_PATH=%d/faas_seal_domain_preview_tls

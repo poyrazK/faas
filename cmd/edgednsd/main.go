@@ -83,11 +83,24 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	certStore := edgecert.NewPgStore(pool)
 	if cfg.cert.enabled() {
-		certs, err := newCertManager(cfg.cert, dns, certStore, edgecert.NewMetrics(ops.Registry()), log)
+		orderer, err := newOrderer(cfg.cert, dns, log)
+		if err != nil {
+			return err
+		}
+		certMetrics := edgecert.NewMetrics(ops.Registry())
+		certs, err := newCertManager(cfg.cert, orderer, certStore, certMetrics, log)
 		if err != nil {
 			return err
 		}
 		go certs.Run(ctx)
+		if cfg.preview.enabled() {
+			previews, err := newPreviewIssuer(cfg.preview, orderer, certStore, certMetrics, log)
+			if err != nil {
+				return err
+			}
+			go previews.Run(ctx)
+			log.Info("edgednsd: sandbox preview certificates on", "challenge_zone", cfg.preview.challengeZone, "ca", cfg.cert.ca)
+		}
 		log.Info("edgednsd: certificate on", "names", strings.Join(cfg.cert.names, ","), "ca", cfg.cert.ca)
 	}
 	if cfg.watch.enabled() {

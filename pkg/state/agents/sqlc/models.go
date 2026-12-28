@@ -2053,6 +2053,22 @@ type SandboxCliApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxConnector struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	TokenSha256 []byte
+	CreatedAt   pgtype.Timestamptz
+}
+
+type SandboxConnectorDial struct {
+	TicketSha256 []byte
+	ConnectorID  pgtype.UUID
+	SandboxID    pgtype.UUID
+	Service      string
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxDesktopRun struct {
 	ID               pgtype.UUID
 	SessionID        pgtype.UUID
@@ -2437,6 +2453,43 @@ type SandboxPort struct {
 	AllowedIps    []string
 }
 
+type SandboxPreviewCertificate struct {
+	DomainID      pgtype.UUID
+	Ca            string
+	Failures      int32
+	LastError     string
+	AttemptedAt   pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	Sha256        pgtype.Text
+	ChainPem      pgtype.Text
+	KeySealed     []byte
+	KeyKid        pgtype.Text
+	NotBefore     pgtype.Timestamptz
+	NotAfter      pgtype.Timestamptz
+}
+
+type SandboxPreviewDomain struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Domain         string
+	ChallengeToken string
+	VerifiedAt     pgtype.Timestamptz
+	MissingSince   pgtype.Timestamptz
+	RoutingOk      bool
+	DelegationOk   bool
+	CheckedAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+type SandboxPreviewName struct {
+	DomainID  pgtype.UUID
+	Label     string
+	AccountID pgtype.UUID
+	SandboxID pgtype.UUID
+	Port      int32
+	CreatedAt pgtype.Timestamptz
+}
+
 type SandboxPreviewPolicy struct {
 	AccountID  pgtype.UUID
 	AllowedIps []string
@@ -2470,6 +2523,14 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+type SandboxPrivateService struct {
+	SandboxID              pgtype.UUID
+	ConnectorID            pgtype.UUID
+	Service                string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 type SandboxRunningBillingNotice struct {

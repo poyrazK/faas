@@ -370,6 +370,34 @@ CREATE TABLE sandbox_preview_policies (
  allowed_ips text[] NOT NULL DEFAULT '{}',
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_preview_domains (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ domain text NOT NULL,
+ challenge_token text NOT NULL,
+ verified_at timestamptz,
+ missing_since timestamptz,
+ routing_ok boolean NOT NULL DEFAULT false,
+ delegation_ok boolean NOT NULL DEFAULT false,
+ checked_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, domain)
+);
+CREATE UNIQUE INDEX sandbox_preview_domains_verified ON sandbox_preview_domains (domain) WHERE verified_at IS NOT NULL;
+CREATE TABLE sandbox_preview_certificates (
+ domain_id uuid PRIMARY KEY REFERENCES sandbox_preview_domains(id) ON DELETE CASCADE,
+ ca text NOT NULL,
+ failures integer NOT NULL DEFAULT 0,
+ last_error text NOT NULL DEFAULT '',
+ attempted_at timestamptz NOT NULL DEFAULT now(),
+ next_attempt_at timestamptz,
+ sha256 text,
+ chain_pem text,
+ key_sealed bytea,
+ key_kid text,
+ not_before timestamptz,
+ not_after timestamptz
+);
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
  allow_rules text[] NOT NULL DEFAULT '{}',
@@ -1109,6 +1137,16 @@ CREATE TABLE sandbox_ports (
  allowed_ips text[] NOT NULL DEFAULT '{}',
  PRIMARY KEY (sandbox_id, port)
 );
+CREATE TABLE sandbox_preview_names (
+ domain_id uuid NOT NULL,
+ label text NOT NULL,
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ port integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (domain_id, label),
+ UNIQUE (sandbox_id, port)
+);
 CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
@@ -1562,6 +1600,32 @@ CREATE TABLE sandbox_private_members (
  account_id uuid NOT NULL,
  group_name text NOT NULL,
  name text NOT NULL
+);
+
+CREATE TABLE sandbox_connectors (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ token_sha256 bytea NOT NULL UNIQUE,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
+);
+
+CREATE TABLE sandbox_private_services (
+ sandbox_id uuid NOT NULL,
+ connector_id uuid NOT NULL,
+ service text NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, connector_id, service)
+);
+
+CREATE TABLE sandbox_connector_dials (
+ ticket_sha256 bytea PRIMARY KEY,
+ connector_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ service text NOT NULL,
+ expires_at timestamptz NOT NULL
 );
 
 CREATE TABLE agent_event_webhooks (
