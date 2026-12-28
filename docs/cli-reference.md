@@ -7827,7 +7827,7 @@ Delete a profile; refused while a live session holds it
 
 Give a model a goal on a desktop and print its answer
 
-`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [<sandbox-id>]`
+`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [--output-dir <DIR>] [<sandbox-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7846,10 +7846,12 @@ Give a model a goal on a desktop and print its answer
 | `--record` | record the new desktop |  |
 | `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
 | `--label <K=V>` | label for the new desktop (repeatable) |  |
+| `--output-dir <DIR>` | save the files the run leaves in this directory |  |
 
 Examples:
 
 ```sh
+gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export the leads as CSV" --output-dir ./leads
 gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Open example.com and tell me the page's heading"
 gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export last month's leads as CSV to ~/Downloads"
 ```
@@ -7864,9 +7866,9 @@ A session takes one run at a time; other desktop actions are refused while it wo
 
 #### sandbox desktop runs
 
-List, read or cancel a desktop session&#39;s computer-use runs
+List, read or cancel a desktop session&#39;s computer-use runs, or save a run&#39;s files
 
-`gregale sandbox desktop runs <list|get|cancel>`
+`gregale sandbox desktop runs <list|get|download|cancel>`
 
 ##### sandbox desktop runs list
 
@@ -7879,6 +7881,16 @@ List the session&#39;s runs, newest first
 Read a run and, as JSON, its step trace
 
 `gregale sandbox desktop runs get <sandbox-id> <run-id>`
+
+##### sandbox desktop runs download
+
+Save the files a run that opened its own desktop left, for 7 days after it ends
+
+`gregale sandbox desktop runs download [--output-dir <DIR>] <sandbox-id> <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output-dir <DIR>` | directory to save them in (default: the current one) |  |
 
 ##### sandbox desktop runs cancel
 
