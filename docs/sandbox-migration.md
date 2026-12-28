@@ -185,10 +185,11 @@ The API takes `name` and `get_or_create` on `POST /v1/sandboxes`, and `GET /v1/s
 - **An open session is returned as it is.** The other options shape only a new session. The answer is `200` with `reused: true`, or `201` for a new one. The SDKs resume a paused one first.
 - **The caller needs access to it.** A session with an identity needs a key with `sandboxes:identity`. If you ask for an identity and the open session has another one or none, the answer is 409 `sandbox_name_taken`.
 - **Two calls at once get the same session.** Both then use it, so take turns if that matters.
+- **The SDKs wait for a session to be set up.** If another SDK call started the session and is still loading its envs, folders, ports, files or browser login, yours returns once they are in place. It throws if that takes longer than the ready timeout or the other call failed. For this, such a session gets the label `gregale-workspace` and the file `/workspace/.gregale-workspace`. Keep the file: without it, later calls wait in vain. `sync` leaves it alone.
 - **Without `get_or_create`** a taken name is refused with 409 `sandbox_name_taken`.
 - A name is 1-63 lowercase letters, digits and inner hyphens.
 
-`client.getOrCreate('triage', { manifest })` in `@gregale/agents-sandbox` does the same for the OpenAI Agents SDK. It writes the manifest's files into a new session only. A second call that finds a session still being filled waits until the files are in it, and throws if they are not within `readyTimeoutMs`; delete the sandbox if the call that started it stopped partway. To know when they are, a new session with files gets the label `gregale-workspace` and the file `/workspace/.gregale-workspace`.
+`client.getOrCreate('triage', { manifest })` in `@gregale/agents-sandbox` does the same for the OpenAI Agents SDK. It writes the manifest's files into a new session only.
 
 Forks, batches and starts from a checkpoint take a `name` too. One session gets the name itself; several get `name-1`, `name-2` and so on:
 
