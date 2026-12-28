@@ -21,7 +21,7 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-type fixStore struct {
+type promptFixStore struct {
 	failureStore
 	created agentstore.NewPromptFix
 	fix     agentstore.PromptFix
@@ -37,42 +37,42 @@ type fixStore struct {
 	cancelled  int
 }
 
-func (f *fixStore) RunInputUntrusted(context.Context, string, string) (bool, error) { return true, nil }
-func (f *fixStore) AdmitDevRun(context.Context, agentstore.Admission, agentstore.DeployTarget, agentstore.DeployedAgent) (agentstore.Run, error) {
+func (f *promptFixStore) RunInputUntrusted(context.Context, string, string) (bool, error) { return true, nil }
+func (f *promptFixStore) AdmitDevRun(context.Context, agentstore.Admission, agentstore.DeployTarget, agentstore.DeployedAgent) (agentstore.Run, error) {
 	return agentstore.Run{}, errors.New("unused")
 }
-func (f *fixStore) ReserveDevSource(context.Context, string, agentstore.RunSource, int64) (bool, error) {
+func (f *promptFixStore) ReserveDevSource(context.Context, string, agentstore.RunSource, int64) (bool, error) {
 	return false, errors.New("unused")
 }
 
-func (f *fixStore) Agent(context.Context, string, string) (agentstore.Agent, agentstore.Version, error) {
+func (f *promptFixStore) Agent(context.Context, string, string) (agentstore.Agent, agentstore.Version, error) {
 	return agentstore.Agent{ID: "agent-1", Name: "triage", LatestVersion: 2}, agentstore.Version{Version: 2}, nil
 }
-func (f *fixStore) CompleteDevSource(context.Context, string, string) error {
+func (f *promptFixStore) CompleteDevSource(context.Context, string, string) error {
 	return errors.New("unused")
 }
-func (f *fixStore) SweepDevSources(context.Context, string, time.Time, int, agentstore.DevSourceRemover) (int, error) {
+func (f *promptFixStore) SweepDevSources(context.Context, string, time.Time, int, agentstore.DevSourceRemover) (int, error) {
 	return 0, errors.New("unused")
 }
 
-func (f *fixStore) Version(context.Context, string, string, int) (agentstore.Version, error) {
+func (f *promptFixStore) Version(context.Context, string, string, int) (agentstore.Version, error) {
 	return agentstore.Version{Version: 2, VersionSpec: agentstore.VersionSpec{PromptTemplate: "Old {{x}}\n"}}, f.versionErr
 }
 
-func (f *fixStore) CreatePromptFix(_ context.Context, in agentstore.NewPromptFix) (agentstore.PromptFix, bool, error) {
+func (f *promptFixStore) CreatePromptFix(_ context.Context, in agentstore.NewPromptFix) (agentstore.PromptFix, bool, error) {
 	f.created = in
 	return agentstore.PromptFix{ID: "f1", State: api.AgentPromptFixTesting}, false, f.err
 }
-func (f *fixStore) AgentPromptFix(context.Context, string, string, string) (agentstore.PromptFix, error) {
+func (f *promptFixStore) AgentPromptFix(context.Context, string, string, string) (agentstore.PromptFix, error) {
 	return f.fix, f.err
 }
-func (f *fixStore) PromptFixes(context.Context, string, string) ([]agentstore.PromptFix, error) {
+func (f *promptFixStore) PromptFixes(context.Context, string, string) ([]agentstore.PromptFix, error) {
 	return []agentstore.PromptFix{f.fix}, f.err
 }
-func (f *fixStore) ApplyPromptFix(context.Context, string, string, string, int) (agentstore.PromptFix, error) {
+func (f *promptFixStore) ApplyPromptFix(context.Context, string, string, string, int) (agentstore.PromptFix, error) {
 	return f.fix, f.applyErr
 }
-func (f *fixStore) ClaimPromptFixes(context.Context, time.Duration, int) ([]agentstore.PromptFix, error) {
+func (f *promptFixStore) ClaimPromptFixes(context.Context, time.Duration, int) ([]agentstore.PromptFix, error) {
 	if f.fix.FinishedAt != nil {
 		return nil, nil
 	}
@@ -80,7 +80,7 @@ func (f *fixStore) ClaimPromptFixes(context.Context, time.Duration, int) ([]agen
 	fix.Replays = append([]agentstore.PromptFixReplay(nil), fix.Replays...)
 	return []agentstore.PromptFix{fix}, nil
 }
-func (f *fixStore) StartPromptFixReplay(_ context.Context, _ agentstore.PromptFix, position int, a agentstore.Admission, capped bool) error {
+func (f *promptFixStore) StartPromptFixReplay(_ context.Context, _ agentstore.PromptFix, position int, a agentstore.Admission, capped bool) error {
 	if f.startErr != nil {
 		return f.startErr
 	}
@@ -89,33 +89,33 @@ func (f *fixStore) StartPromptFixReplay(_ context.Context, _ agentstore.PromptFi
 	r.ReplayRunID, r.Capped, r.SpendMillicents = "replay-"+r.PastRunID, capped, f.spend
 	return nil
 }
-func (f *fixStore) JudgePromptFixReplay(_ context.Context, _ string, position int, verdict string, changes int, detail string) error {
+func (f *promptFixStore) JudgePromptFixReplay(_ context.Context, _ string, position int, verdict string, changes int, detail string) error {
 	r := &f.fix.Replays[position-1]
 	r.Verdict, r.Changes, r.Detail = verdict, changes, detail
 	return nil
 }
-func (f *fixStore) WaitPromptFix(_ context.Context, _ string, delay time.Duration, _ string) error {
+func (f *promptFixStore) WaitPromptFix(_ context.Context, _ string, delay time.Duration, _ string) error {
 	f.waited = append(f.waited, delay)
 	return nil
 }
-func (f *fixStore) OpenPromptFix(context.Context, string) error {
+func (f *promptFixStore) OpenPromptFix(context.Context, string) error {
 	f.fix.State = api.AgentPromptFixOpening
 	return nil
 }
-func (f *fixStore) FinishPromptFix(_ context.Context, _, state, detail string, number int64, url string) error {
+func (f *promptFixStore) FinishPromptFix(_ context.Context, _, state, detail string, number int64, url string) error {
 	now := time.Now()
 	f.fix.State, f.fix.Detail, f.fix.PullRequestNumber, f.fix.PullRequestURL, f.fix.FinishedAt = state, detail, number, url, &now
 	return nil
 }
-func (f *fixStore) RunResult(_ context.Context, _, id string) (json.RawMessage, error) {
+func (f *promptFixStore) RunResult(_ context.Context, _, id string) (json.RawMessage, error) {
 	return json.RawMessage(f.results[id]), nil
 }
-func (f *fixStore) CancelRun(_ context.Context, _, id string) (agentstore.Run, error) {
+func (f *promptFixStore) CancelRun(_ context.Context, _, id string) (agentstore.Run, error) {
 	f.cancelled++
 	return agentstore.Run{ID: id}, nil
 }
 
-func (f *fixStore) Run(_ context.Context, _, id string) (agentstore.Run, error) {
+func (f *promptFixStore) Run(_ context.Context, _, id string) (agentstore.Run, error) {
 	for i, r := range f.fix.Replays {
 		if r.ReplayRunID == id && id != "" {
 			run := f.ends[i+1]
@@ -138,7 +138,7 @@ func (f *fakePrompts) OpenPromptPullRequest(_ context.Context, c agents.PromptCh
 	return api.AgentPromptFixPullRequest{Number: 12, URL: "https://github.com/acme/shop/pull/12"}, f.err
 }
 
-func fixHandler(store *fixStore, prompts agents.PromptRepository) *agents.Handler {
+func fixHandler(store *promptFixStore, prompts agents.PromptRepository) *agents.Handler {
 	h := newHandler(&store.fakeStore)
 	h.Store, h.Prompts = store, prompts
 	h.Account = func(_ context.Context, id string) (state.Account, error) {
@@ -156,9 +156,9 @@ func ended(state, code string) agentstore.Run {
 	return run
 }
 
-func newFixStore() *fixStore {
+func newFixStore() *promptFixStore {
 	good, bad := ended(agentstore.StateSucceeded, ""), ended(agentstore.StateFailed, "")
-	return &fixStore{spend: 1000, ends: map[int]agentstore.Run{1: good, 2: good, 3: bad, 4: good},
+	return &promptFixStore{spend: 1000, ends: map[int]agentstore.Run{1: good, 2: good, 3: bad, 4: good},
 		results: map[string]string{"s1": `{"a":1}`, "replay-s1": `{"a":1}`, "s2": `{"a":1}`, "replay-s2": `{"a":2}`},
 		fix: agentstore.PromptFix{ID: "f1", AccountID: "acct", Agent: "triage", AppID: "app-1", GroupID: "g1", BaseVersion: 2, Prompt: "New {{x}}\n",
 			State: api.AgentPromptFixTesting, Untrusted: true, BudgetMillicents: 200_000, CreatedAt: time.Now(), Replays: []agentstore.PromptFixReplay{
@@ -167,7 +167,7 @@ func newFixStore() *fixStore {
 }
 
 // runFix works on the fix until it ended or n steps passed.
-func runFix(h *agents.Handler, store *fixStore, n int) {
+func runFix(h *agents.Handler, store *promptFixStore, n int) {
 	for range n {
 		if store.fix.FinishedAt != nil {
 			return
@@ -208,23 +208,23 @@ func TestPromptFixEnds(t *testing.T) {
 	bad := ended(agentstore.StateFailed, "")
 	for _, tc := range []struct {
 		name     string
-		change   func(*fixStore)
+		change   func(*promptFixStore)
 		prompts  *fakePrompts
 		state    string
 		detail   string
 		verdicts string
 	}{
-		{"fixes nothing", func(f *fixStore) { f.ends[1] = bad }, nil, api.AgentPromptFixRejected, "none of the failed runs", "still_fails,same,still_fails,changed"},
-		{"breaks as many", func(f *fixStore) { f.ends[2] = bad }, nil, api.AgentPromptFixRejected, "1 successful ones failed", "fixed,worse,still_fails,changed"},
-		{"an agent made through the API", func(f *fixStore) { f.fix.AppID = "" }, nil, api.AgentPromptFixReady, "", "fixed,same,still_fails,changed"},
-		{"the budget ends early", func(f *fixStore) { f.spend = 150_000 }, &fakePrompts{}, api.AgentPromptFixReady, "", "fixed,same,,"},
-		{"a capped replay says nothing", func(f *fixStore) {
+		{"fixes nothing", func(f *promptFixStore) { f.ends[1] = bad }, nil, api.AgentPromptFixRejected, "none of the failed runs", "still_fails,same,still_fails,changed"},
+		{"breaks as many", func(f *promptFixStore) { f.ends[2] = bad }, nil, api.AgentPromptFixRejected, "1 successful ones failed", "fixed,worse,still_fails,changed"},
+		{"an agent made through the API", func(f *promptFixStore) { f.fix.AppID = "" }, nil, api.AgentPromptFixReady, "", "fixed,same,still_fails,changed"},
+		{"the budget ends early", func(f *promptFixStore) { f.spend = 150_000 }, &fakePrompts{}, api.AgentPromptFixReady, "", "fixed,same,,"},
+		{"a capped replay says nothing", func(f *promptFixStore) {
 			f.spend = 199_999
 			f.ends[2] = ended(agentstore.StateFailed, api.AgentOutcomeBudgetExhausted)
 		}, &fakePrompts{}, api.AgentPromptFixReady, "", "fixed,not_judged,,"},
-		{"a cancelled replay", func(f *fixStore) { f.ends[1] = ended(agentstore.StateCancelled, "cancelled") }, nil, api.AgentPromptFixRejected, "none", "not_judged,same,still_fails,changed"},
+		{"a cancelled replay", func(f *promptFixStore) { f.ends[1] = ended(agentstore.StateCancelled, "cancelled") }, nil, api.AgentPromptFixRejected, "none", "not_judged,same,still_fails,changed"},
 		{"GitHub refuses", nil, &fakePrompts{err: &agents.PromptRefused{Detail: "no repository"}}, api.AgentPromptFixFailed, "no repository", "fixed,same,still_fails,changed"},
-		{"the version is gone", func(f *fixStore) { f.versionErr = agentstore.ErrNotFound }, nil, api.AgentPromptFixFailed, "no longer exists", ",,,"},
+		{"the version is gone", func(f *promptFixStore) { f.versionErr = agentstore.ErrNotFound }, nil, api.AgentPromptFixFailed, "no longer exists", ",,,"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newFixStore()
@@ -309,7 +309,7 @@ func TestCreatePromptFix(t *testing.T) {
 		{name: "over the day's limit", suggested: "Triage {{event.title}} briefly", err: &agentstore.LimitError{Limit: "AgentPromptFixesPerDay", Max: 10, Observed: 10}, status: http.StatusTooManyRequests, want: "10"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &fixStore{failureStore: *newFailureStore()}
+			store := &promptFixStore{failureStore: *newFailureStore()}
 			store.failures.Groups[0].RunIDs = []string{"r1"}
 			store.answer = agentstore.FailureExplanation{RunID: runID, GroupID: "g1", State: agentstore.StateSucceeded, Version: 2,
 				PromptTemplate: "Triage {{event.title}}\n", Result: fixAnswer(tc.suggested), Untrusted: true}
@@ -318,7 +318,7 @@ func TestCreatePromptFix(t *testing.T) {
 			}
 			h := fixHandler(store, nil)
 			// The store's own error comes only from the write.
-			create := &createErrStore{fixStore: store, createErr: tc.err}
+			create := &createErrStore{promptFixStore: store, createErr: tc.err}
 			h.Store = create
 			w := serve(h.CreatePromptFix, api.PlanPro, http.MethodPost, "/", tc.body, map[string]string{"agent": "triage", "group": "g1"})
 			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
@@ -340,7 +340,7 @@ func TestCreatePromptFix(t *testing.T) {
 }
 
 type createErrStore struct {
-	*fixStore
+	*promptFixStore
 	createErr error
 }
 
@@ -348,7 +348,7 @@ func (f *createErrStore) CreatePromptFix(ctx context.Context, in agentstore.NewP
 	if f.createErr != nil {
 		return agentstore.PromptFix{}, false, f.createErr
 	}
-	return f.fixStore.CreatePromptFix(ctx, in)
+	return f.promptFixStore.CreatePromptFix(ctx, in)
 }
 
 func TestApplyPromptFixRefusals(t *testing.T) {

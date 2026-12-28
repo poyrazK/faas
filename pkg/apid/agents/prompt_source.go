@@ -39,7 +39,7 @@ func FindPromptFile(archive io.ReadSeeker, agent, base string) (PromptFile, erro
 		}
 		m, err := gregalemanifest.ParseBytes(raw)
 		if err != nil {
-			return nil // another kind of manifest, or one that cannot be deployed
+			return nil //nolint:nilerr // another kind of manifest, or one that cannot be deployed
 		}
 		for _, a := range m.Agents {
 			if a.Name == agent {
