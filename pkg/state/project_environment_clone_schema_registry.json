@@ -21977,6 +21977,8 @@
       "egress_allow",
       "egress_deny",
       "egress_proxy_id",
+      "egress_report_allow",
+      "egress_report_deny",
       "expires_at",
       "expiring_at",
       "expiring_reason",

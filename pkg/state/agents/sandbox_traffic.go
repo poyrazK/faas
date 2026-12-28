@@ -164,6 +164,29 @@ func (s *Store) SandboxTraffic(ctx context.Context, accountID, id string, after 
 	return out, nil
 }
 
+// SandboxDestination is a host and port a session reached, with its totals.
+type SandboxDestination struct {
+	Host                            string
+	Port                            int
+	Protocol                        string
+	Connections, BytesUp, BytesDown int64
+}
+
+// SandboxDestinations returns up to limit destinations a session reached,
+// busiest first, for its account.
+func (s *Store) SandboxDestinations(ctx context.Context, accountID, id string, limit int) ([]SandboxDestination, error) {
+	rows, err := s.q.ListSandboxDestinations(ctx, s.pool, sqlc.ListSandboxDestinationsParams{SessionID: id, AccountID: accountID,
+		MaxRows: int32(limit)}) //nolint:gosec // G115: a page size.
+	if err != nil {
+		return nil, fmt.Errorf("list session destinations: %w", err)
+	}
+	out := make([]SandboxDestination, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxDestination{Host: r.Host, Port: int(r.Port), Protocol: r.Protocol, Connections: r.Connections, BytesUp: r.BytesUp, BytesDown: r.BytesDown})
+	}
+	return out, nil
+}
+
 // SandboxTrafficRefusals returns a page of a session's refusals for its
 // account, newest first; before is the last ID of the page before, or 0.
 func (s *Store) SandboxTrafficRefusals(ctx context.Context, accountID, id string, before int64, limit int) ([]SandboxTrafficRefusal, error) {

@@ -542,6 +542,14 @@ session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
 
+`TestSandboxTraffic` (ADR-20261228185458, full tier) gives a web session rules
+with `gregale sandbox session network update --report-only`, reaches a host
+inside and one outside them, and waits for `gregale sandbox session traffic
+list` to mark only the second. It reads `network suggest`, enforces the rules,
+sees the second host refused, and finds that refusal with its reason. It skips
+while the log is off. Not covered: ports other than 443, UDP and expiry (unit
+and kernel tests cover them).
+
 `TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
 with `gregale sandbox session create --name --get-or-create` twice and gets the
 same one, has a plain create refuse the taken name, extends it with `session

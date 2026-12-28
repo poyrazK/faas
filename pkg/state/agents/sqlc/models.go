@@ -2647,6 +2647,8 @@ type SandboxSession struct {
 	ImageJobID                  pgtype.UUID
 	EgressAllow                 []string
 	EgressDeny                  []string
+	EgressReportAllow           []string
+	EgressReportDeny            []string
 	Browser                     bool
 	Record                      bool
 	RecordRecipient             pgtype.Text

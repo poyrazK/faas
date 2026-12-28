@@ -33,7 +33,17 @@ vmmd asks on its registration channel, `GET /v1/traffic/{address}?ack=<sequence>
 
 ### 3. Lookups and other ports: vmmd counts
 
-vmmd adds the lookups its DNS grant refuses. Connections to ports opened by a port or address rule do not pass the proxy; the VM's flow set counts them, and vmmd names the host from its own DNS grants (slice 2). Until then they are not in the log, and its documentation says so.
+vmmd adds the lookups its DNS grant refuses.
+
+Connections to ports other than 80 and 443, which a port or address rule opened, do not pass the proxy. Each web-mode VM's namespace gets a second forward chain, after the policy chain, so it sees only packets the policy accepted. Its rules count new flows and the bytes each way by remote address, protocol and port in three sets, and drop nothing. vmmd reads them each minute and reports their growth.
+
+- The host is the name the session resolved to that address. An address with no name, or with several, is shown as the address, and so is every UDP destination, because UDP is opened by address only.
+- Private addresses are the platform's own services and are left out.
+- Bytes here are IP packets, headers included.
+- These rows are always `allowed`: the firewall does not know whether the far side answered. Zero bytes received means it did not.
+- A destination the firewall blocked becomes a refusal: `platform` for private addresses and mail ports, `policy` for the rest. It is listed when first blocked, and again only after ten quiet minutes, because the firewall remembers destinations and not attempts.
+
+A VM started before this has no such chain, so it reports only its web traffic and its blocked destinations. The first reading after a vmmd restart is a starting point, so up to a minute is lost and nothing is counted twice.
 
 ### 4. Transport and storage
 
@@ -47,9 +57,13 @@ vmmd adds the lookups its DNS grant refuses. Connections to ports opened by a po
 
 ### 6. Report-only rules and suggestions (slice 3)
 
-`network.enforcement: "report"` keeps the session's own `allow` and `deny` from being enforced. The policy enforced is the account's alone, and vmmd marks what the session's rules would have refused. `GET /v1/sandboxes/{id}/egress/suggestion` answers the smallest allow list that covers what the session reached.
+`network.enforcement: "report"` keeps the session's own `allow` and `deny` from being enforced: only the account's policy is. The rules are stored beside the enforced ones, in `egress_report_allow` and `egress_report_deny`, and forks and checkpoints keep them. `PATCH /v1/sandboxes/{id}/network` turns a running session from one to the other.
 
-An older vmmd enforces the account's policy and reports nothing, so skew never opens more than the customer asked for.
+The log already holds everything the session reached, so apid compares it with the reported rules when it is read and marks each entry `would_refuse`. Nothing on the node changes. An apid from before this either refuses the unknown field or enforces the rules, which is never wider than what the customer asked for.
+
+`GET /v1/sandboxes/{id}/egress/suggestion` answers an allow list that covers what the session reached, and those destinations with their totals. Past `SandboxEgressRulesMax` rules it joins names under their registrable domain and says so (`widened`), and past it still it keeps the busiest and says `incomplete`.
+
+A name reached on a port that an address range rule opens is not marked: the log keeps the name, not the address behind it.
 
 ## Consequences
 
@@ -57,10 +71,11 @@ An older vmmd enforces the account's policy and reports nothing, so skew never o
 - Bytes are TCP payload on the VM's side of the proxy, so they are a little below the metered interface bytes. The log is not used for billing.
 - The host is the name the client gave (SNI or `Host`), which code in the sandbox can choose. A suggested allowlist is a draft for a person to read, never applied on its own.
 - A gateway restart loses what it had not handed over, at most about a minute.
-- Nodes without the agent egress gateway record refused lookups only.
+- Nodes without the agent egress gateway do not record web traffic, only the rest.
 
 ## Rejected alternatives
 
+- **vmmd marks what the reported rules would refuse.** It needs two more fields on every start and network frame, and an older node would silently not mark. The log answers the same question.
 - **One row for each connection.** An agent can open thousands a minute, and a scan would fill the table.
 - **Shipping the operator log.** It holds other accounts' lines and has its own retention.
 - **Counting bytes in the proxy's copy loop.** It gives up `splice`, on every byte of every session.

@@ -6,6 +6,7 @@ package agents_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,10 @@ func TestSandboxTraffic(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("traffic = %q\nwant %q", got, want)
 	}
+	reached, err := s.SandboxDestinations(ctx, account, sb.ID, 10)
+	if err != nil || len(reached) != 1 || reached[0] != (agents.SandboxDestination{Host: "a.example", Port: 443, Protocol: "tcp", Connections: 12, BytesUp: 120, BytesDown: 1200}) {
+		t.Fatalf("destinations = %+v, %v", reached, err)
+	}
 	refused, err := s.SandboxTrafficRefusals(ctx, account, sb.ID, 0, 10)
 	if err != nil || len(refused) != 2 {
 		t.Fatalf("refusals = %+v, %v", refused, err)
@@ -106,5 +111,32 @@ func TestSandboxTraffic(t *testing.T) {
 	}
 	if n, err := s.PruneSandboxTraffic(ctx, 1000); err != nil || n != 3 {
 		t.Fatalf("pruned %d, %v; want 3", n, err)
+	}
+}
+
+// adr: 20261228185458 §6 — a session keeps the rules it only reports beside
+// its enforced policy, which is all its claim carries, and an update replaces
+// both.
+func TestSandboxReportOnlyRules(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{NetworkMode: "web", EgressAllow: []string{"example.com"},
+		EgressReportAllow: []string{"docs.example.com"}, EgressReportDeny: []string{"admin.example.com"}})
+	check := func(allow, reportAllow, reportDeny string) {
+		t.Helper()
+		got, err := s.Sandbox(ctx, account, sb.ID)
+		if err != nil || strings.Join(got.EgressAllow, ",") != allow || strings.Join(got.EgressReportAllow, ",") != reportAllow ||
+			strings.Join(got.EgressReportDeny, ",") != reportDeny {
+			t.Fatalf("session enforces %q, reports %q and %q, %v", got.EgressAllow, got.EgressReportAllow, got.EgressReportDeny, err)
+		}
+	}
+	check("example.com", "docs.example.com", "admin.example.com")
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"docs.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	check("docs.example.com", "", "")
+	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok-a", ttl, maxLive(5))
+	if err != nil || !found || len(claim.EgressAllow) != 1 || claim.EgressAllow[0] != "docs.example.com" {
+		t.Fatalf("claim = %+v, %v, %v", claim.EgressAllow, found, err)
 	}
 }

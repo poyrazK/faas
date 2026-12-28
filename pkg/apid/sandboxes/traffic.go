@@ -22,6 +22,7 @@ import (
 // it.
 type TrafficStore interface {
 	SandboxTraffic(ctx context.Context, accountID, id string, after *agentstore.SandboxTrafficCursor, limit int) ([]agentstore.SandboxTrafficGroup, error)
+	SandboxDestinations(ctx context.Context, accountID, id string, limit int) ([]agentstore.SandboxDestination, error)
 	SandboxTrafficRefusals(ctx context.Context, accountID, id string, before int64, limit int) ([]agentstore.SandboxTrafficRefusal, error)
 }
 
@@ -69,9 +70,11 @@ func (h *Handler) GetTraffic(w http.ResponseWriter, r *http.Request, acct state.
 		rows = rows[:limit]
 		out.NextCursor = encodeTrafficCursor(rows[limit-1])
 	}
+	refuses := reportedRefuses(sb)
 	for _, g := range rows {
 		out.Traffic = append(out.Traffic, api.SandboxTrafficEntry{Minute: g.Minute.UTC(), Host: g.Host, Port: g.Port, Protocol: g.Protocol,
-			Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown})
+			Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown,
+			WouldRefuse: g.Result == api.SandboxTrafficAllowed && refuses(g.Host, g.Port, g.Protocol)})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

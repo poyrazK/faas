@@ -48,6 +48,13 @@ func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress", nil, &out)
 }
 
+// GetSandboxEgressSuggestion reads an allow list that covers what the session
+// reached.
+func (c *Client) GetSandboxEgressSuggestion(ctx context.Context, id string) (SandboxEgressSuggestion, error) {
+	var out SandboxEgressSuggestion
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress/suggestion", nil, &out)
+}
+
 // GetSandboxTraffic reads a page of what the session connected to, newest
 // minute first (ADR-20261228185458). An empty cursor reads the first page and a zero
 // limit takes the server's.

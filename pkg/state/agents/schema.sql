@@ -449,6 +449,8 @@ CREATE TABLE sandbox_sessions (
  image_job_id uuid,
  egress_allow text[],
  egress_deny text[],
+ egress_report_allow text[],
+ egress_report_deny text[],
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,

@@ -33,6 +33,15 @@ func (f *fakeStore) SandboxTraffic(_ context.Context, accountID, id string, afte
 	return rows[:min(limit, len(rows))], nil
 }
 
+func (f *fakeStore) SandboxDestinations(_ context.Context, accountID, id string, limit int) ([]agentstore.SandboxDestination, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.find(accountID, id); err != nil {
+		return nil, err
+	}
+	return f.destinations[:min(limit, len(f.destinations))], nil
+}
+
 func (f *fakeStore) SandboxTrafficRefusals(_ context.Context, accountID, id string, before int64, limit int) ([]agentstore.SandboxTrafficRefusal, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
