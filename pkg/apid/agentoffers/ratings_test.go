@@ -39,6 +39,10 @@ func (s fakeStore) RatingSummaries(context.Context, string, string) (map[string]
 	return s.f.sums, nil
 }
 
+func (s fakeStore) Offer(_ context.Context, _, agent string) (agentstore.Offer, error) {
+	return agentstore.Offer{AgentName: agent}, nil
+}
+
 func (s fakeStore) AgentRatings(context.Context, string, string, int) ([]agentstore.AgentRating, error) {
 	return []agentstore.AgentRating{{Rating: agentstore.Rating{Comment: "too slow", At: time.Unix(1, 0)}, RunID: "r", TenantID: "t", TenantName: "ada", AgentVersion: 2}}, nil
 }
