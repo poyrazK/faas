@@ -82,6 +82,7 @@ class FakeGregale {
   /** An apid of the previous release: it ignores allowed_ips. */
   ignoreAllowlist = false;
   fileLinks: Record<string, unknown>[] = [];
+  patched?: Record<string, unknown>;
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
   inputs: { handle: string; data: string }[] = [];
@@ -139,6 +140,10 @@ class FakeGregale {
       this.created = JSON.parse(text);
       if (this.created?.kind) this.kind = String(this.created.kind);
       return json(this.reused ? 200 : 201, { ...this.view(), ...(this.reused ? { reused: true } : {}) });
+    }
+    if (control && method === 'PATCH' && path === base) {
+      this.patched = JSON.parse(text);
+      return json(200, this.view());
     }
     if (control && method === 'POST' && path === `${base}/runs`) {
       this.runRequest = JSON.parse(text);
@@ -954,6 +959,15 @@ test('a filesystem pause sends its mode', async () => {
   const session = await client.create({ options: { kind: 'persistent' } });
   assert.equal(await session.pause({ mode: 'filesystem' }), true);
   assert.deepEqual(fake.pauseBodies, [{ mode: 'filesystem' }]);
+});
+
+// adr: 20261227171500 — a session's own paused retention.
+test('a paused retention is set at create and changed later', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent', pausedRetentionS: 86_400 } });
+  assert.equal(fake.created?.paused_retention_s, 86_400);
+  await session.setPausedRetention(0);
+  assert.deepEqual(fake.patched, { paused_retention_s: 0 }, "0 is the plan's");
 });
 
 test('a persistent session pauses on stop and resume resumes it', async () => {

@@ -13385,6 +13385,11 @@ var (
 	// Free holds one (ADR-20261224120000), behind apid's
 	// FAAS_EXECUTION_FREE_PLAN_ENABLED.
 	ExecutionConcurrentPerAccount = [4]int{1, 1, 5, 20}
+	// ExecutionRunsPerDay caps the Runs an account admits in any
+	// ExecutionRunsWindow; 0 is no cap. Free's bounds the output its Runs leave
+	// in the control-plane database, up to 1 MiB each for a day
+	// (ADR-20261224120000 amendment 1).
+	ExecutionRunsPerDay = [4]int{200, 0, 0, 0}
 	// Extended Runs share the total cap and have a separate smaller live cap.
 	ExecutionExtendedConcurrentPerAccount = [4]int{0, 1, 1, 2}
 
@@ -14352,7 +14357,17 @@ var (
 	SandboxPersistentIdlePauseSec = [4]int{0, 300, 600, 1800}
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
-	SandboxResumeWaitSec          = 30
+	// SandboxPausedRetentionMinSec and SandboxPausedRetentionMaxSec bound the
+	// paused retention a session asks for itself over its plan's: 1 hour to
+	// 100 years of 365 days, E2B's range (ADR-20261227171500). How much an
+	// account stores is bounded by SandboxPersistentMax sessions, not by it.
+	SandboxPausedRetentionMinSec int64 = 3600
+	SandboxPausedRetentionMaxSec int64 = 100 * 365 * 86_400
+	// SandboxUnpaidPausedRetentionDays is the longest a paused session is
+	// kept once its account is suspended or on a plan without persistent
+	// sessions.
+	SandboxUnpaidPausedRetentionDays = 90
+	SandboxResumeWaitSec             = 30
 	// SandboxKeepAwakeSpendMaxCents is the largest spend limit one keep_awake
 	// command may be given, and SandboxHandoffQuietSec how long a handed-off
 	// Claude Code may print nothing before its session pauses
@@ -16150,6 +16165,7 @@ type ExecutionPlanLimits struct {
 	ExtendedTimeoutMS      int
 	MaxExtendedConcurrent  int
 	Allowed                bool
+	MaxRunsPerDay          int // 0 is no cap
 	MaxConcurrent          int
 	MaxSourceBytes         int
 	MaxInputBytes          int
@@ -16738,6 +16754,7 @@ func (p Plan) ExecutionLimits() (limits ExecutionPlanLimits, ok bool) {
 	return ExecutionPlanLimits{
 		Allowed:               true,
 		MaxConcurrent:         ExecutionConcurrentPerAccount[idx],
+		MaxRunsPerDay:         ExecutionRunsPerDay[idx],
 		ExtendedTimeoutMS:     extendedTimeoutMS,
 		MaxExtendedConcurrent: ExecutionExtendedConcurrentPerAccount[idx],
 		// Source and JSON input each reuse the existing event-payload
@@ -25183,6 +25200,9 @@ const MaxObjectKeyScopeBytes = 512
 // (ADR-20261224120000). A Run's deadline includes its time in the queue, so
 // Free Runs must never hold every dispatch slot while a paid one waits.
 const ExecutionFreeLiveMax = 8
+
+// ExecutionRunsWindow is the rolling window ExecutionRunsPerDay counts in.
+const ExecutionRunsWindow = 24 * time.Hour
 
 // ExecutionFreeSourceMaxBytes caps a Free Run's source and, separately, its
 // input at Hobby's size. The invocation ladder the paid plans reuse is 0 on Free.

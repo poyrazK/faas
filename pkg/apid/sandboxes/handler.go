@@ -44,6 +44,7 @@ type Store interface {
 	Sandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
 	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (agentstore.Sandbox, error)
+	SetSandboxPausedRetention(ctx context.Context, accountID, id string, seconds int64, planRetention time.Duration) (agentstore.Sandbox, error)
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	OpenSandboxNamed(ctx context.Context, accountID, name string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
@@ -285,6 +286,10 @@ type Handler struct {
 	// disk alone (ADR-20261224185300). Off, mode filesystem is
 	// sandbox_unsupported.
 	FilesystemPause bool
+	// PausedRetention is FAAS_SANDBOX_PAUSED_RETENTION: a persistent session
+	// may set how long it stays paused (ADR-20261227171500). Off,
+	// paused_retention_s is sandbox_unsupported.
+	PausedRetention bool
 	// StorageBilling reports whether paused storage is billed now; nil is
 	// not billed (ADR-20261122132055 §8 amendment 2).
 	StorageBilling interface{ Billable() bool }
@@ -807,8 +812,9 @@ func (h *Handler) accessibleSandbox(w http.ResponseWriter, r *http.Request, acct
 }
 
 // Update handles PATCH /v1/sandboxes/{id}: a live session's idle timeout
-// or lifetime, within the plan's limits, or a paused persistent session's
-// volume size (ADR-20261122132055 §4).
+// or lifetime, within the plan's limits, or a persistent session's volume
+// size, while paused (ADR-20261122132055 §4), or paused retention
+// (ADR-20261227171500).
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
 		return
@@ -817,8 +823,8 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if body.IdleTimeoutS == nil && body.LifetimeS == nil && body.VolumeGB == nil {
-		api.WriteProblem(w, api.ErrValidation("give idle_timeout_s, lifetime_s or volume_gb"))
+	if body.IdleTimeoutS == nil && body.LifetimeS == nil && body.VolumeGB == nil && body.PausedRetentionS == nil {
+		api.WriteProblem(w, api.ErrValidation("give idle_timeout_s, lifetime_s, volume_gb or paused_retention_s"))
 		return
 	}
 	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
@@ -839,17 +845,22 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return
 		}
 	}
-	if body.VolumeGB != nil {
-		if sb, err = h.growVolume(r.Context(), acct, sb, *body.VolumeGB); err != nil {
-			api.WriteProblem(w, h.problem(acct, "sandbox.update", err))
-			return
-		}
-		if !timed {
-			httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, false))
+	if body.PausedRetentionS != nil {
+		if prob := h.validPausedRetentionChange(acct, sb, *body.PausedRetentionS); prob != nil {
+			api.WriteProblem(w, prob)
 			return
 		}
 	}
-	if sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, lifetime, expires); err != nil {
+	if body.VolumeGB != nil {
+		sb, err = h.growVolume(r.Context(), acct, sb, *body.VolumeGB)
+	}
+	if err == nil && body.PausedRetentionS != nil {
+		sb, err = h.setPausedRetention(r.Context(), acct, sb, *body.PausedRetentionS)
+	}
+	if err == nil && timed {
+		sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, lifetime, expires)
+	}
+	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.update", err))
 		return
 	}
@@ -1034,7 +1045,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, PauseMode: sb.PauseMode, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
+		PausedAt: sb.PausedAt, PausedRetentionS: sb.PausedRetentionSec, Durability: sb.Durability, PauseMode: sb.PauseMode, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
 		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID, Identity: sb.Identity}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)

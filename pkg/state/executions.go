@@ -289,6 +289,17 @@ type ExecutionWorkflowResponse struct {
 	Usage        api.ExecutionWorkflowUsage
 }
 
+// ExecutionDailyQuotaError is returned when an account has admitted its plan's
+// Runs for the last api.ExecutionRunsWindow. Observed includes the refused Run.
+type ExecutionDailyQuotaError struct {
+	Limit    int
+	Observed int
+}
+
+func (e *ExecutionDailyQuotaError) Error() string {
+	return fmt.Sprintf("state: daily execution limit reached (limit=%d, observed=%d)", e.Limit, e.Observed)
+}
+
 // ExecutionQuotaError is returned when atomic admission observes the active
 // per-account limit. Observed includes the execution the caller attempted to
 // admit, matching the API problem-detail convention.
