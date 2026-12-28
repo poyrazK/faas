@@ -180,6 +180,59 @@ revoke`.
 The [`agent-seller-node` starter](../cmd/gregale/templates/agent-seller-node/README.md)
 is a small site that does this.
 
+The next section has a page that needs no site or backend of your own.
+
+### Let strangers sign up
+
+Open one public page for all your agents. People see what each agent does and
+costs, sign in with a link we email them, and use their free runs at once:
+
+```sh
+gregale agent offer page set --public-name example --signup-plan starter
+```
+
+The command prints the page's address. The page lists every agent of the
+sign-up plan that customers can start; add `#agent=contract-review` to the
+address to open one. The plan must be in USD and have no monthly fee or minimum.
+
+**Free runs come first, then a card.** A new customer starts with the agent's
+free runs (`trial_runs`). Before any other run that can be charged, and before
+runs its plan includes, it saves a card on the page:
+
+- With your live [Stripe account connected](api-monetization.md#send-statements-to-stripe-paddle-or-lago), the card
+  is saved in your Stripe, and the customer's statements can be billed to it.
+- Without Stripe, approve each customer yourself:
+
+```sh
+gregale agent offer signup list --standing trial
+gregale agent offer signup approve <tenant-id>
+gregale agent offer signup hold <tenant-id>     # back to free runs only
+```
+
+A saved card puts the Stripe customer in the tenant's `external_ref`. If you
+gave the tenant a reference of your own, the page offers no card: approve that
+customer instead. If you connect another Stripe account, customers must save
+their card again.
+
+You pay for the models of free runs, so the page takes at most 50 new
+customers a day. Change it with `--signups-per-day`. One mailbox is one
+customer: after `ada@example.com` signed up, `ada+test@example.com` cannot. The
+sign-up plan cannot get a monthly fee while the page uses it. To stop
+sign-ups, use `--public-name none`; customers you have can still sign in.
+
+People can also sign in with your [Gregale Auth](application-auth.md) app:
+
+```sh
+gregale agent offer page set --auth-app shop-auth
+gregale auth config shop-auth --redirect-urls "<the page's address>"
+```
+
+`--redirect-urls` replaces the list, so include the URLs you already have. The
+page accepts only email addresses your Auth app confirmed, and nobody who
+signs in through an organization's SSO. The app must have `--autoconfirm off`.
+If it was ever on, anyone may have registered with someone else's address:
+delete those users first.
+
 ### Make the page yours
 
 ```sh
