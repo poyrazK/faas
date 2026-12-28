@@ -90,8 +90,10 @@ func getAgentConversationFile(ctx context.Context, client *Client, f *agentConve
 	}
 	defer func() { _ = body.Close() }()
 	if f.output == "-" {
-		_, err := io.Copy(osStdout, body)
-		return printErr(failed, err)
+		if _, err := io.Copy(osStdout, body); err != nil {
+			return printErr(failed, err)
+		}
+		return 0
 	}
 	path := f.output
 	if path == "" {

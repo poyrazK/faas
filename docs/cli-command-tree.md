@@ -218,7 +218,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents conversations budget` | `gregale agent conversation budget` |
 | `gregale agents conversations delete` | `gregale agent conversation delete` |
+| `gregale agents conversations file-get` | `gregale agent conversation file get` |
 | `gregale agents conversations get` | `gregale agent conversation get` |
 | `gregale agents conversations list` | `gregale agent conversation list` |
 | `gregale agents conversations messages` | `gregale agent conversation message list` |
