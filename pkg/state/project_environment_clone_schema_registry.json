@@ -21408,6 +21408,26 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_caller_cursors",
+    "columns": [
+      "app_id",
+      "last_index"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_callers",
+    "columns": [
+      "address_index",
+      "app_id",
+      "environment",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",
@@ -22404,6 +22424,7 @@
     "table": "sandbox_workspace_snapshots",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",
@@ -29864,6 +29885,7 @@
     "table": "sandbox_browser_profiles",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",

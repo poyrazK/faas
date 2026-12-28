@@ -2513,12 +2513,16 @@ SELECT coalesce(sum(coalesce(bytes, reserved_bytes)), 0)::bigint FROM sandbox_wo
  WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: InsertSandboxSnapshot :exec
-INSERT INTO sandbox_workspace_snapshots (id,account_id,sandbox_id,storage_key,reserved_bytes,expires_at,sha256,requires_app_read)
+-- A protected snapshot of a platform tenant's session is for that tenant too.
+INSERT INTO sandbox_workspace_snapshots (id,account_id,sandbox_id,storage_key,reserved_bytes,expires_at,sha256,requires_app_read,app_read_tenant_id)
 VALUES (sqlc.arg(snapshot_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.arg(sandbox_id)::text::uuid,sqlc.arg(storage_key)::text,
   sqlc.arg(reserved_bytes)::bigint,sqlc.arg(expires_at)::timestamptz,sqlc.narg(source_sha256)::text,coalesce((
     SELECT sb.requires_app_read FROM sandbox_sessions sb
     WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
-  ), false));
+  ), false),(
+    SELECT sb.tenant_id FROM sandbox_sessions sb
+    WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid AND sb.requires_app_read
+  ));
 
 -- name: RetainLiveSandboxJobSource :one
 -- A job may queue until its sandbox expires. Keep the source live for that
@@ -2532,7 +2536,8 @@ UPDATE sandbox_workspace_snapshots
 -- name: FindSandboxSourceSnapshot :one
 -- The nil origin identifies direct uploads, whose digest is recorded at reservation.
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes,
+  coalesce(app_read_tenant_id::text, '')::text AS app_read_tenant_id
  FROM sandbox_workspace_snapshots
  WHERE account_id=sqlc.arg(account_id)::text::uuid
  AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid AND sha256=sqlc.arg(sha256)::text
@@ -2568,14 +2573,16 @@ DELETE FROM sandbox_workspace_snapshots
 
 -- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes,
+  coalesce(app_read_tenant_id::text, '')::text AS app_read_tenant_id
  FROM sandbox_workspace_snapshots WHERE id=sqlc.arg(snapshot_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxSnapshots :many
 -- Newest first, without the ones apid asked to delete; a page continues
 -- before the (created_at, id) of the last row.
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes,
+  coalesce(app_read_tenant_id::text, '')::text AS app_read_tenant_id
  FROM sandbox_workspace_snapshots
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL
  AND (sqlc.narg(before_created_at)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_created_at)::timestamptz, sqlc.narg(before_id)::text::uuid))
@@ -3309,7 +3316,8 @@ SELECT count(*)::integer FROM sandbox_browser_profiles
 
 -- name: LockSandboxBrowserProfile :one
 -- A profile by name, held for the transaction.
-SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind, requires_app_read FROM sandbox_browser_profiles
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind, requires_app_read,
+  coalesce(app_read_tenant_id::text, '')::text AS app_read_tenant_id FROM sandbox_browser_profiles
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text FOR UPDATE;
 
 -- name: InsertSandboxBrowserProfile :one
@@ -3361,7 +3369,8 @@ SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS 
     'free')::text AS owner_plan, access.denied::boolean AS restore_denied
  FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
  CROSS JOIN LATERAL (SELECT p.requires_app_read AND
-    (NOT sb.requires_app_read OR sb.account_id <> p.account_id OR sb.tenant_id IS NOT NULL) AS denied) access
+    (NOT sb.requires_app_read OR sb.account_id <> p.account_id
+      OR sb.tenant_id IS NOT NULL AND sb.tenant_id IS DISTINCT FROM p.app_read_tenant_id) AS denied) access
  WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
 -- name: SandboxBrowserProfileBytesUsed :one
@@ -3377,7 +3386,7 @@ VALUES (sqlc.arg(save_id)::text::uuid, sqlc.arg(profile_id)::text::uuid, sqlc.ar
 
 -- name: LockPendingSandboxBrowserProfileSave :one
 SELECT sv.profile_id::text AS profile_id, sv.storage_key, sv.reserved_bytes,
-  coalesce(sb.requires_app_read, true)::boolean AS requires_app_read
+  coalesce(sb.requires_app_read, true)::boolean AS requires_app_read, coalesce(sb.tenant_id::text, '')::text AS tenant_id
  FROM sandbox_browser_profile_saves sv LEFT JOIN sandbox_sessions sb ON sb.id=sv.sandbox_id
  WHERE sv.id=sqlc.arg(save_id)::text::uuid AND sv.sandbox_id=sqlc.arg(sandbox_id)::text::uuid
    AND sv.state='pending' FOR UPDATE OF sv;
@@ -3389,9 +3398,14 @@ SELECT gen_random_uuid(), p.id, p.account_id, sqlc.arg(sandbox_id)::text::uuid, 
  FROM sandbox_browser_profiles p WHERE p.id=sqlc.arg(profile_id)::text::uuid AND p.storage_key IS NOT NULL;
 
 -- name: SetSandboxBrowserProfileGeneration :execrows
+-- A protected profile stays usable by a platform tenant only while every
+-- protected save in it came from that tenant's sessions.
 UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=sqlc.arg(storage_key)::text,
   sealed_key=sqlc.arg(sealed_key)::bytea, bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
-  requires_app_read=requires_app_read OR sqlc.arg(requires_app_read)::boolean, updated_at=now(), last_used_at=now()
+  requires_app_read=requires_app_read OR sqlc.arg(requires_app_read)::boolean,
+  app_read_tenant_id=CASE WHEN NOT sqlc.arg(requires_app_read)::boolean THEN app_read_tenant_id
+    WHEN NOT requires_app_read OR app_read_tenant_id::text=sqlc.arg(tenant_id)::text THEN nullif(sqlc.arg(tenant_id)::text, '')::uuid END,
+  updated_at=now(), last_used_at=now()
  WHERE id=sqlc.arg(profile_id)::text::uuid AND delete_requested_at IS NULL;
 
 -- name: DeleteSandboxBrowserProfileSave :execrows
@@ -5185,14 +5199,110 @@ SELECT EXISTS (
 
 -- name: InsertSandboxPrivateApp :execrows
 -- ADR-20261223130000 §1: an internal app the session may call, in one
--- environment. The app must be one cli_app could link.
+-- environment. The app must be one cli_app could link, or an organization's
+-- app that apid checked the caller may read (ADR-20261225075804 §3).
 INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id, issued_by_account_session)
 SELECT sqlc.arg(session_id)::text::uuid, a.id, sqlc.arg(environment)::text, nullif(sqlc.arg(issuer_key_id)::text, '')::uuid,
        sqlc.arg(issued_by_account_session)::boolean
   FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
- WHERE a.slug=sqlc.arg(slug)::text AND a.account_id=sqlc.arg(account_id)::text::uuid
+ WHERE a.slug=sqlc.arg(slug)::text AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND ((a.account_id=sqlc.arg(account_id)::text::uuid
+         AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending)))
+     OR (a.id::text=ANY(sqlc.arg(readable_org_apps)::text[]) AND NOT o.personal_org AND NOT o.deleted_pending));
+
+-- name: LockSandboxCallerApp :one
+-- ADR-20261225075804 §1: an app the session lets in, chosen as
+-- InsertSandboxPrivateApp chooses one. The cursor's row lock orders sessions
+-- that name the app at once.
+WITH app AS (
+    SELECT a.id FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+     WHERE a.slug=sqlc.arg(slug)::text AND a.status <> 'deleted' AND NOT a.sandbox_template
+       AND ((a.account_id=sqlc.arg(account_id)::text::uuid
+             AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending)))
+         OR (a.id::text=ANY(sqlc.arg(readable_org_apps)::text[]) AND NOT o.personal_org AND NOT o.deleted_pending))
+)
+INSERT INTO sandbox_private_caller_cursors AS c (app_id, last_index)
+SELECT app.id, sqlc.arg(max_index)::integer FROM app
+ON CONFLICT (app_id) DO UPDATE SET last_index = c.last_index
+RETURNING c.app_id::text AS app_id;
+
+-- name: TakeSandboxCallerAddress :one
+-- Moves the locked cursor to the next address after it, around the range,
+-- that neither a session that has not ended nor an app of the account holds.
+-- Apps hold one from before the address block was split; a deleted one gives
+-- it up after a day, as in allocate_app_service_address_index.
+UPDATE sandbox_private_caller_cursors c SET last_index=free.address_index
+  FROM (
+    SELECT i.address_index
+      FROM sandbox_private_caller_cursors cur JOIN apps a ON a.id=cur.app_id
+     CROSS JOIN LATERAL (
+        SELECT sqlc.arg(min_index)::integer + (cur.last_index - sqlc.arg(min_index)::integer + step)
+                 % (sqlc.arg(max_index)::integer - sqlc.arg(min_index)::integer + 1) AS address_index, step
+          FROM generate_series(1, sqlc.arg(max_index)::integer - sqlc.arg(min_index)::integer + 1) AS step
+     ) i
+     WHERE cur.app_id=sqlc.arg(app_id)::text::uuid
+       AND NOT EXISTS (
+           SELECT 1 FROM sandbox_private_callers p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+            WHERE p.app_id=cur.app_id AND p.address_index=i.address_index AND sb.state NOT IN ('closed', 'expired', 'failed'))
+       AND NOT EXISTS (
+           SELECT 1 FROM apps held WHERE held.account_id=a.account_id AND held.service_address_index=i.address_index
+              AND NOT (held.status='deleted' AND coalesce(held.deleted_at, '-infinity'::timestamptz) < now() - interval '24 hours'))
+     ORDER BY i.step LIMIT 1
+  ) free
+ WHERE c.app_id=sqlc.arg(app_id)::text::uuid
+RETURNING c.last_index;
+
+-- name: FreeSandboxCallerAddress :execrows
+-- Gives up the address an ended session held at the app.
+DELETE FROM sandbox_private_callers p USING sandbox_sessions sb
+ WHERE p.app_id=sqlc.arg(app_id)::text::uuid AND p.address_index=sqlc.arg(address_index)::integer
+   AND sb.id=p.sandbox_id AND sb.state IN ('closed', 'expired', 'failed');
+
+-- name: InsertSandboxPrivateCaller :exec
+INSERT INTO sandbox_private_callers (sandbox_id, app_id, environment, address_index, issuer_key_id, issued_by_account_session)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(app_id)::text::uuid, sqlc.arg(environment)::text, sqlc.arg(address_index)::integer,
+        nullif(sqlc.arg(issuer_key_id)::text, '')::uuid, sqlc.arg(issued_by_account_session)::boolean);
+
+-- name: SandboxPrivateCallers :many
+SELECT a.slug, p.environment
+  FROM sandbox_private_callers p JOIN apps a ON a.id=p.app_id
+ WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid AND a.status <> 'deleted'
+ ORDER BY a.slug, p.environment;
+
+-- name: ResolveSandboxCaller :one
+-- ADR-20261225075804 §1: the live session an app's environment may
+-- connect to, by the address it dialled or by the session's id. Keep the owner
+-- and issuer predicates in sync with ResolveSandboxPrivate. The caller of this
+-- query still checks the app's own setting and an organization membership.
+-- A placement whose lease has lapsed is not returned: its VM may be gone or
+-- another session's.
+SELECT sb.id::text AS sandbox_id, sb.account_id::text AS account_id, p.address_index, sb.state,
+       coalesce(CASE WHEN sb.lease_expires_at>now() THEN sb.node_id END, '')::text AS node_id,
+       coalesce(CASE WHEN sb.lease_expires_at>now() THEN sb.instance_id END, '')::text AS instance_id
+  FROM sandbox_private_callers p
+  JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN apps a ON a.id=p.app_id
+  LEFT JOIN orgs o ON o.id=a.org_id
+ WHERE p.app_id=sqlc.arg(app_id)::text::uuid AND p.environment=sqlc.arg(environment)::text
+   AND (p.address_index=sqlc.arg(address_index)::integer OR p.sandbox_id=nullif(sqlc.arg(session_id)::text, '')::uuid)
    AND a.status <> 'deleted' AND NOT a.sandbox_template
-   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending));
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.requires_app_read AND sb.close_requested_at IS NULL AND sb.state NOT IN ('closed', 'expired', 'failed')
+   AND (sb.kind='persistent' OR sb.expires_at>now())
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (p.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=p.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+          AND (a.org_id IS NULL OR o.personal_org OR k.label=ANY(sqlc.arg(person_key_labels)::text[]))
+   ))
+   AND CASE WHEN a.org_id IS NULL THEN a.account_id=sb.account_id
+            WHEN o.personal_org THEN a.account_id=sb.account_id AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+            ELSE sb.tenant_id IS NULL AND NOT o.deleted_pending END;
 
 -- name: SandboxPrivateGroupUse :one
 -- The group's sessions that have not ended, and whether one holds the name.
@@ -5221,16 +5331,21 @@ SELECT group_name, name FROM sandbox_private_members WHERE sandbox_id=sqlc.arg(s
 -- ADR-20261223130000 §3: what a live session's private dial may reach. No
 -- row means the instance on the node is not the session's. An empty app_id
 -- or peer_id means it was not given that app or has no such peer. Keep the
--- placement, owner and issuer predicates in sync with ResolveSandboxCLI.
+-- placement, owner and issuer predicates in sync with ResolveSandboxCLI. An
+-- organization's app also needs the owner's membership, and a tenant's session
+-- the app's tenant setting; the gateway checks both (ADR-20261225075804
+-- §2 and §3).
 SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::text AS peer_id,
        coalesce(peer.state, '')::text AS peer_state, coalesce(peer.node_id, '')::text AS peer_node_id,
-       coalesce(peer.instance_id, '')::text AS peer_instance_id
+       coalesce(peer.instance_id, '')::text AS peer_instance_id, coalesce(sb.tenant_id::text, '')::text AS tenant_id
   FROM sandbox_sessions sb
   JOIN accounts owner ON owner.id=sb.account_id
-  LEFT JOIN apps a ON a.slug=sqlc.arg(app_slug)::text AND a.account_id=sb.account_id AND a.status <> 'deleted'
+  LEFT JOIN apps a ON a.slug=sqlc.arg(app_slug)::text AND a.status <> 'deleted'
    AND NOT a.sandbox_template
    AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
-   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
    AND EXISTS (
        SELECT 1 FROM sandbox_private_apps g
         WHERE g.sandbox_id=sb.id AND g.app_id=a.id AND g.environment=sqlc.arg(environment)::text
@@ -5240,12 +5355,16 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
                  AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
                  AND k.scopes && ARRAY['admin', 'apps:read']::text[]
                  AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+                 AND (k.label=ANY(sqlc.arg(person_key_labels)::text[]) OR a.org_id IS NULL OR EXISTS (
+                     SELECT 1 FROM orgs po WHERE po.id=a.org_id AND po.personal_org))
           ))
    )
-   AND (a.org_id IS NULL OR EXISTS (
-       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
-         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
-   ))
+   AND CASE WHEN a.org_id IS NULL THEN a.account_id=sb.account_id
+            ELSE EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND NOT o.deleted_pending
+         AND (NOT o.personal_org AND sb.tenant_id IS NULL
+           OR o.personal_org AND o.personal_owner_account_id=sb.account_id AND a.account_id=sb.account_id)
+   ) END
   LEFT JOIN sandbox_private_members me ON me.sandbox_id=sb.id
   LEFT JOIN LATERAL (
       SELECT t.id, t.state, t.node_id, t.instance_id
