@@ -21360,7 +21360,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,name)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -21371,8 +21371,8 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
   src.credentials_sealed,src.credentials_set,src.credentials,
-  $5::text::uuid, $6::text::uuid
- FROM sandbox_sessions src WHERE src.id=$7::text::uuid AND src.account_id=$8::text::uuid
+  $5::text::uuid, $6::text::uuid, $7::text
+ FROM sandbox_sessions src WHERE src.id=$8::text::uuid AND src.account_id=$9::text::uuid
 RETURNING id::text AS id
 `
 
@@ -21383,6 +21383,7 @@ type InsertSandboxForkParams struct {
 	ForkCaptureID       string
 	CreatedByKeyID      pgtype.Text
 	CreatedByRunTokenID pgtype.Text
+	Name                pgtype.Text
 	SourceID            string
 	AccountID           string
 }
@@ -21402,6 +21403,7 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 		arg.ForkCaptureID,
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
+		arg.Name,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -21415,7 +21417,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,name)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -21430,9 +21432,9 @@ SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, 
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$8::text::uuid,
-  $9::text::uuid, $10::boolean
+  $9::text::uuid, $10::boolean, $11::text
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$6::text::uuid AND k.source_session_id=src.id
- WHERE src.id=$11::text::uuid AND src.account_id=$12::text::uuid
+ WHERE src.id=$12::text::uuid AND src.account_id=$13::text::uuid
 RETURNING id::text AS id
 `
 
@@ -21447,6 +21449,7 @@ type InsertSandboxFromCheckpointParams struct {
 	CreatedByKeyID      pgtype.Text
 	CreatedByRunTokenID pgtype.Text
 	DiskOnly            bool
+	Name                pgtype.Text
 	SourceID            string
 	AccountID           string
 }
@@ -21473,6 +21476,7 @@ func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg 
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.DiskOnly,
+		arg.Name,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -26151,7 +26155,7 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
   coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
   coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
-  coalesce(src.requires_app_read, false)::boolean AS requires_app_read,
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read, coalesce(src.tenant_id::text, '')::text AS tenant_id,
   (k.state='ready' OR (k.state='saving' AND k.volume_gb IS NULL AND c.id IS NOT NULL AND c.volume_backup_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes v WHERE v.checkpoint_id=k.id)))::boolean AS startable
  FROM sandbox_checkpoints k
@@ -26195,6 +26199,7 @@ type ListSandboxCheckpointsRow struct {
 	CaptureBytes    int64
 	VolumeBytes     int64
 	RequiresAppRead bool
+	TenantID        string
 	Startable       bool
 }
 
@@ -26241,6 +26246,7 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 			&i.CaptureBytes,
 			&i.VolumeBytes,
 			&i.RequiresAppRead,
+			&i.TenantID,
 			&i.Startable,
 		); err != nil {
 			return nil, err

@@ -82,13 +82,13 @@ func TestSandboxCheckpointAndVolumeTools(t *testing.T) {
 	if !strings.Contains(string(created["checkpoint"]), `"saving"`) || !strings.Contains(string(created["next"]), "gregale_get_sandbox_checkpoint") {
 		t.Fatalf("create = %v", created)
 	}
-	started := callTool(t, ctx, cs, "gregale_start_sandbox_checkpoint", map[string]any{"name": "warm", "count": 2}, false)
+	started := callTool(t, ctx, cs, "gregale_start_sandbox_checkpoint", map[string]any{"name": "warm", "session_name": "run", "count": 2}, false)
 	if strings.Contains(string(started["sessions"]), testSessionToken) || strings.Count(string(started["sessions"]), "sbx-ready") != 2 {
 		t.Fatalf("start = %v", started)
 	}
 	var start api.StartSandboxCheckpointRequest
 	_ = json.Unmarshal(f.bodies["POST /v1/sandbox-checkpoints/warm/start"], &start)
-	if start.Count != 2 {
+	if start.Count != 2 || start.Name != "run" {
 		t.Fatalf("start request = %+v", start)
 	}
 	callTool(t, ctx, cs, "gregale_delete_sandbox_checkpoint", map[string]any{"name": "warm"}, false)

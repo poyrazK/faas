@@ -132,22 +132,38 @@ func allSandboxCredentials(simple, extra []api.SandboxCredential) ([]api.Sandbox
 	return out, nil
 }
 
+// sandboxNamesProblem refuses a --name that cannot name count sessions.
+func sandboxNamesProblem(name string, count int) string {
+	if prob := api.ValidateSandboxNames(name, count); prob != nil {
+		return "--" + prob.Detail
+	}
+	return ""
+}
+
+// printStartedSandboxes prints one line per session a fork or a checkpoint
+// start made.
+func printStartedSandboxes(sessions []api.Sandbox) {
+	for _, s := range sessions {
+		line := s.ID + "  " + s.State + "  " + s.Kind
+		if s.Name != "" {
+			line += "  " + s.Name
+		}
+		_, _ = fmt.Fprintln(osStdout, line)
+	}
+}
+
 // sandboxNameProblem refuses --name and --get-or-create combinations the API
 // would.
-func sandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
+func sandboxNameProblem(name string, getOrCreate bool, count int) string {
 	switch {
 	case name == "" && getOrCreate:
 		return "--get-or-create needs --name"
 	case name == "":
 		return ""
-	case !api.ValidSandboxName(name):
-		return "--name takes 1-63 lowercase letters, digits and inner hyphens"
-	case count != 1:
-		return "--name names one session; it cannot go with --count"
-	case checkpoint != "":
-		return "--name cannot go with --checkpoint"
+	case getOrCreate && count != 1:
+		return "--get-or-create finds one session; it cannot go with --count"
 	}
-	return ""
+	return sandboxNamesProblem(name, count)
 }
 
 // describeSpecialCredential is one line for a credential the guest sees no
