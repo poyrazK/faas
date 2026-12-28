@@ -54,6 +54,12 @@ func (p *fakePlaces) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/app/") && p.old:
 		answer(404, map[string]string{"code": "not_found"})
+	case call == "GET /app/config.json":
+		config := map[string]any{"name": "Assistant", "handoff": p.secret("AGENT_HANDOFF_TO") != "", "notice": nil}
+		if p.secret("AGENT_SAVE_QUESTIONS") == "on" {
+			config["notice"] = "This chat is saved."
+		}
+		answer(200, config)
 	case call == "POST /app/slack/events" && body["type"] == "url_verification":
 		answer(200, map[string]any{"challenge": body["challenge"]})
 	case call == "POST /app/slack/events":
