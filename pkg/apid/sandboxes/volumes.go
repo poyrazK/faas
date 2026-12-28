@@ -340,6 +340,8 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrSandboxVolumeRWAttached()
 	case errors.Is(err, agentstore.ErrNamedVolumeCopying):
 		return api.ErrSandboxVolumeCopying()
+	case errors.Is(err, agentstore.ErrNamedVolumeUploading):
+		return api.ErrSandboxVolumeUploading()
 	case errors.Is(err, agentstore.ErrNamedVolumeTwice):
 		return api.ErrValidation("a session attaches a volume once; two of its volumes name the same one, by name and by ID")
 	case errors.Is(err, agentstore.ErrNamedVolumeNoVersion):
@@ -354,7 +356,7 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 
 func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
 	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID,
-		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, StoredBytes: v.StoredBytes,
+		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, PendingUploads: v.PendingUploads, StoredBytes: v.StoredBytes,
 		Labels: v.Labels, CreatedAt: v.CreatedAt}
 	if v.LatestVersion != nil {
 		lv := versionView(*v.LatestVersion)

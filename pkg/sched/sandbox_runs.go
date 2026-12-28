@@ -1097,6 +1097,81 @@ func (c *VMMClient) DeleteSandboxVolume(ctx context.Context, accountID, sandboxI
 	return resp.GetDeleted(), nil
 }
 
+// ErrNoVolumeWriteNode: no node of the agent pool takes work now.
+var ErrNoVolumeWriteNode = errors.New("sched: no agent-pool node takes volume writes now")
+
+// SandboxVolumeWrite is uploaded files to write into a new version of a
+// named volume (ADR-20261228053000 §3).
+type SandboxVolumeWrite struct {
+	// PreferredNodeID held the volume last.
+	PreferredNodeID string
+	Request         *vmmdpb.WriteSandboxVolumeFilesRequest
+}
+
+type sandboxVolumeWriteRouter interface {
+	WriteSandboxVolumeFiles(ctx context.Context, nodeID string, req *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error)
+}
+
+type sandboxVolumeWriteClient interface {
+	WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error)
+}
+
+// WriteSandboxVolumeFiles has the preferred node store the version, or the
+// first of the pool's that can: a busy or unreachable one is passed over.
+func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolumeWrite) (string, *vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	router, ok := r.router.(sandboxVolumeWriteRouter)
+	if !ok {
+		return "", nil, api.NewProblem(501, api.CodeNotImplemented, "Sandbox volumes unavailable", "the vmmd router does not support sandbox volumes")
+	}
+	nodes := agentPoolNodes(r.engine.activeNodesForCPU(ctx), r.pool)
+	slices.SortStableFunc(nodes, func(a, b state.ComputeNode) int {
+		switch w.PreferredNodeID {
+		case a.ID:
+			return -1
+		case b.ID:
+			return 1
+		}
+		return 0
+	})
+	err := ErrNoVolumeWriteNode
+	for _, n := range nodes {
+		var resp *vmmdpb.WriteSandboxVolumeFilesResponse
+		if resp, err = router.WriteSandboxVolumeFiles(ctx, n.ID, w.Request); err == nil {
+			return n.ID, resp, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return "", nil, err
+}
+
+// WriteSandboxVolumeFiles asks nodeID's vmmd to store the version.
+func (r *VMMRouter) WriteSandboxVolumeFiles(ctx context.Context, nodeID string, req *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	cli, err := r.resolveFor(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	volumes, ok := cli.(sandboxVolumeWriteClient)
+	if !ok {
+		return nil, api.NewProblem(501, api.CodeNotImplemented, "Sandbox volumes unavailable", "vmmd client does not support sandbox volumes")
+	}
+	return volumes.WriteSandboxVolumeFiles(ctx, req)
+}
+
+// WriteSandboxVolumeFiles stores the version on this vmmd's node.
+func (c *VMMClient) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	if c == nil || c.cli == nil {
+		return nil, errors.New("sched: nil vmmd sandbox client")
+	}
+	fields, _ := wire.FromContext(ctx)
+	resp, err := c.cli.WriteSandboxVolumeFiles(wire.WithCorrelationOutgoing(ctx, fields), req)
+	if err != nil {
+		return nil, liftErr(err)
+	}
+	return resp, nil
+}
+
 func (r *VMMRouter) RunSandbox(ctx context.Context, nodeID string, spec SandboxSpec, hooks SandboxHooks, control <-chan SandboxControl) error {
 	cli, err := r.resolveFor(ctx, nodeID)
 	if err != nil {

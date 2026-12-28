@@ -14445,6 +14445,29 @@ var (
 	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
+	// A volume's files without a session (ADR-20261228053000). A listing
+	// returns SandboxVolumeListMax entries at most, a download
+	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
+	// larger files go through a session that attaches the volume.
+	// SandboxVolumeReadsMax bounds the reads one apid serves at once, and
+	// SandboxVolumeReadCacheChunks the 4 MiB chunks it keeps for them.
+	SandboxVolumeListMax          = 1000
+	SandboxVolumeDownloadMaxBytes = 1 << 30
+	SandboxVolumeUploadMaxBytes   = 16 << 20
+	SandboxVolumeReadsMax         = 8
+	SandboxVolumeReadCacheChunks  = 16
+	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
+	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to
+	// SandboxVolumeUploadBatchBytes, from a node that has
+	// SandboxVolumeUploadLeaseSec to write them; after
+	// SandboxVolumeUploadAttempts tries they fail. A finished upload is
+	// listed for SandboxVolumeUploadKeepHours.
+	SandboxVolumeUploadsPendingMax = 256
+	SandboxVolumeUploadBatchFiles  = 32
+	SandboxVolumeUploadBatchBytes  = 64 << 20
+	SandboxVolumeUploadLeaseSec    = 600
+	SandboxVolumeUploadAttempts    = 5
+	SandboxVolumeUploadKeepHours   = 24
 	// SandboxVolumeMountPathMax bounds a named volume's mount path: the
 	// paths ride the guest's kernel command line.
 	SandboxVolumeMountPathMax = 96

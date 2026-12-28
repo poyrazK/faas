@@ -82131,7 +82131,7 @@ CREATE TABLE public.sandbox_named_volume_versions (
     CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
     CONSTRAINT sandbox_named_volume_versions_node_id_check CHECK ((node_id <> ''::text)),
-    CONSTRAINT sandbox_named_volume_versions_reason_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text, 'copy'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_reason_v2_chk CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text, 'copy'::text, 'rollback'::text, 'upload'::text]))),
     CONSTRAINT sandbox_named_volume_versions_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT sandbox_named_volume_versions_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
     CONSTRAINT sandbox_named_volume_versions_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
@@ -83547,6 +83547,58 @@ CREATE TABLE public.sandbox_volume_backups (
     CONSTRAINT sandbox_volume_backups_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT sandbox_volume_backups_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
     CONSTRAINT sandbox_volume_backups_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
+);
+
+
+--
+-- Name: sandbox_volume_uploads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_volume_uploads (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    path text NOT NULL,
+    mode integer NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    sha256 text DEFAULT ''::text NOT NULL,
+    state text DEFAULT 'receiving'::text NOT NULL,
+    seq bigint NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    version_id uuid,
+    error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_volume_uploads_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT sandbox_volume_uploads_check CHECK (((state <> 'pending'::text) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT sandbox_volume_uploads_check1 CHECK (((state = 'applied'::text) = (version_id IS NOT NULL))),
+    CONSTRAINT sandbox_volume_uploads_check2 CHECK (((state = 'failed'::text) = (error <> ''::text))),
+    CONSTRAINT sandbox_volume_uploads_mode_check CHECK (((mode >= 0) AND (mode <= 511))),
+    CONSTRAINT sandbox_volume_uploads_path_check CHECK (((path ~ '^/'::text) AND ((octet_length(path) >= 2) AND (octet_length(path) <= 1024)))),
+    CONSTRAINT sandbox_volume_uploads_size_bytes_check CHECK ((size_bytes >= 0)),
+    CONSTRAINT sandbox_volume_uploads_state_check CHECK ((state = ANY (ARRAY['receiving'::text, 'pending'::text, 'applied'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_volume_uploads; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_volume_uploads IS 'ADR-20261228053000 §3: a file uploaded to a named sandbox volume, until agentd has it written into a version.';
+
+
+--
+-- Name: sandbox_volume_uploads_seq_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_volume_uploads ALTER COLUMN seq ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_volume_uploads_seq_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -106355,6 +106407,14 @@ ALTER TABLE ONLY public.sandbox_volume_backups
 
 
 --
+-- Name: sandbox_volume_uploads sandbox_volume_uploads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_uploads
+    ADD CONSTRAINT sandbox_volume_uploads_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_volumes sandbox_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123992,6 +124052,27 @@ CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (acco
 --
 
 CREATE INDEX sandbox_volume_backups_session ON public.sandbox_volume_backups USING btree (session_id, created_at) WHERE (state <> 'deleted'::text);
+
+
+--
+-- Name: sandbox_volume_uploads_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_uploads_account ON public.sandbox_volume_uploads USING btree (account_id);
+
+
+--
+-- Name: sandbox_volume_uploads_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_uploads_pending ON public.sandbox_volume_uploads USING btree (volume_id, seq) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_volume_uploads_sweep; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_uploads_sweep ON public.sandbox_volume_uploads USING btree (updated_at) WHERE (state <> 'pending'::text);
 
 
 --
@@ -157495,6 +157576,22 @@ ALTER TABLE ONLY public.sandbox_volume_backups
 
 ALTER TABLE ONLY public.sandbox_volume_backups
     ADD CONSTRAINT sandbox_volume_backups_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volume_uploads sandbox_volume_uploads_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_uploads
+    ADD CONSTRAINT sandbox_volume_uploads_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volume_uploads sandbox_volume_uploads_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_uploads
+    ADD CONSTRAINT sandbox_volume_uploads_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --

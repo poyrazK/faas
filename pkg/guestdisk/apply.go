@@ -20,9 +20,12 @@ type File struct {
 	// Mode is the permission bits (07777) of a new file.
 	Mode uint32
 	// KeepAttrs keeps an existing regular file's owner and mode, as an
-	// in-place rewrite would. Otherwise the file always ends up root-owned
-	// with Mode.
+	// in-place rewrite would. Otherwise the file always ends up owned by
+	// UID and GID with Mode.
 	KeepAttrs bool
+	// UID and GID own a new file and the parent directories made for it,
+	// instead of root.
+	UID, GID int
 }
 
 // PathError attributes a failure to one path the caller asked for.
@@ -54,7 +57,7 @@ const (
 )
 
 // WriteFiles makes every file hold its Data. Missing parent directories are
-// created root-owned with mode 0755. A file, symlink or special file already
+// created with mode 0755 and the file's owner. A file, symlink or special file already
 // at a path is replaced; a directory there, or a parent that is not a
 // directory, fails with a *PathError naming the file. A later File with the
 // same Path wins.
@@ -112,8 +115,8 @@ func (s *Session) WriteFilesAfter(ctx context.Context, files []File, inspected m
 			switch e := state[dir]; e.Kind {
 			case Directory:
 			case Missing:
-				fmt.Fprintf(&script, "mkdir %s\nsif %s mode 040%o\nsif %s uid 0\nsif %s gid 0\n", dir, dir, newDirMode, dir, dir)
-				state[dir] = Entry{Kind: Directory, Mode: newDirMode}
+				fmt.Fprintf(&script, "mkdir %s\nsif %s mode 040%o\nsif %s uid %d\nsif %s gid %d\n", dir, dir, newDirMode, dir, f.UID, dir, f.GID)
+				state[dir] = Entry{Kind: Directory, Mode: newDirMode, UID: f.UID, GID: f.GID}
 				dirs = append(dirs, dir)
 			case Unknown:
 				return &PathError{Path: f.Path, Err: fmt.Errorf("%s: %w", dir, ErrUnreadable)}
@@ -121,7 +124,7 @@ func (s *Session) WriteFilesAfter(ctx context.Context, files []File, inspected m
 				return &PathError{Path: f.Path, Err: fmt.Errorf("%s is a %s: %w", dir, e.Kind, ErrNotDirectory)}
 			}
 		}
-		mode, uid, gid := f.Mode, 0, 0
+		mode, uid, gid := f.Mode, f.UID, f.GID
 		switch e := state[f.Path]; e.Kind {
 		case Missing:
 		case Regular:
