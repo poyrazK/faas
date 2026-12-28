@@ -27,7 +27,7 @@ func TestCallerToolTaint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.tool.Name = "act"
 			p := &api.AgentCapabilityPolicy{CallerTools: []api.AgentCallerTool{tc.tool}}
-			if mode, byTaint := CallMode(p, "act", nil, tc.tainted); mode != tc.mode || byTaint != tc.byTaint {
+			if mode, byTaint := callMode(p, "act", nil, tc.tainted); mode != tc.mode || byTaint != tc.byTaint {
 				t.Errorf("CallMode = %s, %v", mode, byTaint)
 			}
 			if got := Taints(p, "act", nil); got != tc.taints {

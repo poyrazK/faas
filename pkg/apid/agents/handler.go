@@ -76,6 +76,9 @@ type Handler struct {
 	// CallerToolsEnabled accepts capability_policy.caller_tools
 	// (FAAS_OUTBOUND_AGENT_CALLER_TOOLS).
 	CallerToolsEnabled bool
+	// ToolRulesEnabled accepts capability_policy.rules and limits
+	// (FAAS_AGENT_TOOL_RULES).
+	ToolRulesEnabled bool
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string

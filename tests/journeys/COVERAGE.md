@@ -68,6 +68,20 @@ preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
 `web_fetch` and `web_search`; the `agent_run.approval_requested` webhook;
 approval expiry and deadline credit; a run on a GitHub issue.
 
+Caller tools and tool rules (ADR-20261227160000 §2, ADR-20261228090000) have
+`TestAgentToolRules` (full tier; no model; skips while `faas_agent_caller_tools` or
+`faas_agent_tool_rules` is off): `own_code_answers_a_call`, `rules_decide_by_amount`
+(runs alone, approved, refused), `sum_limit_refuses`, `limit_that_asks` and
+`unreadable_argument_asks`. Not covered: the `agent_run.tool_call_requested` webhook;
+concurrent calls at a limit, which `TestPostgresAgentToolLimits` covers.
+
+Learning from runs has `TestAgentFailureInsights` (`failed_runs_are_one_group` uses no
+model; `explained`, `tested_prompt` and `applied_prompt_fixes_new_runs` need
+`GREGALE_E2E_MODEL_INTEGRATION` and spend at most $1) and `TestAgentRunMemory` (also
+needs `GREGALE_E2E_MEMORY_MODEL`): `clean_run_is_remembered`, `untrusted_run_waits`
+until the owner accepts it, `owner_clears_it`. Not covered: the pull request a fix opens
+for an agent as code; a preset's own harness recalling a fact; two tenants.
+
 Agent connections (internal `agents` capability, ADR-20261027090017) have
 `TestAgentConnections` (full tier; skips while `agents` is hidden for the
 account or `FAAS_OUTBOUND_AGENT_CONNECTIONS` is off). The seller's own MCP
