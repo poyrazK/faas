@@ -68,7 +68,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		basePaths = presetModelBasePaths[preset.Name]
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
-	capabilityEnv(env, claim.CapabilityPolicy, claim.Memory)
+	capabilityEnv(env, claim)
 	if claim.Override.TestCommand != "" {
 		env[testCommandEnv] = claim.Override.TestCommand
 	}
@@ -190,9 +190,10 @@ func modelEnv(env, models, integrations, basePaths map[string]string) {
 // capabilityEnv points the harness at the capability gateway's MCP endpoint
 // when the version's policy allows a tool (ADR-20261027090016 amendment 1).
 // The gateway lists only the tools that are allowed and switched on. A
-// version with memory searches it there, whatever its policy.
-func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy, memory bool) {
-	if memory || len(policy.ListedTools()) > 0 {
+// version with memory searches it there, and a conversation's turn asks its
+// user there, whatever the policy.
+func capabilityEnv(env map[string]string, claim agentstore.Claim) {
+	if claim.Memory || claim.ConversationID != "" || len(claim.CapabilityPolicy.ListedTools()) > 0 {
 		env[api.AgentCapabilityMCPURLEnv] = agentrunproto.OutboundRelayEndpoint + api.AgentCapabilityMCPPath
 	}
 }

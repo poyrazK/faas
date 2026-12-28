@@ -64,3 +64,12 @@ faas_agent_preset_default_tools: "gregale_browse"
 # and agentd tells later runs. The agent_memory platform flag decides which
 # accounts may ask for it. Turning this off deletes nothing.
 faas_agent_memory: false
+
+# Longer agent runs (ADR-20261227160000 §1): 15 minutes on Hobby, 2 hours on
+# Pro and 8 hours on Scale. Turn on only after a long run has passed on the
+# metal box and every node runs a release that has this setting.
+faas_agent_long_runs: false
+
+# Tools that an account's own code answers (ADR-20261227160000 §2): apid
+# accepts them in a version, and outboundd lists them to its runs.
+faas_agent_caller_tools: false

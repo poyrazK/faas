@@ -239,6 +239,10 @@ const AgentRunFinishedWebhookEvent = "agent_run.finished"
 // public spec until launch.
 const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 
+// AgentRunToolCallRequestedWebhookEvent reaches account receivers when a run
+// calls a tool that the account's own code runs (ADR-20261227160000 §2).
+const AgentRunToolCallRequestedWebhookEvent = "agent_run.tool_call_requested"
+
 // Tenant connection events (ADR-20261027090017 amendment 1): a customer
 // connected an account, or has to connect it again.
 const (
@@ -248,6 +252,7 @@ const (
 
 // AllowedAccountAgentWebhookEvents are the account events hosted agents add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent,
+	AgentRunToolCallRequestedWebhookEvent,
 	TenantConnectionConnectedWebhookEvent, TenantConnectionReconnectRequiredWebhookEvent,
 	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent}
 

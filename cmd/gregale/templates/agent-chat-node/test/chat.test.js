@@ -125,6 +125,25 @@ test("the reply grows, replaces its draft, and a new stream goes on after it", a
   assert.deepEqual(calls.map((c) => c.call).slice(0, 2), ["GET /v1/agent-chat/stream?after=0", "GET /v1/agent-chat/stream?after=1"]);
 });
 
+test("the page knows what the agent does, and which question is open", async () => {
+  const question = { text: "Which site?", choices: ["A", "B"] };
+  const seen = [];
+  streams = [
+    sse("message", { seq: 1, role: "user", state: "working", content: "hi" }, 1) + sse("state", { state: "working" })
+      + sse("activity", { kind: "browsing" }) + sse("state", { state: "working", waiting_for: "approval" }) + sse("state", { state: "working" })
+      + sse("message", { seq: 2, role: "assistant", state: "done", content: "", reply_to: 1, question }, 2) + sse("state", { state: "idle" }),
+  ];
+  const { chat } = await follow((c) => {
+    seen.push([c.activity, c.waitingFor, c.question()?.text].join());
+    return c.question();
+  });
+  assert.deepEqual([...new Set(seen)], [",,", "browsing,,", "browsing,approval,", ",,Which site?"]);
+  assert.deepEqual(chat.question(), question);
+  replies = [{ status: 202, body: { seq: 3, role: "user", state: "working", content: "A" } }];
+  await chat.send("A");
+  assert.equal(chat.question(), undefined);
+});
+
 test("a message cancelled while it waited does not wait for ever", async () => {
   streams = [sse("message", { seq: 1, role: "user", state: "queued", content: "hi" }, 1) + sse("state", { state: "idle" })];
   replies = [{ status: 200, body: { items: [{ seq: 1, role: "user", state: "cancelled", content: "hi" }] } }];
