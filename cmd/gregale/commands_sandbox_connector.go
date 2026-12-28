@@ -113,9 +113,10 @@ func cmdSandboxConnectorRm(args []string) int {
 	if err := client.DeleteSandboxConnector(context.Background(), args[0]); err != nil {
 		return printErr("Could not delete the connector", err)
 	}
-	if !jsonOutput {
-		PrintOK(osStdout, "Deleted connector %s; its open connections close within seconds", args[0])
+	if jsonOutput {
+		return jsonOut(writeJSON(map[string]any{"name": args[0], "deleted": true}))
 	}
+	PrintOK(osStdout, "Deleted connector %s; its open connections close within seconds", args[0])
 	return 0
 }
 

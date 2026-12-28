@@ -4,6 +4,7 @@ package main_test
 // `--connector` names their services on a session.
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +58,31 @@ func TestSandboxConnectorCommands(t *testing.T) {
 	want := `POST /v1/sandbox-connectors {"name":"office"}|GET /v1/sandbox-connectors |DELETE /v1/sandbox-connectors/office `
 	if got := strings.Join(*calls, "|"); got != want {
 		t.Fatalf("calls = %s", got)
+	}
+}
+
+func TestSandboxConnectorCommandsJSON(t *testing.T) {
+	serveConnectors(t)
+	for _, tc := range []struct {
+		args []string
+		want map[string]any
+	}{
+		{[]string{"sandbox", "connector", "create", "office", "--json"}, map[string]any{"name": "office", "token": "gsc_secret"}},
+		{[]string{"sandbox", "connector", "list", "--json"}, map[string]any{"name": "office", "state": "connected", "processes": 2.0}},
+		{[]string{"sandbox", "connector", "rm", "office", "--json"}, map[string]any{"name": "office", "deleted": true}},
+	} {
+		out, restore := main.CaptureStdout(t)
+		code := main.Run(tc.args)
+		restore()
+		var got map[string]any
+		if err := json.Unmarshal([]byte(out.String()), &got); err != nil || code != 0 {
+			t.Fatalf("%v: exit %d, %v\n%s", tc.args, code, err, out.String())
+		}
+		for key, want := range tc.want {
+			if got[key] != want {
+				t.Errorf("%v: %s = %v, want %v", tc.args, key, got[key], want)
+			}
+		}
 	}
 }
 
