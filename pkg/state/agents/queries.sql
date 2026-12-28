@@ -7933,10 +7933,11 @@ SELECT (coalesce(sum(w.units) FILTER (WHERE w.state <> 'released'), 0)
 
 -- name: InsertAgentMissionWork :one
 INSERT INTO agent_mission_work (mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue,
- issued_at, issuer_org, issuer_account, issuer_revision, created_at)
+ issued_at, issuer_org, issuer_account, issuer_revision, created_at, market_call_id, max_millicents)
 VALUES (sqlc.arg(mission_id), sqlc.arg(kind), sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(call_id), sqlc.arg(app_id),
  sqlc.arg(app), sqlc.arg(depth), sqlc.arg(lineage)::uuid[], sqlc.arg(units), sqlc.arg(queue), sqlc.arg(issued_at),
- sqlc.arg(issuer_org), sqlc.arg(issuer_account), sqlc.arg(issuer_revision), sqlc.arg(created_at))
+ sqlc.arg(issuer_org), sqlc.arg(issuer_account), sqlc.arg(issuer_revision), sqlc.arg(created_at),
+ sqlc.narg(market_call_id)::uuid, sqlc.arg(max_millicents))
 RETURNING *;
 
 -- name: StartAgentMissionWork :one
@@ -7948,7 +7949,8 @@ UPDATE agent_mission_work SET state = 'started', refs = sqlc.arg(refs)::text[]
 
 -- name: ReserveAgentMissionWorkAgain :one
 -- A retry of a call whose earlier attempt created nothing.
-UPDATE agent_mission_work SET state = 'reserved', units = sqlc.arg(units), created_at = sqlc.arg(created_at)
+UPDATE agent_mission_work SET state = 'reserved', units = sqlc.arg(units), created_at = sqlc.arg(created_at),
+ max_millicents = sqlc.arg(max_millicents)
  WHERE id = sqlc.arg(id) AND state = 'released'
  RETURNING *;
 
