@@ -190,6 +190,7 @@
         "/v1/agent-callbacks",
         "/v1/agent-runs",
         "/v1/agent-telemetry",
+        "/v1/agent-tool-calls",
         "/v1/agent-tools",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",

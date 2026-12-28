@@ -24,13 +24,13 @@ import (
 
 type promptGitHub struct {
 	githubdgrpc.AgentResultService // the other results are not asked for
-	binding    state.GitHubBinding
-	bindingErr error
-	noBranch   bool
-	truncated  bool
-	openErr    error
-	target     githubdgrpc.AgentTarget
-	pr         githubdgrpc.AgentPullRequest
+	binding                        state.GitHubBinding
+	bindingErr                     error
+	noBranch                       bool
+	truncated                      bool
+	openErr                        error
+	target                         githubdgrpc.AgentTarget
+	pr                             githubdgrpc.AgentPullRequest
 }
 
 func (f *promptGitHub) GitHubBindingForApp(context.Context, string) (state.GitHubBinding, error) {
