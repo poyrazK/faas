@@ -25,6 +25,20 @@ const (
 	AgentConversationWorking = "working"
 )
 
+// AgentConversationWaitsApproval is WaitingFor of a turn whose tool call
+// waits for the agent's owner to approve it.
+const AgentConversationWaitsApproval = "approval"
+
+// What a running turn does, as an AgentConversationActivity's Kind.
+const (
+	AgentActivityReadingFiles    = "reading_files"
+	AgentActivityEditingFiles    = "editing_files"
+	AgentActivityRunningCommands = "running_commands"
+	AgentActivityBrowsing        = "browsing"
+	AgentActivityPlanning        = "planning"
+	AgentActivityUsingTool       = "using_tool"
+)
+
 // States of an AgentConversationMessage. A user's message is queued, then
 // working while its turn runs, then done, failed or cancelled; a reply has
 // the end state of its turn.
@@ -71,6 +85,8 @@ type AgentConversation struct {
 	State        string `json:"state"`
 	// RunID is the running turn's run.
 	RunID string `json:"run_id,omitempty"`
+	// WaitingFor is "approval" while the turn waits for a decision.
+	WaitingFor string `json:"waiting_for,omitempty"`
 	// QueuedMessages wait behind the running turn.
 	QueuedMessages int `json:"queued_messages"`
 	// MessageCount counts messages and replies; it is the newest seq.
@@ -99,16 +115,41 @@ type AgentConversationMessage struct {
 	// ReplyTo is the seq of the message a reply answers.
 	ReplyTo int64  `json:"reply_to,omitempty"`
 	RunID   string `json:"run_id,omitempty"`
+	// Question is what the reply asks. The next message is its answer.
+	Question *AgentConversationQuestion `json:"question,omitempty"`
 	// Error says why the turn failed or never started.
 	Error     *AgentRunOutcome `json:"error,omitempty"`
 	CreatedAt time.Time        `json:"created_at"`
+}
+
+// AgentConversationQuestion is what an agent asks its user at the end of a
+// turn. Choices are suggestions: any message answers it.
+type AgentConversationQuestion struct {
+	Text    string   `json:"text"`
+	Choices []string `json:"choices,omitempty"`
 }
 
 // AgentConversationStatus is a stream's state event.
 type AgentConversationStatus struct {
 	State          string `json:"state"`
 	RunID          string `json:"run_id,omitempty"`
+	WaitingFor     string `json:"waiting_for,omitempty"`
 	QueuedMessages int    `json:"queued_messages"`
+}
+
+// AgentConversationActivity is a stream's activity event: the tool the
+// running turn asked for last. Kind is empty while it uses none. Browser
+// tokens see only Kind.
+type AgentConversationActivity struct {
+	RunID string `json:"run_id,omitempty"`
+	Tool  string `json:"tool,omitempty"`
+	Kind  string `json:"kind"`
+}
+
+// AgentConversationApprovals is a stream's approvals event: every call that
+// waits for a decision now. Browser tokens do not get it.
+type AgentConversationApprovals struct {
+	Items []AgentRunApproval `json:"items"`
 }
 
 // AgentConversationDraft is a stream's draft event: what the agent is
@@ -156,6 +197,7 @@ type AgentConversationToken struct {
 // run, agent version or repository.
 type AgentChat struct {
 	State          string    `json:"state"`
+	WaitingFor     string    `json:"waiting_for,omitempty"`
 	QueuedMessages int       `json:"queued_messages"`
 	MessageCount   int       `json:"message_count"`
 	MessagesLeft   int       `json:"messages_left"`
@@ -165,14 +207,15 @@ type AgentChat struct {
 // AgentChatMessage is a message as a browser token sees it. ErrorCode says
 // why there is no answer, without details meant for the agent's owner.
 type AgentChatMessage struct {
-	Seq       int64     `json:"seq"`
-	Role      string    `json:"role"`
-	State     string    `json:"state"`
-	Content   string    `json:"content"`
-	Truncated bool      `json:"truncated,omitempty"`
-	ReplyTo   int64     `json:"reply_to,omitempty"`
-	ErrorCode string    `json:"error_code,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Seq       int64                      `json:"seq"`
+	Role      string                     `json:"role"`
+	State     string                     `json:"state"`
+	Content   string                     `json:"content"`
+	Truncated bool                       `json:"truncated,omitempty"`
+	ReplyTo   int64                      `json:"reply_to,omitempty"`
+	Question  *AgentConversationQuestion `json:"question,omitempty"`
+	ErrorCode string                     `json:"error_code,omitempty"`
+	CreatedAt time.Time                  `json:"created_at"`
 }
 
 // AgentChatMessageList is a page of messages, oldest first.

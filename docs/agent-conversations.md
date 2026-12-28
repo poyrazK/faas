@@ -65,13 +65,46 @@ curl -N -H "Authorization: Bearer $GREGALE_TOKEN" \
 | Event | Data |
 |---|---|
 | `message` | A message or a saved reply. Its `seq` is the event ID |
-| `state` | `idle` or `working`, and how many messages wait |
+| `state` | `idle` or `working`, and how many messages wait. `waiting_for` is `approval` while the turn waits for one |
 | `draft` | What the agent is writing. Add `text` to what you have, or start over when `reset` is true |
+| `activity` | The tool the agent asked for last, and its `kind`: `reading_files`, `editing_files`, `running_commands`, `browsing`, `planning` or `using_tool`. An empty `kind` means it uses none now |
+| `approvals` | Every call that waits for your approval now. An empty list when none does |
 
 A draft is a preview, and the saved reply replaces it. Agents make several model
-calls in one turn, so a draft can start over. A stream closes after 5 minutes.
+calls in one turn, so a draft can start over. Each stream starts with the current
+`state`, `activity` and `approvals`. A stream closes after 5 minutes.
 Reconnect with the last `message` event's ID in `Last-Event-ID` and no message is
 missed.
+
+## Approve a call in the conversation
+
+A call to a tool in [approve mode](agent-run-tools.md#approve-a-call) holds the turn
+until you decide. `gregale agent conversation start` and `send` show the call and ask
+you when you are at a terminal; `watch` prints the commands that decide it. Your backend
+gets the call in the `approvals` event, and decides it with the run's own route:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-runs/$RUN_ID/approvals/$APPROVAL_ID \
+  -d '{"decision": "approve"}'
+```
+
+A web page learns only that the turn waits, in `waiting_for`. It never sees the call and
+cannot approve it.
+
+## When the agent asks a question
+
+In a conversation the agent has the tool `gregale_ask_user`. It asks one question, with
+2 to 6 choices or none, and ends its turn. The reply then has a `question`:
+
+```json
+{"seq": 2, "role": "assistant", "state": "done", "content": "I found two apps.", "reply_to": 1,
+ "question": {"text": "Which one do you mean?", "choices": ["api", "worker"]}}
+```
+
+The next message is the answer: send the text of a choice, or anything else. Nothing runs
+while you wait, so an answer can take days. An agent with a command of its own can write
+the same `question` next to `reply` in its `result.json`. A turn that failed asks nothing.
 
 ## Let a web page talk
 
@@ -104,8 +137,8 @@ const res = await fetch("https://api.gregale.dev/v1/agent-chat/stream", {
 Use `fetch` for the stream, because `EventSource` cannot send the header.
 
 `gregale init --template agent-chat-node` gives you a working chat page: a small
-server that makes the tokens, and a client that follows the stream, reconnects
-and shows drafts. `gregale agent conversation token create` makes a token by hand.
+server that makes the tokens, and a client that follows the stream, reconnects,
+shows drafts and what the agent does, and turns choices into buttons. `gregale agent conversation token create` makes a token by hand.
 
 - Anyone who has the token can read the whole conversation and send its remaining
   messages. `allowed_origins` stops other sites in a browser, not a copied token
@@ -113,7 +146,8 @@ and shows drafts. `gregale agent conversation token create` makes a token by han
 - Messages sent with a token are untrusted: from the first one, the agent's
   [sensitive tools](agent-run-tools.md#after-a-run-reads-outside-content) wait
   for your approval.
-- Pages see no run IDs, no agent names and no error details.
+- Pages see no run IDs, no agent, tool or call names and no error details. An `activity`
+  event has only its `kind`.
 - Each message starts a run that you pay for. Limit it with `max_messages`, the
   agent's model budget and its timeout. A conversation takes at most 10 messages
   a minute from pages.
@@ -159,6 +193,7 @@ If any turn read untrusted content, every later turn starts
 | Messages and replies | 2,000 |
 | Messages that wait | 10 |
 | Size of a message | 32 KiB |
+| Size of a question | 2,000 bytes, and 200 for a choice |
 | Live tokens | 20 |
 | Lifetime of a token | 1 minute to 24 hours, 1 hour by default |
 | Messages of a token | 1 to 500, 50 by default |

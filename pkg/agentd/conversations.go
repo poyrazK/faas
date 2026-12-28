@@ -73,7 +73,8 @@ func (r *run) noteReply(stream string, chunk []byte) {
 // savedReply is the text a turn answered: `reply` of its result.json, else
 // the result Claude Code prints as JSON, else its standard output
 // (ADR-20261224213000 §4). Credentials are redacted, and a long reply keeps
-// its end.
+// its end. `question` of its result.json is what it asks the user
+// (amendment 5); one that is not valid is left out, like such a reply.
 func savedReply(result json.RawMessage, stdout []byte, dropped bool) agentstore.Reply {
 	text, cut := string(stdout), dropped
 	if named, ok := namedReply(result); ok {
@@ -85,7 +86,21 @@ func savedReply(result json.RawMessage, stdout []byte, dropped bool) agentstore.
 	if len(text) > api.AgentConversationReplyMaxBytes {
 		text, cut = strings.ToValidUTF8(text[len(text)-api.AgentConversationReplyMaxBytes:], ""), true
 	}
-	return agentstore.Reply{Text: text, Truncated: cut}
+	return agentstore.Reply{Text: text, Truncated: cut, Question: namedQuestion(result)}
+}
+
+func namedQuestion(result json.RawMessage) *api.AgentConversationQuestion {
+	var out struct {
+		Question *api.AgentConversationQuestion `json:"question"`
+	}
+	if len(result) == 0 || json.Unmarshal(result, &out) != nil || out.Question == nil {
+		return nil
+	}
+	q, err := agentcontent.Question(*out.Question)
+	if err != nil {
+		return nil
+	}
+	return &q
 }
 
 func namedReply(result json.RawMessage) (string, bool) {
