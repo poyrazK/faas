@@ -79,6 +79,9 @@ type fakeStore struct {
 	runs runSessions
 	// actionResults are gregale_browser actions by "<session>/<seq>".
 	actionResults map[string]agentstore.SandboxActionResult
+	// traffic and refusals are one session's traffic log, in page order.
+	traffic  []agentstore.SandboxTrafficGroup
+	refusals []agentstore.SandboxTrafficRefusal
 	// domains are sessions' domain logs by session.
 	domains map[string][]agentstore.SandboxDomain
 	// profiles are the account's browser profiles, by name.

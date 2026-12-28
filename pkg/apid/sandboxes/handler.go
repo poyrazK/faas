@@ -354,6 +354,9 @@ type Handler struct {
 	// rules with a port or an address range (ADR-20261211105334 §4), on
 	// once vmmd, schedd and agentd enforce them.
 	EgressAddressRules bool
+	// TrafficLog is FAAS_SANDBOX_TRAFFIC_LOG: sessions' traffic logs can be
+	// read (ADR-20261228185458), on once agentd keeps them.
+	TrafficLog bool
 	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
 	// one UDP port of one address (ADR-20261226104500), once every vmmd
 	// renders them.

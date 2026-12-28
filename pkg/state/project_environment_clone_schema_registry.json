@@ -21430,6 +21430,35 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_traffic",
+    "columns": [
+      "bytes_down",
+      "bytes_up",
+      "connections",
+      "expires_at",
+      "host",
+      "minute",
+      "port",
+      "protocol",
+      "result",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_traffic_refusals",
+    "columns": [
+      "expires_at",
+      "host",
+      "id",
+      "port",
+      "reason",
+      "refused_at",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_caller_cursors",
     "columns": [
       "app_id",

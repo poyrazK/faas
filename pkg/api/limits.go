@@ -14196,6 +14196,8 @@ var (
 	SandboxTrafficRefusalsMax    = 1000
 	SandboxTrafficRetentionDays  = [4]int{1, 7, 30, 90}
 	SandboxTrafficReportSec      = 60
+	SandboxTrafficPageDefault    = 100
+	SandboxTrafficPageMax        = 1000
 	// SandboxNetworkUpdateWaitSec bounds how long PATCH
 	// /v1/sandboxes/{id}/network waits for the running VM to apply the
 	// change (ADR-20261210094342 §2); past it apid answers

@@ -23,7 +23,7 @@ The data exists. agentproxyd writes one operator log line for each web connectio
 
 - **Traffic:** one row for each session, minute, host, port, protocol and result (`allowed`, or `failed` when the destination could not be reached), with the connections opened and the bytes sent and received in that minute.
 - **Refusals:** one row each, with the time, host, port when known, and reason: `policy`, `budget`, `platform`, `no_hostname`, `connection_limit` or `request_rule`.
-- A session adds at most `SandboxTrafficHostsPerMinute` traffic rows a minute. Traffic to further hosts is added to one row with an empty host, so totals stay right. It keeps at most `SandboxTrafficRefusalsMax` refusals; the count of those left out is kept.
+- A session adds at most `SandboxTrafficHostsPerMinute` traffic rows a minute. Traffic to further hosts is added to one row with an empty host, so totals stay right. It keeps at most `SandboxTrafficRefusalsMax` refusals; those past it are counted in one row a minute with result `refused` and an empty host.
 
 ### 2. Web ports: the gateway counts
 
@@ -33,7 +33,7 @@ vmmd asks on its registration channel, `GET /v1/traffic/{address}?ack=<sequence>
 
 ### 3. Lookups and other ports: vmmd counts
 
-vmmd adds the lookups its DNS grant refuses. Connections to ports opened by a port or address rule do not pass the proxy; the VM's flow set counts them, and vmmd names the host from its own DNS grants (slice 2). Until then they are not in the log, and the API says so.
+vmmd adds the lookups its DNS grant refuses. Connections to ports opened by a port or address rule do not pass the proxy; the VM's flow set counts them, and vmmd names the host from its own DNS grants (slice 2). Until then they are not in the log, and its documentation says so.
 
 ### 4. Transport and storage
 
@@ -70,4 +70,4 @@ An older vmmd enforces the account's policy and reports nothing, so skew never o
 
 1. Release. The gateway, vmmd, schedd and agentd can be updated in any order; without the switch nothing is asked for.
 2. When every node runs it, set `FAAS_SANDBOX_TRAFFIC_LOG=1` on agentd and apid.
-- **Rollback:** unset it. Rows already kept stay readable until they expire.
+- **Rollback:** unset it. Rows already kept are hidden with the API and deleted when they expire.

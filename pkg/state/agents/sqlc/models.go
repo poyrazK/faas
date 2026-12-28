@@ -3017,6 +3017,29 @@ type SandboxToolVersion struct {
 	DeletedAt       pgtype.Timestamptz
 }
 
+type SandboxTraffic struct {
+	SandboxID   pgtype.UUID
+	Minute      pgtype.Timestamptz
+	Host        string
+	Port        int32
+	Protocol    string
+	Result      string
+	Connections int64
+	BytesUp     int64
+	BytesDown   int64
+	ExpiresAt   pgtype.Timestamptz
+}
+
+type SandboxTrafficRefusal struct {
+	ID        int64
+	SandboxID pgtype.UUID
+	RefusedAt pgtype.Timestamptz
+	Host      string
+	Port      int32
+	Reason    string
+	ExpiresAt pgtype.Timestamptz
+}
+
 type SandboxVolume struct {
 	SessionID         pgtype.UUID
 	AccountID         pgtype.UUID

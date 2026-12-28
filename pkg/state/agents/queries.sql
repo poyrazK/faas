@@ -3381,6 +3381,63 @@ SELECT d.domain, d.refused, d.first_seen
  WHERE d.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid
  ORDER BY d.first_seen, d.refused, d.domain;
 
+-- name: AddSandboxTraffic :execrows
+-- Adds groups to a session's traffic (ADR-20261228185458 §4) while the lease
+-- is held; a group already there is added to. The session may be ending.
+INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, expires_at)
+SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.bytes_up, x.bytes_down,
+       x.minute + make_interval(days => sqlc.arg(retention_days)::integer)
+  FROM sandbox_sessions s,
+       (SELECT unnest(sqlc.arg(minutes)::timestamptz[]) AS minute, unnest(sqlc.arg(hosts)::text[]) AS host,
+               unnest(sqlc.arg(ports)::integer[]) AS port, unnest(sqlc.arg(protocols)::text[]) AS protocol,
+               unnest(sqlc.arg(results)::text[]) AS result, unnest(sqlc.arg(connections)::bigint[]) AS connections,
+               unnest(sqlc.arg(bytes_up)::bigint[]) AS bytes_up, unnest(sqlc.arg(bytes_down)::bigint[]) AS bytes_down) x
+ WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
+ON CONFLICT (sandbox_id, minute, host, port, protocol, result) DO UPDATE
+   SET connections = sandbox_traffic.connections + EXCLUDED.connections, bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
+       bytes_down = sandbox_traffic.bytes_down + EXCLUDED.bytes_down;
+
+-- name: AddSandboxTrafficRefusals :execrows
+-- Adds refusals to a session's log while the lease is held.
+INSERT INTO sandbox_traffic_refusals (sandbox_id, refused_at, host, port, reason, expires_at)
+SELECT s.id, x.refused_at, x.host, x.port, x.reason, x.refused_at + make_interval(days => sqlc.arg(retention_days)::integer)
+  FROM sandbox_sessions s,
+       (SELECT unnest(sqlc.arg(refused_at)::timestamptz[]) AS refused_at, unnest(sqlc.arg(hosts)::text[]) AS host,
+               unnest(sqlc.arg(ports)::integer[]) AS port, unnest(sqlc.arg(reasons)::text[]) AS reason) x
+ WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
+ ORDER BY x.refused_at;
+
+-- name: CountSandboxTrafficRefusals :one
+SELECT count(*)::integer FROM sandbox_traffic_refusals WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: ListSandboxTraffic :many
+-- A page of a session's traffic for its account, newest minute first. The
+-- cursor is the last row's minute and its place among that minute's rows.
+SELECT t.minute, t.host, t.port, t.protocol, t.result, t.connections, t.bytes_up, t.bytes_down
+  FROM sandbox_traffic t JOIN sandbox_sessions s ON s.id = t.sandbox_id
+ WHERE t.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND t.expires_at > now()
+   AND (sqlc.narg(before_minute)::timestamptz IS NULL OR t.minute < sqlc.narg(before_minute)::timestamptz
+        OR (t.minute = sqlc.narg(before_minute)::timestamptz
+            AND (t.host, t.port, t.protocol, t.result) > (sqlc.arg(after_host)::text, sqlc.arg(after_port)::integer,
+                 sqlc.arg(after_protocol)::text, sqlc.arg(after_result)::text)))
+ ORDER BY t.minute DESC, t.host, t.port, t.protocol, t.result LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxTrafficRefusals :many
+-- A page of a session's refusals for its account, newest first.
+SELECT r.id, r.refused_at, r.host, r.port, r.reason
+  FROM sandbox_traffic_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
+ WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND r.expires_at > now()
+   AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
+ ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: PruneSandboxTraffic :execrows
+DELETE FROM sandbox_traffic WHERE ctid = ANY (ARRAY(
+  SELECT ctid FROM sandbox_traffic WHERE expires_at <= now() LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED));
+
+-- name: PruneSandboxTrafficRefusals :execrows
+DELETE FROM sandbox_traffic_refusals WHERE id IN (
+  SELECT id FROM sandbox_traffic_refusals WHERE expires_at <= now() ORDER BY expires_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED);
+
 -- name: ListAgentRunApprovals :many
 -- ADR-20261027090016 amendment 2: a run's approvals with their decisions, oldest first.
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,

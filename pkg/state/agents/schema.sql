@@ -1651,6 +1651,30 @@ CREATE TABLE sandbox_connector_dials (
  expires_at timestamptz NOT NULL
 );
 
+CREATE TABLE sandbox_traffic (
+ sandbox_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ protocol text NOT NULL,
+ result text NOT NULL,
+ connections bigint NOT NULL,
+ bytes_up bigint NOT NULL,
+ bytes_down bigint NOT NULL,
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY (sandbox_id, minute, host, port, protocol, result)
+);
+
+CREATE TABLE sandbox_traffic_refusals (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ refused_at timestamptz NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ reason text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
 CREATE TABLE agent_event_webhooks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,
