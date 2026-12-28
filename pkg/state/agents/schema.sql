@@ -3105,6 +3105,7 @@ CREATE TABLE sandbox_volume_uploads (
  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
  claimed_until timestamptz,
  version_id uuid,
+ tried_version_ids uuid[] NOT NULL DEFAULT '{}',
  error text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),

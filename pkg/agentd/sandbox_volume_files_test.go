@@ -215,3 +215,66 @@ func TestSandboxVolumeUploadsUnexplainedAnswer(t *testing.T) {
 		t.Fatalf("upload %+v, volume %+v", got, v)
 	}
 }
+
+// A damaged newest version does not keep a volume from being rolled back; a
+// damaged target ends the rollback instead of holding the volume.
+func TestSandboxVolumeRollbackOfADamagedVolume(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	blobs := &memStore{blob: map[string][]byte{}}
+	vol, ids := volumeWithVersions(t, pool, store, blobs, time.Now(), "ab", "cd")
+	blobs.blob[volbackup.ManifestKey(account, vol.ID, ids[1])] = []byte("{")
+	sbx := newSandboxes(t, store, &fakeSandboxSchedd{scripts: map[string]string{}}, agentd.SandboxConfig{Workspaces: blobs})
+	back := func(to string) agentstore.SandboxNamedVolume {
+		t.Helper()
+		if _, err := store.RollbackSandboxNamedVolume(ctx, account, "data", to); err != nil {
+			t.Fatal(err)
+		}
+		if err := sbx.SweepOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		v, _ := store.SandboxNamedVolume(ctx, account, vol.ID)
+		if v.CopyFromVersionID != "" || v.LatestVersion == nil {
+			t.Fatalf("after the rollback to %s = %+v", to, v)
+		}
+		return v
+	}
+	good := back(ids[0]).LatestVersion.ID
+	if m, err := volbackup.ReadManifest(ctx, blobs, account, vol.ID, good); err != nil || !slices.Equal(m.Chunks, []string{"ab"}) {
+		t.Fatalf("over a damaged version = %+v, %v", m, err)
+	}
+	if v := back(ids[1]); v.LatestVersion.ID != good {
+		t.Fatalf("to a damaged version = %+v", v.LatestVersion)
+	}
+}
+
+// The volume was deleted while a node stored its version: nothing of it stays.
+func TestSandboxVolumeUploadsUnrecordedVersion(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	blobs := &memStore{blob: map[string][]byte{}}
+	vol, _ := volumeWithVersions(t, pool, store, blobs, time.Now(), "ab")
+	var key string
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}, volumeAnswer: func(req *scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse {
+		key = volbackup.ManifestKey(account, vol.ID, req.GetVersionId())
+		_ = blobs.Put(ctx, key, strings.NewReader("{}"))
+		if _, err := store.DeleteSandboxNamedVolume(ctx, account, "data"); err != nil {
+			t.Error(err)
+		}
+		return &scheddpb.WriteSandboxVolumeFilesResponse{NodeId: "agents-1", Stored: true, SizeBytes: 1, DataChunks: 1}
+	}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: blobs})
+	receive(t, store, blobs, "/a")
+	if wrote, err := sbx.WriteVolumeUploadsOnce(ctx); !wrote || err != nil {
+		t.Fatalf("write = %v, %v", wrote, err)
+	}
+	if err := sbx.SweepOnce(ctx); err != nil || blobs.blob[key] == nil {
+		t.Fatalf("swept while it may still be written: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET claimed_until=now()-interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := sbx.SweepOnce(ctx); err != nil || blobs.blob[key] != nil {
+		t.Fatalf("the unrecorded version was kept (%v)", err)
+	}
+}

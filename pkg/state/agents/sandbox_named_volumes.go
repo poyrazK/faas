@@ -775,6 +775,7 @@ type SandboxNamedVolumeCopyJob struct {
 	// LatestVersionID is the volume's newest version when the copy rolls it
 	// back (ADR-20261228053000 §1); "" for a new volume.
 	LatestVersionID string
+	LatestStoredAt  time.Time
 }
 
 // PendingSandboxNamedVolumeCopies lists volumes whose copy is not stored.
@@ -787,9 +788,19 @@ func (s *Store) PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) 
 	for _, r := range rows {
 		out = append(out, SandboxNamedVolumeCopyJob{AccountID: r.AccountID, VolumeID: r.VolumeID, SourceVolumeID: r.SourceVolumeID,
 			SourceVersionID: r.SourceVersionID, SourceNodeID: r.SourceNodeID, SizeBytes: r.SizeBytes, DataChunks: int(r.DataChunks),
-			LatestVersionID: r.LatestVersionID})
+			LatestVersionID: r.LatestVersionID, LatestStoredAt: r.LatestStoredAt.Time})
 	}
 	return out, nil
+}
+
+// CancelSandboxNamedVolumeRollback gives a rollback up: its version cannot be
+// read. The volume keeps its newest.
+func (s *Store) CancelSandboxNamedVolumeRollback(ctx context.Context, job SandboxNamedVolumeCopyJob) error {
+	if _, err := s.q.CancelSandboxNamedVolumeRollback(ctx, s.pool, sqlc.CancelSandboxNamedVolumeRollbackParams{VolumeID: job.VolumeID,
+		SourceVersionID: job.SourceVersionID}); err != nil {
+		return fmt.Errorf("cancel sandbox volume rollback: %w", err)
+	}
+	return nil
 }
 
 // FinishSandboxNamedVolumeCopy records the copied manifest, stored as

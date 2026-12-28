@@ -102,6 +102,7 @@ type SandboxStore interface {
 	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) (bool, error)
 	DeletedSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopy, error)
 	ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error
+	CancelSandboxNamedVolumeRollback(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob) error
 	PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopyJob, error)
 	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
 	// Files uploaded to volumes (ADR-20261228053000 §3).

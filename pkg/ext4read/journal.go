@@ -24,6 +24,12 @@ const (
 	journalIncompatCsumV2 = 0x8
 	journalIncompatCsumV3 = 0x10
 
+	// maxJournalBlocks is the longest journal mke2fs makes by itself, 1 GiB,
+	// and maxRevokes the most freed blocks read from one: a guest chooses
+	// both, and what they describe is held in memory.
+	maxJournalBlocks = 1 << 18
+	maxRevokes       = 1 << 20
+
 	tagEscaped  = 0x1
 	tagSameUUID = 0x2
 	tagLast     = 0x8
@@ -67,6 +73,9 @@ func (f *FS) readJournal(ctx context.Context) (map[uint64]journalCopy, error) {
 	}
 	if j.start == 0 {
 		return nil, nil
+	}
+	if j.blocks > maxJournalBlocks {
+		return nil, unsupported("a journal of %d blocks", j.blocks)
 	}
 	if err := j.scan(ctx); err != nil {
 		return nil, err
@@ -116,6 +125,7 @@ func (j *journal) scan(ctx context.Context) error {
 	at, seq := j.start, j.sequence
 	var tags []journalTag
 	var revokes []uint64
+	kept, revoked := 0, 0
 	for j.visited < j.blocks {
 		b, err := j.block(ctx, at)
 		if err != nil {
@@ -131,12 +141,19 @@ func (j *journal) scan(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			// Copies lie in the journal too, so a sound one has fewer.
+			if kept += len(found); kept > maxJournalBlocks {
+				return corrupt("the journal's tags")
+			}
 			tags = append(tags, found...)
 			used += uint32(len(found)) //nolint:gosec // G115: a block's tags.
 		case journalRevoke:
 			found, err := j.revokes(b)
 			if err != nil {
 				return err
+			}
+			if revoked += len(found); revoked > maxRevokes {
+				return unsupported("a journal of over %d revokes", maxRevokes)
 			}
 			revokes = append(revokes, found...)
 		case journalCommit:

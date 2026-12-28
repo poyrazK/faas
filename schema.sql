@@ -83765,6 +83765,7 @@ CREATE TABLE public.sandbox_volume_uploads (
     attempts integer DEFAULT 0 NOT NULL,
     claimed_until timestamp with time zone,
     version_id uuid,
+    tried_version_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     error text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,

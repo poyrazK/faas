@@ -19,7 +19,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +47,8 @@ type volumeFileStore struct {
 	// begin and receive fail their call.
 	begin, receive error
 	rollback       error
+	// late: receive fails after the upload was received.
+	late bool
 }
 
 func (s *volumeFileStore) CreateSandboxNamedVolume(context.Context, agentstore.SandboxNamedVolumeCreate) (agentstore.SandboxNamedVolume, error) {
@@ -100,13 +104,17 @@ func (s *volumeFileStore) BeginSandboxVolumeUpload(_ context.Context, _, _, path
 }
 
 func (s *volumeFileStore) ReceiveSandboxVolumeUpload(_ context.Context, _, _, id string, size int64, sum string) (agentstore.SandboxVolumeUpload, error) {
-	if s.receive != nil {
+	if s.receive != nil && !s.late {
 		return agentstore.SandboxVolumeUpload{}, s.receive
 	}
 	u := s.uploads[id]
 	u.State, u.SizeBytes, u.SHA256 = "pending", size, sum
 	s.uploads[id] = u
-	return u, nil
+	return u, s.receive
+}
+
+func (s *volumeFileStore) AbandonSandboxVolumeUpload(_ context.Context, id string) (bool, error) {
+	return s.uploads[id].State != "pending", nil
 }
 
 func (s *volumeFileStore) DropSandboxVolumeUpload(_ context.Context, id string) error {
@@ -395,6 +403,112 @@ func TestUploadVolumeFile(t *testing.T) {
 				t.Fatalf("left behind: bytes %v, rows %v", ok, s.uploads)
 			}
 		})
+	}
+}
+
+// The answer to the upload that agentd has now was lost: its bytes stay.
+func TestUploadVolumeFileReceivedAfterAll(t *testing.T) {
+	f, s := volumeFilesFixture(t)
+	s.receive, s.late = errors.New("connection reset"), true
+	if w := do(f.h.UploadVolumeFile, http.MethodPut, "/x?path=/a", strings.NewReader("data"), nil); w.Code < 500 {
+		t.Fatalf("upload = %d %s", w.Code, w.Body)
+	}
+	rc, err := f.h.Files.Get(context.Background(), volbackup.UploadKey(account, filesUpload))
+	if err != nil || s.uploads[filesUpload].State != "pending" {
+		t.Fatalf("a pending upload lost its bytes: %v, %+v", err, s.uploads)
+	}
+	_ = rc.Close()
+}
+
+// Names that are no UTF-8 page as well as others do.
+func TestListVolumeFilesOfAnyName(t *testing.T) {
+	f, _ := volumeFilesFixture(t)
+	files := map[string]string{}
+	for i := range 5 {
+		files["d/\xf1"+string(rune('a'+i))] = strings.Repeat("x", i+1)
+	}
+	if err := os.WriteFile(filepath.Join(t.TempDir(), "\xf1"), nil, 0o600); err != nil {
+		t.Skipf("this filesystem takes only UTF-8 names: %v", err)
+	}
+	storeVersion(t, f, filesVersion, files)
+	var sizes []int64
+	for cursor, page := "", 0; ; page++ {
+		w := do(f.h.ListVolumeFiles, http.MethodGet, "/x?path=/d&limit=2&cursor="+url.QueryEscape(cursor), nil, nil)
+		var out api.SandboxVolumeFileList
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		if w.Code != http.StatusOK || page > 3 {
+			t.Fatalf("page %d = %d %s", page, w.Code, w.Body)
+		}
+		for _, i := range out.Items {
+			sizes = append(sizes, i.SizeBytes)
+		}
+		if cursor = out.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if !slices.Equal(sizes, []int64{1, 2, 3, 4, 5}) {
+		t.Fatalf("listed files of %v bytes", sizes)
+	}
+	if w := do(f.h.ListVolumeFiles, http.MethodGet, "/x?cursor=%21", nil, nil); problemCode(w) != api.CodeValidation {
+		t.Fatalf("a made-up cursor = %d %s", w.Code, w.Body)
+	}
+}
+
+// stalled is a client that takes nothing until let go.
+type stalled struct {
+	*httptest.ResponseRecorder
+	started, resume chan struct{}
+	once            sync.Once
+}
+
+func (s *stalled) Write(p []byte) (int, error) {
+	s.once.Do(func() { close(s.started) })
+	<-s.resume
+	return s.ResponseRecorder.Write(p)
+}
+
+// Slow downloads count against their account and hold up no other's.
+func TestSlowVolumeDownloads(t *testing.T) {
+	f, _ := volumeFilesFixture(t)
+	storeVersion(t, f, filesVersion, map[string]string{"a.txt": "hello"})
+	resume := make(chan struct{})
+	var wg sync.WaitGroup
+	var clients []*stalled
+	for range api.SandboxVolumeOpensPerAccount {
+		w := &stalled{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{}), resume: resume}
+		clients = append(clients, w)
+		wg.Go(func() {
+			r := httptest.NewRequest(http.MethodGet, "/x?path=/a.txt", nil)
+			r.SetPathValue("id", "data")
+			f.h.DownloadVolumeFile(w, r, pro())
+		})
+		<-w.started
+	}
+	list := func(acct state.Account) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.SetPathValue("id", "data")
+		w := httptest.NewRecorder()
+		f.h.ListVolumeFiles(w, r, acct)
+		return w
+	}
+	if w := list(pro()); problemCode(w) != api.ErrCapacity("").Code {
+		t.Errorf("one more of the account's = %d %s", w.Code, w.Body)
+	}
+	// Another account gets as far as its own volumes.
+	other := pro()
+	other.ID = "77777777-7777-4777-8777-777777777777"
+	if w := list(other); problemCode(w) != api.CodeSandboxVolumeNotFound {
+		t.Errorf("another account's = %d %s", w.Code, w.Body)
+	}
+	close(resume)
+	wg.Wait()
+	for _, c := range clients {
+		if c.Body.String() != "hello" {
+			t.Errorf("a slow client got %q", c.Body)
+		}
+	}
+	if w := list(pro()); w.Code != http.StatusOK {
+		t.Errorf("afterwards = %d %s", w.Code, w.Body)
 	}
 }
 

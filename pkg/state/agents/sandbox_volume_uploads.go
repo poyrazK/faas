@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -98,6 +99,20 @@ func (s *Store) ReceiveSandboxVolumeUpload(ctx context.Context, accountID, volum
 	return s.SandboxVolumeUpload(ctx, accountID, volumeID, id)
 }
 
+// AbandonSandboxVolumeUpload ends an upload whose bytes were not received,
+// so that it never will be. false: it was received after all, and its bytes
+// are agentd's.
+func (s *Store) AbandonSandboxVolumeUpload(ctx context.Context, id string) (bool, error) {
+	received, err := s.q.AbandonSandboxVolumeUpload(ctx, s.pool, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil // the sweep forgot it with its volume
+	}
+	if err != nil {
+		return false, fmt.Errorf("abandon sandbox volume upload: %w", err)
+	}
+	return !received, nil
+}
+
 // DropSandboxVolumeUpload forgets an upload that was never received.
 func (s *Store) DropSandboxVolumeUpload(ctx context.Context, id string) error {
 	if _, err := s.q.DeleteSandboxVolumeUpload(ctx, s.pool, id); err != nil {
@@ -133,7 +148,10 @@ type SandboxVolumeUploadJob struct {
 	// BaseVersionID is the version they are written over; "" is an empty
 	// volume.
 	BaseVersionID string
-	Uploads       []SandboxVolumeUpload
+	// VersionID is the version to write, new for each claim and kept with
+	// the uploads: one a node stored whose answer was lost is found by it.
+	VersionID string
+	Uploads   []SandboxVolumeUpload
 }
 
 // IDs are the job's uploads.
@@ -156,7 +174,8 @@ func (s *Store) ClaimSandboxVolumeUploads(ctx context.Context) (job SandboxVolum
 		if err != nil {
 			return err
 		}
-		rows, err := s.q.ClaimSandboxVolumeUploads(ctx, tx, sqlc.ClaimSandboxVolumeUploadsParams{VolumeID: v.VolumeID,
+		version := uuid.NewString()
+		rows, err := s.q.ClaimSandboxVolumeUploads(ctx, tx, sqlc.ClaimSandboxVolumeUploadsParams{VolumeID: v.VolumeID, VersionID: version,
 			LeaseSeconds: float64(api.SandboxVolumeUploadLeaseSec),
 			MaxFiles:     int32(api.SandboxVolumeUploadBatchFiles), MaxBytes: int64(api.SandboxVolumeUploadBatchBytes)}) //nolint:gosec // G115: small constants.
 		if err != nil {
@@ -164,7 +183,8 @@ func (s *Store) ClaimSandboxVolumeUploads(ctx context.Context) (job SandboxVolum
 		}
 		// UPDATE returns rows in no order, and a later file wins its path.
 		slices.SortFunc(rows, func(a, b sqlc.ClaimSandboxVolumeUploadsRow) int { return cmp.Compare(a.Seq.Int64, b.Seq.Int64) })
-		job = SandboxVolumeUploadJob{AccountID: v.AccountID, VolumeID: v.VolumeID, SizeGB: int(v.SizeGb), NodeID: v.NodeID, BaseVersionID: v.LatestVersionID}
+		job = SandboxVolumeUploadJob{AccountID: v.AccountID, VolumeID: v.VolumeID, SizeGB: int(v.SizeGb), NodeID: v.NodeID, BaseVersionID: v.LatestVersionID,
+			VersionID: version}
 		for _, r := range rows {
 			job.Uploads = append(job.Uploads, SandboxVolumeUpload{ID: r.ID, VolumeID: v.VolumeID, Path: r.Path, Mode: uint32(r.Mode), //nolint:gosec // G115: 0..0777 by its CHECK.
 				SizeBytes: r.SizeBytes, SHA256: r.Sha256, State: "pending", Attempts: int(r.Attempts)})
@@ -237,7 +257,7 @@ func (s *Store) FinishSandboxVolumeUploads(ctx context.Context, job SandboxVolum
 // RetrySandboxVolumeUploads gives a job back to be claimed after wait, or
 // fails the uploads tried SandboxVolumeUploadAttempts times, with why.
 func (s *Store) RetrySandboxVolumeUploads(ctx context.Context, job SandboxVolumeUploadJob, wait time.Duration, why string) error {
-	if err := s.q.RetrySandboxVolumeUploads(ctx, s.pool, sqlc.RetrySandboxVolumeUploadsParams{Ids: job.IDs(), Error: why,
+	if err := s.q.RetrySandboxVolumeUploads(ctx, s.pool, sqlc.RetrySandboxVolumeUploadsParams{Ids: job.IDs(), VersionID: job.VersionID, Error: why,
 		MaxAttempts: int32(api.SandboxVolumeUploadAttempts), RetrySeconds: wait.Seconds()}); err != nil {
 		return fmt.Errorf("retry sandbox volume uploads: %w", err)
 	}
@@ -245,11 +265,16 @@ func (s *Store) RetrySandboxVolumeUploads(ctx context.Context, job SandboxVolume
 }
 
 // SandboxVolumeUploadRef is an upload whose stored bytes go.
-type SandboxVolumeUploadRef struct{ AccountID, ID string }
+type SandboxVolumeUploadRef struct {
+	AccountID, VolumeID, ID string
+	// Unrecorded are versions it was tried in that are not the volume's: a
+	// node may have stored their manifests.
+	Unrecorded []string
+}
 
 // ExpiredSandboxVolumeUploads lists uploads finished over
 // SandboxVolumeUploadKeepHours ago, given up on by apid, or of a deleted
-// volume. PurgeSandboxVolumeUpload forgets one once its bytes are gone.
+// volume no node writes now. PurgeSandboxVolumeUpload forgets one once its bytes are gone.
 func (s *Store) ExpiredSandboxVolumeUploads(ctx context.Context, limit int) ([]SandboxVolumeUploadRef, error) {
 	rows, err := s.q.ExpiredSandboxVolumeUploads(ctx, s.pool, sqlc.ExpiredSandboxVolumeUploadsParams{
 		KeepHours: int32(api.SandboxVolumeUploadKeepHours), MaxRows: int32(max(limit, 1))}) //nolint:gosec // G115: a small constant.
@@ -258,7 +283,7 @@ func (s *Store) ExpiredSandboxVolumeUploads(ctx context.Context, limit int) ([]S
 	}
 	out := make([]SandboxVolumeUploadRef, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxVolumeUploadRef{AccountID: r.AccountID, ID: r.ID})
+		out = append(out, SandboxVolumeUploadRef{AccountID: r.AccountID, VolumeID: r.VolumeID, ID: r.ID, Unrecorded: r.UnrecordedVersionIds})
 	}
 	return out, nil
 }

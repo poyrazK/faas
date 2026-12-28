@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS sandbox_volume_uploads (
  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
  claimed_until timestamptz,
  version_id uuid,
+ -- tried_version_ids are the versions it was claimed for: one a node stored
+ -- and nobody recorded is deleted with the upload.
+ tried_version_ids uuid[] NOT NULL DEFAULT '{}',
  error text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),

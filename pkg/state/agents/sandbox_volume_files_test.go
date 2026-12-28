@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,6 +243,14 @@ func TestSandboxVolumeUploads(t *testing.T) {
 	if _, err := s.ReceiveSandboxVolumeUpload(ctx, account, vol.ID, begun.ID, 1, uploadSHA); !errors.Is(err, agents.ErrNamedVolumeInUse) {
 		t.Fatalf("receive under a writer: %v", err)
 	}
+	if mine, err := s.AbandonSandboxVolumeUpload(ctx, b.ID); err != nil || mine {
+		t.Fatalf("abandon a received upload = %v, %v", mine, err)
+	}
+	for _, id := range []string{begun.ID, uuid.NewString()} {
+		if mine, err := s.AbandonSandboxVolumeUpload(ctx, id); err != nil || !mine {
+			t.Fatalf("abandon = %v, %v", mine, err)
+		}
+	}
 	if err := s.DropSandboxVolumeUpload(ctx, begun.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -258,11 +268,13 @@ func TestSandboxVolumeUploadsRetryAndExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := receiveUpload(t, s, "data", "/a", 1)
+	var tried []string
 	for i := range api.SandboxVolumeUploadAttempts {
 		job, ok, err := s.ClaimSandboxVolumeUploads(ctx)
 		if err != nil || !ok || job.BaseVersionID != "" || job.Uploads[0].Attempts != i+1 {
 			t.Fatalf("claim %d = %+v, %v, %v", i, job, ok, err)
 		}
+		tried = append(tried, job.VersionID)
 		if err := s.RetrySandboxVolumeUploads(ctx, job, time.Hour, "gave up"); err != nil {
 			t.Fatal(err)
 		}
@@ -290,8 +302,16 @@ func TestSandboxVolumeUploadsRetryAndExpire(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET updated_at=now()-interval '25 hours'`); err != nil {
 		t.Fatal(err)
 	}
-	if n := expired(); n != 1 {
-		t.Fatalf("expired after a day: %d", n)
+	// Every version it was tried in goes with it, unless it is the volume's.
+	if refs, err := s.ExpiredSandboxVolumeUploads(ctx, 10); err != nil || len(refs) != 1 || refs[0].VolumeID != vol.ID || !sameIDs(refs[0].Unrecorded, tried) {
+		t.Fatalf("expired after a day: %+v, %v; tried %v", refs, err, tried)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, stored_at)
+		VALUES ($1, $2, $3, 'n', 'upload', 'stored', now())`, tried[0], vol.ID, account); err != nil {
+		t.Fatal(err)
+	}
+	if refs, _ := s.ExpiredSandboxVolumeUploads(ctx, 10); len(refs) != 1 || !sameIDs(refs[0].Unrecorded, tried[1:]) {
+		t.Fatalf("with a recorded version: %+v", refs)
 	}
 	if err := s.PurgeSandboxVolumeUpload(ctx, u.ID); err != nil || expired() != 0 {
 		t.Fatalf("purge: %v", err)
@@ -355,4 +375,56 @@ func TestSandboxVolumeUploadLimits(t *testing.T) {
 	if _, err := s.BeginSandboxVolumeUpload(ctx, account, "data", "/a", 0o644); !errors.As(err, &limit) || limit.Limit != "SandboxVolumeUploadsPendingMax" {
 		t.Fatalf("over the cap: %v", err)
 	}
+}
+
+// Replicas woken by one notification: one of them claims.
+func TestSandboxVolumeUploadsAreClaimedOnce(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	if _, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 1, Max: 5}); err != nil {
+		t.Fatal(err)
+	}
+	receiveUpload(t, s, "data", "/a", 1)
+	for round := range 40 {
+		var claims atomic.Int32
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				if _, ok, err := s.ClaimSandboxVolumeUploads(ctx); err != nil {
+					t.Error(err)
+				} else if ok {
+					claims.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if claims.Load() != 1 {
+			t.Fatalf("round %d: %d claims", round, claims.Load())
+		}
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET claimed_until=NULL`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One that lost its claim does not touch the next one's.
+	old, _, err := s.ClaimSandboxVolumeUploads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET claimed_until=now()-interval '1 second', attempts=0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ClaimSandboxVolumeUploads(ctx); err != nil || !ok {
+		t.Fatalf("claim again = %v, %v", ok, err)
+	}
+	if err := s.RetrySandboxVolumeUploads(ctx, old, 0, "late"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.ClaimSandboxVolumeUploads(ctx); ok {
+		t.Fatal("a late retry gave another replica's claim away")
+	}
+}
+
+func sameIDs(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }

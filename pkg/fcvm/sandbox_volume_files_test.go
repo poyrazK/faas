@@ -251,3 +251,21 @@ func TestWriteFilesToALoadingVolume(t *testing.T) {
 	}
 	noEditLeft(t, node)
 }
+
+// A write a crash ended has no version to publish at the next start.
+func TestPendingBackupsLeaveOutFileWrites(t *testing.T) {
+	v := NewSandboxVolumes(t.TempDir())
+	dir := filepath.Join(v.Root, backupAccount)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{SandboxVolumeEditPrefix + "v1.ext4" + volumeBackupPendingInfix + "v1",
+		SandboxVolumeEditPrefix + "v2.ext4" + volumeLoadingPendingInfix + "v2", backupSandbox + ".ext4" + volumeBackupPendingInfix + "b1"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := v.PendingBackups(); len(got) != 1 || got[0].SandboxID != backupSandbox || got[0].ID != "b1" {
+		t.Fatalf("pending = %+v", got)
+	}
+}

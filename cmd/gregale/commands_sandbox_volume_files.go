@@ -50,8 +50,15 @@ func cmdSandboxVolumeRollback(args []string) int {
 		return printErr("Could not roll the sandbox volume back", err)
 	}
 	if !*noWait {
+		before := ""
+		if v.LatestVersion != nil {
+			before = v.LatestVersion.ID
+		}
 		if v, err = waitSandboxVolume(ctx, client, positional[0], v, func(v api.SandboxVolume) bool { return v.CopyFromVersion != "" }); err != nil {
 			return printErr("The rollback is not stored yet", err)
+		}
+		if before != "" && v.LatestVersion != nil && v.LatestVersion.ID == before && before != *to {
+			return printErr("Could not roll the sandbox volume back", fmt.Errorf("version %s could not be read; the volume is unchanged", *to))
 		}
 	}
 	return printSandboxVolume(v)

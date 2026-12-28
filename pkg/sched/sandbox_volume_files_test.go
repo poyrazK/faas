@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -15,8 +16,16 @@ import (
 )
 
 // WriteSandboxVolumeFiles answers for the nodes in volumeNodes.
-func (r *sandboxRouter) WriteSandboxVolumeFiles(_ context.Context, nodeID string, _ *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+func (r *sandboxRouter) WriteSandboxVolumeFiles(ctx context.Context, nodeID string, _ *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
 	r.volumeAsked = append(r.volumeAsked, nodeID)
+	if nodeID == r.volumeHung {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if r.volumeBusy[nodeID] > 0 {
+		r.volumeBusy[nodeID]--
+		return nil, sched.ErrVolumeWriteBusy
+	}
 	if !slices.Contains(r.volumeNodes, nodeID) {
 		return nil, errVolumeNode
 	}
@@ -58,5 +67,30 @@ func TestWriteSandboxVolumeFilesPicksItsNode(t *testing.T) {
 	}
 	if _, err := write(last); !errors.Is(err, sched.ErrNoVolumeWriteNode) || len(router.volumeAsked) != 0 {
 		t.Fatalf("with the pool draining = %v after %v", err, router.volumeAsked)
+	}
+}
+
+// A node that never answers leaves time for the others, and busy ones are
+// asked again.
+func TestWriteSandboxVolumeFilesPastSlowNodes(t *testing.T) {
+	runner, router, _, last, _ := sandboxRunnerPoolStoreFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2", "agents-3")
+	write := func(preferred string, within time.Duration) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), within)
+		defer cancel()
+		router.volumeAsked = nil
+		node, _, err := runner.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: preferred, Request: &vmmdpb.WriteSandboxVolumeFilesRequest{}})
+		return node, err
+	}
+	if _, err := write(last, time.Minute); !errors.Is(err, errVolumeNode) || len(router.volumeAsked) != 3 {
+		t.Fatalf("no node = %v after %v", err, router.volumeAsked)
+	}
+	other := router.volumeAsked[1]
+	router.volumeHung, router.volumeNodes = last, []string{other}
+	if node, err := write(last, 2*time.Second); err != nil || node != other {
+		t.Fatalf("past a hung node = %q, %v after %v", node, err, router.volumeAsked)
+	}
+	router.volumeHung, router.volumeNodes, router.volumeBusy = "", []string{last}, map[string]int{last: 1}
+	if node, err := write(last, time.Minute); err != nil || node != last || len(router.volumeAsked) != 4 {
+		t.Fatalf("a busy node = %q, %v after %v", node, err, router.volumeAsked)
 	}
 }

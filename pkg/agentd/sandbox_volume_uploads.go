@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
-
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -72,7 +70,7 @@ func (s *Sandboxes) writeVolumeUploadsOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	req := &scheddpb.WriteSandboxVolumeFilesRequest{PreferredNodeId: job.NodeID, AccountId: job.AccountID, VolumeId: job.VolumeID,
-		BaseVersionId: job.BaseVersionID, VersionId: uuid.NewString(), SizeGb: int32(job.SizeGB)} //nolint:gosec // G115: bounded volume size.
+		BaseVersionId: job.BaseVersionID, VersionId: job.VersionID, SizeGb: int32(job.SizeGB)} //nolint:gosec // G115: bounded volume size.
 	for _, u := range job.Uploads {
 		req.Files = append(req.Files, &scheddpb.SandboxVolumeFile{UploadId: u.ID, Path: u.Path, Mode: u.Mode, SizeBytes: u.SizeBytes, Sha256: u.SHA256})
 	}
@@ -130,6 +128,20 @@ func (s *Sandboxes) deleteUploadBytes(ctx context.Context, accountID, id string)
 	return true
 }
 
+// deleteUnrecordedVersions deletes the manifests of versions u was tried in
+// that never became the volume's: a node stored one and its answer was lost,
+// or the volume was deleted meanwhile. Left, it would keep its chunks.
+func (s *Sandboxes) deleteUnrecordedVersions(ctx context.Context, u agentstore.SandboxVolumeUploadRef) bool {
+	for _, id := range u.Unrecorded {
+		err := s.scfg.Workspaces.Delete(ctx, volbackup.ManifestKey(u.AccountID, u.VolumeID, id))
+		if err != nil && !storage.IsNotFound(err) {
+			s.log.Warn("agentd: delete an unrecorded volume version", "volume_id", u.VolumeID, "version_id", id, "err", err)
+			return false
+		}
+	}
+	return true
+}
+
 // sweepVolumeUploads forgets finished, abandoned and deleted volumes'
 // uploads.
 func (s *Sandboxes) sweepVolumeUploads(ctx context.Context) error {
@@ -139,7 +151,7 @@ func (s *Sandboxes) sweepVolumeUploads(ctx context.Context) error {
 	}
 	var errs []error
 	for _, u := range old {
-		if s.deleteUploadBytes(ctx, u.AccountID, u.ID) {
+		if s.deleteUploadBytes(ctx, u.AccountID, u.ID) && s.deleteUnrecordedVersions(ctx, u) {
 			errs = append(errs, s.store.PurgeSandboxVolumeUpload(ctx, u.ID))
 		}
 	}

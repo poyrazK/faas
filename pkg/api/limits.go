@@ -14473,12 +14473,16 @@ var (
 	// returns SandboxVolumeListMax entries at most, a download
 	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
 	// larger files go through a session that attaches the volume.
-	// SandboxVolumeReadsMax bounds the reads one apid serves at once, and
-	// SandboxVolumeReadCacheChunks the 4 MiB chunks it keeps for them.
+	// SandboxVolumeReadsMax bounds the reads of chunks one apid makes at
+	// once, and SandboxVolumeReadCacheChunks the 4 MiB chunks it keeps for
+	// them. A listing or download, however slow its client, counts against
+	// SandboxVolumeOpensMax in an apid and SandboxVolumeOpensPerAccount.
 	SandboxVolumeListMax          = 1000
 	SandboxVolumeDownloadMaxBytes = 1 << 30
 	SandboxVolumeUploadMaxBytes   = 16 << 20
 	SandboxVolumeReadsMax         = 8
+	SandboxVolumeOpensMax         = 64
+	SandboxVolumeOpensPerAccount  = 4
 	SandboxVolumeReadCacheChunks  = 16
 	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
 	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to

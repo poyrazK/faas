@@ -133,6 +133,8 @@ writer first (`sandbox_volume_in_use`).
 
 From the API, `POST /v1/sandbox-volumes/data/rollback` with
 `{"version": "<version>"}`. Read the volume until `copy_from_version` is gone.
+If the version cannot be read any more, the rollback is dropped: the volume
+keeps the `latest_version` it had, and the command says so.
 
 ## Reach a volume's files without a session
 

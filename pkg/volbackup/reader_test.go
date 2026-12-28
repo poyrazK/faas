@@ -3,6 +3,7 @@ package volbackup_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"os"
@@ -122,7 +123,7 @@ func TestRollbackManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, now := range map[string]time.Time{"v3": latest.CreatedAt.Add(-time.Hour), "v4": latest.CreatedAt.Add(time.Hour)} {
-		m, err := volbackup.RollbackManifest(ctx, store, account, sandbox, "v1", "v2", id, now)
+		m, err := volbackup.RollbackManifest(ctx, store, account, sandbox, "v1", "v2", id, now, now)
 		if err != nil || m.ID != id || !m.CreatedAt.After(latest.CreatedAt) || m.CreatedAt.Before(now) {
 			t.Fatalf("%s = %+v, %v", id, m, err)
 		}
@@ -135,5 +136,29 @@ func TestRollbackManifest(t *testing.T) {
 			t.Fatalf("%s is not the first version (%v)", id, err)
 		}
 		v.Close()
+	}
+}
+
+// A rollback is how a volume with a damaged newest backup is saved: the time
+// comes from when that one was stored. Only the wanted backup must be sound.
+func TestRollbackManifestOverADamagedOne(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored(t, store, "v1", 1)
+	if err := store.Put(ctx, volbackup.ManifestKey(account, sandbox, "bad"), strings.NewReader("{")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, latest := range []string{"bad", "gone"} {
+		m, err := volbackup.RollbackManifest(ctx, store, account, sandbox, "v1", latest, "v3", now.Add(time.Hour), now)
+		if err != nil || !m.CreatedAt.After(now.Add(time.Hour)) {
+			t.Fatalf("over %s = %+v, %v", latest, m, err)
+		}
+		if _, err := volbackup.RollbackManifest(ctx, store, account, sandbox, latest, "v1", "v4", now, now); !errors.Is(err, volbackup.ErrUnreadable) {
+			t.Fatalf("to %s: %v", latest, err)
+		}
 	}
 }

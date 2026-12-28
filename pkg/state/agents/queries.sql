@@ -6010,6 +6010,17 @@ RETURNING id::text AS id;
 UPDATE sandbox_volume_uploads SET state='pending', size_bytes=sqlc.arg(size_bytes)::bigint, sha256=sqlc.arg(sha256)::text, updated_at=now()
  WHERE id=sqlc.arg(id)::text::uuid AND state='receiving';
 
+-- name: AbandonSandboxVolumeUpload :one
+-- An upload still receiving fails, so its bytes may go. received: agentd has
+-- it. A row lock orders it with the transaction that receives it.
+WITH ended AS (
+  UPDATE sandbox_volume_uploads SET state='failed', error='the upload did not finish', updated_at=now()
+   WHERE id=sqlc.arg(id)::text::uuid AND state='receiving'
+  RETURNING id
+)
+SELECT (NOT EXISTS (SELECT 1 FROM ended))::boolean AS received
+ FROM sandbox_volume_uploads u WHERE u.id=sqlc.arg(id)::text::uuid;
+
 -- name: DeleteSandboxVolumeUpload :execrows
 DELETE FROM sandbox_volume_uploads WHERE id=sqlc.arg(id)::text::uuid AND state <> 'pending';
 
@@ -6032,14 +6043,18 @@ SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.size_gb, coa
  LIMIT 1 FOR UPDATE OF v SKIP LOCKED;
 
 -- name: ClaimSandboxVolumeUploads :many
--- The volume's oldest pending uploads that fit one version.
+-- The volume's oldest pending uploads that fit one version. The volume's row
+-- is locked by now: a replica that claimed them since ClaimSandboxVolumeForUploads
+-- looked is seen here.
 WITH next AS (
   SELECT u.id, sum(u.size_bytes) OVER (ORDER BY u.seq) AS bytes FROM sandbox_volume_uploads u
    WHERE u.volume_id=sqlc.arg(volume_id)::text::uuid AND u.state='pending'
+     AND NOT EXISTS (SELECT 1 FROM sandbox_volume_uploads held WHERE held.volume_id=sqlc.arg(volume_id)::text::uuid
+       AND held.state='pending' AND held.claimed_until > now())
    ORDER BY u.seq LIMIT sqlc.arg(max_files)::integer
 )
 UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision),
-  attempts=u.attempts + 1, updated_at=now()
+  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, sqlc.arg(version_id)::text::uuid), updated_at=now()
  FROM next WHERE u.id=next.id AND next.bytes <= sqlc.arg(max_bytes)::bigint
 RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq;
 
@@ -6070,23 +6085,28 @@ UPDATE sandbox_volume_uploads SET state='failed', error=sqlc.arg(error)::text, c
 
 -- name: RetrySandboxVolumeUploads :exec
 -- The node could not write them now: they wait retry_seconds, and fail
--- after max_attempts.
+-- after max_attempts. Not those another replica claimed since.
 UPDATE sandbox_volume_uploads SET
   state=CASE WHEN attempts >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE state END,
   error=CASE WHEN attempts >= sqlc.arg(max_attempts)::integer THEN sqlc.arg(error)::text ELSE '' END,
   claimed_until=CASE WHEN attempts >= sqlc.arg(max_attempts)::integer THEN NULL
     ELSE now() + make_interval(secs => sqlc.arg(retry_seconds)::double precision) END,
   updated_at=now()
- WHERE id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND state='pending';
+ WHERE id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND state='pending'
+   AND tried_version_ids[cardinality(tried_version_ids)]=sqlc.arg(version_id)::text::uuid;
 
 -- name: ExpiredSandboxVolumeUploads :many
 -- Uploads whose bytes and row go: final for keep_hours, never finished
--- within the hour, or of a deleted volume.
-SELECT u.id::text AS id, u.account_id::text AS account_id
+-- within the hour, or of a deleted volume no node may still be writing.
+-- unrecorded_version_ids are versions they were tried in and that were never
+-- the volume's.
+SELECT u.id::text AS id, u.account_id::text AS account_id, u.volume_id::text AS volume_id,
+  ARRAY(SELECT t.id::text FROM unnest(u.tried_version_ids) AS t(id)
+    WHERE NOT EXISTS (SELECT 1 FROM sandbox_named_volume_versions x WHERE x.id=t.id))::text[] AS unrecorded_version_ids
  FROM sandbox_volume_uploads u JOIN sandbox_named_volumes v ON v.id=u.volume_id
  WHERE u.state IN ('applied', 'failed') AND u.updated_at < now() - make_interval(hours => sqlc.arg(keep_hours)::integer)
     OR u.state='receiving' AND u.updated_at < now() - interval '1 hour'
-    OR v.deleted_at IS NOT NULL
+    OR v.deleted_at IS NOT NULL AND (u.claimed_until IS NULL OR u.claimed_until < now())
  ORDER BY u.updated_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: PurgeSandboxVolumeUpload :exec
@@ -6105,10 +6125,19 @@ SELECT v.id::text AS volume_id, v.size_gb
 -- Live volumes whose copy of another volume's version is not yet stored.
 SELECT v.id::text AS volume_id, v.account_id::text AS account_id, x.id::text AS source_version_id,
   x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks,
-  coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce(l.stored_at, v.created_at)::timestamptz AS latest_stored_at
  FROM sandbox_named_volumes v JOIN sandbox_named_volume_versions x ON x.id=v.copy_from_version_id
+  LEFT JOIN sandbox_named_volume_versions l ON l.id=v.latest_version_id
  WHERE v.deleted_at IS NULL AND x.state='stored'
  ORDER BY v.created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: CancelSandboxNamedVolumeRollback :execrows
+-- The version a volume was to be rolled back to cannot be read: the volume
+-- keeps its newest.
+UPDATE sandbox_named_volumes SET copy_from_version_id=NULL, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND copy_from_version_id=sqlc.arg(source_version_id)::text::uuid
+   AND latest_version_id IS NOT NULL AND deleted_at IS NULL;
 
 -- name: FinishSandboxNamedVolumeCopy :one
 -- agentd stored the copied manifest as the volume's newest version: its

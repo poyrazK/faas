@@ -10,6 +10,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -20,6 +22,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/guestdisk"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 func volumeFile(path string) *vmmdpb.SandboxVolumeFile {
@@ -73,6 +77,28 @@ func TestWriteSandboxVolumeFilesIsChecked(t *testing.T) {
 	if got := request(func(*vmmdpb.WriteSandboxVolumeFilesRequest) {}); got != codes.Unimplemented {
 		t.Errorf("a vmmd without volumes: %v", got)
 	}
+}
+
+// A write waits a little for the one before it, then schedd is told the node
+// is busy.
+func TestWriteSandboxVolumeFilesBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := vmmdgrpc.New(&sandboxRunVMM{}, wire.NewOpsMetrics("vmmd_volume_files_busy_test"), "1.0.0", nil).WithSandboxVolumes(fcvm.NewSandboxVolumes(t.TempDir()))
+		done, err := s.TakeVolumeWrite(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		if _, err := s.TakeVolumeWrite(t.Context()); status.Code(err) != codes.ResourceExhausted || time.Since(started) > 10*time.Second {
+			t.Fatalf("a second write: %v after %s", err, time.Since(started))
+		}
+		time.AfterFunc(time.Second, done)
+		done, err = s.TakeVolumeWrite(t.Context())
+		if err != nil {
+			t.Fatalf("after the first: %v", err)
+		}
+		done()
+	})
 }
 
 // apid refuses exactly the upload paths the edit tool refuses, and reads

@@ -17,6 +17,7 @@ import (
 	"io"
 	"math"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -558,18 +559,37 @@ func (f *FS) Stat(ctx context.Context, p string) (Info, error) {
 	return f.info(ctx, path.Base(path.Clean("/"+p)), n)
 }
 
-// Entries lists the names in the directory at p, as the directory holds
-// them.
-func (f *FS) Entries(ctx context.Context, p string) ([]Entry, error) {
+// Entries lists the first limit names after after in the directory at p, by
+// name, and whether more follow. It holds a few times limit names, however
+// many the directory has.
+func (f *FS) Entries(ctx context.Context, p, after string, limit int) (out []Entry, more bool, err error) {
 	n, err := f.walk(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var out []Entry
-	return out, f.readDir(ctx, n, func(e Entry) bool {
-		out = append(out, e)
+	keep := max(limit, 1) + 1
+	trim := func() {
+		slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
+		if len(out) > keep {
+			clear(out[keep:])
+			out = out[:keep]
+		}
+	}
+	if err := f.readDir(ctx, n, func(e Entry) bool {
+		if e.Name > after {
+			if out = append(out, e); len(out) >= 4*keep {
+				trim()
+			}
+		}
 		return true
-	})
+	}); err != nil {
+		return nil, false, err
+	}
+	trim()
+	if len(out) == keep {
+		return out[:keep-1], true, nil
+	}
+	return out, false, nil
 }
 
 // EntryInfo describes an entry Entries returned.

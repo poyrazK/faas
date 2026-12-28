@@ -22331,6 +22331,7 @@
       "sha256",
       "size_bytes",
       "state",
+      "tried_version_ids",
       "updated_at",
       "version_id",
       "volume_id"

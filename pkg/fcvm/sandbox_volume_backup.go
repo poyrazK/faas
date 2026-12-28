@@ -221,8 +221,8 @@ func (v *SandboxVolumes) PendingBackups() []*PendingVolumeBackup {
 		if !ok {
 			volume, id, ok = strings.Cut(clone, volumeLoadingPendingInfix)
 		}
-		if !ok || !safeVolumeSegment(id) {
-			continue
+		if !ok || !safeVolumeSegment(id) || strings.HasPrefix(filepath.Base(volume), SandboxVolumeEditPrefix) {
+			continue // the last: a crashed file write's, which nothing records
 		}
 		info, err := os.Stat(clone)
 		if err != nil {

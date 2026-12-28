@@ -37,6 +37,9 @@ The chunks are shared, so it costs one small object whatever the size.
   newest one even if the node that took that one has a fast clock. A node keeps
   its own copy of a volume unless the store has a later backup, so an old stamp
   would have undone the rollback silently on that node.
+- **A damaged newest version does not stop it.** The time then comes from the
+  version's row. If the chosen version is the one that cannot be read, the
+  rollback is dropped and the volume keeps its newest version.
 - **Versions are kept longer.** A version stays for 24 hours after a later one
   replaced it. Before, it stayed for 24 hours after it was taken, so a volume
   written once a week had nothing to go back to.
@@ -58,8 +61,10 @@ and every answer names it.
   memory, so the files are those the guest would find after a power cut.
 - **Symlinks are shown, not followed.** Special files are listed and cannot be
   read.
-- **Bounds:** 1,000 entries a page, 1 GiB a file, eight reads at once in an
-  apid, and 64 MiB of chunks kept between them. A download takes byte ranges.
+- **Bounds:** 1,000 entries a page, 1 GiB a file, a journal of 1 GiB, and 64
+  MiB of chunks kept in an apid. An account has four listings and downloads at
+  once and an apid 64. At most eight read chunks at any moment, and none while
+  it waits for its client. A download takes byte ranges.
 
 ### 3. Uploading a file
 
@@ -78,8 +83,11 @@ and every answer names it.
 - **One file fails alone.** A path below a file, a directory at the path or a
   full volume fails that upload with the reason. The rest go into the version.
   Of two uploads of one path the later wins.
-- **A node that is away** is tried again, five times over a few minutes. Then
-  the uploads fail and the volume can be written again.
+- **A node that is away or busy** is passed over for another, and one that does
+  not answer has half the time left. The upload is tried five times over a few
+  minutes. Then it fails and the volume can be written again.
+- **Every version tried is remembered** with its uploads. One a node stored
+  whose answer was lost is deleted when the uploads are forgotten, a day later.
 - **Paths** hold letters, digits and `. _ @ + - /`. The edit tool reads a
   script, and no other character is safe in it. Other names, larger files and
   deletions go through a session.

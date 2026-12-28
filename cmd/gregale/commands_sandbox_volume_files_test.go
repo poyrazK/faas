@@ -50,6 +50,18 @@ func TestSandboxVolumeRollbackWaits(t *testing.T) {
 	}
 }
 
+// The version cannot be read any more: the volume keeps its newest, ver-9.
+func TestSandboxVolumeRollbackDropped(t *testing.T) {
+	f := &fakeCheckpointAPI{latest: "ver-9"}
+	if code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "rollback", "data", "--to", "ver-1"); code == 0 || strings.Contains(out, "ver-9") {
+		t.Fatalf("rollback: code %d out %q", code, out)
+	}
+	f = &fakeCheckpointAPI{latest: "ver-8"}
+	if code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "rollback", "data", "--to", "ver-1"); code != 0 {
+		t.Fatalf("rollback: code %d out %q", code, out)
+	}
+}
+
 func TestSandboxVolumeFileListAndDownload(t *testing.T) {
 	f := &fakeCheckpointAPI{}
 	srv := f.serve(t)

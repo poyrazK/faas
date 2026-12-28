@@ -23,8 +23,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
+// volumeWriteWait is how long a file write waits for the one before it.
+const volumeWriteWait = 5 * time.Second
+
 // WriteSandboxVolumeFiles stores a version of a named volume with the files
-// written over its base version. One runs at a time on a node; others wait.
+// written over its base version. One runs at a time on a node; another waits
+// for volumeWriteWait and is then sent elsewhere.
 func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
 	if s.sandboxVolumes == nil || s.sandboxStorage == nil {
 		return nil, status.Error(codes.Unimplemented, "this vmmd keeps no sandbox volumes")
@@ -32,12 +36,11 @@ func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteS
 	if err := checkVolumeFiles(req); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	select {
-	case s.volumeWrite <- struct{}{}:
-	case <-ctx.Done():
-		return nil, status.FromContextError(ctx.Err()).Err()
+	done, err := s.takeVolumeWrite(ctx)
+	if err != nil {
+		return nil, err
 	}
-	defer func() { <-s.volumeWrite }()
+	defer done()
 	w := fcvm.SandboxVolumeWrite{AccountID: req.GetAccountId(), VolumeID: req.GetVolumeId(), BaseID: req.GetBaseVersionId(),
 		VersionID: req.GetVersionId(), SizeGB: int(req.GetSizeGb())}
 	for _, f := range req.GetFiles() {
@@ -62,6 +65,20 @@ func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteS
 	s.log.Info("sandbox: volume files written", "volume_id", w.VolumeID, "version_id", w.VersionID, "files", len(w.Files),
 		"refused", len(refused), "uploaded_bytes", resp.GetUploadedBytes(), "ms", time.Since(started).Milliseconds())
 	return resp, nil
+}
+
+// takeVolumeWrite waits for this node's file write before this one.
+func (s *Server) takeVolumeWrite(ctx context.Context) (done func(), err error) {
+	busy := time.NewTimer(volumeWriteWait)
+	defer busy.Stop()
+	select {
+	case s.volumeWrite <- struct{}{}:
+		return func() { <-s.volumeWrite }, nil
+	case <-busy.C:
+		return nil, status.Error(codes.ResourceExhausted, "this node is writing another volume's files")
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
 }
 
 func checkVolumeFiles(req *vmmdpb.WriteSandboxVolumeFilesRequest) error {

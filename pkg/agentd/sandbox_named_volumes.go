@@ -242,6 +242,12 @@ func (s *Sandboxes) copyNamedVolumes(ctx context.Context) error {
 	var errs []error
 	for _, j := range jobs {
 		versionID, err := s.storeVolumeCopy(ctx, j)
+		if j.LatestVersionID != "" && errors.Is(err, volbackup.ErrUnreadable) {
+			// Waiting for it would keep every session off the volume.
+			s.log.Error("agentd: volume not rolled back: the version cannot be read", "volume_id", j.VolumeID, "version_id", j.SourceVersionID, "err", err)
+			errs = append(errs, s.store.CancelSandboxNamedVolumeRollback(ctx, j))
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("copy named volume version %s to %s: %w", j.SourceVersionID, j.VolumeID, err))
 			continue
@@ -272,6 +278,6 @@ func (s *Sandboxes) storeVolumeCopy(ctx context.Context, j agentstore.SandboxNam
 		return id, err
 	}
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(name+"/"+j.LatestVersionID)).String()
-	_, err := volbackup.RollbackManifest(ctx, s.scfg.Workspaces, j.AccountID, j.VolumeID, j.SourceVersionID, j.LatestVersionID, id, s.now())
+	_, err := volbackup.RollbackManifest(ctx, s.scfg.Workspaces, j.AccountID, j.VolumeID, j.SourceVersionID, j.LatestVersionID, id, j.LatestStoredAt, s.now())
 	return id, err
 }

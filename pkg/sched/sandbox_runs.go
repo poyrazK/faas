@@ -1116,8 +1116,13 @@ type sandboxVolumeWriteClient interface {
 	WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteSandboxVolumeFilesRequest) (*vmmdpb.WriteSandboxVolumeFilesResponse, error)
 }
 
+// ErrVolumeWriteBusy: the node writes another volume's files now.
+var ErrVolumeWriteBusy = errors.New("sched: the node is writing another volume's files")
+
 // WriteSandboxVolumeFiles has the preferred node store the version, or the
-// first of the pool's that can: a busy or unreachable one is passed over.
+// first of the pool's that can. A busy one is passed over, and one that does
+// not answer has at most half the time left while others are untried. When
+// every node that answers is busy they are asked again until ctx ends.
 func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolumeWrite) (string, *vmmdpb.WriteSandboxVolumeFilesResponse, error) {
 	router, ok := r.router.(sandboxVolumeWriteRouter)
 	if !ok {
@@ -1134,16 +1139,39 @@ func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolu
 		return 0
 	})
 	err := ErrNoVolumeWriteNode
-	for _, n := range nodes {
-		var resp *vmmdpb.WriteSandboxVolumeFilesResponse
-		if resp, err = router.WriteSandboxVolumeFiles(ctx, n.ID, w.Request); err == nil {
-			return n.ID, resp, nil
+	for {
+		busy := false
+		for i, n := range nodes {
+			var resp *vmmdpb.WriteSandboxVolumeFilesResponse
+			if resp, err = writeVolumeFilesOn(ctx, router, n.ID, w.Request, i == len(nodes)-1); err == nil {
+				return n.ID, resp, nil
+			}
+			busy = busy || errors.Is(err, ErrVolumeWriteBusy)
+			if ctx.Err() != nil {
+				return "", nil, err
+			}
 		}
-		if ctx.Err() != nil {
-			break
+		if !busy {
+			return "", nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, err
+		case <-time.After(volumeWriteBusyPause):
 		}
 	}
-	return "", nil, err
+}
+
+// volumeWriteBusyPause is between two rounds of asking busy nodes.
+const volumeWriteBusyPause = time.Second
+
+func writeVolumeFilesOn(ctx context.Context, router sandboxVolumeWriteRouter, nodeID string, req *vmmdpb.WriteSandboxVolumeFilesRequest, last bool) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	if deadline, ok := ctx.Deadline(); ok && !last {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		defer cancel()
+	}
+	return router.WriteSandboxVolumeFiles(ctx, nodeID, req)
 }
 
 // WriteSandboxVolumeFiles asks nodeID's vmmd to store the version.
@@ -1166,6 +1194,9 @@ func (c *VMMClient) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.Wri
 	}
 	fields, _ := wire.FromContext(ctx)
 	resp, err := c.cli.WriteSandboxVolumeFiles(wire.WithCorrelationOutgoing(ctx, fields), req)
+	if status.Code(err) == codes.ResourceExhausted {
+		return nil, errors.Join(ErrVolumeWriteBusy, liftErr(err))
+	}
 	if err != nil {
 		return nil, liftErr(err)
 	}

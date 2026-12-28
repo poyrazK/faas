@@ -174,7 +174,7 @@ func content(fs *ext4read.FS, p string) ([]byte, error) {
 
 func names(t testing.TB, fs *ext4read.FS, p string) []string {
 	t.Helper()
-	entries, err := fs.Entries(context.Background(), p)
+	entries, _, err := fs.Entries(context.Background(), p, "", 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func everything(ctx context.Context, src ext4read.Source) error {
 	budget := 200
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
-		entries, err := fs.Entries(ctx, dir)
+		entries, _, err := fs.Entries(ctx, dir, "", 1000)
 		errs = append(errs, err)
 		for _, e := range entries {
 			if budget--; budget < 0 || depth > 6 {
@@ -452,5 +452,52 @@ func TestNotAnImage(t *testing.T) {
 	}
 	if _, err := ext4read.Open(context.Background(), memory(nil)); err == nil {
 		t.Fatal("an empty image opened")
+	}
+}
+
+// A listing holds one page's names however many the directory has.
+func TestEntriesPageByPage(t *testing.T) {
+	src := t.TempDir()
+	var want []string
+	for i := range 500 {
+		want = append(want, fmt.Sprintf("f%03d", i))
+		write(t, filepath.Join(src, "d", want[i]), nil)
+	}
+	fs := open(t, mkfs(t, src, "64M", "-b", "4096"))
+	var got []string
+	for after, more := "", true; more; {
+		var page []ext4read.Entry
+		var err error
+		page, more, err = fs.Entries(context.Background(), "d", after, 7)
+		if err != nil || len(page) == 0 || len(page) > 7 || more != (len(page)+len(got) < len(want)) {
+			t.Fatalf("after %q: %d names, more %v, %v", after, len(page), more, err)
+		}
+		for _, e := range page {
+			got = append(got, e.Name)
+		}
+		after = got[len(got)-1]
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("pages = %v", got)
+	}
+}
+
+// The guest chooses its journal's length, and what one describes is held in
+// memory: past the longest mke2fs makes, only a clean one is accepted.
+func TestLongJournal(t *testing.T) {
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a"), []byte("a"))
+	img := mkfs(t, src, "4G", "-b", "4096", "-J", "size=1100")
+	if got, err := content(open(t, img), "a"); err != nil || string(got) != "a" {
+		t.Fatalf("with a clean journal = %q, %v", got, err)
+	}
+	run(t, "jo\njw -b 900000 /dev/zero\njc\n", "debugfs", "-w", "-f", "-", img)
+	f, err := os.Open(img) //nolint:forbidigo // test-owned image.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := ext4read.Open(context.Background(), image{f}); !errors.Is(err, ext4read.ErrUnsupported) || !strings.Contains(err.Error(), "a journal of") {
+		t.Fatalf("a journal of 1100 MiB to replay: %v", err)
 	}
 }
