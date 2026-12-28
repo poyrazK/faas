@@ -167,6 +167,7 @@ CREATE TABLE agent_versions (
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
+ fanout jsonb,
  result_schema jsonb,
  rollout jsonb,
  offer json,
@@ -667,6 +668,8 @@ CREATE TABLE sandbox_named_volumes (
  version_requested_at timestamptz,
  latest_version_id uuid,
  copy_from_version_id uuid,
+ private_session_id uuid,
+ fork_of_volume_id uuid,
  labels jsonb NOT NULL DEFAULT '{}',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
@@ -990,7 +993,8 @@ CREATE TABLE sandbox_workspace_snapshots (
  created_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
  requires_app_read boolean NOT NULL DEFAULT false,
- unpacked_bytes bigint
+ unpacked_bytes bigint,
+ app_read_tenant_id uuid
 );
 CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
  WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;
@@ -1010,7 +1014,8 @@ CREATE TABLE sandbox_browser_profiles (
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
  expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
- kind text NOT NULL DEFAULT 'browser'
+ kind text NOT NULL DEFAULT 'browser',
+ app_read_tenant_id uuid
 );
 CREATE TABLE sandbox_browser_profile_saves (
  id uuid PRIMARY KEY,
@@ -1119,7 +1124,9 @@ CREATE TABLE apps (
  preview_of_slug text,
  slug text NOT NULL,
  status text NOT NULL,
- sandbox_template boolean NOT NULL DEFAULT false
+ sandbox_template boolean NOT NULL DEFAULT false,
+ service_address_index integer,
+ deleted_at timestamptz
 );
 CREATE TABLE deployments (
  id uuid NOT NULL,
@@ -1530,6 +1537,22 @@ CREATE TABLE sandbox_private_apps (
  issuer_key_id uuid,
  issued_by_account_session boolean NOT NULL DEFAULT false,
  PRIMARY KEY (sandbox_id, app_id, environment)
+);
+
+CREATE TABLE sandbox_private_callers (
+ sandbox_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ environment text NOT NULL,
+ address_index integer NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, app_id, environment)
+);
+CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON sandbox_private_callers (app_id, address_index);
+
+CREATE TABLE sandbox_private_caller_cursors (
+ app_id uuid PRIMARY KEY,
+ last_index integer NOT NULL
 );
 
 CREATE TABLE sandbox_private_members (
@@ -2605,7 +2628,8 @@ CREATE TABLE agent_run_ai_spend (
  spent_millicents bigint NOT NULL DEFAULT 0,
  calls bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now(),
- refused_at timestamptz
+ refused_at timestamptz,
+ mission_refusal text
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,
@@ -2679,6 +2703,35 @@ CREATE TABLE agent_conversation_tokens (
  messages_left integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_fanouts (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ spec jsonb NOT NULL,
+ ai_budget_millicents bigint,
+ winner_run_id uuid,
+ picked_by text,
+ reason text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ decided_at timestamptz,
+ workflow_event text
+);
+CREATE TABLE agent_run_fanout_members (
+ run_id uuid PRIMARY KEY,
+ fanout_run_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ role text NOT NULL,
+ ordinal smallint NOT NULL,
+ verdict text,
+ reason text
+);
+CREATE TABLE agent_run_overrides (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ harness_preset text,
+ test_command text,
+ keep_workspace boolean NOT NULL DEFAULT false,
+ models_only boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_conversation_drafts (
  run_id uuid PRIMARY KEY,

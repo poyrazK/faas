@@ -70,6 +70,7 @@ If the repository has only agents, and no app to serve, add
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
     keep_workspace: true              # keep the files, so a run can continue
+    checkpoints: true                 # and go back to any step; preset agents only
 ```
 
 The agent sees only the connection tools you list. An integration is named, not
@@ -146,6 +147,18 @@ Start a comment on an open pull request with the agent's name:
   take comments.
 
 An endpoint that starts an agent no longer delivers its events to the app.
+
+## Try a task several times
+
+```yaml
+    fanout:
+      variants: [codex, claude-code]  # or count: 3
+      test: npm test                  # must exit 0
+      budget_usd: "2"                 # for all runs together
+```
+
+Each run of the agent then tries the task once per variant and delivers only
+the best result. See [Run a task several times](agent-run-tools.md#run-a-task-several-times).
 
 ### When a scheduled agent stops working
 

@@ -4281,6 +4281,14 @@ message RunSandboxForked {
   // session_env_checked: the guest reported no session environment before
   // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
   bool session_env_checked = 6;
+  // named_versions are the versions taken of the named volumes the session
+  // writes, uploading in the background (ADR-20261227150000 §4).
+  repeated RunSandboxForkVolumeVersion named_versions = 7;
+}
+
+message RunSandboxForkVolumeVersion {
+  string volume_id = 1;
+  string version_id = 2;
 }
 
 message RunSandboxForkRefused {

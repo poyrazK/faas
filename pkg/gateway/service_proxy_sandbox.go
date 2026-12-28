@@ -15,6 +15,11 @@ import (
 type SandboxServiceCaller struct {
 	SandboxID string
 	AccountID string
+	// TenantID is the session's platform tenant, empty for the account's own.
+	TenantID string
+	// AppAccountID holds the app, another account than the session's for an
+	// organization's app. Suspending either ends the call.
+	AppAccountID string
 }
 
 // trustedSandboxCallerContextKey marks a request whose X-Faas-Caller-Sandbox
@@ -38,10 +43,11 @@ func (p *ServiceProxy) ServeSandboxCall(w http.ResponseWriter, r *http.Request, 
 	if trafficFenceOff(p.trafficFenceFlags, caller.AccountID) {
 		markTrafficFenceOff(r, p.metrics, "managed_service")
 	}
-	if enrollTrafficScopes(w, r, p.trafficRevocations,
-		trafficrevocation.Scope{Kind: "account", ID: caller.AccountID},
-		trafficrevocation.Scope{Kind: "app", ID: target.AppID},
-		trafficrevocation.Scope{Kind: "deployment", ID: deploymentID}) {
+	scopes := []trafficrevocation.Scope{{Kind: "account", ID: caller.AccountID}, {Kind: "app", ID: target.AppID}, {Kind: "deployment", ID: deploymentID}}
+	if caller.AppAccountID != "" && caller.AppAccountID != caller.AccountID {
+		scopes = append(scopes, trafficrevocation.Scope{Kind: "account", ID: caller.AppAccountID})
+	}
+	if enrollTrafficScopes(w, r, p.trafficRevocations, scopes...) {
 		return
 	}
 	if p.admitRuntime != nil {
@@ -63,11 +69,11 @@ func (p *ServiceProxy) ServeSandboxCall(w http.ResponseWriter, r *http.Request, 
 	if targetPath == "" {
 		targetPath = "/"
 	}
-	p.dispatch(w, r, targetPath, target, ServiceCaller{AccountID: caller.AccountID, SandboxID: caller.SandboxID}, endpoints, woken, deploymentID)
+	p.dispatch(w, r, targetPath, target, ServiceCaller{AccountID: caller.AccountID, SandboxID: caller.SandboxID, SandboxTenantID: caller.TenantID}, endpoints, woken, deploymentID)
 }
 
 // attachSandboxCaller replaces any X-Faas-Caller-Sandbox with the attested
-// session's.
+// session's. applyServiceEndpointIdentity adds its platform tenant.
 func attachSandboxCaller(ctx context.Context, h http.Header, caller ServiceCaller) context.Context {
 	h.Del(api.SandboxCallerHeader)
 	if caller.SandboxID == "" {
