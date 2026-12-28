@@ -1,6 +1,6 @@
--- filename: 20261227200000200_sandbox_desktop_run_files_validate.sql
+-- filename: 20261228185910200_sandbox_desktop_run_files_validate.sql
 -- migration-compat: expand
--- ADR-20261215080439 amendment 8: validates the CHECKs 20261227200000100 added,
+-- ADR-20261215080439 amendment 8: validates the CHECKs 20261228185910100 added,
 -- each in its own transaction so the scan never blocks writes, before briefly
 -- locking to drop the narrower kind CHECK.
 -- +goose NO TRANSACTION
@@ -17,7 +17,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v20_c
 
 -- +goose Down
 SET lock_timeout = '5s';
--- Rows with the new kind may exist until 20261227200000100 rolls back, so the
+-- Rows with the new kind may exist until 20261228185910100 rolls back, so the
 -- narrower CHECK comes back NOT VALID.
 -- +goose StatementBegin
 DO $files$

@@ -23,6 +23,7 @@ type Machine struct {
 
 // prepare turns a claimed run into its machine and its guest request. Gregale
 // renders the prompt; the guest never renders templates (ADR-20261027090010 §3).
+// The claim has its overrides applied (overridden).
 func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	plan := api.Plan(claim.Plan)
 	if !plan.Valid() || plan == api.PlanFree {
@@ -35,6 +36,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
 	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	if claim.Override.ModelsOnly && claim.Prompt != nil {
+		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
+	}
 	command := claim.Harness.Run
 	if len(command) == 0 && isPreset {
 		command = preset.Run
@@ -64,7 +68,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		basePaths = presetModelBasePaths[preset.Name]
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
-	capabilityEnv(env, claim.CapabilityPolicy, claim.Memory)
+	capabilityEnv(env, claim)
+	if claim.Override.TestCommand != "" {
+		env[testCommandEnv] = claim.Override.TestCommand
+	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}
@@ -183,9 +190,10 @@ func modelEnv(env, models, integrations, basePaths map[string]string) {
 // capabilityEnv points the harness at the capability gateway's MCP endpoint
 // when the version's policy allows a tool (ADR-20261027090016 amendment 1).
 // The gateway lists only the tools that are allowed and switched on. A
-// version with memory searches it there, whatever its policy.
-func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy, memory bool) {
-	if memory || len(policy.ListedTools()) > 0 {
+// version with memory searches it there, and a conversation's turn asks its
+// user there, whatever the policy.
+func capabilityEnv(env map[string]string, claim agentstore.Claim) {
+	if claim.Memory || claim.ConversationID != "" || len(claim.CapabilityPolicy.ListedTools()) > 0 {
 		env[api.AgentCapabilityMCPURLEnv] = agentrunproto.OutboundRelayEndpoint + api.AgentCapabilityMCPPath
 	}
 }

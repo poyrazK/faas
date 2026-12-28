@@ -25,6 +25,10 @@ The presets are already configured to use it. Your own harness reads the
 same variable. A run is offered only the tools its policy allows, and only
 those Gregale has switched on for your account.
 
+A turn of a [conversation](agent-conversations.md#when-the-agent-asks-a-question)
+also has `gregale_ask_user`, which asks the user a question. You do not name it in
+the policy, and it does not count against `tool_calls`.
+
 ## The default for presets
 
 A new preset agent whose first version has no `capability_policy` gets the
@@ -102,6 +106,56 @@ mode, `taint` for this rule.
 
 This limits what an injected instruction can do. It does not detect one, and
 a run can still put data in the address of a page it opens.
+
+## Let your own code answer a tool
+
+A `caller_tools` entry is a tool that your code runs, so it needs no MCP server:
+
+```json
+"capability_policy": {
+  "caller_tools": [{
+    "name": "find_order",
+    "description": "Finds an order by its number.",
+    "input_schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}},
+    "read_only": true,
+    "timeout_sec": 60
+  }]
+}
+```
+
+When the agent calls it, the run waits and Gregale sends the signed webhook
+`agent_run.tool_call_requested` to your account webhooks that listen for it:
+
+```json
+{"call_id": "CALL_ID", "run_id": "RUN_ID", "agent_id": "AGENT_ID", "tool": "find_order",
+ "arguments": {"id": 7}, "tainted": false, "expires_at": "2026-12-27T12:05:00Z"}
+```
+
+Post the answer once:
+
+```sh
+curl -X POST "$API/v1/agent-runs/RUN_ID/tool-calls/CALL_ID" \
+  -H "Authorization: Bearer $TOKEN" -d '{"content": "Order 7 has shipped."}'
+```
+
+Send `"is_error": true` when the call failed; the agent reads `content` as the reason.
+If your code has no public address, poll `GET /v1/agent-tool-calls`, which lists every
+call that waits.
+
+- **Check the arguments.** The agent chose them, and content it read can have misled
+  it. `tainted` is true when the run has read outside content.
+- **Expect a call twice.** A webhook can arrive more than once. Use `call_id` to act
+  once. A second answer gets `409 agent_run_tool_call_closed`.
+- **Answer in time.** A call waits 5 minutes, or `timeout_sec` up to 30 minutes, and
+  never past the run's deadline. After that the agent is told that nobody answered.
+- **Sizes.** Arguments take up to 64 KiB. Above 16 KiB the webhook has
+  `arguments_omitted`, and you read them from the API. An answer takes up to 256 KiB.
+- **What is kept.** Gregale removes the arguments and the answer when the call ends. A
+  webhook attempt after that has `arguments_omitted`.
+
+A tool that is not `read_only` can act, so it waits for your approval after the run has
+read outside content. Its results count as outside content unless you set `trusted`.
+Set `mode` to `approve` to approve every call. A run has at most 16 calls waiting.
 
 ## Approve a call
 
@@ -365,13 +419,69 @@ Kept files are deleted after 7 days, or sooner when your account holds more than
 plan allows: the oldest go first. They are stored as the run left them and are not
 redacted, so leave the option off if your agent writes secrets to disk.
 
+## Run a task several times
+
+An agent can solve a task on one run and miss it on the next. A fan-out runs the
+task several times side by side, drops the tries that fail, and keeps one. Only
+that one's result is delivered.
+
+```sh
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+gregale agent run get RUN_ID   # the candidates, their cost and the winner
+```
+
+The same in the API, as `fanout` on a run or on an agent version:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agents/fixer/runs \
+  -d '{"prompt": "Fix issue 12", "fanout": {"count": 3, "test": "npm test", "pick": "judge"}}'
+```
+
+| Field | Meaning |
+|---|---|
+| `count` | How many tries. Left out: one for each variant |
+| `variants` | Presets the tries take turns on. The agent needs a model integration for each, for example `openai` for `codex` and `anthropic` for `claude-code` |
+| `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
+| `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
+| `pick` | `cheapest` (default), `first` or `judge` |
+| `judge` | `preset` and `instructions` of the run that compares the tries. It needs a model integration too |
+| `ai_budget_millicents` | Most that all the runs together may spend on models |
+
+- `first` takes the first try that passes and cancels the rest. `judge` starts
+  one more run that reads the results and gives a reason. If it gives no usable
+  answer, the cheapest try wins.
+- If no try passes, the run fails with `no_candidate_passed` and nothing is
+  delivered.
+- Each try, test and judge is a run that you pay for and that counts toward your
+  daily runs. Without a shared budget, each has the agent's own spend cap.
+- The test has no models and no tools. It gets the files the try left behind, so
+  a try whose files are too large to keep fails it.
+- In the API, `fanout` on a run replaces the agent's own as a whole. With
+  `"extend": true` it changes only the fields it names, as the CLI's flags do.
+- `"fanout": {"count": 1}` on a run turns off the agent's own fan-out. It takes
+  no other field: one run is not a fan-out.
+- A run with an agent `context` keeps no files to test, so it ignores an agent's
+  own fan-out that has a `test`.
+- A run of an agent you sell to your customers, charged to one of them, always
+  runs once.
+- Continuing the run continues the winner. For `test`, Gregale keeps every try's
+  files until the fan-out ends, also when the agent keeps none. Then it keeps
+  only the winner's, which count toward your kept workspaces.
+- If your account reaches its spend cap, no test and no judge start: a try
+  without its test does not pass, and the cheapest try that passed wins.
+- A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
+  instead of 90 minutes.
+- `gregale agent dev` and release test cases run the task once.
+
 ## Go back to a step
 
 A run that took a wrong turn early can be taken back to that point instead of
 being continued from its end. Set `"checkpoints": true` next to
 `"keep_workspace": true` on an agent version. Gregale then keeps the files and
 the conversation as they were before each model call. It works with a preset
-harness and its own command only.
+harness and its own command only. In `gregale.yaml`, write `checkpoints: true` and
+`keep_workspace: true` on the [agent](agents-as-code.md).
 
 List the steps of a finished run, then start a new run from one of them:
 
@@ -404,8 +514,11 @@ includes what the agent did with commands inside its own machine.
 
 - Steps 0 and 1 have no conversation yet, so the harness starts a new one with
   your prompt. Step 0 is the run's start.
-- A model call made while another one is open gets no step to go back to; nor does one whose
-  results the harness has not written to its session within a second.
+- The model calls of subagents are no steps to go back to. What a subagent changed is
+  part of the main agent's next step. A subagent still at work at the step you go back
+  to does not go on: its files so far are there, and the main agent can start it again.
+- A call whose results the harness has not written to its session within a second is no
+  step either.
 - Each model call waits while its changes are copied, usually about a tenth of a
   second.
 - The turns of a [conversation](agent-conversations.md) take none.
@@ -492,6 +605,9 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
+| Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
+| Test command of a fan-out, in KiB (`AgentFanoutTestMaxBytes`) | 0 | 4 | 4 | 4 |
+| Judge instructions of a fan-out, in KiB (`AgentFanoutJudgeInstructionsMaxBytes`) | 0 | 8 | 8 | 8 |
 | All checkpoints of a run, compressed (`AgentRunCheckpointsMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
@@ -524,12 +640,35 @@ to 5 of the group's runs and the prompt they used. It has no tools. It uses your
 OpenAI or Anthropic integration, up to $0.50 of model spend, and counts as an agent run.
 
 The answer has a cause, its evidence and a confidence, and a new prompt when a prompt
-change can fix the failure. Nothing applies that prompt: review it and release it
-yourself. The run reads what the failed runs read and wrote only if their version sets
+change can fix the failure. Nothing applies that prompt by itself. The run reads what the failed runs read and wrote only if their version sets
 `record_content`; otherwise `metadata_only` is true and the answer rests on outcomes
 and tool names. `untrusted_samples` is true when one of the runs read outside content,
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
+
+### Test the suggested prompt
+
+`gregale agent failure fix create <agent> <group> --wait`, or `POST
+/v1/agents/{agent}/failures/{group}/fixes`, runs up to 5 of the failed runs and up to
+5 recent successful ones again with the new prompt. Runs that failed for a reason no
+prompt changes, such as a delivery, are left out. These replays can only use tools
+that read, and they deliver nothing. A replay reads the web and your data as they are
+now, not as they were.
+
+The replays use your own model integration and count as agent runs. Together they stop
+at $2 of model spend; `--budget` or `budget_millicents` changes that, up to $20.
+
+A prompt that fixes more runs than it breaks goes on:
+
+- when an app's `gregale.yaml` manages the agent, Gregale opens a draft pull request
+  that changes the prompt file on the production branch, with the test results;
+- otherwise the fix waits, and `gregale agent failure fix apply <agent> <fix>` makes it
+  the agent's next version.
+
+`gregale agent failure fix list <agent>` shows each replayed run's result. `changed`
+means that a successful run succeeded again with another result: compare the two runs
+before you accept the prompt. A fix ends as `rejected` when the prompt did not help,
+and as `failed`, with the reason, when it could not be tested or proposed.
 
 ## Remember between runs
 

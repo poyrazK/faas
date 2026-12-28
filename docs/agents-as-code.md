@@ -66,11 +66,21 @@ If the repository has only agents, and no app to serve, add
       - name: tasks                   # a provider your customers sign in to
         provider: linear
         tools: [{ name: save_issue }]
+    caller_tools:                     # your own code answers these
+      - name: find_order
+        description: Finds an order by its number.
+        read_only: true
+        timeout: 60s
+        input_schema: { type: object, required: [id], properties: { id: { type: integer } } }
     sensitive: [billing__lookup]
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
     keep_workspace: true              # keep the files, so a run can continue
+    checkpoints: true                 # and go back to any step; preset agents only
 ```
+
+A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
+waits for your answer ([how to answer](agent-run-tools.md#let-your-own-code-answer-a-tool)).
 
 The agent sees only the connection tools you list. An integration is named, not
 given by ID, and the deploy stops if the account has none or two of that name.
@@ -146,6 +156,18 @@ Start a comment on an open pull request with the agent's name:
   take comments.
 
 An endpoint that starts an agent no longer delivers its events to the app.
+
+## Try a task several times
+
+```yaml
+    fanout:
+      variants: [codex, claude-code]  # or count: 3
+      test: npm test                  # must exit 0
+      budget_usd: "2"                 # for all runs together
+```
+
+Each run of the agent then tries the task once per variant and delivers only
+the best result. See [Run a task several times](agent-run-tools.md#run-a-task-several-times).
 
 ### When a scheduled agent stops working
 

@@ -45,11 +45,18 @@ func connectionWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
 	return ok && !t.ReadOnly
 }
 
+// callerWrites is connectionWrites for a tool the account's own code runs
+// (ADR-20261227160000 §2).
+func callerWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
+	t, ok := policy.CallerTool(tool)
+	return ok && !t.ReadOnly
+}
+
 // Sensitive reports whether taint governs the tool: the catalog marks it,
-// the policy names it, or it is a connection's tool that writes.
+// the policy names it, or it is a connection's or a caller tool that writes.
 func Sensitive(policy *api.AgentCapabilityPolicy, tool string) bool {
 	_, sensitive := taintReads[tool]
-	return sensitive || connectionWrites(policy, tool) || policy != nil && slices.Contains(policy.Sensitive, tool)
+	return sensitive || connectionWrites(policy, tool) || callerWrites(policy, tool) || policy != nil && slices.Contains(policy.Sensitive, tool)
 }
 
 // acts reports whether the call can do more than read, for a run whose
@@ -59,7 +66,7 @@ func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) b
 	if !Sensitive(policy, tool) {
 		return false
 	}
-	if connectionWrites(policy, tool) {
+	if connectionWrites(policy, tool) || callerWrites(policy, tool) {
 		return true
 	}
 	reads, sensitive := taintReads[tool]
@@ -89,6 +96,9 @@ func ReadsOnly(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessa
 	if _, _, ok := policy.ConnectionTool(tool); ok {
 		return !Sensitive(policy, tool)
 	}
+	if _, ok := policy.CallerTool(tool); ok {
+		return !Sensitive(policy, tool)
+	}
 	switch tool {
 	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse, NameBrowser, NameDesktop, NameSandbox:
 		return !acts(policy, tool, raw)
@@ -113,10 +123,14 @@ func CallMode(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessag
 // Taints reports whether the call's result may carry content an outsider
 // wrote: a web result, a browser's or a desktop's screen, or a sandbox on
 // the open web, whose later output may hold anything it fetched. A
-// connection's results taint unless the seller marked it trusted.
+// connection's results, and a caller tool's, taint unless the seller marked
+// them trusted.
 func Taints(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
 	if connection, _, ok := policy.ConnectionTool(tool); ok {
 		return !connection.Trusted
+	}
+	if t, ok := policy.CallerTool(tool); ok {
+		return !t.Trusted
 	}
 	a, ok := parseTaintArguments(raw)
 	switch tool {

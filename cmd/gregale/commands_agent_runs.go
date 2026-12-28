@@ -130,6 +130,9 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 	if run.ContinuedFrom != "" {
 		row("Continues", run.ContinuedFrom)
 	}
+	if m := run.FanoutMember; m != nil {
+		row("Part of", fmt.Sprintf("run %s, as its %s", m.RunID, m.Role))
+	}
 	if u := run.Usage; u != nil {
 		spend := financialMoney(u.ModelSpendMillicents)
 		if u.ModelBudgetMillicents > 0 {
@@ -143,6 +146,7 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 		}
 	}
 	_ = tw.Flush()
+	printAgentRunFanout(w, run.Fanout)
 }
 
 // agentRunTrace is `agent run trace --json`. Contents is keyed by the

@@ -579,6 +579,13 @@ var routeExclude = map[string]bool{
 	"PUT /v1/account/agent-page/logo":                                        true,
 	"DELETE /v1/account/agent-page/logo":                                     true,
 	"POST /v1/customer-agents/email":                                         true,
+	"GET /v1/account/agent-signups":                                          true,
+	"PUT /v1/account/platform-tenants/{id}/agent-standing":                   true,
+	"GET /v1/customer-agents/public":                                         true,
+	"GET /v1/customer-agents/public/logo":                                    true,
+	"POST /v1/customer-agents/signup":                                        true,
+	"POST /v1/customer-agents/signup/auth":                                   true,
+	"POST /v1/customer-agents/signup/link":                                   true,
 	"GET /v1/customer-agents":                                                true,
 	"GET /v1/customer-agents.js":                                             true,
 	"GET /v1/customer-agents.css":                                            true,
@@ -730,6 +737,16 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
+	"GET /v1/sandbox-preview-domains":                                     true,
+	"POST /v1/sandbox-preview-domains":                                    true,
+	"GET /v1/sandbox-preview-domains/{domain}":                            true,
+	"POST /v1/sandbox-preview-domains/{domain}/verify":                    true,
+	"DELETE /v1/sandbox-preview-domains/{domain}":                         true,
+	"GET /v1/sandbox-connectors":                                          true, // ADR-20261226073706, dark behind FAAS_SANDBOX_CONNECTORS
+	"POST /v1/sandbox-connectors":                                         true,
+	"DELETE /v1/sandbox-connectors/{name}":                                true,
+	"GET /v1/sandbox-connectors/connect":                                  true,
+	"GET /v1/sandbox-connectors/dial":                                     true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
@@ -829,6 +846,13 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
 	"GET /v1/agents/{agent}/failures":                                     true,
+	"GET /v1/agent-tool-calls":                                            true, // ADR-20261227160000
+	"GET /v1/agent-runs/{id}/tool-calls":                                  true,
+	"POST /v1/agent-runs/{id}/tool-calls/{call_id}":                       true,
+	"POST /v1/agents/{agent}/failures/{group}/fixes":                      true,
+	"GET /v1/agents/{agent}/fixes":                                        true,
+	"GET /v1/agents/{agent}/fixes/{id}":                                   true,
+	"POST /v1/agents/{agent}/fixes/{id}/apply":                            true,
 	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
 	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
 	"GET /v1/agents/{agent}/memories":                                     true,
@@ -3474,6 +3498,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "store.go"),
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
+		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3485,6 +3510,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"Options":                       "WorkflowAgentSessionOptions",
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
+		"AgentRunFanout":                "HostedAgentRunFanout",
+		"AgentRunFanoutCandidate":       "HostedAgentRunFanoutCandidate",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",

@@ -3875,8 +3875,8 @@ func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader)
 }
 
 // SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
-func SandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
-	return sandboxNameProblem(name, getOrCreate, count, checkpoint)
+func SandboxNameProblem(name string, getOrCreate bool, count int) string {
+	return sandboxNameProblem(name, getOrCreate, count)
 }
 
 // CanaryAudienceFlags builds deploy's customer stage flags.
@@ -3923,11 +3923,31 @@ func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
 
 // StartSandboxHandoffTerminal answers the started terminal's handle.
 func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
-	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80})
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, 0)
 	if err != nil {
 		return "", err
 	}
 	return terminal.handle, nil
+}
+
+// StartUnattendedSandboxHandoffTerminal answers whether the terminal keeps
+// the sandbox running.
+func StartUnattendedSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord, spendCents int64) (bool, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, spendCents)
+	return err == nil && terminal.awake, err
+}
+
+var (
+	ParseSandboxSpendLimit      = parseSandboxSpendLimit
+	SandboxKeepAwakePrice       = sandboxKeepAwakePrice
+	CreateSandboxHandoffSession = createSandboxHandoffSession
+	OpenSandboxHandoff          = openSandboxHandoff
+)
+
+// ParseSandboxExecKeepAwake answers the keep_awake part and the timeout.
+func ParseSandboxExecKeepAwake(args []string) (*api.SandboxKeepAwake, int64, error) {
+	_, req, err := parseSandboxExec(args)
+	return req.KeepAwake, req.TimeoutMillis, err
 }
 
 // EnsureSandboxHandoffConversation is what attach does before it starts
@@ -3943,6 +3963,6 @@ func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffR
 
 // RunningSandboxHandoffTerminal answers whether attach would reconnect.
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record)
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, 0)
 	return terminal != nil, err
 }

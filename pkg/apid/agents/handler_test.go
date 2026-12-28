@@ -60,6 +60,22 @@ type fakeStore struct {
 	// target and declared are what a deploy asked to resolve.
 	target   agentstore.DeployTarget
 	declared []agentstore.DeployedAgent
+	// calls are the caller-tool calls, and answered what was posted.
+	calls    []agentstore.CallerCall
+	answered string
+}
+
+func (f *fakeStore) RunCallerCalls(context.Context, string, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) WaitingCallerCalls(context.Context, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) AnswerCallerCall(_ context.Context, _, _, id, content string, _ bool) (agentstore.CallerCall, error) {
+	f.answered = content
+	return agentstore.CallerCall{ID: id, Answered: true}, f.err
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
@@ -211,7 +227,9 @@ func TestCreateAgentValidation(t *testing.T) {
 		{"timeout over plan", "hobby", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","timeout_sec":301}`, http.StatusForbidden, api.CodeAgentLimit},
 		{"unknown field", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","gpu":true}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"},"ai_budget_millicents":90000}`, http.StatusCreated, ""},
-		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"acme":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration for another preset, which a fan-out may run", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b","anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3c"}}`, http.StatusCreated, ""},
+		{"integration for another preset only", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration not an ID", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"my-key"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"negative budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":-1}`, http.StatusBadRequest, api.CodeValidation},
 		{"huge budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":1000000000001}`, http.StatusBadRequest, api.CodeValidation},
@@ -377,7 +395,7 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	a := store.admission
-	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 300, RAMMBMax: 1024, CustomerStartsPerDay: 50}
+	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 900, RAMMBMax: 1024, FanoutMax: 2, CustomerStartsPerDay: 50}
 	if a.Agent != "triage" || a.Version != 2 || a.TenantID == "" || a.DedupeKey != "pr-7" || *a.Prompt != "look" ||
 		string(a.Inputs) != `{"pr":7}` || a.Trigger != "api" || a.Limits != want {
 		t.Fatalf("admission %+v", a)

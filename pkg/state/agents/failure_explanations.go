@@ -66,7 +66,8 @@ type FailureExplanation struct {
 	RunID, GroupID, State, OutcomeCode, OutcomeMessage string
 	Untrusted, HadContent                              bool
 	Result                                             json.RawMessage
-	// PromptTemplate is the agent's prompt that was explained.
+	// Version was explained, and PromptTemplate is its prompt.
+	Version               int
 	PromptTemplate        string
 	ModelSpendMillicents  int64
 	QueuedAt              time.Time
@@ -170,7 +171,7 @@ func (s *Store) FailureExplanations(ctx context.Context, accountID, agent, group
 	out := make([]FailureExplanation, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, FailureExplanation{RunID: r.RunID, GroupID: r.GroupID, State: r.State, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage,
-			Untrusted: r.Untrusted, HadContent: r.HadContent, Result: r.Result, PromptTemplate: r.PromptTemplate, ModelSpendMillicents: r.SpendMillicents,
+			Untrusted: r.Untrusted, HadContent: r.HadContent, Result: r.Result, Version: int(r.Version), PromptTemplate: r.PromptTemplate, ModelSpendMillicents: r.SpendMillicents,
 			QueuedAt: r.QueuedAt.Time, RunningAt: optTime(r.RunningAt), FinishedAt: optTime(r.FinishedAt)})
 	}
 	return out, nil

@@ -278,6 +278,13 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	// ADR-20261224162000: runs fan out once every agentd scores them.
+	h.RunFanoutEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunFanout, acct) }
+	if st, ok := h.Store.(*agentstore.Store); ok {
+		st.WithRunFanout(func(accountID string, plan api.Plan) bool {
+			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+		})
+	}
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
@@ -932,6 +939,24 @@ func (s *server) agentInputs(w http.ResponseWriter, r *http.Request, acct state.
 func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunApprovals(w, r, acct)
+	}
+}
+
+func (s *server) listAgentRunToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) listWaitingAgentToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListWaitingCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) answerAgentRunToolCall(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.AnswerRunCallerCall(w, r, acct)
 	}
 }
 

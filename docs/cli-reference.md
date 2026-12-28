@@ -5398,7 +5398,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--tenant-sandbox-callers <ENV,ENV|none>] [--sandbox-targets <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5458,6 +5458,8 @@ Change an app&#39;s settings
 | `--pre-auth-burst <N>` | pre-auth burst per source |  |
 | `--release-policy <safe|fast|immediate>` | default rollout for production releases | one of `safe` · `fast` · `immediate` |
 | `--sandbox-callers <ENV,ENV|none>` | environments whose deployments accept private calls from sandbox sessions, or none |  |
+| `--tenant-sandbox-callers <ENV,ENV|none>` | environments whose deployments accept private calls from platform tenants&#39; sandbox sessions, or none |  |
+| `--sandbox-targets <ENV,ENV|none>` | environments whose code may connect to sandbox sessions that name the app with --private-caller, or none |  |
 | `--release-probe-paths <PATH,PATH>` | GET paths (at most 3) the default rollout probe checks instead of /; empty restores / |  |
 | `--health-path <PATH>` | set the monitor-facing health path |  |
 | `--health-path-wakes` | allow health probes to wake the app |  |
@@ -6172,11 +6174,11 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--name <NAME>` | name the session among the account&#39;s open ones; free again once it is closed |  |
+| `--name <NAME>` | name the session among the account&#39;s open ones, free again once it is closed; with --count, NAME-1, NAME-2 and so on |  |
 | `--get-or-create` | with --name: use the open session of that name when there is one |  |
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
 | `--preset <P>` | the harness preset (default codex) |  |
@@ -6206,6 +6208,8 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--cli-app` | grant the guest CLI read-only access to this personal app |  |
 | `--identity <NAME>` | let processes in the session mint OIDC tokens for this identity name |  |
 | `--private-app <APP[@ENV]>` | let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable) |  |
+| `--private-caller <APP[@ENV]>` | let this app connect to the session at SESSION_ID.sandbox.internal, on any TCP port (repeatable) |  |
+| `--connector <NAME:SERVICE[,SERVICE]>` | let the session reach these services of a connector at SERVICE.NAME.connector.internal (repeatable) |  |
 | `--private-group <GROUP>` | join the sessions of this group; each reaches the others at NAME.sandbox.internal |  |
 | `--private-name <NAME>` | with --private-group: this session&#39;s name in the group |  |
 | `--capture-bodies` | the browser also keeps response and request bodies in its network capture |  |
@@ -6236,7 +6240,9 @@ gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB
 OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com
 gregale sandbox session create --docker
 gregale sandbox session create --private-app orders@staging
+gregale sandbox session create --private-caller orders
 gregale sandbox session create --private-group eval-7 --private-name db
+gregale sandbox session create --connector office:orders-db,wiki
 gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405
 gregale sandbox session create --network web --browser --device iphone-15
 gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
@@ -6636,17 +6642,18 @@ Resume a paused session
 
 Start sessions from a session&#39;s memory and /workspace
 
-`gregale sandbox session fork [--count <N>] [--kind <KIND>] <id>`
+`gregale sandbox session fork [--count <N>] [--name <NAME>] [--kind <KIND>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
+| `--name <NAME>` | name the fork among the account&#39;s open sessions; with --count, NAME-1, NAME-2 and so on |  |
 | `--kind <KIND>` | the forks&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
 
 Examples:
 
 ```sh
-gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
+gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3 --name idea
 ```
 
 #### sandbox session transfer
@@ -7949,9 +7956,104 @@ gregale sandbox egress address list --json
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
 
+### sandbox connector
+
+Let sandbox sessions reach services of your own network
+
+#### sandbox connector list
+
+List connectors, whether each runs and what it serves
+
+`gregale sandbox connector list`
+
+#### sandbox connector create
+
+Create a connector and print its token once
+
+`gregale sandbox connector create <name>`
+
+Examples:
+
+```sh
+gregale sandbox connector create office
+```
+
+Paid plans only. Keep the token like a password: whoever holds it can answer your sessions&#39; connections.
+
+#### sandbox connector delete
+
+Delete a connector and close its connections
+
+`gregale sandbox connector delete <name>`
+
+#### sandbox connector run
+
+Run a connector inside your network until interrupted
+
+`gregale sandbox connector run [--service <NAME=HOST:PORT>]... [--quiet]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--service <NAME=HOST:PORT>` | a service sessions may reach (repeatable) |  |
+| `--quiet` | do not print a line for each connection |  |
+
+Examples:
+
+```sh
+gregale sandbox connector run --service orders-db=10.0.3.7:5432 --service wiki=wiki.corp:80
+```
+
+Reads the token from GREGALE_CONNECTOR_TOKEN and needs no login. It only dials out over HTTPS and connects sessions to the services listed here, never to another address.
+
+Run it in a few places at once for redundancy; connections spread over them.
+
 ### sandbox preview
 
-Read or change which IP addresses may reach the account&#39;s sandbox ports
+domain · policy
+
+#### sandbox preview domain
+
+Serve sandbox previews on your own domain
+
+`gregale sandbox preview domain <list|create|get|verify|delete>`
+
+##### sandbox preview domain list
+
+List the account&#39;s preview domains
+
+`gregale sandbox preview domain list`
+
+##### sandbox preview domain create
+
+Register a domain and show the DNS records to publish
+
+`gregale sandbox preview domain create <domain>`
+
+Examples:
+
+```sh
+gregale sandbox preview domain create preview.example-sandboxes.com
+```
+
+Every sandbox of the account then also answers at https://&lt;port&gt;-&lt;sandbox id&gt;.&lt;domain&gt;, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only.
+
+##### sandbox preview domain get
+
+Show a domain&#39;s records, state and certificate
+
+`gregale sandbox preview domain get <domain>`
+
+##### sandbox preview domain verify
+
+Check a domain&#39;s DNS records now
+
+`gregale sandbox preview domain verify <domain>`
+
+##### sandbox preview domain delete
+
+Remove a domain; its preview addresses stop answering
+
+`gregale sandbox preview domain delete <domain>`
 
 #### sandbox preview policy
 
@@ -24968,7 +25070,41 @@ Spending caps and limits per person apply as on your site.
 
 ### agent run
 
-list · get · trace · approval · approve · deny · steps · rewind
+start · list · get · trace · approval · approve · deny · steps · rewind
+
+#### agent run start
+
+Start a run of a deployed agent and follow it
+
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prompt <TEXT>` | what to do, added to the agent&#39;s prompt |  |
+| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
+| `--checkout <OWNER/REPO@COMMIT>` | GitHub commit the run works on |  |
+| `--github <OWNER/REPO#NUMBER>` | issue or pull request for github_comment deliveries |  |
+| `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
+| `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
+| `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
+| `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `judge` |
+| `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
+| `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
+| `--no-wait` | return once the run is queued |  |
+| `--json` | Print the run and its outputs as JSON |  |
+
+Examples:
+
+```sh
+gregale agent run start fixer --prompt "Fix issue 12"
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+```
+
+With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
+
+Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
+
+--test runs in a machine of its own on a copy of the try&#39;s files, without models or tools.
 
 #### agent run list
 
@@ -24994,7 +25130,7 @@ gregale agent run list --agent pr-triage --state failed
 
 #### agent run get
 
-Show how a run went and what it used
+Show how a run went, what it used and, when it fans out, its candidates
 
 `gregale agent run get [--json] <run-id>`
 

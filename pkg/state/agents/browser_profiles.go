@@ -203,7 +203,7 @@ func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, a SandboxAdmi
 	case row.Kind != kind:
 		return &ProfileError{Kind: kind, Err: &ProfileKindError{Kind: row.Kind}}
 	default:
-		if row.RequiresAppRead && (!a.AppReadAllowed || a.TenantID != "" || owner != accountID) {
+		if row.RequiresAppRead && (!a.AppReadAllowed || a.TenantID != "" && a.TenantID != row.AppReadTenantID || owner != accountID) {
 			return ErrSandboxAppReadRequired
 		}
 		id = row.ID
@@ -435,7 +435,8 @@ func (s *Store) CompleteBrowserProfileSave(ctx context.Context, saveID, sandboxI
 			return fmt.Errorf("retire browser profile generation: %w", err)
 		}
 		n, err := s.q.SetSandboxBrowserProfileGeneration(ctx, tx, sqlc.SetSandboxBrowserProfileGenerationParams{StorageKey: save.StorageKey,
-			SealedKey: sealedKey, Bytes: bytes, Sha256: sha256, ProfileID: save.ProfileID, RequiresAppRead: save.RequiresAppRead})
+			SealedKey: sealedKey, Bytes: bytes, Sha256: sha256, ProfileID: save.ProfileID, RequiresAppRead: save.RequiresAppRead,
+			TenantID: save.TenantID})
 		if err != nil {
 			return fmt.Errorf("set browser profile generation: %w", err)
 		}

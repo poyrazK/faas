@@ -413,8 +413,13 @@ provider's and the settlement panel during rollout step 1.
 `pkg/outbound/ai_gateway_hosts_test.go` starts gateway processes that share only
 Postgres. `TestAIGatewayHostLoss` kills one with calls mid-stream and runs
 wherever `DATABASE_URL` is set. What it shows is in ADR-20261223121730,
-Amendments 1 and 2. After a crash of outboundd (not a planned stop):
+Amendments 1 and 2. `TestAIGatewayFailover` shows that new calls wait out a
+restart or move to another gateway (ADR-989 amendment 1). After a crash of
+outboundd (not a planned stop):
 
+- new calls wait up to 10 seconds for it, then get `503
+  outbound_relay_unavailable`. vmmd logs "outbound relay: gateway is not
+  answering" on each compute node;
 - the calls it cut off settle at their reservation one to two minutes after
   their leases expire. outboundd logs "settled AI calls of a lost gateway host",
   and `outbound_ai_usage_record_events_total{event="lost"}` counts them. The

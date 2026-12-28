@@ -8,10 +8,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request, acct state.Account) {
+// runExtensionsCapability owns the routes for stored files, contracts, run
+// controls, tasks and pipelines in the capability catalog.
+const runExtensionsCapability = "run-extensions"
+
+func (s *server) getExecutionCapabilities(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	planLimits, _ := acct.Plan.ExecutionLimits()
 	planEntitled := s.executionsEntitled(acct.Plan)
 	extensions := planEntitled && acct.Plan.ExecutionExtensionsAllowed()
+	// The answer offers an extension only when this account can reach its
+	// routes: the capability gate answers 404 on them otherwise.
+	extended := extensions && s.executionAPIEnabled && s.executionV2Enabled &&
+		(s.capGate == nil || s.capGate.Enabled(runExtensionsCapability, flagSubject(r, acct)))
 	response := api.ExecutionCapabilitiesResponse{
 		Plan:                string(acct.Plan),
 		AdmissionAvailable:  planEntitled && s.executionAPIEnabled,
@@ -42,9 +50,9 @@ func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request
 			Packages: executionprofiles.Packages(api.ExecutionProfilePythonDataV1),
 		})
 	}
-	response.RunControls = &api.RunControlCapabilities{ConfigurationAvailable: extensions && s.executionAPIEnabled && s.executionV2Enabled, MaxCustomers: api.RunCustomersByPlan[acct.Plan.PlanIndex()], MaxBindings: api.RunBindingsByPlan[acct.Plan.PlanIndex()], HistoryPageSize: api.RunHistoryPageMax}
-	response.TaskPipelines = extensions && s.executionAPIEnabled && s.executionV2Enabled && s.executionTasksEnabled && s.executionPipelinesEnabled
-	response.ExtendedAdmissions = extensions && s.executionAPIEnabled && s.executionV2Enabled
+	response.RunControls = &api.RunControlCapabilities{ConfigurationAvailable: extended, MaxCustomers: api.RunCustomersByPlan[acct.Plan.PlanIndex()], MaxBindings: api.RunBindingsByPlan[acct.Plan.PlanIndex()], HistoryPageSize: api.RunHistoryPageMax}
+	response.TaskPipelines = extended && s.executionTasksEnabled && s.executionPipelinesEnabled
+	response.ExtendedAdmissions = extended
 	response.ArtifactDeliveries = response.ExtendedAdmissions && s.object.ObjectStorageEnabled()
 	if response.ExtendedAdmissions {
 		limits := acct.Plan.ExecutionFileLimits()
@@ -69,7 +77,7 @@ func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request
 			}
 			available := response.AdmissionAvailable
 			if class == api.ExecutionClassExtended {
-				available = available && s.executionV2Enabled && s.executionExtendedEnabled
+				available = extended && s.executionExtendedEnabled
 			}
 			response.ExecutionClasses = append(response.ExecutionClasses, api.ExecutionClassCapability{Class: class, DefaultTimeoutMS: limits.DefaultTimeoutMS, MaxTimeoutMS: limits.MaxTimeoutMS, MaxConcurrent: limits.MaxConcurrent, AdmissionAvailable: available})
 		}

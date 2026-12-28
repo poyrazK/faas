@@ -340,7 +340,8 @@ func refusalKind(code string, err error) scheduleKind {
 	switch {
 	case errors.As(err, &limit) && limit.Limit == agentstore.CustomerLimitAgentConcurrent, code == api.CodeAgentStartsBusy:
 		return scheduleTryAgain
-	case code == api.CodeAgentCustomerLimit, code == api.CodeAgentStartsPaused, code == api.CodeAgentSpendHeld, code == api.CodeAgentTenantInactive:
+	case code == api.CodeAgentCustomerLimit, code == api.CodeAgentStartsPaused, code == api.CodeAgentSpendHeld,
+		code == api.CodeAgentPaymentRequired, code == api.CodeAgentTenantInactive:
 		return scheduleSkipped
 	}
 	return scheduleRefused

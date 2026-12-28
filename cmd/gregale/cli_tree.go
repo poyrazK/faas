@@ -251,7 +251,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261226073706: connectors to the account's own network.
+	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview domain", "sandbox-preview-domains"},
 	{"sandbox preview policy", "sandbox-preview-policy"},
 	// ADR-20261226103000: OpenTelemetry destinations for sandbox metrics and events.
 	{"sandbox telemetry", "sandbox-telemetry"},
@@ -558,6 +561,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent context binding list", "agent-contexts bindings"},
 	{"agent context needs respond", "agent-contexts needs answer"},
 	{"agent context", "agent-contexts"},
+	{"agent run start", "agents runs start"},
 	{"agent run list", "agents runs list"},
 	{"agent run get", "agents runs get"},
 	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
@@ -632,6 +636,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
+	{"agent offer signup approve", "agents offers signup-approve"},
+	{"agent offer signup hold", "agents offers signup-hold"},
 	{"agent offer schedule list", "agents offers schedules"},
 	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},
@@ -666,6 +673,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
 	{"agent failure explanation list", "agents failures-explanations"},
+	{"agent failure fix create", "agents failures-fix"}, // ADR-20261227160000
+	{"agent failure fix list", "agents failures-fixes"},
+	{"agent failure fix apply", "agents failures-fix-apply"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

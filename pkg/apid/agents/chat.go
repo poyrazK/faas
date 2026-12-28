@@ -246,7 +246,7 @@ func (h *Handler) writeChat(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	full := conversationJSON(c)
-	httpkit.WriteJSON(w, http.StatusOK, api.AgentChat{State: full.State, QueuedMessages: full.QueuedMessages, MessageCount: full.MessageCount,
+	httpkit.WriteJSON(w, http.StatusOK, api.AgentChat{State: full.State, WaitingFor: full.WaitingFor, QueuedMessages: full.QueuedMessages, MessageCount: full.MessageCount,
 		MessagesLeft: t.MessagesLeft, TokenExpiresAt: t.ExpiresAt})
 }
 
@@ -347,7 +347,7 @@ func (h *Handler) chatProblem(w http.ResponseWriter, acct state.Account, err err
 func chatMessageJSON(m agentstore.Message) api.AgentChatMessage {
 	full := messageJSON(m)
 	out := api.AgentChatMessage{Seq: full.Seq, Role: full.Role, State: full.State, Content: full.Content, Truncated: full.Truncated,
-		ReplyTo: full.ReplyTo, CreatedAt: full.CreatedAt}
+		ReplyTo: full.ReplyTo, Question: full.Question, CreatedAt: full.CreatedAt}
 	switch {
 	case full.Error == nil:
 	case m.RunState == agentstore.StateTimedOut:

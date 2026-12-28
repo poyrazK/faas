@@ -21,6 +21,7 @@ faas_vmmd_internal_egress_hosts: []
 # ADR-989 app outbound relay. The manifest sets the split-box target to
 # tcp://outboundd.faas:8096; single-box hosts may set
 # unix:///run/faas/outboundd-relay.sock to match outboundd's relay_listen.
+# Several targets, separated by commas, are tried in order.
 faas_vmmd_outbound_relay_target: ""
 vmmd_outbound_client_tls_cert_path: /etc/faas/tls/vmmd/outboundd-client.crt
 vmmd_outbound_client_tls_key_path: /etc/faas/tls/vmmd/outboundd-client.key
@@ -103,6 +104,12 @@ vmmd_adoption_record: false
 vmmd_adopt_running_vms: false
 vmmd_adopt_admitted_runtimes: false
 vmmd_adopt_sandbox_sessions: false
+
+# vmmd_sandbox_volume_lazy_load starts a sandbox session before the volume
+# restored for it is downloaded, and loads each part as it is touched
+# (ADR-20261227150000). It needs a kernel of 6.14 or newer; vmmd restores
+# volumes whole on an older one.
+vmmd_sandbox_volume_lazy_load: false
 
 # vmmd_flat_tenant_cgroups launches new tenant VMs directly under
 # faas-tenant.slice instead of their plan's sub-slice (ADR-20261109172421

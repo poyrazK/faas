@@ -79,8 +79,8 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 			}
 			return agentstore.SandboxPrivateTarget{}, nil
 		},
-		App: func(_ context.Context, appID, _, environment, _ string) (sandboxcalls.AppCall, error) {
-			return sandboxcalls.AppCall{Target: gateway.ServiceTarget{AppID: appID, Scope: environment}, DeploymentID: "dep"}, nil
+		App: func(_ context.Context, q sandboxcalls.AppQuery) (sandboxcalls.AppCall, error) {
+			return sandboxcalls.AppCall{Target: gateway.ServiceTarget{AppID: q.AppID, Scope: q.Environment}, DeploymentID: "dep"}, nil
 		},
 		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
 			body, _ := io.ReadAll(r.Body)

@@ -43,6 +43,11 @@ const (
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
+	// CodeAgentRunToolCallNotFound: the run has no such call of a caller
+	// tool; CodeAgentRunToolCallClosed: nothing waits for its answer any
+	// more (ADR-20261227160000 §2).
+	CodeAgentRunToolCallNotFound = "agent_run_tool_call_not_found"
+	CodeAgentRunToolCallClosed   = "agent_run_tool_call_closed"
 	// CodeAgentRunNotFinished: the run has no outputs until it finishes.
 	CodeAgentRunNotFinished = "agent_run_not_finished"
 	// CodeAgentRunWorkspaceUnavailable: the run to continue left no
@@ -112,6 +117,9 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentPromptFixUnavailable: there is no prompt to test, or the fix
+	// cannot be applied (ADR-20261227160000 §3).
+	CodeAgentPromptFixUnavailable = "agent_prompt_fix_unavailable"
 	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
 	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
 	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
@@ -239,6 +247,9 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanout `json:"fanout,omitempty"`
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
@@ -256,6 +267,10 @@ type AgentVersionSpec struct {
 // AgentCapabilitySearchMemory is the gateway's tool over what an agent
 // remembers. No policy names it: a version with memory has it.
 const AgentCapabilitySearchMemory = "gregale_search_memory"
+
+// AgentCapabilityAskUser is the gateway's tool with which a conversation's
+// turn asks its user. No policy names it: only turns have it.
+const AgentCapabilityAskUser = "gregale_ask_user"
 
 // AgentMemory names the model that reads a succeeded run's recorded content
 // for facts to keep. Provider is a key of the version's integrations and may
@@ -399,6 +414,9 @@ type AgentCapabilityPolicy struct {
 	TaintMode string                  `json:"taint_mode,omitempty"`
 	Web       json.RawMessage         `json:"web,omitempty"`
 	Data      *AgentCapabilityData    `json:"data,omitempty"`
+	// CallerTools are the tools the account's own code runs
+	// (ADR-20261227160000 §2).
+	CallerTools []AgentCallerTool `json:"caller_tools,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -447,6 +465,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		}
 	}
 	if _, t, ok := p.ConnectionTool(tool); ok {
+		return t.EffectiveMode()
+	}
+	if t, ok := p.CallerTool(tool); ok {
 		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny
@@ -685,6 +706,8 @@ type CreateAgentRunRequest struct {
 	// (ADR-20261223080000). Version, tenant, checkout and github come from
 	// that run and must be omitted; so do its inputs unless given.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// Fanout replaces the version's fan-out for this run; count 1 runs once.
+	Fanout *AgentFanout `json:"fanout,omitempty"`
 	// FromStep goes back to a step of that run instead of its end: the new
 	// run starts from the files and the conversation as they were just before
 	// that model call was answered (ADR-20261224211500).
@@ -811,6 +834,11 @@ type AgentRun struct {
 	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
+	// Fanout is set on a run that fans out, and FanoutMember on the runs it
+	// started; only reading one run sets them. A run that fans out has no VM:
+	// its usage is its members' and its outputs are the winner's.
+	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
+	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -941,7 +969,7 @@ type AgentRunList struct {
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
 	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
-		limit == "IssueFixesPerDay" ||
+		limit == "IssueFixesPerDay" || limit == "AgentPromptFixesPerDay" ||
 		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
@@ -964,6 +992,7 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 	"AgentRunsPerDay":              {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
 	"AgentRunRAMMBMax":             {allows: "%d MB of memory for a sandbox or agent run"},
 	"AgentRunTimeoutMaxSec":        {allows: "an agent run of %d seconds"},
+	"AgentPromptFixesPerDay":       {allows: "%d tested prompt fixes a day", feature: "prompt fixes", held: "%d were tested today"},
 	"AgentsPerAccount":             {allows: "%d agents", feature: "agents"},
 	"SandboxMaxLifetimeSec":        {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
 	"SandboxPersistentMax":         {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},

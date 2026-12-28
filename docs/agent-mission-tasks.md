@@ -194,8 +194,10 @@ that account.
 - Cancelling the task or the mission, or removing the worker, cancels its
   runs.
 - Runs are billed like any other run and count toward the mission's budget. A
-  run's own model budget is never more than the mission has left. Runs that
-  start together can each use that amount.
+  run's own model budget is never more than the mission has left. If the
+  mission reaches its budget while a run works, the run's next model call is
+  refused and the run ends. The task is then ready again and no attempt is
+  used.
 - A run that reads text from an API key, a profile or an app counts as
   [untrusted input](agent-run-tools.md), so its approvals follow that rule.
 
@@ -230,6 +232,13 @@ reported none.
 When the budget is reached, new tasks and claims are refused with
 `mission_budget_reached`. A held task may still finish. Raise the budget with
 `gregale agent mission budget <mission-id> --set 40`.
+
+Model calls through the [AI gateway](ai-gateway.md) stop too: those of hosted
+runs, and those your agents tag with `X-Gregale-AI-Tags: mission=<mission-id>`.
+They answer `403` with `mission_budget_reached`, or `mission_closed` once the
+mission has ended. Spend is recorded about every 30 seconds, so a mission can
+pass its budget by what is spent in that time. Calls made outside the gateway,
+or without the tag, aren't stopped.
 
 ## Follow a mission
 

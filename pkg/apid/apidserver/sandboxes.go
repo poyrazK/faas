@@ -16,7 +16,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,6 +42,24 @@ func (s *server) startSandboxToolWorkers(ctx context.Context) {
 	}
 	go s.sandboxAPI.RunTools(ctx)
 	go s.sandboxAPI.RunToolCalls(ctx)
+}
+
+var _ sandboxes.PreviewDomainStore = (*agentstore.Store)(nil)
+
+// sandboxPreviewDomains wires previews on customers' own domains
+// (ADR-20261225220552 §7), on once gatewayd-public, every gatewayd-internal,
+// edgednsd and the edge's Caddy site carry them.
+func sandboxPreviewDomains(getenv func(string) string) sandboxes.PreviewDomainOptions {
+	target := api.CustomDomainTarget()
+	if target == "" {
+		target = appsDomainFunc()
+	}
+	return sandboxes.PreviewDomainOptions{
+		On:            strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_DOMAINS")) == "1",
+		Target:        target,
+		ChallengeZone: strings.ToLower(strings.Trim(strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE")), ".")),
+		Owned:         func() []string { return ownedDomainsFunc() },
+	}
 }
 
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
@@ -72,6 +93,16 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// once every node's vmmd and gatewayd-internal carry them.
 		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
 		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
+		// ADR-20261226073706 §6: connectors to a customer's own network, once
+		// bridged and every node's gatewayd-internal, vmmd and agent base image
+		// carry them.
+		Connectors:      sandboxConnectorsOn(getenv),
+		ConnectorStatus: sandboxconnector.StatusClient{Relay: devBridgeRelayURL(getenv), HTTP: http.DefaultClient}.Status,
+		// ADR-20261225075804 §5: apps that connect to sessions,
+		// organizations' apps, and platform tenants' sessions.
+		PrivateCallers: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_CALLERS")) == "1",
+		PrivateOrgApps: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_ORG_APPS")) == "1",
+		PrivateTenants: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_TENANTS")) == "1",
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
@@ -95,9 +126,12 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
 		// ADR-20261224185300: filesystem pauses, once agentd, schedd and every
 		// vmmd capture and boot the disk alone.
+		KeepAwake:       strings.TrimSpace(getenv("FAAS_SANDBOX_KEEP_AWAKE")) == "1",
 		FilesystemPause: strings.TrimSpace(getenv("FAAS_SANDBOX_FILESYSTEM_PAUSE")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261227150000 §4.
+		ForkWrittenVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_FORK_WRITTEN_VOLUMES")) == "1",
 		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
 		// boot a checkpoint's disk only.
 		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",
@@ -175,13 +209,16 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// vmmd, schedd and agentd apply them.
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
-		EgressIPv6:         strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
+		// ADR-20261226104500: address:port/udp, once every vmmd renders it.
+		EgressUDPRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_UDP_RULES")) == "1",
+		EgressIPv6:     strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
 		// with their charge but not offered until the operator turns this on.
 		DedicatedEgress: strings.TrimSpace(getenv("FAAS_SANDBOX_DEDICATED_EGRESS")) == "1",
 		// ADR-20261224140700 §6 rollout: IP allowlists on ports are on once
 		// every gateway enforces them; an older one serves anyone.
 		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
+		PreviewDomains:   sandboxPreviewDomains(getenv),
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -317,6 +354,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			h.Orgs = o
 			h.OrgAudit = loadOrgAuditFrom(s.audit)
 		}
+		h.ReadableOrgApp = s.sandboxReadableOrgApp
 	}
 	if s.sessions != nil {
 		// Ed25519, derived from apid's session key: gateways verify with
@@ -489,4 +527,25 @@ func sandboxSDKArchive() string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(exe), sandboxes.SDKArchiveName)
+}
+
+// sandboxReadableOrgApp implements sandboxes.Handler.ReadableOrgApp: a company
+// organization's app that the account's current role may read.
+func (s *server) sandboxReadableOrgApp(ctx context.Context, accountID, slug string) (string, error) {
+	app, err := s.store.AppBySlug(ctx, slug)
+	if errors.Is(err, state.ErrNotFound) || err == nil && app.OrgID == "" {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	org, err := s.store.OrgByID(ctx, app.OrgID)
+	if err != nil {
+		return "", err
+	}
+	standing, err := appaccess.Standing(ctx, s.store, accountID, app, authz.OrgActionReadApp)
+	if err != nil || !standing || org.Personal {
+		return "", err
+	}
+	return app.ID, nil
 }
