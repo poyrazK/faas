@@ -49,7 +49,10 @@ func (j *aiTaskRolloutsJourney) cheaperCandidate(t *testing.T) {
 }
 
 // gatherEvidence has the app enroll tasks in batches and finish the measured
-// ones, inside the enrollment window.
+// ones, inside the enrollment window. A batch the app could not enroll is
+// tried again. A measured task that did not finish ends the journey at once:
+// a refused call leaves the arm's spend unknown for good, so the review could
+// never suggest the candidate.
 func (j *aiTaskRolloutsJourney) gatherEvidence(t *testing.T) {
 	done := map[string]int{}
 	problems := 0
@@ -59,8 +62,17 @@ func (j *aiTaskRolloutsJourney) gatherEvidence(t *testing.T) {
 			return
 		}
 		doc, why := j.helper(t, url.Values{"op": {"enroll"}, "count": {"50"}, "finish": {"1"}})
-		if why == "" && (str(doc, "enrolled") != "50" || str(doc, "finished") != strconv.Itoa(len(items(doc, "measured")))) {
-			why = "a batch did not finish: " + compact(doc)
+		if why == "" {
+			measured := items(doc, "measured")
+			if str(doc, "finished") != strconv.Itoa(len(measured)) {
+				t.Fatalf("a measured task did not finish: %s", compact(doc))
+			}
+			for _, a := range measured {
+				done[str(a, "arm")]++
+			}
+			if str(doc, "enrolled") != "50" {
+				why = "a batch broke off: " + compact(doc)
+			}
 		}
 		if why != "" {
 			if problems++; problems > 3 {
@@ -68,10 +80,6 @@ func (j *aiTaskRolloutsJourney) gatherEvidence(t *testing.T) {
 			}
 			t.Log(why)
 			time.Sleep(2 * time.Second)
-			continue
-		}
-		for _, a := range items(doc, "measured") {
-			done[str(a, "arm")]++
 		}
 	}
 	t.Fatalf("the enrollment window is too short for %d finished tasks per arm: %v", aiPromotionTasks, done)
