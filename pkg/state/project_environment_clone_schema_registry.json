@@ -31712,6 +31712,8 @@
       "issuer_revision",
       "kind",
       "lineage",
+      "market_call_id",
+      "max_millicents",
       "mission_id",
       "queue",
       "refs",

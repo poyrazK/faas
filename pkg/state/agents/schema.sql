@@ -2295,6 +2295,8 @@ CREATE TABLE agent_mission_work (
     created_at timestamptz NOT NULL,
     cancel_attempt_at timestamptz,
     cancelled_at timestamptz,
+    market_call_id uuid,
+    max_millicents bigint NOT NULL DEFAULT 0,
     UNIQUE (endpoint_id, thread_id, call_id)
 );
 

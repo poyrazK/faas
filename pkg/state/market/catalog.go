@@ -3,6 +3,7 @@ package market
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -10,8 +11,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/market/sqlc"
 )
 
-// Search selects catalog entries. Empty fields match every service.
-type Search struct{ Text, Category, Kind string }
+// Search selects catalog entries. Empty fields match every service. A zero
+// Limit is the largest page.
+type Search struct {
+	Text, Category, Kind string
+	Offset, Limit        int
+}
 
 // Measures is how a service's calls went lately. It is zero until the
 // service has had enough calls to say something. P50 and P95 stay zero for
@@ -29,7 +34,12 @@ type Entry struct {
 
 // Search returns the published services that match, most used first.
 func (s *Store) Search(ctx context.Context, q Search, now time.Time) ([]Entry, error) {
-	rows, err := s.q.SearchListings(ctx, s.pool, sqlc.SearchListingsParams{Q: q.Text, Category: q.Category, Kind: q.Kind, MaxRows: api.MarketCatalogPageMax})
+	limit := q.Limit
+	if limit < 1 || limit > api.MarketCatalogPageMax {
+		limit = api.MarketCatalogPageMax
+	}
+	rows, err := s.q.SearchListings(ctx, s.pool, sqlc.SearchListingsParams{Q: q.Text, Category: q.Category, Kind: q.Kind, MaxRows: int32(limit),
+		SkipRows: int32(min(max(q.Offset, 0), math.MaxInt32))}) //nolint:gosec // bounded above
 	if err != nil {
 		return nil, fmt.Errorf("search market listings: %w", err)
 	}
