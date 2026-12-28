@@ -47,6 +47,8 @@ type sandboxAdoptState struct {
 	Volume              bool  `json:"volume,omitempty"`
 	VolumeBackupEveryMs int64 `json:"volume_backup_every_ms,omitempty"`
 	WebLog              bool  `json:"web_log,omitempty"`
+	// Traffic is whether the owner asked for the traffic log.
+	Traffic bool `json:"traffic,omitempty"`
 	// Usage is the usage reported so far, which the successor's meter adds
 	// to, so the owner's cumulative record never goes back.
 	Usage *fcvm.AgentRunUsage `json:"usage,omitempty"`
@@ -90,7 +92,7 @@ func (s *Server) markSandboxAdoptable(wake fcvm.SandboxWakeRequest, act *sandbox
 	wake.StartCmd, wake.ReadyCmd, wake.EgressProxySealed, wake.Snapshot = "", "", nil, nil
 	wake.CredentialsSealed, wake.CredentialsSet = nil, ""
 	st := &sandboxAdoptState{Version: sandboxAdoptStateVersion, Wake: wake, Method: int32(method),
-		Volume: act.volume, VolumeBackupEveryMs: act.volumeBackupEvery.Milliseconds(), WebLog: act.webLog}
+		Volume: act.volume, VolumeBackupEveryMs: act.volumeBackupEvery.Milliseconds(), WebLog: act.webLog, Traffic: act.traffic != nil}
 	recorded, err := s.recordSandboxAdoption(adopter, act, st)
 	if err != nil {
 		s.log.Warn("sandbox: session not recorded for adoption; a restart evacuates it", "instance", wake.Instance, "err", err)
@@ -119,6 +121,9 @@ func (s *Server) recordSandboxAdoption(adopter sandboxAdopter, act *sandboxActiv
 // usage so far, then Unavailable.
 func (s *Server) endForHandoff(stream vmmdpb.Vmmd_RunSandboxServer, instance string, act *sandboxActivity) error {
 	if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
+		return err
+	}
+	if err := s.flushSandboxTraffic(stream.Context(), stream, instance, act); err != nil {
 		return err
 	}
 	if u := act.handoffUsage; u != nil {
@@ -256,6 +261,9 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 	act.owner = s.claimSandboxActivity(wake.Instance)
 	s.endActivity(wake.Instance)
 	act.volume, act.volumeBackupEvery, act.webLog = st.Volume, time.Duration(st.VolumeBackupEveryMs)*time.Millisecond, st.WebLog
+	if st.Traffic {
+		act.traffic = newSandboxTraffic()
+	}
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		if m := meter.MeterSandbox(wake.Instance); m != nil {
 			act.usage = continuedUsage(m, st.Usage)

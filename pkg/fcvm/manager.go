@@ -822,6 +822,9 @@ type Instance struct {
 	// ones a session reports.
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
+	// traffic is the session's traffic log since it was last collected; nil
+	// until its owner asks (ADR-20261228185458 §3).
+	traffic *sandboxTrafficLog
 	// sandboxGrantNames are the names each granted address of a sandbox
 	// session's VM was resolved for, so a live policy change revokes only
 	// addresses no allowed name holds (ADR-20261210094342 §4).
