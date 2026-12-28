@@ -34,6 +34,7 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
+	forkWriters  bool // AllowWriters of the last ForkSandbox
 	cliAppGrants bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
@@ -127,7 +128,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		return agentstore.Sandbox{}, f.err
 	}
 	if a.Name != "" && f.named(a.AccountID, a.Name) >= 0 {
-		return agentstore.Sandbox{}, agentstore.ErrSandboxNameTaken
+		return agentstore.Sandbox{}, &agentstore.SandboxNameTakenError{Name: a.Name}
 	}
 	queued := f.queued
 	for _, s := range f.sessions {
@@ -283,6 +284,7 @@ func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, fro
 func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.forkWriters = a.AllowWriters
 	i, err := f.find(a.AccountID, a.SourceID)
 	if err != nil {
 		return nil, err
@@ -310,10 +312,16 @@ func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmis
 	if a.Kind == agentstore.SandboxPersistent && persistent+a.Count > a.PersistentMax {
 		return nil, &agentstore.LimitError{Limit: "SandboxPersistentMax", Max: a.PersistentMax, Observed: persistent + a.Count}
 	}
+	for i := range a.Count {
+		if n := api.SandboxNumberedName(a.Name, i, a.Count); n != "" && f.named(a.AccountID, n) >= 0 {
+			return nil, &agentstore.SandboxNameTakenError{Name: n}
+		}
+	}
 	now := f.now()
 	out := make([]agentstore.Sandbox, 0, a.Count)
-	for range a.Count {
+	for i := range a.Count {
 		sb := src
+		sb.Name = api.SandboxNumberedName(a.Name, i, a.Count)
 		sb.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1)
 		sb.Kind, sb.State, sb.Labels, sb.ExpiresAt, sb.ForkedFrom = a.Kind, agentstore.SandboxQueued, a.Labels, a.ExpiresAt, src.ID
 		sb.CreatedAt, sb.UpdatedAt, sb.PausedAt, sb.NodeID, sb.InstanceID = now, now, nil, "", ""

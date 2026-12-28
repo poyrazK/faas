@@ -192,6 +192,10 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 	if err != nil {
 		return fmt.Errorf("keep run workspace: %w", err)
 	}
+	// A candidate may end after its fan-out was decided.
+	if err := s.q.ExpireLateFanoutWorkspace(ctx, tx, runID); err != nil {
+		return fmt.Errorf("expire the workspace of a test: %w", err)
+	}
 	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
 	if err != nil {
 		return err

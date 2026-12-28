@@ -6330,7 +6330,7 @@ var cliCommands = []cliCommand{
 		Short:   "Open, attach to, list and manage sandbox sessions",
 		Subcommands: []cliSub{
 			{Name: subCreate, Short: "Queue one or more identical sessions as one all-or-nothing batch", Flags: []cliFlag{
-				{Name: "name", Short: "name the session among the account's open ones; free again once it is closed", Value: "NAME"},
+				{Name: "name", Short: "name the session among the account's open ones, free again once it is closed; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "get-or-create", Short: "with --name: use the open session of that name when there is one", Bool: true},
 				{Name: "count", Short: "sessions to start, within the plan's SandboxBatchCreateMax", Value: "N"},
 				{Name: "preset", Short: "the harness preset (default codex)", Value: "P"},
@@ -6589,8 +6589,9 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "fork", Short: "Start sessions from a session's memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "name", Short: "name the fork among the account's open sessions; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
-			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3 --name idea"}},
 			{Name: "transfer", Short: "Bring one session's file changes into another, such as a fork's into its source", Positionals: []string{"<from-id>", "<to-id>"}, Flags: []cliFlag{
 				{Name: "from-dir", Short: "directory to read in the first session (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
 				{Name: "to-dir", Short: "directory to change in the second session (default: --from-dir)", Value: "WORKSPACE_DIRECTORY"},
@@ -6882,6 +6883,7 @@ var cliCommands = []cliCommand{
 			{Name: subGet, Short: "Show one checkpoint", Positionals: []string{"<name>"}},
 			{Name: "start", Short: "Start sessions from a ready checkpoint, all or none", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "name", Short: "name the session among the account's open ones; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "kind", Short: "the sessions' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "label", Short: "label K=V (repeatable; default: the checkpoint's)", Value: "K=V"},
 			}, Examples: []string{"gregale sandbox checkpoint start warm --count 5"}},
@@ -8062,7 +8064,28 @@ var cliCommands = []cliCommand{
 					},
 				}},
 			}},
-			{Name: "runs", Short: "List agent runs, see what one did, decide its tool calls that need approval, and go back to a step", Subcommands: []cliSub{
+			{Name: "runs", Short: "Start and list agent runs, see what one did, decide its tool calls that need approval, and go back to a step", Subcommands: []cliSub{
+				{Name: "start", Short: "Start a run of a deployed agent and follow it", Positionals: []string{"<agent>"},
+					Notes: []string{
+						"With --fanout or --variants the task is tried several times side by side. Tries that fail the agent's checks or --test are dropped, one of the rest is kept, and only its result is delivered.",
+						"Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.",
+						"--test runs in a machine of its own on a copy of the try's files, without models or tools.",
+					},
+					Flags: []cliFlag{
+						{Name: "prompt", Short: "what to do, added to the agent's prompt", Value: "TEXT"},
+						{Name: "input", Short: "inputs as a JSON object, or @FILE", Value: "JSON"},
+						{Name: "checkout", Short: "GitHub commit the run works on", Value: "OWNER/REPO@COMMIT"},
+						{Name: "github", Short: "issue or pull request for github_comment deliveries", Value: "OWNER/REPO#NUMBER"},
+						{Name: "fanout", Short: "try the task N times and keep the best result; 1 turns off the agent's own fan-out", Value: "N"},
+						{Name: "variants", Short: "comma-separated harness presets the tries take turns on", Value: "PRESET,..."},
+						{Name: "test", Short: "shell command that must pass on a try's files", Value: "COMMAND"},
+						{Name: "pick", Short: "how to pick among tries that passed (default cheapest)", Value: "RULE", ClosedSet: []string{"cheapest", "first", "judge"}},
+						{Name: "judge-instructions", Short: "what the judge should look for (with --pick judge)", Value: "TEXT"},
+						{Name: "fanout-budget", Short: "model spend cap in US dollars for all tries together", Value: "USD"},
+						{Name: "no-wait", Short: "return once the run is queued", Bool: true},
+						{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent run start fixer --prompt \"Fix issue 12\"", "gregale agent run start fixer --variants codex,claude-code --test \"npm test\" --fanout-budget 2"}},
 				{Name: subList, Short: "List agent runs, newest first",
 					Flags: []cliFlag{
 						{Name: "agent", Short: "only this agent's runs", Value: "NAME"},
@@ -8073,7 +8096,7 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
 					Examples: []string{"gregale agent run list", "gregale agent run list --agent pr-triage --state failed"}},
-				{Name: subGet, Short: "Show how a run went and what it used", Positionals: []string{"<run-id>"},
+				{Name: subGet, Short: "Show how a run went, what it used and, when it fans out, its candidates", Positionals: []string{"<run-id>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent run get run_0123"}},
 				{Name: "trace", Short: "Show each step of a run: model calls, tool calls, approvals and state changes", Positionals: []string{"<run-id>"},

@@ -2,6 +2,7 @@ package sched
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -32,6 +33,7 @@ const workflowAgentDeliveryBatch = 50
 type WorkflowAgents interface {
 	AdmitRun(ctx context.Context, a agentstore.Admission) (agentstore.Run, bool, error)
 	UndeliveredWorkflowRunEnds(ctx context.Context, limit int) ([]agentstore.WorkflowRunEnd, error)
+	WorkflowRunFansOut(ctx context.Context, event string) (bool, error)
 }
 
 // WithAgents lets the orchestrator run agent steps. Without it an agent step
@@ -66,7 +68,10 @@ func (o *WorkflowOrchestrator) executeAgentStep(ctx context.Context, run *state.
 			return o.failWorkflowStepBeforeStart(ctx, run, step, spec, nil, message)
 		}
 	}
-	timeout := api.WorkflowAgentStepTimeout(spec)
+	timeout, err := o.agentStepWait(ctx, spec, event)
+	if err != nil {
+		return false, err
+	}
 	evt, deadline, err := o.store.ParkWorkflowEvent(ctx, run.ID, step.StepName, event, timeout)
 	if err != nil {
 		return false, err
@@ -85,6 +90,23 @@ func (o *WorkflowOrchestrator) executeAgentStep(ctx context.Context, run *state.
 		return false, nil
 	}
 	return o.finishAgentStep(ctx, run, step, spec, evt.Payload)
+}
+
+// agentStepWait is how long a step waits for its admitted run. Without a
+// timeout of its own, a step whose run fans out waits longer: the candidates,
+// their tests and the judge run one after the other (ADR-20261224162000).
+func (o *WorkflowOrchestrator) agentStepWait(ctx context.Context, spec api.WorkflowStepSpec, event string) (time.Duration, error) {
+	if spec.Timeout > 0 {
+		return spec.Timeout, nil
+	}
+	fansOut, err := o.agents.WorkflowRunFansOut(ctx, event)
+	if err != nil {
+		return 0, err
+	}
+	if fansOut {
+		return api.WorkflowAgentFanoutStepDefaultTimeout, nil
+	}
+	return api.WorkflowAgentStepTimeout(spec), nil
 }
 
 // admitAgentStepRun renders the step's run request and admits it. Admission
@@ -107,8 +129,9 @@ func (o *WorkflowOrchestrator) admitAgentStepRun(ctx context.Context, run *state
 	_, _, err = o.agents.AdmitRun(ctx, agentstore.Admission{AccountID: account.ID, Agent: spec.Agent, Version: request.Version, DeploymentID: run.DeploymentID,
 		TenantID: run.PlatformTenantID, Trigger: "workflow", DedupeKey: workflowAgentDedupeKey(run.ID, step.StepName, attempt),
 		Prompt: request.Prompt, Inputs: request.Inputs, Checkout: agentCheckout(request.Checkout), GitHub: agentGitHub(request.GitHub), InputUntrusted: request.InputUntrusted, FollowUp: request.FollowUp,
-		Workflow: &agentstore.WorkflowLink{RunID: run.ID, Step: step.StepName, Event: event, Wait: api.WorkflowAgentStepTimeout(spec)},
-		Limits:   agentstore.PlanLimits(account.Plan)})
+		Workflow: &agentstore.WorkflowLink{RunID: run.ID, Step: step.StepName, Event: event, Wait: api.WorkflowAgentStepTimeout(spec),
+			FanoutWait: cmp.Or(spec.Timeout, api.WorkflowAgentFanoutStepDefaultTimeout)},
+		Limits: agentstore.PlanLimits(account.Plan)})
 	if message := agentAdmissionFailure(err); message != "" {
 		return message, nil
 	}

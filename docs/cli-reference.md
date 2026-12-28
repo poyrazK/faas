@@ -6178,7 +6178,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 
 | Flag | Meaning | |
 |---|---|---|
-| `--name <NAME>` | name the session among the account&#39;s open ones; free again once it is closed |  |
+| `--name <NAME>` | name the session among the account&#39;s open ones, free again once it is closed; with --count, NAME-1, NAME-2 and so on |  |
 | `--get-or-create` | with --name: use the open session of that name when there is one |  |
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
 | `--preset <P>` | the harness preset (default codex) |  |
@@ -6642,17 +6642,18 @@ Resume a paused session
 
 Start sessions from a session&#39;s memory and /workspace
 
-`gregale sandbox session fork [--count <N>] [--kind <KIND>] <id>`
+`gregale sandbox session fork [--count <N>] [--name <NAME>] [--kind <KIND>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
+| `--name <NAME>` | name the fork among the account&#39;s open sessions; with --count, NAME-1, NAME-2 and so on |  |
 | `--kind <KIND>` | the forks&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
 
 Examples:
 
 ```sh
-gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
+gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3 --name idea
 ```
 
 #### sandbox session transfer
@@ -25057,7 +25058,41 @@ Spending caps and limits per person apply as on your site.
 
 ### agent run
 
-list · get · trace · approval · approve · deny · steps · rewind
+start · list · get · trace · approval · approve · deny · steps · rewind
+
+#### agent run start
+
+Start a run of a deployed agent and follow it
+
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prompt <TEXT>` | what to do, added to the agent&#39;s prompt |  |
+| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
+| `--checkout <OWNER/REPO@COMMIT>` | GitHub commit the run works on |  |
+| `--github <OWNER/REPO#NUMBER>` | issue or pull request for github_comment deliveries |  |
+| `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
+| `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
+| `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
+| `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `judge` |
+| `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
+| `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
+| `--no-wait` | return once the run is queued |  |
+| `--json` | Print the run and its outputs as JSON |  |
+
+Examples:
+
+```sh
+gregale agent run start fixer --prompt "Fix issue 12"
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+```
+
+With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
+
+Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
+
+--test runs in a machine of its own on a copy of the try&#39;s files, without models or tools.
 
 #### agent run list
 
@@ -25083,7 +25118,7 @@ gregale agent run list --agent pr-triage --state failed
 
 #### agent run get
 
-Show how a run went and what it used
+Show how a run went, what it used and, when it fans out, its candidates
 
 `gregale agent run get [--json] <run-id>`
 

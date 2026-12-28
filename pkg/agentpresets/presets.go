@@ -81,6 +81,22 @@ func All() []Preset {
 	return out
 }
 
+// Reads reports whether a preset reads a base URL for the model provider.
+func Reads(provider string) bool {
+	return slices.ContainsFunc(catalog.Presets, func(p Preset) bool { return p.Models[provider] != "" })
+}
+
+// ReadsOne reports whether a harness that reads the providers in models reads
+// one of those in named.
+func ReadsOne(models, named map[string]string) bool {
+	for provider := range named {
+		if _, ok := models[provider]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // Lookup returns the named preset.
 func Lookup(name string) (Preset, bool) {
 	for _, p := range catalog.Presets {
