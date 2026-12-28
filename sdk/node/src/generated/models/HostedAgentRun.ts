@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
 import type { HostedAgentRunCheckpoints } from './HostedAgentRunCheckpoints.js';
+import type { HostedAgentRunFanout } from './HostedAgentRunFanout.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
 import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
@@ -51,6 +52,14 @@ export type HostedAgentRun = {
    */
   continued_from?: string;
   workspace?: HostedAgentRunWorkspace;
+  fanout?: HostedAgentRunFanout;
+  /**
+   * Set on a run that another run started as part of its fan-out.
+   */
+  fanout_member?: {
+    run_id: string;
+    role: 'candidate' | 'test' | 'judge';
+  };
   /**
    * The step of `continued_from` this run went back to. Absent when it continues from that run's end.
    */
