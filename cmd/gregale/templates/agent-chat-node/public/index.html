@@ -10,7 +10,10 @@
 <header><h1>Support chat</h1><button id="new" type="button">New chat</button></header>
 <main id="log" role="log" aria-live="polite"></main>
 <p id="status" role="status"></p>
+<p id="picked"></p>
 <form id="form">
+<button id="attach" type="button" hidden>Attach</button>
+<input id="files" type="file" multiple hidden>
 <textarea id="input" rows="1" maxlength="8000" placeholder="Write a message" aria-label="Message" required></textarea>
 <button id="stop" type="button" hidden>Stop</button>
 <button id="send" type="submit">Send</button>

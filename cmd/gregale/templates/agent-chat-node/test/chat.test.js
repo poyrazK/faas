@@ -11,7 +11,8 @@ import { createApp } from "../server.js";
 // A small Gregale: conversations with tokens, and scripted streams.
 let calls, gone, streams, replies;
 const api = createServer(async (req, res) => {
-  const body = JSON.parse(Buffer.concat(await req.toArray()).toString() || "null");
+  const raw = Buffer.concat(await req.toArray()).toString();
+  const body = req.headers["content-type"] === "application/octet-stream" ? raw : JSON.parse(raw || "null");
   calls.push({ call: `${req.method} ${req.url}`, auth: req.headers.authorization, body });
   const json = (status, value) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
   const id = req.url.match(/agent-conversations\/([^/]+)/)?.[1];
@@ -184,4 +185,29 @@ test("the site starts without settings", async () => {
   child.kill();
   await exited;
   assert.equal(status, 200);
+});
+
+test("files are uploaded before their message, and read by message and name", async () => {
+  const chat = new Chat({ getAccess: async () => ({ api_url: apiURL, token: "gcv_c1" }), changed() {}, wait: async () => {} });
+  replies = [{ status: 201, body: { id: "f1", name: "a b.txt", size: 2 } }, { status: 202, body: { seq: 1, role: "user", state: "working", content: "look" } },
+    { status: 200, body: { saved: true } }, { status: 422, body: { detail: "the file is empty" } }];
+  await chat.send("look", [new File(["hi"], "a b.txt")]);
+  assert.deepEqual(calls.map((c) => c.call), ["POST /v1/agent-chat/files?name=a%20b.txt", "POST /v1/agent-chat/messages"]);
+  assert.equal(calls[0].body, "hi");
+  assert.deepEqual(calls[1].body.files, ["f1"]);
+  assert.equal(await (await chat.file(2, "out/r#1.csv")).text(), '{"saved":true}');
+  assert.equal(calls[2].call, "GET /v1/agent-chat/messages/2/files/out/r%231.csv");
+  await assert.rejects(chat.send("again", [new File([""], "b")]), /empty/);
+  assert.equal(calls.length, 4); // a refused file stops the message
+});
+
+test("files and a budget are asked for only when they are set", async () => {
+  const other = createServer(createApp({ gregale, password: "demo", files: true, budgetUSD: 2 }));
+  const origin = await listen(other);
+  const res = await fetch(`${origin}/chat/token`, { method: "POST", headers: { origin, ...as("ada") } });
+  assert.equal((await res.json()).files, true);
+  assert.deepEqual(calls[0].body, { input_untrusted: true, ai_budget_millicents: 200_000 });
+  assert.equal(calls[1].body.files, true);
+  other.closeAllConnections();
+  other.close();
 });

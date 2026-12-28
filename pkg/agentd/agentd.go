@@ -509,6 +509,14 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	if len(claim.ConversationFiles) > 0 {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			return a.addConversationFiles(ctx, claim, &req)
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	req.PartialOutputs = a.cfg.PartialOutputs
 	repair := repairCommand(claim, req)
 	if claim.GitHub != nil && a.pullRequests != nil {

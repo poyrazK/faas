@@ -48,10 +48,17 @@ export class Chat {
     this.#closed.abort();
   }
 
-  // send resolves once the message is saved. The same dedupe key on a retry
-  // keeps a lost answer from sending it twice.
-  async send(content) {
-    const body = { content, dedupe_key: crypto.randomUUID() };
+  // send uploads the files (File objects, at most 5) and resolves once the
+  // message is saved. The same dedupe key on a retry keeps a lost answer from
+  // sending it twice.
+  async send(content, files = []) {
+    const ids = [];
+    for (const file of files) {
+      const res = await this.#call("POST", `/files?name=${encodeURIComponent(file.name)}`, file);
+      if (!res.ok) throw await problem(res);
+      ids.push((await res.json()).id);
+    }
+    const body = { content, dedupe_key: crypto.randomUUID(), ...(ids.length && { files: ids }) };
     let res;
     try {
       res = await this.#call("POST", "/messages", body);
@@ -64,6 +71,13 @@ export class Chat {
     // The stream may have been faster, and know more.
     if (!this.messages.has(sent.seq)) this.#put(sent);
     this.changed();
+  }
+
+  // file resolves to the contents of a message's file, as a Blob.
+  async file(seq, name) {
+    const res = await this.#call("GET", `/messages/${seq}/files/${name.split("/").map(encodeURIComponent).join("/")}`);
+    if (!res.ok) throw await problem(res);
+    return res.blob();
   }
 
   async stop() {
@@ -118,12 +132,14 @@ export class Chat {
     this.messages = new Map([...this.messages].sort(([a], [b]) => a - b));
   }
 
+  // body is a Blob to upload, or a value to send as JSON.
   async #call(method, path, body, signal) {
+    const upload = body instanceof Blob;
     for (let renewed = false; ; renewed = true) {
       this.#access ??= await this.getAccess(renewed);
       const { api_url, token } = this.#access;
-      const res = await this.fetch(`${api_url}/v1/agent-chat${path}`, { method, signal, body: body && JSON.stringify(body),
-        headers: { authorization: `Bearer ${token}`, ...(body && { "content-type": "application/json" }) } });
+      const res = await this.fetch(`${api_url}/v1/agent-chat${path}`, { method, signal, body: upload ? body : body && JSON.stringify(body),
+        headers: { authorization: `Bearer ${token}`, ...(body && { "content-type": upload ? "application/octet-stream" : "application/json" }) } });
       if (res.status !== 401 || renewed) return res;
       if (this.#access?.token === token) this.#access = null;
     }

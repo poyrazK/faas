@@ -71,6 +71,7 @@ type conversationFollower struct {
 	w           http.ResponseWriter
 	account, id string
 	browser     bool // show what a browser token may see
+	files       bool // and the names of files
 	// alive says whether the caller may go on; nil means always.
 	alive   func(context.Context) error
 	wake    <-chan struct{} // the conversation has a new message or reply
@@ -142,7 +143,7 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 				break
 			}
 			if f.browser {
-				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m))
+				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m, f.files))
 			} else {
 				writeRunEvent(f.w, m.Seq, "message", messageJSON(m))
 			}

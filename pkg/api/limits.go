@@ -14615,6 +14615,9 @@ var (
 	// it the longest idle one goes on from its transcript.
 	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
 	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+	// AgentConversationFileBytesPerAccount is what an account may store in
+	// files that users sent in conversations (ADR-20261224213000 amendment 6).
+	AgentConversationFileBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
 	// AgentConversationStreamsPerAccount is how many conversations an account
 	// and its users may follow at once on one apid.
 	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
@@ -15047,6 +15050,21 @@ const (
 	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
 	// does. A stream lasts AgentRunEventStreamMaxSec.
 	AgentConversationDraftMaxBytes = 32 << 10
+	// A user may send up to AgentConversationMessageFilesMax files with one
+	// message (ADR-20261224213000 amendment 6). A turn gets those and the
+	// newest earlier ones, at most AgentConversationTurnFilesMax files of
+	// AgentConversationTurnFileBytesMax together: they travel in the run's
+	// start frame, beside AgentRunInputFilesMaxBytes. A conversation stores at
+	// most AgentConversationFilesMax files of AgentConversationFileBytesMax
+	// together, and one that no message took is deleted after
+	// AgentConversationFileUnsentTTLSec.
+	AgentConversationMessageFilesMax  = 5
+	AgentConversationTurnFilesMax     = 40
+	AgentConversationTurnFileBytesMax = 10 << 20
+	AgentConversationFilesMax         = 200
+	AgentConversationFileBytesMax     = 200 << 20
+	AgentConversationFileNameMaxBytes = 200
+	AgentConversationFileUnsentTTLSec = 24 * 3600
 	// The agent's question to the user (amendment 5) has at most
 	// AgentConversationQuestionMaxBytes, and offers up to
 	// AgentConversationChoicesMax answers of AgentConversationChoiceMaxBytes.

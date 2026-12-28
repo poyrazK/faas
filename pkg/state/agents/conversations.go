@@ -66,6 +66,10 @@ type Conversation struct {
 	MessagesMax   int
 	// MessagesSent are the user messages that got a run or still may.
 	MessagesSent int
+	// BudgetMillicents is what the model calls of all turns may cost
+	// together, 0 for no limit, and SpentMillicents what they have cost.
+	BudgetMillicents int64
+	SpentMillicents  int64
 
 	lastRunID string
 	// versionFixed: neither the app's release nor a rollout chose the version.
@@ -86,7 +90,9 @@ type Message struct {
 	OutcomeMessage string
 	ReplyTo        int64 // the message a reply answers
 	Question       *api.AgentConversationQuestion
-	CreatedAt      time.Time
+	// Files are what the user sent, or the reply's output files.
+	Files     []OutputFile
+	CreatedAt time.Time
 }
 
 // State is the message's state as the API names it.
@@ -126,8 +132,10 @@ type NewConversation struct {
 	Inputs    json.RawMessage
 	Checkout  *Checkout
 	Untrusted bool
-	Message   *NewMessage
-	Limits    ConversationLimits
+	// BudgetMillicents limits what all turns' model calls cost; 0: no limit.
+	BudgetMillicents int64
+	Message          *NewMessage
+	Limits           ConversationLimits
 	// Customer is set when the tenant opens the conversation itself.
 	Customer *CustomerChat
 }
@@ -136,6 +144,8 @@ type NewConversation struct {
 type NewMessage struct {
 	Content   string
 	DedupeKey string
+	// Files are the IDs of uploaded files to send along.
+	Files []string
 	// TokenID is the browser token it was sent with. Such a message is
 	// untrusted, and counts against the token.
 	TokenID string
@@ -227,7 +237,7 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	}
 	params := sqlc.InsertAgentConversationParams{AccountID: n.AccountID, AgentID: agent.ID, AgentVersion: int32(version.Version),
 		TenantID: optText(n.TenantID), DedupeKey: optText(n.DedupeKey), Inputs: inputs, InputUntrusted: n.Untrusted, VersionFixed: fixed,
-		RetentionDays: api.AgentConversationRetentionDays}
+		AiBudgetMillicents: optInt8(n.BudgetMillicents), RetentionDays: api.AgentConversationRetentionDays}
 	if n.Customer != nil {
 		params.CustomerStarted, params.CustomerFilesID = true, optText(n.Customer.FilesID)
 	}
@@ -357,6 +367,9 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if c.Messages+pending+2 > api.AgentConversationMessagesMax || (c.OfferRevision != 0 && c.MessagesSent >= c.MessagesMax) {
 		return 0, false, ErrConversationFull
 	}
+	if c.budgetSpent() {
+		return 0, false, ErrConversationBudget
+	}
 	if m.TokenID != "" {
 		if err := s.useToken(ctx, tx, c.ID, m.TokenID); err != nil {
 			return 0, false, err
@@ -374,13 +387,16 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		Content: m.Content, DedupeKey: optText(m.DedupeKey), Untrusted: m.TokenID != ""}); err != nil {
 		return 0, false, fmt.Errorf("insert message: %w", err)
 	}
+	if err := s.attachFiles(ctx, tx, c.ID, seq, m.Files); err != nil {
+		return 0, false, err
+	}
 	if err := s.q.NotifyAgentConversationChanged(ctx, tx, c.ID); err != nil {
 		return 0, false, fmt.Errorf("announce message: %w", err)
 	}
 	if c.RunID != "" || c.Queued > 0 {
 		return seq, false, nil
 	}
-	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: m.TokenID != ""}, limits.Runs)
+	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: m.TokenID != "" || len(m.Files) > 0}, limits.Runs)
 }
 
 // turn is the message a run answers.
@@ -394,6 +410,9 @@ type turn struct {
 func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Conversation, t turn, limits AdmitLimits) error {
 	if !c.AgentActive {
 		return ErrNotFound
+	}
+	if c.budgetSpent() {
+		return ErrConversationBudget
 	}
 	version, err := s.version(ctx, tx, accountID, c.AgentID, c.AgentVersion)
 	if err != nil {
@@ -578,7 +597,8 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
 		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
-		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
+		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed,
+		BudgetMillicents: row.AiBudgetMillicents, SpentMillicents: row.AiSpentMillicents}
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID, c.WaitsApproval = row.LastRunID, row.WaitsApproval
 	}
@@ -634,9 +654,13 @@ func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int
 	}
 	out := make([]Message, 0, len(rows))
 	for _, r := range rows {
+		files, err := messageFiles(r.Files)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, Message{Seq: r.Seq, Role: r.Role, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
 			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time,
-			Question: questionFrom(r.Question)})
+			Question: questionFrom(r.Question), Files: files})
 	}
 	return out, nil
 }
@@ -869,6 +893,8 @@ func refusalCode(err error) string {
 		return "offer_unavailable"
 	case errors.As(err, &limit), errors.Is(err, ErrCustomerDayFull):
 		return "limit_reached"
+	case errors.Is(err, ErrConversationBudget):
+		return "conversation_budget_reached"
 	case errors.As(err, &spendCap):
 		return "spend_cap_reached"
 	case errors.Is(err, ErrNotFound):

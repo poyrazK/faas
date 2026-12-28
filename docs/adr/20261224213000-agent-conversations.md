@@ -204,3 +204,41 @@ A turn looked the same whether the agent worked, waited for its owner or needed 
   without tools writes `question` in `result.json`, which wins. This is separate from
   `gregale_ask_human` (ADR-20261214104700), which asks the agent's owner, not the user.
 
+## Amendment 6 (2026-12-28): files and a budget per conversation
+
+Users could only send text, could not get the files an agent made, and nothing limited
+what one conversation costs in the end.
+
+- **Sending files.** A file is uploaded by itself, as the raw body of
+  `POST …/files?name=`, and a message then names it by ID. apid records the file before it
+  stores the contents under `agents/conversation-files/<account>/<id>`. A message takes a
+  file once, within 24 hours. A conversation starts without files: they are uploaded to
+  one that exists.
+- **What a turn gets.** Every turn gets the files at `/input/files/<seq>/<name>`: its own
+  message's, then the newest earlier ones that fit 10 MiB together, at most 40. The prompt
+  names their paths. They travel in the run's start frame, with an allowance beside the
+  2 MiB of other inputs, because the VM's one input drive already holds the workspace the
+  turn continues. agentd checks each digest; a file that is gone or changed fails the turn
+  with `files_unavailable`.
+- **Trust.** What a file says is untrusted. A turn whose message has files starts tainted
+  (ADR-20261027090016), and so does every later one.
+- **Files from the agent.** A reply lists its run's output files. Both kinds are read at
+  `…/messages/{seq}/files/{name}`, always as an attachment.
+- **Pages.** A browser token sends and reads files only when it was made with `files`. It
+  gets a reply's files only when the turn succeeded.
+- **Cleanup.** The rows have no foreign keys: agentd deletes the object first and the row
+  after it, when the conversation is gone, when no message took the file, or when its
+  upload never ended.
+- **Budget.** `ai_budget_millicents` limits what the model calls of all turns cost
+  together. A turn gets what is left as its own cap, if that is lower, and ends with
+  `budget_exhausted` there. A spent budget refuses new messages, and fails one that waits
+  with `conversation_budget_reached`. The owner can raise it, or remove it with 0. The
+  limit covers the turns' model calls, not their compute, and a call that is under way may
+  pass it as it may pass a run's cap.
+- **Customers of a sold agent** (ADR-20261222164500) send files through their own path;
+  their conversations refuse these.
+
+The limits are `AgentConversationMessageFilesMax` and those after it in
+`pkg/api/limits.go`. `agent_conversation_files` switches sending on. The start message is
+now larger than gRPC's default of 4 MiB, and an older guest refuses the files, so turn it
+on only when every agentd, schedd, vmmd and agent guest runs this release.
