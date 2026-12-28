@@ -81,6 +81,9 @@ const (
 	// api.CustomerOutreachInterval, or this trigger's within
 	// api.CustomerOutreachTriggerInterval.
 	CustomerOutreachBlockTooSoon CustomerOutreachBlock = "too_soon"
+	// CustomerOutreachBlockFailed: this trigger's message failed within
+	// api.CustomerOutreachFailedPause and no new key was saved since.
+	CustomerOutreachBlockFailed CustomerOutreachBlock = "failed"
 )
 
 // CustomerOutreachSetting is one trigger's mode and the owner's text; an
@@ -398,6 +401,8 @@ func (s *PgStore) CreateCustomerOutreach(ctx context.Context, d CustomerOutreach
 			block = CustomerOutreachBlockOpen
 		case blocks.Recent || blocks.TriggerRecent:
 			block = CustomerOutreachBlockTooSoon
+		case blocks.FailedRecent:
+			block = CustomerOutreachBlockFailed
 		}
 		if block != "" {
 			return nil
@@ -696,7 +701,8 @@ func outreachMode(ctx context.Context, tx pgx.Tx, account pgtype.UUID, trigger s
 func outreachBlocks(ctx context.Context, tx pgx.Tx, tenant, message pgtype.UUID, trigger string, now time.Time) (sqlc.GetCustomerOutreachBlocksRow, error) {
 	return sqlc.New().GetCustomerOutreachBlocks(ctx, tx, sqlc.GetCustomerOutreachBlocksParams{TenantID: tenant, MessageID: message, Trigger: trigger,
 		RecentSince:  issueTime(now.Add(-api.CustomerOutreachInterval).UTC()),
-		TriggerSince: issueTime(now.Add(-api.CustomerOutreachTriggerInterval).UTC())})
+		TriggerSince: issueTime(now.Add(-api.CustomerOutreachTriggerInterval).UTC()),
+		FailedSince:  issueTime(now.Add(-api.CustomerOutreachFailedPause).UTC())})
 }
 
 func outreachStop(ctx context.Context, db sqlc.DBTX, tokenSHA256 []byte) (CustomerOutreachStop, error) {

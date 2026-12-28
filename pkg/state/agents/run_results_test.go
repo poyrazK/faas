@@ -217,6 +217,24 @@ func TestBudgetStopIsNamed(t *testing.T) {
 			t.Errorf("%s: %s %q %q", name, run.State, run.OutcomeCode, run.OutcomeMessage)
 		}
 	}
+	// adr: 20261225073835 — a mission's refusal is named by what was recorded,
+	// not by the state the mission has now.
+	for refusal, want := range map[string][2]string{
+		"mission_budget_reached":        {api.AgentOutcomeBudgetExhausted, "the mission this run works for reached its budget"},
+		"mission_closed":                {api.AgentOutcomeMissionClosed, "the mission this run works for has ended"},
+		"tagged_mission_budget_reached": {api.AgentOutcomeBudgetExhausted, "the mission named in the call's tag reached its budget"},
+		"tagged_mission_closed":         {api.AgentOutcomeMissionClosed, "the mission named in the call's tag has ended"},
+	} {
+		run := endRun(t, s, agents.Admission{AIBudgetMillicents: 200_000}, func(c agents.Claim) {
+			spend(t, pool, c.RunID, true)
+			if _, err := pool.Exec(context.Background(), `UPDATE agent_run_ai_spend SET mission_refusal=$2 WHERE run_id=$1`, c.RunID, refusal); err != nil {
+				t.Fatal(err)
+			}
+		}, agents.Finish{State: agents.StateFailed})
+		if run.OutcomeCode != want[0] || !strings.Contains(run.OutcomeMessage, want[1]) || strings.Contains(run.OutcomeMessage, "spend cap") {
+			t.Errorf("%s: %q %q", refusal, run.OutcomeCode, run.OutcomeMessage)
+		}
+	}
 	// A kept workspace can be continued with a larger budget.
 	run := endRun(t, s, agents.Admission{Agent: "keeper", AIBudgetMillicents: 200_000}, func(c agents.Claim) {
 		spend(t, pool, c.RunID, true)

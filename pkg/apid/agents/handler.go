@@ -83,6 +83,10 @@ type Handler struct {
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
+	// IssueFixGitHub reads and writes the repositories of issue fixes; nil:
+	// their diffs and pull requests are unavailable (issue_fixes.go).
+	IssueFixGitHub *IssueFixGitHub
+	fixSlots       issueFixSlots
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
 	// InProductionRelease reports whether that app's buckets are in the
@@ -129,6 +133,10 @@ type Handler struct {
 	// workspaces and its runs continue one (the agent_run_workspaces
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
+	// CheckOffer checks the offer block of an agent a deployment declares;
+	// nil refuses the block. deployed holds every declared agent, with nil for
+	// one that has no block.
+	CheckOffer func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem)
 	// MemoryEnabled reports whether the account's versions may remember
 	// facts between runs (the agent_memory platform flag).
 	MemoryEnabled func(acct state.Account) bool
@@ -533,6 +541,21 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// TraceRun reads a run with its usage, for an export of its trace.
+func (h *Handler) TraceRun(ctx context.Context, accountID, runID string) (api.AgentRun, error) {
+	run, err := h.Store.Run(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	totals, err := h.Store.RunTotals(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	out := runJSON(run)
+	out.Usage = usageJSON(totals)
+	return out, nil
+}
+
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's
 // result.json, output file manifest and log tail (ADR-20261027090010 §8). A run still
 // in progress has none yet; one that ended without any returns empty
@@ -738,6 +761,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.As(err, &customerKey):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Customer model key required",
 			"the agent runs on the customer's own model key, and the tenant has stored none for "+strings.Join(customerKey.Providers, ", "))
+	case errors.Is(err, agentstore.ErrOfferConnection):
+		return api.ErrValidation("the offer's connections may name only providers the agent's own connections use")
 	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
 			"the agent is offered on the customer's own model key, but this version names no model integration, or one that is not on the provider's own API")

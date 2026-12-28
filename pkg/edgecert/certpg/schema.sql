@@ -14,7 +14,7 @@ CREATE TABLE edge_tls_certificates (
     issued_at   timestamptz NOT NULL DEFAULT now() CHECK (isfinite(issued_at))
 );
 CREATE INDEX edge_tls_certificates_names_not_after ON edge_tls_certificates (names, not_after DESC);
--- Projection of migration 20261227160004100 (sandbox preview domains).
+-- Projection of migration 20261228004107100 (sandbox preview domains).
 CREATE TABLE sandbox_preview_domains (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,

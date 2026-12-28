@@ -121,7 +121,8 @@ func TestSessionNamesConnectorServices(t *testing.T) {
 		{"tenant", &state.APIKey{PlatformTenantID: "tenant", Scopes: []string{api.ScopeAdmin}}, true, http.StatusForbidden},
 	} {
 		f := newFixture(t)
-		f.h.PrivateApps, f.h.Connectors = true, tc.on
+		// PrivateTenants opens apps to tenants' sessions, never a connector.
+		f.h.PrivateApps, f.h.PrivateTenants, f.h.Connectors = true, true, tc.on
 		status, problem, _ := f.createAs(tc.key, body)
 		if status != tc.status {
 			t.Errorf("%s: got %d %+v", tc.name, status, problem)

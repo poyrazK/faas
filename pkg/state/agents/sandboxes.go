@@ -196,6 +196,9 @@ type SandboxAdmission struct {
 	Private *api.SandboxPrivate
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
+	// ReadableOrgApps are the ids of the organizations' apps in Private that the
+	// caller may read, as apid checked (ADR-20261225075804 §3).
+	ReadableOrgApps []string
 	// TemplatePin is the template revision read by the admitting control plane.
 	TemplatePin *SandboxTemplatePin
 	// EgressProxyID is the customer egress proxy a web session leaves
@@ -403,9 +406,11 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	callsApps := a.Private != nil && (len(a.Private.Apps) > 0 || len(a.Private.Connectors) > 0)
-	requiresAppRead := a.CLIApp != "" || callsApps
-	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
+	sharesApps := a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0
+	// A platform tenant's session never reaches the customer's own network.
+	usesConnector := a.Private != nil && len(a.Private.Connectors) > 0
+	requiresAppRead := a.CLIApp != "" || sharesApps || usesConnector
+	if (a.CLIApp != "" || usesConnector) && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
 		return "", ErrSandboxCLIApp
 	}
 	if a.CLIApp != "" {
@@ -418,13 +423,18 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 	}
 	if a.WorkspaceSnapshotID != "" {
-		protected, err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID)
+		protected, forTenant, err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID)
 		if err != nil {
 			return "", err
 		}
+		// A protected snapshot is the account's own, or also the tenant's
+		// whose session saved it.
+		if protected && a.TenantID != "" && a.TenantID != forTenant {
+			return "", ErrSandboxAppReadRequired
+		}
 		requiresAppRead = requiresAppRead || protected
 	}
-	if requiresAppRead && (!a.AppReadAllowed || a.TenantID != "") {
+	if requiresAppRead && !a.AppReadAllowed {
 		return "", ErrSandboxAppReadRequired
 	}
 	if build := a.TemplateBuild; build != nil {

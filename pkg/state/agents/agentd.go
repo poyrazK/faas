@@ -63,9 +63,11 @@ type Claim struct {
 	GitHub *GitHubTarget
 	// Trigger is what started the run.
 	Trigger string
-	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
-	// these or a checkout.
-	Source *RunSource
+	// Source is a dev run's working files (ADR-20261223120000 §7), or the
+	// files a customer sent along, which CustomerFiles names. A run has these
+	// or a checkout.
+	Source        *RunSource
+	CustomerFiles []SentFile
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -96,6 +98,9 @@ type Claim struct {
 	// Deliveries what a succeeded run delivers (ADR-20261224190100).
 	ResultSchema json.RawMessage
 	Deliveries   []Delivery
+	// FixesIssue is a run whose changes to its checkout are the fix of an
+	// issue (ADR-20261226173000).
+	FixesIssue bool
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
@@ -547,14 +552,7 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	// Only a succeeded run delivers its result (ADR-20261027090010 §8); any other end
 	// is announced with its state and outcome alone.
 	if run.State == StateSucceeded {
-		if len(out.Result) > 0 && len(out.Result) <= api.AgentRunWebhookResultMaxBytes {
-			payload.Result = out.Result
-		} else if len(out.Result) > 0 {
-			payload.ResultOmitted = true
-		}
-		for _, file := range out.Files {
-			payload.Files = append(payload.Files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
-		}
+		payload.Result, payload.ResultOmitted, payload.Files = announcedOutputs(out)
 	}
 	if payload.Deliveries, err = s.runDeliveries(ctx, tx, accountID, runID); err != nil {
 		return err
@@ -567,7 +565,19 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
 	}
-	return nil
+	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
+}
+
+// announcedOutputs is what an event holds of a run's outputs. A result too
+// large for one is left out, and omitted says so.
+func announcedOutputs(out Outputs) (result json.RawMessage, omitted bool, files []api.AgentOutputFile) {
+	if omitted = len(out.Result) > api.AgentRunWebhookResultMaxBytes; !omitted && len(out.Result) > 0 {
+		result = out.Result
+	}
+	for _, file := range out.Files {
+		files = append(files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
+	}
+	return result, omitted, files
 }
 
 // Reasons a run's attempt was lost (ADR-20261224110000).
@@ -746,7 +756,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}
@@ -759,6 +769,10 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	}
 	if row.SourceSha256.Valid {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
+	var err error
+	if c.CustomerFiles, err = sentFiles(row.CustomerFiles); err != nil {
+		return Claim{}, err
 	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String

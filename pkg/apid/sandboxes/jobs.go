@@ -389,6 +389,7 @@ func (h *Handler) rerunJob(r *http.Request, acct state.Account, origin, key stri
 	input.WorkflowRunID = ""
 	input.RerunOf = original.ID
 	input.WorkspaceSource = nil
+	input.GitHubEvent = rerunGitHubEvent(&original)
 	if input.SnapshotID == "" {
 		checkout := original.Progress.Checkout
 		if checkout == nil || !canonicalSandboxSHA(checkout.CommitSHA) {

@@ -728,6 +728,8 @@ func run(args []string) (status int) {
 		return cmdSandboxEgressAddresses(args[1:])
 	case "sandbox-dev":
 		return cmdSandboxDev(args[1:])
+	case "sandbox-handoff":
+		return cmdSandboxHandoff(args[1:])
 	case "sandbox-sdk":
 		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":

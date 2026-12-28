@@ -77,6 +77,17 @@ var pageRoutes = []pageRoute{
 	{http.MethodPost, "/agents/{agent}/schedules", api.ScopePlatformTenantAgentsRun, (*Service).CreateSelfSchedule},
 	{http.MethodPut, "/agent-schedules/{id}", api.ScopePlatformTenantAgentsRun, (*Service).UpdateSelfSchedule},
 	{http.MethodDelete, "/agent-schedules/{id}", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfSchedule},
+	{http.MethodPost, "/agents/{agent}/files", api.ScopePlatformTenantAgentsRun, (*Service).UploadSelfFiles},
+	{http.MethodPost, "/agents/{agent}/conversations", api.ScopePlatformTenantAgentsRun, (*Service).CreateSelfConversation},
+	{http.MethodGet, "/agent-conversations", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfConversations},
+	{http.MethodGet, "/agent-conversations/{id}", api.ScopePlatformTenantAgentsRead, (*Service).GetSelfConversation},
+	{http.MethodDelete, "/agent-conversations/{id}", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfConversation},
+	{http.MethodGet, "/agent-conversations/{id}/messages", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfMessages},
+	{http.MethodPost, "/agent-conversations/{id}/messages", api.ScopePlatformTenantAgentsRun, (*Service).SendSelfMessage},
+	{http.MethodPost, "/agent-conversations/{id}/stop", api.ScopePlatformTenantAgentsRun, (*Service).StopSelfConversation},
+	{http.MethodGet, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).GetSelfWebhook},
+	{http.MethodPut, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfWebhook},
+	{http.MethodDelete, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfWebhook},
 	// What follows needs a browser or this page, so a tenant token has none
 	// of it.
 	{http.MethodGet, "/agent-connections", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfConnections},
@@ -96,6 +107,8 @@ type pages struct {
 	turns pageLimiter
 	// connects counts sign-ins at providers per tenant.
 	connects pageLimiter
+	// uploads counts uploads per tenant.
+	uploads pageLimiter
 }
 
 // pageLimiter limits link opens per client address, and calls per session.

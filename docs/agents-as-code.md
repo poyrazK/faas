@@ -70,6 +70,7 @@ If the repository has only agents, and no app to serve, add
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
     keep_workspace: true              # keep the files, so a run can continue
+    checkpoints: true                 # and go back to any step; preset agents only
 ```
 
 The agent sees only the connection tools you list. An integration is named, not
@@ -295,6 +296,12 @@ gregale agent rollout rollback pr-triage   # all runs to the old version
   count.
 - An agent's first version, and a version that took all runs before, take all
   runs at once.
+
+## Sell the agent
+
+An `offer` block sells the agent to your [platform tenants](platform-tenants.md)
+at a price you set. See [Sell an agent to your
+customers](sell-agents.md#keep-the-offer-in-your-repository).
 
 ## Check the result
 

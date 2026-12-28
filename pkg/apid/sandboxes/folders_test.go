@@ -165,6 +165,10 @@ func TestMountFolderRefusals(t *testing.T) {
 		{"snapshot still saving", mountBody, func(f *fixture) { f.store.snapshots[0].State = "pending" }, http.StatusNotFound, api.CodeSandboxSnapshotNotFound},
 		{"another account's snapshot", mountBody, func(f *fixture) { f.store.snapshots[0].AccountID = tenant }, http.StatusNotFound, api.CodeSandboxSnapshotNotFound},
 		{"protected snapshot", mountBody, func(f *fixture) { f.store.snapshots[0].RequiresAppRead = true }, http.StatusForbidden, ""},
+		{"the account's protected snapshot in a tenant's session", mountBody, func(f *fixture) {
+			f.store.snapshots[0].RequiresAppRead = true
+			f.store.sessions[0].RequiresAppRead, f.store.sessions[0].TenantID = true, tenant
+		}, http.StatusForbidden, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f, guest, id := folderFixture(t)
