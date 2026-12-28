@@ -1251,7 +1251,7 @@ BEGIN
     VALUES (p_account_id, 1)
     ON CONFLICT (account_id) DO UPDATE
        SET last_index = c.last_index + 1
-     WHERE c.last_index < 65534
+     WHERE c.last_index < 32767
     RETURNING c.last_index INTO next_index;
     IF next_index IS NOT NULL THEN
         RETURN next_index;
@@ -1262,7 +1262,7 @@ BEGIN
     PERFORM 1 FROM app_service_address_cursors WHERE account_id = p_account_id FOR UPDATE;
     SELECT s.i
       INTO next_index
-      FROM generate_series(1, 65534) AS s(i)
+      FROM generate_series(1, 32767) AS s(i)
      WHERE NOT EXISTS (
             SELECT 1
               FROM apps a
@@ -81114,6 +81114,7 @@ CREATE TABLE public.sandbox_browser_profiles (
     expiry_notice_at timestamp with time zone,
     expiry_mail_after timestamp with time zone,
     expiry_mailed_at timestamp with time zone,
+    app_read_tenant_id uuid,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
@@ -82279,6 +82280,33 @@ CREATE TABLE public.sandbox_private_apps (
     issuer_key_id uuid,
     issued_by_account_session boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_private_apps_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
+);
+
+
+--
+-- Name: sandbox_private_caller_cursors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_caller_cursors (
+    app_id uuid NOT NULL,
+    last_index integer NOT NULL,
+    CONSTRAINT sandbox_private_caller_cursors_last_index_check CHECK (((last_index >= 32768) AND (last_index <= 65534)))
+);
+
+
+--
+-- Name: sandbox_private_callers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_callers (
+    sandbox_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    address_index integer NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_callers_address_index_check CHECK (((address_index >= 32768) AND (address_index <= 65534))),
+    CONSTRAINT sandbox_private_callers_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
 );
 
 
@@ -83533,6 +83561,7 @@ CREATE TABLE public.sandbox_workspace_snapshots (
     ready_at timestamp with time zone,
     requires_app_read boolean DEFAULT false NOT NULL,
     unpacked_bytes bigint,
+    app_read_tenant_id uuid,
     CONSTRAINT sandbox_workspace_snapshots_check CHECK (((bytes IS NULL) OR ((bytes >= 0) AND (bytes <= reserved_bytes)))),
     CONSTRAINT sandbox_workspace_snapshots_ready_check CHECK (((state = 'ready'::text) = ((ready_at IS NOT NULL) AND (bytes IS NOT NULL) AND (sha256 IS NOT NULL)))),
     CONSTRAINT sandbox_workspace_snapshots_reserved_bytes_check CHECK ((reserved_bytes > 0)),
@@ -105827,6 +105856,22 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 
 --
+-- Name: sandbox_private_caller_cursors sandbox_private_caller_cursors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_caller_cursors
+    ADD CONSTRAINT sandbox_private_caller_cursors_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_pkey PRIMARY KEY (sandbox_id, app_id, environment);
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123508,6 +123553,13 @@ CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports U
 --
 
 CREATE INDEX sandbox_private_apps_app_idx ON public.sandbox_private_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_private_callers_address_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_private_callers USING btree (app_id, address_index);
 
 
 --
@@ -156853,6 +156905,30 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 ALTER TABLE ONLY public.sandbox_private_apps
     ADD CONSTRAINT sandbox_private_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_caller_cursors sandbox_private_caller_cursors_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_caller_cursors
+    ADD CONSTRAINT sandbox_private_caller_cursors_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
