@@ -14461,6 +14461,9 @@ var (
 	SandboxVolumeMaxGB     = [4]int{0, 10, 50, 200}
 	SandboxVolumeDefaultGB = 10
 	SandboxVolumeBackupSec = 600
+	// SandboxVolumeBackupMinSec is the shortest interval an operator may set
+	// instead (FAAS_SANDBOX_VOLUME_BACKUP_SEC, ADR-20261227150000 §2).
+	SandboxVolumeBackupMinSec = 60
 	// SandboxPersistentRAMMBMax and SandboxPersistentVCPUMax are a persistent
 	// session's largest shape (§5); larger ones (32 GB, 16 vCPU) are by
 	// contract.

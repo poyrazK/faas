@@ -52,6 +52,10 @@ type SandboxVolumes struct {
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+
+	// loader restores volumes on demand (EnableLoads); nil restores them
+	// whole.
+	loader *volumeLoader
 }
 
 // NewSandboxVolumes keeps volumes under root.
@@ -201,11 +205,27 @@ func (v *SandboxVolumes) Remove(accountID, sandboxID string) error {
 	}
 	unlock := v.lockVolume(path)
 	defer unlock()
+	return v.removeVolumeFiles(path)
+}
+
+// removeVolumeFiles ends the volume's load and deletes the volume and what
+// the node keeps beside it. The volume goes before the record that it lacks
+// data, so a crash between the two leaves nothing that reads as whole.
+func (v *SandboxVolumes) removeVolumeFiles(path string) error {
+	v.loader.stop(path)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("fcvm: remove sandbox volume: %w", err)
 	}
 	v.dropBackupBase(path)
+	v.dropLoadRecord(path)
 	return nil
+}
+
+func (v *SandboxVolumes) dropLoadRecord(path string) {
+	_ = os.Remove(path + volumeLoadingManifestSuffix)
+	_ = os.Remove(path + volumeLoadingTakenSuffix)
+	_ = os.Remove(path + volumeLoadingSuffix)
+	_ = os.Remove(path + volumeLoadedSuffix)
 }
 
 // RemovePrefixed deletes every account's volume file whose name starts with
@@ -234,6 +254,7 @@ func (v *SandboxVolumes) RemovePrefixed(prefix string) (int, error) {
 		volume := strings.HasSuffix(path, ".ext4")
 		if volume {
 			unlock := v.lockVolume(path)
+			v.loader.stop(path)
 			err = os.Remove(path)
 			unlock()
 		} else {
@@ -285,7 +306,13 @@ func (v *SandboxVolumes) ReplayJournal(ctx context.Context, accountID, sandboxID
 	if err != nil {
 		return err
 	}
-	if out, err := v.run(ctx, "e2fsck", "-p", "-f", path); err != nil {
+	args := []string{"-p", "-f", path}
+	if v.Loading(accountID, sandboxID) {
+		// A full check reads the metadata of the whole volume, which would
+		// be downloaded first. The journal alone makes it consistent.
+		args = []string{"-p", "-E", "journal_only", path}
+	}
+	if out, err := v.run(ctx, "e2fsck", args...); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 			return fmt.Errorf("fcvm: replay sandbox volume journal: %w: %s", err, out)

@@ -48,6 +48,12 @@ class FakeGregale {
       ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z' } : {}),
     };
   }
+  /** A get_or_create that finds an open session. */
+  reused = false;
+  labels: Record<string, string> = {};
+  /** Runs before each read of the session, as a second client acting meanwhile. */
+  onRead?: () => void;
+  refuseHydrate = false;
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -130,7 +136,7 @@ class FakeGregale {
     if (control && method === 'POST' && path === '/v1/sandboxes') {
       this.created = JSON.parse(text);
       if (this.created?.kind) this.kind = String(this.created.kind);
-      return json(201, this.view());
+      return json(this.reused ? 200 : 201, { ...this.view(), ...(this.reused ? { reused: true } : {}) });
     }
     if (control && method === 'POST' && path === `${base}/runs`) {
       this.runRequest = JSON.parse(text);
@@ -231,7 +237,9 @@ class FakeGregale {
       this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
       return json(202, this.view());
     }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints/warm') return json(200, this.checkpointView('ready'));
     if (control && method === 'GET' && path === base) {
+      this.onRead?.();
       this.reads++;
       if (this.state === 'queued') this.state = 'starting';
       else if (this.state === 'starting' || this.state === 'resuming') this.state = 'ready';
@@ -378,6 +386,7 @@ class FakeGregale {
         });
       }
       case 'POST /workspace:hydrate':
+        if (this.refuseHydrate) return json(507, { code: 'sandbox_disk_full', status: 507 });
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
     }
@@ -417,7 +426,7 @@ class FakeGregale {
       ram_mb: 1024,
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
-      labels: {},
+      labels: this.labels,
       ...(this.outcome ? { outcome: this.outcome } : {}),
       // As apid: every live session's read mints a token; a paused one's
       // names no VM, and a call with it resumes the session.
@@ -503,6 +512,81 @@ test('createMany creates a batch in one request', async () => {
   fake.refuseBatch = true;
   await assert.rejects(client.createMany(3), /AgentRunQueuedPerAccount|limit/i);
   assert.equal(fake.deleted, 0);
+});
+
+// adr: 20261224200000 amendment 2 — getOrCreate builds a new session's
+// workspace, returns an open one as it is, and deletes only one it started.
+test('getOrCreate', async () => {
+  const manifest = new Manifest({ entries: { 'README.md': { type: 'file', content: 'hello' } }, environment: { MODE: 'ci' } });
+  const made = setup();
+  const first = await made.client.getOrCreate('triage', { manifest, options: { kind: 'persistent' } });
+  assert.equal(made.fake.created?.name, 'triage');
+  assert.equal(made.fake.created?.get_or_create, true);
+  assert.equal(made.fake.hydrated.length, 1);
+  assert.equal(first.state.workspaceReady, true);
+  const setup1 = (made.fake.created?.labels as Record<string, string>)['gregale-workspace']!;
+  assert.equal(new TextDecoder().decode(made.fake.files.get('.gregale-workspace')), setup1);
+
+  const found = setup();
+  found.fake.reused = true;
+  found.fake.state = 'paused';
+  const again = await found.client.getOrCreate('triage', { manifest });
+  assert.deepEqual(found.fake.controls, ['/resume']);
+  assert.equal(found.fake.hydrated.length, 0, 'an open session keeps its files');
+  assert.equal(again.state.workspaceReady, true);
+  assert.deepEqual(again.state.environment, { MODE: 'ci' });
+
+  // A failed start deletes only a session no other call can be using: one
+  // this call started and has not finished filling.
+  for (const [reused, args, deleted] of [[true, { manifest }, 0], [false, undefined, 0], [false, { manifest }, 1]] as const) {
+    const broken = setup();
+    broken.fake.reused = reused;
+    broken.fake.state = 'failed';
+    await assert.rejects(broken.client.getOrCreate('triage', args));
+    assert.equal(broken.fake.deleted, deleted);
+  }
+  const unfilled = setup();
+  unfilled.fake.refuseHydrate = true;
+  await assert.rejects(unfilled.client.getOrCreate('triage', { manifest }));
+  assert.equal(unfilled.fake.deleted, 1);
+  assert.equal(unfilled.fake.files.has('.gregale-workspace'), false);
+  const labelled = setup();
+  await labelled.client.getOrCreate('triage', { manifest, options: { checkpoint: 'warm' } });
+  assert.equal((labelled.fake.created?.labels as Record<string, string>).team, 'a', "the checkpoint's labels are kept");
+  const warm = setup();
+  await warm.client.getOrCreate('triage', { options: { checkpoint: 'warm' } });
+  assert.deepEqual(warm.fake.created, { checkpoint: 'warm', name: 'triage', get_or_create: true });
+  await assert.rejects(made.client.getOrCreate(''), /needs a name/);
+});
+
+// adr: 20261224200000 amendment 2 — a second getOrCreate waits for the first
+// to fill the workspace, and never returns a half-filled one.
+test('getOrCreate waits for the workspace another call fills', async () => {
+  const text = (s: string) => new TextEncoder().encode(s);
+  const { fake, client } = setup();
+  fake.reused = true;
+  fake.labels = { 'gregale-workspace': 'aa' };
+  // A checkpoint's or snapshot's own file is another setup's.
+  fake.files.set('.gregale-workspace', text('old'));
+  fake.onRead = () => {
+    if (fake.reads === 5) fake.files.set('.gregale-workspace', text('aa'));
+  };
+  await client.getOrCreate('triage');
+  assert.ok(fake.reads >= 5, `returned after ${fake.reads} reads`);
+
+  const gone = setup();
+  gone.fake.reused = true;
+  gone.fake.labels = { 'gregale-workspace': 'aa' };
+  gone.fake.onRead = () => {
+    if (gone.fake.reads === 4) gone.fake.state = 'closed';
+  };
+  await assert.rejects(gone.client.getOrCreate('triage'), /is closed/);
+
+  const stuck = setup();
+  stuck.fake.reused = true;
+  stuck.fake.labels = { 'gregale-workspace': 'aa' };
+  await assert.rejects(stuck.client.getOrCreate('triage', { options: { readyTimeoutMs: 600 } }), /still being filled/);
+  assert.equal(stuck.fake.deleted, 0);
 });
 
 test('unsupported manifests fail before a session is created', async () => {
@@ -1144,9 +1228,9 @@ test('checkpoints save a session and start sessions from it', async () => {
   await client.create({ options: { volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro', version: 'v2' }] } });
   assert.deepEqual((fake.created as Record<string, unknown> | undefined)?.volumes, [{ volume: 'data', mount_path: '/data', mode: 'ro', version: 'v2' }]);
 
-  const started = await client.startCheckpoint('warm', { count: 2, labels: { eval: 'run-1' } });
+  const started = await client.startCheckpoint('warm', { count: 2, name: 'run', labels: { eval: 'run-1' } });
   assert.equal(started.length, 2);
-  assert.deepEqual(fake.checkpointStart, { count: 2, labels: { eval: 'run-1' } });
+  assert.deepEqual(fake.checkpointStart, { count: 2, name: 'run', labels: { eval: 'run-1' } });
   assert.ok(started.every((s) => s.state.workspaceReady));
   await assert.rejects(client.startCheckpoint('warm', { count: 0 }), /count must be/);
 

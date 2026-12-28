@@ -272,6 +272,15 @@ type SandboxForked struct {
 	// SessionEnvChecked: vmmd found the session's environment empty, as
 	// RequireNoSessionEnv asked (ADR-20261209094558 §1.2).
 	SessionEnvChecked bool
+	// NamedVersions are the versions taken of the named volumes the session
+	// writes (ADR-20261227150000 §4).
+	NamedVersions []SandboxForkVolumeVersion
+}
+
+// SandboxForkVolumeVersion is a fork capture's version of a named volume.
+type SandboxForkVolumeVersion struct {
+	VolumeID  string
+	VersionID string
 }
 
 // SandboxPaused is vmmd's answer to a pause: the published capture.
@@ -1296,10 +1305,14 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Forked != nil {
 				f := event.GetForked()
 				s := f.GetSnapshot()
+				var named []SandboxForkVolumeVersion
+				for _, v := range f.GetNamedVersions() {
+					named = append(named, SandboxForkVolumeVersion{VolumeID: v.GetVolumeId(), VersionID: v.GetVersionId()})
+				}
 				err = hooks.Forked(ctx, SandboxForked{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: f.GetVmstateBytes(), ForkMs: f.GetForkMs(), HasBacking: f.GetHasBacking(),
-					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked()})
+					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked(), NamedVersions: named})
 			}
 		case event.GetForkRefused() != nil:
 			if hooks.ForkRefused != nil {

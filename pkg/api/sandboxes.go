@@ -1175,6 +1175,10 @@ func SandboxUsageEstimateMillicents(billableMBMillis, rate int64) int64 {
 // the forks' kind, ephemeral when empty; Labels are theirs, the source's
 // when nil.
 type ForkSandboxRequest struct {
+	// Name names the sessions among the account's open ones: Name itself for
+	// one, Name-1, Name-2 and so on for several. One taken name refuses the
+	// request (ADR-20261224200000 amendment 2).
+	Name   string            `json:"name,omitempty"`
 	Count  int               `json:"count,omitempty"`
 	Kind   string            `json:"kind,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
@@ -1183,7 +1187,8 @@ type ForkSandboxRequest struct {
 // CreateSandboxesRequest starts Count sessions alike in one call
 // (ADR-20261027090013 item 16): every field but Count is a create's, and
 // Count is 1-SandboxBatchCreateMax. The batch is admitted whole or not at
-// all.
+// all. A Name is the sessions' as ForkSandboxRequest's is; GetOrCreate is
+// refused.
 type CreateSandboxesRequest struct {
 	CreateSandboxRequest
 	Count int `json:"count"`
