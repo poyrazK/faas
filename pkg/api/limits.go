@@ -13537,6 +13537,17 @@ const (
 	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
 	// seller.
 	AgentCustomerPageSellerNameMaxChars = 100
+	// ADR-20261227203000 §4: free runs cost the seller, so its public page
+	// bounds who gets them. The mail limits per address and per seller are
+	// counted in the database; the seller's counts only new addresses.
+	AgentPublicReadsPerIPPerMinute   = 60
+	AgentSignupMailsPerIPPerHour     = 5
+	AgentSignupMailsPerAddressPerDay = 5
+	AgentSignupMailsPerSellerPerDay  = 500
+	AgentSignupLinkTTLSec            = 15 * 60
+	// AgentSignupsPerDay...: new customers a page takes in one UTC day.
+	AgentSignupsPerDayDefault = 50
+	AgentSignupsPerDayMax     = 1000
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers
