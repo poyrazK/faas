@@ -6362,6 +6362,7 @@ var cliCommands = []cliCommand{
 				{Name: "identity", Short: "let processes in the session mint OIDC tokens for this identity name", Value: "NAME"},
 				{Name: "private-app", Short: "let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable)", Value: "APP[@ENV]", Repeatable: true},
 				{Name: "private-caller", Short: "let this app connect to the session at SESSION_ID.sandbox.internal, on any TCP port (repeatable)", Value: "APP[@ENV]", Repeatable: true},
+				{Name: "connector", Short: "let the session reach these services of a connector at SERVICE.NAME.connector.internal (repeatable)", Value: "NAME:SERVICE[,SERVICE]", Repeatable: true},
 				{Name: "private-group", Short: "join the sessions of this group; each reaches the others at NAME.sandbox.internal", Value: "GROUP"},
 				{Name: "private-name", Short: "with --private-group: this session's name in the group", Value: "NAME"},
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
@@ -6398,6 +6399,7 @@ var cliCommands = []cliCommand{
 				"gregale sandbox session create --private-app orders@staging",
 				"gregale sandbox session create --private-caller orders",
 				"gregale sandbox session create --private-group eval-7 --private-name db",
+				"gregale sandbox session create --connector office:orders-db,wiki",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
 				"gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile",
@@ -7102,6 +7104,42 @@ var cliCommands = []cliCommand{
 			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
 				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
 			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
+		},
+	},
+	{
+		// ADR-20261225220552.
+		Name:    "sandbox-preview-domains",
+		DocSlug: "sandbox-preview-domains",
+		Short:   "Serve sandbox previews on your own domain",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the account's preview domains"},
+			{Name: subAdd, Short: "Register a domain and show the DNS records to publish", Positionals: []string{"<domain>"},
+				Notes:    []string{"Every sandbox of the account then also answers at https://<port>-<sandbox id>.<domain>, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only."},
+				Examples: []string{"gregale sandbox preview domain create preview.example-sandboxes.com"}},
+			{Name: subGet, Short: "Show a domain's records, state and certificate", Positionals: []string{"<domain>"}},
+			{Name: "verify", Short: "Check a domain's DNS records now", Positionals: []string{"<domain>"}},
+			{Name: "remove", Short: "Remove a domain; its preview addresses stop answering", Positionals: []string{"<domain>"}},
+		},
+	},
+	{
+		// ADR-20261226073706.
+		Name:    "sandbox-connector",
+		DocSlug: "sandbox-connector",
+		Short:   "Let sandbox sessions reach services of your own network",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List connectors, whether each runs and what it serves"},
+			{Name: subCreate, Short: "Create a connector and print its token once", Positionals: []string{"<name>"},
+				Notes:    []string{"Paid plans only. Keep the token like a password: whoever holds it can answer your sessions' connections."},
+				Examples: []string{"gregale sandbox connector create office"}},
+			{Name: subRm, Short: "Delete a connector and close its connections", Positionals: []string{"<name>"}},
+			{Name: "run", Short: "Run a connector inside your network until interrupted",
+				Notes: []string{"Reads the token from GREGALE_CONNECTOR_TOKEN and needs no login. It only dials out over HTTPS and connects sessions to the services listed here, never to another address.",
+					"Run it in a few places at once for redundancy; connections spread over them."},
+				Flags: []cliFlag{
+					{Name: "service", Short: "a service sessions may reach (repeatable)", Value: "NAME=HOST:PORT", Repeatable: true},
+					{Name: "quiet", Short: "do not print a line for each connection", Bool: true},
+				},
+				Examples: []string{"gregale sandbox connector run --service orders-db=10.0.3.7:5432 --service wiki=wiki.corp:80"}},
 		},
 	},
 	{

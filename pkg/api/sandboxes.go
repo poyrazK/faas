@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -299,6 +300,12 @@ const (
 	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
 	// Exposed ports (ADR-20261027090013 §11).
+	// CodeSandboxPreviewDomainNotFound: the account has no such preview domain.
+	CodeSandboxPreviewDomainNotFound = "sandbox_preview_domain_not_found"
+	// CodeSandboxPreviewDomainConflict: this or another account has the domain.
+	CodeSandboxPreviewDomainConflict = "sandbox_preview_domain_conflict"
+	// CodeSandboxPreviewHostnameTaken: another live port has the chosen name.
+	CodeSandboxPreviewHostnameTaken = "sandbox_preview_hostname_taken"
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
 	// CodeSandboxPreviewsOff: this installation has no preview domain.
@@ -869,6 +876,95 @@ type SandboxEgressPolicy struct {
 type SandboxPreviewPolicy struct {
 	AllowedIPs []string `json:"allowed_ips"`
 }
+
+// States of a SandboxPreviewDomain.
+const (
+	// SandboxPreviewDomainPending: a DNS record is missing or wrong.
+	SandboxPreviewDomainPending = "pending"
+	// SandboxPreviewDomainIssuing: the records are right and the first
+	// certificate is being ordered.
+	SandboxPreviewDomainIssuing = "issuing"
+	// SandboxPreviewDomainActive: previews answer on the domain.
+	SandboxPreviewDomainActive = "active"
+	// SandboxPreviewDomainFailed: the last order failed and no certificate
+	// is valid; certificate_error says why and next_attempt_at when it is
+	// tried again.
+	SandboxPreviewDomainFailed = "failed"
+)
+
+// CreateSandboxPreviewDomainRequest registers a customer's domain for sandbox
+// previews (ADR-20261225220552).
+type CreateSandboxPreviewDomainRequest struct {
+	Domain string `json:"domain"`
+}
+
+// SandboxPreviewDNSRecord is one DNS record the customer publishes. OK is
+// whether the last check found it.
+type SandboxPreviewDNSRecord struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	Value   string `json:"value"`
+	Purpose string `json:"purpose"`
+	OK      bool   `json:"ok"`
+}
+
+// SandboxPreviewDomain is a customer's domain whose names
+// <port>-<sandbox id>.<domain> serve the account's sandbox previews. Warning
+// says what sandboxes on the domain can read, when the domain shares cookies
+// with a parent site.
+type SandboxPreviewDomain struct {
+	Domain               string                    `json:"domain"`
+	State                string                    `json:"state"`
+	Records              []SandboxPreviewDNSRecord `json:"records"`
+	Verified             bool                      `json:"verified"`
+	CertificateExpiresAt *time.Time                `json:"certificate_expires_at,omitempty"`
+	CertificateError     string                    `json:"certificate_error,omitempty"`
+	NextAttemptAt        *time.Time                `json:"next_attempt_at,omitempty"`
+	CheckedAt            *time.Time                `json:"checked_at,omitempty"`
+	CreatedAt            time.Time                 `json:"created_at"`
+	Warning              string                    `json:"warning,omitempty"`
+}
+
+// SandboxPreviewDomainList answers GET /v1/sandbox-preview-domains.
+type SandboxPreviewDomainList struct {
+	Items []SandboxPreviewDomain `json:"items"`
+}
+
+// SandboxPreviewChallengeName is the name in the platform's challenge zone that
+// a preview domain's _acme-challenge record points at. The domain's id is
+// random, so no other account can name it.
+func SandboxPreviewChallengeName(domainID, zone string) string { return domainID + "." + zone }
+
+// SplitSandboxPreviewHost splits a host into its preview label and the domain
+// under it; ok is false unless the first label has the form
+// <port>-<sandbox id>.
+func SplitSandboxPreviewHost(host string) (port int, sandboxID, domain string, ok bool) {
+	_, domain, found := strings.Cut(host, ".")
+	if !found {
+		return 0, "", "", false
+	}
+	port, sandboxID, ok = ParseSandboxPreviewHost(host, domain)
+	return port, sandboxID, domain, ok
+}
+
+// ParseSandboxPreviewHostname checks a chosen name (ADR-20261225220552 §6) and
+// returns it in lower case. It must not look like a sandbox's own address.
+func ParseSandboxPreviewHostname(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	label, domain, ok := strings.Cut(host, ".")
+	if !ok || !sandboxPreviewLabel.MatchString(label) {
+		return "", errors.New("must be one label of a-z, 0-9 and - under your preview domain, such as demo.preview.example.com")
+	}
+	if domain, err := NormalizeSandboxPreviewDomain(domain); err != nil || domain == "" {
+		return "", errors.New("must end in one of your preview domains")
+	}
+	if _, _, _, ok := SplitSandboxPreviewHost(host); ok {
+		return "", errors.New("must not have the form <port>-<sandbox id>, which every sandbox already answers on")
+	}
+	return host, nil
+}
+
+var sandboxPreviewLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // SandboxEgress is a session's egress record (ADR-20261117091026 §4): the
 // policy it was admitted under and the domains it was granted or refused.
@@ -1535,6 +1631,11 @@ type ExposeSandboxPortRequest struct {
 	Visibility string    `json:"visibility,omitempty"`
 	TCP        *bool     `json:"tcp,omitempty"`
 	AllowedIPs *[]string `json:"allowed_ips,omitempty"`
+	// Hostname also serves the port at a name you choose, one label under one
+	// of the account's verified preview domains, such as
+	// demo.preview.example.com (ADR-20261225220552 §6). Left out, the port
+	// keeps its name; "" releases it. The ports route takes it, create does not.
+	Hostname *string `json:"hostname,omitempty"`
 }
 
 // WantsTCP reports whether the request asks for a public TCP port.
@@ -1559,6 +1660,12 @@ type SandboxPort struct {
 	// AllowedIPs are the only client addresses the port answers; empty is
 	// no restriction.
 	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// Hostname is the port's chosen name on one of the account's preview
+	// domains.
+	Hostname string `json:"hostname,omitempty"`
+	// CustomURLs are the port's addresses on the account's own preview
+	// domains, besides URL; the chosen name comes first.
+	CustomURLs []string `json:"custom_urls,omitempty"`
 }
 
 // CreateSandboxPreviewTokenRequest mints a private port's preview token for
