@@ -251,7 +251,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261226073706: connectors to the account's own network.
+	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview domain", "sandbox-preview-domains"},
 	{"sandbox preview policy", "sandbox-preview-policy"},
 	// ADR-20261226103000: OpenTelemetry destinations for sandbox metrics and events.
 	{"sandbox telemetry", "sandbox-telemetry"},
@@ -634,6 +637,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
+	{"agent offer signup approve", "agents offers signup-approve"},
+	{"agent offer signup hold", "agents offers signup-hold"},
 	{"agent offer schedule list", "agents offers schedules"},
 	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},

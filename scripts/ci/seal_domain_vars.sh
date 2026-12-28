@@ -47,7 +47,9 @@
 # --identities ROLE prints, one per line, the domains whose private identity
 # ROLE's hosts get, so CD fetches only those from the key escrow.
 #
-# The edge-tls domain is edge_tls here, as in its variables and secrets.
+# The edge-tls domain is edge_tls here, and preview-tls (sandbox preview
+# certificates, control plane only) is preview_tls, as in their variables and
+# secrets.
 #
 # Where the private identities come from (SEAL_DOMAIN_KEY_SOURCE):
 #
@@ -154,7 +156,7 @@ case "${SEAL_DOMAIN_CONTROL_RETIRED_ON_COMPUTE:-}" in
     ;;
 esac
 
-domains=(outbound source alerting storage control delivery account runtime build edge edge_tls neon consumer)
+domains=(outbound source alerting storage control delivery account runtime build edge edge_tls preview_tls neon consumer)
 
 source_kind=${SEAL_DOMAIN_KEY_SOURCE:-secrets}
 case "$source_kind" in
@@ -214,6 +216,10 @@ staged() { # ROLE DOMAIN
       if ! $build_retired; then echo identity; fi ;;
     compute/control)
       if ! $control_retired; then echo identity; fi ;;
+    control-plane/preview_tls)
+      # ADR-20261225220552: the control plane's public edge opens sandbox preview
+      # certificates that edgednsd seals. Compute never gets it.
+      echo both ;;
     control-plane/consumer)
       # ADR-20261206150000: secretd alone opens consumer credentials, on the
       # control plane; apid seals to the recipient. Compute never gets it.

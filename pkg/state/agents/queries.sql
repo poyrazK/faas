@@ -2713,7 +2713,9 @@ RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS
 
 -- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips,
+ coalesce((SELECT n.label || '.' || d.domain FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id=n.domain_id
+   WHERE n.sandbox_id=p.sandbox_id AND n.port=p.port), '')::text AS hostname
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
       OR (sb.browser AND p.port=ANY(sqlc.arg(browser_ports)::integer[]))) AS private) controls
@@ -2774,7 +2776,9 @@ SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
   coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
   coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
-  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips,
+  ARRAY(SELECT d.domain FROM sandbox_preview_domains d
+    WHERE d.account_id=sb.account_id AND d.verified_at IS NOT NULL ORDER BY d.domain)::text[] AS preview_domains
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
@@ -3268,6 +3272,74 @@ UPDATE sandbox_actions SET pdf_key = NULL WHERE id = sqlc.arg(id)::text::uuid;
 -- ADR-20261117091026 §2: the account's default web-mode domain policy.
 SELECT allow_rules, deny_rules, updated_at FROM sandbox_egress_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
 
+-- name: CountSandboxPreviewDomains :one
+SELECT count(*)::bigint FROM sandbox_preview_domains WHERE account_id = sqlc.arg(account_id)::text::uuid;
+-- name: InsertSandboxPreviewDomain :exec
+INSERT INTO sandbox_preview_domains (account_id, domain, challenge_token)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(domain)::text, sqlc.arg(challenge_token)::text);
+-- name: ListSandboxPreviewDomains :many
+-- An account's preview domains with their certificates' state, one of them
+-- when domain is not empty. Neither the chain nor the key leaves the table.
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token, d.verified_at, d.missing_since,
+  d.routing_ok, d.delegation_ok, d.checked_at, d.created_at,
+  coalesce(c.last_error, '')::text AS cert_error, c.not_after AS cert_not_after, c.next_attempt_at AS cert_next_attempt_at
+ FROM sandbox_preview_domains d LEFT JOIN sandbox_preview_certificates c ON c.domain_id = d.id
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(domain)::text = '' OR d.domain = sqlc.arg(domain)::text)
+ ORDER BY d.domain;
+-- name: ListSandboxPreviewDomainsDue :many
+-- Domains whose records apid should read again: verified ones a day after
+-- the last check, unfinished ones every few minutes in their first week.
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token
+ FROM sandbox_preview_domains d
+ WHERE d.checked_at IS NULL OR d.checked_at < sqlc.arg(verified_before)::timestamptz
+    OR (NOT (d.verified_at IS NOT NULL AND d.routing_ok AND d.delegation_ok)
+        AND d.created_at > sqlc.arg(created_after)::timestamptz AND d.checked_at < sqlc.arg(pending_before)::timestamptz)
+ ORDER BY d.checked_at NULLS FIRST LIMIT sqlc.arg(max)::integer;
+-- name: RecordSandboxPreviewDomainCheck :execrows
+-- txt_ok verifies a domain and clears missing_since. Without it a verified
+-- domain keeps its hold until the record has been missing since lapse_before.
+-- txt_unknown, a resolver failure, changes neither.
+UPDATE sandbox_preview_domains SET
+  verified_at = CASE WHEN sqlc.arg(txt_unknown)::boolean THEN verified_at WHEN sqlc.arg(txt_ok)::boolean THEN coalesce(verified_at, now())
+    WHEN missing_since < sqlc.arg(lapse_before)::timestamptz THEN NULL ELSE verified_at END,
+  missing_since = CASE WHEN sqlc.arg(txt_unknown)::boolean THEN missing_since WHEN sqlc.arg(txt_ok)::boolean OR verified_at IS NULL OR missing_since < sqlc.arg(lapse_before)::timestamptz THEN NULL
+    ELSE coalesce(missing_since, now()) END,
+  routing_ok = sqlc.arg(routing_ok)::boolean, delegation_ok = sqlc.arg(delegation_ok)::boolean, checked_at = now()
+ WHERE id = sqlc.arg(id)::text::uuid;
+-- name: DeleteSandboxPreviewDomain :one
+DELETE FROM sandbox_preview_domains
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND domain = sqlc.arg(domain)::text
+RETURNING id::text AS id;
+-- name: NotifySandboxPreviewDomains :exec
+-- Tells edgednsd and the public edge that a preview domain changed.
+SELECT pg_notify('sandbox_preview_domains', sqlc.arg(id)::text);
+-- name: ReleaseSandboxPreviewName :exec
+DELETE FROM sandbox_preview_names WHERE sandbox_id = sqlc.arg(sandbox_id)::text::uuid AND port = sqlc.arg(port)::integer;
+-- name: ClaimSandboxPreviewName :execrows
+-- Gives a port a name on one of the account's verified domains. Nothing
+-- changes while a session that has not ended holds the name.
+INSERT INTO sandbox_preview_names (domain_id, label, account_id, sandbox_id, port)
+SELECT d.id, sqlc.arg(label)::text, d.account_id, sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(port)::integer
+ FROM sandbox_preview_domains d
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid AND d.domain = sqlc.arg(domain)::text AND d.verified_at IS NOT NULL
+ON CONFLICT (domain_id, label) DO UPDATE SET sandbox_id = EXCLUDED.sandbox_id, port = EXCLUDED.port, created_at = now()
+ WHERE EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id = sandbox_preview_names.sandbox_id AND sb.state IN ('closed','expired','failed'));
+-- name: GetSandboxPortPreviewName :one
+SELECT (n.label || '.' || d.domain)::text AS hostname FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE n.sandbox_id = sqlc.arg(sandbox_id)::text::uuid AND n.port = sqlc.arg(port)::integer;
+-- name: GetSandboxPreviewNameHolder :one
+-- Which session holds a name on a verified domain of the account.
+SELECT n.sandbox_id::text AS sandbox_id, n.port FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid AND d.domain = sqlc.arg(domain)::text AND n.label = sqlc.arg(label)::text
+ AND d.verified_at IS NOT NULL;
+-- name: ListSandboxPreviewNameDomains :many
+-- The verified domains with chosen names: a gateway looks up only names under these.
+SELECT d.domain FROM sandbox_preview_domains d WHERE d.verified_at IS NOT NULL
+ AND EXISTS (SELECT 1 FROM sandbox_preview_names n WHERE n.domain_id = d.id) ORDER BY d.domain;
+-- name: GetSandboxPreviewName :one
+SELECT n.sandbox_id::text AS sandbox_id, n.port FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE d.domain = sqlc.arg(domain)::text AND n.label = sqlc.arg(label)::text AND d.verified_at IS NOT NULL;
 -- name: GetSandboxPreviewPolicy :one
 -- The account's default IP allowlist of sandbox ports (ADR-20261224140700).
 SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
@@ -5413,6 +5485,13 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
          AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
          -- A session holding app data opens itself only to its like.
          AND (sb.requires_app_read OR NOT t.requires_app_read)
+         -- One holding a connector's services opens itself only to sessions
+         -- that hold them too (ADR-20261226073706 §4).
+         AND NOT EXISTS (
+             SELECT 1 FROM sandbox_private_services ts
+              WHERE ts.sandbox_id=t.id AND NOT EXISTS (
+                  SELECT 1 FROM sandbox_private_services ms
+                   WHERE ms.sandbox_id=sb.id AND ms.connector_id=ts.connector_id AND ms.service=ts.service))
          AND t.close_requested_at IS NULL AND t.state NOT IN ('closed', 'expired', 'failed')
          AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
        LIMIT 1
@@ -5426,6 +5505,81 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
    )
    AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: CreateSandboxConnector :one
+-- ADR-20261226073706 §1: apid registers a connector under the account's lock.
+INSERT INTO sandbox_connectors (account_id, name, token_sha256)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(token_sha256)::bytea)
+RETURNING id::text AS id, name, created_at;
+
+-- name: CountSandboxConnectors :one
+SELECT count(*)::integer FROM sandbox_connectors WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxConnectors :many
+SELECT id::text AS id, name, created_at FROM sandbox_connectors
+ WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: DeleteSandboxConnector :execrows
+-- Sessions that hold its services keep running without them.
+DELETE FROM sandbox_connectors WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: SandboxConnectorByToken :one
+-- The relay's check of a connector's token, on connect and while connected.
+SELECT c.id::text AS id, c.account_id::text AS account_id
+  FROM sandbox_connectors c JOIN accounts a ON a.id=c.account_id
+ WHERE c.token_sha256=sqlc.arg(token_sha256)::bytea
+   AND a.status IN ('active', 'past_due') AND a.abuse_hold_at IS NULL;
+
+-- name: InsertSandboxPrivateService :execrows
+INSERT INTO sandbox_private_services (sandbox_id, connector_id, service, issuer_key_id, issued_by_account_session)
+SELECT sqlc.arg(session_id)::text::uuid, c.id, sqlc.arg(service)::text, nullif(sqlc.arg(issuer_key_id)::text, '')::uuid,
+       sqlc.arg(issued_by_account_session)::boolean
+  FROM sandbox_connectors c
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.name=sqlc.arg(connector)::text;
+
+-- name: SandboxPrivateServices :many
+SELECT c.name AS connector, p.service
+  FROM sandbox_private_services p JOIN sandbox_connectors c ON c.id=p.connector_id
+ WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid
+ ORDER BY c.name, p.service;
+
+-- name: AuthorizeSandboxConnectorDial :execrows
+-- ADR-20261226073706 §3: gatewayd-internal writes a ticket for one connection
+-- of a live session to a service it was given. No row means it may not. Keep
+-- the placement, owner and issuer predicates in sync with
+-- ResolveSandboxPrivate.
+INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, sandbox_id, service, expires_at)
+SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sb.id, g.service, now() + make_interval(secs => sqlc.arg(ttl_sec)::integer)
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_connectors c ON c.account_id=sb.account_id AND c.name=sqlc.arg(connector)::text
+  JOIN sandbox_private_services g ON g.sandbox_id=sb.id AND g.connector_id=c.id AND g.service=sqlc.arg(service)::text
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text
+          AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text
+          AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: PruneSandboxConnectorDials :exec
+-- Tickets are single use and seconds long; a minute covers clock skew.
+DELETE FROM sandbox_connector_dials WHERE expires_at < now() - interval '1 minute';
+
+-- name: SandboxConnectorDialByTicket :one
+SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d.sandbox_id::text AS sandbox_id, d.service, d.expires_at
+  FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
+ WHERE d.ticket_sha256=sqlc.arg(ticket_sha256)::bytea AND d.expires_at>now();
 
 -- name: SandboxCLIAppGrantsEnabled :one
 SELECT EXISTS (
@@ -11269,3 +11423,136 @@ SELECT a.account_id::text AS account_id, a.name, coalesce(v.version, 0)::integer
 
 -- name: SetAgentOfferManagedVersion :exec
 UPDATE agent_offers SET managed_version=sqlc.narg(managed_version)::integer, updated_at=now() WHERE agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- ADR-20261227203000: a seller's public page, the customers who sign up on
+-- it, and what they may spend.
+
+-- name: LockAccountSignups :exec
+-- Serializes one seller's sign-up emails and new customers, so their limits
+-- hold. It is not the admission lock: strangers must not slow down runs.
+SELECT pg_advisory_xact_lock(hashtextextended('agent-signups:' || sqlc.arg(account_id)::text, 0));
+
+-- name: GetAgentPublicPage :one
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, updated_at
+ FROM agent_public_pages
+ WHERE (sqlc.narg(account_id)::text IS NOT NULL AND account_id=sqlc.narg(account_id)::text::uuid)
+ OR (sqlc.narg(slug)::text IS NOT NULL AND slug=sqlc.narg(slug)::text);
+
+-- name: PutAgentPublicPage :execrows
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app)
+ SELECT p.account_id,sqlc.arg(slug)::text,p.id,sqlc.arg(signups_per_day)::integer,sqlc.narg(auth_app)::text FROM platform_tenant_plans p
+ WHERE p.id=sqlc.arg(signup_plan_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid
+ ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
+  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,updated_at=now();
+
+-- name: CloseAgentPublicPage :exec
+-- The slug stays: customers who signed up still sign in there.
+UPDATE agent_public_pages SET signup_plan_id=NULL,updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND signup_plan_id IS NOT NULL;
+
+-- name: GetAgentCustomerLogin :one
+SELECT l.tenant_id::text AS tenant_id,(t.status='active')::boolean AS active
+ FROM agent_customer_logins l JOIN platform_tenants t ON t.id=l.tenant_id AND t.account_id=l.account_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.subject_sha256=sqlc.arg(subject_sha256)::text;
+
+-- name: CountAgentSignupsToday :one
+SELECT count(DISTINCT tenant_id)::integer FROM agent_customer_logins
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: AgentMailboxHasCustomer :one
+SELECT EXISTS (SELECT 1 FROM agent_customer_logins WHERE account_id=sqlc.arg(account_id)::text::uuid AND mailbox_sha256=sqlc.arg(mailbox_sha256)::text);
+
+-- name: CountAgentSignupLinks :one
+-- usable: the address has an emailed link it can still use.
+SELECT count(*) FILTER (WHERE mailbox_sha256=sqlc.arg(mailbox_sha256)::text)::integer AS mailbox,
+  count(*) FILTER (WHERE subject_sha256=sqlc.arg(subject_sha256)::text AND used_at IS NULL AND expires_at>now())::integer AS usable,
+  count(*) FILTER (WHERE new_customer)::integer AS new_customers
+ FROM agent_signup_links WHERE account_id=sqlc.arg(account_id)::text::uuid AND emailed AND created_at>now()-interval '1 day';
+
+-- name: InsertAgentSignupLink :one
+INSERT INTO agent_signup_links (account_id,email,subject_sha256,mailbox_sha256,new_customer,emailed,link_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(email)::text,sqlc.arg(subject_sha256)::text,sqlc.arg(mailbox_sha256)::text,sqlc.arg(new_customer)::boolean,sqlc.arg(emailed)::boolean,
+  sqlc.arg(link_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer))
+ RETURNING expires_at;
+
+-- name: DeleteOldAgentSignupLinks :exec
+DELETE FROM agent_signup_links WHERE id IN (
+ SELECT e.id FROM agent_signup_links e WHERE e.created_at<=now()-interval '1 day' ORDER BY e.created_at LIMIT 100 FOR UPDATE SKIP LOCKED);
+
+-- name: GetAgentSignupLink :one
+SELECT account_id::text AS account_id,email,subject_sha256,mailbox_sha256 FROM agent_signup_links
+ WHERE link_sha256=sqlc.arg(link_sha256)::text AND used_at IS NULL AND expires_at>now();
+
+-- name: UseAgentSignupLink :execrows
+UPDATE agent_signup_links SET used_at=now() WHERE link_sha256=sqlc.arg(link_sha256)::text AND used_at IS NULL AND expires_at>now();
+
+-- name: InsertAgentCustomerLogin :exec
+INSERT INTO agent_customer_logins (account_id,subject_sha256,mailbox_sha256,tenant_id)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(subject_sha256)::text,sqlc.arg(mailbox_sha256)::text,sqlc.arg(tenant_id)::text::uuid);
+
+-- name: StartAgentCustomerTrial :exec
+INSERT INTO agent_customer_standing (tenant_id,account_id) VALUES (sqlc.arg(tenant_id)::text::uuid,sqlc.arg(account_id)::text::uuid)
+ ON CONFLICT (tenant_id) DO NOTHING;
+
+-- name: GetAgentCustomerStanding :one
+SELECT state FROM agent_customer_standing WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentCustomerStanding :execrows
+-- Only a customer who signed up has a standing.
+UPDATE agent_customer_standing SET state=sqlc.arg(state)::text,updated_at=now()
+ WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: GetAgentCustomerCard :one
+-- The Stripe customer a tenant's card is or will be saved to. Statements bill
+-- the one in external_ref, so that one wins. own_ref: the seller put its own
+-- reference there, which a card must not replace.
+SELECT s.state,t.name,(t.external_ref !~ '^(agent-signup:|cus_[A-Za-z0-9]{1,250}$)')::boolean AS own_ref,COALESCE(CASE WHEN t.external_ref ~ '^cus_[A-Za-z0-9]{1,250}$' THEN t.external_ref ELSE s.stripe_customer END,'')::text AS stripe_customer
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.tenant_id=sqlc.arg(tenant_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentStripeCustomer :execrows
+-- The new customer has no card yet, so a card saved to the last one no longer
+-- opens paid runs.
+UPDATE agent_customer_standing SET stripe_customer=sqlc.arg(stripe_customer)::text,state=CASE WHEN state='card' THEN 'trial' ELSE state END,updated_at=now()
+ WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentCustomerCard :execrows
+-- A card does not lift the seller's own hold.
+UPDATE agent_customer_standing SET state='card',updated_at=now()
+ WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state<>'held';
+
+-- name: UnbillTenantInStripe :exec
+-- Statements stop billing a Stripe customer that is gone.
+UPDATE platform_tenants SET external_ref='agent-signup:' || id::text,updated_at=now()
+ WHERE id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND external_ref ~ '^cus_[A-Za-z0-9]{1,250}$';
+
+-- name: BillTenantInStripe :execrows
+-- Never replaces the seller's own reference.
+UPDATE platform_tenants SET external_ref=sqlc.arg(stripe_customer)::text,updated_at=now()
+ WHERE id=sqlc.arg(tenant_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='active'
+ AND external_ref ~ '^(agent-signup:|cus_[A-Za-z0-9]{1,250}$)';
+
+-- name: ListPublicAgents :many
+-- What strangers see of the plan's agents. The input schema, the markup and
+-- the seller's own names stay out.
+SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.plan_id=sqlc.arg(plan_id)::text::uuid
+  AND a.state='active' AND o.state='active' AND r.customer_start
+ ORDER BY a.name;
+
+-- name: ListAgentSignups :many
+-- The customers who signed up, newest first.
+SELECT t.id::text AS tenant_id,t.name,t.status,s.state AS standing,s.created_at
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND (sqlc.narg(standing)::text IS NULL OR s.state=sqlc.narg(standing)::text)
+ AND EXISTS (SELECT 1 FROM agent_customer_logins l WHERE l.account_id=s.account_id AND l.tenant_id=s.tenant_id)
+ ORDER BY s.created_at DESC,s.tenant_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: InsertPageSession :exec
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
+  sqlc.arg(session_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer));

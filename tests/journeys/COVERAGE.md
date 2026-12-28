@@ -93,9 +93,12 @@ charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
 spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 `margin_counts_memory`, `page_opens_once`, `trial_run_is_free`,
 `schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
-other customer's run can), `customer_webhook_gets_its_run` and
-`conversation_answers_twice` (skips while hosted conversations are hidden).
-Not covered: an offer in `gregale.yaml`, the paused-schedule and limit events,
+other customer's run can), `customer_webhook_gets_its_run`,
+`conversation_answers_twice` (skips while hosted conversations are hidden) and
+`stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
+with an Auth app, uses its free run, is refused another, is approved, uses the
+plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
+that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost
 and its markup, a customer's own model key, an approval the customer decides, a
 waiver after a finalized statement, a suspended customer, a customer's account

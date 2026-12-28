@@ -142,12 +142,14 @@ touch them. The tables below map each earlier name.
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
+| `gregale sandbox-connector` | `gregale sandbox connector` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-dev` | `gregale sandbox dev` |
 | `gregale sandbox-egress-addresses` | `gregale sandbox egress address` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-handoff` | `gregale sandbox handoff` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-preview-domains` | `gregale sandbox preview domain` |
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
@@ -293,6 +295,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
+| `gregale agents offers signup-approve` | `gregale agent offer signup approve` |
+| `gregale agents offers signup-hold` | `gregale agent offer signup hold` |
+| `gregale agents offers signups` | `gregale agent offer signup list` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |

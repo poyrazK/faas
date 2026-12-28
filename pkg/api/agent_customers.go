@@ -19,6 +19,7 @@ const (
 	CodeAgentInputsInvalid   = "agent_inputs_invalid"
 	CodeAgentStartsBusy      = "agent_starts_busy"
 	CodeAgentSpendHeld       = "agent_spend_held"
+	CodeAgentPaymentRequired = "agent_payment_required"
 	CodeAgentUnavailable     = "agent_unavailable"
 	CodeAgentRunSellerOwned  = "agent_run_seller_owned"
 	CodeAgentFilesInvalid    = "agent_files_invalid"
@@ -225,7 +226,9 @@ type AgentPageLink struct {
 
 // OpenAgentPageRequest is the body of POST /v1/customer-agents/session.
 type OpenAgentPageRequest struct {
-	Link string `json:"link"`
+	Link string `json:"link,omitempty"`
+	// Signup is the secret of an emailed sign-in link instead.
+	Signup string `json:"signup,omitempty"`
 }
 
 // AgentPageSession is what the page knows about its session. Every write
@@ -240,6 +243,13 @@ type AgentPageSession struct {
 	Scopes       []string  `json:"scopes"`
 	CSRFToken    string    `json:"csrf_token"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	// Standing is trial, card, approved or held for a customer who signed up
+	// itself; on trial and held, only free runs start.
+	Standing string `json:"standing,omitempty"`
+	// Public is the seller's public page, where the customer signs in again.
+	Public string `json:"public,omitempty"`
+	// Seller is that page's name: the seller in ?seller= on Gregale's host.
+	Seller string `json:"seller,omitempty"`
 }
 
 // AgentCustomerSettingsRequest is the body of

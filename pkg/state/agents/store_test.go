@@ -53,7 +53,8 @@ func open(t *testing.T) *pgxpool.Pool {
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
-			UNIQUE (account_id, id), name text NOT NULL DEFAULT 'Acme');
+			UNIQUE (account_id, id), name text NOT NULL DEFAULT 'Acme', external_ref text NOT NULL DEFAULT gen_random_uuid()::text,
+			updated_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
 		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
 			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
@@ -253,6 +254,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
 		"20261225202438100_sandbox_port_allowed_ips.sql",
+		"20261228030022100_sandbox_preview_domains.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -265,6 +267,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261226012107100_agent_rollouts.sql", "20261226012107200_agent_runs_version_idx.sql", "20261226012107300_agent_runs_version_fixed.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
+		// ADR-20261226073706: connectors to a customer's network.
+		"20261228030022200_sandbox_connectors.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
@@ -297,6 +301,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
 		// ADR-20261225075804: apps that connect to sessions.
 		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
+		"20261228010000100_agent_public_page.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

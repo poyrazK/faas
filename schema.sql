@@ -41580,6 +41580,21 @@ CREATE TABLE public.agent_customer_limit_events (
 
 
 --
+-- Name: agent_customer_logins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_logins (
+    account_id uuid NOT NULL,
+    subject_sha256 text NOT NULL,
+    mailbox_sha256 text NOT NULL,
+    tenant_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_logins_mailbox_sha256_check CHECK ((mailbox_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_customer_logins_subject_sha256_check CHECK ((subject_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_customer_schedules; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41626,6 +41641,22 @@ CREATE TABLE public.agent_customer_settings (
     monthly_spend_millicents bigint,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_customer_settings_monthly_spend_millicents_check CHECK (((monthly_spend_millicents >= 0) AND (monthly_spend_millicents <= '1000000000000'::bigint)))
+);
+
+
+--
+-- Name: agent_customer_standing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_standing (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'trial'::text NOT NULL,
+    stripe_customer text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_standing_state_check CHECK ((state = ANY (ARRAY['trial'::text, 'card'::text, 'approved'::text, 'held'::text]))),
+    CONSTRAINT agent_customer_standing_stripe_customer_check CHECK ((stripe_customer ~ '^cus_[A-Za-z0-9]{1,250}$'::text))
 );
 
 
@@ -43577,6 +43608,23 @@ CREATE VIEW public.agent_pool_attempts AS
 
 
 --
+-- Name: agent_public_pages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_public_pages (
+    account_id uuid NOT NULL,
+    slug text NOT NULL,
+    signup_plan_id uuid,
+    signups_per_day integer NOT NULL,
+    auth_app text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_public_pages_auth_app_check CHECK (((octet_length(auth_app) >= 1) AND (octet_length(auth_app) <= 63))),
+    CONSTRAINT agent_public_pages_signups_per_day_check CHECK (((signups_per_day >= 1) AND (signups_per_day <= 1000))),
+    CONSTRAINT agent_public_pages_slug_check CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$'::text))
+);
+
+
+--
 -- Name: agent_resource_locks_ticket_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -44659,6 +44707,29 @@ CREATE TABLE public.agent_seller_pages (
     CONSTRAINT agent_seller_pages_logo_check CHECK (((octet_length(logo) >= 1) AND (octet_length(logo) <= 262144))),
     CONSTRAINT agent_seller_pages_logo_type_check CHECK ((logo_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text]))),
     CONSTRAINT agent_seller_pages_seller_name_check CHECK ((char_length(seller_name) <= 100))
+);
+
+
+--
+-- Name: agent_signup_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_signup_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    email text NOT NULL,
+    subject_sha256 text NOT NULL,
+    mailbox_sha256 text NOT NULL,
+    new_customer boolean NOT NULL,
+    emailed boolean NOT NULL,
+    link_sha256 text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_signup_links_email_check CHECK (((octet_length(email) >= 3) AND (octet_length(email) <= 254))),
+    CONSTRAINT agent_signup_links_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_signup_links_mailbox_sha256_check CHECK ((mailbox_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_signup_links_subject_sha256_check CHECK ((subject_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
 
 
@@ -81537,6 +81608,35 @@ CREATE TABLE public.sandbox_cli_apps (
 
 
 --
+-- Name: sandbox_connector_dials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_connector_dials (
+    ticket_sha256 bytea NOT NULL,
+    connector_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    service text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_connector_dials_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
+);
+
+
+--
+-- Name: sandbox_connectors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_connectors (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    token_sha256 bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_connectors_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_connectors_token_sha256_check CHECK ((octet_length(token_sha256) = 32))
+);
+
+
+--
 -- Name: sandbox_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82351,6 +82451,90 @@ COMMENT ON COLUMN public.sandbox_ports.allowed_ips IS 'ADR-20261224140700: addre
 
 
 --
+-- Name: sandbox_preview_certificates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_certificates (
+    domain_id uuid NOT NULL,
+    ca text NOT NULL,
+    failures integer DEFAULT 0 NOT NULL,
+    last_error text DEFAULT ''::text NOT NULL,
+    attempted_at timestamp with time zone DEFAULT now() NOT NULL,
+    next_attempt_at timestamp with time zone,
+    sha256 text,
+    chain_pem text,
+    key_sealed bytea,
+    key_kid text,
+    not_before timestamp with time zone,
+    not_after timestamp with time zone,
+    CONSTRAINT sandbox_preview_certificates_ca_check CHECK ((ca = ANY (ARRAY['letsencrypt'::text, 'letsencrypt-staging'::text]))),
+    CONSTRAINT sandbox_preview_certificates_chain_pem_check CHECK (((octet_length(chain_pem) >= 1) AND (octet_length(chain_pem) <= 65536))),
+    CONSTRAINT sandbox_preview_certificates_check CHECK ((num_nulls(sha256, chain_pem, key_sealed, key_kid, not_before, not_after) = ANY (ARRAY[0, 6]))),
+    CONSTRAINT sandbox_preview_certificates_failures_check CHECK ((failures >= 0)),
+    CONSTRAINT sandbox_preview_certificates_key_kid_check CHECK (((octet_length(key_kid) >= 1) AND (octet_length(key_kid) <= 2048))),
+    CONSTRAINT sandbox_preview_certificates_key_sealed_check CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 68608))),
+    CONSTRAINT sandbox_preview_certificates_last_error_check CHECK ((octet_length(last_error) <= 2048)),
+    CONSTRAINT sandbox_preview_certificates_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_preview_certificates; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_certificates IS 'ADR-20261225220552 wildcard certificates of sandbox preview domains; edgednsd is the only writer.';
+
+
+--
+-- Name: sandbox_preview_domains; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_domains (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    domain text NOT NULL,
+    challenge_token text NOT NULL,
+    verified_at timestamp with time zone,
+    missing_since timestamp with time zone,
+    routing_ok boolean DEFAULT false NOT NULL,
+    delegation_ok boolean DEFAULT false NOT NULL,
+    checked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_preview_domains_challenge_token_check CHECK (((octet_length(challenge_token) >= 16) AND (octet_length(challenge_token) <= 128))),
+    CONSTRAINT sandbox_preview_domains_domain_check CHECK (((domain = lower(domain)) AND ((octet_length(domain) >= 3) AND (octet_length(domain) <= 200))))
+);
+
+
+--
+-- Name: TABLE sandbox_preview_domains; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_domains IS 'ADR-20261225220552 customer domains that serve sandbox previews, written by apid.';
+
+
+--
+-- Name: sandbox_preview_names; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_names (
+    domain_id uuid NOT NULL,
+    label text NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    port integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_preview_names_label_check CHECK ((label ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_preview_names; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_names IS 'ADR-20261225220552 chosen names of exposed sandbox ports, written by apid.';
+
+
+--
 -- Name: sandbox_preview_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82420,6 +82604,20 @@ CREATE TABLE public.sandbox_private_members (
     name text NOT NULL,
     CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: sandbox_private_services; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_services (
+    sandbox_id uuid NOT NULL,
+    connector_id uuid NOT NULL,
+    service text NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_services_service_check CHECK ((service ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
 );
 
 
@@ -88171,6 +88369,22 @@ ALTER TABLE ONLY public.agent_customer_limit_events
 
 
 --
+-- Name: agent_customer_logins agent_customer_logins_mailbox_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_mailbox_key UNIQUE (account_id, mailbox_sha256);
+
+
+--
+-- Name: agent_customer_logins agent_customer_logins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_pkey PRIMARY KEY (account_id, subject_sha256);
+
+
+--
 -- Name: agent_customer_schedules agent_customer_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88192,6 +88406,14 @@ ALTER TABLE ONLY public.agent_customer_settings
 
 ALTER TABLE ONLY public.agent_customer_settings
     ADD CONSTRAINT agent_customer_settings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_customer_standing agent_customer_standing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_standing
+    ADD CONSTRAINT agent_customer_standing_pkey PRIMARY KEY (tenant_id);
 
 
 --
@@ -88691,6 +88913,22 @@ ALTER TABLE ONLY public.agent_postgres_exports
 
 
 --
+-- Name: agent_public_pages agent_public_pages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_public_pages agent_public_pages_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_slug_key UNIQUE (slug);
+
+
+--
 -- Name: agent_queue_calls agent_queue_calls_endpoint_id_thread_id_tool_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89088,6 +89326,22 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_signup_links agent_signup_links_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_signup_links
+    ADD CONSTRAINT agent_signup_links_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: agent_signup_links agent_signup_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_signup_links
+    ADD CONSTRAINT agent_signup_links_pkey PRIMARY KEY (id);
 
 
 --
@@ -105619,6 +105873,38 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_pkey PRIMARY KEY (ticket_sha256);
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_account_id_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_token_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_token_sha256_key UNIQUE (token_sha256);
+
+
+--
 -- Name: sandbox_credential_seal_audit sandbox_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105971,6 +106257,46 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_preview_certificates sandbox_preview_certificates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_certificates
+    ADD CONSTRAINT sandbox_preview_certificates_pkey PRIMARY KEY (domain_id);
+
+
+--
+-- Name: sandbox_preview_domains sandbox_preview_domains_account_id_domain_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_domains
+    ADD CONSTRAINT sandbox_preview_domains_account_id_domain_key UNIQUE (account_id, domain);
+
+
+--
+-- Name: sandbox_preview_domains sandbox_preview_domains_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_domains
+    ADD CONSTRAINT sandbox_preview_domains_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_pkey PRIMARY KEY (domain_id, label);
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_sandbox_id_port_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_sandbox_id_port_key UNIQUE (sandbox_id, port);
+
+
+--
 -- Name: sandbox_preview_policies sandbox_preview_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106008,6 +106334,14 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_private_services sandbox_private_services_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_services
+    ADD CONSTRAINT sandbox_private_services_pkey PRIMARY KEY (sandbox_id, connector_id, service);
 
 
 --
@@ -108794,6 +109128,20 @@ CREATE INDEX agent_customer_limit_events_account_idx ON public.agent_customer_li
 
 
 --
+-- Name: agent_customer_logins_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_logins_created_idx ON public.agent_customer_logins USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_customer_logins_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_logins_tenant_idx ON public.agent_customer_logins USING btree (account_id, tenant_id);
+
+
+--
 -- Name: agent_customer_schedules_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -109974,6 +110322,20 @@ CREATE INDEX agent_sandbox_task_calls_undelivered_idx ON public.agent_sandbox_ta
 --
 
 CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health USING btree (account_id);
+
+
+--
+-- Name: agent_signup_links_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_signup_links_account_idx ON public.agent_signup_links USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_signup_links_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_signup_links_created_idx ON public.agent_signup_links USING btree (created_at);
 
 
 --
@@ -123512,6 +123874,27 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 
 
 --
+-- Name: sandbox_connector_dials_connector_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_connector_idx ON public.sandbox_connector_dials USING btree (connector_id);
+
+
+--
+-- Name: sandbox_connector_dials_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_expires_idx ON public.sandbox_connector_dials USING btree (expires_at);
+
+
+--
+-- Name: sandbox_connector_dials_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_sandbox_idx ON public.sandbox_connector_dials USING btree (sandbox_id);
+
+
+--
 -- Name: sandbox_credential_seal_audit_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -123715,6 +124098,13 @@ CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports U
 
 
 --
+-- Name: sandbox_preview_domains_verified; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_preview_domains_verified ON public.sandbox_preview_domains USING btree (domain) WHERE (verified_at IS NOT NULL);
+
+
+--
 -- Name: sandbox_private_apps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -123733,6 +124123,13 @@ CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_priva
 --
 
 CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
+
+
+--
+-- Name: sandbox_private_services_connector_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_services_connector_idx ON public.sandbox_private_services USING btree (connector_id);
 
 
 --
@@ -136010,6 +136407,14 @@ ALTER TABLE ONLY public.agent_customer_limit_events
 
 
 --
+-- Name: agent_customer_logins agent_customer_logins_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_logins
+    ADD CONSTRAINT agent_customer_logins_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_customer_schedules agent_customer_schedules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -136047,6 +136452,14 @@ ALTER TABLE ONLY public.agent_customer_settings
 
 ALTER TABLE ONLY public.agent_customer_settings
     ADD CONSTRAINT agent_customer_settings_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_standing agent_customer_standing_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_standing
+    ADD CONSTRAINT agent_customer_standing_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --
@@ -136682,6 +137095,22 @@ ALTER TABLE ONLY public.agent_postgres_exports
 
 
 --
+-- Name: agent_public_pages agent_public_pages_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_public_pages agent_public_pages_signup_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_public_pages
+    ADD CONSTRAINT agent_public_pages_signup_plan_id_fkey FOREIGN KEY (signup_plan_id) REFERENCES public.platform_tenant_plans(id) ON DELETE SET NULL;
+
+
+--
 -- Name: agent_queue_calls agent_queue_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -137295,6 +137724,14 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_domain_fkey FOREIGN KEY (domain) REFERENCES public.custom_domains(domain) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_signup_links agent_signup_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_signup_links
+    ADD CONSTRAINT agent_signup_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -156730,6 +157167,30 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_connector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_connector_id_fkey FOREIGN KEY (connector_id) REFERENCES public.sandbox_connectors(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_dedicated_egress_assignments sandbox_dedicated_egress_assignments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -157082,6 +157543,46 @@ ALTER TABLE ONLY public.sandbox_ports
 
 
 --
+-- Name: sandbox_preview_certificates sandbox_preview_certificates_domain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_certificates
+    ADD CONSTRAINT sandbox_preview_certificates_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES public.sandbox_preview_domains(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_domains sandbox_preview_domains_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_domains
+    ADD CONSTRAINT sandbox_preview_domains_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_domain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES public.sandbox_preview_domains(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_sandbox_id_port_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_sandbox_id_port_fkey FOREIGN KEY (sandbox_id, port) REFERENCES public.sandbox_ports(sandbox_id, port) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_preview_policies sandbox_preview_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -157143,6 +157644,22 @@ ALTER TABLE ONLY public.sandbox_private_members
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_services sandbox_private_services_connector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_services
+    ADD CONSTRAINT sandbox_private_services_connector_id_fkey FOREIGN KEY (connector_id) REFERENCES public.sandbox_connectors(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_services sandbox_private_services_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_services
+    ADD CONSTRAINT sandbox_private_services_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

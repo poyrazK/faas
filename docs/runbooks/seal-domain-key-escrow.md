@@ -122,8 +122,8 @@ the recipient, or the rollout fails fetching an identity the escrow lacks.
 The fleet identity is not rotated. It is retired
 (`faas_compute_fleet_key_retired`, then the control-plane contract).
 
-`gregalectl` names the edge-tls domain `edge-tls`; the escrow, CD and the
-workflow name it `edge_tls`. `key_escrow.sh` maps between them.
+`gregalectl` names the edge-tls domain `edge-tls` (and `preview-tls`); the escrow, CD and the
+workflow name it `edge_tls` (and `preview_tls`). `key_escrow.sh` maps between them.
 
 ## Checks
 

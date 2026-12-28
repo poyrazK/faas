@@ -2646,6 +2646,22 @@ func (q *Queries) AgentLockTime(ctx context.Context, db DBTX) (pgtype.Timestampt
 	return as_of, err
 }
 
+const agentMailboxHasCustomer = `-- name: AgentMailboxHasCustomer :one
+SELECT EXISTS (SELECT 1 FROM agent_customer_logins WHERE account_id=$1::text::uuid AND mailbox_sha256=$2::text)
+`
+
+type AgentMailboxHasCustomerParams struct {
+	AccountID     string
+	MailboxSha256 string
+}
+
+func (q *Queries) AgentMailboxHasCustomer(ctx context.Context, db DBTX, arg AgentMailboxHasCustomerParams) (bool, error) {
+	row := db.QueryRow(ctx, agentMailboxHasCustomer, arg.AccountID, arg.MailboxSha256)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const agentManagingApp = `-- name: AgentManagingApp :one
 SELECT slug FROM apps WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND status<>'deleted'
 `
@@ -5660,6 +5676,64 @@ func (q *Queries) AttachSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 	return result.RowsAffected(), nil
 }
 
+const authorizeSandboxConnectorDial = `-- name: AuthorizeSandboxConnectorDial :execrows
+INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, sandbox_id, service, expires_at)
+SELECT $1::bytea, c.id, sb.id, g.service, now() + make_interval(secs => $2::integer)
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_connectors c ON c.account_id=sb.account_id AND c.name=$3::text
+  JOIN sandbox_private_services g ON g.sandbox_id=sb.id AND g.connector_id=c.id AND g.service=$4::text
+ WHERE sb.id=$5::text::uuid AND sb.account_id=$6::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=$7::text
+          AND sb.instance_id=$8::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$7::text
+          AND sb.placed_instance_id=$8::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type AuthorizeSandboxConnectorDialParams struct {
+	TicketSha256 []byte
+	TtlSec       int32
+	Connector    string
+	Service      string
+	SessionID    string
+	AccountID    string
+	NodeID       string
+	InstanceID   string
+}
+
+// ADR-20261226073706 §3: gatewayd-internal writes a ticket for one connection
+// of a live session to a service it was given. No row means it may not. Keep
+// the placement, owner and issuer predicates in sync with
+// ResolveSandboxPrivate.
+func (q *Queries) AuthorizeSandboxConnectorDial(ctx context.Context, db DBTX, arg AuthorizeSandboxConnectorDialParams) (int64, error) {
+	result, err := db.Exec(ctx, authorizeSandboxConnectorDial,
+		arg.TicketSha256,
+		arg.TtlSec,
+		arg.Connector,
+		arg.Service,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const beginSandboxSessionPause = `-- name: BeginSandboxSessionPause :execrows
 UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
  WHERE id=$1::text::uuid AND lease_token=$2::text
@@ -5730,6 +5804,27 @@ func (q *Queries) BeginSandboxWarmSnapshot(ctx context.Context, db DBTX, arg Beg
 		arg.StorageKey,
 		arg.VmstateStorageKey,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const billTenantInStripe = `-- name: BillTenantInStripe :execrows
+UPDATE platform_tenants SET external_ref=$1::text,updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND status='active'
+ AND external_ref ~ '^(agent-signup:|cus_[A-Za-z0-9]{1,250}$)'
+`
+
+type BillTenantInStripeParams struct {
+	StripeCustomer string
+	TenantID       string
+	AccountID      string
+}
+
+// Never replaces the seller's own reference.
+func (q *Queries) BillTenantInStripe(ctx context.Context, db DBTX, arg BillTenantInStripeParams) (int64, error) {
+	result, err := db.Exec(ctx, billTenantInStripe, arg.StripeCustomer, arg.TenantID, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}
@@ -8343,6 +8438,39 @@ func (q *Queries) ClaimSandboxJobSchedule(ctx context.Context, db DBTX, claimSec
 	return i, err
 }
 
+const claimSandboxPreviewName = `-- name: ClaimSandboxPreviewName :execrows
+INSERT INTO sandbox_preview_names (domain_id, label, account_id, sandbox_id, port)
+SELECT d.id, $1::text, d.account_id, $2::text::uuid, $3::integer
+ FROM sandbox_preview_domains d
+ WHERE d.account_id = $4::text::uuid AND d.domain = $5::text AND d.verified_at IS NOT NULL
+ON CONFLICT (domain_id, label) DO UPDATE SET sandbox_id = EXCLUDED.sandbox_id, port = EXCLUDED.port, created_at = now()
+ WHERE EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id = sandbox_preview_names.sandbox_id AND sb.state IN ('closed','expired','failed'))
+`
+
+type ClaimSandboxPreviewNameParams struct {
+	Label     string
+	SandboxID string
+	Port      int32
+	AccountID string
+	Domain    string
+}
+
+// Gives a port a name on one of the account's verified domains. Nothing
+// changes while a session that has not ended holds the name.
+func (q *Queries) ClaimSandboxPreviewName(ctx context.Context, db DBTX, arg ClaimSandboxPreviewNameParams) (int64, error) {
+	result, err := db.Exec(ctx, claimSandboxPreviewName,
+		arg.Label,
+		arg.SandboxID,
+		arg.Port,
+		arg.AccountID,
+		arg.Domain,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimSandboxProfileExpiryNotices = `-- name: ClaimSandboxProfileExpiryNotices :many
 UPDATE sandbox_browser_profiles p SET expiry_mail_after=now() + make_interval(secs=>$1::double precision)
  WHERE p.expiry_mail_after <= now() AND p.account_id IN (
@@ -8909,6 +9037,17 @@ UPDATE agent_mission_task_claims SET run_open = false WHERE run_id = $1::uuid
 
 func (q *Queries) CloseAgentMissionTaskRun(ctx context.Context, db DBTX, runID pgtype.UUID) error {
 	_, err := db.Exec(ctx, closeAgentMissionTaskRun, runID)
+	return err
+}
+
+const closeAgentPublicPage = `-- name: CloseAgentPublicPage :exec
+UPDATE agent_public_pages SET signup_plan_id=NULL,updated_at=now()
+ WHERE account_id=$1::text::uuid AND signup_plan_id IS NOT NULL
+`
+
+// The slug stays: customers who signed up still sign in there.
+func (q *Queries) CloseAgentPublicPage(ctx context.Context, db DBTX, accountID string) error {
+	_, err := db.Exec(ctx, closeAgentPublicPage, accountID)
 	return err
 }
 
@@ -9661,6 +9800,45 @@ func (q *Queries) CountAgentRunsToday(ctx context.Context, db DBTX, accountID st
 	return column_1, err
 }
 
+const countAgentSignupLinks = `-- name: CountAgentSignupLinks :one
+SELECT count(*) FILTER (WHERE mailbox_sha256=$1::text)::integer AS mailbox,
+  count(*) FILTER (WHERE subject_sha256=$2::text AND used_at IS NULL AND expires_at>now())::integer AS usable,
+  count(*) FILTER (WHERE new_customer)::integer AS new_customers
+ FROM agent_signup_links WHERE account_id=$3::text::uuid AND emailed AND created_at>now()-interval '1 day'
+`
+
+type CountAgentSignupLinksParams struct {
+	MailboxSha256 string
+	SubjectSha256 string
+	AccountID     string
+}
+
+type CountAgentSignupLinksRow struct {
+	Mailbox      int32
+	Usable       int32
+	NewCustomers int32
+}
+
+// usable: the address has an emailed link it can still use.
+func (q *Queries) CountAgentSignupLinks(ctx context.Context, db DBTX, arg CountAgentSignupLinksParams) (CountAgentSignupLinksRow, error) {
+	row := db.QueryRow(ctx, countAgentSignupLinks, arg.MailboxSha256, arg.SubjectSha256, arg.AccountID)
+	var i CountAgentSignupLinksRow
+	err := row.Scan(&i.Mailbox, &i.Usable, &i.NewCustomers)
+	return i, err
+}
+
+const countAgentSignupsToday = `-- name: CountAgentSignupsToday :one
+SELECT count(DISTINCT tenant_id)::integer FROM agent_customer_logins
+ WHERE account_id=$1::text::uuid AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+`
+
+func (q *Queries) CountAgentSignupsToday(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countAgentSignupsToday, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countAgentTraceDestinations = `-- name: CountAgentTraceDestinations :one
 SELECT count(*)::integer AS n FROM agent_trace_destinations WHERE account_id=$1::text::uuid
 `
@@ -10201,6 +10379,17 @@ func (q *Queries) CountSandboxCheckpoints(ctx context.Context, db DBTX, accountI
 	return column_1, err
 }
 
+const countSandboxConnectors = `-- name: CountSandboxConnectors :one
+SELECT count(*)::integer FROM sandbox_connectors WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) CountSandboxConnectors(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxConnectors, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxEgressProxies = `-- name: CountSandboxEgressProxies :one
 SELECT count(*)::bigint FROM sandbox_egress_proxies WHERE account_id=$1::text::uuid
 `
@@ -10283,6 +10472,17 @@ type CountSandboxPortsParams struct {
 func (q *Queries) CountSandboxPorts(ctx context.Context, db DBTX, arg CountSandboxPortsParams) (int32, error) {
 	row := db.QueryRow(ctx, countSandboxPorts, arg.SandboxID, arg.Port, arg.LivePort)
 	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxPreviewDomains = `-- name: CountSandboxPreviewDomains :one
+SELECT count(*)::bigint FROM sandbox_preview_domains WHERE account_id = $1::text::uuid
+`
+
+func (q *Queries) CountSandboxPreviewDomains(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxPreviewDomains, accountID)
+	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -10560,6 +10760,32 @@ func (q *Queries) CreateHumanInput(ctx context.Context, db DBTX, arg CreateHuman
 		&i.ClosedAt,
 		&i.NextAttemptAt,
 	)
+	return i, err
+}
+
+const createSandboxConnector = `-- name: CreateSandboxConnector :one
+INSERT INTO sandbox_connectors (account_id, name, token_sha256)
+VALUES ($1::text::uuid, $2::text, $3::bytea)
+RETURNING id::text AS id, name, created_at
+`
+
+type CreateSandboxConnectorParams struct {
+	AccountID   string
+	Name        string
+	TokenSha256 []byte
+}
+
+type CreateSandboxConnectorRow struct {
+	ID        string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261226073706 §1: apid registers a connector under the account's lock.
+func (q *Queries) CreateSandboxConnector(ctx context.Context, db DBTX, arg CreateSandboxConnectorParams) (CreateSandboxConnectorRow, error) {
+	row := db.QueryRow(ctx, createSandboxConnector, arg.AccountID, arg.Name, arg.TokenSha256)
+	var i CreateSandboxConnectorRow
+	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
 	return i, err
 }
 
@@ -11383,6 +11609,16 @@ func (q *Queries) DeleteOldAgentMissions(ctx context.Context, db DBTX, cutoff pg
 	return err
 }
 
+const deleteOldAgentSignupLinks = `-- name: DeleteOldAgentSignupLinks :exec
+DELETE FROM agent_signup_links WHERE id IN (
+ SELECT e.id FROM agent_signup_links e WHERE e.created_at<=now()-interval '1 day' ORDER BY e.created_at LIMIT 100 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) DeleteOldAgentSignupLinks(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, deleteOldAgentSignupLinks)
+	return err
+}
+
 const deletePageSession = `-- name: DeletePageSession :exec
 DELETE FROM agent_page_sessions WHERE session_sha256=$1::text
 `
@@ -11520,6 +11756,24 @@ func (q *Queries) DeleteSandboxCheckpoint(ctx context.Context, db DBTX, arg Dele
 	return id, err
 }
 
+const deleteSandboxConnector = `-- name: DeleteSandboxConnector :execrows
+DELETE FROM sandbox_connectors WHERE account_id=$1::text::uuid AND name=$2::text
+`
+
+type DeleteSandboxConnectorParams struct {
+	AccountID string
+	Name      string
+}
+
+// Sessions that hold its services keep running without them.
+func (q *Queries) DeleteSandboxConnector(ctx context.Context, db DBTX, arg DeleteSandboxConnectorParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxConnector, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSandboxEgressProxy = `-- name: DeleteSandboxEgressProxy :execrows
 DELETE FROM sandbox_egress_proxies ep
  WHERE ep.account_id=$1::text::uuid AND ep.name=$2::text
@@ -11650,6 +11904,24 @@ func (q *Queries) DeleteSandboxPort(ctx context.Context, db DBTX, arg DeleteSand
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteSandboxPreviewDomain = `-- name: DeleteSandboxPreviewDomain :one
+DELETE FROM sandbox_preview_domains
+ WHERE account_id = $1::text::uuid AND domain = $2::text
+RETURNING id::text AS id
+`
+
+type DeleteSandboxPreviewDomainParams struct {
+	AccountID string
+	Domain    string
+}
+
+func (q *Queries) DeleteSandboxPreviewDomain(ctx context.Context, db DBTX, arg DeleteSandboxPreviewDomainParams) (string, error) {
+	row := db.QueryRow(ctx, deleteSandboxPreviewDomain, arg.AccountID, arg.Domain)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const deleteSandboxSessionCapture = `-- name: DeleteSandboxSessionCapture :execrows
@@ -15281,6 +15553,62 @@ func (q *Queries) GetAgentConversationToken(ctx context.Context, db DBTX, tokenH
 	return i, err
 }
 
+const getAgentCustomerCard = `-- name: GetAgentCustomerCard :one
+SELECT s.state,t.name,(t.external_ref !~ '^(agent-signup:|cus_[A-Za-z0-9]{1,250}$)')::boolean AS own_ref,COALESCE(CASE WHEN t.external_ref ~ '^cus_[A-Za-z0-9]{1,250}$' THEN t.external_ref ELSE s.stripe_customer END,'')::text AS stripe_customer
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.tenant_id=$1::text::uuid AND s.account_id=$2::text::uuid
+`
+
+type GetAgentCustomerCardParams struct {
+	TenantID  string
+	AccountID string
+}
+
+type GetAgentCustomerCardRow struct {
+	State          string
+	Name           string
+	OwnRef         bool
+	StripeCustomer string
+}
+
+// The Stripe customer a tenant's card is or will be saved to. Statements bill
+// the one in external_ref, so that one wins. own_ref: the seller put its own
+// reference there, which a card must not replace.
+func (q *Queries) GetAgentCustomerCard(ctx context.Context, db DBTX, arg GetAgentCustomerCardParams) (GetAgentCustomerCardRow, error) {
+	row := db.QueryRow(ctx, getAgentCustomerCard, arg.TenantID, arg.AccountID)
+	var i GetAgentCustomerCardRow
+	err := row.Scan(
+		&i.State,
+		&i.Name,
+		&i.OwnRef,
+		&i.StripeCustomer,
+	)
+	return i, err
+}
+
+const getAgentCustomerLogin = `-- name: GetAgentCustomerLogin :one
+SELECT l.tenant_id::text AS tenant_id,(t.status='active')::boolean AS active
+ FROM agent_customer_logins l JOIN platform_tenants t ON t.id=l.tenant_id AND t.account_id=l.account_id
+ WHERE l.account_id=$1::text::uuid AND l.subject_sha256=$2::text
+`
+
+type GetAgentCustomerLoginParams struct {
+	AccountID     string
+	SubjectSha256 string
+}
+
+type GetAgentCustomerLoginRow struct {
+	TenantID string
+	Active   bool
+}
+
+func (q *Queries) GetAgentCustomerLogin(ctx context.Context, db DBTX, arg GetAgentCustomerLoginParams) (GetAgentCustomerLoginRow, error) {
+	row := db.QueryRow(ctx, getAgentCustomerLogin, arg.AccountID, arg.SubjectSha256)
+	var i GetAgentCustomerLoginRow
+	err := row.Scan(&i.TenantID, &i.Active)
+	return i, err
+}
+
 const getAgentCustomerSettings = `-- name: GetAgentCustomerSettings :one
 SELECT starts_paused, monthly_spend_millicents, updated_at FROM agent_customer_settings
  WHERE account_id=$1::text::uuid AND tenant_id IS NOT DISTINCT FROM $2::text::uuid
@@ -15303,6 +15631,22 @@ func (q *Queries) GetAgentCustomerSettings(ctx context.Context, db DBTX, arg Get
 	var i GetAgentCustomerSettingsRow
 	err := row.Scan(&i.StartsPaused, &i.MonthlySpendMillicents, &i.UpdatedAt)
 	return i, err
+}
+
+const getAgentCustomerStanding = `-- name: GetAgentCustomerStanding :one
+SELECT state FROM agent_customer_standing WHERE tenant_id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetAgentCustomerStandingParams struct {
+	TenantID  string
+	AccountID string
+}
+
+func (q *Queries) GetAgentCustomerStanding(ctx context.Context, db DBTX, arg GetAgentCustomerStandingParams) (string, error) {
+	row := db.QueryRow(ctx, getAgentCustomerStanding, arg.TenantID, arg.AccountID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }
 
 const getAgentOffer = `-- name: GetAgentOffer :one
@@ -15375,6 +15719,41 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 		&i.ManagedVersion,
 		&i.CreatedAt,
 		&i.RevisedAt,
+	)
+	return i, err
+}
+
+const getAgentPublicPage = `-- name: GetAgentPublicPage :one
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, updated_at
+ FROM agent_public_pages
+ WHERE ($1::text IS NOT NULL AND account_id=$1::text::uuid)
+ OR ($2::text IS NOT NULL AND slug=$2::text)
+`
+
+type GetAgentPublicPageParams struct {
+	AccountID pgtype.Text
+	Slug      pgtype.Text
+}
+
+type GetAgentPublicPageRow struct {
+	AccountID     string
+	Slug          string
+	SignupPlanID  string
+	SignupsPerDay int32
+	AuthApp       string
+	UpdatedAt     pgtype.Timestamptz
+}
+
+func (q *Queries) GetAgentPublicPage(ctx context.Context, db DBTX, arg GetAgentPublicPageParams) (GetAgentPublicPageRow, error) {
+	row := db.QueryRow(ctx, getAgentPublicPage, arg.AccountID, arg.Slug)
+	var i GetAgentPublicPageRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.Slug,
+		&i.SignupPlanID,
+		&i.SignupsPerDay,
+		&i.AuthApp,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -16047,6 +16426,30 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 		&i.BillableMbMs,
 		&i.PeakPrivateMb,
 		&i.ColdBoot,
+	)
+	return i, err
+}
+
+const getAgentSignupLink = `-- name: GetAgentSignupLink :one
+SELECT account_id::text AS account_id,email,subject_sha256,mailbox_sha256 FROM agent_signup_links
+ WHERE link_sha256=$1::text AND used_at IS NULL AND expires_at>now()
+`
+
+type GetAgentSignupLinkRow struct {
+	AccountID     string
+	Email         string
+	SubjectSha256 string
+	MailboxSha256 string
+}
+
+func (q *Queries) GetAgentSignupLink(ctx context.Context, db DBTX, linkSha256 string) (GetAgentSignupLinkRow, error) {
+	row := db.QueryRow(ctx, getAgentSignupLink, linkSha256)
+	var i GetAgentSignupLinkRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.Email,
+		&i.SubjectSha256,
+		&i.MailboxSha256,
 	)
 	return i, err
 }
@@ -16806,6 +17209,70 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 	return i, err
 }
 
+const getSandboxPortPreviewName = `-- name: GetSandboxPortPreviewName :one
+SELECT (n.label || '.' || d.domain)::text AS hostname FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE n.sandbox_id = $1::text::uuid AND n.port = $2::integer
+`
+
+type GetSandboxPortPreviewNameParams struct {
+	SandboxID string
+	Port      int32
+}
+
+func (q *Queries) GetSandboxPortPreviewName(ctx context.Context, db DBTX, arg GetSandboxPortPreviewNameParams) (string, error) {
+	row := db.QueryRow(ctx, getSandboxPortPreviewName, arg.SandboxID, arg.Port)
+	var hostname string
+	err := row.Scan(&hostname)
+	return hostname, err
+}
+
+const getSandboxPreviewName = `-- name: GetSandboxPreviewName :one
+SELECT n.sandbox_id::text AS sandbox_id, n.port FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE d.domain = $1::text AND n.label = $2::text AND d.verified_at IS NOT NULL
+`
+
+type GetSandboxPreviewNameParams struct {
+	Domain string
+	Label  string
+}
+
+type GetSandboxPreviewNameRow struct {
+	SandboxID string
+	Port      int32
+}
+
+func (q *Queries) GetSandboxPreviewName(ctx context.Context, db DBTX, arg GetSandboxPreviewNameParams) (GetSandboxPreviewNameRow, error) {
+	row := db.QueryRow(ctx, getSandboxPreviewName, arg.Domain, arg.Label)
+	var i GetSandboxPreviewNameRow
+	err := row.Scan(&i.SandboxID, &i.Port)
+	return i, err
+}
+
+const getSandboxPreviewNameHolder = `-- name: GetSandboxPreviewNameHolder :one
+SELECT n.sandbox_id::text AS sandbox_id, n.port FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE d.account_id = $1::text::uuid AND d.domain = $2::text AND n.label = $3::text
+ AND d.verified_at IS NOT NULL
+`
+
+type GetSandboxPreviewNameHolderParams struct {
+	AccountID string
+	Domain    string
+	Label     string
+}
+
+type GetSandboxPreviewNameHolderRow struct {
+	SandboxID string
+	Port      int32
+}
+
+// Which session holds a name on a verified domain of the account.
+func (q *Queries) GetSandboxPreviewNameHolder(ctx context.Context, db DBTX, arg GetSandboxPreviewNameHolderParams) (GetSandboxPreviewNameHolderRow, error) {
+	row := db.QueryRow(ctx, getSandboxPreviewNameHolder, arg.AccountID, arg.Domain, arg.Label)
+	var i GetSandboxPreviewNameHolderRow
+	err := row.Scan(&i.SandboxID, &i.Port)
+	return i, err
+}
+
 const getSandboxPreviewPolicy = `-- name: GetSandboxPreviewPolicy :one
 SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = $1::text::uuid
 `
@@ -16828,7 +17295,9 @@ SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
   coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
   coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
-  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips,
+  ARRAY(SELECT d.domain FROM sandbox_preview_domains d
+    WHERE d.account_id=sb.account_id AND d.verified_at IS NOT NULL ORDER BY d.domain)::text[] AS preview_domains
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
@@ -16862,6 +17331,7 @@ type GetSandboxPreviewRouteRow struct {
 	TcpPorts          string
 	PortAllowedIps    string
 	AccountAllowedIps []string
+	PreviewDomains    []string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
@@ -16884,6 +17354,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 		&i.TcpPorts,
 		&i.PortAllowedIps,
 		&i.AccountAllowedIps,
+		&i.PreviewDomains,
 	)
 	return i, err
 }
@@ -18936,6 +19407,28 @@ func (q *Queries) InsertAgentConversationToken(ctx context.Context, db DBTX, arg
 	return expires_at, err
 }
 
+const insertAgentCustomerLogin = `-- name: InsertAgentCustomerLogin :exec
+INSERT INTO agent_customer_logins (account_id,subject_sha256,mailbox_sha256,tenant_id)
+ VALUES ($1::text::uuid,$2::text,$3::text,$4::text::uuid)
+`
+
+type InsertAgentCustomerLoginParams struct {
+	AccountID     string
+	SubjectSha256 string
+	MailboxSha256 string
+	TenantID      string
+}
+
+func (q *Queries) InsertAgentCustomerLogin(ctx context.Context, db DBTX, arg InsertAgentCustomerLoginParams) error {
+	_, err := db.Exec(ctx, insertAgentCustomerLogin,
+		arg.AccountID,
+		arg.SubjectSha256,
+		arg.MailboxSha256,
+		arg.TenantID,
+	)
+	return err
+}
+
 const insertAgentDelivery = `-- name: InsertAgentDelivery :exec
 INSERT INTO agent_deliveries (account_id,run_id,ordinal,destination,idempotency_key,installation_id,repository,number,
   bucket_id,bucket_app_id,object_prefix,body,body_truncated,state,deadline_at,outcome_code,outcome_message,finished_at)
@@ -20393,6 +20886,40 @@ func (q *Queries) InsertAgentRunOverride(ctx context.Context, db DBTX, arg Inser
 	return err
 }
 
+const insertAgentSignupLink = `-- name: InsertAgentSignupLink :one
+INSERT INTO agent_signup_links (account_id,email,subject_sha256,mailbox_sha256,new_customer,emailed,link_sha256,expires_at)
+ VALUES ($1::text::uuid,$2::text,$3::text,$4::text,$5::boolean,$6::boolean,
+  $7::text,now()+make_interval(secs=>$8::integer))
+ RETURNING expires_at
+`
+
+type InsertAgentSignupLinkParams struct {
+	AccountID     string
+	Email         string
+	SubjectSha256 string
+	MailboxSha256 string
+	NewCustomer   bool
+	Emailed       bool
+	LinkSha256    string
+	TtlSec        int32
+}
+
+func (q *Queries) InsertAgentSignupLink(ctx context.Context, db DBTX, arg InsertAgentSignupLinkParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, insertAgentSignupLink,
+		arg.AccountID,
+		arg.Email,
+		arg.SubjectSha256,
+		arg.MailboxSha256,
+		arg.NewCustomer,
+		arg.Emailed,
+		arg.LinkSha256,
+		arg.TtlSec,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
 const insertAgentTaskCharge = `-- name: InsertAgentTaskCharge :exec
 INSERT INTO agent_task_charges (handoff_id, account_id, app_id, consumer_id, caller_account_id, caller_org_id, allowance_id,
  mission_id, skill, price_cents, charged_at)
@@ -20788,6 +21315,33 @@ func (q *Queries) InsertPageLink(ctx context.Context, db DBTX, arg InsertPageLin
 	var expires_at pgtype.Timestamptz
 	err := row.Scan(&expires_at)
 	return expires_at, err
+}
+
+const insertPageSession = `-- name: InsertPageSession :exec
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,expires_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text[],
+  $5::text,now()+make_interval(secs=>$6::integer))
+`
+
+type InsertPageSessionParams struct {
+	AccountID     string
+	TenantID      string
+	SellerName    string
+	Scopes        []string
+	SessionSha256 string
+	TtlSec        int32
+}
+
+func (q *Queries) InsertPageSession(ctx context.Context, db DBTX, arg InsertPageSessionParams) error {
+	_, err := db.Exec(ctx, insertPageSession,
+		arg.AccountID,
+		arg.TenantID,
+		arg.SellerName,
+		arg.Scopes,
+		arg.SessionSha256,
+		arg.TtlSec,
+	)
+	return err
 }
 
 const insertPostgresExport = `-- name: InsertPostgresExport :exec
@@ -21657,6 +22211,22 @@ func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const insertSandboxPreviewDomain = `-- name: InsertSandboxPreviewDomain :exec
+INSERT INTO sandbox_preview_domains (account_id, domain, challenge_token)
+VALUES ($1::text::uuid, $2::text, $3::text)
+`
+
+type InsertSandboxPreviewDomainParams struct {
+	AccountID      string
+	Domain         string
+	ChallengeToken string
+}
+
+func (q *Queries) InsertSandboxPreviewDomain(ctx context.Context, db DBTX, arg InsertSandboxPreviewDomainParams) error {
+	_, err := db.Exec(ctx, insertSandboxPreviewDomain, arg.AccountID, arg.Domain, arg.ChallengeToken)
+	return err
+}
+
 const insertSandboxPrivateApp = `-- name: InsertSandboxPrivateApp :execrows
 INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id, issued_by_account_session)
 SELECT $1::text::uuid, a.id, $2::text, nullif($3::text, '')::uuid,
@@ -21744,6 +22314,38 @@ func (q *Queries) InsertSandboxPrivateMember(ctx context.Context, db DBTX, arg I
 		arg.Name,
 	)
 	return err
+}
+
+const insertSandboxPrivateService = `-- name: InsertSandboxPrivateService :execrows
+INSERT INTO sandbox_private_services (sandbox_id, connector_id, service, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, c.id, $2::text, nullif($3::text, '')::uuid,
+       $4::boolean
+  FROM sandbox_connectors c
+ WHERE c.account_id=$5::text::uuid AND c.name=$6::text
+`
+
+type InsertSandboxPrivateServiceParams struct {
+	SessionID              string
+	Service                string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	AccountID              string
+	Connector              string
+}
+
+func (q *Queries) InsertSandboxPrivateService(ctx context.Context, db DBTX, arg InsertSandboxPrivateServiceParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxPrivateService,
+		arg.SessionID,
+		arg.Service,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.AccountID,
+		arg.Connector,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertSandboxRequestRulesResync = `-- name: InsertSandboxRequestRulesResync :execrows
@@ -24165,6 +24767,55 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 	return items, nil
 }
 
+const listAgentSignups = `-- name: ListAgentSignups :many
+SELECT t.id::text AS tenant_id,t.name,t.status,s.state AS standing,s.created_at
+ FROM agent_customer_standing s JOIN platform_tenants t ON t.id=s.tenant_id AND t.account_id=s.account_id
+ WHERE s.account_id=$1::text::uuid AND ($2::text IS NULL OR s.state=$2::text)
+ AND EXISTS (SELECT 1 FROM agent_customer_logins l WHERE l.account_id=s.account_id AND l.tenant_id=s.tenant_id)
+ ORDER BY s.created_at DESC,s.tenant_id DESC LIMIT $3::integer
+`
+
+type ListAgentSignupsParams struct {
+	AccountID string
+	Standing  pgtype.Text
+	MaxRows   int32
+}
+
+type ListAgentSignupsRow struct {
+	TenantID  string
+	Name      string
+	Status    string
+	Standing  string
+	CreatedAt pgtype.Timestamptz
+}
+
+// The customers who signed up, newest first.
+func (q *Queries) ListAgentSignups(ctx context.Context, db DBTX, arg ListAgentSignupsParams) ([]ListAgentSignupsRow, error) {
+	rows, err := db.Query(ctx, listAgentSignups, arg.AccountID, arg.Standing, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentSignupsRow{}
+	for rows.Next() {
+		var i ListAgentSignupsRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.Name,
+			&i.Status,
+			&i.Standing,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentTraceDestinations = `-- name: ListAgentTraceDestinations :many
 SELECT id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at
   FROM agent_trace_destinations WHERE account_id=$1::text::uuid ORDER BY name
@@ -25726,6 +26377,80 @@ func (q *Queries) ListOpenAgentRunFanouts(ctx context.Context, db DBTX, arg List
 	return items, nil
 }
 
+const listPublicAgents = `-- name: ListPublicAgents :many
+SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE p.account_id=$1::text::uuid AND p.plan_id=$2::text::uuid
+  AND a.state='active' AND o.state='active' AND r.customer_start
+ ORDER BY a.name
+`
+
+type ListPublicAgentsParams struct {
+	AccountID string
+	PlanID    string
+}
+
+type ListPublicAgentsRow struct {
+	AgentName                  string
+	Title                      string
+	Description                string
+	AgentVersion               int32
+	PricingModel               string
+	PriceMillicents            int64
+	AiMarkupBasisPoints        int32
+	ComputeMillicentsPerGbHour int64
+	ChargeFailedRuns           bool
+	ModelKey                   string
+	TrialRuns                  int32
+	Connections                []byte
+	Files                      string
+	Chat                       bool
+	ChatPricing                string
+	ChatMessagesMax            int32
+}
+
+// What strangers see of the plan's agents. The input schema, the markup and
+// the seller's own names stay out.
+func (q *Queries) ListPublicAgents(ctx context.Context, db DBTX, arg ListPublicAgentsParams) ([]ListPublicAgentsRow, error) {
+	rows, err := db.Query(ctx, listPublicAgents, arg.AccountID, arg.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPublicAgentsRow{}
+	for rows.Next() {
+		var i ListPublicAgentsRow
+		if err := rows.Scan(
+			&i.AgentName,
+			&i.Title,
+			&i.Description,
+			&i.AgentVersion,
+			&i.PricingModel,
+			&i.PriceMillicents,
+			&i.AiMarkupBasisPoints,
+			&i.ComputeMillicentsPerGbHour,
+			&i.ChargeFailedRuns,
+			&i.ModelKey,
+			&i.TrialRuns,
+			&i.Connections,
+			&i.Files,
+			&i.Chat,
+			&i.ChatPricing,
+			&i.ChatMessagesMax,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReadableAgentMissions = `-- name: ListReadableAgentMissions :many
 SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint, m.root_thread, m.root_call, m.root_org, m.root_account, m.title, m.state, m.max_depth, m.max_threads, m.max_handoffs, m.max_jobs, m.allow_revisits, m.budget_cents, m.spent_millicents, m.spend_checked_at, m.budget_reached_at, m.created_at, m.deadline_at, m.finished_at, m.posts, m.topics, m.a2a_consumer_id, m.a2a_context_id, m.started_by, m.started_key, m.started_name, m.tasks, m.task_seq, m.task_posts FROM agent_missions m
  WHERE ($1::boolean AND m.account_id = $2
@@ -26361,6 +27086,37 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 	return items, nil
 }
 
+const listSandboxConnectors = `-- name: ListSandboxConnectors :many
+SELECT id::text AS id, name, created_at FROM sandbox_connectors
+ WHERE account_id=$1::text::uuid ORDER BY name
+`
+
+type ListSandboxConnectorsRow struct {
+	ID        string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListSandboxConnectors(ctx context.Context, db DBTX, accountID string) ([]ListSandboxConnectorsRow, error) {
+	rows, err := db.Query(ctx, listSandboxConnectors, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxConnectorsRow{}
+	for rows.Next() {
+		var i ListSandboxConnectorsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxDesktopRuns = `-- name: ListSandboxDesktopRuns :many
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
@@ -26837,7 +27593,9 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 
 const listSandboxPorts = `-- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips,
+ coalesce((SELECT n.label || '.' || d.domain FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id=n.domain_id
+   WHERE n.sandbox_id=p.sandbox_id AND n.port=p.port), '')::text AS hostname
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
       OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
@@ -26857,6 +27615,7 @@ type ListSandboxPortsRow struct {
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort int32
 	AllowedIps    []string
+	Hostname      string
 }
 
 func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandboxPortsParams) ([]ListSandboxPortsRow, error) {
@@ -26879,10 +27638,159 @@ func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandbox
 			&i.CreatedAt,
 			&i.TcpPublicPort,
 			&i.AllowedIps,
+			&i.Hostname,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxPreviewDomains = `-- name: ListSandboxPreviewDomains :many
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token, d.verified_at, d.missing_since,
+  d.routing_ok, d.delegation_ok, d.checked_at, d.created_at,
+  coalesce(c.last_error, '')::text AS cert_error, c.not_after AS cert_not_after, c.next_attempt_at AS cert_next_attempt_at
+ FROM sandbox_preview_domains d LEFT JOIN sandbox_preview_certificates c ON c.domain_id = d.id
+ WHERE d.account_id = $1::text::uuid
+   AND ($2::text = '' OR d.domain = $2::text)
+ ORDER BY d.domain
+`
+
+type ListSandboxPreviewDomainsParams struct {
+	AccountID string
+	Domain    string
+}
+
+type ListSandboxPreviewDomainsRow struct {
+	ID                string
+	AccountID         string
+	Domain            string
+	ChallengeToken    string
+	VerifiedAt        pgtype.Timestamptz
+	MissingSince      pgtype.Timestamptz
+	RoutingOk         bool
+	DelegationOk      bool
+	CheckedAt         pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	CertError         string
+	CertNotAfter      pgtype.Timestamptz
+	CertNextAttemptAt pgtype.Timestamptz
+}
+
+// An account's preview domains with their certificates' state, one of them
+// when domain is not empty. Neither the chain nor the key leaves the table.
+func (q *Queries) ListSandboxPreviewDomains(ctx context.Context, db DBTX, arg ListSandboxPreviewDomainsParams) ([]ListSandboxPreviewDomainsRow, error) {
+	rows, err := db.Query(ctx, listSandboxPreviewDomains, arg.AccountID, arg.Domain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxPreviewDomainsRow{}
+	for rows.Next() {
+		var i ListSandboxPreviewDomainsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Domain,
+			&i.ChallengeToken,
+			&i.VerifiedAt,
+			&i.MissingSince,
+			&i.RoutingOk,
+			&i.DelegationOk,
+			&i.CheckedAt,
+			&i.CreatedAt,
+			&i.CertError,
+			&i.CertNotAfter,
+			&i.CertNextAttemptAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxPreviewDomainsDue = `-- name: ListSandboxPreviewDomainsDue :many
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token
+ FROM sandbox_preview_domains d
+ WHERE d.checked_at IS NULL OR d.checked_at < $1::timestamptz
+    OR (NOT (d.verified_at IS NOT NULL AND d.routing_ok AND d.delegation_ok)
+        AND d.created_at > $2::timestamptz AND d.checked_at < $3::timestamptz)
+ ORDER BY d.checked_at NULLS FIRST LIMIT $4::integer
+`
+
+type ListSandboxPreviewDomainsDueParams struct {
+	VerifiedBefore pgtype.Timestamptz
+	CreatedAfter   pgtype.Timestamptz
+	PendingBefore  pgtype.Timestamptz
+	Max            int32
+}
+
+type ListSandboxPreviewDomainsDueRow struct {
+	ID             string
+	AccountID      string
+	Domain         string
+	ChallengeToken string
+}
+
+// Domains whose records apid should read again: verified ones a day after
+// the last check, unfinished ones every few minutes in their first week.
+func (q *Queries) ListSandboxPreviewDomainsDue(ctx context.Context, db DBTX, arg ListSandboxPreviewDomainsDueParams) ([]ListSandboxPreviewDomainsDueRow, error) {
+	rows, err := db.Query(ctx, listSandboxPreviewDomainsDue,
+		arg.VerifiedBefore,
+		arg.CreatedAfter,
+		arg.PendingBefore,
+		arg.Max,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxPreviewDomainsDueRow{}
+	for rows.Next() {
+		var i ListSandboxPreviewDomainsDueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Domain,
+			&i.ChallengeToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxPreviewNameDomains = `-- name: ListSandboxPreviewNameDomains :many
+SELECT d.domain FROM sandbox_preview_domains d WHERE d.verified_at IS NOT NULL
+ AND EXISTS (SELECT 1 FROM sandbox_preview_names n WHERE n.domain_id = d.id) ORDER BY d.domain
+`
+
+// The verified domains with chosen names: a gateway looks up only names under these.
+func (q *Queries) ListSandboxPreviewNameDomains(ctx context.Context, db DBTX) ([]string, error) {
+	rows, err := db.Query(ctx, listSandboxPreviewNameDomains)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var domain string
+		if err := rows.Scan(&domain); err != nil {
+			return nil, err
+		}
+		items = append(items, domain)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -28990,6 +29898,20 @@ func (q *Queries) LockAccountAgents(ctx context.Context, db DBTX, accountID stri
 	return err
 }
 
+const lockAccountSignups = `-- name: LockAccountSignups :exec
+
+SELECT pg_advisory_xact_lock(hashtextextended('agent-signups:' || $1::text, 0))
+`
+
+// ADR-20261227203000: a seller's public page, the customers who sign up on
+// it, and what they may spend.
+// Serializes one seller's sign-up emails and new customers, so their limits
+// hold. It is not the admission lock: strangers must not slow down runs.
+func (q *Queries) LockAccountSignups(ctx context.Context, db DBTX, accountID string) error {
+	_, err := db.Exec(ctx, lockAccountSignups, accountID)
+	return err
+}
+
 const lockAgentAllowance = `-- name: LockAgentAllowance :one
 SELECT id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at, monthly_limit_cents FROM agent_allowances WHERE id = $1 FOR UPDATE
 `
@@ -31067,6 +31989,16 @@ func (q *Queries) NotifySandboxExtractionDone(ctx context.Context, db DBTX, sess
 	return err
 }
 
+const notifySandboxPreviewDomains = `-- name: NotifySandboxPreviewDomains :exec
+SELECT pg_notify('sandbox_preview_domains', $1::text)
+`
+
+// Tells edgednsd and the public edge that a preview domain changed.
+func (q *Queries) NotifySandboxPreviewDomains(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, notifySandboxPreviewDomains, id)
+	return err
+}
+
 const notifySandboxSessionRequest = `-- name: NotifySandboxSessionRequest :exec
 SELECT pg_notify('sandbox_session_request', $1::text)
 `
@@ -32013,6 +32945,16 @@ func (q *Queries) PruneSandboxCheckoutReceipts(ctx context.Context, db DBTX) err
 	return err
 }
 
+const pruneSandboxConnectorDials = `-- name: PruneSandboxConnectorDials :exec
+DELETE FROM sandbox_connector_dials WHERE expires_at < now() - interval '1 minute'
+`
+
+// Tickets are single use and seconds long; a minute covers clock skew.
+func (q *Queries) PruneSandboxConnectorDials(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxConnectorDials)
+	return err
+}
+
 const pruneSandboxJobCache = `-- name: PruneSandboxJobCache :exec
 DELETE FROM sandbox_job_cache_entries c USING sandbox_workspace_snapshots s
 WHERE c.account_id = $1::text::uuid AND s.id = c.snapshot_id
@@ -32126,6 +33068,36 @@ func (q *Queries) PutAgentCustomerSettings(ctx context.Context, db DBTX, arg Put
 	var i PutAgentCustomerSettingsRow
 	err := row.Scan(&i.StartsPaused, &i.MonthlySpendMillicents, &i.UpdatedAt)
 	return i, err
+}
+
+const putAgentPublicPage = `-- name: PutAgentPublicPage :execrows
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app)
+ SELECT p.account_id,$1::text,p.id,$2::integer,$3::text FROM platform_tenant_plans p
+ WHERE p.id=$4::text::uuid AND p.account_id=$5::text::uuid
+ ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
+  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,updated_at=now()
+`
+
+type PutAgentPublicPageParams struct {
+	Slug          string
+	SignupsPerDay int32
+	AuthApp       pgtype.Text
+	SignupPlanID  string
+	AccountID     string
+}
+
+func (q *Queries) PutAgentPublicPage(ctx context.Context, db DBTX, arg PutAgentPublicPageParams) (int64, error) {
+	result, err := db.Exec(ctx, putAgentPublicPage,
+		arg.Slug,
+		arg.SignupsPerDay,
+		arg.AuthApp,
+		arg.SignupPlanID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const putCustomerEmail = `-- name: PutCustomerEmail :exec
@@ -33676,6 +34648,43 @@ func (q *Queries) RecordSandboxPipelineReceipt(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
+const recordSandboxPreviewDomainCheck = `-- name: RecordSandboxPreviewDomainCheck :execrows
+UPDATE sandbox_preview_domains SET
+  verified_at = CASE WHEN $1::boolean THEN verified_at WHEN $2::boolean THEN coalesce(verified_at, now())
+    WHEN missing_since < $3::timestamptz THEN NULL ELSE verified_at END,
+  missing_since = CASE WHEN $1::boolean THEN missing_since WHEN $2::boolean OR verified_at IS NULL OR missing_since < $3::timestamptz THEN NULL
+    ELSE coalesce(missing_since, now()) END,
+  routing_ok = $4::boolean, delegation_ok = $5::boolean, checked_at = now()
+ WHERE id = $6::text::uuid
+`
+
+type RecordSandboxPreviewDomainCheckParams struct {
+	TxtUnknown   bool
+	TxtOk        bool
+	LapseBefore  pgtype.Timestamptz
+	RoutingOk    bool
+	DelegationOk bool
+	ID           string
+}
+
+// txt_ok verifies a domain and clears missing_since. Without it a verified
+// domain keeps its hold until the record has been missing since lapse_before.
+// txt_unknown, a resolver failure, changes neither.
+func (q *Queries) RecordSandboxPreviewDomainCheck(ctx context.Context, db DBTX, arg RecordSandboxPreviewDomainCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxPreviewDomainCheck,
+		arg.TxtUnknown,
+		arg.TxtOk,
+		arg.LapseBefore,
+		arg.RoutingOk,
+		arg.DelegationOk,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSandboxRunningBillingNotice = `-- name: RecordSandboxRunningBillingNotice :execrows
 INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
 VALUES ($1::uuid, $2::date, $3::uuid)
@@ -34611,6 +35620,20 @@ func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSan
 	var cancel_requested bool
 	err := row.Scan(&cancel_requested)
 	return cancel_requested, err
+}
+
+const releaseSandboxPreviewName = `-- name: ReleaseSandboxPreviewName :exec
+DELETE FROM sandbox_preview_names WHERE sandbox_id = $1::text::uuid AND port = $2::integer
+`
+
+type ReleaseSandboxPreviewNameParams struct {
+	SandboxID string
+	Port      int32
+}
+
+func (q *Queries) ReleaseSandboxPreviewName(ctx context.Context, db DBTX, arg ReleaseSandboxPreviewNameParams) error {
+	_, err := db.Exec(ctx, releaseSandboxPreviewName, arg.SandboxID, arg.Port)
+	return err
 }
 
 const releaseStaleAgentMissionWork = `-- name: ReleaseStaleAgentMissionWork :exec
@@ -36079,6 +37102,13 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
          AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
          -- A session holding app data opens itself only to its like.
          AND (sb.requires_app_read OR NOT t.requires_app_read)
+         -- One holding a connector's services opens itself only to sessions
+         -- that hold them too (ADR-20261226073706 §4).
+         AND NOT EXISTS (
+             SELECT 1 FROM sandbox_private_services ts
+              WHERE ts.sandbox_id=t.id AND NOT EXISTS (
+                  SELECT 1 FROM sandbox_private_services ms
+                   WHERE ms.sandbox_id=sb.id AND ms.connector_id=ts.connector_id AND ms.service=ts.service))
          AND t.close_requested_at IS NULL AND t.state NOT IN ('closed', 'expired', 'failed')
          AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
        LIMIT 1
@@ -37281,6 +38311,53 @@ func (q *Queries) SandboxCheckpointWarmNodes(ctx context.Context, db DBTX, arg S
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxConnectorByToken = `-- name: SandboxConnectorByToken :one
+SELECT c.id::text AS id, c.account_id::text AS account_id
+  FROM sandbox_connectors c JOIN accounts a ON a.id=c.account_id
+ WHERE c.token_sha256=$1::bytea
+   AND a.status IN ('active', 'past_due') AND a.abuse_hold_at IS NULL
+`
+
+type SandboxConnectorByTokenRow struct {
+	ID        string
+	AccountID string
+}
+
+// The relay's check of a connector's token, on connect and while connected.
+func (q *Queries) SandboxConnectorByToken(ctx context.Context, db DBTX, tokenSha256 []byte) (SandboxConnectorByTokenRow, error) {
+	row := db.QueryRow(ctx, sandboxConnectorByToken, tokenSha256)
+	var i SandboxConnectorByTokenRow
+	err := row.Scan(&i.ID, &i.AccountID)
+	return i, err
+}
+
+const sandboxConnectorDialByTicket = `-- name: SandboxConnectorDialByTicket :one
+SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d.sandbox_id::text AS sandbox_id, d.service, d.expires_at
+  FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
+ WHERE d.ticket_sha256=$1::bytea AND d.expires_at>now()
+`
+
+type SandboxConnectorDialByTicketRow struct {
+	ConnectorID string
+	AccountID   string
+	SandboxID   string
+	Service     string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) SandboxConnectorDialByTicket(ctx context.Context, db DBTX, ticketSha256 []byte) (SandboxConnectorDialByTicketRow, error) {
+	row := db.QueryRow(ctx, sandboxConnectorDialByTicket, ticketSha256)
+	var i SandboxConnectorDialByTicketRow
+	err := row.Scan(
+		&i.ConnectorID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.Service,
+		&i.ExpiresAt,
+	)
+	return i, err
 }
 
 const sandboxDesktopRun = `-- name: SandboxDesktopRun :one
@@ -38581,6 +39658,38 @@ func (q *Queries) SandboxPrivateMember(ctx context.Context, db DBTX, sessionID s
 	return i, err
 }
 
+const sandboxPrivateServices = `-- name: SandboxPrivateServices :many
+SELECT c.name AS connector, p.service
+  FROM sandbox_private_services p JOIN sandbox_connectors c ON c.id=p.connector_id
+ WHERE p.sandbox_id=$1::text::uuid
+ ORDER BY c.name, p.service
+`
+
+type SandboxPrivateServicesRow struct {
+	Connector string
+	Service   string
+}
+
+func (q *Queries) SandboxPrivateServices(ctx context.Context, db DBTX, sessionID string) ([]SandboxPrivateServicesRow, error) {
+	rows, err := db.Query(ctx, sandboxPrivateServices, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxPrivateServicesRow{}
+	for rows.Next() {
+		var i SandboxPrivateServicesRow
+		if err := rows.Scan(&i.Connector, &i.Service); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sandboxResumeVolumeBehind = `-- name: SandboxResumeVolumeBehind :one
 SELECT EXISTS (
   SELECT 1 FROM sandbox_session_volume_attachments
@@ -39804,6 +40913,45 @@ func (q *Queries) SetAgentA2AOutboundPoll(ctx context.Context, db DBTX, arg SetA
 	return err
 }
 
+const setAgentCustomerCard = `-- name: SetAgentCustomerCard :execrows
+UPDATE agent_customer_standing SET state='card',updated_at=now()
+ WHERE tenant_id=$1::text::uuid AND account_id=$2::text::uuid AND state<>'held'
+`
+
+type SetAgentCustomerCardParams struct {
+	TenantID  string
+	AccountID string
+}
+
+// A card does not lift the seller's own hold.
+func (q *Queries) SetAgentCustomerCard(ctx context.Context, db DBTX, arg SetAgentCustomerCardParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentCustomerCard, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAgentCustomerStanding = `-- name: SetAgentCustomerStanding :execrows
+UPDATE agent_customer_standing SET state=$1::text,updated_at=now()
+ WHERE tenant_id=$2::text::uuid AND account_id=$3::text::uuid
+`
+
+type SetAgentCustomerStandingParams struct {
+	State     string
+	TenantID  string
+	AccountID string
+}
+
+// Only a customer who signed up has a standing.
+func (q *Queries) SetAgentCustomerStanding(ctx context.Context, db DBTX, arg SetAgentCustomerStandingParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentCustomerStanding, arg.State, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setAgentImageBuild = `-- name: SetAgentImageBuild :execrows
 UPDATE agent_images SET deployment_id=$1::text::uuid, last_used_at=now()
  WHERE account_id=$2::text::uuid AND digest=$3::text
@@ -39964,6 +41112,27 @@ type SetAgentOfferManagedVersionParams struct {
 func (q *Queries) SetAgentOfferManagedVersion(ctx context.Context, db DBTX, arg SetAgentOfferManagedVersionParams) error {
 	_, err := db.Exec(ctx, setAgentOfferManagedVersion, arg.ManagedVersion, arg.AgentID)
 	return err
+}
+
+const setAgentStripeCustomer = `-- name: SetAgentStripeCustomer :execrows
+UPDATE agent_customer_standing SET stripe_customer=$1::text,state=CASE WHEN state='card' THEN 'trial' ELSE state END,updated_at=now()
+ WHERE tenant_id=$2::text::uuid AND account_id=$3::text::uuid
+`
+
+type SetAgentStripeCustomerParams struct {
+	StripeCustomer string
+	TenantID       string
+	AccountID      string
+}
+
+// The new customer has no card yet, so a card saved to the last one no longer
+// opens paid runs.
+func (q *Queries) SetAgentStripeCustomer(ctx context.Context, db DBTX, arg SetAgentStripeCustomerParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentStripeCustomer, arg.StripeCustomer, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setCustomerEmailRuns = `-- name: SetCustomerEmailRuns :execrows
@@ -40550,6 +41719,21 @@ func (q *Queries) StartAgentConversationMessage(ctx context.Context, db DBTX, ar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const startAgentCustomerTrial = `-- name: StartAgentCustomerTrial :exec
+INSERT INTO agent_customer_standing (tenant_id,account_id) VALUES ($1::text::uuid,$2::text::uuid)
+ ON CONFLICT (tenant_id) DO NOTHING
+`
+
+type StartAgentCustomerTrialParams struct {
+	TenantID  string
+	AccountID string
+}
+
+func (q *Queries) StartAgentCustomerTrial(ctx context.Context, db DBTX, arg StartAgentCustomerTrialParams) error {
+	_, err := db.Exec(ctx, startAgentCustomerTrial, arg.TenantID, arg.AccountID)
+	return err
 }
 
 const startAgentMissionWork = `-- name: StartAgentMissionWork :one
@@ -41605,6 +42789,22 @@ func (q *Queries) TryLockSandboxVolumeChunks(ctx context.Context, db DBTX, accou
 	return i, err
 }
 
+const unbillTenantInStripe = `-- name: UnbillTenantInStripe :exec
+UPDATE platform_tenants SET external_ref='agent-signup:' || id::text,updated_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND external_ref ~ '^cus_[A-Za-z0-9]{1,250}$'
+`
+
+type UnbillTenantInStripeParams struct {
+	TenantID  string
+	AccountID string
+}
+
+// Statements stop billing a Stripe customer that is gone.
+func (q *Queries) UnbillTenantInStripe(ctx context.Context, db DBTX, arg UnbillTenantInStripeParams) error {
+	_, err := db.Exec(ctx, unbillTenantInStripe, arg.TenantID, arg.AccountID)
+	return err
+}
+
 const updateAgentA2ARemote = `-- name: UpdateAgentA2ARemote :one
 UPDATE agent_a2a_remotes SET
  approval = coalesce($1, approval),
@@ -42452,6 +43652,18 @@ func (q *Queries) UseAgentImage(ctx context.Context, db DBTX, arg UseAgentImageP
 		&i.Ready,
 	)
 	return i, err
+}
+
+const useAgentSignupLink = `-- name: UseAgentSignupLink :execrows
+UPDATE agent_signup_links SET used_at=now() WHERE link_sha256=$1::text AND used_at IS NULL AND expires_at>now()
+`
+
+func (q *Queries) UseAgentSignupLink(ctx context.Context, db DBTX, linkSha256 string) (int64, error) {
+	result, err := db.Exec(ctx, useAgentSignupLink, linkSha256)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const useCustomerFiles = `-- name: UseCustomerFiles :one
