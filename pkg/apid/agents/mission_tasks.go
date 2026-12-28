@@ -127,7 +127,7 @@ func (h *Handler) missionProblem(acct state.Account, operation string, err error
 	case errors.As(err, &result):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentMissionTaskResultInvalid, "Result does not match", err.Error())
 	case errors.Is(err, errMissionFilesOff):
-		return api.ErrCapacity(err.Error())
+		return api.ErrCapacity("files are unavailable on this control-plane host")
 	case errors.As(err, &limit):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentMissionLimit, "Mission limit reached", err.Error())
 	case errors.Is(err, agentstore.ErrNotFound):
