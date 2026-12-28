@@ -57,6 +57,9 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodPut, "/v1/sandbox-templates/tools", nil, nil),
 			e.do(t, http.MethodGet, sandbox+"/ports", nil, nil),
 			e.do(t, http.MethodPost, "/v1/sandbox-jobs", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agents/triage/stats", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-telemetry", nil, nil),
+			e.do(t, http.MethodDelete, "/v1/agent-telemetry/honeycomb", nil, nil),
 			e.do(t, http.MethodGet, sandboxJob, nil, nil),
 			e.do(t, http.MethodPut, sandboxSecret, nil, nil),
 		}

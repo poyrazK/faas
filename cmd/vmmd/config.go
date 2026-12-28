@@ -109,6 +109,14 @@ type Config struct {
 	// reader cannot open a journal it wrote, so turn it on only once every
 	// rollback target reads kind sandbox. Requires adopt_running_vms.
 	AdoptSandboxSessions bool `toml:"adopt_sandbox_sessions"`
+	// SandboxVolumeLazyLoad starts a session on a volume restored from its
+	// backup before the volume's data is there, and downloads each chunk as
+	// it is touched (ADR-20261227150000). Needs Linux 6.14; elsewhere, and
+	// off, volumes are restored whole first.
+	SandboxVolumeLazyLoad bool `toml:"sandbox_volume_lazy_load"`
+	// SandboxVolumeBackupEvery is how often a named volume being written is
+	// backed up (FAAS_SANDBOX_VOLUME_BACKUP_SEC, which agentd takes too).
+	SandboxVolumeBackupEvery time.Duration `toml:"-"`
 	// AdoptionDriveBase writes each guest's drive layer key into its
 	// adoption block, so an adopted guest's park uploads a drive delta
 	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
@@ -950,6 +958,7 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		{"FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", &c.AdoptAdmittedRuntimes},
 		{"FAAS_VMMD_ADOPT_SANDBOX_SESSIONS", &c.AdoptSandboxSessions},
 		{"FAAS_VMMD_ADOPTION_DRIVE_BASE", &c.AdoptionDriveBase},
+		{"FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD", &c.SandboxVolumeLazyLoad},
 		{"FAAS_VMMD_FLAT_TENANT_CGROUPS", &c.FlatTenantCgroups},
 	} {
 		if v := os.Getenv(sw.env); v != "" {
@@ -959,6 +968,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			}
 			*sw.dst = on
 		}
+	}
+	if c.SandboxVolumeBackupEvery, err = api.ParseSandboxVolumeBackupSec(os.Getenv("FAAS_SANDBOX_VOLUME_BACKUP_SEC")); err != nil {
+		return nil, fmt.Errorf("vmmd: %w", err)
 	}
 	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
 		c.KernelDigest = v

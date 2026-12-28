@@ -1309,7 +1309,8 @@ type Querier interface {
 	CountActiveWorkflowRunsForRetry(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForRetryParams) (int64, error)
 	// The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 	// that failed, timed out or ran out of memory in a window, whatever started
-	// them; dev and test runs do not count. An app rule counts the agents the
+	// them; dev and test runs do not count, nor do the members of a fan-out
+	// (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 	// app declares and the account's agents that no app declares. The latter are
 	// left out of an organization's app, whose rules its members read: they are
 	// the creator's own.
@@ -1653,6 +1654,7 @@ type Querier interface {
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
 	// Every tenant's finished hosted agent runs, their model spend and their
 	// measured memory-time over the window, for the ranked list (ADR-20261222164500).
+	// A fan-out is one run.
 	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
@@ -1691,7 +1693,9 @@ type Querier interface {
 	// The tenant's hosted agent runs that finished in the window, per agent
 	// (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
 	// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out;
-	// a run on the customer's own model key costs the seller nothing.
+	// a run on the customer's own model key costs the seller nothing. The
+	// members of a fan-out (ADR-20261224162000) cost, but only the run that
+	// fanned out counts as a run.
 	Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error)
 	// The tenant's usage per app over the window.
 	// compute_ms counts unbilled requests' execution time too

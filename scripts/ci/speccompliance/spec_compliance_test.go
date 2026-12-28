@@ -853,6 +853,11 @@ var routeExclude = map[string]bool{
 	"OPTIONS /v1/agent-chat/messages":                                     true,
 	"OPTIONS /v1/agent-chat/stream":                                       true,
 	"OPTIONS /v1/agent-chat/stop":                                         true,
+	"GET /v1/agent-telemetry":                                             true,
+	"POST /v1/agent-telemetry":                                            true,
+	"PATCH /v1/agent-telemetry/{name}":                                    true,
+	"DELETE /v1/agent-telemetry/{name}":                                   true,
+	"GET /v1/agents/{agent}/stats":                                        true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
 	"GET /v1/agent-runs/{id}/inputs":                                      true,
@@ -3468,6 +3473,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "store.go"),
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
+		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3479,6 +3485,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"Options":                       "WorkflowAgentSessionOptions",
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
+		"AgentRunFanout":                "HostedAgentRunFanout",
+		"AgentRunFanoutCandidate":       "HostedAgentRunFanoutCandidate",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",

@@ -501,3 +501,23 @@ Most repositories that could use saved jobs already have a GitHub Actions workfl
   Matrix variables start with `MATRIX_`, so a key such as `path` cannot replace `PATH`. A step
   that uses one stops when it has no value, because only a trigger sets it.
 - **Pull requests test the merge result**, as they do on GitHub.
+
+## Amendment 10 (2026-12-28): GitHub's variables and conditions
+
+Most steps that the import left out had a condition on the event or the branch, or used a
+value from an earlier step.
+
+- **The platform sets `GITHUB_*`** for each job with a GitHub checkout: commit, repository,
+  event, ref and base branch. Only the platform knows them. The job keeps its event beside the
+  link to its run, outside the comparison of repeated requests, so a rerun has it too and a
+  release in between changes nothing.
+- **An unknown value is left out, never guessed.** A run by hand on `main` could mean a branch or
+  a tag, so only a full `refs/...` sets `GITHUB_REF`. A pipeline does not pass its event on.
+- **`GITHUB_ACTIONS` stays unset.** Tools take it as a promise of the whole runner, such as
+  annotations and identity tokens.
+- **The import does the rest in the step's script:** `GITHUB_ENV`, `GITHUB_OUTPUT` and
+  `GITHUB_PATH` are files in the sandbox that later steps read, and a condition is a shell test at
+  the start. The job API stays without an expression language.
+- **A skipped step passes** and says so in its log, as a job's steps have no state for it.
+  Comparisons ignore case, as GitHub's do. A condition on the job joins each step's.
+- **A step stops when a value it needs is missing**, for a run by hand and for an older platform.

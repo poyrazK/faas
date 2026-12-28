@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	h.IssueFixGitHub = s.issueFixGitHub()
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
 		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
@@ -178,6 +180,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+	s.configureAgentTelemetry(os.Getenv)
 }
 
 func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -275,6 +278,13 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	// ADR-20261224162000: runs fan out once every agentd scores them.
+	h.RunFanoutEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunFanout, acct) }
+	if st, ok := h.Store.(*agentstore.Store); ok {
+		st.WithRunFanout(func(accountID string, plan api.Plan) bool {
+			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+		})
+	}
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
@@ -517,6 +527,12 @@ func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct 
 func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.Adopt(w, r, acct)
+	}
+}
+
+func (s *server) getAgentStats(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetStats(w, r, acct)
 	}
 }
 

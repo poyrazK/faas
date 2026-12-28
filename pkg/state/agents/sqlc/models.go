@@ -1092,6 +1092,7 @@ type AgentRunAiSpend struct {
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
 	RefusedAt       pgtype.Timestamptz
+	MissionRefusal  pgtype.Text
 }
 
 type AgentRunApproval struct {
@@ -1234,13 +1235,40 @@ type AgentRunFailureExplanation struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type AgentRunFanout struct {
+	RunID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Spec               []byte
+	AiBudgetMillicents pgtype.Int8
+	WinnerRunID        pgtype.UUID
+	PickedBy           pgtype.Text
+	Reason             pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	DecidedAt          pgtype.Timestamptz
+	WorkflowEvent      pgtype.Text
+}
+
+type AgentRunFanoutMember struct {
+	RunID       pgtype.UUID
+	FanoutRunID pgtype.UUID
+	AccountID   pgtype.UUID
+	Role        string
+	Ordinal     int16
+	Verdict     pgtype.Text
+	Reason      pgtype.Text
+}
+
 type AgentRunIssue struct {
-	RunID        pgtype.UUID
-	AccountID    pgtype.UUID
-	AppID        pgtype.UUID
-	IssueID      pgtype.UUID
-	DeploymentID pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
+	RunID             pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	IssueID           pgtype.UUID
+	DeploymentID      pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	Kind              string
+	ExplanationRunID  pgtype.UUID
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
 }
 
 type AgentRunMemory struct {
@@ -1283,6 +1311,15 @@ type AgentRunOutput struct {
 	LogTail      string
 	LogTruncated bool
 	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunOverride struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	HarnessPreset pgtype.Text
+	TestCommand   pgtype.Text
+	KeepWorkspace bool
+	ModelsOnly    bool
 }
 
 type AgentRunSandboxSession struct {
@@ -1377,6 +1414,37 @@ type AgentTaskCharge struct {
 	ChargedAt       pgtype.Timestamptz
 }
 
+type AgentTraceDestination struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LeaseUntil     pgtype.Timestamptz
+	NextAttemptAt  pgtype.Timestamptz
+	FailingSince   pgtype.Timestamptz
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentTraceExport struct {
+	DestinationID pgtype.UUID
+	RunID         pgtype.UUID
+	ReadyAt       pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentVersion struct {
 	AgentID               pgtype.UUID
 	Version               int32
@@ -1401,6 +1469,7 @@ type AgentVersion struct {
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
+	Fanout                []byte
 	ResultSchema          []byte
 	Rollout               []byte
 	Offer                 []byte
@@ -1440,14 +1509,16 @@ type ApiKey struct {
 }
 
 type App struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	OrgID           pgtype.UUID
-	ProjectID       pgtype.UUID
-	PreviewOfSlug   pgtype.Text
-	Slug            string
-	Status          string
-	SandboxTemplate bool
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	OrgID               pgtype.UUID
+	ProjectID           pgtype.UUID
+	PreviewOfSlug       pgtype.Text
+	Slug                string
+	Status              string
+	SandboxTemplate     bool
+	ServiceAddressIndex pgtype.Int4
+	DeletedAt           pgtype.Timestamptz
 }
 
 type AppWebhook struct {
@@ -1787,6 +1858,7 @@ type SandboxBrowserProfile struct {
 	ExpiryMailAfter   pgtype.Timestamptz
 	ExpiryMailedAt    pgtype.Timestamptz
 	Kind              string
+	AppReadTenantID   pgtype.UUID
 }
 
 type SandboxBrowserProfileSafe struct {
@@ -2215,6 +2287,8 @@ type SandboxNamedVolume struct {
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
 	CopyFromVersionID  pgtype.UUID
+	PrivateSessionID   pgtype.UUID
+	ForkOfVolumeID     pgtype.UUID
 	Labels             []byte
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
@@ -2333,6 +2407,20 @@ type SandboxPrivateApp struct {
 	Environment            string
 	IssuerKeyID            pgtype.UUID
 	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCaller struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCallerCursor struct {
+	AppID     pgtype.UUID
+	LastIndex int32
 }
 
 type SandboxPrivateMember struct {
@@ -2851,6 +2939,7 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+	AppReadTenantID   pgtype.UUID
 }
 
 type ScenarioTestActionPolicy struct {

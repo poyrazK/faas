@@ -1416,6 +1416,8 @@
           Environment=FAAS_VMMD_ADOPT_RUNNING_VMS={{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES={{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_SANDBOX_SESSIONS={{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}
+          Environment=FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD={{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}
+          Environment=FAAS_SANDBOX_VOLUME_BACKUP_SEC={{ faas_sandbox_volume_backup_sec | default('') }}
           Environment=FAAS_VMMD_FLAT_TENANT_CGROUPS={{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}
 
     # Connection survival: the instance bridge switches, rendered the same way.
@@ -2298,6 +2300,8 @@
         FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_SANDBOX_SESSIONS: "{{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}"
+        FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD: "{{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}"
+        FAAS_SANDBOX_VOLUME_BACKUP_SEC: "{{ faas_sandbox_volume_backup_sec | default('') }}"
         FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
       register: faas_join_adoption_check
       changed_when: false
@@ -2392,6 +2396,8 @@
         FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_SANDBOX_SESSIONS: "{{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}"
+        FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD: "{{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}"
+        FAAS_SANDBOX_VOLUME_BACKUP_SEC: "{{ faas_sandbox_volume_backup_sec | default('') }}"
         FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
       register: faas_join_adoption_recheck
       changed_when: false

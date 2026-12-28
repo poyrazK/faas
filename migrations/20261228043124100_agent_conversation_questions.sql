@@ -1,4 +1,4 @@
--- filename: 20261227204648100_agent_conversation_questions.sql
+-- filename: 20261228043124100_agent_conversation_questions.sql
 -- migration-compat: expand
 
 -- +goose Up

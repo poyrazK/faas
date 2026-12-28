@@ -24,9 +24,8 @@ type modelCallRelay struct {
 // relayModelCalls is the run's modelCallRelay, or nil.
 var relayModelCalls atomic.Pointer[modelCallRelay]
 
-// newModelCallRelay calls before with every model call before it forwards
-// it, and what before returned once the call is over.
-func newModelCallRelay(dial func() (relayHostConn, error), before func(*http.Request) (after func()), log *slog.Logger) *modelCallRelay {
+// newModelCallRelay calls before with every model call before it forwards it.
+func newModelCallRelay(dial func() (relayHostConn, error), before func(*http.Request), log *slog.Logger) *modelCallRelay {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host = "http", "relay"
@@ -53,7 +52,7 @@ func newModelCallRelay(dial func() (relayHostConn, error), before func(*http.Req
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isModelCall(r) {
-				defer before(r)()
+				before(r)
 			}
 			proxy.ServeHTTP(w, r)
 		}),

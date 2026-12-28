@@ -182,6 +182,7 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-telemetry",
         "/v1/agent-tools",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
@@ -238,7 +239,9 @@
       ],
       "settings": [
         "manifest.agent",
-        "app.sandbox_caller_environments"
+        "app.sandbox_caller_environments",
+        "app.sandbox_target_environments",
+        "app.tenant_sandbox_caller_environments"
       ]
     },
     {
@@ -3649,6 +3652,26 @@
       ]
     },
     {
+      "id": "issue-fixes",
+      "name": "Issue fixes",
+      "category": "observability",
+      "description": "Ask a hosted agent run to draft a fix from an issue's explanation, review its diff, and open it as a draft pull request.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261226173000-fix-an-issue-with-a-draft-pull-request",
+      "acceptance_test": "pkg/apid/apidserver/issue_fixes_test.go::TestIssueFixesNeedTheirCapability",
+      "parent": "issue-explanations",
+      "routes": [
+        "/v1/apps/{}/issues/{}/fixes"
+      ],
+      "cli": [
+        "issues fix",
+        "issues fixes",
+        "issues fix-show",
+        "issues fix-open-pr"
+      ]
+    },
+    {
       "id": "issue-ingest",
       "name": "Issue ingest",
       "category": "observability",
@@ -6705,6 +6728,20 @@
       ],
       "cli": [
         "sandbox-checkpoints"
+      ]
+    },
+    {
+      "id": "sandbox-handoff",
+      "name": "Sandbox handoff",
+      "category": "runtime",
+      "description": "Send a local Claude Code task, with its files, Git history and conversation, to a sandbox session and go on with it there. A client feature: the flag hides the command.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/sandbox-handoff",
+      "acceptance_test": "cmd/gregale/commands_sandbox_handoff_test.go::TestSandboxHandoffSendsTheTask",
+      "parent": "agents",
+      "cli": [
+        "sandbox-handoff"
       ]
     },
     {

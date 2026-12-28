@@ -294,6 +294,9 @@ func UnitVmmd() daemonunit.Unit {
 // missing from an allow list would stop every VM on the node. The named calls
 // are kernel interfaces with a record of privilege-escalation bugs, or a way
 // into other processes and the host's files (ADR-20261224190000).
+// fanotify_init is not among them: vmmd gates sandbox volumes that load on
+// demand with it (ADR-20261227150000). That class of group needs
+// CAP_SYS_ADMIN, which Firecracker does not have.
 const vmmdRefusedSyscalls = "~@clock @cpu-emulation @debug @keyring @module @obsolete @raw-io @reboot @swap " +
-	"acct bpf fanotify_init io_uring_enter io_uring_register io_uring_setup open_by_handle_at " +
+	"acct bpf io_uring_enter io_uring_register io_uring_setup open_by_handle_at " +
 	"process_vm_readv process_vm_writev quotactl quotactl_fd userfaultfd"

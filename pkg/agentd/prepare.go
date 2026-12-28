@@ -23,6 +23,7 @@ type Machine struct {
 
 // prepare turns a claimed run into its machine and its guest request. Gregale
 // renders the prompt; the guest never renders templates (ADR-20261027090010 §3).
+// The claim has its overrides applied (overridden).
 func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	plan := api.Plan(claim.Plan)
 	if !plan.Valid() || plan == api.PlanFree {
@@ -35,6 +36,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
 	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	if claim.Override.ModelsOnly && claim.Prompt != nil {
+		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
+	}
 	command := claim.Harness.Run
 	if len(command) == 0 && isPreset {
 		command = preset.Run
@@ -65,6 +69,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
 	capabilityEnv(env, claim)
+	if claim.Override.TestCommand != "" {
+		env[testCommandEnv] = claim.Override.TestCommand
+	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}
