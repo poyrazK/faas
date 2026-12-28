@@ -1571,6 +1571,10 @@ type Manager struct {
 	// its maps are guarded by mu. Zero keeps sandboxes on the tenant path.
 	agentEgress agentEgressState
 
+	// sandboxPorts reads sessions' traffic counters
+	// (sandbox_traffic_ports.go); tests replace it.
+	sandboxPorts sandboxPortLists
+
 	// Quiet pause (ADR-1151; quiet_pause.go). quietActivity is nil unless
 	// vmmd.toml enables quiet pause. quietMu guards quietStates and is a
 	// leaf lock: it is never held while m.mu or a quietState lock is taken.

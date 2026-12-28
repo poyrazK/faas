@@ -4,6 +4,7 @@ package vmmdgrpc
 // minute and once more before the stream ends.
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -100,7 +101,7 @@ func sandboxTrafficEvent(b agentproxy.TrafficBatch) *vmmdpb.RunSandboxEvent {
 	for _, g := range b.Groups {
 		f.Groups = append(f.Groups, &vmmdpb.RunSandboxTrafficGroup{MinuteUnix: g.Minute.Unix(), Host: g.Host,
 			Port:     int32(g.Port), //nolint:gosec // G115: a TCP port.
-			Protocol: "tcp", Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown})
+			Protocol: cmp.Or(g.Protocol, "tcp"), Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown})
 	}
 	for _, r := range b.Refusals {
 		f.Refusals = append(f.Refusals, &vmmdpb.RunSandboxTrafficRefusal{AtUnixMs: r.At.UnixMilli(), Host: r.Host,

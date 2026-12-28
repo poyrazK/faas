@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 type trafficTestProxy struct {
@@ -34,6 +35,8 @@ func TestCollectSandboxTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), "sbx-traffic") })
+	m.sandboxPorts = sandboxPortLists{traffic: func(context.Context, string) ([]netns.SandboxTrafficFlow, error) { return nil, nil },
+		blocked: func(context.Context, string) ([]netns.EgressFlow, error) { return nil, nil }}
 	owner := resolvedOwner(t, m, inst.Net.HostIP)
 	lookup := func(name string) error {
 		return m.AllowResolvedEgressNamed(t.Context(), inst.Net.HostIP, owner, name, []netip.Addr{netip.MustParseAddr("198.51.100.30")}, time.Minute, 0)

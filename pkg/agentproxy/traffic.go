@@ -51,13 +51,15 @@ func trafficVerdict(outcome string) (result, refused string) {
 // in it, whenever their connection opened. An empty Host gathers the hosts
 // past api.SandboxTrafficHostsPerMinute.
 type TrafficGroup struct {
-	Minute      time.Time `json:"minute"`
-	Host        string    `json:"host"`
-	Port        int       `json:"port"`
-	Result      string    `json:"result"`
-	Connections int64     `json:"connections"`
-	BytesUp     int64     `json:"bytes_up"`
-	BytesDown   int64     `json:"bytes_down"`
+	Minute time.Time `json:"minute"`
+	Host   string    `json:"host"`
+	Port   int       `json:"port"`
+	// Protocol is empty for TCP, which is all the gateway carries.
+	Protocol    string `json:"protocol,omitempty"`
+	Result      string `json:"result"`
+	Connections int64  `json:"connections"`
+	BytesUp     int64  `json:"bytes_up"`
+	BytesDown   int64  `json:"bytes_down"`
 }
 
 // TrafficRefusal is one connection the gateway refused.

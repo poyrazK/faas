@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 // agentEgressTraffic is the proxy's traffic API (agentproxy.Client). A proxy
@@ -29,6 +30,11 @@ type sandboxTrafficLog struct {
 	// collecting serialises collections; ack is the gateway's last batch.
 	collecting sync.Mutex
 	ack        int64
+
+	// flows are the VM's counters at the last collection, and blocked its
+	// blocked destinations then; nil before the first.
+	flows   map[netns.EgressFlow]netns.SandboxTrafficFlow
+	blocked map[netns.EgressFlow]bool
 
 	// Guarded by Manager.mu.
 	refusals []agentproxy.TrafficRefusal
@@ -67,7 +73,7 @@ func (m *Manager) CollectSandboxTraffic(ctx context.Context, instance string) (a
 	if inst.traffic == nil {
 		inst.traffic = &sandboxTrafficLog{ack: agentproxy.TrafficAckAll, last: map[string]time.Time{}}
 	}
-	log, addr := inst.traffic, inst.agentEgressIP
+	log, addr, nsName := inst.traffic, inst.agentEgressIP, inst.Net.Netns
 	m.mu.Unlock()
 
 	log.collecting.Lock()
@@ -86,8 +92,19 @@ func (m *Manager) CollectSandboxTraffic(ctx context.Context, instance string) (a
 			log.ack = out.Seq
 		}
 	}
+	flows, blocked, flowErr := m.collectSandboxPorts(ctx, log, nsName)
+	err = errors.Join(err, flowErr)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := m.sandboxTrafficNow()
+	out.Groups = append(out.Groups, sandboxPortGroups(inst, flows, now)...)
+	for _, f := range blocked {
+		if len(out.Refusals)+len(log.refusals) >= api.SandboxTrafficRefusalsMax {
+			out.RefusalsDropped++
+			continue
+		}
+		out.Refusals = append(out.Refusals, agentproxy.TrafficRefusal{At: now, Host: sandboxFlowHost(inst, f), Port: int(f.Port), Reason: sandboxBlockedReason(f)})
+	}
 	out.Refusals = append(out.Refusals, log.refusals...)
 	out.RefusalsDropped += log.dropped
 	log.refusals, log.dropped = nil, 0

@@ -36,7 +36,16 @@ CREATE INDEX IF NOT EXISTS sandbox_traffic_refusals_expires_idx ON sandbox_traff
 COMMENT ON TABLE sandbox_traffic IS 'Sandbox sessions'' connections and bytes by minute, host and port, written by agentd from vmmd''s traffic frames. A refused row with an empty host counts refusals past the kept ones.';
 COMMENT ON TABLE sandbox_traffic_refusals IS 'Connections and lookups sandbox sessions were refused, one row each, written by agentd.';
 
+-- §6: rules a session only reports. Its enforced policy stays in egress_allow
+-- and egress_deny.
+ALTER TABLE sandbox_sessions
+    ADD COLUMN IF NOT EXISTS egress_report_allow text[],
+    ADD COLUMN IF NOT EXISTS egress_report_deny text[];
+
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+ALTER TABLE sandbox_sessions
+    DROP COLUMN IF EXISTS egress_report_allow,
+    DROP COLUMN IF EXISTS egress_report_deny;
 DROP TABLE IF EXISTS sandbox_traffic_refusals;
 DROP TABLE IF EXISTS sandbox_traffic;

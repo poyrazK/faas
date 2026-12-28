@@ -23720,6 +23720,8 @@ type SandboxSession struct {
 	Name                  pgtype.Text
 	ExpiringAt            pgtype.Timestamptz
 	ExpiringReason        pgtype.Text
+	EgressReportAllow     []string
+	EgressReportDeny      []string
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
