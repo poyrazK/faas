@@ -235,7 +235,7 @@ func TestPromptFixEnds(t *testing.T) {
 		{"no failed run could be judged", func(f *promptFixStore) {
 			f.ends[1], f.ends[3] = ended(agentstore.StateCancelled, "cancelled"), ended(agentstore.StateFailed, "infra")
 		}, nil, api.AgentPromptFixFailed, "was not tested", "not_judged,same,not_judged,changed"},
-		{"no run may start", func(f *promptFixStore) { f.startErr = &agentstore.SpendCapError{CapCents: 100, ObservedCents: 100} }, nil, api.AgentPromptFixFailed, "spend cap", "not_judged,not_judged,not_judged,not_judged"},
+		{"no run may start", func(f *promptFixStore) { f.startErr = &agentstore.SpendCapError{CapCents: 100, ObservedCents: 100} }, nil, api.AgentPromptFixFailed, "Raise the cap", "not_judged,not_judged,not_judged,not_judged"},
 		{"GitHub refuses", nil, &fakePrompts{err: &agents.PromptRefused{Detail: "no repository"}}, api.AgentPromptFixFailed, "no repository", "fixed,same,still_fails,changed"},
 		{"the version is gone", func(f *promptFixStore) { f.versionErr = agentstore.ErrNotFound }, nil, api.AgentPromptFixFailed, "no longer exists", ",,,"},
 	} {
