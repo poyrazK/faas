@@ -21,6 +21,7 @@ faas_vmmd_internal_egress_hosts: []
 # ADR-989 app outbound relay. The manifest sets the split-box target to
 # tcp://outboundd.faas:8096; single-box hosts may set
 # unix:///run/faas/outboundd-relay.sock to match outboundd's relay_listen.
+# Several targets, separated by commas, are tried in order.
 faas_vmmd_outbound_relay_target: ""
 vmmd_outbound_client_tls_cert_path: /etc/faas/tls/vmmd/outboundd-client.crt
 vmmd_outbound_client_tls_key_path: /etc/faas/tls/vmmd/outboundd-client.key
