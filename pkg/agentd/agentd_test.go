@@ -263,6 +263,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261225075804: apps that connect to sessions.
 		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
 		"20261228010000100_agent_public_page.sql",
+		// ADR-20261225220552, ADR-20261226073706: preview domains, and the private services a claim reads.
+		"20261228030022100_sandbox_preview_domains.sql", "20261228030022200_sandbox_connectors.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
