@@ -25,6 +25,9 @@ type egressFlowLogger struct {
 	store     state.EgressFlowLogStore
 	list      listEgressFlowsFunc
 	listDrops listEgressFlowsFunc
+	// listUDP lists a sandbox session's accepted UDP flows; only one whose
+	// policy lists UDP addresses is asked (ADR-20261226104500).
+	listUDP   listEgressFlowsFunc
 	nodeName  string
 	ops       *wire.OpsMetrics
 	log       *slog.Logger
@@ -42,7 +45,7 @@ func newEgressFlowLogger(store state.EgressFlowLogStore, list, listDrops listEgr
 	if log == nil {
 		log = slog.Default()
 	}
-	return &egressFlowLogger{store: store, list: list, listDrops: listDrops, nodeName: nodeName, ops: ops, log: log,
+	return &egressFlowLogger{store: store, list: list, listDrops: listDrops, listUDP: netns.ListEgressUDPFlowsInNetns, nodeName: nodeName, ops: ops, log: log,
 		seen:      make(map[string]map[netns.EgressFlow]struct{}),
 		seenDrops: make(map[string]map[netns.EgressFlow]struct{})}
 }
@@ -122,6 +125,11 @@ func (l *egressFlowLogger) collect(ctx context.Context, now time.Time, instance 
 		list, seen, what = l.listDrops, l.seenDrops, "drop"
 	}
 	flows, err := list(ctx, meta.Netns)
+	if err == nil && !blocked && meta.UDP {
+		var udp []netns.EgressFlow
+		udp, err = l.listUDP(ctx, meta.Netns)
+		flows = append(flows, udp...)
+	}
 	if err != nil {
 		l.log.Warn("egress flow log: list failed", "set", what, "instance", instance, "netns", meta.Netns, "err", err)
 		return

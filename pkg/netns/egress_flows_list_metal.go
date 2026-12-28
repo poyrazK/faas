@@ -24,6 +24,12 @@ func ListEgressDropsInNetns(ctx context.Context, netnsName string) ([]EgressFlow
 	return listEgressSetInNetns(ctx, netnsName, EgressBlockedSet, parseEgressBlockedSet)
 }
 
+// ListEgressUDPFlowsInNetns lists a sandbox session's accepted UDP flows
+// (ADR-20261226104500).
+func ListEgressUDPFlowsInNetns(ctx context.Context, netnsName string) ([]EgressFlow, error) {
+	return listEgressSetInNetns(ctx, netnsName, EgressUDPFlowSet, parseEgressBlockedSet)
+}
+
 func listEgressSetInNetns(ctx context.Context, netnsName, set string, parse func([]byte) ([]EgressFlow, error)) ([]EgressFlow, error) {
 	if netnsName == "" {
 		return nil, fmt.Errorf("list %s: empty netns", set)
