@@ -198,6 +198,7 @@ func (h *Handler) fixAdmission(ctx context.Context, store IssueFixStore, acct st
 		return agentstore.Admission{}, h.problem(acct, opIssueFix, err)
 	}
 	return agentstore.Admission{AccountID: acct.ID, Trigger: "api", InputUntrusted: true, Limits: agentstore.PlanLimits(acct.Plan), Inputs: inputs, Checkout: &checkout,
+		Fanout: &api.AgentFanout{Count: 1}, // the fix and its pull request belong to one run
 		Issue: &agentstore.IssueLink{AppID: issue.AppID, IssueID: from.IssueID, DeploymentID: from.DeploymentID, ExplanationRunID: from.RunID,
 			PerDay: api.IssueFixesPerDay[acct.Plan.PlanIndex()]}}, nil
 }

@@ -12,12 +12,12 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
-	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -39,7 +39,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
 			services.ServeSandboxCall(w, r, caller, call.Target, call.DeploymentID)
 		},
-		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}).ServeConn,
+		Peer:    deps.sandboxForwarder.ServeConn,
 		PeerUID: connPeerUID,
 		Grace:   drain.DrainGrace,
 		Log:     log,
@@ -102,16 +102,16 @@ func connPeerUID(c net.Conn) (int, error) {
 
 // sandboxCallStore is what admitting a sandbox's call to an app reads.
 type sandboxCallStore interface {
-	AppByID(ctx context.Context, id string) (state.App, error)
+	appaccess.Store
 	LiveDeployments(ctx context.Context, appID string) ([]state.Deployment, error)
 }
 
 // newSandboxCallApp checks the app's side of a sandbox's call and picks the
-// deployment by traffic weight in the environment. stickyKey keeps a session
+// deployment by traffic weight in the environment. The session's id keeps it
 // on one deployment of a split.
-func newSandboxCallApp(store state.Store) func(ctx context.Context, appID, accountID, environment, stickyKey string) (sandboxcalls.AppCall, error) {
-	return func(ctx context.Context, appID, accountID, environment, stickyKey string) (sandboxcalls.AppCall, error) {
-		app, deployment, err := sandboxCallTarget(ctx, store, appID, accountID, environment, stickyKey)
+func newSandboxCallApp(store state.Store) func(ctx context.Context, q sandboxcalls.AppQuery) (sandboxcalls.AppCall, error) {
+	return func(ctx context.Context, q sandboxcalls.AppQuery) (sandboxcalls.AppCall, error) {
+		app, deployment, err := sandboxCallTarget(ctx, store, q)
 		if err != nil {
 			return sandboxcalls.AppCall{}, err
 		}
@@ -124,7 +124,7 @@ func newSandboxCallApp(store state.Store) func(ctx context.Context, appID, accou
 			resolved.AccountStatus == string(state.AccountSuspended) || resolved.AccountStatus == string(state.AccountDeletedPending) {
 			return sandboxcalls.AppCall{}, sandboxcalls.ErrAppUnavailable
 		}
-		return sandboxcalls.AppCall{Target: sandboxCallServiceTarget(app, resolved, deployment.Scope), DeploymentID: deployment.ID}, nil
+		return sandboxcalls.AppCall{Target: sandboxCallServiceTarget(app, resolved, deployment.Scope), DeploymentID: deployment.ID, AppAccountID: app.AccountID}, nil
 	}
 }
 
@@ -137,34 +137,47 @@ func sandboxCallServiceTarget(app state.App, resolved gateway.App, scope string)
 	return target
 }
 
-func sandboxCallTarget(ctx context.Context, store sandboxCallStore, appID, accountID, environment, stickyKey string) (state.App, state.Deployment, error) {
-	app, err := store.AppByID(ctx, appID)
+func sandboxCallTarget(ctx context.Context, store sandboxCallStore, q sandboxcalls.AppQuery) (state.App, state.Deployment, error) {
+	app, err := store.AppByID(ctx, q.AppID)
 	if errors.Is(err, state.ErrNotFound) {
 		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable
 	}
 	if err != nil {
 		return state.App{}, state.Deployment{}, fmt.Errorf("sandbox call: load app: %w", err)
 	}
-	if app.Status == state.AppDeleted || app.AccountID != accountID || routeOnlyApp(app) || state.IsAPISandbox(app) {
+	if app.Status == state.AppDeleted || routeOnlyApp(app) || state.IsAPISandbox(app) {
 		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable
 	}
-	if !slices.Contains(app.Manifest.SandboxCallerEnvironments, environment) {
+	// The session's owner may have left the app's organization, or lost the
+	// role that reads its apps, since the session was made.
+	standing, err := appaccess.Standing(ctx, store, q.AccountID, app, authz.OrgActionReadApp)
+	if err != nil {
+		return state.App{}, state.Deployment{}, fmt.Errorf("sandbox call: check the session's access to the app: %w", err)
+	}
+	if !standing || q.TenantID != "" && app.AccountID != q.AccountID {
+		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable
+	}
+	accepts := app.Manifest.SandboxCallerEnvironments
+	if q.TenantID != "" {
+		accepts = app.Manifest.TenantSandboxCallerEnvironments
+	}
+	if !slices.Contains(accepts, q.Environment) {
 		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppRefuses
 	}
 	live, err := store.LiveDeployments(ctx, app.ID)
 	if err != nil && !errors.Is(err, state.ErrNotFound) {
 		return state.App{}, state.Deployment{}, fmt.Errorf("sandbox call: live deployments: %w", err)
 	}
-	if state.IsProductionRoutingScope(environment) {
+	if state.IsProductionRoutingScope(q.Environment) {
 		live = state.ProductionRoutingDeployments(live)
 	} else {
-		live = slices.DeleteFunc(slices.Clone(live), func(d state.Deployment) bool { return d.Scope != environment })
+		live = slices.DeleteFunc(slices.Clone(live), func(d state.Deployment) bool { return d.Scope != q.Environment })
 	}
 	weights := make([]gateway.DeploymentWeightsRow, 0, len(live))
 	for _, d := range live {
 		weights = append(weights, gateway.DeploymentWeightsRow{ID: d.ID, TrafficPercent: d.TrafficPercent})
 	}
-	id, ok := gateway.AffinityDeploymentFromWeights(app.ID, stickyKey, weights)
+	id, ok := gateway.AffinityDeploymentFromWeights(app.ID, q.SandboxID, weights)
 	i := slices.IndexFunc(live, func(d state.Deployment) bool { return d.ID == id })
 	if !ok || i < 0 {
 		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable

@@ -13672,6 +13672,15 @@ var (
 	// UTC day.
 	AgentRunsPerDay = [4]int{0, 500, 10_000, 100_000}
 
+	// AgentFanoutRunsMax caps the candidates of one agent run that fans out
+	// (ADR-20261224162000). It never passes AgentRunConcurrentPerAccount, so
+	// the candidates can run side by side.
+	AgentFanoutRunsMax = [4]int{0, 2, 3, 8}
+	// AgentFanoutTestMaxBytes caps a fan-out's test command, and
+	// AgentFanoutJudgeInstructionsMaxBytes what its judge is told.
+	AgentFanoutTestMaxBytes              = 4 << 10
+	AgentFanoutJudgeInstructionsMaxBytes = 8 << 10
+
 	// ReleaseNotesSummariesPerDay bounds the AI release summaries an account
 	// asks for per UTC day (ADR-20261225190000). The model calls are paid from
 	// the account's AI allowance or by its own provider key.
@@ -15424,6 +15433,14 @@ const (
 	AgentMissionSpendRefreshSeconds = 30
 	AgentMissionSpendBatch          = 32
 	AgentMissionAITagKey            = "mission"
+	// The AI gateway refuses a mission's model calls once it reached its
+	// budget or ended (ADR-20261225073835 §6). It reads that state at most
+	// this old, and lets a call through when the read takes too long.
+	AgentMissionStopCacheSeconds      = 5
+	AgentMissionStopCacheEntries      = 10_000
+	AgentMissionStopReadTimeoutMillis = 250
+	// Recording that a run's call was refused has its own time.
+	AgentMissionStopNoteTimeoutMillis = 2_000
 
 	// Mission channel (ADR-20261218143724 §4). A post's body is bounded
 	// after RAP text escaping, so one post always fits a 4 KiB tool result.
@@ -15871,6 +15888,10 @@ const (
 const (
 	WorkflowAgentStepDefaultTimeout = 90 * time.Minute
 	WorkflowAgentStepMaxTimeout     = 24 * time.Hour
+	// WorkflowAgentFanoutStepDefaultTimeout covers a run that fans out: its
+	// candidates, their tests and the judge run one after the other
+	// (ADR-20261224162000).
+	WorkflowAgentFanoutStepDefaultTimeout = 3 * WorkflowAgentStepDefaultTimeout
 )
 
 const (
@@ -20395,6 +20416,12 @@ const (
 	// broadcast addresses are never allocated.
 	ServiceAddressIndexMin = 1
 	ServiceAddressIndexMax = 65534
+	// ServiceAddressAppIndexMax is the last index an app takes. The ones from
+	// SandboxAddressIndexMin on are the addresses at which an app reaches
+	// sandbox sessions (ADR-20261225075804), except where an app got one
+	// before the split; it keeps it.
+	ServiceAddressAppIndexMax = 32767
+	SandboxAddressIndexMin    = 32768
 	// ServiceAddressReuseQuarantine keeps a deleted app's index out of
 	// allocation far longer than a cached service DNS answer (5 s TTL) or a
 	// lingering client, so a successor app never receives its traffic.
@@ -25382,9 +25409,14 @@ const (
 // most SandboxPrivateDialsPerSecond of them, and sends apps at most
 // SandboxPrivateRequestsPerSecond, each after a burst. A gateway checks access
 // in the database for SandboxPrivateLookupsPerNode calls at once, so sessions
-// cannot take its connection pool from public traffic.
+// cannot take its connection pool from public traffic. A session lets at most
+// SandboxPrivateCallersMax app environments call it, and one app has at most
+// SandboxCallerConnsPerApp connections to sessions from a node, within its
+// account's ServiceTCPSessionsPerAccount (ADR-20261225075804).
 const (
 	SandboxPrivateAppsMax           = 20
+	SandboxPrivateCallersMax        = 20
+	SandboxCallerConnsPerApp        = 512
 	SandboxCallerEnvironmentsMax    = 20
 	SandboxPrivateGroupMax          = 32
 	SandboxPrivateConnsPerSession   = 48

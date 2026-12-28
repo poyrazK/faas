@@ -1,31 +1,72 @@
 package sandboxes
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // privateAccess admits a session's private access (ADR-20261223130000 §1).
-// Calling apps needs what cli_app needs: a caller that may read the
-// account's apps, and no platform tenant.
+// Naming apps, to call or to be called by, needs a caller that may read the
+// account's apps, as cli_app does.
 func (h *Handler) privateAccess(r *http.Request, in *api.SandboxPrivate, a *agentstore.SandboxAdmission) *api.Problem {
 	p, problem := api.NormalizeSandboxPrivate(in)
 	if p == nil || problem != nil {
 		return problem
 	}
-	if len(p.Apps) > 0 {
-		if a.TenantID != "" || !a.AppReadAllowed {
+	if len(p.Apps)+len(p.Callers) > 0 {
+		if !a.AppReadAllowed {
 			return linkedAppAccessDenied()
 		}
-		if _, key, _ := middleware.AccountFromContext(r); key != nil {
+		if a.TenantID != "" && !h.PrivateTenants {
+			return privateDisabled("private access to apps in a platform tenant's session")
+		}
+		_, key, _ := middleware.AccountFromContext(r)
+		if key != nil {
 			a.CLIAppIssuerKeyID = key.ID
+		}
+		if problem := h.readableOrgApps(r.Context(), key, p, a); problem != nil {
+			return problem
 		}
 	}
 	a.Private = p
+	return nil
+}
+
+// readableOrgApps records which organization apps p names that the caller may
+// read. As everywhere, only the person reaches them: a browser session or the
+// key of an interactive sign-in. An app left out is not found by the store. A
+// tenant belongs to the account, so its sessions use only the account's apps.
+func (h *Handler) readableOrgApps(ctx context.Context, key *state.APIKey, p *api.SandboxPrivate, a *agentstore.SandboxAdmission) *api.Problem {
+	if !h.PrivateOrgApps || h.ReadableOrgApp == nil || a.TenantID != "" ||
+		key != nil && !loginKeyActsAsPerson(ctx, h.Orgs, key, a.AccountID) {
+		return nil
+	}
+	names := map[string]bool{}
+	for _, app := range p.Apps {
+		names[app.App] = true
+	}
+	for _, c := range p.Callers {
+		names[c.App] = true
+	}
+	for name := range names {
+		id, err := h.ReadableOrgApp(ctx, a.AccountID, name)
+		if err != nil {
+			if h.Log != nil {
+				h.Log.Error("sandbox private access: read an organization's app", "app", name, "err", err)
+			}
+			return api.ErrCapacity("could not check access to an app; retry shortly")
+		}
+		if id != "" {
+			a.ReadableOrgApps = append(a.ReadableOrgApps, id)
+		}
+	}
 	return nil
 }
 
@@ -36,6 +77,8 @@ func (h *Handler) privateOff(in *api.SandboxPrivate) *api.Problem {
 		return nil
 	case len(in.Apps) > 0 && !h.PrivateApps:
 		return privateDisabled("private.apps")
+	case len(in.Callers) > 0 && !h.PrivateCallers:
+		return privateDisabled("private.callers")
 	case (in.Group != "" || in.Name != "") && !h.PrivateGroups:
 		return privateDisabled("private.group")
 	}
@@ -55,7 +98,7 @@ func privateStoreProblem(err error) *api.Problem {
 	switch {
 	case errors.As(err, &app):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found",
-			"private.apps must name apps in your personal account; there is no app "+app.App)
+			cmp.Or(app.Field, "private.apps")+" names "+app.App+", which is not an app in your personal account or an organization's app you can read; an API key reaches only personal apps, so sign in for an organization's")
 	case errors.Is(err, agentstore.ErrSandboxPrivateNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxPrivateNameTaken, "Name taken",
 			"another session of the group uses this private.name; close it or pick another name")
@@ -71,7 +114,11 @@ func privateView(p *api.SandboxPrivate) *api.SandboxPrivate {
 	if p == nil {
 		return nil
 	}
-	out := &api.SandboxPrivate{Group: p.Group, Name: p.Name}
+	out := &api.SandboxPrivate{Group: p.Group, Name: p.Name, Host: p.Host}
+	for _, c := range p.Callers {
+		c.Environment = api.SandboxPrivateEnvironmentName(c.Environment)
+		out.Callers = append(out.Callers, c)
+	}
 	for _, a := range p.Apps {
 		a.Environment = api.SandboxPrivateEnvironmentName(a.Environment)
 		out.Apps = append(out.Apps, a)
