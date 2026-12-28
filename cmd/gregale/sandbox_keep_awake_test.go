@@ -86,3 +86,47 @@ func TestSandboxHandoffUnattendedTerminal(t *testing.T) {
 		}
 	}
 }
+
+// An ephemeral sandbox is deleted soon after Claude stops, with its work.
+func TestSandboxHandoffSpendLimitNeedsAPersistentSandbox(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.persistentLimit = new(int64)
+	client := api.NewClient(f.url, "account")
+	if _, err := main.CreateSandboxHandoffSession(t.Context(), client, 0, 200); err == nil || !strings.Contains(err.Error(), "needs a persistent sandbox") || len(f.creates) != 1 {
+		t.Fatalf("created %+v: %v", f.creates, err)
+	}
+	starts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			starts++
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, Token: "token", State: "ready", Kind: api.SandboxKindEphemeral})
+	}))
+	defer server.Close()
+	record := main.SandboxHandoffRecord{Version: 1, SandboxID: commandSandboxID, Workdir: "/workspace", Conversation: handoffID}
+	if code := main.OpenSandboxHandoff(t.Context(), api.NewClient(server.URL, "account"), record, nil, 200); code == 0 || starts != 0 {
+		t.Fatalf("exit %d after %d starts", code, starts)
+	}
+}
+
+func TestSandboxHandoffSaysALimitStoppedClaude(t *testing.T) {
+	stderr := captureStderr(t)
+	for _, timedOut := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == commandSandbox {
+				_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, Token: "token", State: "ready"})
+				return
+			}
+			exit := 143
+			_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, TTY: true, KeepAwake: true, TimedOut: timedOut, ExitCode: &exit}})
+		}))
+		record := main.SandboxHandoffRecord{Version: 1, SandboxID: commandSandboxID, Workdir: "/workspace", Conversation: handoffID, Terminal: commandHandle}
+		found, err := main.RunningSandboxHandoffTerminal(t.Context(), api.NewClient(server.URL, "account"), record)
+		server.Close()
+		if err != nil || found || strings.Contains(stderr.String(), "stopped there at its spend limit") != timedOut {
+			t.Fatalf("timed out %t: found %t, %v, said %q", timedOut, found, err, stderr)
+		}
+	}
+}

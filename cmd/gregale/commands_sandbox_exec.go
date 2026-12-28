@@ -122,7 +122,7 @@ func parseSandboxExec(args []string) (string, sandboxExecRequest, error) {
 	})
 	keepAwake := fs.Bool("keep-awake", false, "keep the sandbox running for this background command while nobody is connected")
 	spend := fs.String("spend-limit", "", "the most the sandbox may cost, in dollars, while a --keep-awake command runs")
-	quiet := fs.Duration("quiet-after", 0, "let the sandbox pause once a --keep-awake command has printed nothing for this long")
+	quiet := fs.Duration("quiet-after", 0, "let the sandbox pause, and the command stop with it, once a --keep-awake command has printed nothing for this long")
 	timeout := fs.Duration("timeout", 0, "command timeout (default 30s in foreground or the plan limit in background)")
 	fs.Int64Var(&req.MaxOutputBytes, "max-output-bytes", 0, "foreground output limit in bytes (1024 to 98304, default 32768)")
 	end := slices.Index(args, "--")
@@ -218,6 +218,10 @@ func startBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionC
 func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionConnection, req sandboxExecRequest) int {
 	if req.KeepAwake != nil {
 		_, _ = fmt.Fprintln(osStderr, sandboxKeepAwakePrice(session.session.RAMMB, req.KeepAwake.SpendLimitCents))
+		if session.session.Kind == api.SandboxKindEphemeral {
+			_, _ = fmt.Fprintf(osStderr, "This sandbox is not persistent: it is deleted, with its files, %d minutes after the command ends, and at %s even while it runs.\n",
+				api.SandboxIdleExpirySec/60, session.session.ExpiresAt.Local().Format(time.RFC822))
+		}
 	}
 	reply, err := startBackgroundSandboxCommand(ctx, session, req)
 	if err != nil {

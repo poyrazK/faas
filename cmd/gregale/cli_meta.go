@@ -6425,7 +6425,7 @@ var cliCommands = []cliCommand{
 					{Name: "idempotency-key", Short: "reuse the original handle when retrying the same background start", Value: "KEY"},
 					{Name: "keep-awake", Short: "keep the sandbox running for this background command while nobody is connected", Bool: true, Capability: "sandbox-handoff"},
 					{Name: "spend-limit", Short: "the most the sandbox may cost while a --keep-awake command runs, in dollars", Value: "USD", Capability: "sandbox-handoff"},
-					{Name: "quiet-after", Short: "let the sandbox pause once a --keep-awake command has printed nothing for this long", Value: "DURATION", Capability: "sandbox-handoff"},
+					{Name: "quiet-after", Short: "let the sandbox pause, and the command stop with it, once a --keep-awake command has printed nothing for this long", Value: "DURATION", Capability: "sandbox-handoff"},
 					{Name: "timeout", Short: "command timeout (30s by default in foreground, plan limit in background)", Value: "DURATION"},
 					{Name: "max-output-bytes", Short: "foreground output limit in bytes (1024 to 98304, default 32768)", Value: "N"},
 					{Name: "cpu-millicores", Value: "N", Short: "CPU quota for the command and its children (1000 per CPU)"},

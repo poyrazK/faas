@@ -3938,8 +3938,10 @@ func StartUnattendedSandboxHandoffTerminal(ctx context.Context, client *api.Clie
 }
 
 var (
-	ParseSandboxSpendLimit = parseSandboxSpendLimit
-	SandboxKeepAwakePrice  = sandboxKeepAwakePrice
+	ParseSandboxSpendLimit      = parseSandboxSpendLimit
+	SandboxKeepAwakePrice       = sandboxKeepAwakePrice
+	CreateSandboxHandoffSession = createSandboxHandoffSession
+	OpenSandboxHandoff          = openSandboxHandoff
 )
 
 // ParseSandboxExecKeepAwake answers the keep_awake part and the timeout.
@@ -3961,6 +3963,6 @@ func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffR
 
 // RunningSandboxHandoffTerminal answers whether attach would reconnect.
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record)
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, 0)
 	return terminal != nil, err
 }

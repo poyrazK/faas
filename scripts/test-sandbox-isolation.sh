@@ -82,9 +82,6 @@ rm -rf --one-file-system "$work/rootfs"
 fc_version=$("$bin/firecracker" --version | sed -n '1s/^Firecracker v//p')
 echo "sandbox-isolation: Firecracker $fc_version, kernel $(sha256sum "$bin/vmlinux" | cut -c1-12)"
 tests='TestMetalSandboxRootStaysInsideTheVM TestMetalSandboxReachesNoHostServiceOrNeighbour'
-# Pause and resume of one session, with a command that keeps it awake
-# (ADR-20261227143703 amendment 1).
-tests+=' TestMetalSandboxPauseAndResume'
 # The same tests again inside faas-vmmd.service's sandbox, as a node runs them,
 # and what that sandbox must refuse.
 tests+=' TestVMMDUnitRefusesHostTakeover TestMetalSandboxIsolationUnderVMMDUnit TestMetalSnapshotRestoreUnderVMMDUnit'

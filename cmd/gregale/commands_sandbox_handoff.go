@@ -61,7 +61,10 @@ type sandboxHandoffOptions struct {
 	spendCents int64
 }
 
-var errSandboxHandoffUsage = errors.New("usage")
+var (
+	errSandboxHandoffUsage     = errors.New("usage")
+	errSandboxHandoffEphemeral = errors.New("--spend-limit needs a persistent sandbox, which this account does not have: any other sandbox is deleted, with Claude's work in it, soon after Claude stops. Leave out --spend-limit and stay connected")
+)
 
 func cmdSandboxHandoff(args []string) int {
 	if len(args) > 0 && args[0] == "attach" {
@@ -192,7 +195,7 @@ func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOpt
 	record := sandboxHandoffRecord{Version: 1, Local: o.local, Workdir: sandboxWorkspaceDir(o.rel), Conversation: c.ID, File: c.Path, CreatedAt: time.Now().UTC()}
 	// Not under ctx: a Ctrl-C now would leave a session whose ID nobody was
 	// told.
-	s, err := createSandboxHandoffSession(context.WithoutCancel(ctx), client, o.ramMB)
+	s, err := createSandboxHandoffSession(context.WithoutCancel(ctx), client, o.ramMB, o.spendCents)
 	if err != nil {
 		return record, printErr("Could not start a sandbox", err)
 	}
@@ -226,13 +229,17 @@ func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOpt
 
 // createSandboxHandoffSession starts a persistent session, whose pause keeps
 // the conversation, or an ephemeral one where the plan has no persistent
-// sessions.
-func createSandboxHandoffSession(ctx context.Context, client *Client, ramMB int) (api.Sandbox, error) {
+// sessions. An ephemeral one is deleted soon after nobody uses it, so it
+// takes no unattended task.
+func createSandboxHandoffSession(ctx context.Context, client *Client, ramMB int, spendCents int64) (api.Sandbox, error) {
 	req := api.CreateSandboxRequest{Preset: api.AgentPresetClaudeCode, Kind: api.SandboxKindPersistent, RAMMB: sandboxHandoffRAM(ramMB), Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}}
 	_, _ = fmt.Fprintln(osStderr, "Starting a sandbox...")
 	s, err := client.CreateSandbox(ctx, req)
 	if !noPersistentSandboxes(err) {
 		return s, err
+	}
+	if spendCents > 0 {
+		return s, errSandboxHandoffEphemeral
 	}
 	_, _ = fmt.Fprintf(osStderr, "Your plan has no persistent sandboxes. This one ends, with the task in it, after %d minutes without a connection, and when its lifetime is over even with one (%d minutes on Free).\n", api.SandboxIdleExpirySec/60, api.SandboxMaxLifetimeSec[0]/60)
 	req.Kind = api.SandboxKindEphemeral
@@ -264,6 +271,9 @@ func openSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 	session, err := openSandboxCommandSession(ctx, client, record.SandboxID)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
+	}
+	if spendCents > 0 && session.session.Kind == api.SandboxKindEphemeral {
+		return printErr("Could not start Claude Code", errSandboxHandoffEphemeral)
 	}
 	terminal, err := startSandboxHandoffTerminal(ctx, client, session.session, record, sandboxTerminalSize(input), spendCents)
 	if err != nil {
@@ -355,7 +365,7 @@ func cmdSandboxHandoffAttach(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record)
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, spendCents)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -410,7 +420,7 @@ func askSandboxHandoffAgain() int {
 
 // runningSandboxHandoffTerminal resumes a paused session and answers the
 // terminal Claude Code still runs in, or nil when it ended.
-func runningSandboxHandoffTerminal(ctx context.Context, client *Client, record sandboxHandoffRecord) (*sandboxTerminal, error) {
+func runningSandboxHandoffTerminal(ctx context.Context, client *Client, record sandboxHandoffRecord, spendCents int64) (*sandboxTerminal, error) {
 	session, err := client.GetSandbox(ctx, record.SandboxID)
 	if err == nil {
 		session, err = resumePausedSandbox(ctx, client, session, "")
@@ -427,8 +437,17 @@ func runningSandboxHandoffTerminal(ctx context.Context, client *Client, record s
 	if errors.As(err, &apiErr) && apiErr.Problem.Status == http.StatusNotFound {
 		return nil, nil // a session resumed from its disk alone has no commands
 	}
-	if err != nil || !out.Running {
+	if err != nil {
 		return nil, err
+	}
+	if !out.Running {
+		if out.TimedOut && out.KeepAwake {
+			_, _ = fmt.Fprintln(osStderr, "Claude Code was stopped there at its spend limit, or at your plan's limit for a running sandbox. It starts again with the same conversation.")
+			if spendCents == 0 {
+				_, _ = fmt.Fprintln(osStderr, "This time it works only while you stay connected. For more time without you, attach with --spend-limit.")
+			}
+		}
+		return nil, nil
 	}
 	terminal.awake = out.KeepAwake
 	return terminal, nil

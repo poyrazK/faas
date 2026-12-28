@@ -11,8 +11,10 @@ type SandboxKeepAwake struct {
 	// are not part of it.
 	SpendLimitCents int64 `json:"spend_limit_cents"`
 	// QuietMillis lets the session pause as an idle one once the command has
-	// neither printed nor been sent input for this long; 0 counts it until
-	// it exits.
+	// neither printed nor been sent input for this long. The command stops
+	// with the session and goes on when a call resumes it, not by itself, so
+	// give a command that works in silence no shorter time than its
+	// silences. 0 counts it until it exits.
 	QuietMillis int64 `json:"quiet_ms,omitempty"`
 }
 

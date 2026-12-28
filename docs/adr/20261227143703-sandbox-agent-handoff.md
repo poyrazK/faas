@@ -267,8 +267,10 @@ The file format is not a public interface. Three guards:
     `handoff --spend-limit USD`, which also sets a quiet time of five minutes.
     Both print the hourly price first. The limit belongs to one start of Claude
     Code: `attach` does not renew it by itself, and takes `--spend-limit` when
-    it has to start Claude Code again. Without the option a handoff works as
-    before.
+    it has to start Claude Code again, and says when a limit ended the last
+    one. The option needs a persistent session: an ephemeral one is deleted
+    with the work in it soon after Claude stops. Without the option a handoff
+    works as before.
 
 Built in two steps: guest-init and vmmd first, then the API, the limit, the CLI
 and `handoff`.
