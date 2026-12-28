@@ -218,8 +218,9 @@ what one conversation costs in the end.
   message's, then the newest earlier ones that fit 10 MiB together, at most 40. The prompt
   names their paths. They travel in the run's start frame, with an allowance beside the
   2 MiB of other inputs, because the VM's one input drive already holds the workspace the
-  turn continues. agentd checks each digest; a file that is gone or changed fails the turn
-  with `files_unavailable`.
+  turn continues. agentd checks each digest. A file of the message itself that is gone or
+  changed fails the turn with `files_unavailable`; an earlier one is left out, so that it
+  cannot fail every later turn.
 - **Trust.** What a file says is untrusted. A turn whose message has files starts tainted
   (ADR-20261027090016), and so does every later one.
 - **Files from the agent.** A reply lists its run's output files. Both kinds are read at

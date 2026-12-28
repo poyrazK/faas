@@ -84,12 +84,23 @@ func TestConversationFilesReachTheTurn(t *testing.T) {
 		t.Error("the second turn did not get the earlier file")
 	}
 
-	// Contents that are not what was sent never reach a run.
+	// Contents that are not what was sent never reach a run. Of an earlier
+	// message they are left out; the message's own end the turn.
 	if err := backend.Put(ctx, key, strings.NewReader("what BROKE")); err != nil {
 		t.Fatal(err)
 	}
-	if reply := turn("three"); reply.RunState != agentstore.StateFailed || reply.OutcomeCode != "files_unavailable" {
-		t.Errorf("a changed file: %+v", reply)
+	if reply := turn("three"); reply.RunState != agentstore.StateSucceeded || sent() != "" || !strings.HasSuffix(fake.run.Command[1], "\nthree") {
+		t.Errorf("a changed earlier file: %s, prompt %q", reply.RunState, fake.run.Command[1])
+	}
+	lost, lostKey := upload("lost.txt", "gone")
+	if err := backend.Delete(ctx, lostKey); err != nil {
+		t.Fatal(err)
+	}
+	if reply := turn("four", lost); reply.RunState != agentstore.StateFailed || reply.OutcomeCode != "files_unavailable" {
+		t.Errorf("a file that is gone: %+v", reply)
+	}
+	if reply := turn("five"); reply.RunState != agentstore.StateSucceeded {
+		t.Errorf("the turn after it: %+v", reply)
 	}
 
 	if err := store.DeleteConversation(ctx, account, conv.ID); err != nil {

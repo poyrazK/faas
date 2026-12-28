@@ -28,27 +28,34 @@ func conversationFilePath(f agentstore.ConversationFile) string {
 	return agentrunproto.ConversationFilesDir + "/" + strconv.FormatInt(f.Seq, 10) + "/" + f.Name
 }
 
-// addConversationFiles puts the turn's files into its request. A
-// *CheckoutError is final; after another error the run may try again.
-func (a *Agentd) addConversationFiles(ctx context.Context, claim agentstore.Claim, req *agentrunproto.Request) error {
+// readConversationFiles reads the turn's files and returns those it got. One
+// the message itself brought must be there: without it a *CheckoutError ends
+// the turn. An earlier one that is gone is left out, or it would fail every
+// turn from now on. After another error the run may try again.
+func (a *Agentd) readConversationFiles(ctx context.Context, claim agentstore.Claim) ([]agentstore.ConversationFile, []agentrunproto.File, error) {
 	if a.conversations == nil {
-		return &CheckoutError{Code: outcomeFilesUnavailable, Err: errors.New("this agentd has no conversations")}
+		return nil, nil, &CheckoutError{Code: outcomeFilesUnavailable, Err: errors.New("this agentd has no conversations")}
 	}
 	backend, err := a.conversations.storage(ctx)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
+	var kept []agentstore.ConversationFile
+	var files []agentrunproto.File
 	for _, f := range claim.ConversationFiles {
 		content, err := readConversationFile(ctx, backend, f)
-		if err != nil {
-			return err
+		var final *CheckoutError
+		if errors.As(err, &final) && !f.Current {
+			a.log.Warn("agentd: a turn goes on without an earlier file", "run_id", claim.RunID, "message_seq", f.Seq, "err", err)
+			continue
 		}
-		req.Files = append(req.Files, agentrunproto.File{Path: conversationFilePath(f), Content: content})
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = append(kept, f)
+		files = append(files, agentrunproto.File{Path: conversationFilePath(f), Content: content})
 	}
-	if err := req.Validate(); err != nil {
-		return &CheckoutError{Code: outcomeFilesUnavailable, Err: err}
-	}
-	return nil
+	return kept, files, nil
 }
 
 func readConversationFile(ctx context.Context, backend storage.StorageBackend, f agentstore.ConversationFile) ([]byte, error) {
