@@ -217,7 +217,7 @@ func cmdSandboxVolumeUpload(args []string) int {
 }
 
 func uploadSandboxVolumeFile(ctx context.Context, client *Client, ref, local, remote string) (api.SandboxVolumeUpload, error) {
-	f, err := os.Open(local) //nolint:gosec // G304: the user names the file to send.
+	f, err := openCustomerFile(local)
 	if err != nil {
 		return api.SandboxVolumeUpload{}, err
 	}
@@ -226,8 +226,6 @@ func uploadSandboxVolumeFile(ctx context.Context, client *Client, ref, local, re
 	switch {
 	case err != nil:
 		return api.SandboxVolumeUpload{}, err
-	case !info.Mode().IsRegular():
-		return api.SandboxVolumeUpload{}, fmt.Errorf("%s is not a regular file", local)
 	case info.Size() > int64(api.SandboxVolumeUploadMaxBytes):
 		return api.SandboxVolumeUpload{}, fmt.Errorf("%s is over %s; write larger files from a session that attaches the volume",
 			local, sandboxSessionBytes(int64(api.SandboxVolumeUploadMaxBytes)))

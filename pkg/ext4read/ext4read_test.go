@@ -139,7 +139,7 @@ func mkfs(t testing.TB, dir, size string, args ...string) string {
 
 func open(t testing.TB, img string) *ext4read.FS {
 	t.Helper()
-	f, err := os.Open(img)
+	f, err := os.Open(img) //nolint:forbidigo // test-owned image.
 	if err != nil {
 		t.Fatal(err)
 	}
