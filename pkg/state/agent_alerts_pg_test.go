@@ -246,6 +246,14 @@ func TestPgAgentRunFailures(t *testing.T) {
 	fail("triage", "api", "succeeded", time.Minute)
 	fail("triage", "api", "cancelled", time.Minute)
 	fail("from-api", "api", "failed", 3*time.Minute)
+	// A try of a fan-out that failed is no failure of the run it belongs to.
+	f.exec(t, `with parent as (insert into agent_runs (account_id, agent_id, agent_version, trigger, state, timeout_sec, finished_at)
+			select account_id, id, 1, 'api', 'succeeded', 300, $3 from agents where account_id = $1 and name = $2 returning id),
+		try as (insert into agent_runs (account_id, agent_id, agent_version, trigger, state, timeout_sec, outcome_code, finished_at)
+			select account_id, id, 1, 'api', 'failed', 300, 'harness_failed', $3 from agents where account_id = $1 and name = $2 returning id),
+		fanout as (insert into agent_run_fanouts (run_id, account_id, spec) select id, $1, '{}' from parent returning run_id)
+		insert into agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal) select try.id, fanout.run_id, $1, 'candidate', 1 from try, fanout`,
+		f.app.AccountID, "triage", now.Add(-time.Second))
 
 	count := func(appID, agent string) int64 {
 		t.Helper()

@@ -188,6 +188,7 @@ SELECT count(*)::bigint AS total
         SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
    AND ($3::text IS NULL OR g.name = $3::text)
    AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id = r.id)
    AND r.finished_at >= $4::timestamptz AND r.finished_at <= $5::timestamptz
 `
 
@@ -201,7 +202,8 @@ type CountAgentRunFailuresParams struct {
 
 // The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 // that failed, timed out or ran out of memory in a window, whatever started
-// them; dev and test runs do not count. An app rule counts the agents the
+// them; dev and test runs do not count, nor do the members of a fan-out
+// (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 // app declares and the account's agents that no app declares. The latter are
 // left out of an organization's app, whose rules its members read: they are
 // the creator's own.
@@ -241,7 +243,8 @@ type CountAgentRunLoopsParams struct {
 
 // The agent_run_loops alert metric (ADR-20261222121500 amendment 5): hosted
 // agent runs first seen repeating the same tool calls in a window. It counts
-// the agents agent_run_failures counts, and no dev or test runs.
+// the agents agent_run_failures counts, and no dev or test runs. A member of a
+// fan-out counts too: it is the run that loops.
 func (q *Queries) CountAgentRunLoops(ctx context.Context, db DBTX, arg CountAgentRunLoopsParams) (int64, error) {
 	row := db.QueryRow(ctx, countAgentRunLoops,
 		arg.AccountID,
@@ -435,6 +438,7 @@ SELECT r.id, g.name AS agent_name, r.trigger, r.state, coalesce(r.outcome_code, 
         SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
    AND ($3::text IS NULL OR g.name = $3::text)
    AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id = r.id)
    AND r.finished_at >= $4::timestamptz AND r.finished_at <= $5::timestamptz
  ORDER BY r.finished_at DESC, r.id
  LIMIT $6::integer

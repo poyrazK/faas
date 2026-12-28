@@ -121,22 +121,36 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	if req.Inputs, err = agentDevInputs(o.input); err != nil {
 		return req, err
 	}
-	if o.checkout != "" {
-		repository, commit, ok := strings.Cut(o.checkout, "@")
-		if !ok {
-			return req, errors.New("--checkout must be OWNER/REPO@COMMIT")
-		}
-		req.Checkout = &api.AgentCheckout{Repository: repository, Commit: commit}
+	if req.Checkout, err = agentCheckoutFlag(o.checkout); err != nil {
+		return req, err
 	}
-	if o.github != "" {
-		repository, raw, _ := strings.Cut(o.github, "#")
-		number, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || number < 1 {
-			return req, errors.New("--github must be OWNER/REPO#NUMBER")
-		}
-		req.GitHub = &api.AgentGitHubTarget{Repository: repository, Number: number}
+	req.GitHub, err = agentGitHubFlag(o.github)
+	return req, err
+}
+
+// agentCheckoutFlag reads --checkout; nil without one.
+func agentCheckoutFlag(value string) (*api.AgentCheckout, error) {
+	if value == "" {
+		return nil, nil
 	}
-	return req, nil
+	repository, commit, ok := strings.Cut(value, "@")
+	if !ok {
+		return nil, errors.New("--checkout must be OWNER/REPO@COMMIT")
+	}
+	return &api.AgentCheckout{Repository: repository, Commit: commit}, nil
+}
+
+// agentGitHubFlag reads --github; nil without one.
+func agentGitHubFlag(value string) (*api.AgentGitHubTarget, error) {
+	if value == "" {
+		return nil, nil
+	}
+	repository, raw, _ := strings.Cut(value, "#")
+	number, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || number < 1 {
+		return nil, errors.New("--github must be OWNER/REPO#NUMBER")
+	}
+	return &api.AgentGitHubTarget{Repository: repository, Number: number}, nil
 }
 
 func agentDevInputs(value string) (json.RawMessage, error) {
@@ -262,13 +276,12 @@ func followAgentRun(ctx context.Context, client *Client, id string) error {
 		if ended || ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if last != before {
+		if last != before || err == nil {
+			// The server ends a long stream in order; a run that fans out may
+			// have had nothing to say on it.
 			failures = 0
 		}
 		if failures++; failures > 5 {
-			if err == nil {
-				err = errors.New("the event stream keeps closing")
-			}
 			return err
 		}
 		select {
@@ -328,6 +341,7 @@ type agentRunEventData struct {
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
 	Step           int    `json:"step"`
+	StepMS         int64  `json:"step_ms"`
 	Cached         bool   `json:"cached"`
 	Thread         string `json:"thread"`
 	Repeats        int    `json:"repeats"`
@@ -438,6 +452,7 @@ func printAgentDevResult(client *Client, id string) int {
 	for _, f := range outputs.Files {
 		_, _ = fmt.Fprintf(osStdout, "file %s (%d bytes)\n", terminalSafe(f.Name), f.Size)
 	}
+	printAgentRunFanout(osStdout, run.Fanout)
 	if run.NoResult {
 		PrintWarn(osStdout, "The run succeeded but wrote no result.json and no files")
 	}

@@ -558,6 +558,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent context binding list", "agent-contexts bindings"},
 	{"agent context needs respond", "agent-contexts needs answer"},
 	{"agent context", "agent-contexts"},
+	{"agent run start", "agents runs start"},
 	{"agent run list", "agents runs list"},
 	{"agent run get", "agents runs get"},
 	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
@@ -789,6 +790,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue token revoke", "issues revoke-token"},
 	{"debug issue token list", "issues tokens"},
 	{"debug issue explanation list", "issues explanations"},
+	{"debug issue fix start", "issues fix"},
+	{"debug issue fix list", "issues fixes"},
+	{"debug issue fix get", "issues fix-show"},
+	{"debug issue fix open-pr", "issues fix-open-pr"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},

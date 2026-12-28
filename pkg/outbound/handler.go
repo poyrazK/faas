@@ -80,6 +80,11 @@ type Handler struct {
 	// §7); without them agent run calls are refused.
 	AgentRunAuthorizer AgentRunAuthorizer
 	AgentRunSpend      AgentRunSpendLedger
+	// MissionStops refuses model calls of an agent mission that reached its
+	// budget or ended, for accounts MissionStopEnabled releases
+	// (ADR-20261225073835 §6); either nil refuses none.
+	MissionStops       MissionStops
+	MissionStopEnabled func(accountID string, plan api.Plan) bool
 	// Capabilities serves CapabilityMCPPath to agent runs (ADR-20261027090016);
 	// without it the path is not found.
 	Capabilities       http.Handler
@@ -601,6 +606,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if agentRunGrant.CustomerKey && !h.guardCustomerKeyEndpoint(w, r.Method, path, realtime, aiPlan, metricIntegrationID) {
 		return
+	}
+	if !isInternal && !isReplay && !isQualification && missionStoppable(aiPlan, realtime) {
+		var missionRun *AgentRunIdentity
+		if isAgentRun {
+			missionRun = &agentRun
+		}
+		if !h.admitMissionCall(w, r, integration, missionRun, aiTags, metricIntegrationID) {
+			return
+		}
 	}
 	if dev != nil {
 		if !h.reserveDevelopment(w, r, dev, integration, aiPlan, aiReq) {

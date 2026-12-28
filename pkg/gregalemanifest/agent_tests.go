@@ -144,10 +144,15 @@ func (t *AgentTestConfig) checkout() (*api.AgentCheckout, error) {
 }
 
 func (t *AgentTestConfig) expectations() ([]api.AgentTestExpect, error) {
+	return agentExpectations("expect", t.Expect)
+}
+
+// agentExpectations turns the checks of field into the API's.
+func agentExpectations(field string, checks []AgentTestExpectConfig) ([]api.AgentTestExpect, error) {
 	var out []api.AgentTestExpect
-	for i, e := range t.Expect {
+	for i, e := range checks {
 		if _, err := verifycontract.ParsePointer(e.Pointer); err != nil {
-			return nil, fmt.Errorf("expect[%d].pointer: %w", i, err)
+			return nil, fmt.Errorf("%s[%d].pointer: %w", field, i, err)
 		}
 		set := 0
 		for _, given := range []bool{e.Equals != nil, e.Contains != "", e.Exists != nil} {
@@ -156,13 +161,13 @@ func (t *AgentTestConfig) expectations() ([]api.AgentTestExpect, error) {
 			}
 		}
 		if set != 1 {
-			return nil, fmt.Errorf("expect[%d]: set exactly one of equals, contains and exists", i)
+			return nil, fmt.Errorf("%s[%d]: set exactly one of equals, contains and exists", field, i)
 		}
 		check := api.AgentTestExpect{Pointer: e.Pointer, Contains: e.Contains, Exists: e.Exists}
 		if e.Equals != nil {
 			raw, err := json.Marshal(e.Equals)
 			if err != nil {
-				return nil, fmt.Errorf("expect[%d].equals: %w", i, err)
+				return nil, fmt.Errorf("%s[%d].equals: %w", field, i, err)
 			}
 			check.Equals = raw
 		}

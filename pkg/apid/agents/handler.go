@@ -91,6 +91,10 @@ type Handler struct {
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
+	// IssueFixGitHub reads and writes the repositories of issue fixes; nil:
+	// their diffs and pull requests are unavailable (issue_fixes.go).
+	IssueFixGitHub *IssueFixGitHub
+	fixSlots       issueFixSlots
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
 	// InProductionRelease reports whether that app's buckets are in the
@@ -137,6 +141,9 @@ type Handler struct {
 	// workspaces and its runs continue one (the agent_run_workspaces
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
+	// RunFanoutEnabled reports whether the account's runs may fan out (the
+	// agent_run_fanout platform flag, on once every agentd scores them).
+	RunFanoutEnabled func(acct state.Account) bool
 	// CheckOffer checks the offer block of an agent a deployment declares;
 	// nil refuses the block. deployed holds every declared agent, with nil for
 	// one that has no block.
@@ -324,7 +331,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -399,7 +406,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -466,6 +473,10 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
 	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Header)
+	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	run, existing, err := h.Store.AdmitRun(r.Context(), admission)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_run.create", err))
@@ -716,6 +727,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
 	var spendCap *agentstore.SpendCapError
+	var fanout *agentstore.FanoutError
 	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
 		return p
 	}
@@ -762,6 +774,11 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeAgentBusy, "Agent has unfinished runs", "cancel or wait for the agent's runs before deleting it")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.As(err, &fanout):
+		return invalidFanout(fanout.Err, acct.Plan)
+	case errors.Is(err, agentstore.ErrFanoutSold):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunFanoutUnavailable, "Sold runs do not fan out",
+			"the agent is offered to platform tenants, and a run charged to one runs once; omit fanout")
 	case errors.Is(err, agentstore.ErrPresetNotOfferable):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
 			"the agent is offered to platform tenants, but this version uses the claude-code preset, which cannot be sold on your model key")

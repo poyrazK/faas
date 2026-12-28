@@ -1251,7 +1251,7 @@ BEGIN
     VALUES (p_account_id, 1)
     ON CONFLICT (account_id) DO UPDATE
        SET last_index = c.last_index + 1
-     WHERE c.last_index < 65534
+     WHERE c.last_index < 32767
     RETURNING c.last_index INTO next_index;
     IF next_index IS NOT NULL THEN
         RETURN next_index;
@@ -1262,7 +1262,7 @@ BEGIN
     PERFORM 1 FROM app_service_address_cursors WHERE account_id = p_account_id FOR UPDATE;
     SELECT s.i
       INTO next_index
-      FROM generate_series(1, 65534) AS s(i)
+      FROM generate_series(1, 32767) AS s(i)
      WHERE NOT EXISTS (
             SELECT 1
               FROM apps a
@@ -43686,7 +43686,9 @@ CREATE TABLE public.agent_run_ai_spend (
     calls bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     refused_at timestamp with time zone,
+    mission_refusal text,
     CONSTRAINT agent_run_ai_spend_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT agent_run_ai_spend_mission_refusal_check CHECK (((mission_refusal IS NULL) OR ((refused_at IS NOT NULL) AND (mission_refusal = ANY (ARRAY['mission_budget_reached'::text, 'mission_closed'::text, 'tagged_mission_budget_reached'::text, 'tagged_mission_closed'::text]))))),
     CONSTRAINT agent_run_ai_spend_spent_millicents_check CHECK ((spent_millicents >= 0))
 );
 
@@ -43703,6 +43705,13 @@ COMMENT ON TABLE public.agent_run_ai_spend IS 'ADR-20261027090010 §7 per-run mo
 --
 
 COMMENT ON COLUMN public.agent_run_ai_spend.refused_at IS 'ADR-20261224190100: the run''s latest model call was refused by its spend cap.';
+
+
+--
+-- Name: COLUMN agent_run_ai_spend.mission_refusal; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_ai_spend.mission_refusal IS 'ADR-20261225073835: the mission stop that refused the run''s latest model call; tagged_ when only the call''s tag named the mission. NULL when the run''s own cap refused it.';
 
 
 --
@@ -44107,6 +44116,64 @@ COMMENT ON TABLE public.agent_run_failure_explanations IS 'ADR-20261224201600: t
 
 
 --
+-- Name: agent_run_fanout_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_fanout_members (
+    run_id uuid NOT NULL,
+    fanout_run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    role text NOT NULL,
+    ordinal smallint NOT NULL,
+    verdict text,
+    reason text,
+    CONSTRAINT agent_run_fanout_members_ordinal_check CHECK ((ordinal >= 0)),
+    CONSTRAINT agent_run_fanout_members_reason_check CHECK ((char_length(reason) <= 2048)),
+    CONSTRAINT agent_run_fanout_members_role_check CHECK ((role = ANY (ARRAY['candidate'::text, 'test'::text, 'judge'::text]))),
+    CONSTRAINT agent_run_fanout_members_verdict_check CHECK ((verdict = ANY (ARRAY['passed'::text, 'failed'::text]))),
+    CONSTRAINT agent_run_fanout_members_verdict_role_check CHECK (((verdict IS NULL) OR (role = 'candidate'::text)))
+);
+
+
+--
+-- Name: TABLE agent_run_fanout_members; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_fanout_members IS 'ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.';
+
+
+--
+-- Name: agent_run_fanouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_fanouts (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    spec jsonb NOT NULL,
+    ai_budget_millicents bigint,
+    winner_run_id uuid,
+    picked_by text,
+    reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    workflow_event text,
+    CONSTRAINT agent_run_fanouts_ai_budget_millicents_check CHECK ((ai_budget_millicents > 0)),
+    CONSTRAINT agent_run_fanouts_decided_check CHECK (((winner_run_id IS NULL) OR (decided_at IS NOT NULL))),
+    CONSTRAINT agent_run_fanouts_picked_by_check CHECK ((picked_by = ANY (ARRAY['only'::text, 'first'::text, 'cheapest'::text, 'judge'::text]))),
+    CONSTRAINT agent_run_fanouts_reason_check CHECK ((char_length(reason) <= 2048)),
+    CONSTRAINT agent_run_fanouts_spec_check CHECK ((jsonb_typeof(spec) = 'object'::text)),
+    CONSTRAINT agent_run_fanouts_winner_check CHECK (((winner_run_id IS NULL) = (picked_by IS NULL)))
+);
+
+
+--
+-- Name: TABLE agent_run_fanouts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_fanouts IS 'ADR-20261224162000: runs that fan out into member runs, and the member that won.';
+
+
+--
 -- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44116,7 +44183,13 @@ CREATE TABLE public.agent_run_issues (
     app_id uuid,
     issue_id uuid,
     deployment_id uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'explanation'::text NOT NULL,
+    explanation_run_id uuid,
+    pull_request_number bigint,
+    pull_request_url text,
+    CONSTRAINT agent_run_issues_kind_check CHECK ((kind = ANY (ARRAY['explanation'::text, 'fix'::text]))),
+    CONSTRAINT agent_run_issues_pull_request_check CHECK ((((pull_request_number IS NULL) = (pull_request_url IS NULL)) AND ((pull_request_number IS NULL) OR ((kind = 'fix'::text) AND (pull_request_number > 0) AND ((char_length(pull_request_url) >= 1) AND (char_length(pull_request_url) <= 512))))))
 );
 
 
@@ -44125,6 +44198,20 @@ CREATE TABLE public.agent_run_issues (
 --
 
 COMMENT ON TABLE public.agent_run_issues IS 'ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.';
+
+
+--
+-- Name: COLUMN agent_run_issues.kind; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_issues.kind IS 'ADR-20261226173000: whether the run explains the issue or fixes it.';
+
+
+--
+-- Name: COLUMN agent_run_issues.explanation_run_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_issues.explanation_run_id IS 'ADR-20261226173000: the explanation a fix started from.';
 
 
 --
@@ -44243,6 +44330,29 @@ CREATE TABLE public.agent_run_outputs (
 --
 
 COMMENT ON TABLE public.agent_run_outputs IS 'ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.';
+
+
+--
+-- Name: agent_run_overrides; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_overrides (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    harness_preset text,
+    test_command text,
+    keep_workspace boolean DEFAULT false NOT NULL,
+    models_only boolean DEFAULT false NOT NULL,
+    CONSTRAINT agent_run_overrides_harness_preset_check CHECK ((harness_preset = ANY (ARRAY['codex'::text, 'opencode'::text, 'claude-code'::text]))),
+    CONSTRAINT agent_run_overrides_test_command_check CHECK (((octet_length(test_command) >= 1) AND (octet_length(test_command) <= 4096)))
+);
+
+
+--
+-- Name: TABLE agent_run_overrides; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_overrides IS 'ADR-20261224162000: a run on another preset than its version, a run of a test command (no models, no tools), or a judge (models only).';
 
 
 --
@@ -44887,9 +44997,11 @@ CREATE TABLE public.agent_versions (
     memory jsonb,
     checkpoints boolean DEFAULT false NOT NULL,
     offer json,
+    fanout jsonb,
     loop_limit integer,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
+    CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
     CONSTRAINT agent_versions_harness_image_check CHECK (((harness_image IS NULL) OR ((char_length(harness_image) >= 1) AND (char_length(harness_image) <= 512)))),
     CONSTRAINT agent_versions_harness_models_check CHECK ((jsonb_typeof(harness_models) = 'object'::text)),
@@ -81302,6 +81414,7 @@ CREATE TABLE public.sandbox_browser_profiles (
     expiry_notice_at timestamp with time zone,
     expiry_mail_after timestamp with time zone,
     expiry_mailed_at timestamp with time zone,
+    app_read_tenant_id uuid,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
@@ -82267,6 +82380,8 @@ CREATE TABLE public.sandbox_named_volumes (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
+    private_session_id uuid,
+    fork_of_volume_id uuid,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -82278,6 +82393,20 @@ CREATE TABLE public.sandbox_named_volumes (
 --
 
 COMMENT ON TABLE public.sandbox_named_volumes IS 'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
+
+
+--
+-- Name: COLUMN sandbox_named_volumes.private_session_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_named_volumes.private_session_id IS 'ADR-20261227150000: the fork this volume is a private copy for. It is not listed or counted, and is deleted once that session has ended.';
+
+
+--
+-- Name: COLUMN sandbox_named_volumes.fork_of_volume_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_named_volumes.fork_of_volume_id IS 'ADR-20261227150000: the volume the forked session writes, which this one is a copy of.';
 
 
 --
@@ -82467,6 +82596,33 @@ CREATE TABLE public.sandbox_private_apps (
     issuer_key_id uuid,
     issued_by_account_session boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_private_apps_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
+);
+
+
+--
+-- Name: sandbox_private_caller_cursors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_caller_cursors (
+    app_id uuid NOT NULL,
+    last_index integer NOT NULL,
+    CONSTRAINT sandbox_private_caller_cursors_last_index_check CHECK (((last_index >= 32768) AND (last_index <= 65534)))
+);
+
+
+--
+-- Name: sandbox_private_callers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_callers (
+    sandbox_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    address_index integer NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_callers_address_index_check CHECK (((address_index >= 32768) AND (address_index <= 65534))),
+    CONSTRAINT sandbox_private_callers_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
 );
 
 
@@ -83721,6 +83877,7 @@ CREATE TABLE public.sandbox_workspace_snapshots (
     ready_at timestamp with time zone,
     requires_app_read boolean DEFAULT false NOT NULL,
     unpacked_bytes bigint,
+    app_read_tenant_id uuid,
     CONSTRAINT sandbox_workspace_snapshots_check CHECK (((bytes IS NULL) OR ((bytes >= 0) AND (bytes <= reserved_bytes)))),
     CONSTRAINT sandbox_workspace_snapshots_ready_check CHECK (((state = 'ready'::text) = ((ready_at IS NOT NULL) AND (bytes IS NOT NULL) AND (sha256 IS NOT NULL)))),
     CONSTRAINT sandbox_workspace_snapshots_reserved_bytes_check CHECK ((reserved_bytes > 0)),
@@ -88967,6 +89124,30 @@ ALTER TABLE ONLY public.agent_run_failure_explanations
 
 
 --
+-- Name: agent_run_fanout_members agent_run_fanout_members_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_key UNIQUE (fanout_run_id, role, ordinal);
+
+
+--
+-- Name: agent_run_fanout_members agent_run_fanout_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_fanouts agent_run_fanouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanouts
+    ADD CONSTRAINT agent_run_fanouts_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89012,6 +89193,14 @@ ALTER TABLE ONLY public.agent_run_notices
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_overrides agent_run_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_overrides
+    ADD CONSTRAINT agent_run_overrides_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -106079,6 +106268,22 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 
 --
+-- Name: sandbox_private_caller_cursors sandbox_private_caller_cursors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_caller_cursors
+    ADD CONSTRAINT sandbox_private_caller_cursors_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_pkey PRIMARY KEY (sandbox_id, app_id, environment);
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -109770,6 +109975,20 @@ CREATE INDEX agent_run_failure_explanations_group_idx ON public.agent_run_failur
 --
 
 CREATE INDEX agent_run_failure_explanations_uncleared_idx ON public.agent_run_failure_explanations USING btree (created_at) WHERE (NOT inputs_cleared);
+
+
+--
+-- Name: agent_run_fanouts_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_fanouts_open_idx ON public.agent_run_fanouts USING btree (created_at) WHERE (decided_at IS NULL);
+
+
+--
+-- Name: agent_run_fanouts_workflow_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_fanouts_workflow_idx ON public.agent_run_fanouts USING btree (workflow_event) WHERE (workflow_event IS NOT NULL);
 
 
 --
@@ -123749,6 +123968,13 @@ CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_
 
 
 --
+-- Name: sandbox_named_volume_versions_uploading; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volume_versions_uploading ON public.sandbox_named_volume_versions USING btree (created_at) WHERE (state = 'uploading'::text);
+
+
+--
 -- Name: sandbox_named_volume_versions_volume; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -123756,10 +123982,24 @@ CREATE INDEX sandbox_named_volume_versions_volume ON public.sandbox_named_volume
 
 
 --
+-- Name: sandbox_named_volumes_copying; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volumes_copying ON public.sandbox_named_volumes USING btree (copy_from_version_id) WHERE ((copy_from_version_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
 -- Name: sandbox_named_volumes_name; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX sandbox_named_volumes_name ON public.sandbox_named_volumes USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_named_volumes_private; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volumes_private ON public.sandbox_named_volumes USING btree (private_session_id) WHERE ((private_session_id IS NOT NULL) AND (deleted_at IS NULL));
 
 
 --
@@ -123823,6 +124063,13 @@ CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports U
 --
 
 CREATE INDEX sandbox_private_apps_app_idx ON public.sandbox_private_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_private_callers_address_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_private_callers USING btree (app_id, address_index);
 
 
 --
@@ -137115,6 +137362,30 @@ ALTER TABLE ONLY public.agent_run_failure_explanations
 
 
 --
+-- Name: agent_run_fanout_members agent_run_fanout_members_fanout_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_fanout_run_id_fkey FOREIGN KEY (fanout_run_id) REFERENCES public.agent_run_fanouts(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_fanout_members agent_run_fanout_members_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_fanouts agent_run_fanouts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanouts
+    ADD CONSTRAINT agent_run_fanouts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_issues agent_run_issues_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -137224,6 +137495,14 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_overrides agent_run_overrides_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_overrides
+    ADD CONSTRAINT agent_run_overrides_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -157256,6 +157535,30 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 ALTER TABLE ONLY public.sandbox_private_apps
     ADD CONSTRAINT sandbox_private_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_caller_cursors sandbox_private_caller_cursors_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_caller_cursors
+    ADD CONSTRAINT sandbox_private_caller_cursors_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

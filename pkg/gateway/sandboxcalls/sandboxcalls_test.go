@@ -46,19 +46,22 @@ func serve(t *testing.T, change func(*sandboxcalls.Server), end ...*context.Canc
 				return agentstore.SandboxPrivateTarget{PeerID: "peer", PeerState: "paused"}, nil
 			case d.App == "billing" || d.App == "closed":
 				return agentstore.SandboxPrivateTarget{AppID: d.App + "-id"}, nil
+			case d.App == "tenanted" || d.App == "tenants-closed":
+				return agentstore.SandboxPrivateTarget{AppID: d.App + "-id", TenantID: "tenant-1"}, nil
 			}
 			return agentstore.SandboxPrivateTarget{}, nil
 		},
-		App: func(_ context.Context, appID, _, environment, sticky string) (sandboxcalls.AppCall, error) {
-			if appID == "closed-id" {
+		App: func(_ context.Context, q sandboxcalls.AppQuery) (sandboxcalls.AppCall, error) {
+			if q.AppID == "closed-id" || q.AppID == "tenants-closed-id" || q.AppID == "tenanted-id" && q.TenantID != "tenant-1" {
 				return sandboxcalls.AppCall{}, sandboxcalls.ErrAppRefuses
 			}
-			return sandboxcalls.AppCall{Target: gateway.ServiceTarget{AppID: appID, Scope: environment}, DeploymentID: "dep-" + sticky}, nil
+			return sandboxcalls.AppCall{Target: gateway.ServiceTarget{AppID: q.AppID, Scope: q.Environment}, DeploymentID: "dep-" + q.SandboxID}, nil
 		},
 		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
 			for name := range r.Header {
 				w.Header().Add("Seen", name)
 			}
+			w.Header().Set("Tenant", caller.TenantID)
 			_, _ = io.WriteString(w, caller.SandboxID+" "+call.Target.AppID+" "+call.Target.Scope+" "+call.DeploymentID)
 		},
 		Peer: func(_ context.Context, c net.Conn, target gateway.Target) error {
@@ -125,11 +128,20 @@ func TestAppCall(t *testing.T) {
 	}
 }
 
+// adr: 20261225075804 §2 — a tenant's session calls as its tenant.
+func TestAppCallOfATenant(t *testing.T) {
+	dial, _, _ := serve(t, nil)
+	if res, body := get(t, dial("tenanted.internal", 80), ""); res.StatusCode != http.StatusOK || res.Header.Get("Tenant") != "tenant-1" { //nolint:bodyclose // get reads and closes it
+		t.Fatalf("got %d %q %v", res.StatusCode, body, res.Header)
+	}
+}
+
 func TestAppCallRefusals(t *testing.T) {
 	dial, _, _ := serve(t, nil)
 	for name, want := range map[string]string{
-		"other.internal":  "was not given access to other.internal",
-		"closed.internal": "does not accept sandbox calls in production",
+		"other.internal":          "was not given access to other.internal",
+		"closed.internal":         "does not accept sandbox calls in production; add it to the app's sandbox_caller_environments",
+		"tenants-closed.internal": "add it to the app's tenant_sandbox_caller_environments",
 	} {
 		if res, body := get(t, dial(name, 80), ""); res.StatusCode != http.StatusForbidden || !strings.Contains(body, want) { //nolint:bodyclose // get reads and closes it
 			t.Errorf("%s: got %d %q", name, res.StatusCode, body)

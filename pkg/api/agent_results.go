@@ -96,12 +96,19 @@ const AgentResultSchemaFile = "result_schema.json"
 // Outcome codes of ADR-20261224190100.
 const (
 	// AgentOutcomeBudgetExhausted: the run did not succeed, and its latest
-	// model call was refused by its spend cap.
+	// model call was refused by its spend cap or its mission's budget.
 	AgentOutcomeBudgetExhausted = "budget_exhausted"
 	// AgentOutcomeLoopStopped: the run did not succeed, and its version's
 	// loop_limit had stopped its model calls (ADR-20261222121500 amendment 5).
 	AgentOutcomeLoopStopped = "loop_stopped"
+	// AgentOutcomeMissionClosed: the same, refused because its mission had
+	// ended (ADR-20261225073835 amendment 4).
+	AgentOutcomeMissionClosed = "mission_closed"
 	// AgentOutcomeResultSchema: result.json is missing or does not match the
 	// version's result_schema.
 	AgentOutcomeResultSchema = "result_schema_mismatch"
 )
+
+// AgentRunTaggedRefusalPrefix starts a recorded mission refusal when only the
+// call's tag named the mission; the run doesn't work for it.
+const AgentRunTaggedRefusalPrefix = "tagged_"

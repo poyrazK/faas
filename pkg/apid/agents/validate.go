@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -104,7 +105,11 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf(
 			"loop_limit must be between %d and %d, or omitted to never stop a looping run", api.AgentRunLoopRepeatsMin, api.AgentRunLoopLimitMax))
 	}
-	integrations, prob := validIntegrations(in.Integrations, harness.Models)
+	fanout, prob := validFanout(in.Fanout, plan, harness.Preset, in.Integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	integrations, prob := validIntegrations(in.Integrations, harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -134,7 +139,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
 }
 
 // validCheckpoints refuses checkpoints for a version whose runs would take
@@ -218,8 +223,11 @@ func validResultSchema(raw json.RawMessage) (json.RawMessage, *api.Problem) {
 
 // validIntegrations requires each provider to be one the harness reads a
 // base URL for, and each value to be an integration ID. The store checks
-// the integration itself in the version's transaction.
-func validIntegrations(in, models map[string]string) (map[string]string, *api.Problem) {
+// the integration itself in the version's transaction. An agent of a preset
+// may also name a provider that only another preset reads, because a run may
+// fan out to that preset (ADR-20261224162000), but not only such ones: its
+// own harness would have no model.
+func validIntegrations(in map[string]string, harness agentstore.Harness) (map[string]string, *api.Problem) {
 	if len(in) == 0 {
 		return nil, nil
 	}
@@ -228,7 +236,7 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 	}
 	out := make(map[string]string, len(in))
 	for provider, raw := range in {
-		if _, ok := models[provider]; !ok {
+		if _, ok := harness.Models[provider]; !ok && (harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s: the harness reads no base URL for %q (harness.models)", provider, provider))
 		}
 		id, err := uuid.Parse(raw)
@@ -236,6 +244,9 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s must be an AI gateway integration ID", provider))
 		}
 		out[provider] = id.String()
+	}
+	if !agentpresets.ReadsOne(harness.Models, in) {
+		return nil, api.ErrValidation(fmt.Sprintf("integrations: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(harness.Models)), " or ")))
 	}
 	return out, nil
 }
@@ -386,6 +397,9 @@ func validContinuation(in api.CreateAgentRunRequest) *api.Problem {
 	}
 	if in.Version != 0 || in.Tenant != "" || in.Checkout != nil || in.Context != "" || in.GitHub != nil {
 		return api.ErrValidation("a run with continue_from takes its version, tenant, checkout and github target from that run; omit them, and context")
+	}
+	if in.Fanout != nil {
+		return api.ErrValidation("a run with continue_from goes on from one run's files; omit fanout")
 	}
 	if in.Prompt == nil || strings.TrimSpace(*in.Prompt) == "" {
 		return api.ErrValidation("a run with continue_from needs a prompt: what the agent should do next")

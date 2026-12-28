@@ -43,7 +43,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 }
 
 func TestPullAgents(t *testing.T) {
-	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace = true })
+	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace, a.Version.Checkpoints = true, true })
 	manifest := filepath.Join(dir, "gregale.yaml")
 	if err := os.WriteFile(manifest, []byte("# our app\nhosting:\n  health: /up\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestPullAgents(t *testing.T) {
 		t.Fatalf("manifest: %v\n%s", err, body)
 	}
 	a := m.Agents[0]
-	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || !a.KeepWorkspace || a.Tools[api.AgentCapabilityBrowse] != "allow" {
+	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || !a.KeepWorkspace || !a.Checkpoints || a.Tools[api.AgentCapabilityBrowse] != "allow" {
 		t.Fatalf("agent = %+v", a)
 	}
 	if err := resolveLocalAgents(dir, m); err != nil || m.Agents[0].PromptText != "Triage {{ .inputs }}\n" {
@@ -127,7 +127,6 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
 		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
-		"checkpoints":   func(a *api.Agent) { a.Version.Checkpoints = true },
 		"int-8": func(a *api.Agent) {
 			a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "billing", Integration: "int-8", Path: "/mcp", Tools: []api.AgentConnectionTool{{Name: "lookup"}}}}}
 		},
@@ -154,5 +153,25 @@ func TestManifestUSD(t *testing.T) {
 		if got := manifestUSD(millicents); got != want {
 			t.Errorf("%d = %q, want %q", millicents, got, want)
 		}
+	}
+}
+
+// adr: 20261224162000 — a pulled fan-out deploys as the same fan-out.
+func TestPulledFanoutRoundTrips(t *testing.T) {
+	yes := true
+	in := api.AgentFanout{Count: 3, Variants: []string{"codex", "claude-code"}, Test: "npm test", Pick: "judge", AIBudgetMillicents: 250_000,
+		Checks: []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`true`)}, {Pointer: "/n", Exists: &yes}},
+		Judge:  &api.AgentFanoutJudge{Preset: "codex", Instructions: "small"}}
+	section, err := pulledFanout(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := (&gregalemanifest.AgentConfig{Fanout: section}).AgentFanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(in)
+	if got, _ := json.Marshal(out); string(got) != string(want) {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"path"
 	"regexp"
@@ -55,6 +56,9 @@ type AgentConfig struct {
 	// LoopLimit stops a run that made the same tool calls this many times in
 	// a row (ADR-20261222121500 amendment 5).
 	LoopLimit int `yaml:"loop_limit,omitempty"`
+	// Checkpoints also keeps the run as it was before each model call, so a
+	// new run can start from any of them (ADR-20261224211500).
+	Checkpoints bool `yaml:"checkpoints,omitempty"`
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
@@ -62,6 +66,9 @@ type AgentConfig struct {
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
 	Tests []AgentTestConfig `yaml:"tests,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanoutConfig `yaml:"fanout,omitempty"`
 	// Rollout gives a new version a share of the runs first (§11).
 	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
 	// Offer sells the agent to the account's platform tenants.
@@ -177,6 +184,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateHarness(); err != nil {
 		return err
 	}
+	if err := a.validateCheckpoints(); err != nil {
+		return err
+	}
 	if err := validAgentFilePath(a.Prompt); err != nil {
 		return fmt.Errorf("prompt %w", err)
 	}
@@ -197,6 +207,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	if err := a.validateTools(); err != nil {
+		return err
+	}
+	if err := a.validFanout(plan); err != nil {
 		return err
 	}
 	if err := a.validateAccess(); err != nil {
@@ -243,6 +256,22 @@ func (a *AgentConfig) validateHarness() error {
 	}
 	if _, ok := agentpresets.Lookup(h.Preset); !ok {
 		return fmt.Errorf("harness.preset %q is not one of %s", h.Preset, strings.Join(agentpresets.Names(), ", "))
+	}
+	return nil
+}
+
+// validateCheckpoints mirrors the API's rule: only a preset's own command has
+// a session to go back to.
+func (a *AgentConfig) validateCheckpoints() error {
+	if !a.Checkpoints {
+		return nil
+	}
+	if !a.KeepWorkspace {
+		return errors.New("checkpoints needs keep_workspace")
+	}
+	preset, ok := agentpresets.Lookup(a.Harness.Preset)
+	if !ok || len(a.Harness.Run) > 0 && !slices.Equal(a.Harness.Run, preset.Run) || len(preset.Continue) == 0 {
+		return errors.New("checkpoints needs harness.preset with its own command; omit harness.run")
 	}
 	return nil
 }
@@ -331,12 +360,15 @@ func (a *AgentConfig) validateModels() error {
 		variables = preset.Models
 	}
 	for provider, name := range a.Models {
-		if _, ok := variables[provider]; !ok {
+		if _, ok := variables[provider]; !ok && (a.Harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return fmt.Errorf("models.%s: the harness reads no base URL for %q (harness.models)", provider, provider)
 		}
 		if name == "" {
 			return fmt.Errorf("models.%s must name an AI integration", provider)
 		}
+	}
+	if len(a.Models) > 0 && !agentpresets.ReadsOne(variables, a.Models) {
+		return fmt.Errorf("models: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(variables)), " or "))
 	}
 	return nil
 }
@@ -427,16 +459,21 @@ func (a *AgentConfig) TimeoutSeconds() (int, error) {
 // BudgetMillicents is the declared budget, or 0 for the plan's default. One
 // USD is 100,000 millicents.
 func (a *AgentConfig) BudgetMillicents() (int64, error) {
-	if a.BudgetUSD == "" {
+	return AgentUSDMillicents("budget_usd", a.BudgetUSD)
+}
+
+// AgentUSDMillicents reads a USD amount of field exactly; "" is 0.
+func AgentUSDMillicents(field, usd string) (int64, error) {
+	if usd == "" {
 		return 0, nil
 	}
-	amount, ok := new(big.Rat).SetString(a.BudgetUSD)
-	if !agentBudgetAmount.MatchString(a.BudgetUSD) || !ok || amount.Sign() == 0 {
-		return 0, fmt.Errorf("budget_usd %q must be a positive amount with at most 5 decimals, such as 0.50", a.BudgetUSD)
+	amount, ok := new(big.Rat).SetString(usd)
+	if !agentBudgetAmount.MatchString(usd) || !ok || amount.Sign() == 0 {
+		return 0, fmt.Errorf("%s %q must be a positive amount with at most 5 decimals, such as 0.50", field, usd)
 	}
 	amount.Mul(amount, big.NewRat(100_000, 1))
 	if amount.Cmp(new(big.Rat).SetInt64(api.MaxOutboundAICostMillicents)) > 0 {
-		return 0, fmt.Errorf("budget_usd %q is too large", a.BudgetUSD)
+		return 0, fmt.Errorf("%s %q is too large", field, usd)
 	}
 	return amount.Num().Int64(), nil
 }
