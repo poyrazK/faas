@@ -406,3 +406,42 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
 - **Flag.** `agent_mission_model_stop`. Off, no call is refused for its
   mission. The gateway doesn't also ask for `agent_missions`: that flag may be
   released by organization, and the gateway only knows the account.
+
+## Amendment 5 (2026-12-28): slice 4 as built
+
+- **Files.** A task holds up to 16 files of up to 8 MiB each. A mission holds
+  256 MiB and an account 2 GiB. A file has a plain name without folders; the
+  same name replaces it. The bytes are in the artifact store under the account
+  that owns the mission.
+- **Who changes them.** Anyone who works on the mission adds files. Its
+  author, the task's holder and creator, and people replace or remove one.
+  Files of a settled task don't change until it is reopened, so a result stays
+  what others used. The person who may cancel the mission can always remove
+  one.
+- **Two writes.** The upload is recorded before its bytes are stored and put
+  on the task after. A sweep removes the bytes of files that were replaced,
+  removed or never finished, and those of deleted missions. The account's
+  total can be passed by uploads in flight.
+- **`output_files`** names files that must be on the task before it can be
+  completed.
+- **Downloads** are always saved, never shown: someone else wrote the file.
+- **Worker runs** get the files of the task and of the tasks it needed, up to
+  32 MiB and 64 files, under `/input/repo/files/<task>/`. They are stored as a
+  dev run's working files, so they count toward that quota and are removed
+  with it. The run's output files are put on the task when it succeeds; a `/`
+  in a name becomes `-`. A file that doesn't fit is named in the thread.
+- **Continuing.** An answered question starts a fresh run instead of using the
+  earlier workspace when files were added since the earlier run began.
+- **Trust.** A file from a profile, key or app, or from an untrusted run,
+  makes the run untrusted, like their text does.
+- **Hosted threads** read text files in parts and attach their saved
+  artifacts. MCP clients read and attach up to 64 KiB at a time.
+- **`watch`** prints the tasks and open questions and then the feed, which
+  takes `after=latest` for its newest position. It exits 0 when the mission
+  finished and 1 when it was cancelled or expired.
+- **The mission page** is on apid's signed-in surface, beside the budget
+  review page. It shows tasks, holders, questions, files, spend and the
+  newest messages. People who work on the mission answer there. An answer is
+  refused when the task has moved on to another question. The page approves
+  nothing and links to the review page to raise the budget.
+- **Flag.** `agent_mission_tasks`, as planned.
