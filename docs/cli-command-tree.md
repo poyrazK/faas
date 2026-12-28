@@ -296,6 +296,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
+| `gregale agents offers signup-approve` | `gregale agent offer signup approve` |
+| `gregale agents offers signup-hold` | `gregale agent offer signup hold` |
+| `gregale agents offers signups` | `gregale agent offer signup list` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |

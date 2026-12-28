@@ -1,4 +1,4 @@
--- filename: 20261228005800200_agent_long_runs_validate.sql
+-- filename: 20261228052600200_agent_long_runs_validate.sql
 -- migration-compat: expand
 
 -- +goose Up
