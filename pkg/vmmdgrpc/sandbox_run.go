@@ -619,8 +619,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act.stats = s.startSandboxStats(wake, act, true)
 	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
-	if inst.Method != fcvm.WakeColdBoot {
-		// A resumed session may bring a keep_awake command along.
+	if inst.Method != fcvm.WakeColdBoot && wake.ForkedFrom == "" {
+		// A resumed session may bring a keep_awake command along. A fork's
+		// does not count, also when its guest was not told it is one.
 		s.keepAwake(wake.Instance, act)
 	}
 	defer func() {

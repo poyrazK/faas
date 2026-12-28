@@ -297,8 +297,9 @@ type Request struct {
 	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
 	// KeepAwake counts a background command as activity while it runs
 	// (ADR-20261227143703 amendment 1). KeepAwakeQuietMillis stops counting
-	// one that has neither printed nor been sent input for that long, until
-	// it does again; 0 counts it until it exits.
+	// one that has neither printed nor been sent input for that long: the
+	// session then pauses under it, and it counts again when a later call
+	// finds that it printed or was sent input. 0 counts it until it exits.
 	KeepAwake            bool  `json:"keep_awake,omitempty"`
 	KeepAwakeQuietMillis int64 `json:"keep_awake_quiet_ms,omitempty"`
 	// Service starts use the background exec fields and optional Ready.
@@ -1237,6 +1238,12 @@ func (e *GuestError) Error() string {
 		return "sandbox guest: " + e.Code
 	}
 	return "sandbox guest: " + e.Code + ": " + e.Message
+}
+
+// UnknownOp reports a guest-init from before the operation: it refuses the
+// request itself, unlike a guest that is busy or failed.
+func (e *GuestError) UnknownOp() bool {
+	return e.Code == CodeInvalidRequest && strings.HasPrefix(e.Message, "unknown op ")
 }
 
 // ResizeFrame resizes a command's terminal.

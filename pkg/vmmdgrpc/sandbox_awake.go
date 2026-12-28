@@ -16,19 +16,21 @@ import (
 	"errors"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 const (
 	// sandboxAwakeSlack is what one awake_wait may take beyond its wait.
 	sandboxAwakeSlack = 10 * time.Second
-	// sandboxAwakeTries is how many times in a row the guest may fail to
-	// answer before the session is left to its idle timers.
-	sandboxAwakeTries = 5
+	// A guest that does not answer is asked again, after sandboxAwakeRetry
+	// and then twice as long each time, up to sandboxAwakeRetryMax. Nobody
+	// may be connected to notice, so only sandboxAwakeGiveUp without an
+	// answer leaves the session to its idle timers.
+	sandboxAwakeRetry    = 50 * time.Millisecond
+	sandboxAwakeRetryMax = 30 * time.Second
+	sandboxAwakeGiveUp   = 10 * time.Minute
 )
-
-// sandboxAwakeRetry spaces those tries.
-var sandboxAwakeRetry = time.Second
 
 // beginAwake takes the hold unless the VM is going away. While one is held
 // it asks that one to look again: it may be about to end.
@@ -109,36 +111,42 @@ func (s *Server) keepAwake(instance string, act *sandboxActivity) {
 }
 
 // awaitAsleep returns once no command holds the session awake, ctx ends or
-// the guest cannot say.
+// the guest has not said for sandboxAwakeGiveUp.
 func (s *Server) awaitAsleep(ctx context.Context, sessions sandboxSessions, instance string, act *sandboxActivity) {
-	for failed := 0; ; {
+	var failing time.Time
+	retry := sandboxAwakeRetry
+	for {
 		res, err := askAwake(ctx, sessions, instance, act.sandboxID)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, fcvm.ErrSandboxNotFound) {
 			return
 		}
-		var refused *sandboxproto.GuestError
-		switch {
-		case errors.As(err, &refused):
-			// A guest-init from before keep_awake has no such command.
-			act.hasAwake.Store(false)
-			return
-		case err != nil:
-			if failed++; failed >= sandboxAwakeTries {
-				s.log.Warn("sandbox: the guest did not say whether a command keeps it awake", "instance", instance, "sandbox_id", act.sandboxID, "err", err)
+		if err == nil {
+			failing, retry = time.Time{}, sandboxAwakeRetry
+			act.hasAwake.Store(res.Commands > 0)
+			if !res.Awake {
 				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(sandboxAwakeRetry):
 			}
 			continue
 		}
-		failed = 0
-		act.hasAwake.Store(res.Commands > 0)
-		if !res.Awake {
+		var refused *sandboxproto.GuestError
+		if errors.As(err, &refused) && refused.UnknownOp() {
+			// A guest-init from before keep_awake has no such command.
+			act.hasAwake.Store(false)
 			return
 		}
+		if failing.IsZero() {
+			failing = time.Now()
+		}
+		if time.Since(failing) >= sandboxAwakeGiveUp {
+			s.log.Warn("sandbox: the guest did not say whether a command keeps it awake", "instance", instance, "sandbox_id", act.sandboxID, "err", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
+		retry = min(2*retry, sandboxAwakeRetryMax)
 	}
 }
 
