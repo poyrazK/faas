@@ -13,12 +13,22 @@ ALTER TABLE agent_conversation_drafts
 ALTER TABLE agent_conversation_messages
     ADD COLUMN IF NOT EXISTS question jsonb;
 
-ALTER TABLE agent_conversation_drafts ADD CONSTRAINT agent_conversation_drafts_activity_check
-    CHECK (octet_length(activity) <= 128) NOT VALID;
-ALTER TABLE agent_conversation_drafts ADD CONSTRAINT agent_conversation_drafts_question_check
-    CHECK (question IS NULL OR (jsonb_typeof(question) = 'object' AND octet_length(question::text) <= 32768)) NOT VALID;
-ALTER TABLE agent_conversation_messages ADD CONSTRAINT agent_conversation_messages_question_check
-    CHECK (question IS NULL OR (role = 'assistant' AND jsonb_typeof(question) = 'object' AND octet_length(question::text) <= 32768)) NOT VALID;
+-- +goose StatementBegin
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_conversation_drafts'::regclass AND conname = 'agent_conversation_drafts_activity_check') THEN
+        ALTER TABLE agent_conversation_drafts ADD CONSTRAINT agent_conversation_drafts_activity_check
+            CHECK (octet_length(activity) <= 128) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_conversation_drafts'::regclass AND conname = 'agent_conversation_drafts_question_check') THEN
+        ALTER TABLE agent_conversation_drafts ADD CONSTRAINT agent_conversation_drafts_question_check
+            CHECK (question IS NULL OR (jsonb_typeof(question) = 'object' AND octet_length(question::text) <= 32768)) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_conversation_messages'::regclass AND conname = 'agent_conversation_messages_question_check') THEN
+        ALTER TABLE agent_conversation_messages ADD CONSTRAINT agent_conversation_messages_question_check
+            CHECK (question IS NULL OR (role = 'assistant' AND jsonb_typeof(question) = 'object' AND octet_length(question::text) <= 32768)) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
