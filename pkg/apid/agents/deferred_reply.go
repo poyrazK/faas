@@ -60,7 +60,7 @@ func needsInboxReservation(tool string) bool {
 		requestRollback, requestDeployment, requestScaling, requestEnv, requestResponse, requestPromotion,
 		pgRequest, pgExport, jobRequest, storedWorkflowAsk,
 		requestObjectUpload, requestArtifactUpload, requestObjectDeletion, importObjects, createDownloadLink,
-		agentmcp.Propose, watchHostedApproval:
+		agentmcp.Propose, watchHostedApproval, toolMarketCall:
 		return true
 	}
 	return deferredTool(tool)

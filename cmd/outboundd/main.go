@@ -268,9 +268,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			log.Info("capability gateway: large results are kept and shortened")
 		}
+		capabilities.Questions = agentRuns
 		if agentMemoryEnabled() {
 			capabilities.Memory = agentRuns
 			log.Info("capability gateway: agent memory is on")
+		}
+		if agentCallerToolsEnabled() {
+			capabilities.CallerTools = agentRuns
+			log.Info("capability gateway: caller tools are on")
 		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {

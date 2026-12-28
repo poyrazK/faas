@@ -44,6 +44,16 @@ func (s *Store) JobCall(ctx context.Context, invocationID string) (string, error
 	return id, nil
 }
 
+// CallJob returns the background job that serves a call, or ErrNotFound while
+// none is stored.
+func (s *Store) CallJob(ctx context.Context, callID string) (string, error) {
+	id, err := s.q.StoredCallJob(ctx, s.pool, callID)
+	if err != nil {
+		return "", missing(err, "read the job of a market call")
+	}
+	return id, nil
+}
+
 // ReportJob records what the app reported when it answered a job. The last
 // attempt's report counts.
 func (s *Store) ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error {
@@ -107,6 +117,8 @@ type Call struct {
 	CreatedAt                time.Time
 	SettledAt                *time.Time
 	Result                   []byte
+	// Refusal is what the app answered to a call that failed. It is free.
+	Refusal []byte
 }
 
 // Call returns one of the organization's calls. It first settles a job or a
@@ -133,8 +145,11 @@ func (s *Store) Call(ctx context.Context, orgID, callID string, now time.Time) (
 	}
 	out := Call{ID: r.ID, Outcome: r.Outcome, Running: r.State == "reserved", Refunded: r.State == "refunded", Units: r.Units,
 		ChargedMillicents: r.ChargedMillicents, CreatedAt: r.CreatedAt.Time, SettledAt: timePtr(r.SettledAt)}
-	if r.Outcome == string(market.Succeeded) {
+	switch r.Outcome {
+	case string(market.Succeeded):
 		out.Result = r.Result
+	case string(market.Failed):
+		out.Refusal = r.Result
 	}
 	return out, nil
 }

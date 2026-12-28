@@ -204,6 +204,9 @@ func (h *Handler) toolset() rapToolset {
 	if h.directoryStore() != nil {
 		manifest.Tools = append(manifest.Tools, directoryTools()...)
 	}
+	if h.Market != nil && h.Market.InUse() {
+		manifest.Tools = append(manifest.Tools, marketTools()...)
+	}
 	if h.missionChannelStore() != nil {
 		manifest.Tools = append(manifest.Tools, missionChannelTools()...)
 	}
@@ -350,6 +353,8 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.missionTool
 	case toolFindAgent:
 		return h.findAgentTool
+	case toolMarketSearch, toolMarketCall, toolMarketResult:
+		return h.marketTool
 	case toolMissionPost, toolMissionRead, toolMissionSubscribe:
 		return h.missionChannelTool
 	case toolTaskCreate, toolTaskList, toolTaskGet, toolTaskClaim, toolTaskUpdate, toolTaskSubscribe:

@@ -13710,9 +13710,16 @@ var (
 	// agent run.
 	AgentInsightExplanationsPerDay = [4]int{0, 5, 25, 100}
 
-	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
-	// JobTaskTimeoutSec.
-	AgentRunTimeoutMaxSec = [4]int{0, 300, 1800, 3600}
+	// AgentPromptFixesPerDay bounds the suggested prompts an account may test
+	// per UTC day (ADR-20261227160000 §3). Their runs count as agent runs.
+	AgentPromptFixesPerDay = [4]int{0, 2, 10, 50}
+
+	// AgentRunTimeoutMaxSec caps a run's wall clock (ADR-20261227160000 §1).
+	// A control plane without FAAS_AGENT_LONG_RUNS accepts new versions up
+	// to AgentRunTimeoutShortMaxSec only. agentrunproto.MaxTimeoutSec and the
+	// CHECKs on agent_versions and agent_runs hold the largest value.
+	AgentRunTimeoutMaxSec      = [4]int{0, 900, 7200, 28_800}
+	AgentRunTimeoutShortMaxSec = [4]int{0, 300, 1800, 3600}
 
 	// AgentRunRAMMBMax caps a run's configured RAM. Hobby is above JobRAMMB
 	// because Node-based harnesses do not fit in 512 MB.
@@ -14712,7 +14719,7 @@ var (
 	// (AgentRunApprovalCreditMaxSec).
 	AgentToolResultsMaxBytes        = 64 << 20
 	AgentToolResultsAccountMaxBytes = 16 << 20
-	AgentToolResultKeepSec          = 3600 + 3600
+	AgentToolResultKeepSec          = 28_800 + 3600
 
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
@@ -14971,6 +14978,22 @@ const (
 	AgentInsightAIBudgetMillicents  = 50_000
 	AgentInsightTimeoutSec          = 300
 	AgentInsightExplanationsListMax = 10
+	// Prompt fixes (ADR-20261227160000 §3). A fix replays up to
+	// AgentPromptFixReplaysPerKind failed and as many successful runs, one
+	// after another, until their model spend reaches the fix's budget or
+	// AgentPromptFixMaxSec passed. The pull request then has
+	// AgentPromptFixOpenMaxSec of its own, to outlast a GitHub outage.
+	AgentPromptFixReplaysPerKind                = 5
+	AgentPromptFixBudgetDefaultMillicents int64 = 200_000
+	AgentPromptFixBudgetMaxMillicents     int64 = 2_000_000
+	AgentPromptFixMaxSec                        = 86_400
+	AgentPromptFixOpenMaxSec                    = 21_600
+	AgentPromptFixBatch                         = 10
+	AgentPromptFixesListMax                     = 20
+	// AgentPromptFixArchiveMaxBytes bounds the repository searched for the
+	// prompt file, and AgentPromptFixManifestsMax its gregale.yaml files.
+	AgentPromptFixArchiveMaxBytes int64 = 250 << 20
+	AgentPromptFixManifestsMax          = 100
 	// Agent memory (ADR-20261224201500). A fact is at most
 	// AgentMemoryFactMaxBytes, and one run adds at most
 	// AgentMemoryFactsPerRunMax, read from its newest
@@ -15023,7 +15046,13 @@ const (
 	// AgentConversationStreamPollMillis is how often a stream looks for more
 	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
 	// does. A stream lasts AgentRunEventStreamMaxSec.
-	AgentConversationDraftMaxBytes        = 32 << 10
+	AgentConversationDraftMaxBytes = 32 << 10
+	// The agent's question to the user (amendment 5) has at most
+	// AgentConversationQuestionMaxBytes, and offers up to
+	// AgentConversationChoicesMax answers of AgentConversationChoiceMaxBytes.
+	AgentConversationQuestionMaxBytes     = 2000
+	AgentConversationChoicesMax           = 6
+	AgentConversationChoiceMaxBytes       = 200
 	AgentConversationStreamPollMillis     = 400
 	AgentConversationStreamIdlePollMillis = 2000
 	// A browser token (ADR-20261224213000 §10) lasts AgentConversationTokenTTLSec
@@ -15240,6 +15269,20 @@ const (
 	AgentRunApprovalSummaryMaxBytes   = 2048
 	AgentRunApprovalNoteMaxBytes      = 1024
 	AgentRunApprovalPollMillis        = 1000
+	// Caller tools (ADR-20261227160000 §2): tools of a version that the
+	// account's own code runs. A call waits for its answer for the tool's
+	// timeout, and never past the run's deadline less
+	// AgentRunApprovalDeadlineMarginSec. Arguments over
+	// AgentCallerToolWebhookArgumentsMaxBytes are left out of the webhook.
+	AgentPolicyCallerToolsMax               = 32
+	AgentCallerToolDescriptionMaxBytes      = 2048
+	AgentCallerToolSchemaMaxBytes           = 16 << 10
+	AgentCallerToolTimeoutDefaultSec        = 300
+	AgentCallerToolTimeoutMaxSec            = 1800
+	AgentCallerToolCallsPendingMax          = 16
+	AgentCallerToolArgumentsMaxBytes        = 64 << 10
+	AgentCallerToolWebhookArgumentsMaxBytes = 16 << 10
+	AgentCallerToolAnswerMaxBytes           = 256 << 10
 	// ADR-20261027090016 amendment 3: a run's deadline grows by the wall
 	// time its approvals waited, at most AgentRunApprovalCreditMaxSec.
 	// agentd reads a run's credit every AgentRunApprovalCreditPollSec,
@@ -15914,15 +15957,19 @@ const (
 	GitHubEventRequestMaxBytes = 16 << 10
 )
 
-// An agent step waits for its run (ADR-20261027090010 §9). The default covers the
-// longest plan run, the delivery window and a queue wait.
+// An agent step waits for its run (ADR-20261027090010 §9). The default covers
+// the longest plan run (AgentRunTimeoutMaxSec), an hour of approval waits,
+// the checks and deliveries, and a queue wait (ADR-20261227160000 §1). The run
+// ends itself long before; this only bounds a run whose end never arrives. A
+// sandbox step keeps the shorter default.
 const (
-	WorkflowAgentStepDefaultTimeout = 90 * time.Minute
-	WorkflowAgentStepMaxTimeout     = 24 * time.Hour
+	WorkflowAgentStepDefaultTimeout   = 12 * time.Hour
+	WorkflowSandboxStepDefaultTimeout = 90 * time.Minute
+	WorkflowAgentStepMaxTimeout       = 24 * time.Hour
 	// WorkflowAgentFanoutStepDefaultTimeout covers a run that fans out: its
 	// candidates, their tests and the judge run one after the other
 	// (ADR-20261224162000).
-	WorkflowAgentFanoutStepDefaultTimeout = 3 * WorkflowAgentStepDefaultTimeout
+	WorkflowAgentFanoutStepDefaultTimeout = WorkflowAgentStepMaxTimeout
 )
 
 const (
@@ -25943,6 +25990,13 @@ const (
 	// MarketPriceRiseNotice is how long buyers who already use a service
 	// keep its price after a rise.
 	MarketPriceRiseNotice = 14 * 24 * time.Hour
+	// A hosted agent's gregale_market_call waits up to MarketAgentCallWait
+	// for its answer; a longer call is read with gregale_market_result. The
+	// service has MarketAgentCallDeadline to answer.
+	MarketAgentCallWait     = 20 * time.Second
+	MarketAgentCallDeadline = 15 * time.Minute
+	// MarketAgentSearchPage bounds the services in one search result.
+	MarketAgentSearchPage = 10
 )
 
 // Gregale-supplied AI models: the largest monthly allowance a plan can

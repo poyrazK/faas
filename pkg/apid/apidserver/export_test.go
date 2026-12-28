@@ -62,6 +62,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
@@ -75,6 +76,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/environmentgitops"
 	"github.com/onebox-faas/faas/pkg/environmentsync"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
@@ -1124,6 +1126,16 @@ func (r *fakeObjectProvider) Objects() *map[string][]byte { return &r.objects }
 
 // Members of googleJWKSVerifier
 func (r *googleJWKSVerifier) JwksURL() *string { return &r.jwksURL }
+
+// StartMarketJob queues an agent's paid marketplace call.
+func (r *server) StartMarketJob(ctx context.Context, job market.Job) (string, error) {
+	return r.startMarketJob(ctx, job)
+}
+
+// MarketBuyer is who an app's hosted agents call services for.
+func (r *server) MarketBuyer(ctx context.Context, acct state.Account, appID string) (market.Buyer, error) {
+	return r.marketBuyer(ctx, acct, appID)
+}
 
 // Members of invocationCompletionWaiter
 func (r *invocationCompletionWaiter) Mu() *sync.Mutex { return &r.mu }
@@ -3294,4 +3306,13 @@ var LocalSpansWriterTarget = localSpansWriterTarget
 // (ADR-20261226110000 §3).
 func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
 	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}
+
+// NewPromptRepositoryForTest opens prompt-fix pull requests on fakes
+// (ADR-20261227160000 §3).
+func NewPromptRepositoryForTest(bindings interface {
+	GitHubBindingForApp(ctx context.Context, appID string) (state.GitHubBinding, error)
+}, head func(context.Context, string, int64, string, string) (string, bool, error),
+	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
+	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
 }
