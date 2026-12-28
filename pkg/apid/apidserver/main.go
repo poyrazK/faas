@@ -1921,10 +1921,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			ops.Registry().MustRegister(newCustomMetricExporter(exportStore, time.Now, srv.log))
 		}
 	}
-	srv.devBridgeURL = deps.getenv("FAAS_DEV_BRIDGE_RELAY_URL")
-	if srv.devBridgeURL == "" {
-		srv.devBridgeURL = "http://127.0.0.1:9098"
-	}
+	srv.devBridgeURL = devBridgeRelayURL(deps.getenv)
 	objectRegistry, err := objectstorage.Load(deps.getenv)
 	if err != nil {
 		return fmt.Errorf("apid object storage configuration: %w", err)
@@ -2699,6 +2696,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
 		go srv.sandboxAPI.RunBrowserBatches(ctx)
+		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)

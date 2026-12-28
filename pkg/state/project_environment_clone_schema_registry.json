@@ -21408,6 +21408,39 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_connectors",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "name",
+      "token_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_services",
+    "columns": [
+      "connector_id",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id",
+      "service"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_connector_dials",
+    "columns": [
+      "connector_id",
+      "expires_at",
+      "sandbox_id",
+      "service",
+      "ticket_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_caller_cursors",
     "columns": [
       "app_id",
@@ -22394,6 +22427,52 @@
       "account_id",
       "allowed_ips",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_domains",
+    "columns": [
+      "account_id",
+      "challenge_token",
+      "checked_at",
+      "created_at",
+      "delegation_ok",
+      "domain",
+      "id",
+      "missing_since",
+      "routing_ok",
+      "verified_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_certificates",
+    "columns": [
+      "attempted_at",
+      "ca",
+      "chain_pem",
+      "domain_id",
+      "failures",
+      "key_kid",
+      "key_sealed",
+      "last_error",
+      "next_attempt_at",
+      "not_after",
+      "not_before",
+      "sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_names",
+    "columns": [
+      "account_id",
+      "created_at",
+      "domain_id",
+      "label",
+      "port",
+      "sandbox_id"
     ],
     "kind": "operational"
   },
