@@ -612,9 +612,10 @@
   }
 
   // trialEnded: the customer signed up itself, used the agent's free runs and
-  // may not pay yet.
+  // may not pay yet. An agent that never charges needs no free runs.
   const freeOnly = () => payment !== null && (payment.standing === "trial" || payment.standing === "held");
-  const trialEnded = (agent) => freeOnly() && !agent.trial_runs_left;
+  const charges = (pricing) => (pricing.model === "usage" ? pricing.max_run_millicents !== 0 : Boolean(pricing.price_millicents));
+  const trialEnded = (agent) => freeOnly() && !agent.trial_runs_left && charges(agent.pricing);
   const paidWhen = () => (payment.can_save_card ? "Paid runs start when you save a card." : "Paid runs start when the seller approves you.");
 
   function agentCard(agent, index) {
@@ -1137,7 +1138,6 @@
 
   // --- the public page ----------------------------------------------------
 
-  const sellerOf = (url) => (url ? new URL(url).searchParams.get("seller") : "");
   const sellerQuery = () => (seller ? "?seller=" + encodeURIComponent(seller) : "");
 
   // publicPage shows what strangers see: the agents and a way in. It returns
@@ -1333,7 +1333,7 @@
     if (takeLink()) return;
     const res = await call("GET", "/session");
     // A session of another seller's customer must not hide this seller's page.
-    if (res.ok && seller && sellerOf(res.data.public) !== seller && (await publicPage())) return;
+    if (res.ok && seller && res.data.seller !== seller && (await publicPage())) return;
     if (res.ok) {
       session = res.data; // finishing a card is a write of this session
       await takeCheckout();

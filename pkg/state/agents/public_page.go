@@ -33,6 +33,9 @@ var (
 	ErrSignupMailLimit = errors.New("agents: too many sign-in emails in a day")
 	// ErrSignupLink means the link does not exist, was used or expired.
 	ErrSignupLink = errors.New("agents: the sign-in link is not valid")
+	// ErrSignupMailbox means the address is new, but its mailbox already has a
+	// customer under another tag.
+	ErrSignupMailbox = errors.New("agents: the mailbox has a customer under another address")
 )
 
 // What a customer who signed up by itself may spend.
@@ -103,11 +106,13 @@ func (s *Store) ClosePublicPage(ctx context.Context, accountID string) error {
 	return nil
 }
 
-// SignupLink is a link to mint. Subject is what identifies the address: the
-// caller has dropped its case and its tag.
+// SignupLink is a link to mint. Subject is the address without its case, which
+// signs in as one customer. Mailbox is the subject without its +tag, which may
+// have one customer: a tag is not proof of the same owner everywhere, so it
+// only stops a second round of free runs.
 type SignupLink struct {
-	Secret, Email, Subject string
-	TTL                    time.Duration
+	Secret, Email, Subject, Mailbox string
+	TTL                             time.Duration
 	// Vouched: the seller's Auth app verified the address, so the link goes to
 	// the browser that asked, and no email limit applies.
 	Vouched bool
@@ -116,7 +121,7 @@ type SignupLink struct {
 // CreateSignupLink stores a link for an address that wants to sign up or in.
 // The caller tells the person nothing about why it failed.
 func (s *Store) CreateSignupLink(ctx context.Context, accountID string, link SignupLink) (expiresAt time.Time, err error) {
-	subject := pageSecretHash(link.Subject)
+	subject, mailbox := pageSecretHash(link.Subject), pageSecretHash(link.Mailbox)
 	err = s.lockedSignups(ctx, accountID, func(tx pgx.Tx) error {
 		if err := s.q.DeleteOldAgentSignupLinks(ctx, tx); err != nil {
 			return fmt.Errorf("delete old sign-up links: %w", err)
@@ -131,11 +136,11 @@ func (s *Store) CreateSignupLink(ctx context.Context, accountID string, link Sig
 			}
 		}
 		if !link.Vouched {
-			if err := s.checkSignupMails(ctx, tx, accountID, subject, tenantID == ""); err != nil {
+			if err := s.checkSignupMails(ctx, tx, accountID, subject, mailbox, tenantID == ""); err != nil {
 				return err
 			}
 		}
-		at, err := s.q.InsertAgentSignupLink(ctx, tx, sqlc.InsertAgentSignupLinkParams{AccountID: accountID, Email: link.Email, SubjectSha256: subject,
+		at, err := s.q.InsertAgentSignupLink(ctx, tx, sqlc.InsertAgentSignupLinkParams{AccountID: accountID, Email: link.Email, SubjectSha256: subject, MailboxSha256: mailbox,
 			NewCustomer: tenantID == "", Emailed: !link.Vouched, LinkSha256: pageSecretHash(link.Secret), TtlSec: int32(link.TTL / time.Second)})
 		if err != nil {
 			return fmt.Errorf("insert sign-up link: %w", err)
@@ -146,12 +151,16 @@ func (s *Store) CreateSignupLink(ctx context.Context, accountID string, link Sig
 	return expiresAt, err
 }
 
-func (s *Store) checkSignupMails(ctx context.Context, tx pgx.Tx, accountID, subject string, newCustomer bool) error {
-	sent, err := s.q.CountAgentSignupLinks(ctx, tx, sqlc.CountAgentSignupLinksParams{SubjectSha256: subject, AccountID: accountID})
+// checkSignupMails keeps strangers from filling a mailbox or using up the
+// seller's emails. Anyone can ask for a customer's link, so past the day's
+// limit a customer still gets one whenever it has none left to use.
+func (s *Store) checkSignupMails(ctx context.Context, tx pgx.Tx, accountID, subject, mailbox string, newCustomer bool) error {
+	sent, err := s.q.CountAgentSignupLinks(ctx, tx, sqlc.CountAgentSignupLinksParams{SubjectSha256: subject, MailboxSha256: mailbox, AccountID: accountID})
 	if err != nil {
 		return fmt.Errorf("count sign-up links: %w", err)
 	}
-	if sent.Address >= api.AgentSignupMailsPerAddressPerDay || (newCustomer && sent.NewCustomers >= api.AgentSignupMailsPerSellerPerDay) {
+	full := sent.Mailbox >= api.AgentSignupMailsPerAddressPerDay
+	if (full && (newCustomer || sent.Usable > 0)) || (newCustomer && sent.NewCustomers >= api.AgentSignupMailsPerSellerPerDay) {
 		return ErrSignupMailLimit
 	}
 	return nil
@@ -163,7 +172,7 @@ type PendingSignup struct {
 	// TenantID is the address's customer; empty when the link will create one.
 	TenantID string
 	// PlanID is the plan a new customer starts on, and TenantRef its
-	// external_ref: the same for every link of the address.
+	// external_ref: the same for every link of the mailbox.
 	PlanID, TenantRef string
 }
 
@@ -173,9 +182,12 @@ func (s *Store) PendingSignup(ctx context.Context, link string) (PendingSignup, 
 	if err != nil {
 		return PendingSignup{}, err
 	}
-	out := PendingSignup{AccountID: row.AccountID, Email: row.Email, TenantRef: "agent-signup:" + row.SubjectSha256[:32]}
+	out := PendingSignup{AccountID: row.AccountID, Email: row.Email, TenantRef: "agent-signup:" + row.MailboxSha256[:32]}
 	if out.TenantID, err = s.signupTenant(ctx, s.pool, row.AccountID, row.SubjectSha256); err != nil || out.TenantID != "" {
 		return out, err
+	}
+	if err := s.checkNewMailbox(ctx, s.pool, row.AccountID, row.MailboxSha256); err != nil {
+		return PendingSignup{}, err
 	}
 	if err := s.checkSignupsOpen(ctx, s.pool, row.AccountID); err != nil {
 		return PendingSignup{}, err
@@ -217,7 +229,7 @@ func (s *Store) UseSignupLink(ctx context.Context, link string, session SignupSe
 		}
 		if tenantID == "" {
 			tenantID = session.TenantID
-			if err := s.addSignup(ctx, tx, row.AccountID, tenantID, row.SubjectSha256); err != nil {
+			if err := s.addSignup(ctx, tx, tenantID, row); err != nil {
 				return err
 			}
 		}
@@ -235,18 +247,35 @@ func (s *Store) UseSignupLink(ctx context.Context, link string, session SignupSe
 
 // addSignup makes a tenant the customer of an address. The caller holds the
 // account's sign-up lock.
-func (s *Store) addSignup(ctx context.Context, tx pgx.Tx, accountID, tenantID, subject string) error {
+func (s *Store) addSignup(ctx context.Context, tx pgx.Tx, tenantID string, link sqlc.GetAgentSignupLinkRow) error {
+	accountID := link.AccountID
+	if err := s.checkNewMailbox(ctx, tx, accountID, link.MailboxSha256); err != nil {
+		return err
+	}
 	if err := s.checkSignupsOpen(ctx, tx, accountID); err != nil {
 		return err
 	}
 	if err := s.checkTenant(ctx, tx, accountID, tenantID); err != nil {
 		return err
 	}
-	if err := s.q.InsertAgentCustomerLogin(ctx, tx, sqlc.InsertAgentCustomerLoginParams{AccountID: accountID, SubjectSha256: subject, TenantID: tenantID}); err != nil {
+	if err := s.q.InsertAgentCustomerLogin(ctx, tx, sqlc.InsertAgentCustomerLoginParams{AccountID: accountID, SubjectSha256: link.SubjectSha256,
+		MailboxSha256: link.MailboxSha256, TenantID: tenantID}); err != nil {
 		return fmt.Errorf("insert customer login: %w", err)
 	}
 	if err := s.q.StartAgentCustomerTrial(ctx, tx, sqlc.StartAgentCustomerTrialParams{TenantID: tenantID, AccountID: accountID}); err != nil {
 		return fmt.Errorf("start the customer's trial: %w", err)
+	}
+	return nil
+}
+
+// checkNewMailbox refuses a new customer whose mailbox already has one.
+func (s *Store) checkNewMailbox(ctx context.Context, db sqlc.DBTX, accountID, mailbox string) error {
+	taken, err := s.q.AgentMailboxHasCustomer(ctx, db, sqlc.AgentMailboxHasCustomerParams{AccountID: accountID, MailboxSha256: mailbox})
+	if err != nil {
+		return fmt.Errorf("read the mailbox's customer: %w", err)
+	}
+	if taken {
+		return ErrSignupMailbox
 	}
 	return nil
 }
@@ -322,7 +351,8 @@ func (s *Store) customerStanding(ctx context.Context, db sqlc.DBTX, accountID, t
 	return state, nil
 }
 
-// SetCustomerStanding sets what a tenant may spend.
+// SetCustomerStanding sets what a customer who signed up may spend;
+// ErrTenantNotFound for any other, which has no such check.
 func (s *Store) SetCustomerStanding(ctx context.Context, accountID, tenantID, standing string) error {
 	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		n, err := s.q.SetAgentCustomerStanding(ctx, tx, sqlc.SetAgentCustomerStandingParams{State: standing, TenantID: tenantID, AccountID: accountID})
@@ -398,6 +428,9 @@ type CustomerCard struct {
 	Standing, TenantName string
 	// StripeCustomer is empty until the customer first asks to save a card.
 	StripeCustomer string
+	// OwnRef: the seller gave the tenant its own external reference, so
+	// statements cannot bill a Stripe customer of ours.
+	OwnRef bool
 }
 
 // CustomerCard reads it; ErrTenantNotFound for a customer the seller created,
@@ -410,19 +443,26 @@ func (s *Store) CustomerCard(ctx context.Context, accountID, tenantID string) (C
 	if err != nil {
 		return CustomerCard{}, fmt.Errorf("read the customer's card: %w", err)
 	}
-	return CustomerCard{Standing: row.State, TenantName: row.Name, StripeCustomer: row.StripeCustomer}, nil
+	return CustomerCard{Standing: row.State, TenantName: row.Name, StripeCustomer: row.StripeCustomer, OwnRef: row.OwnRef}, nil
 }
 
-// SetStripeCustomer remembers the customer made in the seller's Stripe.
+// SetStripeCustomer remembers the customer just made in the seller's Stripe.
+// It has no card, so a card the tenant saved to an earlier one, which is gone,
+// no longer counts.
 func (s *Store) SetStripeCustomer(ctx context.Context, accountID, tenantID, customer string) error {
-	n, err := s.q.SetAgentStripeCustomer(ctx, s.pool, sqlc.SetAgentStripeCustomerParams{StripeCustomer: customer, TenantID: tenantID, AccountID: accountID})
-	if err != nil {
-		return fmt.Errorf("save the customer's Stripe ID: %w", err)
-	}
-	if n == 0 {
-		return ErrTenantNotFound
-	}
-	return nil
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		n, err := s.q.SetAgentStripeCustomer(ctx, tx, sqlc.SetAgentStripeCustomerParams{StripeCustomer: customer, TenantID: tenantID, AccountID: accountID})
+		if err != nil {
+			return fmt.Errorf("save the customer's Stripe ID: %w", err)
+		}
+		if n == 0 {
+			return ErrTenantNotFound
+		}
+		if err := s.q.UnbillTenantInStripe(ctx, tx, sqlc.UnbillTenantInStripeParams{TenantID: tenantID, AccountID: accountID}); err != nil {
+			return fmt.Errorf("stop billing the earlier Stripe customer: %w", err)
+		}
+		return nil
+	})
 }
 
 // CompleteCustomerCard opens paid runs to a customer whose card is saved, and

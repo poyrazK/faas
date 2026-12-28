@@ -248,6 +248,8 @@ type AgentPageSession struct {
 	Standing string `json:"standing,omitempty"`
 	// Public is the seller's public page, where the customer signs in again.
 	Public string `json:"public,omitempty"`
+	// Seller is that page's name: the seller in ?seller= on Gregale's host.
+	Seller string `json:"seller,omitempty"`
 }
 
 // AgentCustomerSettingsRequest is the body of

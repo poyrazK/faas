@@ -324,8 +324,8 @@ func setPageCookie(w http.ResponseWriter, value string, maxAge int) {
 
 func (s *Service) pageSessionJSON(ctx context.Context, p agentstore.PageSession, secret string) api.AgentPageSession {
 	look := s.look(ctx, p.AccountID)
-	standing, public := s.standing(ctx, p, look)
-	return api.AgentPageSession{Standing: standing, Public: public, SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
+	standing, public, slug := s.standing(ctx, p, look)
+	return api.AgentPageSession{Standing: standing, Public: public, Seller: slug, SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
 		CustomerName: p.TenantName, Scopes: p.Scopes, CSRFToken: pageCSRF(secret), ExpiresAt: p.ExpiresAt}
 }
 

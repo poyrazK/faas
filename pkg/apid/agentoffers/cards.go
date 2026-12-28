@@ -22,8 +22,12 @@ import (
 type Cards interface {
 	// Ready reports whether the seller's Stripe can save a real card.
 	Ready(ctx context.Context, acct state.Account) bool
-	// Customer creates the tenant's Stripe customer, once.
-	Customer(ctx context.Context, acct state.Account, tenantID, email string) (string, *api.Problem)
+	// CustomerExists reports whether the seller's Stripe still has the
+	// customer. It does not after the seller connects another Stripe account.
+	CustomerExists(ctx context.Context, acct state.Account, customer string) (bool, *api.Problem)
+	// Customer creates the tenant's Stripe customer, once for each customer
+	// it replaces; gone is empty for the first.
+	Customer(ctx context.Context, acct state.Account, tenantID, email, gone string) (string, *api.Problem)
 	// Checkout opens Stripe's page that saves a card to the customer.
 	Checkout(ctx context.Context, acct state.Account, customer, successURL, cancelURL string) (string, *api.Problem)
 	// Complete makes the card a finished Checkout of this customer saved the
@@ -54,6 +58,8 @@ func (c customer) mayCard(ctx context.Context, saved agentstore.CustomerCard) bo
 	switch {
 	case saved.Standing == agentstore.StandingHeld:
 		c.cardFailed(ctx, "you hold this customer to free runs")
+	case saved.OwnRef:
+		c.cardFailed(ctx, "the customer has your own external_ref, so its statements cannot bill a card; approve the customer instead")
 	case !c.s.Host.Cards().Ready(ctx, c.acct):
 		c.cardFailed(ctx, "you have no live Stripe connection")
 	default:
@@ -73,7 +79,7 @@ func (s *Service) GetSelfPayment(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	out := api.CustomerAgentPayment{Standing: saved.Standing, CanSaveCard: saved.Standing != agentstore.StandingHeld && s.Host.Cards().Ready(ctx, acct)}
+	out := api.CustomerAgentPayment{Standing: saved.Standing, CanSaveCard: saved.Standing != agentstore.StandingHeld && !saved.OwnRef && s.Host.Cards().Ready(ctx, acct)}
 	if saved.Standing == agentstore.StandingCard && out.CanSaveCard {
 		// Without Stripe's answer the customer still sees that it may pay.
 		card, prob := s.Host.Cards().Card(ctx, acct, saved.StripeCustomer)
@@ -111,24 +117,9 @@ func (s *Service) StartSelfCard(w http.ResponseWriter, r *http.Request, acct sta
 	if !c.mayCard(ctx, saved) {
 		return
 	}
-	stripeCustomer := saved.StripeCustomer
-	if stripeCustomer == "" {
-		// The seller may have renamed the tenant to something Stripe would not
-		// take as an address.
-		email := saved.TenantName
-		if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email {
-			email = ""
-		}
-		id, prob := s.Host.Cards().Customer(ctx, acct, c.tenantID, email)
-		if prob != nil {
-			c.cardFailed(ctx, prob.Detail)
-			return
-		}
-		if err := c.store.SetStripeCustomer(ctx, acct.ID, c.tenantID, id); err != nil {
-			c.fail(ctx, "customer_agent_payment.start", err)
-			return
-		}
-		stripeCustomer = id
+	stripeCustomer, ok := c.stripeCustomer(ctx, saved)
+	if !ok {
+		return
 	}
 	back := s.requestOrigin(r) + PagePath
 	if page, err := c.store.PublicPage(ctx, acct.ID); err == nil && s.Host.PlatformHost(hostname(r.Host)) {
@@ -143,6 +134,39 @@ func (s *Service) StartSelfCard(w http.ResponseWriter, r *http.Request, acct sta
 		return
 	}
 	c.write(http.StatusOK, api.CustomerAgentCheckout{URL: to})
+}
+
+// stripeCustomer is the customer to save a card to: the tenant's, or a new one
+// when it has none that the seller's Stripe still knows. On false it has
+// written the problem.
+func (c customer) stripeCustomer(ctx context.Context, saved agentstore.CustomerCard) (string, bool) {
+	cards := c.s.Host.Cards()
+	if saved.StripeCustomer != "" {
+		exists, prob := cards.CustomerExists(ctx, c.acct, saved.StripeCustomer)
+		if prob != nil {
+			c.cardFailed(ctx, prob.Detail)
+			return "", false
+		}
+		if exists {
+			return saved.StripeCustomer, true
+		}
+	}
+	// The seller may have renamed the tenant to something Stripe would not
+	// take as an address.
+	email := saved.TenantName
+	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email {
+		email = ""
+	}
+	id, prob := cards.Customer(ctx, c.acct, c.tenantID, email, saved.StripeCustomer)
+	if prob != nil {
+		c.cardFailed(ctx, prob.Detail)
+		return "", false
+	}
+	if err := c.store.SetStripeCustomer(ctx, c.acct.ID, c.tenantID, id); err != nil {
+		c.fail(ctx, "customer_agent_payment.start", err)
+		return "", false
+	}
+	return id, true
 }
 
 // CompleteSelfCard handles POST /v1/customer-agents/self/payment/complete.

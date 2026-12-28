@@ -71,8 +71,9 @@ func (s *Service) SignupAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := pageSecret()
-	_, err = store.CreateSignupLink(r.Context(), acct.ID, agentstore.SignupLink{Secret: secret, Email: email, Subject: signupSubject(email),
-		TTL: api.AgentSignupLinkTTLSec * time.Second, Vouched: true})
+	link := newSignupLink(secret, email)
+	link.Vouched = true
+	_, err = store.CreateSignupLink(r.Context(), acct.ID, link)
 	if err != nil {
 		s.signupFailed(w, r, acct.ID, err)
 		return
@@ -111,7 +112,7 @@ func (s *Service) authEmail(ctx context.Context, acct state.Account, app, token 
 	}
 	// An organization's identity provider can assert any address.
 	sso := slices.ContainsFunc(append(user.AppMetadata.Providers, user.AppMetadata.Provider), func(p string) bool { return strings.HasPrefix(p, "sso") })
-	email, _, prob := signupAddress(user.Email)
+	email, prob := signupAddress(user.Email)
 	if prob != nil || user.EmailConfirmedAt == "" || sso {
 		return "", errAuthUser
 	}

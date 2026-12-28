@@ -60,17 +60,20 @@ func (j *agentsSoldJourney) stranger(t *testing.T) {
 	hold()
 	t.Cleanup(hold)
 
-	// The offer gives one free run and the plan includes one more.
-	for range 2 {
+	free := func(which string) {
 		if charge := v.run(t, j.fixed.name); num(charge, "amount_millicents") != 0 {
-			t.Fatalf("a free run was charged: %s", compact(charge))
+			t.Fatalf("the %s run was charged: %s", which, compact(charge))
 		}
 	}
+	free("trial")
+	// The run the plan includes waits for an approval too: which runs are
+	// included is known only when they finish.
 	start := map[string]any{"inputs": map[string]any{"note": "stranger", "exit": 0}}
 	if r := v.do(http.MethodPost, "/self/agents/"+j.fixed.name+"/runs", start); r.status != http.StatusPaymentRequired || problemCode(r.body) != "agent_payment_required" {
 		t.Fatalf("a paid run before a card or an approval: %s", r)
 	}
 	j.offerCLI(t, "signup", "approve", tenant)
+	free("included")
 	if charge := v.run(t, j.fixed.name); num(charge, "amount_millicents") != soldPriceMillicents {
 		t.Fatalf("the paid run's charge = %s, want %d millicents", compact(charge), soldPriceMillicents)
 	}

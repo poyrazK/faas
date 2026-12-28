@@ -100,6 +100,10 @@ func (h agentOffersHost) SignupTenant(ctx context.Context, acct state.Account, e
 	if !ok {
 		return "", errors.New("platform tenants are unavailable")
 	}
+	// Checked first, so a plan that cannot be assigned leaves no tenant behind.
+	if prob := h.CheckSignupPlan(ctx, acct, planID); prob != nil {
+		return "", fmt.Errorf("check the sign-up plan: %s", prob.Detail)
+	}
 	tenant, created, err := store.CreatePlatformTenant(ctx, acct.ID, externalRef, name, acct.Plan.ConsumerKeysPerAccount())
 	if err != nil {
 		return "", fmt.Errorf("create the customer's tenant: %w", err)
@@ -131,8 +135,16 @@ func (c agentCards) Ready(ctx context.Context, acct state.Account) bool {
 	return prob == nil && live
 }
 
-func (c agentCards) Customer(ctx context.Context, acct state.Account, tenantID, email string) (string, *api.Problem) {
-	return c.s.statementInvoices.SignupCustomer(ctx, acct, state.BillingProviderStripe, "gregale-agent-customer-"+tenantID, email, "",
+func (c agentCards) CustomerExists(ctx context.Context, acct state.Account, customer string) (bool, *api.Problem) {
+	return c.s.statementInvoices.StripeCustomerExists(ctx, acct, customer)
+}
+
+func (c agentCards) Customer(ctx context.Context, acct state.Account, tenantID, email, gone string) (string, *api.Problem) {
+	key := "gregale-agent-customer-" + tenantID
+	if gone != "" {
+		key += "-" + gone // Stripe would answer the old key with the customer that is gone
+	}
+	return c.s.statementInvoices.SignupCustomer(ctx, acct, state.BillingProviderStripe, key, email, "",
 		map[string]string{"gregale_tenant": tenantID})
 }
 

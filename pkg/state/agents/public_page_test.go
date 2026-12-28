@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,14 +34,16 @@ func public(t *testing.T, perDay int) (*agents.Store, *pgxpool.Pool) {
 
 func addTenant(t *testing.T, pool *pgxpool.Pool, id string) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `INSERT INTO platform_tenants VALUES ('`+id+`', '`+account+`', 'active');
+	if _, err := pool.Exec(context.Background(), `INSERT INTO platform_tenants (id, account_id, status, external_ref) VALUES ('`+id+`', '`+account+`', 'active', 'agent-signup:`+id+`');
 		INSERT INTO platform_tenant_plan_assignments (tenant_id, plan_id, effective_from) VALUES ('`+id+`', '`+goldPlan+`', now() - interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func mail(s *agents.Store, secret, address string) error {
-	_, err := s.CreateSignupLink(context.Background(), account, agents.SignupLink{Secret: secret, Email: address, Subject: address, TTL: time.Minute})
+	name, domain, _ := strings.Cut(address, "@")
+	name, _, _ = strings.Cut(name, "+")
+	_, err := s.CreateSignupLink(context.Background(), account, agents.SignupLink{Secret: secret, Email: address, Subject: address, Mailbox: name + "@" + domain, TTL: time.Minute})
 	return err
 }
 
@@ -206,8 +209,8 @@ func TestSignupLimits(t *testing.T) {
 	// Strangers can use up the seller's emails, but not its customers'.
 	if _, err := pool.Exec(ctx, `UPDATE agent_customer_logins SET created_at = now() - interval '1 day';
 		DELETE FROM agent_signup_links;
-		INSERT INTO agent_signup_links (account_id, email, subject_sha256, new_customer, emailed, link_sha256, expires_at)
-		SELECT '`+account+`', 'x@example.com', encode(sha256(('s'||n)::bytea), 'hex'), true, true, encode(sha256(('l'||n)::bytea), 'hex'), now()
+		INSERT INTO agent_signup_links (account_id, email, subject_sha256, mailbox_sha256, new_customer, emailed, link_sha256, expires_at)
+		SELECT '`+account+`', 'x@example.com', encode(sha256(('s'||n)::bytea), 'hex'), encode(sha256(('s'||n)::bytea), 'hex'), true, true, encode(sha256(('l'||n)::bytea), 'hex'), now()
 		FROM generate_series(1, `+fmt.Sprint(api.AgentSignupMailsPerSellerPerDay)+`) n`); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +218,7 @@ func TestSignupLimits(t *testing.T) {
 		t.Fatalf("the seller's emails: %v", err)
 	}
 	// An address the seller's Auth app vouches for needs no email.
-	if _, err := s.CreateSignupLink(ctx, account, agents.SignupLink{Secret: "vouched", Email: "carol@example.com", Subject: "carol@example.com", TTL: time.Minute, Vouched: true}); err != nil {
+	if _, err := s.CreateSignupLink(ctx, account, agents.SignupLink{Secret: "vouched", Email: "carol@example.com", Subject: "carol@example.com", Mailbox: "carol@example.com", TTL: time.Minute, Vouched: true}); err != nil {
 		t.Fatalf("a vouched address: %v", err)
 	}
 	if err := mail(s, "ada-again", "ada@example.com"); err != nil {
@@ -248,6 +251,9 @@ func TestTrialCustomerStartsOnlyFreeRuns(t *testing.T) {
 		if _, _, err := start(s, neighbor, key); err != nil {
 			t.Fatalf("a customer the seller created, %s: %v", key, err)
 		}
+	}
+	if err := s.SetCustomerStanding(ctx, account, neighbor, agents.StandingHeld); !errors.Is(err, agents.ErrTenantNotFound) {
+		t.Fatalf("held a customer who did not sign up: %v", err)
 	}
 	if err := s.SetCustomerStanding(ctx, account, foreign, agents.StandingApproved); !errors.Is(err, agents.ErrTenantNotFound) {
 		t.Fatalf("approved another account's tenant: %v", err)
@@ -326,5 +332,108 @@ func TestSavedCardOpensPaidRuns(t *testing.T) {
 	}
 	if standing, err := s.CustomerStanding(ctx, account, neighbor); err != nil || standing != agents.StandingTrial {
 		t.Fatalf("a suspended customer's standing: %q, %v", standing, err)
+	}
+}
+
+// A tag may be somebody else's mailbox, so it never signs in as the customer;
+// it may be the customer's too, so it gets no second round of free runs.
+func TestOneMailboxIsOneCustomer(t *testing.T) {
+	s, _ := public(t, 50)
+	ctx := context.Background()
+	for secret, address := range map[string]string{"plain": "ada@example.com", "tagged": "ada+2@example.com"} {
+		if err := mail(s, secret, address); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain, err := s.PendingSignup(ctx, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tagged, err := s.PendingSignup(ctx, "tagged"); err != nil || tagged.TenantRef != plain.TenantRef {
+		t.Fatalf("one mailbox names tenants %q and %q, %v", plain.TenantRef, tagged.TenantRef, err)
+	}
+	if _, err := use(s, "plain", "browser", signedUp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PendingSignup(ctx, "tagged"); !errors.Is(err, agents.ErrSignupMailbox) {
+		t.Fatalf("a second address of the mailbox: %v", err)
+	}
+	if _, err := use(s, "tagged", "other-browser", neighbor); !errors.Is(err, agents.ErrSignupMailbox) {
+		t.Fatalf("a second address of the mailbox signed in: %v", err)
+	}
+}
+
+// Anyone can ask for a customer's link, so the daily limit must not keep the
+// customer out.
+func TestMailLimitDoesNotLockCustomersOut(t *testing.T) {
+	s, pool := public(t, 50)
+	ctx := context.Background()
+	if err := mail(s, "first", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := use(s, "first", "browser", signedUp); err != nil {
+		t.Fatal(err)
+	}
+	for i := range api.AgentSignupMailsPerAddressPerDay - 1 {
+		if err := mail(s, fmt.Sprintf("stranger-%d", i), "ada@example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mail(s, "more", "ada@example.com"); !errors.Is(err, agents.ErrSignupMailLimit) {
+		t.Fatalf("an email while the last one still works: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_signup_links SET expires_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := mail(s, "way-in", "ada@example.com"); err != nil {
+		t.Fatalf("a customer without a usable link: %v", err)
+	}
+	if _, err := use(s, "way-in", "laptop", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCardNeverReplacesTheSellersReference(t *testing.T) {
+	s, pool := public(t, 50)
+	ctx := context.Background()
+	if err := mail(s, "link", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := use(s, "link", "browser", signedUp); err != nil {
+		t.Fatal(err)
+	}
+	setRef := func(ref string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET external_ref = $2 WHERE id = $1`, signedUp, ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRef("crm-42")
+	if card, err := s.CustomerCard(ctx, account, signedUp); err != nil || !card.OwnRef {
+		t.Fatalf("a tenant with the seller's reference: %+v, %v", card, err)
+	}
+	if err := s.CompleteCustomerCard(ctx, account, signedUp, "cus_Ada1"); !errors.Is(err, agents.ErrTenantNotFound) {
+		t.Fatalf("a card over the seller's reference: %v", err)
+	}
+	if standing, err := s.CustomerStanding(ctx, account, signedUp); err != nil || standing != agents.StandingTrial {
+		t.Fatalf("standing %q, %v", standing, err)
+	}
+
+	// A new Stripe customer has no card: paid runs wait for one again.
+	setRef("agent-signup:x")
+	if err := s.CompleteCustomerCard(ctx, account, signedUp, "cus_Ada1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetStripeCustomer(ctx, account, signedUp, "cus_Ada2"); err != nil {
+		t.Fatal(err)
+	}
+	if card, err := s.CustomerCard(ctx, account, signedUp); err != nil || card != (agents.CustomerCard{Standing: agents.StandingTrial, TenantName: "Acme", StripeCustomer: "cus_Ada2"}) {
+		t.Fatalf("after another Stripe account: %+v, %v", card, err)
+	}
+	if err := s.CompleteCustomerCard(ctx, account, signedUp, "cus_Ada2"); err != nil {
+		t.Fatal(err)
+	}
+	if card, err := s.CustomerCard(ctx, account, signedUp); err != nil || card.Standing != agents.StandingCard || card.StripeCustomer != "cus_Ada2" {
+		t.Fatalf("the new card: %+v, %v", card, err)
 	}
 }

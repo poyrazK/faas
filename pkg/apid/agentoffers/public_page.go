@@ -213,7 +213,13 @@ func (s *Service) PutStanding(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, api.ErrValidation("standing must be approved, for paid runs, or held, for free runs only"))
 		return
 	}
-	if err := store.SetCustomerStanding(r.Context(), acct.ID, tenant.ID, body.Standing); err != nil {
+	err := store.SetCustomerStanding(r.Context(), acct.ID, tenant.ID, body.Standing)
+	if errors.Is(err, agentstore.ErrTenantNotFound) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Customer did not sign up",
+			"this customer did not sign up on your page, so nothing keeps it from paid runs; set its plan limits or monthly spend limit instead"))
+		return
+	}
+	if err != nil {
 		s.fail(w, acct, "agent_standing.put", err)
 		return
 	}
@@ -321,19 +327,19 @@ func publicAgent(o agentstore.Offer, chatOn bool) (api.PublicAgent, error) {
 	return out, err
 }
 
-// signupAddress checks an address and returns what identifies its owner: the
-// address in lower case without the part after "+", which would give one
-// mailbox any number of free runs.
-func signupAddress(raw string) (email, subject string, prob *api.Problem) {
+// signupAddress checks that raw is one address.
+func signupAddress(raw string) (email string, prob *api.Problem) {
 	email = strings.TrimSpace(raw)
 	parsed, err := mail.ParseAddress(email)
 	if err != nil || parsed.Address != email || len(email) > emailMaxBytes || strings.ContainsFunc(email, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return "", "", api.ErrValidation("email must be one email address")
+		return "", api.ErrValidation("email must be one email address")
 	}
-	return email, signupSubject(email), nil
+	return email, nil
 }
 
-func signupSubject(email string) string {
+// signupMailbox is the address in lower case without the part after "+",
+// which would give one mailbox any number of free runs.
+func signupMailbox(email string) string {
 	at := strings.LastIndexByte(email, '@')
 	name, domain := email[:at], email[at:]
 	if tag := strings.IndexByte(name, '+'); tag > 0 {
@@ -353,7 +359,7 @@ func (s *Service) Signup(w http.ResponseWriter, r *http.Request) {
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	email, subject, prob := signupAddress(body.Email)
+	email, prob := signupAddress(body.Email)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -374,9 +380,13 @@ func (s *Service) Signup(w http.ResponseWriter, r *http.Request) {
 	s.background(func() {
 		ctx, cancel := context.WithTimeout(ctx, signupMailTimeout)
 		defer cancel()
-		s.emailSignup(ctx, store, acct.ID, email, subject)
+		s.emailSignup(ctx, store, acct.ID, email)
 	})
-	httpkit.WriteJSON(w, http.StatusAccepted, api.AgentSignupAccepted{Message: "If this address can sign in here, an email with a link is on its way. It works once, for 15 minutes."})
+	httpkit.WriteJSON(w, http.StatusAccepted, api.AgentSignupAccepted{Message: "If this address can sign in here, an email with a link is on its way. It works once, for 15 minutes. If you asked a moment ago, use the email you already have."})
+}
+
+func newSignupLink(secret, email string) agentstore.SignupLink {
+	return agentstore.SignupLink{Secret: secret, Email: email, Subject: strings.ToLower(email), Mailbox: signupMailbox(email), TTL: api.AgentSignupLinkTTLSec * time.Second}
 }
 
 func (s *Service) background(work func()) {
@@ -389,9 +399,9 @@ func (s *Service) background(work func()) {
 
 // emailSignup sends the link. Only the seller's audit log says why one was
 // not sent.
-func (s *Service) emailSignup(ctx context.Context, store Store, accountID, email, subject string) {
+func (s *Service) emailSignup(ctx context.Context, store Store, accountID, email string) {
 	secret := pageSecret()
-	_, err := store.CreateSignupLink(ctx, accountID, agentstore.SignupLink{Secret: secret, Email: email, Subject: subject, TTL: api.AgentSignupLinkTTLSec * time.Second})
+	_, err := store.CreateSignupLink(ctx, accountID, newSignupLink(secret, email))
 	if reason := signupRefusal(err); reason != "" {
 		s.Host.Audit(ctx, "agent_signup.refused", accountID, map[string]any{"reason": reason})
 		return
@@ -423,6 +433,8 @@ func signupRefusal(err error) string {
 		return "email_limit"
 	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
 		return "customer_suspended"
+	case errors.Is(err, agentstore.ErrSignupMailbox):
+		return "mailbox_has_customer"
 	}
 	return ""
 }
@@ -487,7 +499,7 @@ func (s *Service) openSignup(w http.ResponseWriter, r *http.Request, store Store
 	}
 	tenantID := pending.TenantID
 	if tenantID == "" {
-		name := signupSubject(pending.Email)
+		name := strings.ToLower(pending.Email)
 		id, err := s.Host.SignupTenant(r.Context(), acct, pending.TenantRef, name[:min(len(name), tenantNameMax)], pending.PlanID)
 		if err != nil {
 			s.Host.Log().Warn("agent sign-up: create customer", "account_id", acct.ID, "err", err)
@@ -516,6 +528,9 @@ func (s *Service) signupFailed(w http.ResponseWriter, r *http.Request, accountID
 	switch {
 	case errors.Is(err, agentstore.ErrSignupsClosed), errors.Is(err, agentstore.ErrSignupsDayFull):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeAgentSignupsClosed, "No new customers now", "the seller takes no more new customers right now; try again tomorrow"))
+	case errors.Is(err, agentstore.ErrSignupMailbox):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeAgentSignupLink, "Use your first address",
+			"this mailbox already signed up here with another form of its address, such as one without the part after +; sign in with that one"))
 	case errors.Is(err, agentstore.ErrSignupLink), reason != "":
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeAgentSignupLink, "Link not valid", "this link was already used or has expired; ask for a new one"))
 	default:
@@ -523,20 +538,21 @@ func (s *Service) signupFailed(w http.ResponseWriter, r *http.Request, accountID
 	}
 }
 
-// standing is what a customer who signed up may spend, and where it signs in
-// again; both are empty for a customer the seller created.
-func (s *Service) standing(ctx context.Context, p agentstore.PageSession, look state.AgentSellerPage) (standing, public string) {
+// standing is what a customer who signed up may spend, and the seller's page
+// and its name, where it signs in again; all are empty for a customer the
+// seller created.
+func (s *Service) standing(ctx context.Context, p agentstore.PageSession, look state.AgentSellerPage) (standing, public, slug string) {
 	store := s.Host.Offers()
 	standing, err := store.CustomerStanding(ctx, p.AccountID, p.TenantID)
 	if err != nil {
 		s.Host.Log().Warn("agent offers: read the customer's standing", "account_id", p.AccountID, "err", err)
 	}
 	if standing == "" {
-		return "", ""
+		return "", "", ""
 	}
 	page, err := store.PublicPage(ctx, p.AccountID)
 	if err != nil {
-		return standing, ""
+		return standing, "", ""
 	}
-	return standing, s.publicURL(look, page)
+	return standing, s.publicURL(look, page), page.Slug
 }

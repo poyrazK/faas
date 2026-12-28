@@ -270,7 +270,7 @@ func TestCreateIssueFixStartsFromTheExplanation(t *testing.T) {
 		strings.Contains(spec.PromptTemplate, "{{") || spec.AIBudgetMillicents != api.IssueFixAIBudgetMillicents || spec.TimeoutSec != api.IssueFixTimeoutSec {
 		t.Fatalf("agent %s %+v", f.store.name, spec)
 	}
-	if !a.InputUntrusted || a.Checkout == nil || a.Checkout.Commit != fixCommit || a.Checkout.InstallationID != 7 || a.Issue.ExplanationRunID != explanationRun ||
+	if !a.InputUntrusted || a.Fanout == nil || a.Fanout.Count != 1 || a.Checkout == nil || a.Checkout.Commit != fixCommit || a.Checkout.InstallationID != 7 || a.Issue.ExplanationRunID != explanationRun ||
 		a.Issue.IssueID != "issue" || a.Issue.PerDay != api.IssueFixesPerDay[api.PlanPro.PlanIndex()] {
 		t.Fatalf("admission %+v issue %+v", a, a.Issue)
 	}

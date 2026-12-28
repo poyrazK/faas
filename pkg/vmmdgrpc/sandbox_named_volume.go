@@ -25,6 +25,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // namedVolumeReadPrefix starts every materialised read copy's name in the
@@ -149,10 +150,12 @@ func namedVolumesFromProto(start *vmmdpb.RunSandboxStart) ([]*vmmdpb.RunSandboxN
 			return nil, invalid("a named volume's version_id is a UUID, and only a reader's")
 		case v.GetLatestVersionId() != "" && uuid.Validate(v.GetLatestVersionId()) != nil:
 			return nil, invalid("named volume latest_version_id must be a UUID")
-		case start.GetSessionCapture() && start.GetForkedFrom() != "" && (v.GetMode() != "ro" || v.GetVersionId() == ""):
+		case start.GetSessionCapture() && start.GetForkedFrom() != "" && (v.GetMode() == "ro" && v.GetVersionId() == "" || v.GetMode() == "rw" && v.GetLatestVersionId() == ""):
 			// A fork or checkpoint restores its source's capture with the
-			// same versions (ADR-20261209094558 §2.5).
-			return nil, invalid("a fork's capture restore carries read-only named volume versions only")
+			// same versions (ADR-20261209094558 §2.5), and a fork with its
+			// own copy of what its source writes, never an empty volume
+			// (ADR-20261227150000 §4).
+			return nil, invalid("a fork's capture restore carries stored named volume versions only")
 		case start.GetSessionCapture() && v.GetMode() == "ro" && v.GetVersionId() == "":
 			// A resume mounts what the pause left mounted: a version, never
 			// an empty volume made again.
@@ -263,18 +266,27 @@ func (s *Server) releaseMaterialised(accountID, key string) {
 // every stored one as a version; final marks the close's, requested one
 // agentd asked for.
 func (s *Server) backupNamedVolumes(ctx context.Context, act *sandboxActivity, final, requested bool) []*vmmdpb.RunSandboxEvent {
+	return s.storeNamedVolumes(ctx, act, final, requested, s.sandboxVolumes.Backup)
+}
+
+// storeNamedVolumes is backupNamedVolumes with the backup to take.
+func (s *Server) storeNamedVolumes(ctx context.Context, act *sandboxActivity, final, requested bool,
+	backup func(ctx context.Context, store storage.StorageBackend, accountID, volumeID, id string) (fcvm.SandboxVolumeBackup, error)) []*vmmdpb.RunSandboxEvent {
 	if len(act.namedWriters) == 0 || s.sandboxVolumes == nil || s.sandboxStorage == nil {
 		return nil
 	}
 	var out []*vmmdpb.RunSandboxEvent
 	for _, w := range act.namedWriters {
 		started := time.Now()
-		b, err := s.sandboxVolumes.Backup(ctx, s.sandboxStorage, act.accountID, w.volumeID, uuid.NewString())
+		b, err := backup(ctx, s.sandboxStorage, act.accountID, w.volumeID, uuid.NewString())
 		s.ops.Observe("SandboxVolumeVersion", time.Since(started), err)
 		if err != nil {
 			// A writer whose final version fails gives the lease up in
 			// agentd's sweep; its next writer starts from the last version.
 			s.log.Warn("sandbox: named volume version failed", "sandbox_id", act.sandboxID, "volume_id", w.volumeID, "final", final, "err", err)
+			continue
+		}
+		if b.Unchanged {
 			continue
 		}
 		e := volumeBackupEvent(b, time.Since(started))
@@ -315,7 +327,13 @@ func (s *Server) backupNamedVolumesOnce(ctx context.Context, instance string, ac
 		// it does not answer it: agentd asks again.
 		requested = false
 	}
-	for _, ev := range s.backupNamedVolumes(ctx, act, false, requested) {
+	// A version somebody asked for is stored whether or not it differs; a
+	// periodic one only when it does.
+	backup := s.sandboxVolumes.BackupChanged
+	if requested {
+		backup = s.sandboxVolumes.Backup
+	}
+	for _, ev := range s.storeNamedVolumes(ctx, act, false, requested, backup) {
 		select {
 		case act.outbox <- ev:
 		case <-act.done:
@@ -403,7 +421,17 @@ func (s *Server) writesNamedVolume(volumeID string) bool {
 	return found
 }
 
+// WithSandboxVolumeBackupEvery sets a named volume writer's backup interval
+// (default api.SandboxVolumeBackupSec, at least a minute).
+func (s *Server) WithSandboxVolumeBackupEvery(every time.Duration) *Server {
+	s.namedBackupEvery = every
+	return s
+}
+
 // namedVolumeBackupEvery is a writer's backup interval.
-func namedVolumeBackupEvery() time.Duration {
-	return time.Duration(api.SandboxVolumeBackupSec) * time.Second
+func (s *Server) namedVolumeBackupEvery() time.Duration {
+	if s.namedBackupEvery <= 0 {
+		return time.Duration(api.SandboxVolumeBackupSec) * time.Second
+	}
+	return max(s.namedBackupEvery, sandboxVolumeBackupMinEvery)
 }

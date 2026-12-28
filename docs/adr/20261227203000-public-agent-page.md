@@ -69,10 +69,15 @@ the seller created itself is never joined to an address: the seller, not the
 mailbox, decides who may act for it. The seller keeps using its own links.
 
 `agent_customer_logins` maps (account, SHA-256 of the subject) to a tenant. The
-subject is the address in lower case, without a `+tag`. The address itself
+subject is the address in lower case, with its `+tag`. A second hash, of the
+address without the tag, is the mailbox, and a mailbox has at most one customer
+per seller. The two differ because not every mail provider treats `+` as a tag:
+`ada+x@` may be somebody else, so it never signs in as `ada@`'s customer. It is
+told to use the address it signed up with. The address itself
 is only the new tenant's name, where the seller sees it, and in the link's row,
 which is deleted after a day. The new tenant's `external_ref` is
-`agent-signup:` and the start of that hash, so an address can only ever get one.
+`agent-signup:` and the start of the mailbox's hash, so a mailbox can only ever
+get one.
 
 Creating a customer takes several steps: the tenant, its plan, then the login.
 Each step can be repeated, and only the last one, in one transaction, uses the
@@ -110,8 +115,15 @@ waits for a card too.
   the card that opened paid runs is the card that is charged. The seller's key
   must be a live one: with a test key, anyone could open paid runs with a
   published test card.
+- **The seller's own reference.** A tenant whose `external_ref` the seller set
+  to its own value cannot save a card, because statements could not bill it.
+  The seller approves it instead.
+- **Another Stripe account.** Before Checkout, apid asks Stripe whether the
+  customer still exists. If not, because the seller connected another account
+  or deleted it, apid creates a new one and the state goes from `card` back to
+  `trial` until a card is saved there.
 - **Approval.** `PUT /v1/account/platform-tenants/{id}/agent-standing` sets
-  `approved` or `held`. It works with Stripe connected too, and a card does not
+  `approved` or `held`, only for a customer who signed up. It works with Stripe connected too, and a card does not
   lift the seller's hold.
 - The monthly spend limit of ADR-20261222164500 §7 still applies on top.
 - A failed payment is not new here: the overdue hold already stops a tenant's
@@ -131,9 +143,13 @@ without limit.
 | `AgentSignupsPerDayDefault`, `Max` | 50, 1,000 |
 | `AgentSignupLinkTTLSec` | 900 |
 
-- One address gets free runs once per seller. `ada+1@example.com` and
-  `ada@example.com` are one customer: the part after `+` is dropped from the
-  subject, and mail still goes to the address as typed.
+- One mailbox gets free runs once per seller (§2). Mail goes to the address as
+  typed.
+- The daily limit per address counts the mailbox. It would let anyone who knows
+  a customer's address lock the customer out, so past it a customer still gets
+  a link when it has no unused one that still works.
+- The sign-up plan cannot get a monthly fee or minimum while it is the sign-up
+  plan.
 - The limits per address and per seller are counted in the database, so they
   hold across apid replicas. The seller's limit counts only new addresses:
   strangers must not be able to use up its customers' sign-in links.

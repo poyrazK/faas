@@ -1,4 +1,4 @@
--- filename: 20261228003000100_agent_public_page.sql
+-- filename: 20261228010000100_agent_public_page.sql
 -- migration-compat: expand
 -- ADR-20261227203000 slice 1: a seller's page that strangers can sign up on.
 -- apid writes all of it.
@@ -20,12 +20,14 @@ CREATE TABLE IF NOT EXISTS agent_public_pages (
 -- A link that signs an address up or in. It is emailed to the address, or given
 -- to a browser whose address the seller's Auth app vouched for (emailed is
 -- false). The row outlives its use for a day, because the limits on emails count
--- rows. new_customer: the address had no login when the link was made.
+-- rows. new_customer: the address had no login when the link was made. The
+-- mailbox is the address without its +tag.
 CREATE TABLE IF NOT EXISTS agent_signup_links (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     email           text NOT NULL CHECK (octet_length(email) BETWEEN 3 AND 254),
     subject_sha256  text NOT NULL CHECK (subject_sha256 ~ '^[0-9a-f]{64}$'),
+    mailbox_sha256  text NOT NULL CHECK (mailbox_sha256 ~ '^[0-9a-f]{64}$'),
     new_customer    boolean NOT NULL,
     emailed         boolean NOT NULL,
     link_sha256     text NOT NULL UNIQUE CHECK (link_sha256 ~ '^[0-9a-f]{64}$'),
@@ -36,13 +38,16 @@ CREATE TABLE IF NOT EXISTS agent_signup_links (
 CREATE INDEX IF NOT EXISTS agent_signup_links_account_idx ON agent_signup_links (account_id, created_at);
 CREATE INDEX IF NOT EXISTS agent_signup_links_created_idx ON agent_signup_links (created_at);
 
--- The address that may sign in as a tenant. Only its hash is kept.
+-- The address that may sign in as a tenant, and its mailbox, which may have one
+-- customer. Only their hashes are kept.
 CREATE TABLE IF NOT EXISTS agent_customer_logins (
     account_id      uuid NOT NULL,
     subject_sha256  text NOT NULL CHECK (subject_sha256 ~ '^[0-9a-f]{64}$'),
+    mailbox_sha256  text NOT NULL CHECK (mailbox_sha256 ~ '^[0-9a-f]{64}$'),
     tenant_id       uuid NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, subject_sha256),
+    CONSTRAINT agent_customer_logins_mailbox_key UNIQUE (account_id, mailbox_sha256),
     CONSTRAINT agent_customer_logins_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS agent_customer_logins_tenant_idx ON agent_customer_logins (account_id, tenant_id);

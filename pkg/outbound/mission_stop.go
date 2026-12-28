@@ -147,8 +147,8 @@ func (p *PostgresMissionStops) TaggedMissionStop(ctx context.Context, accountID,
 }
 
 // RunMissionStop finds the run by the task claim that started it, or by the
-// work an open mission's thread started. A mission that ended cancels that
-// work itself.
+// work an open mission's thread started, which for a member of a fan-out is
+// the run that fans out. A mission that ended cancels that work itself.
 func (p *PostgresMissionStops) RunMissionStop(ctx context.Context, accountID, runID string) (string, error) {
 	return p.cached(ctx, "run", accountID, runID, `
 		SELECT code FROM (
@@ -159,7 +159,8 @@ func (p *PostgresMissionStops) RunMissionStop(ctx context.Context, accountID, ru
 			SELECT `+missionStopCode+`
 			  FROM agent_missions mission JOIN agent_mission_work work ON work.mission_id = mission.id
 			 WHERE mission.account_id = $1::uuid AND mission.state = 'open' AND work.kind = 'run'
-			   AND $2::uuid::text = ANY (work.refs)
+			   AND ($2::uuid::text = ANY (work.refs)
+			        OR (SELECT member.fanout_run_id::text FROM agent_run_fanout_members member WHERE member.run_id = $2::uuid) = ANY (work.refs))
 		) stop ORDER BY code DESC LIMIT 1`)
 }
 

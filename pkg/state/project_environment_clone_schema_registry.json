@@ -21397,6 +21397,26 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_caller_cursors",
+    "columns": [
+      "app_id",
+      "last_index"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_callers",
+    "columns": [
+      "address_index",
+      "app_id",
+      "environment",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",
@@ -22230,11 +22250,13 @@
       "copy_from_version_id",
       "created_at",
       "deleted_at",
+      "fork_of_volume_id",
       "id",
       "labels",
       "latest_version_id",
       "name",
       "node_id",
+      "private_session_id",
       "size_gb",
       "updated_at",
       "version_requested_at",
@@ -22393,6 +22415,7 @@
     "table": "sandbox_workspace_snapshots",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",
@@ -26338,6 +26361,7 @@
       "checkpoints",
       "created_at",
       "deliveries",
+      "fanout",
       "harness_image",
       "harness_models",
       "harness_preset",
@@ -26536,6 +26560,35 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_run_fanout_members",
+    "columns": [
+      "account_id",
+      "fanout_run_id",
+      "ordinal",
+      "reason",
+      "role",
+      "run_id",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_fanouts",
+    "columns": [
+      "account_id",
+      "ai_budget_millicents",
+      "created_at",
+      "decided_at",
+      "picked_by",
+      "reason",
+      "run_id",
+      "spec",
+      "winner_run_id",
+      "workflow_event"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_notices",
     "columns": [
       "account_id",
@@ -26583,6 +26636,7 @@
       "expires_at",
       "id",
       "link_sha256",
+      "mailbox_sha256",
       "new_customer",
       "subject_sha256",
       "used_at"
@@ -26594,6 +26648,7 @@
     "columns": [
       "account_id",
       "created_at",
+      "mailbox_sha256",
       "subject_sha256",
       "tenant_id"
     ],
@@ -26689,6 +26744,18 @@
       "metered_mb_ms",
       "mode",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_overrides",
+    "columns": [
+      "account_id",
+      "harness_preset",
+      "keep_workspace",
+      "models_only",
+      "run_id",
+      "test_command"
     ],
     "kind": "operational"
   },
@@ -29903,6 +29970,7 @@
     "table": "sandbox_browser_profiles",
     "columns": [
       "account_id",
+      "app_read_tenant_id",
       "bytes",
       "created_at",
       "delete_requested_at",

@@ -195,8 +195,9 @@ The command prints the page's address. The page lists every agent of the
 sign-up plan that customers can start; add `#agent=contract-review` to the
 address to open one. The plan must be in USD and have no monthly fee or minimum.
 
-**Free runs come first, then a card.** A new customer gets the free and
-included runs. Before a paid run, it saves a card on the page:
+**Free runs come first, then a card.** A new customer starts with the agent's
+free runs (`trial_runs`). Before any other run that can be charged, and before
+runs its plan includes, it saves a card on the page:
 
 - With your live [Stripe account connected](api-monetization.md#send-statements-to-stripe-paddle-or-lago), the card
   is saved in your Stripe, and the customer's statements can be billed to it.
@@ -208,9 +209,15 @@ gregale agent offer signup approve <tenant-id>
 gregale agent offer signup hold <tenant-id>     # back to free runs only
 ```
 
+A saved card puts the Stripe customer in the tenant's `external_ref`. If you
+gave the tenant a reference of your own, the page offers no card: approve that
+customer instead. If you connect another Stripe account, customers must save
+their card again.
+
 You pay for the models of free runs, so the page takes at most 50 new
 customers a day. Change it with `--signups-per-day`. One mailbox is one
-customer: `ada+test@example.com` and `ada@example.com` are the same. To stop
+customer: after `ada@example.com` signed up, `ada+test@example.com` cannot. The
+sign-up plan cannot get a monthly fee while the page uses it. To stop
 sign-ups, use `--public-name none`; customers you have can still sign in.
 
 People can also sign in with your [Gregale Auth](application-auth.md) app:

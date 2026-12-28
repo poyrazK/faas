@@ -115,7 +115,7 @@ func (s fakeStore) CustomerCard(context.Context, string, string) (agentstore.Cus
 	if s.f.stands == "" {
 		return agentstore.CustomerCard{}, agentstore.ErrTenantNotFound
 	}
-	return agentstore.CustomerCard{Standing: s.f.stands, TenantName: "ada@example.com", StripeCustomer: s.f.cards.customer}, nil
+	return agentstore.CustomerCard{Standing: s.f.stands, TenantName: "ada@example.com", StripeCustomer: s.f.cards.customer, OwnRef: s.f.cards.ownRef}, nil
 }
 
 func (s fakeStore) SetStripeCustomer(_ context.Context, _, _, customer string) error {
@@ -131,6 +131,9 @@ func (s fakeStore) CompleteCustomerCard(_ context.Context, _, _, customer string
 // fakeCards is a seller's Stripe.
 type fakeCards struct {
 	off              bool // no live connection
+	gone             bool // the seller connected another account
+	ownRef           bool
+	replaced         string
 	customer, billed string
 	email            string
 	made             int
@@ -139,9 +142,12 @@ type fakeCards struct {
 }
 
 func (c *fakeCards) Ready(context.Context, state.Account) bool { return !c.off }
-func (c *fakeCards) Customer(_ context.Context, _ state.Account, _, email string) (string, *api.Problem) {
-	c.made, c.email = c.made+1, email
+func (c *fakeCards) Customer(_ context.Context, _ state.Account, _, email, gone string) (string, *api.Problem) {
+	c.made, c.email, c.replaced = c.made+1, email, gone
 	return "cus_1", c.refuse
+}
+func (c *fakeCards) CustomerExists(context.Context, state.Account, string) (bool, *api.Problem) {
+	return !c.gone, nil
 }
 func (c *fakeCards) Checkout(_ context.Context, _ state.Account, _, success, cancel string) (string, *api.Problem) {
 	c.success, c.cancel = success, cancel
@@ -258,7 +264,7 @@ func TestSignupAnswersEveryoneTheSame(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		if f.signup.Email != "Ada+work@Example.com" || f.signup.Subject != "ada@example.com" || f.mail[0].To != f.signup.Email ||
+		if f.signup.Email != "Ada+work@Example.com" || f.signup.Subject != "ada+work@example.com" || f.signup.Mailbox != "ada@example.com" || f.mail[0].To != f.signup.Email ||
 			!strings.Contains(f.mail[0].Text, agentoffers.PagePath+"#signup="+f.signup.Secret) || strings.Contains(f.mail[0].ID, f.signup.Secret) ||
 			strings.Contains(rec.Body.String(), f.signup.Secret) {
 			t.Fatalf("link %+v, mail %+v", f.signup, f.mail)
@@ -301,7 +307,7 @@ func TestSignupLinkSignsIn(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil || rec.Code != http.StatusCreated || len(rec.Result().Cookies()) != 1 {
 		t.Fatalf("session = %d %s, %v", rec.Code, rec.Body, err)
 	}
-	if f.created != "ada@example.com" || f.used.TenantID != "new-tenant" || session.Standing != "trial" || !strings.HasSuffix(session.Public, "?seller=acme") || len(session.Scopes) != 5 {
+	if f.created != "ada+work@example.com" || session.Seller != "acme" || f.used.TenantID != "new-tenant" || session.Standing != "trial" || !strings.HasSuffix(session.Public, "?seller=acme") || len(session.Scopes) != 5 {
 		t.Fatalf("created %q, used %+v, session %+v", f.created, f.used, session)
 	}
 
@@ -318,6 +324,7 @@ func TestSignupLinkSignsIn(t *testing.T) {
 		"not a link":     {"x", func(*fake) {}, api.CodeAgentSignupLink},
 		"used meanwhile": {link, func(f *fake) { f.useErr = agentstore.ErrSignupLink }, api.CodeAgentSignupLink},
 		"suspended":      {link, func(f *fake) { f.useErr = agentstore.ErrTenantInactive }, api.CodeAgentSignupLink},
+		"known mailbox":  {link, func(f *fake) { f.useErr = agentstore.ErrSignupMailbox }, "first address"},
 		"day full":       {link, func(f *fake) { f.useErr = agentstore.ErrSignupsDayFull }, api.CodeAgentSignupsClosed},
 		"no room":        {link, func(f *fake) { f.pending.TenantID, f.createErr = "", errors.New("quota") }, api.CodeAgentSignupsClosed},
 		"another page":   {link, func(f *fake) { f.hosts = map[string]string{"agents.globex.example": "globex"} }, api.CodeAgentSignupLink},
@@ -375,10 +382,22 @@ func TestCustomerSavesACard(t *testing.T) {
 		t.Fatalf("complete = %d %s, %+v", rec.Code, rec.Body, f.cards)
 	}
 
+	// Another Stripe account does not know the customer: it gets a new one.
+	f.cards.gone = true
+	if rec := asCustomer(f, begin, "/", ""); rec.Code != http.StatusOK || f.cards.made != 2 || f.cards.replaced != "cus_1" {
+		t.Fatalf("another account = %d %s, %+v", rec.Code, rec.Body, f.cards)
+	}
+	f = publicFake()
+	f.stands, f.cards.ownRef = agentstore.StandingTrial, true
+	if rec := asCustomer(f, get, "/", ""); !strings.Contains(rec.Body.String(), `"can_save_card":false`) {
+		t.Fatalf("with the seller's reference = %d %s", rec.Code, rec.Body)
+	}
+
 	for name, tc := range map[string]struct {
 		set  func(*fake)
 		want int
 	}{
+		"the seller's reference": {func(f *fake) { f.cards.ownRef = true }, http.StatusConflict},
 		"no live Stripe":        {func(f *fake) { f.cards.off = true }, http.StatusConflict},
 		"held by the seller":    {func(f *fake) { f.stands = agentstore.StandingHeld }, http.StatusConflict},
 		"the seller's customer": {func(f *fake) { f.stands = "" }, http.StatusNotFound},

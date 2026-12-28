@@ -57,6 +57,11 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 		t.Fatalf("a plan with a monthly fee: %s", raw)
 	}
 	do(nil, http.MethodPut, "/v1/account/agent-page", open(free.ID), http.StatusOK)
+	// The plan keeps having no fee while strangers sign up to it.
+	paid := api.PlatformTenantPlanRequest{Name: "starter", Currency: "USD", BaseFeeMillicentsPerMonth: 1_000_000}
+	if raw := do(nil, http.MethodPut, "/v1/account/platform-tenant-plans/"+free.ID, paid, http.StatusConflict); !strings.Contains(string(raw), api.CodeAgentSignupPlan) {
+		t.Fatalf("a fee on the sign-up plan: %s", raw)
+	}
 	if raw := string(do(nobody, http.MethodGet, agentPageURL+"/public?seller=acme", nil, http.StatusOK)); !strings.Contains(raw, `"title":"Triage"`) ||
 		strings.Contains(raw, "secret_field") || strings.Contains(raw, account) || strings.Contains(raw, free.ID) {
 		t.Fatalf("public page = %s", raw)
@@ -65,7 +70,7 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	// The mailbox gets the link; here the store hands it over.
 	link := func(secret string) string {
 		t.Helper()
-		if _, err := agentStore.CreateSignupLink(ctx, account, agents.SignupLink{Secret: secret, Email: "ada@example.com", Subject: "ada@example.com", TTL: time.Minute}); err != nil {
+		if _, err := agentStore.CreateSignupLink(ctx, account, agents.SignupLink{Secret: secret, Email: "ada@example.com", Subject: "ada@example.com", Mailbox: "ada@example.com", TTL: time.Minute}); err != nil {
 			t.Fatal(err)
 		}
 		return secret

@@ -94,6 +94,8 @@ type ServiceTCPProxyConfig struct {
 	// refuses the session rather than admitting writes. Nil makes every
 	// session full, as before.
 	CacheReadOnly func(ctx context.Context, remoteAddr string) (bool, error)
+	// Sandboxes serves the addresses of sandbox sessions; nil has none.
+	Sandboxes *ServiceTCPSandboxes
 }
 
 // serviceEndpointObserverKey carries a func(ServiceEndpoint) that forward
@@ -233,6 +235,9 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 		return "", "identity_unavailable", err
 	case callerAppID == "":
 		return "", "unknown_caller", nil
+	}
+	if handled, outcome, reason, err := p.serveSandbox(ctx, conn, session, callerAppID, callerDeploymentID, dst); handled {
+		return outcome, reason, err
 	}
 	target, ok, err := p.cfg.Resolve(ctx, callerAppID, dst.Addr())
 	switch {

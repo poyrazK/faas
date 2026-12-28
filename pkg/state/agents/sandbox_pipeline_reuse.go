@@ -111,7 +111,7 @@ func (s *Store) matchPipelineJob(ctx context.Context, tx pgx.Tx, a SandboxAdmiss
 	// A hit must still satisfy the live source and build eligibility checks
 	// normally performed by insertSandbox.
 	if a.WorkspaceSnapshotID != "" {
-		protected, err := s.usableSnapshot(ctx, tx, account, a.WorkspaceSnapshotID)
+		protected, _, err := s.usableSnapshot(ctx, tx, account, a.WorkspaceSnapshotID)
 		if err != nil {
 			return empty, "", err
 		}
