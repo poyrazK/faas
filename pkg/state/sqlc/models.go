@@ -2049,6 +2049,8 @@ type AgentRunAiSpend struct {
 	UpdatedAt       pgtype.Timestamptz
 	// ADR-20261224190100: the run's latest model call was refused by its spend cap.
 	RefusedAt pgtype.Timestamptz
+	// ADR-20261225073835: the mission stop that refused the run's latest model call; tagged_ when only the call's tag named the mission. NULL when the run's own cap refused it.
+	MissionRefusal pgtype.Text
 }
 
 // ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.
@@ -2231,6 +2233,31 @@ type AgentRunFailureExplanation struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261224162000: runs that fan out into member runs, and the member that won.
+type AgentRunFanout struct {
+	RunID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Spec               []byte
+	AiBudgetMillicents pgtype.Int8
+	WinnerRunID        pgtype.UUID
+	PickedBy           pgtype.Text
+	Reason             pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	DecidedAt          pgtype.Timestamptz
+	WorkflowEvent      pgtype.Text
+}
+
+// ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.
+type AgentRunFanoutMember struct {
+	RunID       pgtype.UUID
+	FanoutRunID pgtype.UUID
+	AccountID   pgtype.UUID
+	Role        string
+	Ordinal     int16
+	Verdict     pgtype.Text
+	Reason      pgtype.Text
+}
+
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
@@ -2239,6 +2266,12 @@ type AgentRunIssue struct {
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
+	// ADR-20261226173000: whether the run explains the issue or fixes it.
+	Kind string
+	// ADR-20261226173000: the explanation a fix started from.
+	ExplanationRunID  pgtype.UUID
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
 }
 
 // ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
@@ -2285,6 +2318,16 @@ type AgentRunOutput struct {
 	LogTail      string
 	LogTruncated bool
 	CreatedAt    pgtype.Timestamptz
+}
+
+// ADR-20261224162000: a run on another preset than its version, a run of a test command (no models, no tools), or a judge (models only).
+type AgentRunOverride struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	HarnessPreset pgtype.Text
+	TestCommand   pgtype.Text
+	KeepWorkspace bool
+	ModelsOnly    bool
 }
 
 // ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.
@@ -2493,6 +2536,7 @@ type AgentVersion struct {
 	Memory           []byte
 	Checkpoints      bool
 	Offer            []byte
+	Fanout           []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -22721,6 +22765,7 @@ type SandboxBrowserProfile struct {
 	ExpiryNoticeAt  pgtype.Timestamptz
 	ExpiryMailAfter pgtype.Timestamptz
 	ExpiryMailedAt  pgtype.Timestamptz
+	AppReadTenantID pgtype.UUID
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -23198,6 +23243,10 @@ type SandboxNamedVolume struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	DeletedAt          pgtype.Timestamptz
+	// ADR-20261227150000: the fork this volume is a private copy for. It is not listed or counted, and is deleted once that session has ended.
+	PrivateSessionID pgtype.UUID
+	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
+	ForkOfVolumeID pgtype.UUID
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -23317,6 +23366,20 @@ type SandboxPrivateApp struct {
 	Environment            string
 	IssuerKeyID            pgtype.UUID
 	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCaller struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCallerCursor struct {
+	AppID     pgtype.UUID
+	LastIndex int32
 }
 
 type SandboxPrivateMember struct {
@@ -23900,6 +23963,7 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+	AppReadTenantID   pgtype.UUID
 }
 
 type SavedAccountCohort struct {

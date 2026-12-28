@@ -494,17 +494,19 @@ func (s *Store) MarkSandboxPauseVersions(ctx context.Context, sessionID string, 
 
 // carriedVolumes checks what a fork or checkpoint of the session carries
 // (ADR-20261209094558 §2.5): its read-only versions, which the copy mounts
-// as the capture's memory expects. A writer, or a reader of a volume that
-// had no version, is refused. It reports whether any are carried.
-func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID string) (bool, error) {
+// as the capture's memory expects. A reader of a volume that had no version
+// is refused, and so is a writer unless writers is set: a fork then copies
+// what it writes (ADR-20261227150000 §4), which for a paused session needs
+// its pause's versions. It reports whether any are carried, and copied.
+func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID string, writers, paused bool) (carried, written bool, err error) {
 	c, err := s.q.SandboxSessionVolumeCarry(ctx, tx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("check sandbox volume attachments: %w", err)
+		return false, false, fmt.Errorf("check sandbox volume attachments: %w", err)
 	}
-	if c.Uncarried > 0 {
-		return false, ErrSandboxVolumeAttached
+	if c.Uncarried > 0 || c.Written > 0 && !writers || paused && c.WrittenUnstored > 0 {
+		return false, false, ErrSandboxVolumeAttached
 	}
-	return c.Attached > 0, nil
+	return c.Attached > c.Written, c.Written > 0, nil
 }
 
 // Named volume version reasons (ADR-20261209094558 §2.4).

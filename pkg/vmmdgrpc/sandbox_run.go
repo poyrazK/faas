@@ -757,7 +757,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	}
 	var namedTick <-chan time.Time
 	if len(act.namedWriters) > 0 {
-		t := time.NewTicker(namedVolumeBackupEvery())
+		t := time.NewTicker(s.namedVolumeBackupEvery())
 		defer t.Stop()
 		namedTick = t.C
 	}

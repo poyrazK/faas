@@ -77,6 +77,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/egresssink"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/gateway/writegate"
 	"github.com/onebox-faas/faas/pkg/gatewayconfirmation"
 	"github.com/onebox-faas/faas/pkg/geoip"
@@ -1521,6 +1522,9 @@ type runDeps struct {
 	// subscriberHeartbeatInterval (30s); newNodeCache receives
 	// deps.metrics for this purpose.
 	nodeCache *nodeCache
+	// sandboxForwarder is newSandboxForwarder's, shared by sessions' calls to
+	// each other and apps' calls to sessions.
+	sandboxForwarder *sandboxtcp.Forwarder
 	// pgStore is the shared state.Store; used by the githubd proxy
 	// for the issue #294 replay dedupe and by the gatewayd audit
 	// emitter. nil in tests (the githubdProxy then skips the
@@ -5059,6 +5063,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if tlsErr != nil {
 		return tlsErr
 	}
+	deps.sandboxForwarder = newSandboxForwarder(deps)
 	if serviceTCPAddr := strings.TrimSpace(cfg.ServiceTCPListen); serviceTCPAddr != "" {
 		if err := validateServiceTCPListen(serviceTCPAddr, serviceProxyAddr); err != nil {
 			return err
@@ -5072,7 +5077,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		sessionDrains = append(sessionDrains, drainServiceTCP)
 	}
-	if guestServices != nil && deps.pool != nil && deps.nodeCache != nil {
+	if guestServices != nil && deps.pool != nil && deps.sandboxForwarder != nil {
 		sessionDrains = append(sessionDrains, startSandboxCalls(ctx, deps, guestServices, errc, log))
 	}
 	if err := validateDatabaseRoute(cfg); err != nil {
@@ -5196,6 +5201,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
 					}
 					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
+					if callers, ok := newSandboxCallers(deps, deps.pgStore); ok && dnsPort == gateway.ServiceDiscoveryDNSPort {
+						dnsHandler.WithSandboxSessionAddresses(callers.addresses(cfg.NodeName, booting))
+					}
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the

@@ -45,19 +45,20 @@ func TestSandboxExtraCredentials(t *testing.T) {
 
 func TestSandboxNameProblem(t *testing.T) {
 	for name, tc := range map[string]struct {
-		name, checkpoint string
-		getOrCreate      bool
-		count            int
-		ok               bool
+		name        string
+		getOrCreate bool
+		count       int
+		ok          bool
 	}{
 		"unnamed":           {count: 3, ok: true},
 		"named":             {name: "reviewer", getOrCreate: true, count: 1, ok: true},
 		"reuse needs name":  {getOrCreate: true, count: 1},
 		"bad name":          {name: "Reviewer_1", count: 1},
-		"several":           {name: "reviewer", count: 2},
-		"from a checkpoint": {name: "reviewer", count: 1, checkpoint: "c"},
+		"several":           {name: "reviewer", count: 2, ok: true},
+		"reuse several":     {name: "reviewer", getOrCreate: true, count: 2},
+		"too long to count": {name: strings.Repeat("a", 62), count: 2},
 	} {
-		if got := main.SandboxNameProblem(tc.name, tc.getOrCreate, tc.count, tc.checkpoint); (got == "") != tc.ok {
+		if got := main.SandboxNameProblem(tc.name, tc.getOrCreate, tc.count); (got == "") != tc.ok {
 			t.Errorf("%s: problem = %q, want accepted %v", name, got, tc.ok)
 		}
 	}

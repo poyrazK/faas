@@ -148,10 +148,13 @@ func (s *Server) backupSandboxVolume(ctx context.Context, act *sandboxActivity) 
 		defer act.volumeBackingUp.Store(false)
 		id := uuid.NewString()
 		started := time.Now()
-		b, err := s.sandboxVolumes.Backup(ctx, s.sandboxStorage, act.accountID, act.sandboxID, id)
+		b, err := s.sandboxVolumes.BackupChanged(ctx, s.sandboxStorage, act.accountID, act.sandboxID, id)
 		s.ops.Observe("SandboxVolumeBackup", time.Since(started), err)
 		if err != nil {
 			s.log.Warn("sandbox: volume backup failed", "sandbox_id", act.sandboxID, "err", err)
+			return
+		}
+		if b.Unchanged {
 			return
 		}
 		ev := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_VolumeBackup{VolumeBackup: volumeBackupEvent(b, time.Since(started))}}

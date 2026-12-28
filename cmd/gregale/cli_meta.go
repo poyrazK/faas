@@ -2532,6 +2532,8 @@ var cliCommands = []cliCommand{
 			{Name: "pre-auth-burst", Group: "Access and security", Short: "pre-auth burst per source", Value: "N"},
 			{Name: "release-policy", Group: "Releases", Short: "default rollout for production releases", Value: "safe|fast|immediate", ClosedSet: []string{"safe", "fast", "immediate"}},
 			{Name: "sandbox-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from sandbox sessions, or none", Value: "ENV,ENV|none"},
+			{Name: "tenant-sandbox-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from platform tenants' sandbox sessions, or none", Value: "ENV,ENV|none"},
+			{Name: "sandbox-targets", Group: "Access and security", Short: "environments whose code may connect to sandbox sessions that name the app with --private-caller, or none", Value: "ENV,ENV|none"},
 			{Name: "release-probe-paths", Group: "Releases", Short: "GET paths (at most 3) the default rollout probe checks instead of /; empty restores /", Value: "PATH,PATH"},
 			{Name: "health-path", Group: "Wake behavior", Short: "set the monitor-facing health path", Value: "PATH"},
 			{Name: "health-path-wakes", Group: "Wake behavior", Short: "allow health probes to wake the app"},
@@ -6328,7 +6330,7 @@ var cliCommands = []cliCommand{
 		Short:   "Open, attach to, list and manage sandbox sessions",
 		Subcommands: []cliSub{
 			{Name: subCreate, Short: "Queue one or more identical sessions as one all-or-nothing batch", Flags: []cliFlag{
-				{Name: "name", Short: "name the session among the account's open ones; free again once it is closed", Value: "NAME"},
+				{Name: "name", Short: "name the session among the account's open ones, free again once it is closed; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "get-or-create", Short: "with --name: use the open session of that name when there is one", Bool: true},
 				{Name: "count", Short: "sessions to start, within the plan's SandboxBatchCreateMax", Value: "N"},
 				{Name: "preset", Short: "the harness preset (default codex)", Value: "P"},
@@ -6359,6 +6361,7 @@ var cliCommands = []cliCommand{
 				{Name: "cli-app", Short: "grant the guest CLI read-only access to this personal app"},
 				{Name: "identity", Short: "let processes in the session mint OIDC tokens for this identity name", Value: "NAME"},
 				{Name: "private-app", Short: "let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable)", Value: "APP[@ENV]", Repeatable: true},
+				{Name: "private-caller", Short: "let this app connect to the session at SESSION_ID.sandbox.internal, on any TCP port (repeatable)", Value: "APP[@ENV]", Repeatable: true},
 				{Name: "private-group", Short: "join the sessions of this group; each reaches the others at NAME.sandbox.internal", Value: "GROUP"},
 				{Name: "private-name", Short: "with --private-group: this session's name in the group", Value: "NAME"},
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
@@ -6393,6 +6396,7 @@ var cliCommands = []cliCommand{
 				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
 				"gregale sandbox session create --docker",
 				"gregale sandbox session create --private-app orders@staging",
+				"gregale sandbox session create --private-caller orders",
 				"gregale sandbox session create --private-group eval-7 --private-name db",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -6586,8 +6590,9 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "fork", Short: "Start sessions from a session's memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "name", Short: "name the fork among the account's open sessions; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
-			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3 --name idea"}},
 			{Name: "transfer", Short: "Bring one session's file changes into another, such as a fork's into its source", Positionals: []string{"<from-id>", "<to-id>"}, Flags: []cliFlag{
 				{Name: "from-dir", Short: "directory to read in the first session (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
 				{Name: "to-dir", Short: "directory to change in the second session (default: --from-dir)", Value: "WORKSPACE_DIRECTORY"},
@@ -6879,6 +6884,7 @@ var cliCommands = []cliCommand{
 			{Name: subGet, Short: "Show one checkpoint", Positionals: []string{"<name>"}},
 			{Name: "start", Short: "Start sessions from a ready checkpoint, all or none", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "name", Short: "name the session among the account's open ones; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "kind", Short: "the sessions' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "label", Short: "label K=V (repeatable; default: the checkpoint's)", Value: "K=V"},
 			}, Examples: []string{"gregale sandbox checkpoint start warm --count 5"}},
@@ -8026,7 +8032,28 @@ var cliCommands = []cliCommand{
 					},
 				}},
 			}},
-			{Name: "runs", Short: "List agent runs, see what one did, decide its tool calls that need approval, and go back to a step", Subcommands: []cliSub{
+			{Name: "runs", Short: "Start and list agent runs, see what one did, decide its tool calls that need approval, and go back to a step", Subcommands: []cliSub{
+				{Name: "start", Short: "Start a run of a deployed agent and follow it", Positionals: []string{"<agent>"},
+					Notes: []string{
+						"With --fanout or --variants the task is tried several times side by side. Tries that fail the agent's checks or --test are dropped, one of the rest is kept, and only its result is delivered.",
+						"Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.",
+						"--test runs in a machine of its own on a copy of the try's files, without models or tools.",
+					},
+					Flags: []cliFlag{
+						{Name: "prompt", Short: "what to do, added to the agent's prompt", Value: "TEXT"},
+						{Name: "input", Short: "inputs as a JSON object, or @FILE", Value: "JSON"},
+						{Name: "checkout", Short: "GitHub commit the run works on", Value: "OWNER/REPO@COMMIT"},
+						{Name: "github", Short: "issue or pull request for github_comment deliveries", Value: "OWNER/REPO#NUMBER"},
+						{Name: "fanout", Short: "try the task N times and keep the best result; 1 turns off the agent's own fan-out", Value: "N"},
+						{Name: "variants", Short: "comma-separated harness presets the tries take turns on", Value: "PRESET,..."},
+						{Name: "test", Short: "shell command that must pass on a try's files", Value: "COMMAND"},
+						{Name: "pick", Short: "how to pick among tries that passed (default cheapest)", Value: "RULE", ClosedSet: []string{"cheapest", "first", "judge"}},
+						{Name: "judge-instructions", Short: "what the judge should look for (with --pick judge)", Value: "TEXT"},
+						{Name: "fanout-budget", Short: "model spend cap in US dollars for all tries together", Value: "USD"},
+						{Name: "no-wait", Short: "return once the run is queued", Bool: true},
+						{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent run start fixer --prompt \"Fix issue 12\"", "gregale agent run start fixer --variants codex,claude-code --test \"npm test\" --fanout-budget 2"}},
 				{Name: subList, Short: "List agent runs, newest first",
 					Flags: []cliFlag{
 						{Name: "agent", Short: "only this agent's runs", Value: "NAME"},
@@ -8037,7 +8064,7 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
 					Examples: []string{"gregale agent run list", "gregale agent run list --agent pr-triage --state failed"}},
-				{Name: subGet, Short: "Show how a run went and what it used", Positionals: []string{"<run-id>"},
+				{Name: subGet, Short: "Show how a run went, what it used and, when it fans out, its candidates", Positionals: []string{"<run-id>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent run get run_0123"}},
 				{Name: "trace", Short: "Show each step of a run: model calls, tool calls, approvals and state changes", Positionals: []string{"<run-id>"},
@@ -8171,6 +8198,10 @@ var cliCommands = []cliCommand{
 		{Name: "lifecycle-alerts", Short: "Read, save or preview new-issue/regression alert filters", Subcommands: issueModeSubs(issueLifecycleAlertFlags, "get", "Read the alert filters", "save", "Save the alert filters", "preview", "Preview the alerts a draft would send"), Flags: issueLifecycleAlertFlags},
 		{Name: "explain", Short: "Ask an agent run to explain an issue from its evidence and source", Positionals: []string{"<issue-id>"}, Examples: []string{"gregale debug issue explain ISSUE_ID --app my-api --wait"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"}, cliFlag{Name: "no-source", Bool: true, Short: "use the issue's evidence only, without the repository"}, cliFlag{Name: "wait", Bool: true, Short: "wait for the answer"})},
 		{Name: "explanations", Short: "Show an issue's explanations", Positionals: []string{"<issue-id>"}, Flags: issueAppFlags},
+		{Name: "fix", Short: "Ask an agent run to draft a fix from an explanation that read the source", Positionals: []string{"<issue-id>"}, Examples: []string{"gregale debug issue fix start ISSUE_ID --app my-api --wait"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "explanation", Short: "explanation UUID; the newest usable one by default", Value: "UUID"}, cliFlag{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"}, cliFlag{Name: "wait", Bool: true, Short: "wait for the change"})},
+		{Name: "fixes", Short: "Show an issue's fixes", Positionals: []string{"<issue-id>"}, Flags: issueAppFlags},
+		{Name: "fix-show", Short: "Show a fix with its diff", Positionals: []string{"<issue-id>", "<fix-id>"}, Flags: issueAppFlags},
+		{Name: "fix-open-pr", Short: "Show a fix's diff and open it as a draft pull request", Positionals: []string{"<issue-id>", "<fix-id>"}, Examples: []string{"gregale debug issue fix open-pr ISSUE_ID FIX_ID --app my-api"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "changes-sha256", Short: "digest of the changes you reviewed", Value: "SHA256"}, cliFlag{Name: "yes", Bool: true, Short: "do not ask; needs --changes-sha256"})},
 		{Name: "ownership-rules", Short: "Read or replace automatic assignment rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON policy file to replace rules; use - for stdin", Value: "PATH"})}, {Name: "tokens", Short: "List ingest credentials", Flags: issueAppFlags}, {Name: "delete", Short: "Delete an issue and its retained events", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "yes", Bool: true, Short: "confirm the delete", Req: true})}, {Name: "frequency-alerts", Short: "Read or replace event-rate alert rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON {\"rules\": [...]} to replace the rules; use - for stdin", Value: "PATH"})}, {Name: "create-token", Short: "Create a deployment-bound ingest credential for outside reporters", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "deployment", Short: "deployment UUID or vN the credential is bound to", Req: true, Value: "UUID|vN"}, cliFlag{Name: "name", Short: "token name (default issues)", Value: "NAME"}, cliFlag{Name: "expires-in", Short: "token lifetime, at most 90 days (default 24h)", Value: "D"}, cliFlag{Name: "environment", Short: "project release environment (alias --env; default application)", Value: "ENV"})}, {Name: "revoke-token", Short: "Revoke an ingest credential", Positionals: []string{"<token-id>"}, Flags: issueAppFlags},
 	}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "application slug"}, {Name: "deployment", Value: "UUID", Short: "fixed or token-bound deployment"}, {Name: "state", Value: "STATE", Short: "filter issue state"}, {Name: "environment", Value: "ENV", Short: "environment filter"}, {Name: "cursor", Value: "CURSOR", Short: "issue-list or occurrence cursor"}, {Name: "release-cursor", Value: "CURSOR", Short: "release history cursor"}, {Name: "activity-cursor", Value: "CURSOR", Short: "activity history cursor"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER", Short: "list filter me, unassigned, or account UUID; assignment owner UUID"}, {Name: "sort", Value: "ORDER", Short: "list order: recent or impact by verified customers in 24h"}, {Name: "tag", Value: "KEY=VALUE", Short: "allowed operational tag filter over retained occurrences in 24h"}, {Name: "min-customers", Value: "N", Short: "issue list threshold, or impact-alert policy threshold (0 disables)"}, {Name: "since", Value: "RFC3339", Short: "impact window start"}, {Name: "until", Value: "RFC3339", Short: "ignore until"}, {Name: "name", Value: "NAME", Short: "credential name"}, {Name: "expires-in", Value: "D", Short: "credential lifetime"}, {Name: "rules-file", Value: "PATH", Short: "ownership-rules JSON policy file to replace rules; use - for stdin"}}},
 

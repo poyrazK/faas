@@ -64,6 +64,8 @@ var DefaultIgnore = []string{
 	".pytest_cache/",
 	".mypy_cache/",
 	".DS_Store",
+	// The SDKs' getOrCreate marks a filled workspace with it (ADR-20261224200000).
+	".gregale-workspace",
 }
 
 // Limits of one pattern list. MaxPatternBytes bounds a pattern as written

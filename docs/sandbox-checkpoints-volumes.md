@@ -54,8 +54,9 @@ gregale sandbox checkpoint start warm-env --count 10
 Each session restores the checkpoint's memory and disk, with its own network
 address, tokens, clock and random state. The checkpoint fixes the session's
 shape (preset or image, RAM, vCPUs, network mode, volume size) and its
-named volumes, so a start takes only `kind`, `labels`, `idle_timeout_s` and
-`lifetime_s`; any other field is refused.
+named volumes, so a start takes only `name`, `get_or_create`, `kind`, `labels`,
+`idle_timeout_s` and `lifetime_s`; any other field is refused. See
+[Name a session](sandbox-migration.md#name-a-session).
 
 - **From the API:** `POST /v1/sandboxes` with `{"checkpoint": "warm-env"}` for
   one session, or `POST /v1/sandbox-checkpoints/warm-env/start` with
@@ -129,7 +130,8 @@ gregale sandbox volume delete data
 - A volume cannot be deleted while a live session attaches it
   (`sandbox_volume_in_use`).
 - Versions younger than 24 hours are kept, with the newest one and any version
-  a session or checkpoint still reads; older ones are removed.
+  a session or checkpoint still reads; older ones are removed. Of the
+  automatic backups, only the last of each ten minutes is kept.
 - Stored versions count as sandbox storage. Chunks shared between versions,
   copies and checkpoints count once.
 - Plans hold `SandboxNamedVolumesMax` volumes (Hobby 5, Pro 20, Scale 100), up
