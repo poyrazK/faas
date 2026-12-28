@@ -7625,6 +7625,12 @@ SELECT count(*) FROM executions
 WHERE account_id = sqlc.arg(account_id)
   AND status IN ('queued', 'restoring', 'running');
 
+-- name: ExecutionCountSince :one
+-- ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+SELECT count(*) FROM executions
+WHERE account_id = sqlc.arg(account_id)
+  AND created_at > sqlc.arg(since)::timestamptz;
+
 -- name: ExecutionCountExtendedActive :one
 SELECT count(*) FROM executions WHERE account_id = sqlc.arg(account_id)
 AND execution_class = 'extended' AND status IN ('queued', 'restoring', 'running');

@@ -259,6 +259,7 @@ class Sandbox:
         kind: Optional[str] = None,
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
+        lifecycle: Optional[Dict[str, Any]] = None,
         resolution: Optional[Tuple[int, int]] = None,
         checkpoint: Optional[str] = None,
         volumes: Optional[List["VolumeAttach"]] = None,
@@ -312,6 +313,7 @@ class Sandbox:
             kind=kind,
             volume_gb=volume_gb,
             vcpu=vcpu,
+            lifecycle=lifecycle,
             resolution=resolution,
             checkpoint=checkpoint,
             volumes=volumes,
@@ -633,6 +635,21 @@ class Sandbox:
         cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._set_timeout(timeout)
 
     set_timeout = _ClassOrInstance(_set_timeout, _set_timeout_by_id)
+
+    def _set_paused_retention(self, paused_retention: Optional[int]) -> None:
+        """Sets how long a persistent session stays paused before it is
+        deleted: 1 hour to 100 years, in seconds. None keeps it until it is
+        killed, as in E2B (100 years here). A paused session's clock starts
+        again from this call; a running one takes it at its next pause."""
+        seconds = PAUSED_RETENTION_MAX if paused_retention is None else _paused_retention("paused_retention", paused_retention)
+        self._conn.control("PATCH", "", json_body={"paused_retention_s": seconds})
+
+    @staticmethod
+    def _set_paused_retention_by_id(cls: Any, sandbox_id: str, paused_retention: Optional[int], **opts: Any) -> None:
+        _check_id(sandbox_id)
+        cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._set_paused_retention(paused_retention)
+
+    set_paused_retention = _ClassOrInstance(_set_paused_retention, _set_paused_retention_by_id)
 
     def set_lifetime(self, lifetime: float) -> None:
         """Gregale only: moves the session's end to lifetime seconds after its
@@ -1419,6 +1436,34 @@ class SnapshotInfo:
     extra: Dict[str, Any] = field(default_factory=dict)
 
 
+#: 100 years of 365 days, the longest paused retention: E2B's "until you kill it".
+PAUSED_RETENTION_MAX = 100 * 365 * 86_400
+
+
+def _paused_retention(field: str, seconds: Any) -> int:
+    """A paused retention in whole seconds; the API checks its range."""
+    # bool is an int; True would pass as one second. 0 is the API's "the
+    # plan's retention", which E2B has no word for.
+    if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds <= 0:
+        raise InvalidArgumentException(f"{field} must be a positive whole number of seconds; got {seconds!r}")
+    return seconds
+
+
+def _lifecycle_retention(lifecycle: Optional[Dict[str, Any]]) -> Optional[int]:
+    """The create request's paused_retention_s for E2B's lifecycle option,
+    of which Gregale takes paused_retention alone."""
+    if not lifecycle:
+        return None
+    other = sorted(k for k in lifecycle if k != "paused_retention")
+    if other:
+        raise InvalidArgumentException(
+            f"lifecycle takes paused_retention only; got {', '.join(other)}: create the session with kind=\"persistent\" to have it pause when idle"
+        )
+    # None is E2B's "until you kill it", as in set_paused_retention.
+    seconds = lifecycle["paused_retention"]
+    return PAUSED_RETENTION_MAX if seconds is None else _paused_retention('lifecycle["paused_retention"]', seconds)
+
+
 def _create_body(
     template: Optional[str],
     *,
@@ -1437,6 +1482,7 @@ def _create_body(
     kind: Optional[str] = None,
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
+    lifecycle: Optional[Dict[str, Any]] = None,
     resolution: Optional[Tuple[int, int]] = None,
     checkpoint: Optional[str] = None,
     volumes: Optional[List[VolumeAttach]] = None,
@@ -1493,6 +1539,7 @@ def _create_body(
         "kind": kind,
         "volume_gb": volume_gb,
         "vcpu": vcpu,
+        "paused_retention_s": _lifecycle_retention(lifecycle),
         "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
         "locale": locale or None,
         "timezone": timezone or None,

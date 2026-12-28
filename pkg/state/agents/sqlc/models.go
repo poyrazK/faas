@@ -2710,6 +2710,7 @@ type SandboxSession struct {
 	Name                        pgtype.Text
 	ExpiringAt                  pgtype.Timestamptz
 	ExpiringReason              pgtype.Text
+	PausedRetentionSec          pgtype.Int8
 }
 
 type SandboxSessionBilling struct {
