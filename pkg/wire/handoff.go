@@ -108,6 +108,12 @@ func IsHandoffSuccessor() bool {
 	return ok
 }
 
+// HandoffParent is the PID of the predecessor that started this process.
+func HandoffParent() (pid int, ok bool) {
+	pid, err := strconv.Atoi(os.Getenv(handoffParentEnv))
+	return pid, err == nil && pid > 0
+}
+
 // Handoff starts this daemon's successor with every shared listening socket
 // and returns its PID once it is ready and the unit's main process. On error
 // the successor has been stopped and this process should keep serving.
