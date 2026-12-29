@@ -48,7 +48,7 @@ func TestDeployManifestVolumes(t *testing.T) {
 		{name: "pins", yaml: "volumes:\n  - volume: models\n    path: /models\n    version: v9\n", fake: fakeAppVolumes{current: []api.AppVolume{models}},
 			puts: [][]api.AppVolumeAttach{{{Volume: "models", MountPath: "/models", Version: "v9"}}}},
 		{name: "removes", yaml: "volumes: []\n", fake: fakeAppVolumes{current: []api.AppVolume{models}}, puts: [][]api.AppVolumeAttach{{}}},
-		{name: "no block leaves them", yaml: "name: api\n", fake: fakeAppVolumes{current: []api.AppVolume{models}}},
+		{name: "no block leaves them", yaml: "env:\n  A: b\n", fake: fakeAppVolumes{current: []api.AppVolume{models}}},
 		{name: "another environment", yaml: "volumes:\n  - volume: models\n    path: /models\n", environment: "staging"},
 		{name: "off and none wanted", yaml: "volumes: []\n", fake: fakeAppVolumes{readErr: unavailable}},
 		{name: "off", yaml: "volumes:\n  - volume: models\n    path: /models\n", fake: fakeAppVolumes{readErr: unavailable}, wantErr: true},

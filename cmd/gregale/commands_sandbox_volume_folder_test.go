@@ -133,7 +133,7 @@ func TestSandboxVolumeFolderUpload(t *testing.T) {
 	// says how to go back.
 	writeFiles(t, local, map[string]string{"changed.txt": "newer"})
 	f.failNextPush.Store(true)
-	run(1)
+	run(3)
 	if f.published != 2 || f.closed != 4 || !strings.Contains(stderr.String(), "rollback data --to ver-2") {
 		t.Fatalf("failed upload: %d versions, %d closed, %s", f.published, f.closed, stderr)
 	}
