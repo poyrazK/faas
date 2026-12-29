@@ -36,16 +36,17 @@ ok=
 own=
 cleanup() {
   rm -rf -- "$staged"
-  if [ -z "$ok" ] && [ -n "$own" ]; then find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; fi
+  if [ -z "$ok" ] && [ -n "$own" ]; then find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf -- {} +; fi
 }
 trap cleanup EXIT
 mkdir -p -- "$dir"
 cd -- "$dir"
-if [ -n "$(find . -mindepth 1 -maxdepth 1 ! -name "${staged##*/}")" ]; then echo "the directory is not empty" >&2; exit 3; fi
+if [ -n "$(find . -mindepth 1 -maxdepth 1 ! -name lost+found ! -name "${staged##*/}")" ]; then echo "the directory is not empty" >&2; exit 3; fi
 command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; exit 4; }
 own=1
 git init -q .
 : > .git/gregale-sync-fetch
+echo /lost+found/ >> .git/info/exclude
 cat -- "$staged"/part-* | git index-pack --stdin >/dev/null
 rm -rf -- "$staged"
 echo "$commit" > .git/shallow

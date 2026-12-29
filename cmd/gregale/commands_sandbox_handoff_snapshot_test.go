@@ -106,3 +106,38 @@ func TestSandboxHandoffCommitStaysHere(t *testing.T) {
 		})
 	}
 }
+
+// TestSandboxHandoffToWorkspaceRoot: the default directory is a persistent
+// session's own file system, which is never quite empty: it has lost+found.
+func TestSandboxHandoffToWorkspaceRoot(t *testing.T) {
+	for name, origin := range map[string]string{"origin": "", "private": "file:///nowhere/private.git"} {
+		t.Run(name, func(t *testing.T) {
+			f := newHandoffFixture(t)
+			local, git := gitSyncRepos(t)
+			local, err := filepath.EvalSymlinks(local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if origin != "" {
+				git(local, "remote", "set-url", "origin", origin)
+			}
+			if err := os.MkdirAll(filepath.Join(f.remote, "lost+found", "kept"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f.local = local
+			f.writeConversation(t, f.project(), handoffID, handoffPrompt("first"), 0)
+			if code := f.run("--to", "/workspace", "--send-conversation", "--no-open"); code != 0 {
+				t.Fatalf("exit %d: %s", code, f.stderr)
+			}
+			if got, want := git(f.remote, "rev-parse", "HEAD"), git(local, "rev-parse", "HEAD"); got != want {
+				t.Fatalf("the sandbox is at %s, want %s: %s", got, want, f.stderr)
+			}
+			if got := git(f.remote, "status", "--porcelain"); got != "?? u.txt" {
+				t.Errorf("sandbox status %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(f.remote, "lost+found", "kept")); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
