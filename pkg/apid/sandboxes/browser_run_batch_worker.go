@@ -1,6 +1,7 @@
 package sandboxes
 
-// The worker of browser run batches and schedules (ADR-20261226110000 §3): a
+// The worker of run batches and schedules, of browsers and desktops
+// (ADR-20261226110000 §3, ADR-20261215080439 amendment 10): a
 // due schedule records a batch of one, and a batch's waiting items start in
 // order as the account's active runs end.
 
@@ -20,21 +21,21 @@ import (
 // to start runs.
 var ErrBrowserRunKeyEnded = errors.New("the API key that asked for the run no longer works")
 
-// codeBrowserRunItemGone marks an item another worker started or its caller
+// codeRunItemGone marks an item another worker started or its caller
 // cancelled meanwhile. It is never shown.
-const codeBrowserRunItemGone = "browser_run_item_gone"
+const codeRunItemGone = "run_item_gone"
 
 const browserBatchLease = api.SandboxBrowserRunBatchClaimSec * time.Second
 
 // RunBrowserBatches starts due runs until ctx ends.
 func (h *Handler) RunBrowserBatches(ctx context.Context) {
 	store, ok := h.Store.(BrowserBatchStore)
-	if !ok || !h.BrowserRuns || !h.BrowserBatches || h.JobAccount == nil {
+	if !ok || len(h.runKinds()) == 0 || h.JobAccount == nil {
 		return
 	}
-	go h.runBrowserBatchLoop(ctx, "start a browser run schedule", h.ProcessBrowserRunSchedule)
+	go h.runBrowserBatchLoop(ctx, "start a run schedule", h.ProcessBrowserRunSchedule)
 	var nextPrune time.Time
-	h.runBrowserBatchLoop(ctx, "start browser runs of a batch", func(ctx context.Context) error {
+	h.runBrowserBatchLoop(ctx, "start runs of a batch", func(ctx context.Context) error {
 		if !h.now().Before(nextPrune) {
 			nextPrune = h.now().Add(time.Hour)
 			if err := store.PruneBrowserRunBatches(ctx, api.SandboxBrowserRunBatchKeepDays); err != nil {
@@ -73,13 +74,29 @@ func (h *Handler) ProcessBrowserRunSchedule(ctx context.Context) error {
 	if !ok {
 		return agentstore.ErrNotFound
 	}
-	due, err := store.ClaimBrowserRunSchedule(ctx, browserBatchLease)
+	runs, ok := h.Store.(RunStore)
+	if !ok {
+		return agentstore.ErrNotFound
+	}
+	due, err := store.ClaimBrowserRunSchedule(ctx, browserBatchLease, h.runKinds())
 	if err != nil {
 		return err
 	}
 	_, next, err := api.NextSandboxBrowserRun(due.Cron, due.Timezone, h.now())
 	if err != nil {
 		return err
+	}
+	acct, err := h.JobAccount(ctx, due.AccountID)
+	if err != nil {
+		return err
+	}
+	allowed := h.runsAllowed(acct, runKindOf(due.Kind)) && api.SandboxBrowserRunSchedulesMax[acct.Plan.PlanIndex()] > 0
+	if allowed {
+		// Also for a time it skips, or the next one could find them deleted.
+		// Files that are gone already fail the run, which says so.
+		if err := h.keepScheduleFiles(ctx, runs, acct, due.Request, next); err != nil && !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+			return err
+		}
 	}
 	if due.Late > api.SandboxBrowserRunScheduleLateSec*time.Second {
 		reason := due.LastError
@@ -88,11 +105,7 @@ func (h *Handler) ProcessBrowserRunSchedule(ctx context.Context) error {
 		}
 		return store.SkipBrowserRunSchedule(ctx, due, next, reason)
 	}
-	acct, err := h.JobAccount(ctx, due.AccountID)
-	if err != nil {
-		return err
-	}
-	if !h.browserRunsAllowed(acct) || api.SandboxBrowserRunSchedulesMax[acct.Plan.PlanIndex()] == 0 {
+	if !allowed {
 		return store.SkipBrowserRunSchedule(ctx, due, next, api.SandboxBrowserRunScheduleInactive)
 	}
 	if _, err := h.browserRunCaller(ctx, acct, due.Key); errors.Is(err, ErrBrowserRunKeyEnded) {
@@ -100,15 +113,15 @@ func (h *Handler) ProcessBrowserRunSchedule(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	err = store.FireBrowserRunSchedule(ctx, due, next, api.SandboxBrowserRunScheduleBusy, api.SandboxBrowserRunItemsWaitingMax[acct.Plan.PlanIndex()])
+	err = store.FireBrowserRunSchedule(ctx, due, next, api.SandboxBrowserRunScheduleBusy, api.SandboxBrowserRunItemsWaitingMax[acct.Plan.PlanIndex()], h.runKinds())
 	if errors.As(err, new(*agentstore.LimitError)) {
 		return store.DelayBrowserRunSchedule(ctx, due, api.SandboxBrowserRunScheduleRetrySec*time.Second, api.SandboxBrowserRunScheduleFull)
 	}
 	return err
 }
 
-func (h *Handler) browserRunsAllowed(acct state.Account) bool {
-	return acct.MayDeploy() && (h.BrowserRunsAllowed == nil || h.BrowserRunsAllowed(acct))
+func (h *Handler) runsAllowed(acct state.Account, k RunKind) bool {
+	return acct.MayDeploy() && k.allowed(h, acct)
 }
 
 // browserRunCaller is ctx for a request by the key that asked for the run, so
@@ -133,40 +146,41 @@ func (h *Handler) ProcessBrowserRunBatch(ctx context.Context) error {
 	if !ok {
 		return agentstore.ErrNotFound
 	}
-	batch, err := store.ClaimBrowserRunBatch(ctx, browserBatchLease)
+	batch, err := store.ClaimBrowserRunBatch(ctx, browserBatchLease, h.runKinds())
 	if err != nil {
 		return err
 	}
-	delay, err := h.startBrowserRunBatch(ctx, store, runs, batch)
+	delay, err := h.startBrowserRunBatch(ctx, store, runs, runKindOf(batch.Kind), batch)
 	if err != nil {
 		return err // The lease runs out and another worker goes on.
 	}
 	return store.ReleaseBrowserRunBatch(ctx, batch.ID, delay)
 }
 
-func (h *Handler) startBrowserRunBatch(ctx context.Context, store BrowserBatchStore, runs RunStore,
+func (h *Handler) startBrowserRunBatch(ctx context.Context, store BrowserBatchStore, runs RunStore, k RunKind,
 	batch agentstore.BrowserRunBatchClaim) (time.Duration, error) {
 	poll := api.SandboxBrowserRunBatchPollSec * time.Second
-	if batch.Age > api.SandboxBrowserRunBatchWaitMaxSec*time.Second {
-		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, api.CodeBrowserRunItemWaitExpired,
+	// A batch of a kind that is switched off is claimed only to end its wait.
+	if batch.Age > api.SandboxBrowserRunBatchWaitMaxSec*time.Second || !k.on(h) {
+		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, k.waitExpired,
 			"the run waited a day for a place among the account's active runs")
 	}
 	acct, err := h.JobAccount(ctx, batch.AccountID)
 	if err != nil {
 		return 0, err
 	}
-	if !h.browserRunsAllowed(acct) {
-		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, api.CodeBrowserRunItemRunNotStarted, "the account may not start browser runs")
+	if !h.runsAllowed(acct, k) {
+		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, k.notStarted, "the account may not start "+k.noun)
 	}
 	callCtx, err := h.browserRunCaller(ctx, acct, batch.Key)
 	if errors.Is(err, ErrBrowserRunKeyEnded) {
-		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, api.CodeBrowserRunItemKeyEnded,
+		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, k.keyEnded,
 			"the API key that posted the batch was revoked, expired or lost the sandboxes:write scope")
 	}
 	if err != nil {
 		return 0, err
 	}
-	r, err := http.NewRequestWithContext(callCtx, http.MethodPost, "/v1/browser-runs", nil)
+	r, err := http.NewRequestWithContext(callCtx, http.MethodPost, k.path, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -175,7 +189,7 @@ func (h *Handler) startBrowserRunBatch(ctx context.Context, store BrowserBatchSt
 		return 0, err
 	}
 	for _, item := range items {
-		wait, err := h.startBrowserRunItem(r, store, runs, acct, batch, item)
+		wait, err := h.startBrowserRunItem(r, store, runs, k, acct, batch, item)
 		if err != nil {
 			return 0, err
 		}
@@ -188,19 +202,15 @@ func (h *Handler) startBrowserRunBatch(ctx context.Context, store BrowserBatchSt
 
 // startBrowserRunItem starts one run. wait says there is no place for one
 // now; any other refusal fails the item, and the batch goes on.
-func (h *Handler) startBrowserRunItem(r *http.Request, store BrowserBatchStore, runs RunStore, acct state.Account,
+func (h *Handler) startBrowserRunItem(r *http.Request, store BrowserBatchStore, runs RunStore, k RunKind, acct state.Account,
 	batch agentstore.BrowserRunBatchClaim, item agentstore.WaitingBrowserRunItem) (wait bool, err error) {
 	var inputs map[string]string
 	if err := json.Unmarshal(item.Inputs, &inputs); err != nil {
 		return false, err
 	}
-	body, p := browserRunFor(batch.Request, inputs)
-	retry := false
-	if p == nil {
-		_, _, retry, p = h.startBrowserRun(r, runs, acct, body, &agentstore.BrowserRunItem{BatchID: batch.ID, N: item.N})
-	}
+	retry, p := k.start(h, r, runs, acct, batch.Request, inputs, &agentstore.BrowserRunItem{BatchID: batch.ID, N: item.N})
 	switch {
-	case p == nil || p.Code == codeBrowserRunItemGone:
+	case p == nil || p.Code == codeRunItemGone:
 		return false, nil
 	case r.Context().Err() != nil:
 		return false, r.Context().Err()
