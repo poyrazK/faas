@@ -426,8 +426,11 @@ outboundd (not a planned stop):
   provider's bill for that hour can be lower than the usage;
 - `event="lost_dropped"` means a call could not be settled for an hour and is
   missing from the usage. The log line before it says why;
-- a running canary whose review says `incomplete_spend` lost a call of a
-  measured task. It cannot be promoted, so stop it and launch a new one.
+- a running canary leaves the measured tasks that lost a call out of its
+  comparison, up to 2% of each half (`control_lost_tasks` and
+  `candidate_lost_tasks` in its review). If the review says `incomplete_spend`
+  while enrollment is open, more tasks can bring the share back under 2%. After
+  that the canary cannot be promoted, so stop it and launch a new one.
 
 `TestAIGatewayLoad` is opt-in. It takes turns between calling the provider
 directly, through the gateway, and as canary tasks (enroll, call, outcome):
