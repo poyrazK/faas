@@ -292,6 +292,7 @@ var memDispatched = map[string]bool{
 	"PublishApplicationStandardSnapshotCapture":               true,
 	"PublishBaseImageProducer":                                true,
 	"PublishBaseImageScan":                                    true,
+	"SetDeploymentRuntimeBase":                                true,
 	"PublishDeploymentRuntimeScan":                            true,
 	"PublishSnapshotIfRuntimeFresh":                           true,
 	"RecordApplicationStandardEgress":                         true,
@@ -5144,6 +5145,15 @@ func (s *Mem) PublishBaseImageProducer(p0 context.Context, p1 state.BaseImagePro
 		return o.PublishBaseImageProducer(p0, p1)
 	}
 	return s.MemStore.PublishBaseImageProducer(p0, p1)
+}
+
+func (s *Mem) SetDeploymentRuntimeBase(ctx context.Context, deploymentID, runtime string) error {
+	if o, ok := s.over.(interface {
+		SetDeploymentRuntimeBase(context.Context, string, string) error
+	}); ok {
+		return o.SetDeploymentRuntimeBase(ctx, deploymentID, runtime)
+	}
+	return s.MemStore.SetDeploymentRuntimeBase(ctx, deploymentID, runtime)
 }
 
 func (s *Mem) PublishBaseImageScan(p0 context.Context, p1 state.BaseImageScanInput) (state.BaseImageScan, error) {
