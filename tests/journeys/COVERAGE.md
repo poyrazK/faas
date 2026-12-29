@@ -758,6 +758,13 @@ reads the event, which needs the release after rc.425). Re-run and a
 fork were checked by hand on 2026-12-26: Re-run needs GitHub's own button, and a
 fork needs a second account.
 
+`TestSandboxJobOptions` (full tier, same fixture and switch) covers what depends on
+GitHub's own answers: `imported_job` (a job converted from a GitHub Actions
+workflow, with a step output and conditions, on a push and a pull request),
+`merge_result`, `merge_conflict` and `paths` (one job that the changed files
+start and one that they do not). `paths` needs the release after rc.425: before
+it, path filters ran every job.
+
 `TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
 what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
 a command and closes), `paid_features_refused` (persistent, browser, Docker,
