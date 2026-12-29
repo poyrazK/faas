@@ -322,6 +322,7 @@ func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktop
 		Model: run.Model, View: run.View, Confirm: run.Confirm, StartURL: run.StartURL, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
 		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID,
 		Recipe: runRecipeView(run)}
+	runFilesView(&out, run)
 	if run.ErrorCode != "" {
 		out.Error = &api.SandboxDesktopRunError{Code: run.ErrorCode, Detail: run.ErrorDetail}
 	}

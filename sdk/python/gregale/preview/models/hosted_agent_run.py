@@ -75,6 +75,8 @@ class HostedAgentRun:
     checkpoints: HostedAgentRunCheckpoints | Unset = UNSET
     """The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its
     agent version sets `checkpoints`."""
+    input_untrusted: bool | Unset = UNSET
+    """True when the run started with text an outsider may have written. Only reading one run sets it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -168,6 +170,8 @@ class HostedAgentRun:
         if not isinstance(self.checkpoints, Unset):
             checkpoints = self.checkpoints.to_dict()
 
+        input_untrusted = self.input_untrusted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -225,6 +229,8 @@ class HostedAgentRun:
             field_dict["tool_calls_after_step"] = tool_calls_after_step
         if checkpoints is not UNSET:
             field_dict["checkpoints"] = checkpoints
+        if input_untrusted is not UNSET:
+            field_dict["input_untrusted"] = input_untrusted
 
         return field_dict
 
@@ -376,6 +382,8 @@ class HostedAgentRun:
         else:
             checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
 
+        input_untrusted = d.pop("input_untrusted", UNSET)
+
         hosted_agent_run = cls(
             id=id,
             agent=agent,
@@ -407,6 +415,7 @@ class HostedAgentRun:
             continued_from_step=continued_from_step,
             tool_calls_after_step=tool_calls_after_step,
             checkpoints=checkpoints,
+            input_untrusted=input_untrusted,
         )
 
         hosted_agent_run.additional_properties = d

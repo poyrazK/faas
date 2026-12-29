@@ -307,8 +307,8 @@ func TestPgAgentRunFailures(t *testing.T) {
 		loops, spent       int64
 	}{
 		// The spend also has the test and dev runs, and both also have the
-		// runs that succeeded and were cancelled.
-		{"every agent", f.app.ID, "", 5, 13_000},
+		// runs that succeeded and were cancelled, and a fan-out and its try.
+		{"every agent", f.app.ID, "", 7, 15_000},
 		{"an agent no app declares", f.app.ID, "from-api", 1, 1000},
 		{"another app's agent", other.ID, "triage", 0, 0},
 	} {
@@ -316,7 +316,7 @@ func TestPgAgentRunFailures(t *testing.T) {
 		if err != nil || n != tc.loops {
 			t.Errorf("%s: %d loops %v, want %d", tc.what, n, err, tc.loops)
 		}
-		spend, err := f.store.AgentRunSpend(ctx, f.app.AccountID, tc.appID, tc.agent, now.Add(-time.Hour), now, 2)
+		spend, err := f.store.AgentRunSpend(ctx, f.app.AccountID, tc.appID, tc.agent, now.Add(-time.Hour), now.Add(time.Hour), 2)
 		if err != nil || spend.Millicents != tc.spent || len(spend.Runs) > 2 {
 			t.Errorf("%s: spend %+v %v, want %d", tc.what, spend, err, tc.spent)
 		}

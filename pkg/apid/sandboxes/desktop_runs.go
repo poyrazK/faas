@@ -64,6 +64,13 @@ func (h *Handler) prepareDesktopRun(r *http.Request, store RunStore, acct state.
 	if p := h.runRequestRefusal(r.Context(), store, acct, agentstore.Sandbox{}, &body.SandboxDesktopRunRequest); p != nil {
 		return agentstore.SandboxAdmission{}, p
 	}
+	if h.DesktopRunFiles {
+		// Amendment 8. A saved profile keeps its own Downloads folder.
+		body.FilesMode = api.SandboxDesktopRunFilesDownloads
+		if body.DesktopProfile != nil {
+			body.FilesMode = api.SandboxDesktopRunFilesFolder
+		}
+	}
 	create := desktopRunSession(acct, *body)
 	return h.createAdmission(r, acct, &create)
 }

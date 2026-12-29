@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -51,6 +52,9 @@ type Store interface {
 	ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
+	RunCallerCalls(ctx context.Context, accountID, runID string) ([]agentstore.CallerCall, error)
+	WaitingCallerCalls(ctx context.Context, accountID string) ([]agentstore.CallerCall, error)
+	AnswerCallerCall(ctx context.Context, accountID, runID, callID, content string, isError bool) (agentstore.CallerCall, error)
 	RunMemories(ctx context.Context, accountID, agent string, f agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error)
 	ChangeRunMemory(ctx context.Context, accountID, agent, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error)
 	DeleteRunMemory(ctx context.Context, accountID, agent, id string) error
@@ -61,9 +65,21 @@ type Store interface {
 type Handler struct {
 	Store            Store
 	WebSearchEnabled bool
+	// LongRuns accepts timeouts up to api.AgentRunTimeoutMaxSec
+	// (FAAS_AGENT_LONG_RUNS); without it, up to AgentRunTimeoutShortMaxSec.
+	LongRuns bool
 	// ConnectionsEnabled accepts capability_policy.data
 	// (FAAS_OUTBOUND_AGENT_CONNECTIONS).
 	ConnectionsEnabled bool
+	// Prompts opens the pull requests of prompt fixes (prompt_fixes.go); nil
+	// where githubd cannot serve it.
+	Prompts PromptRepository
+	// CallerToolsEnabled accepts capability_policy.caller_tools
+	// (FAAS_OUTBOUND_AGENT_CALLER_TOOLS).
+	CallerToolsEnabled bool
+	// ToolRulesEnabled accepts capability_policy.rules and limits
+	// (FAAS_AGENT_TOOL_RULES).
+	ToolRulesEnabled bool
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
@@ -71,6 +87,10 @@ type Handler struct {
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
 	ConversationsEnabled func(acct state.Account) bool
+	// ConversationFiles records the files users send, while
+	// ConversationFilesEnabled (conversation_files.go).
+	ConversationFiles        ConversationFileStore
+	ConversationFilesEnabled func(acct state.Account) bool
 	// Scores holds the scores of runs and visitors' tokens (scores.go), and
 	// ScoresEnabled says whether an account may use them. ScoreAccount reads
 	// the account a visitor's token belongs to.
@@ -184,6 +204,11 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
+	// Market finds and calls marketplace services for hosted agents, and
+	// MarketBuyer is who an app's agents call them for (ADR-20261224104108
+	// amendment 1). Nil leaves the market tools off.
+	Market      Market
+	MarketBuyer func(ctx context.Context, acct state.Account, appID string) (market.Buyer, error)
 	// MissionsReleased decides the agent_missions platform flag
 	// (ADR-20261218143724). Nil leaves the mission tools off.
 	MissionsReleased MissionsReleasedFunc
@@ -214,6 +239,9 @@ type Handler struct {
 	// MissionReviewBase is the mission budget review page URL that a
 	// mission ID completes (slice 1d); empty sends no notices.
 	MissionReviewBase string
+	// MissionPageBase is the mission page URL that a mission ID completes
+	// (ADR-20261225073835 slice 4); empty names no page.
+	MissionPageBase string
 	// A2AMissions decides the agent_missions flag for the account owning
 	// an A2A agent; inbound tasks then join context missions (slice 5d).
 	A2AMissions A2AMissionsFunc
@@ -552,6 +580,12 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
+	if store, ok := h.Store.(DevRunStore); ok {
+		if out.InputUntrusted, err = store.RunInputUntrusted(r.Context(), acct.ID, run.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+			return
+		}
+	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -830,6 +864,9 @@ func notFound(operation string) *api.Problem {
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",
 			"the account has no such agent run, or the run has no such approval")
+	case "agent_run.tool_call":
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunToolCallNotFound, "Tool call not found",
+			"the account has no such agent run, or the run has no such tool call")
 	}
 	return api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found", "the account has no such agent or version")
 }

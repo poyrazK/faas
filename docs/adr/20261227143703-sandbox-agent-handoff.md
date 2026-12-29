@@ -259,5 +259,74 @@ The file format is not a public interface. Three guards:
    the call fails and nothing runs unattended by mistake. Nothing offers the
    field to customers until gatewayd-internal does, behind its own switch.
 
+9. **The API.** `keep_awake: {spend_limit_cents, quiet_ms}` on `exec`. apid
+   signs the plan's run limit and the hourly price into the session's token
+   only while `FAAS_SANDBOX_KEEP_AWAKE` is 1, and the gateway refuses the field
+   without them. `timeout_ms` may shorten the run and never lengthens it.
+10. **The CLI.** `session exec --background --keep-awake --spend-limit USD`, and
+    `handoff --spend-limit USD`, which also sets a quiet time of five minutes.
+    Both print the hourly price first. The limit belongs to one start of Claude
+    Code: `attach` does not renew it by itself, and takes `--spend-limit` when
+    it has to start Claude Code again, and says when a limit ended the last
+    one. The option needs a persistent session: an ephemeral one is deleted
+    with the work in it soon after Claude stops. Without the option a handoff
+    works as before.
+
 Built in two steps: guest-init and vmmd first, then the API, the limit, the CLI
 and `handoff`.
+
+## Amendment 2 (2026-12-28): how the conversation comes back
+
+`gregale sandbox handoff pull ID` brings the files, with the sync's pull rules,
+and the conversation. Neither waits for the other. Commits come in a later
+step. Tested with Claude Code 2.1.302 (the sandbox's) and 2.1.358, and on 150
+real conversation files, each cut at 30 random places.
+
+1. **Who went on here.** The rule above reads only the `last-prompt` records.
+   On the real files that missed 61 of 1,976 cuts with a prompt after them (the
+   same prompt typed twice), and reported 99 without one, because Claude Code
+   writes the record late. The CLI therefore looks for the prompts themselves:
+   `user` records and queued prompts that a person typed. The `last-prompt`
+   record is a second sign, for a format that changed, and does not count when
+   it names the last prompt sent; alone it would still have caught 1,902 of
+   1,964 cuts. Together they reported 4 of 1,336 cuts without a prompt, which
+   costs only a copy.
+2. **A copy under a new ID is the same bytes.** Claude Code takes the ID from
+   the file's name, writes new records with it and leaves the first file alone.
+   Nothing in the file is rewritten, so later pulls still compare by prefix.
+3. **What the next pull compares with.** After each pull the record holds the
+   bytes and the file that came back. A copy becomes the file later pulls go on
+   in, so pulling twice does not make two copies.
+4. **When a copy is made** though nobody typed here: the conversation is open in
+   the Claude Code the command runs in, it belongs to another directory, or
+   this computer's file no longer begins with what was sent.
+5. **Permission mode.** A plain `--resume` of a conversation that ran with
+   permissions bypassed does not bypass them again, but Claude Code can start in
+   auto mode, which does not ask either. `--permission-mode default` starts it
+   in the mode that asks, so the printed command always has it.
+6. **What is checked.** The size, that every line is a JSON object, and that the
+   part after the sent bytes belongs to the conversation. The replaced file
+   goes to the sync trash, and `sandbox session undo` restores it.
+
+## Amendment 3 (2026-12-29): how the commits come back
+
+1. **What comes.** The commits of the branch checked out in the sandbox, beyond
+   the HEAD the last sync left there. Commits only other branches hold are
+   counted, named and stay.
+2. **Where they go.** `gregale/<session>`, which a later pull moves on. A branch
+   that is checked out, or whose commits the sandbox's no longer continue (an
+   amend there, a commit here), is left as it is, and the commits go to
+   `gregale/<session>-<commit>`. Commits the checked-out branch already holds
+   make no branch.
+3. **The files come too.** The sync has already put the committed changes in the
+   working tree, where they show as uncommitted. If the new branch continues the
+   checked-out one, the CLI prints the `git reset` that takes the commits over
+   and leaves the files alone. It does not run it.
+4. **What is checked.** The size on both sides, and by Git the objects
+   (`fetch.fsckObjects`) and that their history is complete. They are fetched to
+   a temporary ref first.
+5. **No shared history.** A sandbox whose repository did not start from this one
+   (no reachable origin, or `git init` there) keeps its commits, and the CLI says
+   so. The files come back.
+6. **Failures** do not stop the files or the conversation, but the command exits
+   with an error.

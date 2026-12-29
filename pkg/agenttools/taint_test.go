@@ -52,7 +52,7 @@ func TestCallMode(t *testing.T) {
 		{"no policy", nil, NameBrowser, `{"action":"click"}`, true, deny, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, byTaint := CallMode(tc.policy, tc.tool, json.RawMessage(tc.args), tc.tainted)
+			got, byTaint := callMode(tc.policy, tc.tool, json.RawMessage(tc.args), tc.tainted)
 			if got != tc.want || byTaint != tc.byTaint {
 				t.Errorf("mode %s, by taint %v; want %s, %v", got, byTaint, tc.want, tc.byTaint)
 			}
@@ -149,4 +149,10 @@ func TestReadsOnly(t *testing.T) {
 			t.Errorf("ReadsOnly(%s, %s) = %v, want %v", tc.tool, tc.args, got, tc.want)
 		}
 	}
+}
+
+// callMode is the mode of a call, and whether taint decided it.
+func callMode(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage, tainted bool) (string, bool) {
+	d := DecideCall(policy, tool, raw, tainted)
+	return d.Mode, d.Reason == api.AgentRunApprovalReasonTaint
 }

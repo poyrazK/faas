@@ -44,6 +44,7 @@ const (
 	capabilitySourceBuiltin    = "builtin"
 	capabilitySourceAgentTools = "agent_tools"
 	capabilitySourceConnection = "connection"
+	capabilitySourceCaller     = "caller"
 )
 
 // CapabilityTool is one tool the gateway can execute.
@@ -91,6 +92,8 @@ type CatalogCapabilityTool interface {
 // that names no tool the gateway has.
 func capabilitySource(tool CapabilityTool) string {
 	switch tool.(type) {
+	case *callerTool: // sets its own timeout, as a catalog tool does
+		return capabilitySourceCaller
 	case CatalogCapabilityTool:
 		return capabilitySourceAgentTools
 	case *connectionTool:
@@ -112,6 +115,9 @@ type AgentRunCapabilities struct {
 	RecordContent bool
 	// Memory: the run's version remembers (ADR-20261224201500).
 	Memory bool
+	// Conversation: the run is a turn of a conversation, so it has a user to
+	// ask (ADR-20261224213000 amendment 5).
+	Conversation bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -183,12 +189,16 @@ type CapabilityGateway struct {
 	Tools []CapabilityTool
 	// Connections are the MCP servers versions connect to. Nil is off.
 	Connections *AgentConnections
+	// CallerTools keeps the calls the account's own code answers. Nil is off.
+	CallerTools AgentCallerToolStore
 	// Results keeps large results out of the answers (amendment 6). Nil
 	// returns every result whole.
 	Results *AgentToolResults
 	// Memory lets runs of versions with memory search it. Nil is off.
-	Memory  AgentMemorySearcher
-	Metrics *CapabilityMetrics
+	Memory AgentMemorySearcher
+	// Questions lets conversations' turns ask their user. Nil is off.
+	Questions AgentConversationQuestions
+	Metrics   *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
@@ -295,9 +305,11 @@ func capabilityFailure(name string, err error) string {
 	return name + " is temporarily unavailable"
 }
 
-// tools are the gateway's tools and those of the policy's connections.
+// tools are the gateway's tools, those of the policy's connections, and the
+// policy's caller tools.
 func (g *CapabilityGateway) tools(policy *api.AgentCapabilityPolicy) []CapabilityTool {
-	return append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	out := append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	return append(out, callerTools(g.CallerTools, policy, g.ApprovalPoll)...)
 }
 
 // listed are the tools the run may call: switched on, and allowed or
@@ -325,7 +337,7 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 			description += fmt.Sprintf(" Each call waits for the seller's approval, for at most %d minutes; a denied or expired call returns an error.",
 				api.AgentRunApprovalTimeoutSec/60)
 		}
-		description += taintNote(cr.caps.Policy, tool.Name())
+		description += taintNote(cr.caps.Policy, tool.Name()) + rulesNote(cr.caps.Policy, tool.Name())
 		schema := tool.InputSchema()
 		if t, ok := tool.(preflightTool); ok {
 			schema = t.inputSchemaFor(cr.caps)
@@ -340,6 +352,10 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	if g.Memory != nil && cr.caps.Memory {
 		registered[searchMemoryTool.Name] = nil // the gateway's own, in no policy
 		s.AddTool(searchMemoryTool, searchMemory(g.Memory, cr.run))
+	}
+	if g.Questions != nil && cr.caps.Conversation {
+		registered[askUserTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(askUserTool, askUser(g.Questions, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
@@ -413,32 +429,36 @@ func (g *CapabilityGateway) named(policy *api.AgentCapabilityPolicy, name string
 // not counted.
 func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.ToolHandler {
 	source := capabilitySource(tool)
-	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var handle mcp.ToolHandler
+	handle = func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		arrived := ctx
 		preflight, checked := tool.(preflightTool)
 		if checked {
 			if problem := preflight.validateInput(cr.caps, req.Params.Arguments); problem != nil {
 				return errorResult(problem.Error()), nil
 			}
 		}
-		mode, byTaint := agenttools.CallMode(cr.caps.Policy, tool.Name(), req.Params.Arguments, cr.caps.Taint != "")
-		reason := api.AgentRunApprovalReasonPolicy
-		if byTaint {
-			reason = api.AgentRunApprovalReasonTaint
+		decision, err := g.decide(ctx, cr, tool.Name(), req.Params.Arguments)
+		if err != nil {
+			g.Metrics.observe(source, CapabilityFailed, time.Now())
+			return nil, err
 		}
-		if mode == api.AgentCapabilityDeny {
+		if decision.Mode == api.AgentCapabilityDeny {
 			g.Metrics.observe(source, CapabilityDenied, time.Now())
-			g.record(ctx, cr.run, tool.Name(), CapabilityDenied)
-			return errorResult(taintRefusal(tool.Name(), cr.caps.Taint)), nil
+			return g.refuse(ctx, cr, tool.Name(), decision.CallDecision), nil
 		}
-		if mode == api.AgentCapabilityApprove {
+		if decision.Mode == api.AgentCapabilityApprove {
 			if checked {
 				if err := g.available(ctx, cr, preflight); err != nil {
 					return g.chargeFailedCall(ctx, cr, tool.Name(), time.Now(), err)
 				}
 			}
-			refused, approvalID, err := g.awaitApproval(ctx, cr, tool.Name(), reason, req.Params.Arguments)
+			refused, approvalID, err := g.awaitApproval(ctx, cr, tool.Name(), decision.CallDecision, req.Params.Arguments)
 			if err != nil || refused != nil {
 				return refused, err
+			}
+			if decision.use != nil {
+				decision.use.Approved = decision.use.Over
 			}
 			ctx = withRunToolApproval(ctx, approvalID)
 		}
@@ -472,8 +492,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			defer done()
 		}
 		budget := call.caps.Policy.ToolCallBudget(call.caps.Plan)
-		ok, err := g.Store.ReserveToolCall(reserveCtx, cr.run, budget,
-			agenttools.ReadsOnly(cr.caps.Policy, tool.Name(), req.Params.Arguments))
+		reserved, err := g.reserve(reserveCtx, cr, tool.Name(), budget, req.Params.Arguments, decision.use)
 		if err != nil {
 			g.Metrics.observe(source, CapabilityFailed, began)
 			if checked {
@@ -481,8 +500,14 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			}
 			return nil, fmt.Errorf("capability gateway: budget unavailable: %w", err)
 		}
-		if !ok {
+		switch reserved {
+		case CallOverBudget:
 			return g.budgetExhausted(ctx, cr, tool.Name(), budget, began), nil
+		case CallOverLimit:
+			// Another call took the room since this one was decided. The
+			// count never goes down, so deciding again finds it over: the call
+			// is refused, or a person is asked about it.
+			return handle(arrived, req)
 		}
 		callCtx, finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
 		text, isError, err := call.invoke(callCtx)
@@ -513,6 +538,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		}
 		return res, nil
 	}
+	return handle
 }
 
 // callCapabilityTool runs tool, with its picture when it has one.

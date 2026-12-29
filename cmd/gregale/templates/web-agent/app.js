@@ -6,16 +6,20 @@
 //   POST /slack/events, /discord/interactions, /mcp
 //                     the agent in other places (slack.js, discord.js, mcp.js)
 //   POST /v1/work     what the app sends to itself for them (work.js)
+//   POST /v1/cleanup  the daily cron that deletes old questions (questions.js)
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { createAnswer } from "./answer.js";
+import { abandon, carryOn } from "./approve.js";
 import { createDiscord } from "./discord.js";
+import { handoffTool } from "./handoff.js";
 import { clientAddress, gatewayHeaders, json, parseJSON, problem, readBody, visitorError } from "./http.js";
 import { limits, VisitorLimiter } from "./limits.js";
 import { runTurn, TurnError } from "./loop.js";
 import { createMCP } from "./mcp.js";
-import { PageToolError, pageResults, readPageTools } from "./page-tools.js";
+import { PageToolError, readPageTools } from "./page-tools.js";
+import { cleanupPath, createQuestions } from "./questions.js";
 import { createSlack } from "./slack.js";
 import { newConversation, openPending, openState, sealPending, sealState, userID, visitorID } from "./state.js";
 import { readUser, UserTokenError } from "./user.js";
@@ -48,9 +52,13 @@ export function frameAncestors(origins) {
   return ["'self'", "http://localhost:*", ...origins].join(" ");
 }
 
-export function createApp({ client, secret, userSecret, config, system, tools, pageOrigins = [], docs = [], slack, discord, gateway = false, limiter = new VisitorLimiter(), log = console, fetch = globalThis.fetch }) {
+export function createApp({ client, secret, userSecret, config, system, tools: ownTools, pageOrigins = [], docs = [], slack, discord, handoff, questions: storage, gateway = false, limiter = new VisitorLimiter(), log = console, fetch = globalThis.fetch }) {
   if (typeof secret !== "string" || secret.length < 32) throw new Error("AGENT_SECRET must have at least 32 characters");
   if (userSecret && userSecret.length < 32) throw new Error("AGENT_USER_SECRET must have at least 32 characters");
+  const questions = createQuestions(storage, { fetch, log });
+  // A tool of yours replaces one of ours with the same name, on the page too.
+  const toTeam = handoffTool({ ...handoff, botToken: slack?.botToken }, { name: config.name ?? "Assistant", fetch, log });
+  const tools = [...ownTools, ...[questions.tool, toTeam].filter((tool) => tool && !ownTools.some(({ name }) => name === tool.name))];
   const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; " +
     `frame-ancestors ${frameAncestors(config.allowed_origins ?? [])}`;
 
@@ -70,7 +78,7 @@ export function createApp({ client, secret, userSecret, config, system, tools, p
     let pageTools;
     try {
       if (body.user_token != null) user = readUser(userSecret, body.user_token);
-      pageTools = readPageTools(body.tools, tools);
+      pageTools = readPageTools(body.tools, ownTools);
     } catch (err) {
       if (err instanceof PageToolError) return refuse(400, "invalid_tools", err.message);
       if (!(err instanceof UserTokenError)) throw err;
@@ -87,23 +95,23 @@ export function createApp({ client, secret, userSecret, config, system, tools, p
     const pending = state.pending ? openPending(secret, state.id, state.pending) : null;
     delete state.pending;
     if (!step) {
-      if (pending) abandon(state, pending);
+      if (pending) await abandon(secret, state, pending);
       if (state.turns >= limits.turns || state.messages.reduce((n, m) => n + m.content.length, message.length) > limits.historyChars) {
         return refuse(409, "conversation_full", "This conversation is too long. Please start a new one.");
       }
     }
-    return { state, user, who, turn: step ? resume(pending, body.results) : begin(state, message, pageTools), step };
+    return { state, user, who, turn: step ? pending : begin(state, message, pageTools), step, sent: body.results };
   }
 
   function begin(state, message, pageTools) {
-    return { message, pageTools, messages: [...state.messages, { role: "user", content: message }], reply: "", calls: 0,
+    return { message, pageTools, messages: [...state.messages, { role: "user", content: message }], reply: "", calls: 0, at: Date.now(),
       trace: `${state.id}.${state.turns + 1}.${randomBytes(4).toString("hex")}` };
   }
 
   // promptFor returns what the model gets for this visitor. rev changes with a
   // deploy; the model refuses to continue its thinking under another prompt.
-  function promptFor(user) {
-    const offered = tools.filter((tool) => user || !tool.signedIn);
+  function promptFor(user, pageTools) {
+    const offered = tools.filter((tool) => (user || !tool.signedIn) && !pageTools.some(({ name }) => name === tool.name));
     const prompt = !user ? system : [{ type: "text", text: system }, { type: "text", text: signedInNote(user) }];
     const rev = createHash("sha256").update(JSON.stringify([config.model, prompt, offered])).digest("base64url").slice(0, 16);
     return { offered, prompt, rev };
@@ -112,8 +120,9 @@ export function createApp({ client, secret, userSecret, config, system, tools, p
   async function chat(req, res) {
     const opened = await open(req, res);
     if (!opened) return;
-    const { state, user, who, turn, step } = opened;
-    const { offered, prompt, rev } = promptFor(user);
+    const { state, user, who, step, sent } = opened;
+    let { turn } = opened;
+    const { offered, prompt, rev } = promptFor(user, turn.pageTools);
     if (step && turn.rev !== rev) return problem(res, 409, "agent_updated", "I was just updated. Please send your message again.");
     const leave = limiter.enter(who, step);
     if (!leave) return problem(res, 429, "too_many_messages", "You're sending messages too quickly. Please wait a minute.");
@@ -125,26 +134,39 @@ export function createApp({ client, secret, userSecret, config, system, tools, p
     // Starts the response at once and keeps it open while the model thinks.
     res.write(": ok\n\n");
     const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+    // hold returns the conversation with an answer that is not finished yet.
+    const hold = (rest) => {
+      const { message, pageTools, trace, at, did } = turn;
+      return sealState(secret, { ...state, at: Date.now(), pending: sealPending(secret, state.id, { message, pageTools, trace, at, did, rev, ...rest }) });
+    };
+    const conversation = [...state.messages, { role: "user", content: turn.message }];
     try {
+      if (step) {
+        turn = await carryOn(turn, sent, { secret, tools: offered, user, visitor: who, conversation, log });
+        // The model may fail now, but what was done stays known.
+        const { messages, reply, calls } = turn;
+        send("state", { state: hold({ messages, reply, calls, results: [], waiting: [] }) });
+      }
       const { reply, paused } = await runTurn({
-        client, model: config.model, system: prompt, tools: offered, pageTools: turn.pageTools, turn, user, signal: abort.signal, log,
+        client, model: config.model, system: prompt, tools: offered, pageTools: turn.pageTools, turn, user, conversation, signal: abort.signal, log,
         headers: gateway ? gatewayHeaders(config, who, turn.trace) : {},
         onText: (text) => send("text", { text }),
         onTool: (name) => send("tool", { name }),
       });
       if (paused) {
-        const { message, pageTools, trace } = turn;
-        const pending = sealPending(secret, state.id, { message, pageTools, trace, rev, ...paused });
-        const sealed = sealState(secret, { ...state, at: Date.now(), pending });
+        const sealed = hold(paused);
         // It comes back with the page's results, which need room too.
         if (sealed.length > limits.bodyBytes / 2) throw new TurnError("too_large", "This conversation is too long. Please start a new one.");
         send("page_tools", { state: sealed, calls: paused.waiting });
+        await questions.save({ state, turn, reply: paused.reply, user, partial: true });
         return;
       }
       const messages = [...state.messages, { role: "user", content: turn.message }, { role: "assistant", content: reply }];
       send("done", { state: sealState(secret, { ...state, at: Date.now(), turns: state.turns + 1, messages }) });
+      await questions.save({ state, turn, reply, user });
     } catch (err) {
       if (!abort.signal.aborted) send("error", visitorError(err, log));
+      await questions.save({ state, turn, reply: turn.reply, user, partial: true });
     } finally {
       clearInterval(ping);
       leave();
@@ -153,17 +175,17 @@ export function createApp({ client, secret, userSecret, config, system, tools, p
   }
 
   // Paths with a POST of their own. serve reads the body and answers.
-  const routes = { "/v1/chat": chat, ...otherPlaces() };
+  const routes = { "/v1/chat": chat, [cleanupPath]: questions.cleanup, ...otherPlaces() };
 
   function otherPlaces() {
-    const answer = createAnswer({ client, config, system, tools, gateway, limiter, log });
+    const answer = createAnswer({ client, config, system, tools: ownTools, gateway, limiter, log });
     const runners = {};
     const work = createWork({ secret, runners, log, fetch });
     const inSlack = createSlack({ ...slack, secret, answer, hand: work.hand, log, fetch });
     const inDiscord = createDiscord({ ...discord, secret, answer, hand: work.hand, fetch });
     Object.assign(runners, { slack: inSlack.reply, discord: inDiscord.reply });
     return { "/slack/events": inSlack.events, "/discord/interactions": inDiscord.interactions, [workPath]: work.serve,
-      ...(config.mcp && { "/mcp": createMCP({ config, docs, tools, secret, log }) }) };
+      ...(config.mcp && { "/mcp": createMCP({ config, docs, tools: ownTools, secret, log }) }) };
   }
 
   return createServer((req, res) => {
@@ -180,30 +202,13 @@ export function createApp({ client, secret, userSecret, config, system, tools, p
     }
     if (req.method !== "GET" && req.method !== "HEAD") return problem(res, 404, "not_found", "Not found.");
     if (path === "/healthz") return json(res, 200, { ok: true });
-    if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting, color: config.color, links: [...(config.allowed_origins ?? []), ...pageOrigins] });
+    if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting, color: config.color, notice: questions.notice, handoff: Boolean(toTeam), links: [...(config.allowed_origins ?? []), ...pageOrigins] });
     const asset = assets[path];
     if (!asset) return problem(res, 404, "not_found", "Not found.");
     res.writeHead(200, { "content-type": asset.type, "cache-control": "public, max-age=300", "content-security-policy": csp,
       "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
     res.end(req.method === "HEAD" ? undefined : asset.body);
   });
-}
-
-// resume puts the page's results next to those of the tools that ran here, in
-// the order the model asked for them.
-function resume({ results, waiting, messages, ...turn }, sent) {
-  const all = new Map([...results, ...pageResults(waiting, sent)].map((result) => [result.tool_use_id, result]));
-  const uses = messages.at(-1).content.filter((block) => block.type === "tool_use");
-  return { ...turn, messages: [...messages, { role: "user", content: uses.map((use) => all.get(use.id)) }] };
-}
-
-// abandon keeps what is known of an answer the visitor did not wait for. The
-// page may have done what was asked, and the model must not do it twice.
-function abandon(state, { message, reply, waiting }) {
-  const asked = waiting.map(({ name, input }) => `${name} ${JSON.stringify(input)}`).join("; ");
-  const note = `[This answer was interrupted after the page was asked to run: ${asked}. It is not known whether that finished.]`;
-  state.messages = [...state.messages, { role: "user", content: message }, { role: "assistant", content: reply ? `${reply}\n\n${note}` : note }];
-  state.turns++;
 }
 
 // signedInNote tells the model who it talks to. The user may have chosen the

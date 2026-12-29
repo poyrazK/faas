@@ -27,7 +27,7 @@ func TestOutboundRelayDisabledLevel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := outboundRelayTarget(func(k string) string { return tt.env[k] })
+			_, err := outboundRelayTarget(func(k string) string { return tt.env[k] }, slog.New(slog.DiscardHandler))
 			if err == nil {
 				t.Fatal("outboundRelayTarget succeeded, want an error")
 			}

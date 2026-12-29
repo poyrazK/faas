@@ -377,3 +377,37 @@ does not do today.
 3. The fee.
 4. Whether publishers may resell AI model output on their own provider keys;
    some providers restrict resale.
+
+## Amendment 1 (2026-12-27): hosted agents find and call services
+
+A hosted agent gets three tools: `gregale_market_search`,
+`gregale_market_call` and `gregale_market_result`. A person still enables each
+service and sets its monthly limit. The agent can only spend within it.
+
+- **No key.** apid knows the agent's organization from its thread, so the agent
+  holds no `market:call` key. Any hosted agent of the organization may call a
+  service the organization enabled, as with handoffs to paid agents.
+- **A paid call is a background job (§8).** apid reserves the highest price and
+  queues the call on the publisher's app with the market headers. The gateway
+  delivers it and settles it from the answer. apid still proxies nothing, and
+  the limit, ledger and refunds are the ones other calls have. The job runs
+  once, within 15 minutes.
+- **A retried tool call pays once.** The call ID comes from the thread and the
+  tool call's own ID. A retry waits for the job that is already stored, even if
+  the listing changed since. If none was stored and none can be, the
+  reservation is released.
+- **Long calls and answers.** The tool waits 20 seconds. After that the agent
+  reads the call with `gregale_market_result`, which also returns a long answer
+  in parts. An input is at most a tool call's size, so a large document goes as
+  a link.
+- **Routes only.** Agent listings are called with `gregale_handoff`. MCP
+  listings cannot be called by these tools yet; the tool says so.
+- **Edge rules do not apply.** As with other background jobs, the publisher's
+  JWT rules, traffic splits and rate limits at the edge are not run.
+- **Mission budgets.** A call from a mission's thread needs room for its highest
+  price in the mission's budget. That price counts from the moment the call is
+  admitted, so calls made in parallel cannot pass the budget together. Later
+  the call counts as what it reserved or charged, even if the agent never read
+  the answer.
+- **Release.** The tools are listed once any service was ever listed, and refuse
+  accounts outside the `service_marketplace` flag.

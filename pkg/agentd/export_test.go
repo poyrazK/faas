@@ -53,3 +53,13 @@ func (s *Sandboxes) SubscribeRequests(ctx context.Context) (serve func()) {
 
 // SetNow replaces the replica's clock.
 func (s *Sandboxes) SetNow(now func() time.Time) { s.now = now }
+
+// WriteVolumeUploadsOnce writes one volume's uploads (ADR-20261228053000 §3).
+func (s *Sandboxes) WriteVolumeUploadsOnce(ctx context.Context) (bool, error) {
+	return s.writeVolumeUploadsOnce(ctx)
+}
+
+// SweepLostDesktopRunFiles exposes sweepLostDesktopRunFiles.
+func SweepLostDesktopRunFiles(ctx context.Context, s *Sandboxes, store desktopRunFileStore) error {
+	return s.sweepLostDesktopRunFiles(ctx, store)
+}

@@ -2701,6 +2701,8 @@ type Querier interface {
 	ExecutionClaimNextForClass(ctx context.Context, db DBTX, arg ExecutionClaimNextForClassParams) (Execution, error)
 	ExecutionCountActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	ExecutionCountExtendedActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+	ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error)
 	ExecutionEnvironmentAdmission(ctx context.Context, db DBTX, arg ExecutionEnvironmentAdmissionParams) (ExecutionEnvironment, error)
 	ExecutionEnvironmentAppendDiagnostic(ctx context.Context, db DBTX, arg ExecutionEnvironmentAppendDiagnosticParams) (int64, error)
 	ExecutionEnvironmentClaim(ctx context.Context, db DBTX, arg ExecutionEnvironmentClaimParams) (ExecutionEnvironmentClaimRow, error)
@@ -5041,6 +5043,8 @@ type Querier interface {
 	LatestAppConfigRevision(ctx context.Context, db DBTX, arg LatestAppConfigRevisionParams) (AppConfigRevision, error)
 	// ADR-20261026163015: the newest anchor, or no row before the first.
 	LatestAuditLogAnchor(ctx context.Context, db DBTX) ([]AuditLogAnchor, error)
+	LatestBaseImageProducer(ctx context.Context, db DBTX, arg LatestBaseImageProducerParams) (BaseImageProducer, error)
+	LatestBaseImageScanID(ctx context.Context, db DBTX, arg LatestBaseImageScanIDParams) (pgtype.UUID, error)
 	// The newest build-only deployment of an app in a scope
 	// (ADR-20261209221722 amendment 2).
 	LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error)

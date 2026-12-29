@@ -971,6 +971,7 @@ type AgentConversation struct {
 	CustomerStarted        bool
 	CustomerFilesID        pgtype.UUID
 	OfferRevision          pgtype.Int4
+	AiBudgetMillicents     pgtype.Int8
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -979,6 +980,21 @@ type AgentConversationDraft struct {
 	CallID    pgtype.UUID
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Activity  string
+	Question  []byte
+}
+
+// ADR-20261224213000 amendment 6: files users sent in conversations; the contents are in the artifact store under object_key.
+type AgentConversationFile struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ConversationID pgtype.UUID
+	MessageSeq     pgtype.Int8
+	Name           string
+	Bytes          int64
+	Sha256         pgtype.Text
+	ObjectKey      string
+	CreatedAt      pgtype.Timestamptz
 }
 
 // ADR-20261224213000: the messages of a conversation and the replies its runs saved.
@@ -993,6 +1009,7 @@ type AgentConversationMessage struct {
 	RunID          pgtype.UUID
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+	Question       []byte
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
@@ -1004,6 +1021,7 @@ type AgentConversationToken struct {
 	MessagesLeft   int32
 	CreatedAt      pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
+	Files          bool
 }
 
 type AgentCustomerEmail struct {
@@ -1539,6 +1557,22 @@ type AgentMissionEvent struct {
 	Outside   bool
 }
 
+type AgentMissionFile struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	MissionID  pgtype.UUID
+	Number     int32
+	Name       string
+	Bytes      int64
+	Sha256     string
+	AuthorID   pgtype.UUID
+	Author     string
+	AuthorKind string
+	CreatedAt  pgtype.Timestamptz
+	ReadyAt    pgtype.Timestamptz
+	RemovedAt  pgtype.Timestamptz
+}
+
 type AgentMissionParkedCall struct {
 	ID              pgtype.UUID
 	MissionID       pgtype.UUID
@@ -1620,6 +1654,7 @@ type AgentMissionTask struct {
 	LeaseUntil    pgtype.Timestamptz
 	Result        []byte
 	FinishedAt    pgtype.Timestamptz
+	OutputFiles   []string
 }
 
 type AgentMissionTaskClaim struct {
@@ -1717,6 +1752,8 @@ type AgentMissionWork struct {
 	CreatedAt       pgtype.Timestamptz
 	CancelAttemptAt pgtype.Timestamptz
 	CancelledAt     pgtype.Timestamptz
+	MarketCallID    pgtype.UUID
+	MaxMillicents   int64
 }
 
 type AgentMissionWorker struct {
@@ -1885,6 +1922,39 @@ type AgentPostgresExport struct {
 	ToolCallID    string
 	RequestSha256 []byte
 	Receipt       []byte
+}
+
+// ADR-20261227160000 §3: prompts a model suggested for an agent, with how their tests ended. prompt is model text.
+type AgentPromptFix struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	AgentID           pgtype.UUID
+	ExplanationRunID  pgtype.UUID
+	GroupID           string
+	BaseVersion       int32
+	Prompt            string
+	Untrusted         bool
+	BudgetMillicents  int64
+	State             string
+	Detail            string
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
+	AppliedVersion    pgtype.Int4
+	DueAt             pgtype.Timestamptz
+	OpeningAt         pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+}
+
+type AgentPromptFixReplay struct {
+	FixID       pgtype.UUID
+	Position    int32
+	PastRunID   pgtype.UUID
+	ReplayRunID pgtype.UUID
+	Capped      bool
+	Verdict     string
+	Changes     int32
+	Detail      string
 }
 
 type AgentPublicPage struct {
@@ -2094,6 +2164,8 @@ type AgentRunApproval struct {
 	ReleasedAt pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).
 	Reason string
+	// ADR-20261228090000: what the rule or the limit that holds the call says; the version's author wrote it.
+	Detail string
 }
 
 // ADR-20261027090016 amendment 2: the seller's decision on an agent run approval, written once by apid; outboundd reads it.
@@ -2135,6 +2207,29 @@ type AgentRunCaller struct {
 	AccountID pgtype.UUID
 	TraceID   string
 	SpanID    string
+}
+
+// ADR-20261227160000 §2: the answer to a waiting call, written once by apid and removed when outboundd takes it.
+type AgentRunCallerAnswer struct {
+	CallID     pgtype.UUID
+	AccountID  pgtype.UUID
+	Content    string
+	IsError    bool
+	AnsweredAt pgtype.Timestamptz
+}
+
+// ADR-20261227160000 §2: calls of tools the account's own code runs, written by outboundd. arguments is untrusted agent text, kept only while the call waits.
+type AgentRunCallerCall struct {
+	ID        pgtype.UUID
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	Tool      string
+	Arguments string
+	Tainted   bool
+	Answered  bool
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	ClosedAt  pgtype.Timestamptz
 }
 
 // ADR-20261027090016 amendment 1: capability calls outboundd refused, by policy (denied), exhausted budget (budget) or a tool switched off (disabled).
@@ -2431,6 +2526,15 @@ type AgentRunTimeline struct {
 	ContentBytes int64
 	// ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.
 	ContentDropped int64
+}
+
+// ADR-20261228090000: a run's calls of each limited tool, and the sum of the argument its limit adds up.
+type AgentRunToolUsage struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	Tool      string
+	Calls     int32
+	Amount    pgtype.Numeric
 }
 
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).
@@ -23077,6 +23181,22 @@ type SandboxCliApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxConnector struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	TokenSha256 []byte
+	CreatedAt   pgtype.Timestamptz
+}
+
+type SandboxConnectorDial struct {
+	TicketSha256 []byte
+	ConnectorID  pgtype.UUID
+	SandboxID    pgtype.UUID
+	Service      string
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxCredentialSealAudit struct {
 	ID            int64
 	AccountID     pgtype.UUID
@@ -23145,6 +23265,12 @@ type SandboxDesktopRun struct {
 	SkipAnswer       bool
 	ReplayStopStep   pgtype.Int4
 	ReplayStopReason pgtype.Text
+	FilesMode        pgtype.Text
+	Ending           []byte
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       pgtype.Text
+	FilesDeletedAt   pgtype.Timestamptz
 }
 
 type SandboxDesktopRunStep struct {
@@ -23395,6 +23521,7 @@ type SandboxNamedVolume struct {
 	PrivateSessionID pgtype.UUID
 	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
 	ForkOfVolumeID pgtype.UUID
+	UnsavedWrites  bool
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -23501,6 +23628,46 @@ type SandboxPort struct {
 	AllowedIps []string
 }
 
+// ADR-20261225220552 wildcard certificates of sandbox preview domains; edgednsd is the only writer.
+type SandboxPreviewCertificate struct {
+	DomainID      pgtype.UUID
+	Ca            string
+	Failures      int32
+	LastError     string
+	AttemptedAt   pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	Sha256        pgtype.Text
+	ChainPem      pgtype.Text
+	KeySealed     []byte
+	KeyKid        pgtype.Text
+	NotBefore     pgtype.Timestamptz
+	NotAfter      pgtype.Timestamptz
+}
+
+// ADR-20261225220552 customer domains that serve sandbox previews, written by apid.
+type SandboxPreviewDomain struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Domain         string
+	ChallengeToken string
+	VerifiedAt     pgtype.Timestamptz
+	MissingSince   pgtype.Timestamptz
+	RoutingOk      bool
+	DelegationOk   bool
+	CheckedAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261225220552 chosen names of exposed sandbox ports, written by apid.
+type SandboxPreviewName struct {
+	DomainID  pgtype.UUID
+	Label     string
+	AccountID pgtype.UUID
+	SandboxID pgtype.UUID
+	Port      int32
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
 type SandboxPreviewPolicy struct {
 	AccountID  pgtype.UUID
@@ -23535,6 +23702,14 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+type SandboxPrivateService struct {
+	SandboxID              pgtype.UUID
+	ConnectorID            pgtype.UUID
+	Service                string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 type SandboxRegistryCredentialSealAudit struct {
@@ -23703,6 +23878,8 @@ type SandboxSession struct {
 	Name                  pgtype.Text
 	ExpiringAt            pgtype.Timestamptz
 	ExpiringReason        pgtype.Text
+	// ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan's.
+	PausedRetentionSec pgtype.Int8
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -24052,6 +24229,27 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+// ADR-20261228053000 §3: a file uploaded to a named sandbox volume, until agentd has it written into a version.
+type SandboxVolumeUpload struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	VolumeID        pgtype.UUID
+	Path            string
+	Mode            int32
+	SizeBytes       int64
+	Sha256          string
+	State           string
+	Seq             int64
+	Attempts        int32
+	ClaimedUntil    pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
+	VersionID       pgtype.UUID
+	TriedVersionIds []pgtype.UUID
+	Error           string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 // ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.

@@ -43,6 +43,11 @@ const (
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
+	// CodeAgentRunToolCallNotFound: the run has no such call of a caller
+	// tool; CodeAgentRunToolCallClosed: nothing waits for its answer any
+	// more (ADR-20261227160000 §2).
+	CodeAgentRunToolCallNotFound = "agent_run_tool_call_not_found"
+	CodeAgentRunToolCallClosed   = "agent_run_tool_call_closed"
 	// CodeAgentRunNotFinished: the run has no outputs until it finishes.
 	CodeAgentRunNotFinished = "agent_run_not_finished"
 	// CodeAgentRunWorkspaceUnavailable: the run to continue left no
@@ -112,6 +117,9 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentPromptFixUnavailable: there is no prompt to test, or the fix
+	// cannot be applied (ADR-20261227160000 §3).
+	CodeAgentPromptFixUnavailable = "agent_prompt_fix_unavailable"
 	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
 	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
 	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
@@ -264,6 +272,10 @@ type AgentVersionSpec struct {
 // remembers. No policy names it: a version with memory has it.
 const AgentCapabilitySearchMemory = "gregale_search_memory"
 
+// AgentCapabilityAskUser is the gateway's tool with which a conversation's
+// turn asks its user. No policy names it: only turns have it.
+const AgentCapabilityAskUser = "gregale_ask_user"
+
 // AgentMemory names the model that reads a succeeded run's recorded content
 // for facts to keep. Provider is a key of the version's integrations and may
 // be left out when there is one; the call runs on, and is billed to, that
@@ -406,6 +418,17 @@ type AgentCapabilityPolicy struct {
 	TaintMode string                  `json:"taint_mode,omitempty"`
 	Web       json.RawMessage         `json:"web,omitempty"`
 	Data      *AgentCapabilityData    `json:"data,omitempty"`
+	// CallerTools are the tools the account's own code runs
+	// (ADR-20261227160000 §2).
+	CallerTools []AgentCallerTool `json:"caller_tools,omitempty"`
+	// Rules decide a call from its arguments, and Limits bound a tool's use
+	// in one run (ADR-20261228090000).
+	Rules  []AgentToolRule  `json:"rules,omitempty"`
+	Limits []AgentToolLimit `json:"limits,omitempty"`
+	// Unattended: nobody can decide, as in a test run, so a call that a rule
+	// or a limit would hold is refused. The platform sets it; a version that
+	// carries it is refused.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -454,6 +477,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		}
 	}
 	if _, t, ok := p.ConnectionTool(tool); ok {
+		return t.EffectiveMode()
+	}
+	if t, ok := p.CallerTool(tool); ok {
 		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny
@@ -541,6 +567,10 @@ const (
 	// run is tainted and the call acts.
 	AgentRunApprovalReasonPolicy = "policy"
 	AgentRunApprovalReasonTaint  = "taint"
+	// A rule on the call's arguments, or the tool's limit for one run
+	// (ADR-20261228090000).
+	AgentRunApprovalReasonRule  = "rule"
+	AgentRunApprovalReasonLimit = "limit"
 )
 
 // What taints a run before any tool does (amendment 5): input the seller
@@ -560,8 +590,10 @@ type AgentRunApproval struct {
 	ArgumentsSummary string `json:"arguments_summary"`
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
-	// Reason is why the call waits: policy or taint.
+	// Reason is why the call waits: policy, taint, rule or limit. Detail is
+	// what the rule or the limit says.
 	Reason    string     `json:"reason,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
 	State     string     `json:"state"`
 	Note      string     `json:"note,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -593,6 +625,7 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
 	Reason              string `json:"reason,omitempty"`
+	Detail              string `json:"detail,omitempty"`
 	// Approver is customer when the run's tenant may decide the call too.
 	Approver  string    `json:"approver,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -833,6 +866,10 @@ type AgentRun struct {
 	// its usage is its members' and its outputs are the winner's.
 	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
 	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// InputUntrusted: the run started with text an outsider may have written,
+	// or on a pull request or issue, so it was tainted before its first call;
+	// only reading one run sets it.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -964,7 +1001,7 @@ type AgentRunList struct {
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
 	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
-		limit == "IssueFixesPerDay" ||
+		limit == "IssueFixesPerDay" || limit == "AgentPromptFixesPerDay" ||
 		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
@@ -987,6 +1024,7 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 	"AgentRunsPerDay":              {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
 	"AgentRunRAMMBMax":             {allows: "%d MB of memory for a sandbox or agent run"},
 	"AgentRunTimeoutMaxSec":        {allows: "an agent run of %d seconds"},
+	"AgentPromptFixesPerDay":       {allows: "%d tested prompt fixes a day", feature: "prompt fixes", held: "%d were tested today"},
 	"AgentsPerAccount":             {allows: "%d agents", feature: "agents"},
 	"SandboxMaxLifetimeSec":        {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
 	"SandboxPersistentMax":         {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},

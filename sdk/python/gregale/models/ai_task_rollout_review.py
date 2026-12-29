@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.ai_task_report import AITaskReport
     from ..models.ai_task_rollout import AITaskRollout
@@ -30,6 +32,11 @@ class AITaskRolloutReview:
     control_fallback_percent: float
     candidate_fallback_percent: float
     targets: list[AITaskRolloutReviewTargetsItem]
+    control_lost_tasks: int | Unset = UNSET
+    """Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left
+    out of the report; above that they stay in it and block a promotion with incomplete_spend."""
+    candidate_lost_tasks: int | Unset = UNSET
+    """The same count for the candidate."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +59,10 @@ class AITaskRolloutReview:
             targets_item = targets_item_data.to_dict()
             targets.append(targets_item)
 
+        control_lost_tasks = self.control_lost_tasks
+
+        candidate_lost_tasks = self.candidate_lost_tasks
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -66,6 +77,10 @@ class AITaskRolloutReview:
                 "targets": targets,
             }
         )
+        if control_lost_tasks is not UNSET:
+            field_dict["control_lost_tasks"] = control_lost_tasks
+        if candidate_lost_tasks is not UNSET:
+            field_dict["candidate_lost_tasks"] = candidate_lost_tasks
 
         return field_dict
 
@@ -97,6 +112,10 @@ class AITaskRolloutReview:
 
             targets.append(targets_item)
 
+        control_lost_tasks = d.pop("control_lost_tasks", UNSET)
+
+        candidate_lost_tasks = d.pop("candidate_lost_tasks", UNSET)
+
         ai_task_rollout_review = cls(
             rollout=rollout,
             report=report,
@@ -106,6 +125,8 @@ class AITaskRolloutReview:
             control_fallback_percent=control_fallback_percent,
             candidate_fallback_percent=candidate_fallback_percent,
             targets=targets,
+            control_lost_tasks=control_lost_tasks,
+            candidate_lost_tasks=candidate_lost_tasks,
         )
 
         ai_task_rollout_review.additional_properties = d

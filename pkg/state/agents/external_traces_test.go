@@ -21,7 +21,7 @@ const (
 	trace3 = "4bf92f3577b34da6a3ce929d0e0e4733"
 )
 
-var plenty = agents.ExternalTraceLimits{Spans: 1000, ContentBytes: 1000}
+var ampleTraceLimits = agents.ExternalTraceLimits{Spans: 1000, ContentBytes: 1000}
 
 func outsideSpan(trace string, id int, parent string, at time.Time, change func(*intake.Span)) intake.Span {
 	s := intake.Span{TraceID: trace, ID: fmt.Sprintf("%016x", id), ParentID: parent, Name: "step", Kind: intake.KindStep, Service: "shop", Start: at, End: at.Add(time.Second)}
@@ -55,7 +55,7 @@ func TestExternalTraces(t *testing.T) {
 			s.Kind, s.Tool, s.Failed, s.ErrorType = intake.KindTool, "search", true, "Timeout"
 		}),
 	}
-	if res := add(plenty, children...); res.Stored != 2 || res.MonthSpans != 2 {
+	if res := add(ampleTraceLimits, children...); res.Stored != 2 || res.MonthSpans != 2 {
 		t.Fatalf("first export %+v", res)
 	}
 	got, spans, err := s.ExternalTrace(ctx, account, trace1)
@@ -66,7 +66,7 @@ func TestExternalTraces(t *testing.T) {
 	rootSpan := outsideSpan(trace1, 1, "", at, func(s *intake.Span) {
 		s.Kind, s.Agent, s.Name, s.End = intake.KindAgent, "triage", "invoke triage", at.Add(5*time.Second)
 	})
-	if res := add(plenty, append(children, rootSpan, rootSpan)...); res.Stored != 1 || res.MonthSpans != 3 {
+	if res := add(ampleTraceLimits, append(children, rootSpan, rootSpan)...); res.Stored != 1 || res.MonthSpans != 3 {
 		t.Fatalf("second export %+v", res)
 	}
 	got, spans, err = s.ExternalTrace(ctx, account, trace1)
@@ -93,7 +93,7 @@ func TestExternalTraces(t *testing.T) {
 		t.Errorf("account %+v, %v", a, err)
 	}
 
-	add(plenty, outsideSpan(trace2, 1, "", at, func(s *intake.Span) { s.Failed = true }))
+	add(ampleTraceLimits, outsideSpan(trace2, 1, "", at, func(s *intake.Span) { s.Failed = true }))
 	failed := true
 	for name, tc := range map[string]struct {
 		account string
@@ -181,7 +181,7 @@ func TestExternalTraceContent(t *testing.T) {
 	if err := s.SetExternalTraceContent(ctx, account, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddExternalSpans(ctx, account, []intake.Span{text(trace3, "x")}, plenty); err != nil {
+	if _, err := s.AddExternalSpans(ctx, account, []intake.Span{text(trace3, "x")}, ampleTraceLimits); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ExternalSpanContent(ctx, account, trace3, id); !errors.Is(err, agents.ErrNotFound) {
@@ -206,7 +206,7 @@ func TestExternalTraceContent(t *testing.T) {
 	if a, err := s.ExternalTraceAccount(ctx, account); err != nil || a.Spans != 0 || a.ContentBytes != 0 {
 		t.Errorf("account in a new month %+v, %v", a, err)
 	}
-	if res, err := s.AddExternalSpans(ctx, account, []intake.Span{text(trace2, "x")}, plenty); err != nil || res.MonthSpans != 1 {
+	if res, err := s.AddExternalSpans(ctx, account, []intake.Span{text(trace2, "x")}, ampleTraceLimits); err != nil || res.MonthSpans != 1 {
 		t.Errorf("first export of a month %+v, %v", res, err)
 	}
 }

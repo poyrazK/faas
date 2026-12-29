@@ -25,6 +25,10 @@ The presets are already configured to use it. Your own harness reads the
 same variable. A run is offered only the tools its policy allows, and only
 those Gregale has switched on for your account.
 
+A turn of a [conversation](agent-conversations.md#when-the-agent-asks-a-question)
+also has `gregale_ask_user`, which asks the user a question. You do not name it in
+the policy, and it does not count against `tool_calls`.
+
 ## The default for presets
 
 A new preset agent whose first version has no `capability_policy` gets the
@@ -72,6 +76,55 @@ Give each tool a mode:
 }
 ```
 
+## Decide by a call's arguments
+
+A rule changes a tool's mode for the calls whose arguments match. This agent refunds
+up to $50 alone, asks you up to $500, and never goes above that. In one run it
+refunds at most $200 in total.
+
+```json
+"capability_policy": {
+  "caller_tools": [{"name": "refund", "description": "Refunds an order.", "mode": "approve"}],
+  "rules": [
+    {"tool": "refund", "when": [{"argument": "amount", "op": "at_most", "value": 50}], "mode": "allow"},
+    {"tool": "refund", "when": [{"argument": "amount", "op": "more_than", "value": 500}], "mode": "deny",
+     "reason": "refunds over $500 are made by hand"}
+  ],
+  "limits": [{"tool": "refund", "sum": {"argument": "amount", "max": 200}, "over": "approve"}]
+}
+```
+
+- **Conditions.** All conditions of a rule must match. `op` is `equals`, `not_equals`,
+  `in`, `not_in`, `less_than`, `at_most`, `more_than`, `at_least`, `starts_with`,
+  `ends_with`, `contains` or `present`. Text must match exactly, including upper and
+  lower case. Write `customer.country` for an argument inside another one.
+- **Several rules.** The strictest matching rule decides. If none matches, the tool
+  keeps its own mode.
+- **Lists.** When the argument is a list, an `allow` rule needs every entry to match.
+  Other rules need one.
+- **Calls that cannot be checked.** If the argument is missing or is not what the rule
+  expects, the call waits for your approval.
+- **Limits.** `calls` bounds the number of calls in one run, and `sum` the total of one
+  number argument. A call past the limit is refused, or waits for you with
+  `"over": "approve"`. A call counts even if the tool then fails. A rewound or
+  continued run counts from zero.
+
+Do not use `starts_with` on an address without its host's end: `https://shop.example`
+also matches `https://shop.example.evil.com`. Write `https://shop.example/`.
+
+Try your rules before you deploy them:
+
+```sh
+gregale agent rule check support --tool refund --args '{"amount": 70}'
+gregale agent rule check support --runs 20
+```
+
+The second command shows what the rules in your `gregale.yaml` would have done with the
+calls of the last 20 runs. It can check a call only if the run recorded its arguments
+(`record_content`). After a call without them, it cannot tell whether a `sum` was passed.
+
+In a test case or a replay nobody can approve, so a call that would wait is refused.
+
 ## After a run reads outside content
 
 A web page can contain instructions aimed at your agent. Once a run has read
@@ -98,10 +151,62 @@ Two policy fields change this:
   call.
 
 An approval's `reason` says why it waits: `policy` for a tool in `approve`
-mode, `taint` for this rule.
+mode, `taint` for this rule, and `rule` or `limit` when a
+[rule or limit](#decide-by-a-calls-arguments) holds the call; `detail` then says which.
+A rule that allows a call does not lift the hold described here.
 
 This limits what an injected instruction can do. It does not detect one, and
 a run can still put data in the address of a page it opens.
+
+## Let your own code answer a tool
+
+A `caller_tools` entry is a tool that your code runs, so it needs no MCP server:
+
+```json
+"capability_policy": {
+  "caller_tools": [{
+    "name": "find_order",
+    "description": "Finds an order by its number.",
+    "input_schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}},
+    "read_only": true,
+    "timeout_sec": 60
+  }]
+}
+```
+
+When the agent calls it, the run waits and Gregale sends the signed webhook
+`agent_run.tool_call_requested` to your account webhooks that listen for it:
+
+```json
+{"call_id": "CALL_ID", "run_id": "RUN_ID", "agent_id": "AGENT_ID", "tool": "find_order",
+ "arguments": {"id": 7}, "tainted": false, "expires_at": "2026-12-27T12:05:00Z"}
+```
+
+Post the answer once:
+
+```sh
+curl -X POST "$API/v1/agent-runs/RUN_ID/tool-calls/CALL_ID" \
+  -H "Authorization: Bearer $TOKEN" -d '{"content": "Order 7 has shipped."}'
+```
+
+Send `"is_error": true` when the call failed; the agent reads `content` as the reason.
+If your code has no public address, poll `GET /v1/agent-tool-calls`, which lists every
+call that waits.
+
+- **Check the arguments.** The agent chose them, and content it read can have misled
+  it. `tainted` is true when the run has read outside content.
+- **Expect a call twice.** A webhook can arrive more than once. Use `call_id` to act
+  once. A second answer gets `409 agent_run_tool_call_closed`.
+- **Answer in time.** A call waits 5 minutes, or `timeout_sec` up to 30 minutes, and
+  never past the run's deadline. After that the agent is told that nobody answered.
+- **Sizes.** Arguments take up to 64 KiB. Above 16 KiB the webhook has
+  `arguments_omitted`, and you read them from the API. An answer takes up to 256 KiB.
+- **What is kept.** Gregale removes the arguments and the answer when the call ends. A
+  webhook attempt after that has `arguments_omitted`.
+
+A tool that is not `read_only` can act, so it waits for your approval after the run has
+read outside content. Its results count as outside content unless you set `trusted`.
+Set `mode` to `approve` to approve every call. A run has at most 16 calls waiting.
 
 ## Approve a call
 
@@ -645,6 +750,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
+| Rules and limits per version (`AgentPolicyToolRulesMax`) | 0 | 64 | 64 | 64 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
@@ -682,12 +788,39 @@ to 5 of the group's runs and the prompt they used. It has no tools. It uses your
 OpenAI or Anthropic integration, up to $0.50 of model spend, and counts as an agent run.
 
 The answer has a cause, its evidence and a confidence, and a new prompt when a prompt
-change can fix the failure. Nothing applies that prompt: review it and release it
-yourself. The run reads what the failed runs read and wrote only if their version sets
+change can fix the failure. Nothing applies that prompt by itself. The run reads what the failed runs read and wrote only if their version sets
 `record_content`; otherwise `metadata_only` is true and the answer rests on outcomes
 and tool names. `untrusted_samples` is true when one of the runs read outside content,
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
+
+### Test the suggested prompt
+
+`gregale agent failure fix create <agent> <group> --wait`, or `POST
+/v1/agents/{agent}/failures/{group}/fixes`, runs up to 5 of the failed runs and up to
+5 recent successful ones again with the new prompt. Runs that failed for a reason no
+prompt changes, such as a delivery, are left out. These replays can only use tools
+that read, and they deliver nothing. A replay reads the web and your data as they are
+now, not as they were.
+
+The replays use your own model integration and count as agent runs. Together they stop
+at $2 of model spend; `--budget` or `budget_millicents` changes that, up to $20.
+
+A prompt that fixes more runs than it breaks goes on:
+
+- when an app's `gregale.yaml` manages the agent, Gregale opens a draft pull request
+  that changes the prompt file on the production branch, with the test results;
+- otherwise the fix waits, and `gregale agent failure fix apply <agent> <fix>` makes it
+  the agent's next version.
+
+`gregale agent failure fix list <agent>` shows each replayed run's result. `changed`
+means that a successful run succeeded again with another result: compare the two runs
+before you accept the prompt. A fix ends as `rejected` when the prompt did not help,
+and as `failed`, with the reason, when it could not be tested or proposed.
+
+Over MCP, an agent reads the groups with `gregale_list_agent_failures` and
+`gregale_get_agent_failure`. `gregale_plan_agent_improvement` prepares an explanation, a
+test or the switch to a tested prompt, and `gregale_apply_reviewed_change` runs it.
 
 ## Remember between runs
 
@@ -720,6 +853,9 @@ until you accept them:
 | `PATCH /v1/agents/{agent}/memories/{memory}` | `{"state": "active"}` accepts a fact and `{"text": "..."}` edits it. |
 | `DELETE /v1/agents/{agent}/memories/{memory}` | Forgets or rejects one fact. |
 | `DELETE /v1/agents/{agent}/memories?tenant=TENANT` | Forgets everything about one tenant. |
+
+From the command line, use `gregale agent memory list`, `accept`, `update`, `delete`
+and `clear`. An agent you connect over MCP can list facts, but cannot accept them.
 
 A fact is deleted after 180 days if no run confirms it again, and after 30 days
 if you never decide on it. An agent keeps 100 (Hobby), 500 (Pro) or 1,000 (Scale)

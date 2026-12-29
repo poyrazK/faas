@@ -343,13 +343,29 @@
     mode: "0644"
   notify: restart faas-apid
 
-- name: control_plane_service — stop development relay when disabled
+- name: control_plane_service — stop the relay when nothing uses it
   ansible.builtin.systemd_service:
     name: faas-bridged.service
     enabled: false
     state: stopped
     daemon_reload: true
-  when: not (faas_dev_bridge_enabled | bool)
+  when: not (faas_dev_bridge_enabled | bool or faas_sandbox_connectors | default(false) | bool)
+
+# The handler only restarts a running relay. Enabled here, it starts now if the
+# release on disk has the binary, or on that release's activation or boot.
+- name: control_plane_service — check for the relay binary
+  ansible.builtin.stat:
+    path: /opt/faas/current/bin/bridged
+  register: faas_bridged_binary
+  when: faas_sandbox_connectors | default(false) | bool
+
+- name: control_plane_service — start the relay for sandbox connectors (ADR-20261226073706)
+  ansible.builtin.systemd_service:
+    name: faas-bridged.service
+    enabled: true
+    state: "{{ 'started' if faas_bridged_binary.stat.exists else omit }}"
+    daemon_reload: true
+  when: faas_sandbox_connectors | default(false) | bool and not (faas_join_defer_service_handlers | default(false) | bool)
 
 # Tier A7 PR-D — pre-create /run/faas with the canonical
 # root:faas 0775 ownership before any faas-*.service unit starts.

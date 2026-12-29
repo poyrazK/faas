@@ -12,7 +12,15 @@ StartLimitIntervalSec=60s
 StartLimitBurst=5
 
 [Service]
+# A reload hands the proxy to a new generation (ADR-1736): the successor takes
+# the sockets and the registrations, and the old one finishes its connections.
+# Type stays simple so an agentproxyd from before the hand-off, which never
+# reports ready, still starts under this unit after a rollback.
 Type=simple
+NotifyAccess=main
+RuntimeDirectory=faas-agentproxyd
+RuntimeDirectoryMode=0700
+OOMPolicy=continue
 User=faas-agentproxyd
 Group=faas-agentproxyd
 NetworkNamespacePath=/run/netns/{{ faas_agent_egress_node_netns }}
@@ -39,7 +47,7 @@ ExecStart=/opt/faas/current/bin/agentproxyd \
   -registration-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_registration_port }} \
   -metrics-listen {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}:9473 \
   -blocklist /etc/faas-agentproxyd/blocklist.txt
-ExecReload=/bin/kill -HUP $MAINPID
+ExecReload=/bin/kill -USR2 $MAINPID
 # The connection log (ADR-20261117185346 §5): read it with
 # journalctl --namespace=agentproxyd.
 LogNamespace=agentproxyd

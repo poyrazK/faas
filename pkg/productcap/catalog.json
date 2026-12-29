@@ -116,18 +116,25 @@
       "id": "agent-insights",
       "name": "Agent failure explanations",
       "category": "runtime",
-      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, and suggest a prompt to review.",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, suggest a better prompt, test it on past runs, and open a draft pull request with it.",
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
       "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
       "parent": "agents",
       "routes": [
-        "/v1/agents/{}/failures/{}/explanations"
+        "/v1/agents/{}/failures/{}/explanations",
+        "/v1/agents/{}/failures/{}/fixes",
+        "/v1/agents/{}/fixes",
+        "/v1/agents/{}/fixes/{}",
+        "/v1/agents/{}/fixes/{}/apply"
       ],
       "cli": [
         "agents failures-explain",
-        "agents failures-explanations"
+        "agents failures-explanations",
+        "agents failures-fix",
+        "agents failures-fixes",
+        "agents failures-fix-apply"
       ]
     },
     {
@@ -186,6 +193,7 @@
         "/v1/agent-runs",
         "/v1/agent-score",
         "/v1/agent-telemetry",
+        "/v1/agent-tool-calls",
         "/v1/agent-tools",
         "/v1/agent-trace-settings",
         "/v1/agent-trace-stats",
@@ -197,6 +205,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-connectors",
         "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
@@ -211,6 +220,7 @@
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
+        "/v1/sandbox-preview-domains",
         "/v1/sandbox-preview-policy",
         "/dashboard/agent-mcp",
         "/v1/a2a",
@@ -230,11 +240,13 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-connector",
         "sandbox-desktop",
         "sandbox-dev",
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-preview-domains",
         "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
