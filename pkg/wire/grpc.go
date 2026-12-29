@@ -38,8 +38,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -157,6 +159,16 @@ func NormalizeLegacyTarget(raw string) (string, error) {
 // should migrate to DialContext for explicit context wiring.
 func Dial(ctx context.Context, target string, tlsCfg *tls.Config) (*grpc.ClientConn, error) {
 	return DialContext(ctx, target, tlsCfg)
+}
+
+// FastReconnect keeps reconnect attempts at most a second apart. gRPC's
+// default backoff grows to two minutes, and calls made meanwhile fail without
+// trying the peer, so an outage outlasts the peer's return by up to that long.
+func FastReconnect() grpc.DialOption {
+	return grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff:           backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
+		MinConnectTimeout: 5 * time.Second,
+	})
 }
 
 // DialContext is the context-aware counterpart of Dial. It is provided as

@@ -52,7 +52,7 @@ func NewDatabasePeerDialer(certPath, keyPath, caPath string) (DatabasePeerDialer
 		if err != nil {
 			return nil, err
 		}
-		return overlay.Dial(ctx, overlay.New(target), tlsCfg)
+		return overlay.Dial(ctx, overlay.New(target), tlsCfg, wire.FastReconnect())
 	}, nil
 }
 

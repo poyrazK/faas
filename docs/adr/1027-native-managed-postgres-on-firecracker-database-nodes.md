@@ -2662,3 +2662,22 @@ idle timeout for it to park.
 Still not offered on native: **live queries and data pipelines**. They need
 logical replication, which database VMs do not enable (`wal_level`) and
 pgproxyd does not carry.
+
+## Amendment: findings from the full-stack rehearsal (2026-12-29)
+
+The branch ran on a node installed by `database_node.yml`, with real apid,
+schedd and pgproxyd and customers' calls going through the public API.
+
+- **Idle default.** `idle_timeout` now defaults to 120 s, the suspend timeout
+  the API reports, instead of five minutes. pgproxyd holds a pooled server
+  for up to a minute more, so a database parks about three minutes after its
+  last query. The five-minute default kept a database with 300 s table-change
+  polling awake for good, although the docs say that interval lets it sleep.
+- **Reconnecting.** Connections between schedd, vmmd, pgproxyd and apid for
+  databases retry at most a second apart (`wire.FastReconnect`). gRPC's
+  default backoff grows to two minutes, and calls made meanwhile fail without
+  trying the peer: after a 45 s vmmd outage a database stayed down another
+  29 s. It is now back within 3 s.
+
+Known gaps: a customer cannot change a native database's suspend timeout, and
+the activity report shows no starts for native databases.

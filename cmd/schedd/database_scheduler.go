@@ -21,7 +21,7 @@ import (
 // DatabaseSchedulerConfig enables schedd's database scheduler (ADR-1027):
 //
 //	[database_scheduler]
-//	idle_timeout = "5m"
+//	idle_timeout = "2m"
 //	wake_queue_wait = "30s"
 //	evict_idle_after = "2m"
 //	drill_every = "24h"

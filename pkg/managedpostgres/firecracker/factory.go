@@ -86,7 +86,7 @@ func newFromBackend(pool *pgxpool.Pool, backend managedpostgres.BackendConfig, g
 	if err != nil {
 		return nil, err
 	}
-	conn, err := overlay.Dial(context.Background(), overlay.New(target), tlsCfg)
+	conn, err := overlay.Dial(context.Background(), overlay.New(target), tlsCfg, wire.FastReconnect())
 	if err != nil {
 		return nil, fmt.Errorf("firecracker: dial schedd: %w", err)
 	}

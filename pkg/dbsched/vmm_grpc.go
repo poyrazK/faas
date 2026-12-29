@@ -55,7 +55,7 @@ func NodeCN(id string) string {
 // tlsCfg is schedd's vmmd client mTLS config; nil suits unix sockets.
 func NewGRPCVMM(tlsCfg *tls.Config) *GRPCVMM {
 	return NewGRPCVMMWithDial(tlsCfg, func(ctx context.Context, target string, tlsCfg *tls.Config) (*grpc.ClientConn, error) {
-		return overlay.Dial(ctx, overlay.New(target), tlsCfg)
+		return overlay.Dial(ctx, overlay.New(target), tlsCfg, wire.FastReconnect())
 	})
 }
 

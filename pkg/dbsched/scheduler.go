@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dbguest"
 )
 
@@ -139,7 +140,8 @@ const (
 
 // Config tunes the scheduler.
 type Config struct {
-	// IdleTimeout parks a running database with no recorded activity.
+	// IdleTimeout parks a running database with no recorded activity. The
+	// default is the suspend timeout the API reports to customers.
 	IdleTimeout time.Duration
 	// ReadyTimeout bounds a boot until PostgreSQL accepts connections.
 	ReadyTimeout time.Duration
@@ -311,7 +313,7 @@ func (e *nodeEvents) signal(node string) {
 // New builds a Scheduler with defaults for zero Config fields.
 func New(store Store, vmm VMM, cfg Config, log *slog.Logger) *Scheduler {
 	if cfg.IdleTimeout <= 0 {
-		cfg.IdleTimeout = 5 * time.Minute
+		cfg.IdleTimeout = api.ManagedPostgresSuspendTimeoutDefaultSeconds * time.Second
 	}
 	if cfg.ReadyTimeout <= 0 {
 		cfg.ReadyTimeout = time.Minute
