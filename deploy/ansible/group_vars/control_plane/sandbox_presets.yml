@@ -91,6 +91,10 @@ faas_sandbox_desktop_run_wait_steps: true
 # Turn it on once agentd, outboundd and every agent-run node's vmmd run a
 # release with it (docs/runbooks/SandboxSessionsSwitchOn.md §7).
 faas_sandbox_desktop_run_files: false
+# ADR-20261215080439 amendment 10: desktop runs from a list of inputs or by
+# cron (FAAS_SANDBOX_DESKTOP_BATCHES on apid). Renders on only while runs are
+# served. Off until every apid runs a release that has them.
+faas_sandbox_desktop_batches: false
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

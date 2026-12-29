@@ -7827,7 +7827,7 @@ Delete a profile; refused while a live session holds it
 
 Give a model a goal on a desktop and print its answer
 
-`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [--output-dir <DIR>] [<sandbox-id>]`
+`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [--file <PATH>] [--no-wait] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--output-dir <DIR>] [<sandbox-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7836,21 +7836,23 @@ Give a model a goal on a desktop and print its answer
 | `--model <MODEL>` | the model, one that takes the computer toolset (such as claude-sonnet-5-5) |  |
 | `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer) |  |
 | `--max-steps <N>` | the model turns the run may take, 1-100 (default 40) |  |
-| `--no-wait` | print the queued run and return |  |
 | `--resolution <WxH>` | the new desktop&#39;s screen (default 1024x768) |  |
 | `--profile <NAME>` | start the new desktop from this saved desktop profile |  |
 | `--profile-mode <MODE>` | read_write (default) or read_only |  |
 | `--network <MODE>` | the new desktop&#39;s network: web (default) or none |  |
 | `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a login the run may type and never sees, from a secret group (repeatable) |  |
-| `--type-credential-value <NAME=ENV@SITES[:totp]>` | the same, from the local variable ENV (repeatable) |  |
 | `--record` | record the new desktop |  |
 | `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
 | `--label <K=V>` | label for the new desktop (repeatable) |  |
+| `--file <PATH>` | a file or directory to put in the new desktop&#39;s /workspace (repeatable) |  |
+| `--no-wait` | print the queued run and return |  |
+| `--type-credential-value <NAME=ENV@SITES[:totp]>` | a login the run may type and never sees, from the local variable ENV (repeatable) |  |
 | `--output-dir <DIR>` | save the files the run leaves in this directory |  |
 
 Examples:
 
 ```sh
+gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Enter each order of orders.csv in crm.example.com" --file ./orders.csv
 gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export the leads as CSV" --output-dir ./leads
 gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Open example.com and tell me the page's heading"
 gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export last month's leads as CSV to ~/Downloads"
@@ -7897,6 +7899,138 @@ Save the files a run that opened its own desktop left, for 7 days after it ends
 End an active run
 
 `gregale sandbox desktop runs cancel <sandbox-id> <run-id>`
+
+#### sandbox desktop batches
+
+Create, list, get or cancel batches: one desktop run for each input, or save their files
+
+`gregale sandbox desktop batches <create|list|get|download|cancel>`
+
+##### sandbox desktop batches create
+
+Start a run for each object of --inputs
+
+`gregale sandbox desktop batches create [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [--file <PATH>] --inputs <JSON>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--goal <TEXT>` | what the run is to get done on the desktop, in words |  |
+| `--integration <ID>` | the Anthropic or OpenAI AI gateway integration to call the model through (gregale ai integration list) |  |
+| `--model <MODEL>` | the model, one that takes the computer toolset (such as claude-sonnet-5-5) |  |
+| `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer) |  |
+| `--max-steps <N>` | the model turns the run may take, 1-100 (default 40) |  |
+| `--resolution <WxH>` | the new desktop&#39;s screen (default 1024x768) |  |
+| `--profile <NAME>` | start the new desktop from this saved desktop profile |  |
+| `--profile-mode <MODE>` | read_write (default) or read_only |  |
+| `--network <MODE>` | the new desktop&#39;s network: web (default) or none |  |
+| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a login the run may type and never sees, from a secret group (repeatable) |  |
+| `--record` | record the new desktop |  |
+| `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
+| `--label <K=V>` | label for the new desktop (repeatable) |  |
+| `--file <PATH>` | a file or directory to put in the new desktop&#39;s /workspace (repeatable) |  |
+| `--inputs <JSON>` | a JSON array with an object for each run: inline, @FILE, or - for stdin | required |
+
+Examples:
+
+```sh
+gregale sandbox desktop batches create --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Enter invoices/{{file}} in crm.example.com" --file ./invoices --inputs '[{"file":"a.pdf"},{"file":"b.pdf"}]'
+```
+
+The inputs fill {{name}} in the goal. Every run&#39;s desktop starts with the same --file files, so name the one a run is about in its inputs.
+
+Runs over the plan&#39;s active-run limit wait for a place, up to a day. The batch is stored, so a login comes from a secret group.
+
+##### sandbox desktop batches list
+
+List batches, newest first
+
+`gregale sandbox desktop batches list [--schedule <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schedule <NAME>` | only the runs this schedule started |  |
+
+##### sandbox desktop batches get
+
+Show a batch and the result of each run
+
+`gregale sandbox desktop batches get <batch-id>`
+
+##### sandbox desktop batches download
+
+Save the files of a batch&#39;s ended runs, each run&#39;s under its number
+
+`gregale sandbox desktop batches download [--output-dir <DIR>] <batch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output-dir <DIR>` | directory to save them in (default: the current one) |  |
+
+##### sandbox desktop batches cancel
+
+Cancel a batch&#39;s waiting and active runs
+
+`gregale sandbox desktop batches cancel <batch-id>`
+
+#### sandbox desktop schedules
+
+Set, list, get or remove (rm) desktop runs at set times
+
+`gregale sandbox desktop schedules <set|list|get|rm>`
+
+##### sandbox desktop schedules set
+
+Create a schedule or replace the one with this name
+
+`gregale sandbox desktop schedules set [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [--file <PATH>] --cron <EXPR> [--timezone <ZONE>] [--paused] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--goal <TEXT>` | what the run is to get done on the desktop, in words |  |
+| `--integration <ID>` | the Anthropic or OpenAI AI gateway integration to call the model through (gregale ai integration list) |  |
+| `--model <MODEL>` | the model, one that takes the computer toolset (such as claude-sonnet-5-5) |  |
+| `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer) |  |
+| `--max-steps <N>` | the model turns the run may take, 1-100 (default 40) |  |
+| `--resolution <WxH>` | the new desktop&#39;s screen (default 1024x768) |  |
+| `--profile <NAME>` | start the new desktop from this saved desktop profile |  |
+| `--profile-mode <MODE>` | read_write (default) or read_only |  |
+| `--network <MODE>` | the new desktop&#39;s network: web (default) or none |  |
+| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a login the run may type and never sees, from a secret group (repeatable) |  |
+| `--record` | record the new desktop |  |
+| `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
+| `--label <K=V>` | label for the new desktop (repeatable) |  |
+| `--file <PATH>` | a file or directory to put in the new desktop&#39;s /workspace (repeatable) |  |
+| `--cron <EXPR>` | when to run, as a five-field cron expression | required |
+| `--timezone <ZONE>` | the IANA timezone of --cron (default UTC) |  |
+| `--paused` | save the schedule without starting runs |  |
+
+Examples:
+
+```sh
+gregale sandbox desktop schedules set morning-leads --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export yesterday's leads from crm.example.com as CSV" --cron "0 9 * * 1-5" --timezone Europe/Istanbul
+```
+
+A time is skipped while the schedule&#39;s last run is still active. Read the results with batches list --schedule &lt;name&gt;.
+
+The run is stored, so a login comes from a secret group. Files given with --file are kept until 30 days on Pro and 90 on Scale after its next run.
+
+##### sandbox desktop schedules list
+
+List schedules and their next run
+
+`gregale sandbox desktop schedules list`
+
+##### sandbox desktop schedules get
+
+Show a schedule
+
+`gregale sandbox desktop schedules get <name>`
+
+##### sandbox desktop schedules rm
+
+Delete a schedule; runs it started go on
+
+`gregale sandbox desktop schedules rm <name>`
 
 ### sandbox egress
 
