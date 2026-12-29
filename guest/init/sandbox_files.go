@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -139,12 +141,47 @@ func (s *sandboxServer) fileOp(req sandboxproto.Request, call *sandboxproto.Call
 		if !ok || to == "." || rel == "." {
 			return nil, sandboxError(sandboxproto.CodeOutsideWorkspace, "a rename stays inside %s and leaves its root in place", s.workspace)
 		}
-		if err := root.Rename(rel, to); err != nil {
-			return nil, fileError(rel, err)
+		if err := renameInRoot(root, rel, to); err != nil {
+			return nil, err
 		}
 		return struct{}{}, nil
 	}
 	return nil, sandboxError(sandboxproto.CodeUnsupported, "%s is not a files operation", req.Op)
+}
+
+// renameInRoot renames from to to as rename(2) does: a directory takes the
+// place of an empty one, which a folder mount relies on (ADR-20261225190000).
+// os.Root.Rename refuses every existing directory. The parents are opened
+// through root, so a link cannot lead either name out of it.
+func renameInRoot(root *os.Root, from, to string) error {
+	open := func(name string) (*os.File, error) {
+		f, err := root.OpenFile(path.Dir(name), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return nil, fileError(name, err)
+		}
+		return f, nil
+	}
+	fromDir, err := open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fromDir.Close() }()
+	toDir, err := open(to)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = toDir.Close() }()
+	err = unix.Renameat(int(fromDir.Fd()), path.Base(from), int(toDir.Fd()), path.Base(to)) //nolint:gosec // file descriptors are small
+	switch {
+	case err == nil:
+		return nil
+	// POSIX lets a filesystem answer either for a directory with entries.
+	case errors.Is(err, unix.ENOTEMPTY), errors.Is(err, unix.EEXIST):
+		return sandboxError(sandboxproto.CodeNotEmpty, "%s is not empty", to)
+	case errors.Is(err, unix.EISDIR):
+		return sandboxError(sandboxproto.CodeExists, "%s already exists", to)
+	}
+	return fileError(from, err)
 }
 
 // fileRead opens once so metadata and bytes refer to the same file even

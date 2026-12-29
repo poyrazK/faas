@@ -101,7 +101,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261228090000.
 		"20261229101647100_agent_tool_rules.sql", "20261229101647200_agent_tool_rules_validate.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
-		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql", "20261229161800100_agent_run_scoring.sql", "20261229161800200_agent_rollout_scores.sql"} {
+		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql", "20261229183105100_agent_run_scoring.sql", "20261229183105200_agent_rollout_scores.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
