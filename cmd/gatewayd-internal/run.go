@@ -3449,7 +3449,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	handler.WithTrafficRevocationFenceFlags(deps.platformFlags)
 	handler.WithCapabilities(deps.capabilityAllowed)
 	if deps.pool != nil {
-		handler.WithMarket(marketstore.New(deps.pool))
+		handler.WithMarket(marketstore.New(deps.pool), appsSuffix(deps.domains.Apps))
 		go handler.WatchMarket(ctx)
 	}
 	// ADR-978: order the warm-capacity queue by route priority. Rules are

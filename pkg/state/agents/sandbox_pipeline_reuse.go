@@ -23,7 +23,7 @@ func pipelineFingerprint(in SandboxJobInput) (string, error) {
 	if in.WorkflowStage == nil || in.Definition == nil || in.Definition.Revision <= 0 ||
 		in.TemplateID == "" || in.TemplateBuild == nil || in.TemplateBuild.BuildID == "" ||
 		in.EffectiveNetwork == nil || in.EffectiveNetwork.Mode != api.SandboxNetworkNone || in.EffectiveNetwork.EgressProxy != "" ||
-		len(in.Secrets) > 0 || len(in.SecretBindings) > 0 || len(in.Cache) > 0 || in.RerunOf != "" ||
+		len(in.Secrets) > 0 || len(in.SecretBindings) > 0 || len(in.Cache) > 0 || in.RerunOf != "" || in.GitHubEvent != nil ||
 		in.AdmittedRAMMB <= 0 || in.TimeoutSeconds <= 0 {
 		return "", api.ErrValidation("pipeline inputs are not eligible for result reuse")
 	}

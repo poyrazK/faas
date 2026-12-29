@@ -131,7 +131,7 @@ func marketServer(t *testing.T, key RequireAuthnKey, serve http.HandlerFunc) (*h
 	t.Cleanup(app.Close)
 	b.upstream = app.Listener.Addr().String()
 	store := &fakeMarket{price: market.Price{Model: "call", Millicents: 2000}}
-	h.WithAppsSuffix(".apps.dom").WithMarket(store)
+	h.WithMarket(store, ".apps.dom")
 	h.WithRequireAuthn(limitedKeyAuthn{accountID: "acct-buyer", key: key}, nil)
 	h.WithCapabilities(func(capability, _ string) bool { return capability == marketCapability })
 	if err := h.refreshMarket(t.Context()); err != nil {
@@ -146,7 +146,7 @@ func marketServer(t *testing.T, key RequireAuthnKey, serve http.HandlerFunc) (*h
 // and without a key.
 func TestMarketHostIsDarkWithoutListings(t *testing.T) {
 	h, _, _ := newTestHandler(t)
-	h.WithAppsSuffix(".apps.dom").WithMarket(&fakeMarket{unused: true})
+	h.WithMarket(&fakeMarket{unused: true}, ".apps.dom")
 	h.WithRequireAuthn(limitedKeyAuthn{accountID: "acct-buyer", key: marketCallKeyRow}, nil)
 	h.WithCapabilities(func(string, string) bool { return true })
 	if err := h.refreshMarket(t.Context()); err != nil {
@@ -415,7 +415,7 @@ func TestPaidRouteRefusesDirectCalls(t *testing.T) {
 func TestPaidRouteServedByAnotherApp(t *testing.T) {
 	h, b, _ := newTestHandler(t)
 	store := &fakeMarket{price: market.Price{Model: "call", Millicents: 2000}}
-	h.WithAppsSuffix(".apps.dom").WithMarket(store)
+	h.WithMarket(store, ".apps.dom")
 	h.WithRequireAuthn(limitedKeyAuthn{accountID: "acct-buyer", key: marketCallKeyRow}, nil)
 	h.WithCapabilities(func(capability, _ string) bool { return capability == marketCapability })
 	if err := h.refreshMarket(t.Context()); err != nil {
