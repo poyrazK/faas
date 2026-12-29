@@ -58,6 +58,9 @@ gregale sandbox handoff pull SANDBOX_ID
 - **Files** changed in the sandbox come back into the directory you handed off.
   If a file changed on both sides, no file is changed here and the command
   prints how to settle it. The conversation still comes back.
+- **Commits** on the branch checked out in the sandbox come back on a branch of
+  their own. Your branch, index and remotes do not change. This does not work
+  for every project: see [Commits](#commits).
 - **The conversation** takes the place of your copy, which is kept for 7 days.
   If you went on with it here in the meantime, nothing is merged: the
   sandbox's conversation is saved beside yours under a new ID.
@@ -74,8 +77,33 @@ tool here.
 
 You can pull while Claude still works there, and again later for the turns
 made since. A conversation you started in the sandbox itself, with `/clear`
-for example, stays there. So do commits made there: their changes come back as
-files.
+for example, stays there.
+
+### Commits
+
+Commits come back only if the sandbox could fetch your repository. That needs
+all of these:
+
+- You handed off the repository's top directory, not a directory inside it.
+- Its `origin` can be fetched without signing in. A private repository cannot.
+- You did not use `--git=false`.
+
+Otherwise only the files come back, and closing the sandbox deletes the commits
+made there. Commits on other branches in the sandbox stay there too; the command
+says how many there are.
+
+The branch is `gregale/SANDBOX_ID`. A later pull adds new commits to it. If you
+have it checked out, or its history no longer fits, they go to
+`gregale/SANDBOX_ID-COMMIT` instead. The command prints the name.
+
+The changes are usually in your files already, as uncommitted edits, so
+`git merge` can refuse. If the branch continues yours, the command prints this
+instead, which takes the commits and keeps your files as they are. It unstages
+what you staged:
+
+```sh
+git reset gregale/SANDBOX_ID
+```
 
 ## What a conversation holds
 
