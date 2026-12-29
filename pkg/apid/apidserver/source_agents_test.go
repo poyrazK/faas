@@ -102,12 +102,12 @@ func TestEnqueueBuildPinsAgents(t *testing.T) {
 			store := &bridgeStubStore{app: state.App{ID: "app-1", AccountID: "acct-1", Status: state.AppActive},
 				account: state.Account{ID: "acct-1", Plan: api.PlanPro}}
 			bridge := newBridge(t, store, &bridgeStubNotifier{})
-			bridge.agentsAsCode = func(state.Account) bool { return true }
-			bridge.deploymentAgents = func(_ context.Context, acct state.Account, app state.App, _ string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
+			bridge.agentsAsCode = func(state.Account) (bool, bool) { return true, true }
+			bridge.deploymentAgents = func(_ context.Context, acct state.Account, app state.App, _ string, m *gregalemanifest.Manifest) (agentPins, *api.Problem) {
 				if acct.ID != "acct-1" || acct.Plan != api.PlanPro || app.ID != "app-1" || m.Agents[0].PromptText != "Triage" {
 					t.Errorf("pinned for account %+v, app %s", acct, app.ID)
 				}
-				return json.RawMessage(`{"triage":3}`), tc.problem
+				return agentPins{versions: json.RawMessage(`{"triage":3}`), teams: json.RawMessage(`{"notes":2}`)}, tc.problem
 			}
 			path, _ := stageFixtureFile(t, bridge.stagingRoot, "acct-1/app-1/abc123", []byte("x"))
 			size := writeBridgeSourceArchive(t, path, map[string]string{"index.js": "x", "gregale.yaml": sourceAgentsYAML, "agents/triage.md": "Triage"})
@@ -120,8 +120,8 @@ func TestEnqueueBuildPinsAgents(t *testing.T) {
 			if status.Code(err) != tc.want {
 				t.Fatalf("EnqueueBuild: %v, want %s", err, tc.want)
 			}
-			if tc.want == codes.OK && string(store.createDeploymentReturned.AgentVersions) != `{"triage":3}` {
-				t.Fatalf("pins %s", store.createDeploymentReturned.AgentVersions)
+			if tc.want == codes.OK && (string(store.createDeploymentReturned.AgentVersions) != `{"triage":3}` || string(store.createDeploymentReturned.AgentTeams) != `{"notes":2}`) {
+				t.Fatalf("pins %s %s", store.createDeploymentReturned.AgentVersions, store.createDeploymentReturned.AgentTeams)
 			}
 		})
 	}

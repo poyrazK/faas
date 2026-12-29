@@ -127,12 +127,17 @@ func (t *TeamConfig) Definition(agents []AgentConfig) (api.AgentTeamDefinition, 
 	for i := range t.Tasks {
 		task, err := t.Tasks[i].definition(t.isMember, used)
 		if err == nil {
-			err = g.links(&t.Tasks[i])
+			err = g.checks(&t.Tasks[i])
 		}
 		if err != nil {
 			return out, fmt.Errorf("tasks.%s: %w", t.Tasks[i].Key, err)
 		}
 		out.Tasks = append(out.Tasks, task)
+	}
+	for i := range t.Tasks {
+		if err := g.links(&t.Tasks[i]); err != nil {
+			return out, fmt.Errorf("tasks.%s: %w", t.Tasks[i].Key, err)
+		}
 	}
 	for _, m := range t.Members {
 		if !used[m.Agent] {
@@ -342,6 +347,11 @@ func (g *teamGraph) links(c *TeamTaskConfig) error {
 			return fmt.Errorf("needs: %s checks %q and may send it back; add %s to needs", check.Key, on.Key, check.Key)
 		}
 	}
+	return nil
+}
+
+// checks refuses a check of a task that can't be sent back.
+func (g *teamGraph) checks(c *TeamTaskConfig) error {
 	if c.Reviews == "" {
 		return nil
 	}

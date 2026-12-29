@@ -10918,7 +10918,7 @@ SELECT (EXISTS (SELECT 1 FROM agent_mission_teams m JOIN agent_mission_tasks r O
 -- What a task's reader gets text from besides the tasks it names in needs:
 -- the planners and planned tasks it waits for, the planner that added it, and
 -- the check that may have sent it back.
-SELECT o.number, (o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans))::boolean AS needed
+SELECT o.number, coalesce(o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans), false)::boolean AS needed
  FROM agent_mission_tasks t JOIN agent_mission_tasks o ON o.mission_id = t.mission_id AND o.number <> t.number
  WHERE t.mission_id = sqlc.arg(mission_id) AND t.number = sqlc.arg(number)
  AND (o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans) OR o.number = t.added_by_task OR o.reviews = t.number)

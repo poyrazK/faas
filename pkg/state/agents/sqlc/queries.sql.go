@@ -3710,7 +3710,7 @@ func (q *Queries) AgentMissionPriceLines(ctx context.Context, db DBTX, arg Agent
 }
 
 const agentMissionRelatedTasks = `-- name: AgentMissionRelatedTasks :many
-SELECT o.number, (o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans))::boolean AS needed
+SELECT o.number, coalesce(o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans), false)::boolean AS needed
  FROM agent_mission_tasks t JOIN agent_mission_tasks o ON o.mission_id = t.mission_id AND o.number <> t.number
  WHERE t.mission_id = $1 AND t.number = $2
  AND (o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans) OR o.number = t.added_by_task OR o.reviews = t.number)
