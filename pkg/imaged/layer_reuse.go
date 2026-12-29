@@ -596,7 +596,7 @@ func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, 
 		return rootfs.BuildResult{}, false, layerResumeError(err)
 	}
 	if err != nil && ctx.Err() != nil {
-		return rootfs.BuildResult{}, false, nil
+		return rootfs.BuildResult{}, false, nil //nolint:nilerr // The build that follows stops on the same canceled context and reports it.
 	}
 	if err != nil {
 		h.layerReuse.drop(key)
