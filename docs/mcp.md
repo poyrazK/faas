@@ -2076,7 +2076,9 @@ zero traffic, checks the protocol and reviewed fixture suite, and atomically
 promotes only against the reviewed serving release. Changed app identities,
 missing catalog pins or failed verification prevent promotion. Runtime tools
 must exactly match the reviewed tool_scopes before fixtures or promotion;
-management supplies `--require-reviewed-tools` to enforce this gate.
+management supplies `--require-reviewed-tools` to enforce this gate. The account
+tools the gateway adds (`account_usage`, `account_plans`) are Gregale's and are
+left out while they are turned on for the app; don't list them in tool_scopes.
 
 Receipts report `planned`, `running`, `completed`, `failed` or
 `outcome_unknown`, and retain the source digest and verified deployment metadata.
