@@ -63,7 +63,7 @@ Open the site and sign in with any name and your demo password.
 | `DEMO_PASSWORD` | Password of the demo sign-in; nobody can sign in without it |
 | `AGENT` | Name of the agent; `support` by default |
 | `CHAT_FILES` | `1` lets visitors send files and download those of their conversation. Your account needs files in conversations |
-| `CONVERSATION_BUDGET_USD` | What the model calls of one conversation may cost together, such as `2`. No limit by default |
+| `CONVERSATION_BUDGET_USD` | What the model calls of one conversation may cost together in US dollars, such as `2`. No limit by default. The site does not start with a value that is no amount |
 | `PUBLIC_URL` | The page's address, if a proxy in front of the app changes the host |
 | `GREGALE_API_URL` | The Gregale API; defaults to `https://api.gregale.dev` |
 

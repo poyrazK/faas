@@ -71,6 +71,12 @@ type Conversation struct {
 	BudgetMillicents int64
 	SpentMillicents  int64
 
+	// lastTurn is what the newest turn could spend and did, and whether its
+	// last model call was refused for that.
+	lastTurn struct {
+		exhausted     bool
+		budget, spent int64
+	}
 	lastRunID string
 	// versionFixed: neither the app's release nor a rollout chose the version.
 	versionFixed bool
@@ -599,6 +605,7 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
 		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed,
 		BudgetMillicents: row.AiBudgetMillicents, SpentMillicents: row.AiSpentMillicents}
+	c.lastTurn.exhausted, c.lastTurn.budget, c.lastTurn.spent = row.LastTurnExhausted, row.LastTurnBudgetMillicents, row.LastTurnSpentMillicents
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID, c.WaitsApproval = row.LastRunID, row.WaitsApproval
 	}

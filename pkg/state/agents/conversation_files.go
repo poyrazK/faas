@@ -35,6 +35,8 @@ type NewConversationFile struct {
 	Bytes int64
 	// AccountBytes is what the account's plan lets it store.
 	AccountBytes int64
+	// Browser marks an upload from a web page, which has a pace of its own.
+	Browser bool
 }
 
 // ConversationFile is a file a user sent.
@@ -59,6 +61,9 @@ func (s *Store) ReserveConversationFile(ctx context.Context, accountID, conversa
 		if c.CustomerStarted {
 			return ErrCustomerConversation
 		}
+		if err := s.unsentRoom(ctx, tx, c.ID, f); err != nil {
+			return err
+		}
 		used, err := s.q.AgentConversationFileUse(ctx, tx, sqlc.AgentConversationFileUseParams{ConversationID: c.ID, AccountID: accountID})
 		if err != nil {
 			return fmt.Errorf("read stored conversation files: %w", err)
@@ -80,6 +85,24 @@ func (s *Store) ReserveConversationFile(ctx context.Context, accountID, conversa
 		return nil
 	})
 	return id, key, err
+}
+
+// unsentRoom keeps files that no message takes from filling the account.
+func (s *Store) unsentRoom(ctx context.Context, tx pgx.Tx, conversationID string, f NewConversationFile) error {
+	unsent, err := s.q.UnsentAgentConversationFileUse(ctx, tx, sqlc.UnsentAgentConversationFileUseParams{ConversationID: conversationID,
+		TtlSeconds: api.AgentConversationFileUnsentTTLSec})
+	if err != nil {
+		return fmt.Errorf("read unsent conversation files: %w", err)
+	}
+	switch {
+	case f.Browser && unsent.LastMinute >= api.AgentConversationUploadsPerMinute:
+		return &LimitError{Limit: "AgentConversationUploadsPerMinute", Max: api.AgentConversationUploadsPerMinute, Observed: int(unsent.LastMinute)}
+	case unsent.Files >= api.AgentConversationFilesUnsentMax:
+		return &LimitError{Limit: "AgentConversationFilesUnsentMax", Max: api.AgentConversationFilesUnsentMax, Observed: int(unsent.Files)}
+	case unsent.Bytes+f.Bytes > api.AgentConversationFileUnsentBytesMax:
+		return &LimitError{Limit: "AgentConversationFileUnsentBytesMax", Max: api.AgentConversationFileUnsentBytesMax, Observed: int(unsent.Bytes + f.Bytes)}
+	}
+	return nil
 }
 
 // CompleteConversationFile makes a stored file ready to send.
@@ -182,6 +205,9 @@ func (s *Store) SetConversationBudget(ctx context.Context, accountID, id string,
 		if err != nil {
 			return err
 		}
+		if c.CustomerStarted { // the customer pays for each message
+			return ErrCustomerConversation
+		}
 		if err := s.q.SetAgentConversationBudget(ctx, tx, sqlc.SetAgentConversationBudgetParams{AiBudgetMillicents: optInt8(millicents),
 			ConversationID: c.ID}); err != nil {
 			return fmt.Errorf("set conversation budget: %w", err)
@@ -193,9 +219,17 @@ func (s *Store) SetConversationBudget(ctx context.Context, accountID, id string,
 	return out, err
 }
 
-// budgetSpent reports whether a conversation may start no more turns.
+// budgetSpent reports whether a conversation may start no more turns: its
+// budget is spent, or what is left did not fit the newest turn's next model
+// call. A refused call costs nothing, so without the second every later turn
+// would start a VM and fail the same way. A turn stopped by its agent's own,
+// lower budget does not count, and neither does one from before a raise.
 func (c Conversation) budgetSpent() bool {
-	return c.BudgetMillicents > 0 && c.SpentMillicents >= c.BudgetMillicents
+	if c.BudgetMillicents <= 0 {
+		return false
+	}
+	leftForLastTurn := c.BudgetMillicents - (c.SpentMillicents - c.lastTurn.spent)
+	return c.SpentMillicents >= c.BudgetMillicents || c.lastTurn.exhausted && c.lastTurn.budget >= leftForLastTurn
 }
 
 func messageFiles(raw []byte) ([]OutputFile, error) {

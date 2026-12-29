@@ -15084,15 +15084,21 @@ const (
 	// AgentConversationTurnFileBytesMax together: they travel in the run's
 	// start frame, beside AgentRunInputFilesMaxBytes. A conversation stores at
 	// most AgentConversationFilesMax files of AgentConversationFileBytesMax
-	// together, and one that no message took is deleted after
-	// AgentConversationFileUnsentTTLSec.
-	AgentConversationMessageFilesMax  = 5
-	AgentConversationTurnFilesMax     = 40
-	AgentConversationTurnFileBytesMax = 10 << 20
-	AgentConversationFilesMax         = 200
-	AgentConversationFileBytesMax     = 200 << 20
-	AgentConversationFileNameMaxBytes = 200
-	AgentConversationFileUnsentTTLSec = 24 * 3600
+	// together. A message must take a file within
+	// AgentConversationFileUnsentTTLSec; until then a conversation holds at
+	// most AgentConversationFilesUnsentMax files of
+	// AgentConversationFileUnsentBytesMax, so that a web page cannot fill the
+	// account. Pages upload at most AgentConversationUploadsPerMinute.
+	AgentConversationMessageFilesMax    = 5
+	AgentConversationTurnFilesMax       = 40
+	AgentConversationTurnFileBytesMax   = 10 << 20
+	AgentConversationFilesMax           = 200
+	AgentConversationFileBytesMax       = 200 << 20
+	AgentConversationFileNameMaxBytes   = 200
+	AgentConversationFileUnsentTTLSec   = 3600
+	AgentConversationFilesUnsentMax     = 10
+	AgentConversationFileUnsentBytesMax = 20 << 20
+	AgentConversationUploadsPerMinute   = 20
 	// The agent's question to the user (amendment 5) has at most
 	// AgentConversationQuestionMaxBytes, and offers up to
 	// AgentConversationChoicesMax answers of AgentConversationChoiceMaxBytes.

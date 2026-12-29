@@ -61,7 +61,8 @@ to 10 MiB together.
 
 A file can say anything, so a message with files makes the conversation
 [tainted](agent-run-tools.md#after-a-run-reads-outside-content), like a message from a
-web page. A file that no message takes within 24 hours is deleted.
+web page. Send a file within an hour of its upload; after that
+it is deleted.
 
 ## Get files from the agent
 
@@ -154,7 +155,8 @@ curl -X PATCH -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applic
   -d '{"ai_budget_millicents": 200000}'
 ```
 
-A turn that reaches the limit fails with `budget_exhausted`. After that a new message is
+A turn whose next model call does not fit what is left fails with `budget_exhausted`, so
+a little of the limit can stay unspent. After that a new message is
 refused with `agent_conversation_budget_reached`, and one that was waiting fails with
 `conversation_budget_reached`. `ai_spent_millicents` shows what the turns have cost. The
 agent's own budget still applies to each turn, and compute is not part of this limit.
@@ -255,6 +257,8 @@ If any turn read untrusted content, every later turn starts
 | Size of a message | 32 KiB |
 | Files of a message | 5, and 10 MiB together |
 | Files users sent | 200, and 200 MiB together |
+| Uploaded files not sent yet | 10, and 20 MiB together |
+| Files uploaded from pages | 20 a minute |
 | Size of a question | 2,000 bytes, and 200 for a choice |
 | Live tokens | 20 |
 | Lifetime of a token | 1 minute to 24 hours, 1 hour by default |

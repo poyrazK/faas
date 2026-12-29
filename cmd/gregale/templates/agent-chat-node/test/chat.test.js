@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Gregale } from "../gregale.js";
 import { Chat } from "../public/chat.js";
-import { createApp } from "../server.js";
+import { budgetOf, createApp } from "../server.js";
 
 // A small Gregale: conversations with tokens, and scripted streams.
 let calls, gone, streams, replies;
@@ -190,15 +190,55 @@ test("the site starts without settings", async () => {
 test("files are uploaded before their message, and read by message and name", async () => {
   const chat = new Chat({ getAccess: async () => ({ api_url: apiURL, token: "gcv_c1" }), changed() {}, wait: async () => {} });
   replies = [{ status: 201, body: { id: "f1", name: "a b.txt", size: 2 } }, { status: 202, body: { seq: 1, role: "user", state: "working", content: "look" } },
-    { status: 200, body: { saved: true } }, { status: 422, body: { detail: "the file is empty" } }];
+    { status: 200, body: { saved: true } }, { status: 422, body: { detail: "no room" } }];
   await chat.send("look", [new File(["hi"], "a b.txt")]);
   assert.deepEqual(calls.map((c) => c.call), ["POST /v1/agent-chat/files?name=a%20b.txt", "POST /v1/agent-chat/messages"]);
   assert.equal(calls[0].body, "hi");
   assert.deepEqual(calls[1].body.files, ["f1"]);
   assert.equal(await (await chat.file(2, "out/r#1.csv")).text(), '{"saved":true}');
   assert.equal(calls[2].call, "GET /v1/agent-chat/messages/2/files/out/r%231.csv");
-  await assert.rejects(chat.send("again", [new File([""], "b")]), /empty/);
+  await assert.rejects(chat.send("again", [new File(["x"], "b")]), /no room/);
   assert.equal(calls.length, 4); // a refused file stops the message
+  await assert.rejects(chat.send("again", [new File([""], "b")]), /empty/);
+  assert.equal(calls.length, 4);
+});
+
+test("files that cannot be sent are not uploaded", async () => {
+  const chat = new Chat({ getAccess: async () => ({ api_url: apiURL, token: "gcv_c1" }), changed() {}, wait: async () => {} });
+  const file = (name, size = 1) => new File(["x".repeat(size)], name);
+  await assert.rejects(chat.send("m", [..."abcdef"].map((n) => file(n))), /at most 5 files/);
+  await assert.rejects(chat.send("m", [file("a", 6 << 20), file("b", 5 << 20)]), /10 MB together/);
+  await assert.rejects(chat.send("m", [file("a"), file("a")]), /same name/);
+  assert.equal(calls.length, 0);
+});
+
+test("sending again uploads only what is not up yet", async () => {
+  const chat = new Chat({ getAccess: async () => ({ api_url: apiURL, token: "gcv_c1" }), changed() {}, wait: async () => {} });
+  const files = [new File(["1"], "a"), new File(["2"], "b")];
+  const up = (id) => ({ status: 201, body: { id } });
+  const sent = { status: 202, body: { seq: 1, role: "user", state: "working", content: "m" } };
+  replies = [up("f1"), { status: 503, body: { detail: "busy" } }, up("f2"), { status: 429, body: { detail: "wait" } },
+    { status: 422, body: { code: "agent_conversation_file_not_found", detail: "too old" } }, up("f3"), up("f4"), sent, up("f5"), up("f6"), sent];
+  const uploads = () => calls.splice(0).filter((c) => c.call.includes("/files?")).length;
+  await assert.rejects(chat.send("m", files), /busy/);
+  assert.equal(uploads(), 2);
+  await assert.rejects(chat.send("m", files), /wait/);
+  assert.equal(uploads(), 1);
+  await assert.rejects(chat.send("m", files), /too old/);
+  assert.equal(uploads(), 0);
+  await chat.send("m", files);
+  assert.deepEqual(calls.at(-1).body.files, ["f3", "f4"]);
+  assert.equal(uploads(), 2);
+  await chat.send("m", files); // a message took them, so they go up again
+  assert.deepEqual(calls.at(-1).body.files, ["f5", "f6"]);
+});
+
+test("a budget that is no amount stops the server", async () => {
+  assert.deepEqual([undefined, "", " ", "2", "0.50"].map(budgetOf), [0, 0, 0, 2, 0.5]);
+  for (const bad of ["$2", "2,50", "abc", "0", "-1", "0.001", "Infinity"]) assert.throws(() => budgetOf(bad), /CONVERSATION_BUDGET_USD/);
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../server.js", import.meta.url))], { env: { PORT: "0", CONVERSATION_BUDGET_USD: "$2" }, stdio: "ignore" });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 1);
 });
 
 test("files and a budget are asked for only when they are set", async () => {

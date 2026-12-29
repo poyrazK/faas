@@ -116,7 +116,7 @@ func TestConversationFileRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := c.upload(conv.ID, "old", 1)
-	c.exec(`UPDATE agent_conversation_files SET created_at=now()-interval '25 hours' WHERE id=$1`, old)
+	c.exec(`UPDATE agent_conversation_files SET created_at=now()-interval '61 minutes' WHERE id=$1`, old)
 	const most = api.AgentConversationTurnFileBytesMax
 	for name, tc := range map[string]struct {
 		ids  []string
@@ -154,14 +154,65 @@ func TestConversationFileRefusals(t *testing.T) {
 		}
 	}
 	limit("AgentConversationFileBytesPerAccount", reserve(c.account, conv.ID, 100, 100))
-	limit("AgentConversationFileBytesMax", reserve(c.account, conv.ID, api.AgentConversationFileBytesMax, plenty))
-	c.exec(`INSERT INTO agent_conversation_files (account_id, conversation_id, name, bytes, object_key)
-		SELECT $1, $2, 'n', 1, 'k' FROM generate_series(1, $3)`, c.account, other.ID, api.AgentConversationFilesMax)
+	stored := func(n int, bytes int64) {
+		c.exec(`DELETE FROM agent_conversation_files WHERE conversation_id=$1`, other.ID)
+		c.exec(`INSERT INTO agent_conversation_files (account_id, conversation_id, name, bytes, object_key, created_at)
+			SELECT $1, $2, 'n', $4, 'k', now()-interval '2 hours' FROM generate_series(1, $3)`, c.account, other.ID, n, bytes)
+	}
+	stored(1, api.AgentConversationFileBytesMax)
+	limit("AgentConversationFileBytesMax", reserve(c.account, other.ID, 1, plenty))
+	stored(api.AgentConversationFilesMax, 1)
 	limit("AgentConversationFilesMax", reserve(c.account, other.ID, 1, plenty))
 	c.exec(`UPDATE agent_conversations SET customer_started=true WHERE id=$1`, conv.ID)
 	if err := reserve(c.account, conv.ID, 1, plenty); !errors.Is(err, agents.ErrCustomerConversation) {
 		t.Errorf("a customer's conversation: %v", err)
 	}
+}
+
+// Files that no message takes must not fill the account.
+func TestUnsentConversationFiles(t *testing.T) {
+	c := openConversations(t)
+	reserve := func(conv string, size int64, browser bool) string {
+		_, _, err := c.s.ReserveConversationFile(c.ctx, c.account, conv, agents.NewConversationFile{Name: "x", Bytes: size, AccountBytes: plenty, Browser: browser})
+		var limit *agents.LimitError
+		if errors.As(err, &limit) {
+			return limit.Limit
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}
+	want := func(want, got string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("refused by %q, want %q", got, want)
+		}
+	}
+	large := c.start("").ID
+	const most = api.AgentConversationTurnFileBytesMax
+	for held := int64(0); held+most <= api.AgentConversationFileUnsentBytesMax; held += most {
+		want("", reserve(large, most, false))
+	}
+	want("AgentConversationFileUnsentBytesMax", reserve(large, 1, false))
+
+	many := c.start("").ID
+	var ids []string
+	for range api.AgentConversationFilesUnsentMax {
+		ids = append(ids, c.upload(many, fmt.Sprintf("f%d", len(ids)), 1))
+	}
+	want("AgentConversationFilesUnsentMax", reserve(many, 1, false))
+	if err := c.sendFiles(many, "m", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	want("", reserve(many, 1, false)) // a sent file makes room
+	c.exec(`UPDATE agent_conversation_files SET created_at=now()-interval '61 minutes' WHERE conversation_id=$1`, many)
+	want("", reserve(many, 1, true)) // and so does one that is too old to send
+
+	c.exec(`INSERT INTO agent_conversation_files (account_id, conversation_id, message_seq, name, bytes, sha256, object_key)
+		SELECT $1, $2, 9, 'n'||i, 1, 'sha256:'||repeat('a', 64), 'k' FROM generate_series(1, $3) i`, c.account, many, api.AgentConversationUploadsPerMinute)
+	want("AgentConversationUploadsPerMinute", reserve(many, 1, true))
+	want("", reserve(many, 1, false)) // the app's own uploads have no pace
 }
 
 func TestLeftoverConversationFiles(t *testing.T) {
@@ -266,5 +317,64 @@ func TestConversationBudget(t *testing.T) {
 	}
 	if _, err := c.s.SetConversationBudget(c.ctx, uuid.NewString(), conv.ID, 1); !errors.Is(err, agents.ErrConversationNotFound) {
 		t.Errorf("another account's budget: %v", err)
+	}
+}
+
+// What is left may be too little for a model call. Such a refused call costs
+// nothing, so the conversation must not go on starting turns that fail.
+func TestConversationBudgetTooSmallForACall(t *testing.T) {
+	for name, tc := range map[string]struct {
+		runBudget int // what the run could spend: at most the 600 left for it
+		spent     bool
+	}{
+		"the conversation's budget":     {600, true},
+		"the agent's own, lower budget": {100, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := openConversations(t)
+			conv, _, err := c.s.StartConversation(c.ctx, agents.NewConversation{AccountID: c.account, Agent: "triage", BudgetMillicents: 1000,
+				Message: &agents.NewMessage{Content: "one"}, Limits: c.limits})
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := c.claim()
+			c.send(conv.ID, "two")
+			c.exec(`INSERT INTO agent_run_ai_spend (run_id, account_id, calls, spent_millicents) VALUES ($1, $2, 1, 400)`, first.RunID, c.account)
+			c.end(first, agents.StateSucceeded, "ONE", false)
+			second := c.claim()
+			c.send(conv.ID, "three")
+			c.exec(`UPDATE agent_runs SET ai_budget_millicents=$2 WHERE id=$1`, second.RunID, tc.runBudget)
+			c.exec(`INSERT INTO agent_run_ai_spend (run_id, account_id, calls, spent_millicents) VALUES ($1, $2, 1, 50)`, second.RunID, c.account)
+			if err := c.s.FinishRun(c.ctx, c.account, second.RunID, second.LeaseToken, agents.Finish{State: agents.StateFailed, OutcomeCode: api.AgentOutcomeBudgetExhausted}); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.s.AdvanceRunConversation(c.ctx, c.account, second.RunID); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(c.transcript(conv.ID), "user:three:conversation_budget_reached"); got != tc.spent {
+				t.Fatalf("waiting message refused: %v, want %v; transcript %s", got, tc.spent, c.transcript(conv.ID))
+			}
+			if !tc.spent {
+				return
+			}
+			if err := c.sendFiles(conv.ID, "four"); !errors.Is(err, agents.ErrConversationBudget) {
+				t.Errorf("a new message: %v", err)
+			}
+			if _, err := c.s.SetConversationBudget(c.ctx, c.account, conv.ID, 1500); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.sendFiles(conv.ID, "four"); err != nil {
+				t.Errorf("a message after a raise: %v", err)
+			}
+		})
+	}
+}
+
+func TestCustomerConversationTakesNoBudget(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("")
+	c.exec(`UPDATE agent_conversations SET customer_started=true WHERE id=$1`, conv.ID)
+	if _, err := c.s.SetConversationBudget(c.ctx, c.account, conv.ID, 5); !errors.Is(err, agents.ErrCustomerConversation) {
+		t.Errorf("a customer's conversation took a budget: %v", err)
 	}
 }

@@ -212,7 +212,9 @@ what one conversation costs in the end.
 - **Sending files.** A file is uploaded by itself, as the raw body of
   `POST …/files?name=`, and a message then names it by ID. apid records the file before it
   stores the contents under `agents/conversation-files/<account>/<id>`. A message takes a
-  file once, within 24 hours. A conversation starts without files: they are uploaded to
+  file once, within an hour. Until then a conversation holds at most 10 files of 20 MiB
+  together, and a page uploads at most 20 a minute, so that one visitor cannot fill the
+  account's storage. A conversation starts without files: they are uploaded to
   one that exists.
 - **What a turn gets.** Every turn gets the files at `/input/files/<seq>/<name>`: its own
   message's, then the newest earlier ones that fit 10 MiB together, at most 40. The prompt
@@ -232,12 +234,14 @@ what one conversation costs in the end.
   upload never ended.
 - **Budget.** `ai_budget_millicents` limits what the model calls of all turns cost
   together. A turn gets what is left as its own cap, if that is lower, and ends with
-  `budget_exhausted` there. A spent budget refuses new messages, and fails one that waits
+  `budget_exhausted` there. The budget counts as spent once a call does not fit what is
+  left: a refused call costs nothing, so counting only the cost would start a VM for every
+  later message, to fail the same way. A spent budget refuses new messages, and fails one that waits
   with `conversation_budget_reached`. The owner can raise it, or remove it with 0. The
   limit covers the turns' model calls, not their compute, and a call that is under way may
   pass it as it may pass a run's cap.
 - **Customers of a sold agent** (ADR-20261222164500) send files through their own path;
-  their conversations refuse these.
+  their conversations refuse these, and a budget too: the customer pays for each message.
 
 The limits are `AgentConversationMessageFilesMax` and those after it in
 `pkg/api/limits.go`. `agent_conversation_files` switches sending on. The start message is

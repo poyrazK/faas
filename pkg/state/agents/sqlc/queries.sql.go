@@ -15847,9 +15847,12 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title,
   coalesce(c.ai_budget_millicents, 0)::bigint AS ai_budget_millicents,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q JOIN agent_run_ai_spend s ON s.run_id=q.run_id
-    WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents
+    WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
+  coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
+  coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=$1::text::uuid AND c.account_id=$2::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now()
@@ -15861,34 +15864,37 @@ type GetAgentConversationParams struct {
 }
 
 type GetAgentConversationRow struct {
-	ID                     string
-	AgentID                string
-	AgentName              string
-	AgentState             string
-	AgentVersion           int32
-	TenantID               string
-	Inputs                 []byte
-	CheckoutRepository     pgtype.Text
-	CheckoutCommit         pgtype.Text
-	CheckoutInstallationID pgtype.Int8
-	InputUntrusted         bool
-	VersionFixed           bool
-	NextSeq                int64
-	CreatedAt              pgtype.Timestamptz
-	LastMessageAt          pgtype.Timestamptz
-	ExpiresAt              pgtype.Timestamptz
-	LastRunID              string
-	LastRunState           string
-	Queued                 int32
-	WaitsApproval          bool
-	CustomerStarted        bool
-	CustomerFilesID        string
-	OfferRevision          int32
-	MessagesMax            int32
-	MessagesSent           int32
-	Title                  string
-	AiBudgetMillicents     int64
-	AiSpentMillicents      int64
+	ID                       string
+	AgentID                  string
+	AgentName                string
+	AgentState               string
+	AgentVersion             int32
+	TenantID                 string
+	Inputs                   []byte
+	CheckoutRepository       pgtype.Text
+	CheckoutCommit           pgtype.Text
+	CheckoutInstallationID   pgtype.Int8
+	InputUntrusted           bool
+	VersionFixed             bool
+	NextSeq                  int64
+	CreatedAt                pgtype.Timestamptz
+	LastMessageAt            pgtype.Timestamptz
+	ExpiresAt                pgtype.Timestamptz
+	LastRunID                string
+	LastRunState             string
+	Queued                   int32
+	WaitsApproval            bool
+	CustomerStarted          bool
+	CustomerFilesID          string
+	OfferRevision            int32
+	MessagesMax              int32
+	MessagesSent             int32
+	Title                    string
+	AiBudgetMillicents       int64
+	AiSpentMillicents        int64
+	LastTurnExhausted        bool
+	LastTurnBudgetMillicents int64
+	LastTurnSpentMillicents  int64
 }
 
 // Turns run one at a time, so only the newest message with a run can have
@@ -15925,6 +15931,9 @@ func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgen
 		&i.Title,
 		&i.AiBudgetMillicents,
 		&i.AiSpentMillicents,
+		&i.LastTurnExhausted,
+		&i.LastTurnBudgetMillicents,
+		&i.LastTurnSpentMillicents,
 	)
 	return i, err
 }
@@ -24477,9 +24486,12 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title,
   coalesce(c.ai_budget_millicents, 0)::bigint AS ai_budget_millicents,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q JOIN agent_run_ai_spend s ON s.run_id=q.run_id
-    WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents
+    WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
+  coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
+  coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=$1::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
  AND ($2::text::uuid IS NULL OR c.agent_id=$2::text::uuid)
@@ -24501,34 +24513,37 @@ type ListAgentConversationsParams struct {
 }
 
 type ListAgentConversationsRow struct {
-	ID                     string
-	AgentID                string
-	AgentName              string
-	AgentState             string
-	AgentVersion           int32
-	TenantID               string
-	Inputs                 []byte
-	CheckoutRepository     pgtype.Text
-	CheckoutCommit         pgtype.Text
-	CheckoutInstallationID pgtype.Int8
-	InputUntrusted         bool
-	VersionFixed           bool
-	NextSeq                int64
-	CreatedAt              pgtype.Timestamptz
-	LastMessageAt          pgtype.Timestamptz
-	ExpiresAt              pgtype.Timestamptz
-	LastRunID              string
-	LastRunState           string
-	Queued                 int32
-	WaitsApproval          bool
-	CustomerStarted        bool
-	CustomerFilesID        string
-	OfferRevision          int32
-	MessagesMax            int32
-	MessagesSent           int32
-	Title                  string
-	AiBudgetMillicents     int64
-	AiSpentMillicents      int64
+	ID                       string
+	AgentID                  string
+	AgentName                string
+	AgentState               string
+	AgentVersion             int32
+	TenantID                 string
+	Inputs                   []byte
+	CheckoutRepository       pgtype.Text
+	CheckoutCommit           pgtype.Text
+	CheckoutInstallationID   pgtype.Int8
+	InputUntrusted           bool
+	VersionFixed             bool
+	NextSeq                  int64
+	CreatedAt                pgtype.Timestamptz
+	LastMessageAt            pgtype.Timestamptz
+	ExpiresAt                pgtype.Timestamptz
+	LastRunID                string
+	LastRunState             string
+	Queued                   int32
+	WaitsApproval            bool
+	CustomerStarted          bool
+	CustomerFilesID          string
+	OfferRevision            int32
+	MessagesMax              int32
+	MessagesSent             int32
+	Title                    string
+	AiBudgetMillicents       int64
+	AiSpentMillicents        int64
+	LastTurnExhausted        bool
+	LastTurnBudgetMillicents int64
+	LastTurnSpentMillicents  int64
 }
 
 // Newest first, keyset-paged on (created_at, id).
@@ -24578,6 +24593,9 @@ func (q *Queries) ListAgentConversations(ctx context.Context, db DBTX, arg ListA
 			&i.Title,
 			&i.AiBudgetMillicents,
 			&i.AiSpentMillicents,
+			&i.LastTurnExhausted,
+			&i.LastTurnBudgetMillicents,
+			&i.LastTurnSpentMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -44141,6 +44159,32 @@ type UnbillTenantInStripeParams struct {
 func (q *Queries) UnbillTenantInStripe(ctx context.Context, db DBTX, arg UnbillTenantInStripeParams) error {
 	_, err := db.Exec(ctx, unbillTenantInStripe, arg.TenantID, arg.AccountID)
 	return err
+}
+
+const unsentAgentConversationFileUse = `-- name: UnsentAgentConversationFileUse :one
+SELECT (count(*) FILTER (WHERE message_seq IS NULL AND created_at > now()-make_interval(secs=>$1::double precision)))::integer AS files,
+  coalesce(sum(bytes) FILTER (WHERE message_seq IS NULL AND created_at > now()-make_interval(secs=>$1::double precision)), 0)::bigint AS bytes,
+  (count(*) FILTER (WHERE created_at > now()-interval '1 minute'))::integer AS last_minute
+ FROM agent_conversation_files WHERE conversation_id=$2::text::uuid
+`
+
+type UnsentAgentConversationFileUseParams struct {
+	TtlSeconds     float64
+	ConversationID string
+}
+
+type UnsentAgentConversationFileUseRow struct {
+	Files      int32
+	Bytes      int64
+	LastMinute int32
+}
+
+// What a conversation holds that no message took, and its latest uploads.
+func (q *Queries) UnsentAgentConversationFileUse(ctx context.Context, db DBTX, arg UnsentAgentConversationFileUseParams) (UnsentAgentConversationFileUseRow, error) {
+	row := db.QueryRow(ctx, unsentAgentConversationFileUse, arg.TtlSeconds, arg.ConversationID)
+	var i UnsentAgentConversationFileUseRow
+	err := row.Scan(&i.Files, &i.Bytes, &i.LastMinute)
+	return i, err
 }
 
 const unsentAgentConversationFiles = `-- name: UnsentAgentConversationFiles :many

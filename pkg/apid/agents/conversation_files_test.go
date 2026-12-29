@@ -185,7 +185,8 @@ func TestChatFiles(t *testing.T) {
 	f := &fakeConversations{messages: []agentstore.Message{{Seq: 2, Role: agentstore.RoleAssistant, RunID: runID,
 		Files: []agentstore.OutputFile{{Name: "a.csv", Size: 3, Key: "k"}}}}}
 	tokens := &fakeTokens{}
-	h := filesHandler(t, f, &fakeConversationFiles{}, tokens)
+	files := &fakeConversationFiles{}
+	h := filesHandler(t, f, files, tokens)
 	if err := h.Files.Put(context.Background(), "k", strings.NewReader("1,2")); err != nil {
 		t.Fatal(err)
 	}
@@ -212,6 +213,13 @@ func TestChatFiles(t *testing.T) {
 	tokens.files = true
 	if u, r, s := upload(), read(), send(); u != http.StatusCreated || r != http.StatusOK || s != http.StatusAccepted || !listed() {
 		t.Errorf("a token with files: upload %d read %d send %d listed %v", u, r, s, listed())
+	}
+	if !files.reserved.Browser {
+		t.Error("a page's upload has no pace")
+	}
+	files.err = &agentstore.LimitError{Limit: "AgentConversationUploadsPerMinute", Max: 20, Observed: 20}
+	if rec := call((*agents.Handler).ChatUpload, "/v1/agent-chat/files?name=a", "x"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("too many uploads: %d %s", rec.Code, rec.Body)
 	}
 	run = agentstore.StateFailed
 	if read() != http.StatusNotFound || listed() {
@@ -253,6 +261,10 @@ func TestConversationBudgetRequests(t *testing.T) {
 	files.err = agentstore.ErrConversationNotFound
 	if rec := patch(`{"ai_budget_millicents":1}`); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown: %d", rec.Code)
+	}
+	files.err = agentstore.ErrCustomerConversation
+	if rec := patch(`{"ai_budget_millicents":1}`); rec.Code != http.StatusConflict {
+		t.Errorf("a customer's conversation: %d", rec.Code)
 	}
 	create := func(body string) int {
 		return serve(h.CreateConversation, api.PlanPro, http.MethodPost, "/x", body, map[string]string{"agent": "triage"}).Code

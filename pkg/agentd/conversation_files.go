@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -97,8 +98,26 @@ func conversationFilesNote(claim agentstore.Claim) string {
 			earlier = append(earlier, path)
 		}
 	}
-	return pathsNote("Files the user sent with this message: ", sent) +
-		pathsNote("Files the user sent earlier in this conversation: ", earlier)
+	return strings.TrimPrefix(pathsNote("Files the user sent with this message: ", sent)+
+		pathsNote("Files the user sent earlier in this conversation: ", earlier), "\n\n")
+}
+
+// shortFilesNote replaces a list of files that does not fit the prompt.
+const shortFilesNote = "Files the user sent are in /input/files."
+
+// withFilesNote adds the note to the prompt of an agent with a command of its
+// own, which gets no pointer to /input/prompt.txt when the prompt is too long
+// (agentharness.PromptArgument). The note must never fail a turn.
+func withFilesNote(prompt, note string) string {
+	if note == "" {
+		return prompt
+	}
+	for _, n := range []string{note, shortFilesNote} {
+		if len(prompt)+len("\n\n")+len(n) < agentrunproto.MaxCommandArgBytes {
+			return prompt + "\n\n" + n
+		}
+	}
+	return prompt
 }
 
 func pathsNote(label string, paths []string) string {

@@ -50,7 +50,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		// template: it only needs the new prompt (ADR-20261223080000).
 		command, prompt, resumed = preset.Continue, *claim.Prompt, true
 	}
-	prompt += conversationFilesNote(claim)
+	filesNote := conversationFilesNote(claim)
+	if !presetCommand {
+		prompt, filesNote = withFilesNote(prompt, filesNote), ""
+	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
 	}
@@ -78,6 +81,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	command = wireCommand(claim, env, command, preset, presetCommand)
 	var notes []string
+	if filesNote != "" {
+		notes = append(notes, filesNote)
+	}
 	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
 		notes = append(notes, agentharness.RepositoryNote)
 	}

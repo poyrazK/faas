@@ -35,7 +35,7 @@ type ConversationFileStore interface {
 }
 
 const (
-	fileUploadTimeout  = 3 * time.Minute
+	fileUploadTimeout  = api.ExecutionFileUploadTimeout // runfiles.BudgetedHandler allows no longer
 	fileAbandonTimeout = 5 * time.Second
 )
 
@@ -60,7 +60,7 @@ func (h *Handler) filesOff(acct state.Account) *api.Problem {
 // UploadConversationFile handles POST
 // /v1/agent-conversations/{id}/files?name=, whose body is the file.
 func (h *Handler) UploadConversationFile(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	h.uploadConversationFile(w, r, acct, r.PathValue("id"), func(err error) *api.Problem {
+	h.uploadConversationFile(w, r, acct, r.PathValue("id"), false, func(err error) *api.Problem {
 		return h.problem(acct, "agent_conversation.upload", err)
 	})
 }
@@ -76,7 +76,7 @@ func (h *Handler) ChatUpload(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, fail(agentstore.ErrTokenSpent)) // nothing could send the file
 		return
 	}
-	h.uploadConversationFile(w, r, acct, t.ConversationID, fail)
+	h.uploadConversationFile(w, r, acct, t.ConversationID, true, fail)
 }
 
 func chatFilesOff(t agentstore.ConversationToken) *api.Problem {
@@ -86,7 +86,7 @@ func chatFilesOff(t agentstore.ConversationToken) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Files not allowed", "this conversation token does not send or read files")
 }
 
-func (h *Handler) uploadConversationFile(w http.ResponseWriter, r *http.Request, acct state.Account, conversationID string, problem func(error) *api.Problem) {
+func (h *Handler) uploadConversationFile(w http.ResponseWriter, r *http.Request, acct state.Account, conversationID string, browser bool, problem func(error) *api.Problem) {
 	name, size := r.URL.Query().Get("name"), r.ContentLength
 	if prob := firstProblem(h.filesOff(acct), uploadProblem(name, size)); prob != nil {
 		api.WriteProblem(w, prob)
@@ -98,7 +98,7 @@ func (h *Handler) uploadConversationFile(w http.ResponseWriter, r *http.Request,
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(deadline)
 	_ = controller.SetWriteDeadline(deadline.Add(fileAbandonTimeout))
-	id, key, err := h.ConversationFiles.ReserveConversationFile(ctx, acct.ID, conversationID, agentstore.NewConversationFile{Name: name, Bytes: size,
+	id, key, err := h.ConversationFiles.ReserveConversationFile(ctx, acct.ID, conversationID, agentstore.NewConversationFile{Name: name, Bytes: size, Browser: browser,
 		AccountBytes: api.AgentConversationFileBytesPerAccount[acct.Plan.PlanIndex()]})
 	if err != nil {
 		api.WriteProblem(w, problem(err))

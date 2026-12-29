@@ -337,6 +337,10 @@ func (h *Handler) chatProblem(w http.ResponseWriter, acct state.Account, err err
 		w.Header().Set("Retry-After", "60")
 		return api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many messages",
 			fmt.Sprintf("a conversation takes at most %d messages a minute from web pages", limit.Max))
+	case errors.As(err, &limit) && limit.Limit == "AgentConversationUploadsPerMinute":
+		w.Header().Set("Retry-After", "60")
+		return api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many files",
+			fmt.Sprintf("a conversation takes at most %d files a minute from web pages", limit.Max))
 	case errors.As(err, &limit) && limit.Limit == "AgentConversationQueuedMax":
 		return api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Too many waiting messages",
 			fmt.Sprintf("at most %d messages wait for the agent; send more once it has answered", limit.Max))

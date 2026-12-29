@@ -115,9 +115,18 @@ export function createApp({ gregale, password, agent = "support", publicURL = ""
   };
 }
 
+// budgetOf reads CONVERSATION_BUDGET_USD. A value that is no amount stops the
+// server: without it, chats would run with no limit.
+export function budgetOf(value) {
+  if (!value?.trim()) return 0;
+  const usd = Number(value);
+  if (!(usd >= 0.01 && usd <= 1_000_000)) throw new Error(`CONVERSATION_BUDGET_USD must be an amount in US dollars from 0.01, such as 2 or 0.50, not ${JSON.stringify(value)}`);
+  return usd;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const handle = createApp({ gregale: new Gregale(), password: process.env.DEMO_PASSWORD, agent: process.env.AGENT || undefined,
-    publicURL: process.env.PUBLIC_URL, files: process.env.CHAT_FILES === "1", budgetUSD: Number(process.env.CONVERSATION_BUDGET_USD) || 0 });
+    publicURL: process.env.PUBLIC_URL, files: process.env.CHAT_FILES === "1", budgetUSD: budgetOf(process.env.CONVERSATION_BUDGET_USD) });
   createServer((req, res) => {
     handle(req, res).catch((err) => { console.error(err); res.destroy(); });
   }).listen(process.env.PORT || 8080);

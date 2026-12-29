@@ -330,13 +330,13 @@ func conversationProblem(err error) *api.Problem {
 			fmt.Sprintf("the account has no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
 	case errors.Is(err, agentstore.ErrCustomerConversation):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Customer's conversation",
-			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send one")
+			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send messages and files, and it takes no budget")
 	case errors.Is(err, agentstore.ErrConversationBudget):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationBudgetReached, "Conversation budget spent",
-			"the model calls of this conversation cost all that its ai_budget_millicents allows; raise it, or start another conversation")
+			"what is left of this conversation's ai_budget_millicents does not fit another model call; raise it, or start another conversation")
 	case errors.Is(err, agentstore.ErrConversationFileNotFound):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentConversationFileNotFound, "File not found",
-			fmt.Sprintf("each file must have been uploaded to this conversation in the last %d hours and not been sent yet", api.AgentConversationFileUnsentTTLSec/3600))
+			fmt.Sprintf("each file must have been uploaded to this conversation in the last %d minutes and not been sent yet", api.AgentConversationFileUnsentTTLSec/60))
 	case errors.Is(err, agentstore.ErrConversationFilesTooLarge):
 		return filesRefused(http.StatusUnprocessableEntity, fmt.Sprintf("the files of a message may hold at most %d MiB together", api.AgentConversationTurnFileBytesMax>>20))
 	case errors.Is(err, agentstore.ErrConversationFileNames):
