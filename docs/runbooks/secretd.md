@@ -119,10 +119,12 @@ grants go on everywhere before any vmmd asks secretd:
    Production lists its nodes in `vmmd_secretd_open_nodes`
    (`deploy/ansible/group_vars/compute_nodes/vmmd_secretd_open.yml`), which
    sets this switch and the binding settings it needs together. Add a node
-   there only after the bind pass reports 0 re-sealed and 0 failed.
+   there only after all of step 4f in
+   [seal-domains-rollout.md](seal-domains-rollout.md).
 
 Back out a node by setting `faas_vmmd_secretd_open: false` (in production,
-taking it out of `vmmd_secretd_open_nodes`) and converging:
+taking it out of `vmmd_secretd_open_nodes`, which also stops requiring account
+bindings there) and converging:
 vmmd opens with its own runtime identity again (until step 3 retires it).
 
 ## Take the runtime identity off compute (slice 3e)

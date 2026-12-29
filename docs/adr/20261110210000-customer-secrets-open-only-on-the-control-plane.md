@@ -237,10 +237,11 @@ secretd refuses unbound envelopes. Its client leaf is the `secret-opener`
 feature leaf whose CN is the node's name, issued once `faas_secretd_target`
 is set.
 
-Rollout note (2026-12-29): the first production node is on, listed in
-`vmmd_secretd_open_nodes`. All 16 test wakes passed; the 10 on that node were
-restores, and their secret step took 4 to 11 ms instead of about 1 ms. A cold
-boot through secretd was not part of that test.
+Rollout note (2026-12-29): `vmmd_secretd_open_nodes` lists the production
+nodes that open through secretd. In the first trial, 10 restores on one node
+passed, with a secret step of 4 to 11 ms instead of about 1 ms. Release
+commands there failed, so the trial was switched off until work that is not an
+app wake opens through secretd too.
 
 Still opened on the node with its runtime identity, so the node keeps it
 for now: sidecar direct env (`sidecar_env` byte envelopes) and the sealed

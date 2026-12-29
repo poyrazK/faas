@@ -46,10 +46,11 @@ func TestVMMDSecretdOpenSwitch(t *testing.T) {
 		"vmmd_secretd_open_here": {"in vmmd_secretd_open_nodes", "faas_secretd_target | default('') | length > 0"},
 		// The seal_domains role refuses binding_required without
 		// binding=account and its readers verified.
-		"faas_seal_domain_runtime_binding":                  {"'account' if (vmmd_secretd_open_here | bool) else 'off'"},
+		"faas_seal_domain_runtime_binding":                  {"'account' if (vmmd_secretd_open_here | bool) and (faas_seal_domain_runtime_binding_readers_verified | bool) else 'off'"},
 		"faas_seal_domain_runtime_binding_readers_verified": {"vmmd_secretd_open_here | bool"},
-		"faas_seal_domain_runtime_binding_required":         {"vmmd_secretd_open_here | bool"},
-		// An override that turns binding_required off turns opening off too,
+		"faas_seal_domain_runtime_binding_required": {"vmmd_secretd_open_here | bool",
+			"faas_seal_domain_runtime_binding == 'account'"},
+		// An override that turns a binding setting off turns opening off too,
 		// instead of failing the vmmd_service assert.
 		"faas_vmmd_secretd_open": {"vmmd_secretd_open_here | bool", "and (faas_seal_domain_runtime_binding_required | bool)"},
 	} {
