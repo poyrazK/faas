@@ -10,8 +10,6 @@
 --     names planners whose every task must be done first; plan is what a
 --     planner may add; reviews, approve, max_rounds and round belong to a
 --     task that checks another. A round above max_rounds waits for a person.
---   * Workers: agent_version keeps the version a team started with, and
---     assigned_only takes only tasks assigned to the worker.
 --   * agent_mission_team_notices tells people, once per cause, that a team
 --     waits for them.
 SET LOCAL lock_timeout = '5s';
@@ -59,13 +57,8 @@ ALTER TABLE agent_mission_tasks
     ADD COLUMN IF NOT EXISTS max_rounds integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS round integer NOT NULL DEFAULT 0;
 
-ALTER TABLE agent_mission_workers
-    ADD COLUMN IF NOT EXISTS agent_version integer NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS assigned_only boolean NOT NULL DEFAULT false;
-
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE agent_mission_workers DROP COLUMN IF EXISTS assigned_only, DROP COLUMN IF EXISTS agent_version;
 ALTER TABLE agent_mission_tasks DROP COLUMN IF EXISTS round, DROP COLUMN IF EXISTS max_rounds, DROP COLUMN IF EXISTS approve,
     DROP COLUMN IF EXISTS reviews, DROP COLUMN IF EXISTS plan, DROP COLUMN IF EXISTS needs_plans, DROP COLUMN IF EXISTS added_by_task;
 DROP TABLE IF EXISTS agent_mission_team_notices;
