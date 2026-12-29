@@ -304,6 +304,10 @@ func TestWAFReviewFalsePositiveNeedsEvidence(t *testing.T) {
 			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients also tripped signatures outside the catalog or of another kind"},
 		"GraphQL in URLs and bodies is one kind": {hits: append(each(spread, 90*time.Minute, 942190), each(spread, 90*time.Minute+time.Minute, 932235, 942290)...),
 			want: api.EdgeWAFReviewLikelyFalsePositive},
+		"shell commands in text trip two catalog rules at once": {hits: each(spread, 90*time.Minute, 932230, 932250),
+			want: api.EdgeWAFReviewLikelyFalsePositive, wantReason: "text with shell commands"},
+		"one client probing with shell commands": {hits: append(each([]string{"198.51.100.1"}, 0, 932230, 932250), hit{"198.51.100.1", 3 * time.Hour, []int{932230, 932250}}),
+			want: api.EdgeWAFReviewUndecided, wantReason: "only 1 client(s) sent it"},
 		"GraphQL trips two catalog rules at once": {hits: each(spread, 90*time.Minute, 932235, 942290),
 			want: api.EdgeWAFReviewLikelyFalsePositive},
 	} {

@@ -367,7 +367,8 @@ func clientsOutsideCatalog(events []state.EdgeRuleEvent) map[string]bool {
 
 // falsePositiveFamily is the kind of legitimate content a catalog CRS rule
 // flags, or "" for a rule outside the catalog. One GraphQL client trips
-// 942190 in URLs and 932235 and 942290 in bodies; that is one family.
+// 942190 in URLs and 932235 and 942290 in bodies; that is one family. So is
+// a shell command in text, which trips 932230 and 932250 together.
 func falsePositiveFamily(crs int) string {
 	switch {
 	case api.EdgeWAFKnownFalsePositive(crs) == "":
@@ -376,6 +377,8 @@ func falsePositiveFamily(crs int) string {
 		return "graphql"
 	case crs == 941160:
 		return "html"
+	case crs == 932230 || crs == 932250:
+		return "shell"
 	}
 	return "sql"
 }

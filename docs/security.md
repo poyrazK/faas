@@ -459,9 +459,10 @@ Exclude these rule IDs on rules that match such routes, or narrow the rule's
 | Traffic | CRS rule IDs | Checked |
 |---|---|---|
 | GraphQL query in the URL (`GET /graphql?query={...}`) | 942190 | headers and URL, so `block` rejects it |
-| GraphQL request bodies | 932235, 942290 | body (reported only, or refused by `block` with in-path body checks) |
+| GraphQL request bodies | 932235, 942290; 942190 when the query takes variables | body (reported only, or refused by `block` with in-path body checks) |
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only, or refused by `block` with in-path body checks) |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 | URL and body |
+| Text with shell commands: a README, a code snippet (`npm install && npm run build`) | 932230, 932250 | body (reported only, or refused by `block` with in-path body checks) |
 
 GraphQL endpoints can instead be scored by their values. On `/graphql`,
 `/api/graphql` and any path in the rule's `graphql_paths`

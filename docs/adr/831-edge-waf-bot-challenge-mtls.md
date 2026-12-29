@@ -1959,3 +1959,19 @@ of a long body. Zstandard bodies are still scored
 as sent only. Tests: `TestApplyEdgeRuleWAFInlineBody`,
 `TestSampledWAFBodyDecodes`, `TestDecodeWAFMultipart` (pkg/gateway),
 `TestSampledCheckDecodesBody`, `TestRestrictedHeaders` (pkg/edgewaf).
+
+## Amendment 29 (2026-12-29): shell commands in text are a known false positive
+
+A block rule refused two kinds of legitimate request in a live test with 23
+kinds: a GraphQL body whose query takes variables (942190), and a JSON field
+with Markdown that shows shell commands, `npm install && npm run build`
+(932230 and 932250). It refused every attack sent.
+
+- 932230 and 932250 join the false-positive catalog (amendment 6) as their
+  own kind, "shell". The review called them a likely attack, which could steer
+  a customer away from the exclusion their users need. The evidence a likely
+  false positive takes (amendment 25) is unchanged, so one client probing with
+  shell commands is still not called one.
+- The catalog said 942190 fires on GraphQL in URLs only. It also fires on a
+  body whose query takes variables. Value scoring (amendment 26) covers both.
+- The benign corpus pins both requests.

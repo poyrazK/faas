@@ -152,7 +152,7 @@ func EdgeWAFRuleCategory(id int) string {
 func EdgeWAFKnownFalsePositive(id int) string {
 	switch id {
 	case 942190:
-		return "GraphQL query in the URL"
+		return "GraphQL query in the URL, or with variables in the body"
 	case 932235, 942290:
 		return "GraphQL request body"
 	case 942350:
@@ -161,6 +161,8 @@ func EdgeWAFKnownFalsePositive(id int) string {
 		return "content that is SQL, such as a docs search or a snippet"
 	case 941160:
 		return "content that is HTML, such as a CMS editor"
+	case 932230, 932250:
+		return "text with shell commands, such as a README or a code snippet"
 	}
 	return ""
 }

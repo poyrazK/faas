@@ -50,9 +50,10 @@ These score as attacks at paranoia level 1:
 | Traffic | CRS rule IDs |
 |---|---|
 | A GraphQL query in the URL (`GET /graphql?query={...}`) | 942190 |
-| GraphQL request bodies | 932235, 942290 |
+| GraphQL request bodies | 932235, 942290; 942190 when the query takes variables |
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 |
+| Text with shell commands: a README, a code snippet (`npm install && npm run build`) | 932230, 932250 |
 | Methods other than GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE, such as WebDAV's `PROPFIND` | 911100 |
 
 On `/graphql`, `/api/graphql` and paths you list with
