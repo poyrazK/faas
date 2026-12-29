@@ -1,8 +1,8 @@
--- filename: 20261229074500300_agent_run_fanout_stopped_swap.sql
+-- filename: 20261229115636300_agent_run_fanout_stopped_swap.sql
 -- migration-compat: expand
 
 -- +goose Up
--- The CHECK of 20261229074500100 took over; the old one refuses 'stopped'.
+-- The CHECK of 20261229115636100 took over; the old one refuses 'stopped'.
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE agent_run_fanout_members DROP CONSTRAINT IF EXISTS agent_run_fanout_members_verdict_check;
 

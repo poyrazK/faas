@@ -30,6 +30,7 @@ const sandboxVolumeBackupMinEvery = time.Minute
 // go to the sandbox workspace store (WithSandboxWorkspaces).
 func (s *Server) WithSandboxVolumes(v *fcvm.SandboxVolumes) *Server {
 	s.sandboxVolumes = v
+	s.volumeWrite = make(chan struct{}, 1)
 	return s
 }
 

@@ -1,11 +1,11 @@
--- filename: 20261229074500100_agent_run_fanout_stopped.sql
+-- filename: 20261229115636100_agent_run_fanout_stopped.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- ADR-20261224162000 amendment 1: a candidate that already cost more than one
 -- that passed is stopped, which is neither passed nor failed. This CHECK
--- replaces agent_run_fanout_members_verdict_check: 20261229074500200 validates
--- it and 20261229074500300 drops the old one.
+-- replaces agent_run_fanout_members_verdict_check: 20261229115636200 validates
+-- it and 20261229115636300 drops the old one.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DO $$

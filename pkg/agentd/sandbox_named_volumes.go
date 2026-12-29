@@ -156,6 +156,9 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 	if err := s.fillForkVolumes(ctx); err != nil {
 		errs = append(errs, err)
 	}
+	if err := s.sweepVolumeUploads(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if failed, deleted, err := s.store.SweepSandboxForkVolumes(ctx); err != nil {
 		errs = append(errs, err)
 	} else if failed+deleted > 0 {
@@ -238,9 +241,14 @@ func (s *Sandboxes) copyNamedVolumes(ctx context.Context) error {
 	}
 	var errs []error
 	for _, j := range jobs {
-		versionID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("sandbox-volume-copy/"+j.VolumeID+"/"+j.SourceVersionID)).String()
-		if _, err := volbackup.CopyManifest(ctx, s.scfg.Workspaces, j.AccountID, j.SourceVolumeID, j.SourceVersionID, j.VolumeID,
-			versionID); err != nil {
+		versionID, err := s.storeVolumeCopy(ctx, j)
+		if j.LatestVersionID != "" && errors.Is(err, volbackup.ErrUnreadable) {
+			// Waiting for it would keep every session off the volume.
+			s.log.Error("agentd: volume not rolled back: the version cannot be read", "volume_id", j.VolumeID, "version_id", j.SourceVersionID, "err", err)
+			errs = append(errs, s.store.CancelSandboxNamedVolumeRollback(ctx, j))
+			continue
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("copy named volume version %s to %s: %w", j.SourceVersionID, j.VolumeID, err))
 			continue
 		}
@@ -252,8 +260,24 @@ func (s *Sandboxes) copyNamedVolumes(ctx context.Context) error {
 		if ok {
 			// It may be the last a fork waited for.
 			s.claimWake()
-			s.log.Info("agentd: named volume copied", "volume_id", j.VolumeID, "from_version", j.SourceVersionID, "version_id", versionID)
+			s.log.Info("agentd: named volume copied", "volume_id", j.VolumeID, "from_version", j.SourceVersionID, "version_id", versionID,
+				"rolled_back_from", j.LatestVersionID)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// storeVolumeCopy stores the manifest a copy asks for and returns its
+// version ID. A rollback's names the version it replaces too, so rolling
+// back to one version twice makes two, and is stamped later than it.
+func (s *Sandboxes) storeVolumeCopy(ctx context.Context, j agentstore.SandboxNamedVolumeCopyJob) (string, error) {
+	name := "sandbox-volume-copy/" + j.VolumeID + "/" + j.SourceVersionID
+	if j.LatestVersionID == "" {
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String()
+		_, err := volbackup.CopyManifest(ctx, s.scfg.Workspaces, j.AccountID, j.SourceVolumeID, j.SourceVersionID, j.VolumeID, id)
+		return id, err
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(name+"/"+j.LatestVersionID)).String()
+	_, err := volbackup.RollbackManifest(ctx, s.scfg.Workspaces, j.AccountID, j.VolumeID, j.SourceVersionID, j.LatestVersionID, id, j.LatestStoredAt, s.now())
+	return id, err
 }

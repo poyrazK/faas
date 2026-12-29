@@ -7005,6 +7005,22 @@ var cliCommands = []cliCommand{
 				{Name: "no-wait", Short: "ask and return without waiting for the version", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}, Examples: []string{"gregale sandbox volume publish data"}},
+			{Name: "rollback", Short: "Make a volume no session writes one of its stored versions again", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "to", Short: "the stored version (gregale sandbox volume version list)", Value: "VERSION", Req: true},
+				{Name: "no-wait", Short: "return before the rollback is stored", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume rollback data --to VERSION"}},
+			{Name: "files", Short: "List a directory of a volume's stored version, without a session", Positionals: []string{"<name>", "[path]"}, Flags: []cliFlag{
+				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
+			}, Examples: []string{"gregale sandbox volume file list data /models"}},
+			{Name: "download", Short: "Download a file of a volume's stored version, without a session", Positionals: []string{"<name>", "<path>", "[local-file]"}, Flags: []cliFlag{
+				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
+			}, Examples: []string{"gregale sandbox volume file download data /models/config.json",
+				"gregale sandbox volume file download data /results.csv - | head"}},
+			{Name: "upload", Short: "Upload a file to a volume no session writes", Positionals: []string{"<name>", "<local-file>", "<path>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
 			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},
@@ -7059,9 +7075,10 @@ var cliCommands = []cliCommand{
 				Flags:    []cliFlag{{Name: "spend-limit", Short: "keep Claude working with nobody connected until the sandbox has cost this many dollars", Value: "USD"}},
 				Notes:    []string{"Resumes a paused sandbox. If Claude Code has ended there, it starts again with the same conversation."},
 				Examples: []string{"gregale sandbox handoff attach 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
-			{Name: "pull", Short: "Bring a task's files and conversation back to this computer", Positionals: []string{"<id>"},
+			{Name: "pull", Short: "Bring a task's files, commits and conversation back to this computer", Positionals: []string{"<id>"},
 				Notes: []string{
-					"Changed files come back as with gregale sandbox session sync --direction pull. A file changed on both sides stops the files, not the conversation.",
+					"Changed files come back as with gregale sandbox session sync --direction pull. A file changed on both sides stops the files, not the rest.",
+					"Commits made in the sandbox go to a new branch, gregale/<id>. Your own branch, index and remotes do not change.",
 					"The conversation replaces your copy if you have not gone on with it here; your copy is kept for 7 days. If you have, it is saved beside yours under a new ID.",
 					"Leave Claude Code here first. You can pull again for later turns.",
 				},
@@ -7072,7 +7089,7 @@ var cliCommands = []cliCommand{
 			"A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. The command asks before it sends one.",
 			"Without --spend-limit, keep the terminal connected while Claude works: the sandbox stops when nobody is connected. Attach again to go on.",
 			"With --spend-limit Claude goes on after you disconnect. The sandbox pauses when Claude has printed nothing for five minutes, and Claude Code stops at the limit. The limit covers the sandbox's running time, not your Claude plan or stored data.",
-			"To bring the changed files and the conversation back, run gregale sandbox handoff pull <id>. The sandbox's commits do not come back yet.",
+			"To bring the changed files, the commits and the conversation back, run gregale sandbox handoff pull <id>.",
 		},
 		Examples: []string{"gregale sandbox handoff", "gregale sandbox handoff --spend-limit 2", "gregale sandbox handoff ./my-app --no-open"},
 	},
