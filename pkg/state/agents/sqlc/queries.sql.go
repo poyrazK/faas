@@ -4911,6 +4911,38 @@ func (q *Queries) AgentRunConversation(ctx context.Context, db DBTX, runID strin
 	return id, err
 }
 
+const agentRunConversationReply = `-- name: AgentRunConversationReply :one
+SELECT c.id::text AS conversation_id, c.agent_id::text AS agent_id, a.name AS agent_name, coalesce(c.tenant_id::text, '')::text AS tenant_id,
+  u.seq AS message_seq, m.seq AS reply_seq
+ FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id AND m.role='assistant'
+ JOIN agent_conversations c ON c.id=u.conversation_id JOIN agents a ON a.id=c.agent_id
+ WHERE u.run_id=$1::text::uuid AND u.role='user' AND c.deleted_at IS NULL
+`
+
+type AgentRunConversationReplyRow struct {
+	ConversationID string
+	AgentID        string
+	AgentName      string
+	TenantID       string
+	MessageSeq     int64
+	ReplySeq       int64
+}
+
+// The saved reply of a conversation's run, unless the conversation was deleted.
+func (q *Queries) AgentRunConversationReply(ctx context.Context, db DBTX, runID string) (AgentRunConversationReplyRow, error) {
+	row := db.QueryRow(ctx, agentRunConversationReply, runID)
+	var i AgentRunConversationReplyRow
+	err := row.Scan(
+		&i.ConversationID,
+		&i.AgentID,
+		&i.AgentName,
+		&i.TenantID,
+		&i.MessageSeq,
+		&i.ReplySeq,
+	)
+	return i, err
+}
+
 const agentRunCustomer = `-- name: AgentRunCustomer :one
 SELECT r.tenant_id::text AS tenant_id, o.title, r.state, coalesce(r.outcome_code, '')::text AS outcome_code, r.customer_started,
   coalesce(r.dedupe_key, '')::text AS dedupe_key,
@@ -7019,14 +7051,30 @@ func (q *Queries) CancelSuspendedTenantAgentRuns(ctx context.Context, db DBTX) (
 	return items, nil
 }
 
-const cancelWaitingAgentConversationMessages = `-- name: CancelWaitingAgentConversationMessages :exec
+const cancelWaitingAgentConversationMessages = `-- name: CancelWaitingAgentConversationMessages :many
 UPDATE agent_conversation_messages SET error_code='cancelled'
  WHERE conversation_id=$1::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
+ RETURNING seq
 `
 
-func (q *Queries) CancelWaitingAgentConversationMessages(ctx context.Context, db DBTX, conversationID string) error {
-	_, err := db.Exec(ctx, cancelWaitingAgentConversationMessages, conversationID)
-	return err
+func (q *Queries) CancelWaitingAgentConversationMessages(ctx context.Context, db DBTX, conversationID string) ([]int64, error) {
+	rows, err := db.Query(ctx, cancelWaitingAgentConversationMessages, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		items = append(items, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const cancelWaitingBrowserRunItems = `-- name: CancelWaitingBrowserRunItems :exec
@@ -14248,6 +14296,21 @@ func (q *Queries) EraseAgentConversationOutputs(ctx context.Context, db DBTX, co
 	return err
 }
 
+const eraseAgentConversationRunWebhooks = `-- name: EraseAgentConversationRunWebhooks :exec
+UPDATE app_webhook_deliveries d SET payload=(d.payload - ARRAY['result','files','arguments','arguments_summary','detail']) #- '{outcome,message}'
+ WHERE d.source_event_id IN (SELECT s.id FROM agent_conversation_messages m CROSS JOIN LATERAL (SELECT m.run_id AS id
+   UNION ALL SELECT p.id FROM agent_run_approvals p WHERE p.run_id=m.run_id
+   UNION ALL SELECT l.id FROM agent_run_caller_calls l WHERE l.run_id=m.run_id) s
+  WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND m.run_id IS NOT NULL)
+`
+
+// The log of webhooks outlives the runs' own records: what was said goes from
+// it too. The events stay, so one that was not sent yet still is.
+func (q *Queries) EraseAgentConversationRunWebhooks(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseAgentConversationRunWebhooks, conversationID)
+	return err
+}
+
 const eraseAgentConversationRuns = `-- name: EraseAgentConversationRuns :exec
 UPDATE agent_runs r SET prompt=NULL, inputs='{}', outcome_message=NULL, updated_at=now()
   FROM agent_conversation_messages m WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND r.id=m.run_id
@@ -14267,6 +14330,17 @@ DELETE FROM agent_run_timelines t USING agent_conversation_messages m
 // Deletes the runs' events and recorded content with them.
 func (q *Queries) EraseAgentConversationTimelines(ctx context.Context, db DBTX, conversationID string) error {
 	_, err := db.Exec(ctx, eraseAgentConversationTimelines, conversationID)
+	return err
+}
+
+const eraseAgentConversationWebhookDeliveries = `-- name: EraseAgentConversationWebhookDeliveries :exec
+DELETE FROM app_webhook_deliveries d USING agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.role='user'
+ AND d.source_event_id=md5('agent_conversation:'||m.conversation_id::text||':'||m.seq)::uuid
+`
+
+func (q *Queries) EraseAgentConversationWebhookDeliveries(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseAgentConversationWebhookDeliveries, conversationID)
 	return err
 }
 
@@ -21120,6 +21194,35 @@ func (q *Queries) InsertAgentConversationToken(ctx context.Context, db DBTX, arg
 	var expires_at pgtype.Timestamptz
 	err := row.Scan(&expires_at)
 	return expires_at, err
+}
+
+const insertAgentConversationWebhookDeliveries = `-- name: InsertAgentConversationWebhookDeliveries :exec
+INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+SELECT w.id, NULL, w.account_id, $1::text, $2::jsonb,
+  md5('agent_conversation:'||$3::text||':'||$4::bigint)::uuid FROM app_webhooks w
+ WHERE w.account_id=$5::text::uuid AND w.scope='account' AND w.enabled AND $1::text=ANY(w.event_filter)
+ON CONFLICT DO NOTHING
+`
+
+type InsertAgentConversationWebhookDeliveriesParams struct {
+	Event          string
+	Payload        []byte
+	ConversationID string
+	MessageSeq     int64
+	AccountID      string
+}
+
+// ADR-20261224213000 amendment 7: source_event_id names the user's message, so
+// a receiver hears of its end once, and removing the conversation finds it.
+func (q *Queries) InsertAgentConversationWebhookDeliveries(ctx context.Context, db DBTX, arg InsertAgentConversationWebhookDeliveriesParams) error {
+	_, err := db.Exec(ctx, insertAgentConversationWebhookDeliveries,
+		arg.Event,
+		arg.Payload,
+		arg.ConversationID,
+		arg.MessageSeq,
+		arg.AccountID,
+	)
+	return err
 }
 
 const insertAgentCustomerLogin = `-- name: InsertAgentCustomerLogin :exec

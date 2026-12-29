@@ -464,7 +464,11 @@ func TestConversationHistoryIsBounded(t *testing.T) {
 
 func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	c := openConversations(t)
+	c.exec(`INSERT INTO app_webhooks (id, account_id, scope, event_filter) VALUES (gen_random_uuid(), $1, 'account', $2)`, c.account, api.AllowedAccountAgentWebhookEvents)
 	conv, other := c.start("SECRETWORD"), c.start("")
+	c.end(c.claim(), agents.StateSucceeded, "SECRETWORD", false)
+	c.exec(`UPDATE app_webhook_deliveries SET payload=payload || '{"result":"SECRETWORD","outcome":{"code":"x","message":"SECRETWORD"}}' WHERE event='agent_run.finished'`)
+	c.send(conv.ID, "SECRETWORD")
 	claim := c.claim()
 	if err := c.s.DeleteConversation(c.ctx, c.account, conv.ID); err != nil {
 		t.Fatal(err)
@@ -476,7 +480,10 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		t.Fatalf("removing one whose run goes on: %+v %v", ended, err)
 	}
 	c.end(claim, agents.StateCancelled, "SECRETWORD", true)
-	c.exec(`UPDATE agent_run_outputs SET files='[{"name":"a","size":1,"sha256":"x","key":"agents/outputs/a"}]'`)
+	c.exec(`UPDATE agent_run_outputs SET files='[{"name":"a","size":1,"sha256":"x","key":"agents/outputs/a"}]' WHERE run_id=$1`, claim.RunID)
+	if n := c.count(`SELECT count(*) FROM app_webhook_deliveries WHERE event LIKE 'agent_conversation.%'`); n != 1 {
+		t.Errorf("%d conversation events, want the one from before it was deleted", n)
+	}
 	ended, err := c.s.EndedConversations(c.ctx)
 	if err != nil || len(ended) != 1 || ended[0].ID != conv.ID {
 		t.Fatalf("ended %+v %v", ended, err)
@@ -502,6 +509,7 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		"timelines":  `SELECT count(*) FROM agent_run_timelines`,
 		"memories":   `SELECT count(*) FROM agent_run_memories`,
 		"jobs":       `SELECT count(*) FROM agent_run_memory_jobs`,
+		"webhooks":   `SELECT count(*) FROM app_webhook_deliveries WHERE payload::text LIKE '%SECRETWORD%' OR event LIKE 'agent_conversation.%'`,
 		"messages":   `SELECT count(*) FROM agent_conversation_messages`,
 		"workspaces": `SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now()`,
 	} {
@@ -509,8 +517,8 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 			t.Errorf("%d rows left in %s", n, table)
 		}
 	}
-	if n := c.count(`SELECT count(*) FROM agent_runs`) + c.count(`SELECT count(*) FROM agent_run_ai_spend`); n != 2 {
-		t.Errorf("the run or its spend is gone")
+	if n := c.count(`SELECT count(*) FROM agent_runs`) + c.count(`SELECT count(*) FROM agent_run_ai_spend`) + c.count(`SELECT count(*) FROM app_webhook_deliveries`); n != 5 {
+		t.Errorf("a run, its spend or its agent_run.finished is gone")
 	}
 	c.get(other.ID)
 	c.exec(`UPDATE agent_conversations SET expires_at=now() - interval '1 second'`)

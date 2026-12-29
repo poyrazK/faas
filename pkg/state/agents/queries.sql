@@ -11555,9 +11555,41 @@ SELECT f.id::text AS id, f.object_key FROM agent_conversation_files f
 UPDATE agent_conversation_messages SET error_code=sqlc.arg(error_code)::text
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND seq=sqlc.arg(seq)::bigint AND run_id IS NULL AND error_code IS NULL;
 
--- name: CancelWaitingAgentConversationMessages :exec
+-- name: CancelWaitingAgentConversationMessages :many
 UPDATE agent_conversation_messages SET error_code='cancelled'
- WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL;
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
+ RETURNING seq;
+
+-- name: AgentRunConversationReply :one
+-- The saved reply of a conversation's run, unless the conversation was deleted.
+SELECT c.id::text AS conversation_id, c.agent_id::text AS agent_id, a.name AS agent_name, coalesce(c.tenant_id::text, '')::text AS tenant_id,
+  u.seq AS message_seq, m.seq AS reply_seq
+ FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id AND m.role='assistant'
+ JOIN agent_conversations c ON c.id=u.conversation_id JOIN agents a ON a.id=c.agent_id
+ WHERE u.run_id=sqlc.arg(run_id)::text::uuid AND u.role='user' AND c.deleted_at IS NULL;
+
+-- name: InsertAgentConversationWebhookDeliveries :exec
+-- ADR-20261224213000 amendment 7: source_event_id names the user's message, so
+-- a receiver hears of its end once, and removing the conversation finds it.
+INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+SELECT w.id, NULL, w.account_id, sqlc.arg(event)::text, sqlc.arg(payload)::jsonb,
+  md5('agent_conversation:'||sqlc.arg(conversation_id)::text||':'||sqlc.arg(message_seq)::bigint)::uuid FROM app_webhooks w
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.scope='account' AND w.enabled AND sqlc.arg(event)::text=ANY(w.event_filter)
+ON CONFLICT DO NOTHING;
+
+-- name: EraseAgentConversationRunWebhooks :exec
+-- The log of webhooks outlives the runs' own records: what was said goes from
+-- it too. The events stay, so one that was not sent yet still is.
+UPDATE app_webhook_deliveries d SET payload=(d.payload - ARRAY['result','files','arguments','arguments_summary','detail']) #- '{outcome,message}'
+ WHERE d.source_event_id IN (SELECT s.id FROM agent_conversation_messages m CROSS JOIN LATERAL (SELECT m.run_id AS id
+   UNION ALL SELECT p.id FROM agent_run_approvals p WHERE p.run_id=m.run_id
+   UNION ALL SELECT l.id FROM agent_run_caller_calls l WHERE l.run_id=m.run_id) s
+  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.run_id IS NOT NULL);
+
+-- name: EraseAgentConversationWebhookDeliveries :exec
+DELETE FROM app_webhook_deliveries d USING agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user'
+ AND d.source_event_id=md5('agent_conversation:'||m.conversation_id::text||':'||m.seq)::uuid;
 
 -- name: AgentConversationWorkspaceRun :one
 -- The newest turn whose workspace is kept, for the next turn to continue. A

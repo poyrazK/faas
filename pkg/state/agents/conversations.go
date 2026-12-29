@@ -677,44 +677,54 @@ func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int
 func (s *Store) StopConversation(ctx context.Context, accountID, id string) (Conversation, error) {
 	var out Conversation
 	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		if err := s.stopTurns(ctx, tx, accountID, id); err != nil {
+		c, err := s.conversation(ctx, tx, accountID, id)
+		if err != nil {
 			return err
 		}
-		var err error
+		cancelled, err := s.stopTurns(ctx, tx, accountID, c)
+		if err != nil {
+			return err
+		}
+		for _, seq := range cancelled {
+			if err := s.announceUnanswered(ctx, tx, accountID, c, seq); err != nil {
+				return err
+			}
+		}
 		out, err = s.conversation(ctx, tx, accountID, id)
 		return err
 	})
 	return out, err
 }
 
-func (s *Store) stopTurns(ctx context.Context, tx pgx.Tx, accountID, id string) error {
-	c, err := s.conversation(ctx, tx, accountID, id)
-	if err != nil {
-		return err
-	}
+// stopTurns returns the waiting messages it cancelled.
+func (s *Store) stopTurns(ctx context.Context, tx pgx.Tx, accountID string, c Conversation) ([]int64, error) {
 	if c.RunID != "" {
 		// The run may have ended since it was read.
 		if err := s.cancelRun(ctx, tx, accountID, c.RunID); err != nil && !errors.Is(err, errNoTransition) {
-			return err
+			return nil, err
 		}
 	}
-	if err := s.q.CancelWaitingAgentConversationMessages(ctx, tx, c.ID); err != nil {
-		return fmt.Errorf("cancel waiting messages: %w", err)
+	cancelled, err := s.q.CancelWaitingAgentConversationMessages(ctx, tx, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("cancel waiting messages: %w", err)
 	}
-	return nil
+	return cancelled, nil
 }
 
 // DeleteConversation stops a conversation and hides it. agentd removes its
 // content once the last run has ended.
 func (s *Store) DeleteConversation(ctx context.Context, accountID, id string) error {
 	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		if err := s.stopTurns(ctx, tx, accountID, id); err != nil {
+		c, err := s.conversation(ctx, tx, accountID, id)
+		if err != nil {
 			return err
 		}
+		// Marked first: a deleted conversation's turns are not announced.
 		if _, err := s.q.MarkAgentConversationDeleted(ctx, tx, sqlc.MarkAgentConversationDeletedParams{ConversationID: id, AccountID: accountID}); err != nil {
 			return fmt.Errorf("delete conversation: %w", err)
 		}
-		return nil
+		_, err = s.stopTurns(ctx, tx, accountID, c)
+		return err
 	})
 }
 
@@ -856,6 +866,9 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 				Seq: next.Seq}); err != nil {
 				return fmt.Errorf("fail message: %w", err)
 			}
+			if err := s.announceUnanswered(ctx, tx, accountID, c, next.Seq); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -980,9 +993,11 @@ func (s *Store) ConversationFiles(ctx context.Context, id string) ([]string, err
 // workspaces expire at once (ADR-20261224213000 §9).
 func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) error {
 	return s.locked(ctx, c.AccountID, func(tx pgx.Tx) error {
-		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
+		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRunWebhooks,
+			s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
 			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
-			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
+			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts,
+			s.q.EraseAgentConversationWebhookDeliveries, s.q.DeleteAgentConversation} {
 			if err := erase(ctx, tx, c.ID); err != nil {
 				return fmt.Errorf("remove conversation %s: %w", c.ID, err)
 			}

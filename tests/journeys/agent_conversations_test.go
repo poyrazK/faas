@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Conversations with a hosted agent (ADR-20261224213000) against a deployed
@@ -79,6 +81,7 @@ func TestAgentConversations(t *testing.T) {
 	s.check("browser_chat", j.browserChat)
 	s.check("token_limits", j.tokenLimits)
 	s.check("files_stay", j.filesStay)
+	s.check("reply_webhook", j.replyWebhook)
 	s.check("stop", j.stop)
 	s.check("budget", j.budget)
 	s.check("sends_files", j.sendsFiles) // last: later prompts name the file too
@@ -253,6 +256,33 @@ func (j *agentConversationJourney) filesStay(t *testing.T) {
 	if got := j.reply(t, j.send(t, "files")); got.State != "done" || got.Content != "files of 3 turns" {
 		t.Fatalf("%+v, want the files of 3 turns", got)
 	}
+}
+
+// replyWebhook: an account receiver hears of a reply. It answers 404; the
+// delivery is what counts.
+func (j *agentConversationJourney) replyWebhook(t *testing.T) {
+	const hooks, event = "/v1/account/release-webhooks", "agent_conversation.replied"
+	secret := uuid.NewString()
+	j.tg.addSensitive(secret)
+	r := j.tg.apiCall(http.MethodPost, hooks, map[string]any{"target_url": j.tg.api + "/e2e-agent-conversations", "webhook_secret": secret,
+		"event_filter": []string{event}}, j.tg.token)
+	if r.status == http.StatusBadRequest && strings.Contains(string(r.body), "is not an account event") {
+		t.Skip("conversation events are not released on this target")
+	}
+	hook := str(jsonBody(t, r), "id")
+	if r.status != http.StatusCreated || hook == "" {
+		t.Fatalf("add the webhook: %s", r)
+	}
+	t.Cleanup(func() {
+		if r := j.tg.apiCall(http.MethodDelete, hooks+"/"+hook, nil, j.tg.token); r.status/100 != 2 {
+			t.Errorf("delete the webhook: %s", r)
+		}
+	})
+	j.reply(t, j.send(t, "tell my backend"))
+	eventually(t, "the reply's event was sent", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		r := j.tg.apiCall(http.MethodGet, hooks+"/"+hook+"/deliveries", nil, j.tg.token)
+		return r.status == http.StatusOK && strings.Contains(string(r.body), event), r.String()
+	})
 }
 
 func (j *agentConversationJourney) stop(t *testing.T) {
