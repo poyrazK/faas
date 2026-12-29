@@ -3295,6 +3295,13 @@ from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
 from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
+from .hosted_agent_run_fanout import HostedAgentRunFanout
+from .hosted_agent_run_fanout_candidate import HostedAgentRunFanoutCandidate
+from .hosted_agent_run_fanout_candidate_verdict import HostedAgentRunFanoutCandidateVerdict
+from .hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
+from .hosted_agent_run_fanout_member_role import HostedAgentRunFanoutMemberRole
+from .hosted_agent_run_fanout_pick import HostedAgentRunFanoutPick
+from .hosted_agent_run_fanout_picked_by import HostedAgentRunFanoutPickedBy
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
@@ -12761,6 +12768,13 @@ __all__ = (
     "HostedAgentRunEventData",
     "HostedAgentRunEventList",
     "HostedAgentRunEventType",
+    "HostedAgentRunFanout",
+    "HostedAgentRunFanoutCandidate",
+    "HostedAgentRunFanoutCandidateVerdict",
+    "HostedAgentRunFanoutMember",
+    "HostedAgentRunFanoutMemberRole",
+    "HostedAgentRunFanoutPick",
+    "HostedAgentRunFanoutPickedBy",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
     "HostedAgentRunState",

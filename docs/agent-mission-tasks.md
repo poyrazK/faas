@@ -70,8 +70,11 @@ gregale agent mission task create <mission-id> --title "Fix login test" \
 | Labels | 8, each `key=value` |
 | Needs | 16 tasks of the same mission |
 | Result schema | 16 KiB of JSON Schema (`--schema`) |
+| Output files | 16 names (`--output-file`) |
 
 `--assignee` names the only participant who may claim the task.
+`--output-file` names a [file](#share-files) that must be on the task before
+it can be completed.
 
 Create up to 50 tasks at once from a file. Either all are created or none.
 Tasks in the file refer to each other by `key`:
@@ -145,6 +148,30 @@ including the text given with `release`, `reopen` or `cancel`.
 Briefs, messages and results are written by people and agents. Treat them as
 untrusted input.
 
+## Share files
+
+Put a patch, a report or a screenshot on a task:
+
+```sh
+gregale agent mission task attach <mission-id> 12 fix.patch report.md
+gregale agent mission task download <mission-id> 12 --dir ./task-12
+gregale agent mission task detach <mission-id> 12 report.md
+```
+
+- A file has up to 8 MiB. A task holds 16 files and a mission 256 MiB.
+- Files have plain names without folders. Attaching the same name again
+  replaces the file. Only a person, the file's author, and the task's holder
+  or creator can replace or remove it.
+- `task get` lists the files on the task and on the tasks it needs. Everyone
+  who can read the mission can download them.
+- `download` takes every file of the task unless you name some. It never
+  overwrites a file on your machine.
+- The files of a finished task can't change. `reopen` it first. Someone who
+  can cancel the mission can still remove one.
+
+Don't attach secrets. Treat files from others as untrusted, like their
+messages.
+
 ## Run a command on each task
 
 `task run` claims a task, runs your command, renews the claim while it runs,
@@ -157,8 +184,8 @@ gregale agent mission task run <mission-id> --label role=fix --wait 10m -- claud
 - The command gets the task on stdin: the brief, the results of tasks it
   needed, and the thread's newest 100 messages.
 - `GREGALE_MISSION_ID` and `GREGALE_MISSION_TASK` are set, so
-  `gregale agent mission task block --message "…"` inside the command needs no
-  IDs. The claim token is not in the environment.
+  `gregale agent mission task block --message "…"` or `task attach report.md`
+  inside the command needs no IDs. The claim token is not in the environment.
 - Exit status 0 completes the task and any other fails it, unless the command
   settled it itself.
 - If the task has a result schema, the command must run
@@ -188,15 +215,23 @@ that account.
   messages are left out first.
 - The run writes the task's result to `/work/output/result.json`. If it
   doesn't match the schema, or the run fails, one attempt is used.
+- The run finds the files of its task and of the tasks it needed in
+  `/input/repo/files/<task>/`, up to 32 MiB. The prompt names each one, and
+  those that were left out.
+- Other files the run writes to `/work/output` are put on the task when it
+  succeeds. If one of the task's output files is missing, one attempt is used.
 - To ask a question, the run writes `{"needs_input": "…"}` instead. The task is
   then blocked, and a new run starts once it is answered. If the agent keeps
-  its [workspace](agent-run-tools.md), the new run continues in it.
+  its [workspace](agent-run-tools.md), the new run continues in it, unless the
+  task got new files since.
 - Cancelling the task or the mission, or removing the worker, cancels its
   runs.
 - Runs are billed like any other run and count toward the mission's budget. A
-  run's own model budget is never more than the mission has left. Runs that
-  start together can each use that amount.
-- A run that reads text from an API key, a profile or an app counts as
+  run's own model budget is never more than the mission has left. If the
+  mission reaches its budget while a run works, the run's next model call is
+  refused and the run ends. The task is then ready again and no attempt is
+  used.
+- A run that reads text or files from an API key, a profile or an app counts as
   [untrusted input](agent-run-tools.md), so its approvals follow that rule.
 
 If your run queue or daily limit is full, the task is given back and tried
@@ -209,6 +244,9 @@ A hosted agent app gets `gregale_mission_task_create`, `list`, `get`, `claim`,
 `update` and `subscribe`. Invite an app of the account that owns the mission with
 `gregale agent mission invite <mission-id> --app <slug>`; the threads of a
 mission it already belongs to need no invitation.
+
+`update` with the action `attach` puts one of the thread's saved artifacts on a
+task. `get` reads text files in parts.
 
 `gregale_mission_task_subscribe` wakes the thread when a task becomes ready,
 blocked, done, failed or cancelled. The event has the task number and state,
@@ -231,14 +269,37 @@ When the budget is reached, new tasks and claims are refused with
 `mission_budget_reached`. A held task may still finish. Raise the budget with
 `gregale agent mission budget <mission-id> --set 40`.
 
+Model calls through the [AI gateway](ai-gateway.md) stop too: those of hosted
+runs, and those your agents tag with `X-Gregale-AI-Tags: mission=<mission-id>`.
+They answer `403` with `mission_budget_reached`, or `mission_closed` once the
+mission has ended. Spend is recorded about every 30 seconds, so a mission can
+pass its budget by what is spent in that time. Calls made outside the gateway,
+or without the tag, aren't stopped.
+
 ## Follow a mission
+
+```sh
+gregale agent mission watch <mission-id>
+```
+
+`watch` prints the tasks and the open questions, then everything that happens
+until the mission ends. It exits 0 when the mission finished, and 1 when it was
+cancelled or ran out of time. With `--json` it prints one event per line and
+the mission last.
+
+`gregale agent mission get` prints the address of the mission's page. The page
+shows the tasks, who holds them, their files, the spend and the open
+questions, and lets people who work on the mission answer. It is only for
+people who can read the mission.
+
+Scripts can page the feed instead:
 
 ```sh
 gregale agent mission feed <mission-id> --wait 25
 ```
 
 The feed lists task messages and mission events, oldest first. Pass its `next`
-value to `--after` to continue.
+value to `--after` to continue, or start with `--after latest`.
 
 ## Errors
 
@@ -252,4 +313,4 @@ value to `--after` to continue.
 
 ## Not yet in mission tasks
 
-Files on tasks, and connections to Slack, GitHub and Linear.
+Connections to Slack, GitHub and Linear.

@@ -906,6 +906,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
 		// ADR-20261220191127: customers' health scores and their events.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
+		// ADR-20261224150000: the emails to customers that pass queued.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerOutreachSender(ctx) })
 		// ADR-20261222164500 amendment 8: runs customers scheduled, and
 		// their emails.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentCustomerWork(ctx) })
@@ -983,6 +985,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureA2ACredentials(ctx, os.Getenv); err != nil {
 			slog.Error("apid: outside agents refuse secret group credentials", "err", err)
 		}
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentTelemetry(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })
@@ -1918,10 +1921,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			ops.Registry().MustRegister(newCustomMetricExporter(exportStore, time.Now, srv.log))
 		}
 	}
-	srv.devBridgeURL = deps.getenv("FAAS_DEV_BRIDGE_RELAY_URL")
-	if srv.devBridgeURL == "" {
-		srv.devBridgeURL = "http://127.0.0.1:9098"
-	}
+	srv.devBridgeURL = devBridgeRelayURL(deps.getenv)
 	objectRegistry, err := objectstorage.Load(deps.getenv)
 	if err != nil {
 		return fmt.Errorf("apid object storage configuration: %w", err)
@@ -2003,8 +2003,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	srv.agentAPI.LongRuns = strings.TrimSpace(deps.getenv("FAAS_AGENT_LONG_RUNS")) == "1"
 	srv.configureMarket(deps.pool)
 	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+	srv.agentAPI.ToolRulesEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_TOOL_RULES")) == "1"
+	srv.agentAPI.CallerToolsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
 	srv.configureTenantConnections(deps.pool)
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
 	if err != nil {
@@ -2696,6 +2699,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
 		go srv.sandboxAPI.RunBrowserBatches(ctx)
+		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)

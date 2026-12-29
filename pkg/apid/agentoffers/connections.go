@@ -68,8 +68,9 @@ func offerConnections(list []api.AgentOfferConnection) (string, *api.Problem) {
 
 // checkOfferConnections checks an offer's connections against the account:
 // customers sign in through its OAuth clients, once per provider for all of
-// its agents.
-func (s *Service) checkOfferConnections(ctx context.Context, store Store, acct state.Account, agent string, want []api.AgentOfferConnection) ([]api.AgentOfferWarning, *api.Problem) {
+// its agents. deployed holds the offers a deployment sets at once.
+func (s *Service) checkOfferConnections(ctx context.Context, store Store, acct state.Account, agent string, want []api.AgentOfferConnection,
+	deployed map[string]*api.AgentOfferRequest) ([]api.AgentOfferWarning, *api.Problem) {
 	if len(want) == 0 {
 		return nil, nil
 	}
@@ -84,8 +85,16 @@ func (s *Service) checkOfferConnections(ctx context.Context, store Store, acct s
 	for _, c := range want {
 		needs := map[string][]string{c.Provider: c.Scopes}
 		for _, o := range offers {
-			if o.AgentName != agent {
+			// A deployment replaces the offers it declares, and drops one an
+			// earlier release set.
+			block, declared := deployed[o.AgentName]
+			if o.AgentName != agent && block == nil && (!declared || o.ManagedVersion == 0) {
 				addNeeds(needs, o.OfferSpec)
+			}
+		}
+		for name, block := range deployed {
+			if name != agent && block != nil {
+				addScopes(needs, block.Connections)
 			}
 		}
 		provider, _ := tenantoauth.ByID(c.Provider)
@@ -113,6 +122,10 @@ func addNeeds(needs map[string][]string, offer agentstore.OfferSpec) {
 	if err != nil {
 		return
 	}
+	addScopes(needs, list)
+}
+
+func addScopes(needs map[string][]string, list []api.AgentOfferConnection) {
 	for _, c := range list {
 		for _, scope := range c.Scopes {
 			if !slices.Contains(needs[c.Provider], scope) {

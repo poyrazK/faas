@@ -36,6 +36,15 @@ is off by default. Deploy schedd first, because schedd keeps Free runs behind
 paid ones and to 8 live runs across the fleet. Turning it off refuses Free at
 once; admitted runs finish.
 
+## A full CPU at the start of small runs
+
+`faas_code_runs_startup_cpu_boost` (`FAAS_EXECUTION_STARTUP_CPU_BOOST` on schedd,
+compute nodes) lets runs below one CPU use one full CPU while they start and
+shortly after (ADR-171 amendment 14). It is off by default. Release vmmd first;
+an older one ignores the request. vmmd logs `startup CPU boost tail complete`
+with the run's id when it puts the run's own quota back. Runs that end sooner log
+nothing.
+
 ## Runs that reach named hosts
 
 `faas_code_runs_network_allowlist` (`FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED`
@@ -66,7 +75,15 @@ apid and the public/internal API proxies before setting
 writer gate defaults off. Disable it before rollback, drain queued extended
 Runs and retain compatible file readers, keys, storage and GC until all retained
 files expire or are deleted. `extended_admissions` in Runs capabilities reports
-the new admission gate. The feature remains preview.
+the new admission gate. The feature remains preview: only accounts that a rule
+on the `run-extensions` platform flag names can reach its routes, and Runs
+capabilities offers it to those accounts only.
+
+apid and every compute node need the same object store: apid writes input files
+that vmmd reads, and vmmd writes output files that apid serves. Keep
+`FAAS_STORAGE_ACCESS=secretd` off on the nodes while files are on;
+`pkg/storagegrant` does not know the `execution-files/` keys yet and refuses
+them.
 
 ## Dependency profiles
 

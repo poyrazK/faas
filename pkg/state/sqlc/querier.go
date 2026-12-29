@@ -189,6 +189,8 @@ type Querier interface {
 	// used within the window, newest use first. A windowed rule lets it cover
 	// the same request again until the window closes.
 	AgentApprovalUsedWithin(ctx context.Context, db DBTX, arg AgentApprovalUsedWithinParams) (pgtype.UUID, error)
+	// Whether an earlier message paid for a conversation that is charged once.
+	AgentConversationCharged(ctx context.Context, db DBTX, conversationID pgtype.UUID) (bool, error)
 	// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 	AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error)
 	AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCallParams) (AgentInboxCall, error)
@@ -1309,7 +1311,8 @@ type Querier interface {
 	CountActiveWorkflowRunsForRetry(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForRetryParams) (int64, error)
 	// The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 	// that failed, timed out or ran out of memory in a window, whatever started
-	// them; dev and test runs do not count. An app rule counts the agents the
+	// them; dev and test runs do not count, nor do the members of a fan-out
+	// (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 	// app declares and the account's agents that no app declares. The latter are
 	// left out of an organization's app, whose rules its members read: they are
 	// the creator's own.
@@ -1653,6 +1656,7 @@ type Querier interface {
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
 	// Every tenant's finished hosted agent runs, their model spend and their
 	// measured memory-time over the window, for the ranked list (ADR-20261222164500).
+	// A fan-out is one run.
 	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
@@ -1691,7 +1695,9 @@ type Querier interface {
 	// The tenant's hosted agent runs that finished in the window, per agent
 	// (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
 	// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out;
-	// a run on the customer's own model key costs the seller nothing.
+	// a run on the customer's own model key costs the seller nothing. The
+	// members of a fan-out (ADR-20261224162000) cost, but only the run that
+	// fanned out counts as a run.
 	Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error)
 	// The tenant's usage per app over the window.
 	// compute_ms counts unbilled requests' execution time too
@@ -1892,6 +1898,7 @@ type Querier interface {
 	DeleteCron(ctx context.Context, db DBTX, arg DeleteCronParams) error
 	DeleteCustomDomain(ctx context.Context, db DBTX, domain interface{}) error
 	DeleteCustomMetric(ctx context.Context, db DBTX, arg DeleteCustomMetricParams) error
+	DeleteCustomerAgentWebhook(ctx context.Context, db DBTX, arg DeleteCustomerAgentWebhookParams) (int64, error)
 	DeleteCustomerAlertObservationChecks(ctx context.Context, db DBTX, id pgtype.UUID) error
 	DeleteCustomerAppSecret(ctx context.Context, db DBTX, arg DeleteCustomerAppSecretParams) (int64, error)
 	DeleteCustomerEmailBinding(ctx context.Context, db DBTX, arg DeleteCustomerEmailBindingParams) (int64, error)
@@ -2686,6 +2693,8 @@ type Querier interface {
 	ExecutionClaimNextForClass(ctx context.Context, db DBTX, arg ExecutionClaimNextForClassParams) (Execution, error)
 	ExecutionCountActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	ExecutionCountExtendedActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+	ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error)
 	ExecutionEnvironmentAdmission(ctx context.Context, db DBTX, arg ExecutionEnvironmentAdmissionParams) (ExecutionEnvironment, error)
 	ExecutionEnvironmentAppendDiagnostic(ctx context.Context, db DBTX, arg ExecutionEnvironmentAppendDiagnosticParams) (int64, error)
 	ExecutionEnvironmentClaim(ctx context.Context, db DBTX, arg ExecutionEnvironmentClaimParams) (ExecutionEnvironmentClaimRow, error)
@@ -3426,6 +3435,10 @@ type Querier interface {
 	GetCurrentDeploymentRegistryRootfs(ctx context.Context, db DBTX, arg GetCurrentDeploymentRegistryRootfsParams) (DeploymentRegistryRootf, error)
 	GetCurrentDeploymentRuntimeScan(ctx context.Context, db DBTX, arg GetCurrentDeploymentRuntimeScanParams) (DeploymentRuntimeScan, error)
 	GetCurrentSourceBuildRootfs(ctx context.Context, db DBTX, arg GetCurrentSourceBuildRootfsParams) (SourceBuildRootf, error)
+	// A tenant's own receiver of its agents' events (ADR-20261222164500
+	// amendment 9). It is an ordinary platform-tenant webhook, so the dispatcher,
+	// its signatures and its retries are the shared ones.
+	GetCustomerAgentWebhook(ctx context.Context, db DBTX, arg GetCustomerAgentWebhookParams) (GetCustomerAgentWebhookRow, error)
 	GetCustomerAppSecretForDeletion(ctx context.Context, db DBTX, arg GetCustomerAppSecretForDeletionParams) (GetCustomerAppSecretForDeletionRow, error)
 	GetCustomerMarginCheck(ctx context.Context, db DBTX, accountID pgtype.UUID) (CustomerMarginCheck, error)
 	GetCustomerOperation(ctx context.Context, db DBTX, arg GetCustomerOperationParams) ([]byte, error)
@@ -3460,6 +3473,8 @@ type Querier interface {
 	// message, an email since recent_since (which an ending trial ignores), or
 	// one of the same trigger since trigger_since. Of a message being sent it is
 	// not yet known whether it arrives, so it counts. message_id is left out.
+	// failed_recent is one of the same trigger that failed since failed_since,
+	// unless its app has a newer key.
 	GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg GetCustomerOutreachBlocksParams) (GetCustomerOutreachBlocksRow, error)
 	GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (CustomerOutreachMessage, error)
 	// Holds the trigger's mode until commit, so turning it off waits for the
@@ -8548,6 +8563,8 @@ type Querier interface {
 	PutAppBasicAuthVerifier(ctx context.Context, db DBTX, arg PutAppBasicAuthVerifierParams) error
 	PutAppEgressCircuits(ctx context.Context, db DBTX, arg PutAppEgressCircuitsParams) (PutAppEgressCircuitsRow, error)
 	PutCustomMetricOfKind(ctx context.Context, db DBTX, arg PutCustomMetricOfKindParams) (bool, error)
+	// A replaced receiver gets a new secret at once: its address may be new too.
+	PutCustomerAgentWebhook(ctx context.Context, db DBTX, arg PutCustomerAgentWebhookParams) (PutCustomerAgentWebhookRow, error)
 	PutCustomerOperationIdempotency(ctx context.Context, db DBTX, arg PutCustomerOperationIdempotencyParams) error
 	PutCustomerOperationWorkflowCustody(ctx context.Context, db DBTX, arg PutCustomerOperationWorkflowCustodyParams) error
 	PutEnvironmentExternalFieldOwner(ctx context.Context, db DBTX, arg PutEnvironmentExternalFieldOwnerParams) (int64, error)

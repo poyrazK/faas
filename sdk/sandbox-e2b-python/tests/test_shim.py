@@ -79,6 +79,8 @@ class FakeGregale:
         self.refuse_resume = False
         self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
+        self.fork_state = "ready"
+        self.forks_deleted = 0
         self.checkpoint_req: Optional[Dict[str, Any]] = None
         self.checkpoint_polls = 0
         self.created: Optional[Dict[str, Any]] = None
@@ -144,7 +146,10 @@ class FakeGregale:
                 return js(200, {"id": "kp-1", "name": "warm", "state": "ready" if self.checkpoint_polls >= 2 else "saving"})
             if method == "GET" and path == f"/v1/sandboxes/{FORK}":
                 self.state = "ready" if self.state == "queued" else self.state
-                return js(200, {**self.view(), "id": FORK, "state": "ready", "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
+                return js(200, {**self.view(), "id": FORK, "state": self.fork_state, "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
+            if method == "DELETE" and path == f"/v1/sandboxes/{FORK}":
+                self.forks_deleted += 1
+                return js(200, {**self.view(), "state": "closed"})
             if method == "POST" and path in (f"{base}/pause", f"{base}/resume", f"{base}/fork"):
                 op = path[len(base):]
                 self.controls.append(op)
@@ -852,6 +857,24 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             sbx.pause(mode="disk")
 
+    # adr: 20261227171500 — E2B's paused retention, in seconds.
+    def test_a_paused_retention_is_set_at_create_and_changed_later(self) -> None:
+        sbx = Sandbox.create(kind="persistent", lifecycle={"paused_retention": 7 * 86_400}, **self.opts)
+        assert self.fake.created is not None
+        self.assertEqual(self.fake.created["paused_retention_s"], 604_800)
+        sbx.set_paused_retention(3600)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3600})
+        # None keeps it until it is killed.
+        Sandbox.set_paused_retention(ID, None, **self.opts)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3_153_600_000})
+        Sandbox.create(kind="persistent", lifecycle={"paused_retention": None}, **self.opts)
+        self.assertEqual(self.fake.created["paused_retention_s"], 3_153_600_000)
+        for bad in (0, -1, True, 3600.5, "3600"):
+            with self.assertRaises(InvalidArgumentException):
+                sbx.set_paused_retention(bad)  # type: ignore[arg-type]
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create(kind="persistent", lifecycle={"on_timeout": "kill"}, **self.opts)
+
     def test_a_persistent_session_pauses_resumes_on_connect_and_forks(self) -> None:
         sbx = Sandbox.create(kind="persistent", volume_gb=10, vcpu=2, **self.opts)
         assert self.fake.created is not None
@@ -866,9 +889,14 @@ class ShimTest(unittest.TestCase):
         back = Sandbox.connect(ID, **self.opts)
         self.assertEqual(self.fake.controls, ["/pause", "/resume"])
         self.assertTrue(back.is_running())
-        forks = back.fork(1, metadata={"run": "a"})
-        self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
+        forks = back.fork(1, name="idea", metadata={"run": "a"})
+        self.assertEqual(self.fake.fork_req, {"count": 1, "name": "idea", "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+        # One that fails to start is closed: its name is free for a retry.
+        self.fake.fork_state = "failed"
+        with self.assertRaises(SandboxException):
+            back.fork(1, name="idea")
+        self.assertEqual(self.fake.forks_deleted, 1)
 
     # adr: 20261218140941 amendment 20 — the target's data plane makes the
     # transfer; the source is named with its own token.

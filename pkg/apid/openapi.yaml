@@ -120858,6 +120858,8 @@ components:
         open_calls: { type: integer }
         control_fallback_percent: { type: number }
         candidate_fallback_percent: { type: number }
+        control_lost_tasks: { type: integer, description: 'Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left out of the report; above that they stay in it and block a promotion with incomplete_spend.' }
+        candidate_lost_tasks: { type: integer, description: 'The same count for the candidate.' }
         targets:
           type: array
           items:
@@ -131520,6 +131522,16 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omitted when none do."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted when none may."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -134461,6 +134473,16 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or [] to accept none."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or [] to allow none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -136851,6 +136873,16 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        tenant_sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        sandbox_target_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or null to keep unchanged; [] allows none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
@@ -163725,9 +163757,44 @@ components:
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        fanout: { $ref: '#/components/schemas/HostedAgentRunFanout' }
+        fanout_member:
+          type: object
+          description: "Set on a run that another run started as part of its fan-out."
+          required: [run_id, role]
+          properties:
+            run_id: { type: string, format: uuid }
+            role: { type: string, enum: [candidate, test, judge] }
         continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
         tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
         checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
+        input_untrusted: { type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it. }
+
+    HostedAgentRunFanout:
+      description: The candidates of a run that tries its task several times, and which one won.
+      type: object
+      required: [pick, candidates]
+      properties:
+        pick: { type: string, enum: [cheapest, first, judge] }
+        ai_budget_millicents: { type: integer, format: int64, description: "Model spend cap for all the runs together." }
+        candidates: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunFanoutCandidate' } }
+        judge_run_id: { type: string, format: uuid }
+        winner_run_id: { type: string, format: uuid }
+        picked_by: { type: string, enum: [only, cheapest, first, judge], description: "How the winner was found. `only` means one candidate passed." }
+        reason: { type: string }
+
+    HostedAgentRunFanoutCandidate:
+      description: One try of a run's task.
+      type: object
+      required: [run_id, state, model_spend_millicents]
+      properties:
+        run_id: { type: string, format: uuid }
+        preset: { type: string }
+        state: { type: string }
+        verdict: { type: string, enum: [passed, failed], description: "Absent until the candidate is scored." }
+        reason: { type: string }
+        test_run_id: { type: string, format: uuid }
+        model_spend_millicents: { type: integer, format: int64 }
 
     HostedAgentRunCheckpoints:
       description: The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its agent version sets `checkpoints`.
@@ -163815,7 +163882,8 @@ components:
         arguments_sha256: { type: string }
         arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
         arguments_incomplete: { type: boolean, description: True when the call sends more than arguments_summary shows. Absent otherwise. }
-        reason: { type: string, enum: [policy, taint], description: "Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint)." }
+        reason: { type: string, enum: [policy, taint, rule, limit], description: "What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit." }
+        detail: { type: string, description: What the rule or limit says. Also names a limit the call passes while it waits for another reason. }
         state: { type: string, enum: [pending, approved, denied, expired, closed] }
         note: { type: string }
         created_at: { type: string, format: date-time }

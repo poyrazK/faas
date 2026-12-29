@@ -307,6 +307,11 @@
       https:// {
           tls {
               on_demand
+      {% if faas_sandbox_preview_domains | default(false) | bool %}
+              # ADR-20261225220552 §5: one wildcard per sandbox preview
+              # domain; an empty answer leaves the name to on_demand.
+              get_certificate http {{ faas_public_edge_certificate_url }}
+      {% endif %}
           }
       {% if faas_public_edge_grpc_h2c | default(false) | bool %}
           @grpc header Content-Type application/grpc*

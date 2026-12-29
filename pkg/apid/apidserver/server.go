@@ -78,6 +78,7 @@ import (
 	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/agenttelemetry"
 	"github.com/onebox-faas/faas/pkg/apid/dashboards"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/apid/gregalemodels"
@@ -186,6 +187,9 @@ type server struct {
 	// organizations send to outside A2A agents (ADR-20261218143724
 	// amendment 14); nil until the a2a-credentials leaf is configured.
 	a2aCredentialOpener atomic.Pointer[agents.A2ACredentialOpener]
+	// agentTelemetry sends finished agent runs to accounts' OpenTelemetry
+	// endpoints (ADR-20261222121500 amendment 4).
+	agentTelemetry *agenttelemetry.Handler
 	// sandboxRegistrySealer has secretd seal a project's registry
 	// credentials for Docker sessions (ADR-20261207161113 §12), over the
 	// same connection; nil refuses them.
@@ -3186,7 +3190,27 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetSellerPage))))
 	mux.HandleFunc("PUT /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerPage))))
 	mux.HandleFunc("PUT /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerLogo))))
+	// ADR-20261227203000: strangers sign up on the seller's public page.
+	mux.HandleFunc("GET /v1/account/agent-signups", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListSignups))))
+	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/agent-standing", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutStanding))))
+	mux.HandleFunc("GET /v1/customer-agents/public", s.agentOffers.PublicListing)
+	mux.HandleFunc("GET /v1/customer-agents/public/logo", s.agentOffers.PublicLogo)
+	mux.HandleFunc("POST /v1/customer-agents/signup", s.agentOffers.Signup)
+	mux.HandleFunc("POST /v1/customer-agents/signup/auth", s.agentOffers.SignupAuth)
+	mux.HandleFunc("POST /v1/customer-agents/signup/link", s.agentOffers.SignupLink)
 	mux.HandleFunc("DELETE /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteSellerLogo))))
+	// Amendment 9: files, conversations and a webhook of the customer's own.
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.GetSelfWebhook)))
+	mux.HandleFunc("PUT /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.PutSelfWebhook)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.DeleteSelfWebhook)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/files", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.UploadSelfFiles)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/conversations", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CreateSelfConversation)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-conversations", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfConversations)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-conversations/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfConversation)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-conversations/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.DeleteSelfConversation)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-conversations/{id}/messages", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfMessages)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agent-conversations/{id}/messages", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.SendSelfMessage)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agent-conversations/{id}/stop", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.StopSelfConversation)))
 	// Slice 5: the hosted page. A link the seller mints becomes a browser's
 	// session, the only credential of the /v1/customer-agents routes.
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agents-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.MintPageLink))))
@@ -4510,6 +4534,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolume)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumeVersions)))))
 	mux.HandleFunc("POST /v1/sandbox-volumes/{id}/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).RequestVolumeVersion)))))
+	mux.HandleFunc("POST /v1/sandbox-volumes/{id}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).RollbackVolume)))))
+	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/files:list", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumeFiles)))))
+	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).DownloadVolumeFile)))))
+	mux.HandleFunc("PUT /v1/sandbox-volumes/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).UploadVolumeFile))))))
+	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/uploads/{upload_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolumeUpload)))))
 	mux.HandleFunc("PATCH /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).GrowVolume)))))
 	mux.HandleFunc("DELETE /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteVolume)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/task", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Task)))))
@@ -4552,6 +4581,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/browser-run-schedules/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteBrowserRunSchedule)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListRuns)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRun)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRunFile)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/runs/{run_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CancelRun)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListActions)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionResult)))))
@@ -4565,6 +4595,14 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListEgressProxies)))))
 	mux.HandleFunc("POST /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateEgressProxy))))))
 	mux.HandleFunc("DELETE /v1/sandbox-egress-proxies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteEgressProxy)))))
+	// ADR-20261226073706 §1: connectors to the account's own network. The last
+	// two take a connector's token and a gateway's ticket, which bridged checks,
+	// not an API key.
+	mux.HandleFunc("GET /v1/sandbox-connectors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListConnectors)))))
+	mux.HandleFunc("POST /v1/sandbox-connectors", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).CreateConnector))))))
+	mux.HandleFunc("DELETE /v1/sandbox-connectors/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteConnector)))))
+	mux.HandleFunc("GET /v1/sandbox-connectors/connect", s.proxySandboxConnector)
+	mux.HandleFunc("GET /v1/sandbox-connectors/dial", s.proxySandboxConnector)
 	// ADR-20261226103000: OpenTelemetry destinations.
 	mux.HandleFunc("GET /v1/sandbox-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTelemetry)))))
 	mux.HandleFunc("POST /v1/sandbox-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateTelemetry))))))
@@ -4578,6 +4616,12 @@ func (s *server) handler() http.Handler {
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
 	mux.HandleFunc("GET /v1/sandbox-preview-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPreviewPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-preview-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutPreviewPolicy))))))
+	// ADR-20261225220552: the account's own domains for sandbox previews.
+	mux.HandleFunc("GET /v1/sandbox-preview-domains", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListPreviewDomains)))))
+	mux.HandleFunc("POST /v1/sandbox-preview-domains", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreatePreviewDomain))))))
+	mux.HandleFunc("GET /v1/sandbox-preview-domains/{domain}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPreviewDomain)))))
+	mux.HandleFunc("POST /v1/sandbox-preview-domains/{domain}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).VerifyPreviewDomain)))))
+	mux.HandleFunc("DELETE /v1/sandbox-preview-domains/{domain}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeletePreviewDomain)))))
 	// ADR-20261027090013 §11: exposed ports. Exposing or reading one port
 	// mints its preview token, so both need the write scope.
 	mux.HandleFunc("POST /v1/sandboxes/{id}/file-links", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateFileLink)))))
@@ -4697,9 +4741,20 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{agent}/dev-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgentDevRun)))))
 	mux.HandleFunc("PUT /v1/agents/{agent}/dev-sources/{sha256}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.uploadAgentDevSource))))
 	mux.HandleFunc("POST /v1/agents/{agent}/adoption", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.adoptAgent))))
+	// ADR-20261222121500 amendment 4. Writing takes the scope of secret groups:
+	// the caller picks where a secret is sent.
+	mux.HandleFunc("GET /v1/agent-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).List)))))
+	mux.HandleFunc("POST /v1/agent-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.idempotent(s.agentTelemetryRoute((*agenttelemetry.Handler).Create))))))
+	mux.HandleFunc("PATCH /v1/agent-telemetry/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).Update)))))
+	mux.HandleFunc("DELETE /v1/agent-telemetry/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).Delete)))))
+	mux.HandleFunc("GET /v1/agents/{agent}/stats", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentStats))))
 	// ADR-20261224201600: failed runs, grouped by how they failed.
 	mux.HandleFunc("GET /v1/agents/{agent}/failures", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailures))))
 	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.explainAgentFailure)))))
+	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/fixes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgentPromptFix)))))
+	mux.HandleFunc("GET /v1/agents/{agent}/fixes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentPromptFixes))))
+	mux.HandleFunc("GET /v1/agents/{agent}/fixes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentPromptFix))))
+	mux.HandleFunc("POST /v1/agents/{agent}/fixes/{id}/apply", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.applyAgentPromptFix)))))
 	mux.HandleFunc("GET /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailureExplanations))))
 	// ADR-20261224201500: what an agent's runs remember.
 	mux.HandleFunc("GET /v1/agents/{agent}/memories", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentRoute((*agents.Handler).ListMemories)))))
@@ -4720,13 +4775,20 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-conversations/{id}/stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).StopConversation)))))
 	mux.HandleFunc("POST /v1/agent-conversations/{id}/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).CreateConversationToken)))))
 	mux.HandleFunc("DELETE /v1/agent-conversations/{id}/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).RevokeConversationTokens)))))
+	mux.HandleFunc("PATCH /v1/agent-conversations/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).UpdateConversation)))))
+	mux.HandleFunc("POST /v1/agent-conversations/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).UploadConversationFile)))))
+	mux.HandleFunc("GET /v1/agent-conversations/{id}/messages/{seq}/files/{name...}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentConversation((*agents.Handler).GetConversationFile)))))
 	// A web page's token for one conversation authorizes these.
 	mux.Handle("GET /v1/agent-chat", s.agentChat((*agents.Handler).ChatStatus))
 	mux.Handle("GET /v1/agent-chat/messages", s.agentChat((*agents.Handler).ChatMessages))
 	mux.Handle("POST /v1/agent-chat/messages", s.agentChat((*agents.Handler).ChatSend))
 	mux.Handle("GET /v1/agent-chat/stream", s.agentChat((*agents.Handler).ChatStream))
 	mux.Handle("POST /v1/agent-chat/stop", s.agentChat((*agents.Handler).ChatStop))
+	mux.Handle("POST /v1/agent-chat/files", s.agentChat((*agents.Handler).ChatUpload))
+	mux.Handle("GET /v1/agent-chat/messages/{seq}/files/{name...}", s.agentChat((*agents.Handler).ChatFile))
 	mux.HandleFunc("OPTIONS /v1/agent-chat", agents.ChatPreflight)
+	mux.HandleFunc("OPTIONS /v1/agent-chat/files", agents.ChatPreflight)
+	mux.HandleFunc("OPTIONS /v1/agent-chat/messages/{seq}/files/{name...}", agents.ChatPreflight)
 	mux.HandleFunc("OPTIONS /v1/agent-chat/messages", agents.ChatPreflight)
 	mux.HandleFunc("OPTIONS /v1/agent-chat/stream", agents.ChatPreflight)
 	mux.HandleFunc("OPTIONS /v1/agent-chat/stop", agents.ChatPreflight)
@@ -4741,6 +4803,10 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090016 amendment 2: the seller decides a run's waiting tool calls.
 	mux.HandleFunc("GET /v1/agent-runs/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunApprovals))))
 	mux.HandleFunc("POST /v1/agent-runs/{id}/approvals/{approval_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.decideAgentRunApproval))))
+	// ADR-20261227160000 §2: the account's own code answers a run's tool calls.
+	mux.HandleFunc("GET /v1/agent-tool-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listWaitingAgentToolCalls))))
+	mux.HandleFunc("GET /v1/agent-runs/{id}/tool-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunToolCalls))))
+	mux.HandleFunc("POST /v1/agent-runs/{id}/tool-calls/{call_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.answerAgentRunToolCall))))
 	// ADR-20261218143724 slice 1b: the owner's view of hosted agent missions.
 	mux.HandleFunc("GET /v1/agent-missions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).ListMissions)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).GetMission)))))
@@ -4797,6 +4863,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).RedactMissionTaskMessage)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/claims", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).ClaimMissionTask)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/tasks/{number}/{action}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).ChangeMissionTask)))))
+	mux.HandleFunc("PUT /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).PutMissionFile)))))
+	mux.HandleFunc("GET /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).GetMissionFile)))))
+	mux.HandleFunc("DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).DeleteMissionFile)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}/feed", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).MissionFeed)))))
 	// ADR-20261218143724 slice 5a: A2A 1.0 servers for listed agents.
 	mux.HandleFunc("/v1/a2a/agents/{slug}", s.serveA2A)
@@ -7798,6 +7867,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/platform-tenant-upgrade.css", s.tenantPlans.UpgradeStyle)
 	mux.HandleFunc("GET /v1/platform-tenant-upgrade/plans", s.tenantPlans.UpgradePlans)
 	mux.HandleFunc("POST /v1/platform-tenant-upgrade/plan-changes", s.tenantPlans.UpgradeChange)
+	// Outreach stop page (ADR-20261224150000 §5): the link's token is the
+	// only credential, and stops only that customer's outreach emails.
+	mux.HandleFunc("GET "+outreach.StopPath, s.outreach.StopPage)
+	mux.HandleFunc("POST "+outreach.StopPath, s.outreach.Stop)
 	mux.HandleFunc("GET /v1/status/incidents/{public_id}", s.publicStatusIncidentHandler)
 	mux.HandleFunc("POST /v1/admin/status/incidents", s.authLimited(s.requireAdminMutation(s.createAdminStatusEvent)))
 	mux.HandleFunc("PATCH /v1/admin/status/incidents/{public_id}", s.authLimited(s.requireAdminMutation(s.editAdminStatusEvent)))
@@ -7821,9 +7894,9 @@ func (s *server) handler() http.Handler {
 	// can resume after sign-in. POST uses its own bucket so a customer
 	// retrying `faas login` from a shared NAT doesn't burn the /login
 	// budget.
-	mux.Handle("GET "+cliAuthPath, s.dashboardAuthChain(middleware.AuthLimitConfig{
+	mux.Handle("GET "+cliAuthPath, cli.withMissionPage(s.dashboardAuthChain(middleware.AuthLimitConfig{
 		CountStatuses: []int{middleware.CountEveryAttempt},
-	}, s.sessionAuth(http.HandlerFunc(cli.renderCliAuthPage))))
+	}, s.sessionAuth(http.HandlerFunc(cli.renderCliAuthPage)))))
 	mux.Handle("POST "+cliAuthPath, s.cliAuthSubmitChain(s.sessionAuth(http.HandlerFunc(cli.postCliAuthPage))))
 
 	// Loopback infra probe (issue #85). gatewayd-internal forwards /healthz to
@@ -8455,7 +8528,7 @@ func idempotencyResponseReplayable(status int, body []byte) bool {
 	}
 	if status == http.StatusUnprocessableEntity {
 		// These operator gates clear when the feature is enabled.
-		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled && problem.Code != api.CodeSandboxPrivateDisabled
+		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled && problem.Code != api.CodeSandboxPrivateDisabled && problem.Code != api.CodeSandboxConnectorsDisabled
 	}
 	switch problem.Code {
 	case "data_connection_check_required", "data_connection_check_busy", api.CodeImageRunCacheFull, "bindings_check_failed", "bindings_check_changed", api.CodeBindingReleaseRequired, api.CodeBindingReleasePolicyChanged, api.CodeRouteRemovalRequired, api.CodeRouteRemovalPolicyChanged,

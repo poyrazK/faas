@@ -481,3 +481,43 @@ apid restarts.
 
 The runtime setting `sandbox_job_failure_email_enabled` starts off, until the emails are
 checked on production.
+
+## Amendment 9 (2026-12-27): import from GitHub Actions
+
+Most repositories that could use saved jobs already have a GitHub Actions workflow.
+`gregale sandbox job definition import` converts one of its jobs.
+
+- **It runs on the person's machine and sends nothing.** It writes a job file and prints
+  the commands that save the job and set its trigger. A person decides after reading
+  what did not carry over.
+- **Nothing is dropped in silence.** Each step, event or setting that has no equal becomes a
+  note. A step that needs a secret, or a value a sandbox does not have, is left out whole: a
+  command that runs with an empty value can do harm.
+- **Actions do not run.** Checkout is dropped, because a job starts with the tested commit. Cache
+  and upload-artifact map to the job's own settings. Running other actions would need GitHub's
+  runner in the sandbox.
+- **Expressions become shell variables**, for the matrix and `env` only. GitHub pastes the value into
+  the script, so the converter follows the script's quotes to keep the same result.
+  Matrix variables start with `MATRIX_`, so a key such as `path` cannot replace `PATH`. A step
+  that uses one stops when it has no value, because only a trigger sets it.
+- **Pull requests test the merge result**, as they do on GitHub.
+
+## Amendment 10 (2026-12-28): GitHub's variables and conditions
+
+Most steps that the import left out had a condition on the event or the branch, or used a
+value from an earlier step.
+
+- **The platform sets `GITHUB_*`** for each job with a GitHub checkout: commit, repository,
+  event, ref and base branch. Only the platform knows them. The job keeps its event beside the
+  link to its run, outside the comparison of repeated requests, so a rerun has it too and a
+  release in between changes nothing.
+- **An unknown value is left out, never guessed.** A run by hand on `main` could mean a branch or
+  a tag, so only a full `refs/...` sets `GITHUB_REF`. A pipeline does not pass its event on.
+- **`GITHUB_ACTIONS` stays unset.** Tools take it as a promise of the whole runner, such as
+  annotations and identity tokens.
+- **The import does the rest in the step's script:** `GITHUB_ENV`, `GITHUB_OUTPUT` and
+  `GITHUB_PATH` are files in the sandbox that later steps read, and a condition is a shell test at
+  the start. The job API stays without an expression language.
+- **A skipped step passes** and says so in its log, as a job's steps have no state for it.
+  Comparisons ignore case, as GitHub's do. A condition on the job joins each step's.
+- **A step stops when a value it needs is missing**, for a run by hand and for an older platform.

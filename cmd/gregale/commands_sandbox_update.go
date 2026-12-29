@@ -18,17 +18,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionUpdateUsage = "usage: gregale sandbox session update <id> [--lifetime DURATION] [--idle-timeout DURATION]"
+const sandboxSessionUpdateUsage = "usage: gregale sandbox session update <id> [--lifetime DURATION] [--idle-timeout DURATION] [--paused-retention DURATION|plan]"
 
 func cmdSandboxSessionUpdate(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox session update", flag.ContinueOnError)
 	lifetime := fs.Duration("lifetime", 0, "end the session this long after its start, within the plan's longest")
 	idle := fs.Duration("idle-timeout", 0, "end or pause the session after this long without a call")
+	retention := fs.String("paused-retention", "", "keep a persistent session this long while paused, such as 180d (1h to 36500d), or plan for the plan's")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *lifetime < 0 || *idle < 0 || (*lifetime == 0 && *idle == 0) {
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *lifetime < 0 || *idle < 0 || (*lifetime == 0 && *idle == 0 && *retention == "") {
 		PrintUsage(os.Stderr, sandboxSessionUpdateUsage, "sandbox-sessions")
 		return 1
 	}
@@ -41,6 +42,14 @@ func cmdSandboxSessionUpdate(args []string) int {
 		return &n
 	}
 	req.LifetimeS, req.IdleTimeoutS = seconds(*lifetime), seconds(*idle)
+	if *retention != "" {
+		keep, err := sandboxPausedRetentionFlag(*retention)
+		if err != nil {
+			printCommandValidation(os.Stderr, "%v\n", err)
+			return 1
+		}
+		req.PausedRetentionS = &keep
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -53,8 +62,46 @@ func cmdSandboxSessionUpdate(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(s))
 	}
+	if s.Kind == api.SandboxKindPersistent {
+		keep := "the plan's days"
+		if s.PausedRetentionS > 0 {
+			keep = sandboxRetentionText(s.PausedRetentionS)
+		}
+		line := fmt.Sprintf("%s  kept %s while paused", s.ID, keep)
+		if s.PausedAt != nil {
+			line += "  deleted " + s.ExpiresAt.UTC().Format(time.RFC3339) + " unless it resumes"
+		}
+		_, _ = fmt.Fprintln(osStdout, line)
+		return 0
+	}
 	_, _ = fmt.Fprintf(osStdout, "%s  ends %s  idle timeout %s\n", s.ID, s.ExpiresAt.UTC().Format(time.RFC3339), time.Duration(s.IdleTimeoutS)*time.Second)
 	return 0
+}
+
+// sandboxPausedRetentionFlag reads --paused-retention in seconds: a duration
+// (90d, 12h), or plan (0) for the plan's (ADR-20261227171500).
+func sandboxPausedRetentionFlag(raw string) (int64, error) {
+	if raw == "plan" {
+		return 0, nil
+	}
+	d, err := parseSecretAge(raw)
+	if err != nil {
+		return 0, fmt.Errorf("--paused-retention: must be a duration such as 90d or 12h, or plan")
+	}
+	seconds := int64(d / time.Second)
+	if seconds < api.SandboxPausedRetentionMinSec || seconds > api.SandboxPausedRetentionMaxSec {
+		return 0, fmt.Errorf("--paused-retention: must be from 1h to 36500d (100 years)")
+	}
+	return seconds, nil
+}
+
+// sandboxRetentionText is a paused retention in whole days, or as a duration.
+func sandboxRetentionText(seconds int64) string {
+	const day = 24 * 60 * 60
+	if seconds%day == 0 {
+		return fmt.Sprintf("%dd", seconds/day)
+	}
+	return (time.Duration(seconds) * time.Second).String()
 }
 
 // sandboxExtraCredentials reads --npm-credential GROUP/KEY[@HOST],
@@ -132,22 +179,38 @@ func allSandboxCredentials(simple, extra []api.SandboxCredential) ([]api.Sandbox
 	return out, nil
 }
 
+// sandboxNamesProblem refuses a --name that cannot name count sessions.
+func sandboxNamesProblem(name string, count int) string {
+	if prob := api.ValidateSandboxNames(name, count); prob != nil {
+		return "--" + prob.Detail
+	}
+	return ""
+}
+
+// printStartedSandboxes prints one line per session a fork or a checkpoint
+// start made.
+func printStartedSandboxes(sessions []api.Sandbox) {
+	for _, s := range sessions {
+		line := s.ID + "  " + s.State + "  " + s.Kind
+		if s.Name != "" {
+			line += "  " + s.Name
+		}
+		_, _ = fmt.Fprintln(osStdout, line)
+	}
+}
+
 // sandboxNameProblem refuses --name and --get-or-create combinations the API
 // would.
-func sandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
+func sandboxNameProblem(name string, getOrCreate bool, count int) string {
 	switch {
 	case name == "" && getOrCreate:
 		return "--get-or-create needs --name"
 	case name == "":
 		return ""
-	case !api.ValidSandboxName(name):
-		return "--name takes 1-63 lowercase letters, digits and inner hyphens"
-	case count != 1:
-		return "--name names one session; it cannot go with --count"
-	case checkpoint != "":
-		return "--name cannot go with --checkpoint"
+	case getOrCreate && count != 1:
+		return "--get-or-create finds one session; it cannot go with --count"
 	}
-	return ""
+	return sandboxNamesProblem(name, count)
 }
 
 // describeSpecialCredential is one line for a credential the guest sees no

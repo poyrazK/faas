@@ -255,14 +255,13 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, err
 		}
 		// A fork or checkpoint restores its source's capture with the same
-		// read-only versions (ADR-20261209094558 §2.5); a writer always
-		// cold boots, and so does any other session with named volumes.
-		// A resume restores its own pause capture with its writer's volume
-		// as the pause left it.
+		// read-only versions (ADR-20261209094558 §2.5), and a fork with its
+		// own copies of the volumes its source writes, cloned with the
+		// capture (ADR-20261227150000 §4). A resume restores its own pause
+		// capture with its writer's volume as the pause left it. Any other
+		// session with named volumes cold boots.
 		if !req.SessionCapture {
 			req.Snapshot = nil
-		} else if req.ForkedFrom != "" && !allNamedVolumesReadOnly(req.NamedVolumes) {
-			return nil, errors.New("fcvm: a fork restores read-only named volumes only")
 		}
 	}
 	if req.Snapshot != nil && req.Snapshot.Networkless == networked {
@@ -428,23 +427,42 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	return inst, nil
 }
 
-// markSandboxForked tells a fork's guest its source. A guest-init from
+// markSandboxForked tells a fork's guest its source, again until
+// sandboxForkMarkTimeout when the guest does not take it: an unmarked fork
+// would bring its source's keep_awake commands along. A guest-init from
 // before the marker refuses the op; the fork runs on without it.
 func (m *Manager) markSandboxForked(ctx context.Context, dialer SandboxDialer, req SandboxWakeRequest) {
 	markCtx, cancel := context.WithTimeout(ctx, sandboxForkMarkTimeout)
 	defer cancel()
-	conn, err := dialer.DialSandbox(markCtx, req.Instance)
-	if err == nil {
-		var res sandboxproto.ForkedResult
-		err = sandboxproto.Do(markCtx, conn, sandboxproto.Request{Op: sandboxproto.OpForked, ForkedFrom: req.ForkedFrom},
-			func(uint32, []byte) error { return nil }, &res)
-		_ = conn.Close()
+	for {
+		res, err := askSandboxForked(markCtx, dialer, req)
 		if err == nil {
 			m.log.Info("fcvm: sandbox fork marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "signaled", res.Signaled)
 			return
 		}
+		var refused *sandboxproto.GuestError
+		if !errors.As(err, &refused) || !refused.UnknownOp() {
+			select {
+			case <-markCtx.Done():
+			case <-time.After(sandboxForkMarkRetry):
+				continue
+			}
+		}
+		m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
+		return
 	}
-	m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
+}
+
+func askSandboxForked(ctx context.Context, dialer SandboxDialer, req SandboxWakeRequest) (sandboxproto.ForkedResult, error) {
+	var res sandboxproto.ForkedResult
+	conn, err := dialer.DialSandbox(ctx, req.Instance)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = conn.Close() }()
+	err = sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpForked, ForkedFrom: req.ForkedFrom},
+		func(uint32, []byte) error { return nil }, &res)
+	return res, err
 }
 
 // SandboxSessionEnvCount asks a session's guest how many session
@@ -467,6 +485,8 @@ func (m *Manager) SandboxSessionEnvCount(ctx context.Context, instance, sandboxI
 
 // sandboxForkMarkTimeout bounds telling a fork's guest it is one.
 const sandboxForkMarkTimeout = 5 * time.Second
+
+const sandboxForkMarkRetry = 100 * time.Millisecond
 
 // The sandbox browser's commands (ADR-20261116182615 §1): gregale-browser
 // in agent-base starts Chromium and its CDP relay; its --wait polls the

@@ -278,6 +278,8 @@ var StageReaperPolicyDeployment = stageReaperPolicyDeployment
 var StalledSurgeMirror = stalledSurgeMirror
 var StandardNativeTestNodeID = standardNativeTestNodeID
 var StartupCPUBoostQuota = startupCPUBoostQuota
+
+var ReserveExecutionCPUBoost = reserveExecutionCPUBoost
 var StartupDeadlineForApp = startupDeadlineForApp
 var TaskObservationStore = taskObservationStore
 var TestLog = testLog

@@ -19,9 +19,13 @@ export type HostedAgentApproval = {
    */
   arguments_incomplete?: boolean;
   /**
-   * Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint).
+   * What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit.
    */
-  reason?: 'policy' | 'taint';
+  reason?: 'policy' | 'taint' | 'rule' | 'limit';
+  /**
+   * What the rule or limit says. Also names a limit the call passes while it waits for another reason.
+   */
+  detail?: string;
   state: 'pending' | 'approved' | 'denied' | 'expired' | 'closed';
   note?: string;
   created_at: string;

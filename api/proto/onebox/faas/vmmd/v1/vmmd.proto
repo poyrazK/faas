@@ -166,6 +166,10 @@ service Vmmd {
   // running session uses is refused with FailedPrecondition; one that is not
   // here is not an error.
   rpc DeleteSandboxVolume(DeleteSandboxVolumeRequest) returns (DeleteSandboxVolumeResponse);
+  // WriteSandboxVolumeFiles writes uploaded files over a named volume's
+  // stored version and stores the result as a new one (ADR-20261228053000
+  // §3). It works on a copy of its own: no session's volume changes.
+  rpc WriteSandboxVolumeFiles(WriteSandboxVolumeFilesRequest) returns (WriteSandboxVolumeFilesResponse);
 
   // PersistSandboxWorkspace archives a session's workspace to the artifact
   // store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
@@ -3348,6 +3352,10 @@ message RestoreExecutionRequest {
   // (ADR-20261224160000); empty boots the guest without a network. A request
   // with names restores only a snapshot that is not networkless.
   repeated string egress_allow = 14;
+  // startup_cpu_boost lets a Run below one CPU use one full CPU while it
+  // starts and shortly after (ADR-171 amendment 14). A vmmd from before the
+  // field ignores it and the Run keeps its own quota throughout.
+  bool startup_cpu_boost = 15;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
@@ -4277,6 +4285,14 @@ message RunSandboxForked {
   // session_env_checked: the guest reported no session environment before
   // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
   bool session_env_checked = 6;
+  // named_versions are the versions taken of the named volumes the session
+  // writes, uploading in the background (ADR-20261227150000 §4).
+  repeated RunSandboxForkVolumeVersion named_versions = 7;
+}
+
+message RunSandboxForkVolumeVersion {
+  string volume_id = 1;
+  string version_id = 2;
 }
 
 message RunSandboxForkRefused {
@@ -4316,6 +4332,44 @@ message DeleteSandboxVolumeRequest {
 message DeleteSandboxVolumeResponse {
   // deleted: the node had a copy and removed it.
   bool deleted = 1;
+}
+
+message WriteSandboxVolumeFilesRequest {
+  string account_id = 1;
+  string volume_id = 2;
+  // base_version_id is the version written over; empty for an empty volume.
+  string base_version_id = 3;
+  // version_id names the new version.
+  string version_id = 4;
+  int32 size_gb = 5;
+  // files are written in order: a later one of the same path wins.
+  repeated SandboxVolumeFile files = 6;
+}
+
+// SandboxVolumeFile is an uploaded file, whose bytes the shared store holds
+// under its upload ID.
+message SandboxVolumeFile {
+  string upload_id = 1;
+  string path = 2;
+  uint32 mode = 3;
+  int64 size_bytes = 4;
+  string sha256 = 5;
+}
+
+message WriteSandboxVolumeFilesResponse {
+  // stored: the version was stored. False when no file could be written.
+  bool stored = 1;
+  int64 size_bytes = 2;
+  int32 data_chunks = 3;
+  int64 uploaded_bytes = 4;
+  // failures are the files left out of the version.
+  repeated SandboxVolumeFileFailure failures = 5;
+}
+
+message SandboxVolumeFileFailure {
+  string upload_id = 1;
+  // message says why, for the customer.
+  string message = 2;
 }
 
 message RunSandboxPaused {

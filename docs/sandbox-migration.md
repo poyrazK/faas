@@ -185,8 +185,21 @@ The API takes `name` and `get_or_create` on `POST /v1/sandboxes`, and `GET /v1/s
 - **An open session is returned as it is.** The other options shape only a new session. The answer is `200` with `reused: true`, or `201` for a new one. The SDKs resume a paused one first.
 - **The caller needs access to it.** A session with an identity needs a key with `sandboxes:identity`. If you ask for an identity and the open session has another one or none, the answer is 409 `sandbox_name_taken`.
 - **Two calls at once get the same session.** Both then use it, so take turns if that matters.
+- **The SDKs wait for a session to be set up.** If another SDK call started the session and is still loading its envs, folders, ports, files or browser login, yours returns once they are in place. It throws if that takes longer than the ready timeout or the other call failed. For this, such a session gets the label `gregale-workspace` and the file `/workspace/.gregale-workspace`. Keep the file: without it, later calls wait in vain. `sync` leaves it alone.
 - **Without `get_or_create`** a taken name is refused with 409 `sandbox_name_taken`.
-- A name is 1-63 lowercase letters, digits and inner hyphens. A batch, a fork and a start from a checkpoint take none.
+- A name is 1-63 lowercase letters, digits and inner hyphens.
+
+`client.getOrCreate('triage', { manifest })` in `@gregale/agents-sandbox` does the same for the OpenAI Agents SDK. It writes the manifest's files into a new session only.
+
+Forks, batches and starts from a checkpoint take a `name` too. One session gets the name itself; several get `name-1`, `name-2` and so on:
+
+```sh
+gregale sandbox session fork $SANDBOX_ID --count 3 --name idea      # idea-1, idea-2, idea-3
+gregale sandbox session create --count 5 --name eval                # eval-1 to eval-5
+gregale sandbox checkpoint start warm-env --name reviewer           # reviewer
+```
+
+If an open session has one of the names, the answer is 409 `sandbox_name_taken`, which says which, and nothing starts. If a fork made with an SDK's `fork` then fails to start, the SDK closes all the forks of that call, so you can retry under the same name. `get_or_create` finds one session, so a fork, a batch and `checkpoint start` do not take it. To get a named session from a checkpoint or make it, use `gregale sandbox session create --checkpoint warm-env --name reviewer --get-or-create`.
 
 ## Keep a session longer
 
@@ -266,6 +279,34 @@ The SDKs take a port's list the same way:
 
 The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
 
+## Serve previews on your own domain
+
+On Pro and Scale, your sandboxes can answer on a domain you own instead of ours: `https://3000-<sandbox id>.preview.example-sandboxes.com`. One registration covers every sandbox of the account.
+
+```
+gregale sandbox preview domain create preview.example-sandboxes.com
+```
+
+The answer lists three DNS records to publish:
+
+| Type | Name | What it does |
+|---|---|---|
+| TXT | `_faas-verify.<domain>` | Proves you own the domain |
+| CNAME | `*.<domain>` | Sends previews to Gregale |
+| CNAME | `_acme-challenge.<domain>` | Lets Gregale get and renew the wildcard certificate |
+
+Then run `gregale sandbox preview domain verify <domain>`, or wait: Gregale checks a new domain every few minutes. The state goes from `pending` to `issuing` to `active`, usually within a few minutes of the records being visible. Once it is active, a port's answer lists its addresses on your domains in `custom_urls`, beside the `url` that keeps working.
+
+To give a port a fixed name, expose it with `hostname`: `POST /v1/sandboxes/{id}/ports` with `{"port": 3000, "hostname": "demo.preview.example.com"}`. The name must be one label under a verified preview domain. It stays with the port until you close the port, end the session, or send `"hostname": ""`; then another sandbox can take it. A private port still needs its token on that name.
+
+- **Use a separate domain, not one under your main site.** Code in a sandbox on `preview.example.com` receives every cookie your site sets for `.example.com`, and can set cookies there.
+- Keep all three records. Without the `_acme-challenge` record the certificate cannot renew. A domain whose TXT record is gone for 7 days stops serving.
+- With a DNS proxy such as Cloudflare's, set the `*` record to DNS only.
+- Preview tokens, public ports and IP allowlists work as they do on the platform address. Public TCP ports keep their own address.
+- Pro has 2 domains and Scale 10 (`SandboxPreviewDomainsMax`).
+
+The API is `GET` and `POST /v1/sandbox-preview-domains`, `GET` and `DELETE /v1/sandbox-preview-domains/{domain}`, and `POST /v1/sandbox-preview-domains/{domain}/verify`.
+
 ## Snapshots and checkpoints
 
 E2B's `createSnapshot()` captures the whole sandbox. The Gregale call with that name saves less, and does not fail when your code expects more:
@@ -295,9 +336,13 @@ POST /v1/sandboxes
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
 | `POST /v1/sandboxes/{id}/checkpoints` `{ "name": "warm-env" }` | Saves a running session as a reusable checkpoint: its memory, root filesystem and `/workspace` volume are captured without stopping it. `POST /v1/sandboxes` `{ "checkpoint": "warm-env" }` starts one session from it, and `POST /v1/sandbox-checkpoints/warm-env/start` `{ "count": 10 }` starts many, with installed packages and running processes in place, for as long as the checkpoint exists. The session must have no session environment variables set (`session_env_set` otherwise). The checkpoint is `saving` until its capture is in object storage, then `ready`; its `stored_bytes` bill as sandbox storage until `DELETE /v1/sandbox-checkpoints/warm-env`. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md) |
 | `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
+| `PATCH /v1/sandboxes/{id}` `{ "paused_retention_s": 15552000 }` | Keeps the session 180 days while paused; see below |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
 
-- A persistent session pauses on its own after `SandboxPersistentIdlePauseSec` without calls, and after running `SandboxPersistentRunMaxSec`. A paused session is deleted after `SandboxPausedRetentionDays`.
+- A persistent session pauses on its own after `SandboxPersistentIdlePauseSec` without calls, and after running `SandboxPersistentRunMaxSec`. A paused session is deleted after `SandboxPausedRetentionDays` (7, 30 or 90 days by plan), unless it sets its own time.
+- **Paused retention** (off until it is switched on; `sandbox_unsupported` until then). `paused_retention_s`, at create or with `PATCH`, is how long this session stays paused before it is deleted: 3,600 (1 hour) to 3,153,600,000 (100 years). `0` goes back to the plan's. For a paused session the time counts again from the change; a running one takes it at its next pause, and a resume stops the clock. A paused session's `expires_at` is when it is deleted. A persistent fork, or a persistent session from a checkpoint, starts with its source's. Stored bytes count for as long as the session is kept. Once an account moves to Free or is suspended, its paused sessions are kept 90 more days at most.
+  - A session paused for a long time may resume without its memory (`resumed_cold`): a memory capture restores only on the platform version that made it. The files in `/workspace` are kept.
+  - In the clients: `lifecycle: { pausedRetentionMs }` and `setPausedRetention(ms)` in `@gregale/sandbox-e2b`, `lifecycle={"paused_retention": seconds}` and `set_paused_retention(seconds)` in Python; `null` / `None` keeps the session until you kill it, as in E2B. **Unlike E2B, a session that sets nothing is deleted after the plan's days.** `pausedRetentionS` and `session.setPausedRetention(seconds)` in `@gregale/agents-sandbox`; `gregale sandbox session create --kind persistent --paused-retention 180d` and `gregale sandbox session update <id> --paused-retention 180d`.
 - **Filesystem pause** (off until it is switched on; `sandbox_unsupported` until then). A pause with `mode: "filesystem"` keeps the root filesystem and `/workspace` without the memory, so it takes about the same time whatever the session's memory. The resume is a fresh boot (`resumed_cold`): installed packages and files are there; processes and session environment variables are not, nor is `/tmp` unless the session started from an image or a template, and a template's start commands run again. Finish writing files before you pause. If the session cannot flush its files, its memory is kept too, and `pause_mode` in the view says `full`. Pauses on idle always keep the memory.
 - Plan limits: `SandboxPersistentMax` persistent sessions per account, `SandboxVolumeMaxGB` per volume (10 GB by default), `SandboxPersistentRAMMBMax` and `SandboxPersistentVCPUMax` per session, `SandboxForkMax` forks per request. Free has none.
 - Sessions above 4 GB or 2 vCPUs run on large nodes only.
@@ -330,7 +375,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `egress_flood` | `closed` | It flooded a destination with new connections. |
 | `idle` | `expired` | It had no calls for its idle timeout. |
 | `lifetime` | `expired` | It reached its lifetime, or never started within it. |
-| `retention` | `expired` | It stayed paused past its retention. |
+| `retention` | `expired` | It stayed paused past its retention: its own `paused_retention_s`, or its plan's. |
 | `vm_lost` | `failed` | Its VM ended unexpectedly. |
 | `lease_lost` | `failed` | The platform lost track of its VM. |
 | `node_evacuated` | `failed` | Its node stopped serving sessions. |
@@ -342,6 +387,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `sandbox_template_build_unavailable` | `failed` | Its template has no usable build. |
 | `workspace_unavailable` | `failed` | The snapshot it starts from is gone or could not be unpacked. |
 | `fork_source_ended` | `failed` | The session it was forked from ended before the fork started. |
+| `fork_volume_unavailable` | `failed` | Its own copy of a volume its source was writing could not be made. Fork again. |
 | `browser_profile_unavailable` | `failed` | Its browser profile could not be read. |
 | `docker_unavailable` | `failed` | It asked for Docker, and Docker did not start. |
 | `private_unavailable` | `failed` | It asked for private access, and its node or guest could not give it. |
@@ -695,7 +741,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 
 ## Call internal apps and other sessions
 
-A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
+A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. A session can also reach services of your own network through a connector you run there. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
 
 ## Reach your own hosts and ports
 
@@ -712,10 +758,12 @@ gregale sandbox session network update $SANDBOX_ID \
 | `db.example.com:5432` | the same names, port 5432 only |
 | `203.0.113.0/24` or `203.0.113.7` | that range (an address is a `/32`), ports 80 and 443 |
 | `203.0.113.0/24:22` | that range, port 22 only |
+| `203.0.113.7:3478/udp` | that one address, UDP port 3478 only |
 
 - **One port per rule.** Write one rule per port. A rule with a port does not open 80 or 443 too; add the bare rule for those.
 - **Ports.** Any TCP port but mail (25, 465, 587, 2525) and DNS (53, 853), which stays on Gregale's resolver.
 - **Ranges.** Public IPv4 only, no wider than `/16`. Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges are refused, as are Gregale's own. Range traffic is not checked against DNS: every host in the range is reachable on that port. Gregale shows ranges canonically (`203.0.113.7` becomes `203.0.113.7/32`).
+- **UDP.** `203.0.113.7:3478/udp` opens one UDP port of one public address, for a TURN server, a game server or a metrics collector of yours. Names and ranges cannot open UDP, so HTTP/3 to websites stays off and clients use HTTP/2. A policy takes 20 UDP rules, and a session sends at most 1,000 UDP packets a second to all of them together; more are dropped.
 - **Deny.** `deny` takes names and ranges, without a port, and closes them on every port.
 - **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.

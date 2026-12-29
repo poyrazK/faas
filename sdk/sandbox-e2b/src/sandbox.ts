@@ -2,6 +2,7 @@
 // (ADR-20261027090013 §12). Written from E2B's public documentation; code
 // moves by changing the import and the API key.
 
+import { randomBytes } from 'node:crypto';
 import { Api, toSandboxError, type ApiOptions } from './api.js';
 import * as browser from './browser.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
@@ -20,6 +21,14 @@ import { controlCall, deleted } from './volume.js';
 const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
+
+/**
+ * How getOrCreate says its session is still being set up (ADR-20261224200000
+ * amendment 2): the label holds a value of that call's own, and the file gets
+ * it once the setup is done. All the SDKs use the same two.
+ */
+const SETUP_LABEL = 'gregale-workspace';
+const SETUP_FILE = `${WORKSPACE}/.gregale-workspace`;
 
 /** A browser session's viewport (ADR-20261205144118 §1). */
 export type Viewport = {
@@ -126,6 +135,13 @@ export type SandboxOpts = ConnectionOpts & {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /**
+   * lifecycle.pausedRetentionMs: how long a persistent session stays paused
+   * before it is deleted, 1 hour to 100 years in whole seconds; null keeps it
+   * until it is killed. Left out, the plan's 7, 30 or 90 days apply
+   * (ADR-20261227171500).
+   */
+  lifecycle?: { pausedRetentionMs?: number | null };
   /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
   resolution?: [number, number];
   /**
@@ -215,6 +231,12 @@ function pauseMode(opts: PauseOpts): 'full' | 'filesystem' | undefined {
 }
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
+  /**
+   * A name the account's other open sessions do not have: the fork's own,
+   * or with several forks name-1, name-2 and so on. If one is taken, no
+   * fork starts.
+   */
+  name?: string;
   /** The forks' kind; ephemeral by default. */
   kind?: 'ephemeral' | 'persistent';
   /** Labels on the forks; the source's by default. */
@@ -412,6 +434,12 @@ export class Sandbox {
    * these options when there is none. Two calls at once get the same session.
    * The options shape only a new session: an open one is returned as it is,
    * resumed first when it is paused.
+   *
+   * A session another getOrCreate is still setting up (envs, folders, ports,
+   * storageState) is returned once that is done. If it is not within
+   * readyTimeoutMs, or that call failed, this one throws. A new session with
+   * any of those gets the label gregale-workspace and the file
+   * /workspace/.gregale-workspace for that.
    */
   static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
@@ -421,11 +449,19 @@ export class Sandbox {
   }
 
   static async #open(cls: typeof Sandbox, opts: SandboxOpts, getOrCreate: boolean): Promise<Sandbox> {
+    const setsUp = Object.keys(opts.envs ?? {}).length > 0 || !!opts.folders?.length || !!opts.ports?.length || opts.storageState !== undefined;
+    const setup = getOrCreate && setsUp ? randomBytes(8).toString('hex') : undefined;
+    const body = createBody(opts);
+    if (setup) {
+      // A checkpoint's own labels apply only when the request has none.
+      const labels = opts.metadata ?? (opts.checkpoint ? (await Sandbox.getCheckpoint(opts.checkpoint, opts)).labels : undefined);
+      body.labels = { ...labels, [SETUP_LABEL]: setup };
+    }
     const api = new Api(opts);
     let view: SandboxView;
     try {
       view = await api.control<SandboxView>('POST', '/v1/sandboxes', {
-        json: { ...createBody(opts), get_or_create: getOrCreate || undefined },
+        json: { ...body, get_or_create: getOrCreate || undefined },
         signal: opts.signal,
         timeoutMs: opts.requestTimeoutMs,
       });
@@ -438,23 +474,50 @@ export class Sandbox {
       // Someone else's work may be in it: a failure here never closes it.
       await resumeIfPaused(conn, opts.signal);
       await conn.waitReady({ signal: opts.signal });
+      const pending = view.labels?.[SETUP_LABEL];
+      if (pending) await sandbox.#waitForSetup(pending, opts.signal);
       await sandbox.#loadPorts();
       return sandbox;
     }
     try {
       await sandbox.#start(opts);
+      if (setup) await sandbox.files.write(SETUP_FILE, setup, { signal: opts.signal });
     } catch (err) {
-      await sandbox.kill().catch(() => undefined);
+      // With nothing to set up, another getOrCreate may already work in it.
+      // Otherwise the others are still waiting, and a half-made session under
+      // the name would only make them wait in vain.
+      if (setup || !getOrCreate) await sandbox.kill().catch(() => undefined);
       throw err;
     }
     return sandbox;
+  }
+
+  /** Waits until the getOrCreate that started the session has set it up. */
+  async #waitForSetup(setup: string, signal?: AbortSignal): Promise<void> {
+    const deadline = Date.now() + this.#conn.readyTimeoutMs;
+    for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+      try {
+        if ((await this.files.read(SETUP_FILE, { signal })) === setup) return;
+      } catch (err) {
+        if (!(err instanceof NotFoundError)) throw err;
+      }
+      if (Date.now() >= deadline) {
+        throw new TimeoutError(
+          `sandbox ${this.sandboxId} is still being set up by the getOrCreate that started it, or that call stopped partway: close it to start again, or use it as it is with Sandbox.connect`,
+        );
+      }
+      await sleep(delay);
+      // Throws once the call that started it has given up and closed it.
+      await this.#conn.waitReady({ signal });
+    }
   }
 
   /**
    * Gregale only: creates `count` sessions alike in one request and waits
    * until they all run. The batch is admitted whole or not at all, so a plan
    * cap reached partway starts none; if one session then fails to start,
-   * every session of the batch is closed and the error is thrown.
+   * every session of the batch is closed and the error is thrown. A `name`
+   * names them name-1, name-2 and so on.
    */
   static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
   static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
@@ -535,6 +598,11 @@ export class Sandbox {
     await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).setTimeout(timeoutMs);
   }
 
+  /** Sets a persistent session's paused retention by ID; see the instance method. */
+  static async setPausedRetention(sandboxId: string, pausedRetentionMs: number | null, opts: ConnectionOpts = {}): Promise<void> {
+    await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).setPausedRetention(pausedRetentionMs);
+  }
+
   /** Waits until the session runs, resuming it first if it is paused. */
   async connect(opts: { acceptOlderVolumeVersions?: boolean } = {}): Promise<this> {
     await resumeIfPaused(this.#conn, undefined, opts.acceptOlderVolumeVersions);
@@ -559,6 +627,16 @@ export class Sandbox {
   /** Changes the idle time before the session freezes. */
   async setTimeout(timeoutMs: number): Promise<void> {
     await this.#conn.control('PATCH', '', { json: { idle_timeout_s: Math.ceil(timeoutMs / 1000) } });
+  }
+
+  /**
+   * Sets how long a persistent session stays paused before it is deleted: 1
+   * hour to 100 years, in milliseconds. null keeps it until it is killed, as
+   * in E2B (100 years here). A paused session's clock starts again from this
+   * call; a running one takes it at its next pause.
+   */
+  async setPausedRetention(pausedRetentionMs: number | null): Promise<void> {
+    await this.#conn.control('PATCH', '', { json: { paused_retention_s: pausedRetentionS(pausedRetentionMs) } });
   }
 
   /**
@@ -681,18 +759,25 @@ export class Sandbox {
    * Gregale only: starts count new sessions from this one's memory and
    * /workspace as they are now, and waits until they run. A running
    * session is captured without stopping; a paused one forks from its
-   * pause. Within the plan's SandboxForkMax.
+   * pause. Within the plan's SandboxForkMax. If one fork fails to start,
+   * every fork of the call is closed and the error is thrown.
    */
   async fork(count = 1, opts: ForkOpts = {}): Promise<Sandbox[]> {
     const res = await this.#conn.control<{ forks: SandboxView[] }>('POST', '/fork', {
-      json: { count, kind: opts.kind, labels: opts.metadata },
+      json: { count, name: opts.name || undefined, kind: opts.kind, labels: opts.metadata },
       signal: opts.signal,
     });
     const api = opts.apiKey || opts.apiBase || opts.fetch ? new Api(opts) : this.#conn.api;
     const forks = res.forks.map(
       (v) => new (this.constructor as typeof Sandbox)(new Connection({ api, sandboxId: v.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility ?? this.#portVisibility),
     );
-    await Promise.all(forks.map((f) => f.#conn.waitReady({ signal: opts.signal })));
+    const started = await Promise.allSettled(forks.map((f) => f.#conn.waitReady({ signal: opts.signal })));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      // The caller never gets their ids: left open, they would run on and keep their names.
+      await Promise.all(forks.map((f) => f.kill().catch(() => undefined)));
+      throw failed.reason;
+    }
     return forks;
   }
 
@@ -1152,6 +1237,18 @@ export type TypedCredential = {
   totp?: boolean;
 };
 
+/** 100 years of 365 days, the longest paused retention: E2B's "until you kill it". */
+const PAUSED_RETENTION_MAX_S = 100 * 365 * 86_400;
+
+/** A paused retention in the API's seconds, null being the longest; the API checks its range. */
+function pausedRetentionS(ms: number | null): number {
+  if (ms === null) return PAUSED_RETENTION_MAX_S;
+  if (!Number.isInteger(ms) || ms % 1000 !== 0 || ms <= 0) {
+    throw new InvalidArgumentError(`pausedRetentionMs must be a positive whole number of seconds in milliseconds; got ${ms}`);
+  }
+  return ms / 1000;
+}
+
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   checkBrowserOpts(opts);
@@ -1194,6 +1291,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     kind: opts.kind,
     volume_gb: opts.volumeGb,
     vcpu: opts.vcpu,
+    paused_retention_s: opts.lifecycle?.pausedRetentionMs === undefined ? undefined : pausedRetentionS(opts.lifecycle.pausedRetentionMs),
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
     docker: opts.docker || undefined,

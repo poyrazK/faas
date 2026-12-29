@@ -167,6 +167,10 @@ type Lease struct {
 	CPUMillicores int
 	// DisableStartupCPUBoost opts out of the bounded startup CPU allowance.
 	DisableStartupCPUBoost bool
+	// executionCPUBoost marks a code Run whose VM may use one full CPU while
+	// it starts and shortly after (ADR-171 amendment 14). Unexported: the
+	// native launch journal requires a lease's exact exported fields.
+	executionCPUBoost bool
 	// CPUWeight, when positive, is the per-VM cpu.weight instead of the
 	// plan's (ADR-20261109172421). Every app instance has one since step
 	// 6.3 (wakeLeaseCPU); jobs keep their plan's.

@@ -243,6 +243,18 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
 	// Amendment 5: a wait between them no longer ends the group.
 	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
+	// ADR-20261227150000 §2, §3: volumes backed up more often than the
+	// default need their unused chunks collected, or the store only grows.
+	scfg.CollectVolumeChunks = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC")) == "1"
+	every, err := api.ParseSandboxVolumeBackupSec(getenv("FAAS_SANDBOX_VOLUME_BACKUP_SEC"))
+	if err != nil {
+		return agentd.SandboxConfig{}, fmt.Errorf("agentd: %w", err)
+	}
+	if every < time.Duration(api.SandboxVolumeBackupSec)*time.Second && !scfg.CollectVolumeChunks {
+		return agentd.SandboxConfig{}, fmt.Errorf("agentd: FAAS_SANDBOX_VOLUME_BACKUP_SEC below %d needs FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC=1",
+			api.SandboxVolumeBackupSec)
+	}
+	scfg.VolumeBackupEvery = every
 	return scfg, nil
 }
 

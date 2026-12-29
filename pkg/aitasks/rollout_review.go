@@ -3,6 +3,7 @@ package aitasks
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,8 @@ type Review struct {
 	OpenCalls         int             `json:"open_calls"`
 	FallbackControl   float64         `json:"control_fallback_percent"`
 	FallbackCandidate float64         `json:"candidate_fallback_percent"`
+	LostControl       int             `json:"control_lost_tasks"`
+	LostCandidate     int             `json:"candidate_lost_tasks"`
 	Targets           []Served        `json:"targets"`
 }
 
@@ -134,15 +137,16 @@ func measuredTasks(ctx context.Context, tx pgx.Tx, id string, out *Review) ([]Ta
 	rows, err := tx.Query(ctx, `WITH calls AS (
  SELECT c.id,c.task_id, c.finished_at IS NULL AS pending,count(b.lease_id) AS charges,
  coalesce(sum(b.attempts),0) AS attempts,count(*) FILTER(WHERE b.failed) AS failed,
- coalesce(sum(b.cost_millicents),0) AS spend, (coalesce(bool_or(b.uncertain),true) OR c.status IN(599,-1)) AS uncertain,
+ coalesce(sum(b.cost_millicents),0) AS spend, coalesce(c.status=$2,false) AS lost,
+ (coalesce(bool_or(b.uncertain),true) OR c.status=599) AS uncertain,
  bool_or(b.target_position>1) AS fallback
  FROM outbound_ai_rollout_calls c LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id
  WHERE c.rollout_id=$1 GROUP BY c.id)
  SELECT t.arm='candidate',t.started_at,t.reported_at,coalesce(t.completed,false),coalesce(t.quality_passed,false),
  coalesce(sum(c.charges),0)::bigint,coalesce(sum(c.attempts),0)::bigint,coalesce(sum(c.failed),0)::bigint,coalesce(sum(c.spend),0)::bigint,
- coalesce(bool_or(c.uncertain),false),count(*) FILTER(WHERE c.pending),count(c.id),count(*) FILTER(WHERE c.fallback)
+ coalesce(bool_or(c.uncertain OR c.lost),false),coalesce(bool_or(c.lost) AND NOT bool_or(c.uncertain AND NOT c.lost),false),count(*) FILTER(WHERE c.pending),count(c.id),count(*) FILTER(WHERE c.fallback)
  FROM outbound_ai_rollout_tasks t LEFT JOIN calls c ON c.task_id=t.task_id
- WHERE t.rollout_id=$1 AND t.arm IN ('control','candidate') GROUP BY t.rollout_id,t.task_id ORDER BY t.started_at,t.task_id`, id)
+ WHERE t.rollout_id=$1 AND t.arm IN ('control','candidate') GROUP BY t.rollout_id,t.task_id ORDER BY t.started_at,t.task_id`, id, statusHostLost)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +156,7 @@ func measuredTasks(ctx context.Context, tx pgx.Tx, id string, out *Review) ([]Ta
 	for rows.Next() {
 		var t Task
 		var pending, n, f int
-		err = rows.Scan(&t.Candidate, &t.Started, &t.Reported, &t.Completed, &t.Quality, &t.Calls, &t.Attempts, &t.FailedCalls, &t.Cost, &t.Uncertain, &pending, &n, &f)
+		err = rows.Scan(&t.Candidate, &t.Started, &t.Reported, &t.Completed, &t.Quality, &t.Calls, &t.Attempts, &t.FailedCalls, &t.Cost, &t.Uncertain, &t.Lost, &pending, &n, &f)
 		if err != nil {
 			return nil, err
 		}
@@ -197,6 +201,7 @@ func (s *Store) readReview(ctx context.Context, tx pgx.Tx, k Scope, r Rollout) (
 	if err != nil {
 		return out, err
 	}
+	tasks = out.leaveOutLost(tasks)
 	out.Report = Analyze(st, tasks, now)
 	// Actual targets across all attempts replace the observational study's
 	// first-call dimensions. Deployment and prompt are fixed by this rollout.
@@ -242,6 +247,34 @@ func (s *Store) readReview(ctx context.Context, tx pgx.Tx, k Scope, r Rollout) (
 	}
 	return out, nil
 }
+
+// leaveOutLost counts the tasks whose gateway host died and returns the ones
+// to compare. Up to api.AITaskMaxLostPercent of each arm is left out: the real
+// spend of such a task is unknown, and losing a host says nothing about its
+// route. Past that in either arm every task stays, so the review is blocked
+// by incomplete_spend: long tasks are likelier to lose their host, and leaving
+// many out would favor the arm that has them.
+func (v *Review) leaveOutLost(tasks []Task) []Task {
+	var total, lost [2]int
+	for _, t := range tasks {
+		arm := 0
+		if t.Candidate {
+			arm = 1
+		}
+		total[arm]++
+		if t.Lost {
+			lost[arm]++
+		}
+	}
+	v.LostControl, v.LostCandidate = lost[0], lost[1]
+	for arm := range lost {
+		if 100*lost[arm] > api.AITaskMaxLostPercent*total[arm] {
+			return tasks
+		}
+	}
+	return slices.DeleteFunc(tasks, func(t Task) bool { return t.Lost })
+}
+
 func (v *Review) guard(now time.Time) {
 	d := &v.Report.Recommendation
 	block := func(reason string) { d.Action = "keep_control"; d.Reasons = append(d.Reasons, reason) }

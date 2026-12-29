@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -75,14 +76,17 @@ const (
 	// (AgentRunTimeoutMaxSec) plus approval-wait credit (ADR-20261027090016
 	// amendment 3). Admission applies the plan's own, and vmmd holds a run
 	// with credit to its seller deadline.
-	MaxTimeoutSec = 7200
+	MaxTimeoutSec = 28_800 + 3600
 	// MaxResultBytes is the largest plan AgentResultMaxBytes.
 	MaxResultBytes = 1 << 20
 
 	frameHeaderBytes = 8
 	streamChunkBytes = 64 << 10
 	// JSON carries file content as base64; the frame caps leave room for it.
-	maxRequestFrameBytes = api.AgentRunInputFilesMaxBytes*4/3 + 2*MaxCommandTotalBytes + 256<<10
+	maxRequestFrameBytes = (api.AgentRunInputFilesMaxBytes+api.AgentConversationTurnFileBytesMax)*4/3 + 2*MaxCommandTotalBytes + 256<<10
+	// MaxStartMessageBytes bounds the gRPC message that carries a request to
+	// schedd and vmmd. It is over gRPC's default of 4 MiB.
+	MaxStartMessageBytes = maxRequestFrameBytes + 1<<20
 	maxResultFrameBytes  = (api.AgentRunOutputFilesMaxBytes+MaxResultBytes)*4/3 + 256<<10
 )
 
@@ -191,6 +195,17 @@ type Request struct {
 // CheckoutDir is where a checkout lands, under the input directory.
 const CheckoutDir = "repo"
 
+// CustomerFilesDir is the folder in it that holds what a platform tenant sent
+// along. A folder of their own keeps a file named like a harness's settings
+// from being read as such.
+const CustomerFilesDir = "files"
+
+// ConversationFilesDir is the folder under /input that holds what users sent
+// in a conversation, each message's in one named after its number. Its files
+// have an allowance of their own, api.AgentConversationTurnFileBytesMax
+// (ADR-20261224213000 amendment 6).
+const ConversationFilesDir = "files"
+
 // Validate applies the guest-boundary checks; both sides call it.
 func (r Request) Validate() error {
 	switch {
@@ -288,7 +303,7 @@ func (r Request) Validate() error {
 
 func validateFiles(files []File) error {
 	seen := make(map[string]bool, len(files))
-	total := 0
+	total, sent := 0, 0
 	for _, f := range files {
 		if err := ValidRelativePath(f.Path); err != nil {
 			return fmt.Errorf("%w: input %q: %w", ErrInvalidRequest, f.Path, err)
@@ -297,7 +312,11 @@ func validateFiles(files []File) error {
 			return fmt.Errorf("%w: input %q listed twice", ErrInvalidRequest, f.Path)
 		}
 		seen[f.Path] = true
-		total += len(f.Content)
+		if strings.HasPrefix(f.Path, ConversationFilesDir+"/") {
+			sent += len(f.Content)
+		} else {
+			total += len(f.Content)
+		}
 	}
 	for p := range seen {
 		// A file may not also be the directory of another input.
@@ -307,10 +326,20 @@ func validateFiles(files []File) error {
 			}
 		}
 	}
+	if sent > api.AgentConversationTurnFileBytesMax {
+		return fmt.Errorf("%w: the conversation's files hold %d bytes; at most %d", ErrInvalidRequest, sent, api.AgentConversationTurnFileBytesMax)
+	}
 	if total > api.AgentRunInputFilesMaxBytes {
 		return fmt.Errorf("%w: inputs hold %d bytes; at most %d", ErrInvalidRequest, total, api.AgentRunInputFilesMaxBytes)
 	}
 	return nil
+}
+
+// PlainFileName reports whether a file someone sent may keep its name: no
+// folders, no control characters and not hidden.
+func PlainFileName(name string, maxBytes int) bool {
+	return name != "" && len(name) <= maxBytes && utf8.ValidString(name) && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`) &&
+		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // ValidRelativePath accepts a clean, relative, slash-separated path of

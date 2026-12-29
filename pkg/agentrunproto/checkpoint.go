@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -61,7 +62,13 @@ type Checkpoints struct {
 	// tool call in both. A checkpoint waits until the session holds every
 	// one the call does.
 	SessionResultKey string `json:"session_result_key,omitempty"`
+	// ConversationHeaders name a model call's conversation. Only calls of the
+	// run's first conversation get a checkpoint: it is the one a resumed
+	// harness goes on with, not a subagent's. Empty: every call does.
+	ConversationHeaders []string `json:"conversation_headers,omitempty"`
 }
+
+var headerName = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 func (c Checkpoints) validate(k *KeepWorkspace) error {
 	switch {
@@ -71,6 +78,8 @@ func (c Checkpoints) validate(k *KeepWorkspace) error {
 		return fmt.Errorf("%w: checkpoint limits are out of range", ErrInvalidRequest)
 	case c.SessionResultKey != "" && !envName.MatchString(c.SessionResultKey):
 		return fmt.Errorf("%w: session_result_key", ErrInvalidRequest)
+	case len(c.ConversationHeaders) > 4 || slices.ContainsFunc(c.ConversationHeaders, func(h string) bool { return !headerName.MatchString(h) }):
+		return fmt.Errorf("%w: conversation_headers", ErrInvalidRequest)
 	}
 	return nil
 }

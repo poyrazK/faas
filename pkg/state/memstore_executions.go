@@ -156,8 +156,11 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 			return Execution{}, ErrExecutionEnvironmentUnavailable
 		}
 	}
-	active, extended := 0, 0
+	active, extended, recent := 0, 0, 0
 	for _, row := range m.executions {
+		if row.AccountID == params.AccountID && row.CreatedAt.After(params.AdmittedAt.Add(-api.ExecutionRunsWindow)) {
+			recent++
+		}
 		if row.AccountID == params.AccountID && !row.Status.Terminal() {
 			active++
 			if row.Limits.Class == api.ExecutionClassExtended {
@@ -170,6 +173,9 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 	}
 	if active >= planLimits.MaxConcurrent {
 		return Execution{}, &ExecutionQuotaError{Limit: planLimits.MaxConcurrent, Observed: active + 1}
+	}
+	if planLimits.MaxRunsPerDay > 0 && recent >= planLimits.MaxRunsPerDay {
+		return Execution{}, &ExecutionDailyQuotaError{Limit: planLimits.MaxRunsPerDay, Observed: recent + 1}
 	}
 	if err := m.validateExecutionFilesLocked(params, account.Plan); err != nil {
 		return Execution{}, err

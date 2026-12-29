@@ -60,6 +60,10 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentRunFanout lets agent runs fan out into several candidates
+	// (ADR-20261224162000). Off until every agentd and outboundd runs a
+	// release that scores them and holds their shared budget.
+	AgentRunFanout = "agent_run_fanout"
 	// AgentMemory lets agent versions remember facts between runs
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
@@ -71,6 +75,10 @@ const (
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
+	// AgentConversationFiles lets users send files in conversations
+	// (ADR-20261224213000 amendment 6). Off until every agentd, schedd, vmmd
+	// and agent guest runs a release that takes them.
+	AgentConversationFiles = "agent_conversation_files"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -117,6 +125,9 @@ const (
 	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
 	// (ADR-20261225073835 slice 3).
 	AgentMissionWorkers = "agent_mission_workers"
+	// AgentMissionModelStop lets the AI gateway refuse model calls of a
+	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
+	AgentMissionModelStop = "agent_mission_model_stop"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -370,6 +381,16 @@ var catalog = []Spec{
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
+		Key:   AgentRunFanout,
+		Label: "Agent run fan-out",
+		Description: "Let agent versions and runs declare fanout: several candidate runs of one task, scored by checks, a test command or a judge, of which " +
+			"the best one's outputs are delivered. Turn it on only after every agentd and outboundd runs a release with it: an older agentd never ends such a " +
+			"run. While it is off, the fan-out a version declares is ignored and its runs run once. A test command also needs agent_run_workspaces.",
+		Consumers: []string{"apid", "schedd"},
+		ADR:       "ADR-20261224162000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:   AgentMemory,
 		Label: "Agent memory",
 		Description: "Let agent versions remember facts between runs, and show the owner what they remember. Turn it on only after every agentd " +
@@ -394,6 +415,16 @@ var catalog = []Spec{
 			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224213000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentConversationFiles,
+		Label: "Files in conversations with hosted agents",
+		Description: "Send files in conversations. Turn it on only after every agentd, schedd, vmmd and agent guest runs a release that takes them: " +
+			"an older one refuses the turn or leaves the files out. Files that were sent can always be read.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
+		Parent:    AgentConversationTurns,
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
@@ -751,6 +782,16 @@ var catalog = []Spec{
 		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionModelStop,
+		Label:       "Missions stop model calls",
+		Description: "Let the AI gateway refuse a mission's model calls once the mission reached its budget (mission_budget_reached) or ended (mission_closed): calls tagged mission=<id>, and calls of hosted runs that work for the mission. A stopped run's task goes back to the queue without using an attempt. The gateway lets calls through when it cannot read the mission. It applies to every mission the account has, whatever agent_missions says for it now. Off, model calls are counted toward the budget but not stopped.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"outboundd"},
 		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",

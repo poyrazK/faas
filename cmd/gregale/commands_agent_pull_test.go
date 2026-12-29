@@ -43,7 +43,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 }
 
 func TestPullAgents(t *testing.T) {
-	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace = true })
+	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace, a.Version.Checkpoints = true, true })
 	manifest := filepath.Join(dir, "gregale.yaml")
 	if err := os.WriteFile(manifest, []byte("# our app\nhosting:\n  health: /up\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestPullAgents(t *testing.T) {
 		t.Fatalf("manifest: %v\n%s", err, body)
 	}
 	a := m.Agents[0]
-	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || !a.KeepWorkspace || a.Tools[api.AgentCapabilityBrowse] != "allow" {
+	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || !a.KeepWorkspace || !a.Checkpoints || a.Tools[api.AgentCapabilityBrowse] != "allow" {
 		t.Fatalf("agent = %+v", a)
 	}
 	if err := resolveLocalAgents(dir, m); err != nil || m.Agents[0].PromptText != "Triage {{ .inputs }}\n" {
@@ -100,7 +100,13 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 			Web:   json.RawMessage(`{"search":{"provider":"tavily","integration_id":"` + search + `","max_results":4,"deny_domains":["example.com"]}}`),
 			Data: &api.AgentCapabilityData{Connections: []api.AgentConnection{
 				{Name: "billing", Integration: "int-1", Path: "/mcp", Trusted: true, Tools: []api.AgentConnectionTool{{Name: "lookup", ReadOnly: true}}},
-				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}}}
+				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}},
+			CallerTools: []api.AgentCallerTool{{Name: "find_order", Description: "Finds an order", ReadOnly: true, Trusted: true, Mode: "approve", TimeoutSec: 90,
+				InputSchema: json.RawMessage(`{"type":"object","required":["id"]}`)}},
+			Rules: []api.AgentToolRule{{Tool: "find_order", Mode: "deny", Reason: "test orders", When: []api.AgentToolCondition{
+				{Argument: "id", Op: "in", Value: json.RawMessage(`["a","b"]`)}}}},
+			Limits: []api.AgentToolLimit{{Tool: "find_order", Calls: 3, Sum: &api.AgentToolSum{Argument: "n", Max: "10.50"}, Over: "approve"}}}
+		a.Version.Memory = &api.AgentMemory{Provider: "openai", Model: "gpt-5-mini"}
 	})
 	if _, err := pullAgents(t.Context(), client, dir, "triage", "", false); err != nil {
 		t.Fatal(err)
@@ -121,13 +127,23 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 		a.Connections[1].Provider != "linear" || a.Connections[1].Tools[0].Mode != "approve" {
 		t.Errorf("connections are lost:\n%s", body)
 	}
+	if a.Memory == nil || a.Memory.Provider != "openai" || a.Memory.Model != "gpt-5-mini" {
+		t.Errorf("memory is lost:\n%s", body)
+	}
+	if rules, limits, err := a.AgentToolRules(); err != nil || len(rules) != 1 || string(rules[0].When[0].Value) != `["a","b"]` || rules[0].Reason != "test orders" ||
+		len(limits) != 1 || limits[0].Calls != 3 || limits[0].Sum.Max != "10.50" || limits[0].Over != "approve" {
+		t.Errorf("tool rules are lost: %+v %+v %v\n%s", rules, limits, err, body)
+	}
+	if tools, err := a.AgentCallerTools(); err != nil || len(tools) != 1 || !tools[0].ReadOnly || !tools[0].Trusted || tools[0].Mode != "approve" ||
+		tools[0].TimeoutSec != 90 || string(tools[0].InputSchema) != `{"required":["id"],"type":"object"}` {
+		t.Errorf("caller tools are lost: %+v %v\n%s", tools, err, body)
+	}
 }
 
 // A setting the file cannot express is refused by name and nothing is written.
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
 		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
-		"checkpoints":   func(a *api.Agent) { a.Version.Checkpoints = true },
 		"int-8": func(a *api.Agent) {
 			a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "billing", Integration: "int-8", Path: "/mcp", Tools: []api.AgentConnectionTool{{Name: "lookup"}}}}}
 		},
@@ -154,5 +170,25 @@ func TestManifestUSD(t *testing.T) {
 		if got := manifestUSD(millicents); got != want {
 			t.Errorf("%d = %q, want %q", millicents, got, want)
 		}
+	}
+}
+
+// adr: 20261224162000 — a pulled fan-out deploys as the same fan-out.
+func TestPulledFanoutRoundTrips(t *testing.T) {
+	yes := true
+	in := api.AgentFanout{Count: 3, Variants: []string{"codex", "claude-code"}, Test: "npm test", Pick: "judge", AIBudgetMillicents: 250_000,
+		Checks: []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`true`)}, {Pointer: "/n", Exists: &yes}},
+		Judge:  &api.AgentFanoutJudge{Preset: "codex", Instructions: "small"}}
+	section, err := pulledFanout(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := (&gregalemanifest.AgentConfig{Fanout: section}).AgentFanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(in)
+	if got, _ := json.Marshal(out); string(got) != string(want) {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

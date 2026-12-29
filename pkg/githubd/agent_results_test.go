@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -33,7 +34,10 @@ type fakeAgentRepo struct {
 	mu     sync.Mutex
 	pull   string
 	refuse map[string]int // "METHOD path" answered with a status, once
+	reason string         // the body of a refusal
 	lose   string         // the write that is applied and never answered
+
+	mergeBase string // of any branch and the run's commit; empty: none
 
 	reviews []map[string]any
 	checks  []map[string]any
@@ -54,6 +58,7 @@ func (f *fakeAgentRepo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if code := f.refuse[op]; code != 0 {
 		delete(f.refuse, op)
 		w.WriteHeader(code)
+		_, _ = w.Write([]byte(f.reason))
 		return
 	}
 	var in map[string]any
@@ -111,6 +116,12 @@ func (f *fakeAgentRepo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{"tree": map[string]string{"sha": "tree-0"}}
 	case op == "POST /git/blobs":
 		f.blobs, out = append(f.blobs, in["content"].(string)), map[string]string{"sha": "blob-1"}
+	case strings.HasPrefix(op, "GET /compare/") && f.mergeBase != "":
+		out = map[string]any{"merge_base_commit": map[string]string{"sha": f.mergeBase}}
+	case op == "GET /git/trees/"+agentHead:
+		out = map[string]any{"tree": []any{map[string]string{"path": "a.go", "type": "blob", "sha": "blob-a"}, map[string]string{"path": "lib", "type": "tree", "sha": "tree-lib"}}}
+	case op == "GET /git/trees/tree-lib":
+		out = map[string]any{"tree": []any{map[string]string{"path": "b.go", "type": "blob", "sha": "blob-b"}}}
 	case op == "POST /git/trees":
 		f.trees, out = append(f.trees, in), map[string]string{"sha": fmt.Sprintf("tree-%d", len(f.trees)+1)}
 	case op == "POST /git/commits":
@@ -137,7 +148,7 @@ func agentPull(ref, repo, prState string) string {
 
 func agentResultsFixture(t *testing.T) (*fakeAgentRepo, *RecoveryService) {
 	t.Helper()
-	repo := &fakeAgentRepo{refuse: map[string]int{}, refs: map[string]string{}, pull: agentPull("feature", "acme/app", "open")}
+	repo := &fakeAgentRepo{mergeBase: agentHead, refuse: map[string]int{}, refs: map[string]string{}, pull: agentPull("feature", "acme/app", "open")}
 	server := httptest.NewServer(repo)
 	t.Cleanup(server.Close)
 	tokens := NewTokenCache(fakeFetcher(func(context.Context, int64) (string, time.Time, error) {
@@ -431,5 +442,61 @@ func TestAgentPullRequestToANamedBranch(t *testing.T) {
 	target.Number, pr.Base = 0, "release"
 	if _, err := svc.OpenAgentPullRequest(t.Context(), target, pr); err != nil || repo.pulls[0]["base"] != "release" {
 		t.Fatalf("%v, pulls %v", err, repo.pulls)
+	}
+}
+
+// A repository that cannot have drafts gets none, not a ready pull request,
+// and GitHub's own reason is passed on.
+func TestAgentDraftPullRequest(t *testing.T) {
+	repo, svc := agentResultsFixture(t)
+	target, pr := agentTarget(), agentPR()
+	target.Number, pr.Base, pr.Draft = 0, "release/1", true
+	for reason, says := range map[string]string{
+		`{"message":"Draft pull requests are not supported in this repository."}`:                      "free plan",
+		`{"message":"Validation Failed","errors":[{"field":"base","code":"invalid"}]}`:                 "Validation Failed; base invalid",
+		`{"message":"Validation Failed","errors":[{"message":"No commits between main and x\u0007"}]}`: "No commits between main and x)",
+	} {
+		repo.refuse["POST /pulls"], repo.reason = http.StatusUnprocessableEntity, reason
+		_, err := svc.OpenAgentPullRequest(t.Context(), target, pr)
+		if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), pr.Branch) || !strings.Contains(err.Error(), says) ||
+			strings.Contains(err.Error(), "free plan") != (says == "free plan") || len(repo.pulls) != 0 {
+			t.Fatalf("refused draft: %v, pulls %v", err, repo.pulls)
+		}
+	}
+	if _, err := svc.OpenAgentPullRequest(t.Context(), target, pr); err != nil || repo.pulls[0]["draft"] != true || repo.pulls[0]["base"] != "release/1" {
+		t.Fatalf("%v, pulls %v", err, repo.pulls)
+	}
+}
+
+// A commit that is not in the base would bring its other commits along.
+func TestAgentDraftPullRequestNeedsItsCommitInTheBase(t *testing.T) {
+	for name, tc := range map[string]struct{ mergeBase, says string }{
+		"another branch": {agentBase, "is not in the branch main"},
+		"no such branch": {"", "has no branch main"},
+	} {
+		repo, svc := agentResultsFixture(t)
+		target, pr := agentTarget(), agentPR()
+		target.Number, pr.Draft, repo.mergeBase = 0, true, tc.mergeBase
+		_, err := svc.OpenAgentPullRequest(t.Context(), target, pr)
+		if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), tc.says) || repo.writes != 0 {
+			t.Errorf("%s: %v, %d writes", name, err, repo.writes)
+		}
+	}
+}
+
+func TestAgentSourceBlobs(t *testing.T) {
+	_, svc := agentResultsFixture(t)
+	target := agentTarget()
+	got, err := svc.AgentSourceBlobs(t.Context(), target, []string{"a.go", "lib/b.go", "lib/new.go", "new/c.go", "a.go/below", "lib"})
+	want := map[string]string{"a.go": "blob-a", "lib/b.go": "blob-b", "a.go/below": "blob-a", "lib": "tree-lib"}
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := svc.AgentSourceBlobs(t.Context(), target, []string{"../x"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a path out of the tree: %v", err)
+	}
+	target.AccountID = "someone"
+	if _, err := svc.AgentSourceBlobs(t.Context(), target, []string{"a.go"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("another account: %v", err)
 	}
 }

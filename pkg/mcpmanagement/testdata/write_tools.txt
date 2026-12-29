@@ -30,6 +30,7 @@ gregale_apply_tool_deploy
 gregale_apply_undo
 gregale_apply_upload_deploy
 gregale_apply_workload_rollout
+gregale_attach_mission_file
 gregale_auth_setup
 gregale_call_data_write_function
 gregale_call_sandbox_tool
@@ -114,6 +115,7 @@ gregale_revalidate_repair_patch
 gregale_review_repair_patch
 gregale_revoke_sandbox_tool_grant
 gregale_rollback_sandbox_job_definition
+gregale_rollback_sandbox_volume
 gregale_run_code
 gregale_run_sandbox_code
 gregale_run_sandbox_command
@@ -173,3 +175,4 @@ gregale_verify_production_comparison_preview
 gregale_verify_production_promotion
 gregale_wait_sandbox_service
 gregale_write_sandbox_file
+gregale_write_sandbox_volume_file

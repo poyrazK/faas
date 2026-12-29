@@ -48,6 +48,57 @@ Open a pull request or push to one. The Check `Gregale / ci` appears on its
 latest commit. To block merges until it passes, add `Gregale / ci` as a
 required status check in the repository's branch rules.
 
+## Start from a GitHub Actions workflow
+
+`import` turns one job of a workflow into a job file and prints the commands that
+save it and set its trigger. It reads and writes local files only:
+
+```sh
+gregale sandbox job definition import ci --file .github/workflows/ci.yml \
+  --job test --repo acme/api
+```
+
+- **What carries over:** `run` steps with their variables, shell, directory and
+  timeout; conditions such as `github.ref == 'refs/heads/main'`; values that steps pass
+  on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the matrix; caches and
+  artifact directories inside the repository; and the pull requests, pushes, paths and
+  schedule that start the workflow.
+- **What does not:** actions other than checkout, cache and upload-artifact, steps that
+  need a secret or an unsupported expression, service containers, and tool versions.
+  The command lists each one and why. Read that list before you save the job.
+- **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
+  Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
+  template.
+- **Conditions:** a step whose condition is false says `Skipped` in its log and passes.
+- **No Git history:** the sandbox has the files of the commit, so `git log` and
+  `git diff` do not work.
+- **Run by hand:** a step that uses the branch needs `--ref refs/heads/main` in full. The
+  name `main` alone could also be a tag.
+- **Matrix:** `${{ matrix.node }}` becomes the variable `MATRIX_NODE`. Only the trigger
+  sets it, so a step that needs it fails when you run the job by hand.
+- **Time:** a job may run for 5 minutes on Free and Hobby, 30 on Pro and 60 on Scale.
+  GitHub allows 6 hours, so split a longer job.
+- Each job of a workflow becomes its own saved job. Import them one by one.
+
+Keep the workflow on GitHub until the new Check gives the same results.
+
+## Variables from GitHub
+
+Commands of a job that starts from a GitHub commit have these variables, with the
+values that GitHub Actions gives them:
+
+| Variable | Example | When |
+|---|---|---|
+| `GITHUB_SHA` | `8f3c…` | Always. For a merge result it is the test merge commit |
+| `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER` | `acme/api`, `acme` | Always |
+| `GITHUB_SERVER_URL`, `GITHUB_WORKSPACE` | `https://github.com` | Always |
+| `GITHUB_EVENT_NAME` | `pull_request`, `push`, `schedule` or `workflow_dispatch` | Not in a pipeline |
+| `GITHUB_REF`, `GITHUB_REF_NAME` | `refs/heads/main`, `main` | Runs from a trigger, or by hand with a full `--ref` |
+| `GITHUB_BASE_REF` | `main` | Pull requests |
+
+`GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
+matrix variable or a secret of the same name replaces the value.
+
 ## Run on a schedule
 
 A nightly run finds what no commit shows, such as a dependency that changed. Use

@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from ..models.hosted_agent_outcome import HostedAgentOutcome
     from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
     from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
+    from ..models.hosted_agent_run_fanout import HostedAgentRunFanout
+    from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
     from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -58,6 +60,10 @@ class HostedAgentRun:
     """The finished run this run continues."""
     workspace: HostedAgentRunWorkspace | Unset = UNSET
     """Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`."""
+    fanout: HostedAgentRunFanout | Unset = UNSET
+    """The candidates of a run that tries its task several times, and which one won."""
+    fanout_member: HostedAgentRunFanoutMember | Unset = UNSET
+    """Set on a run that another run started as part of its fan-out."""
     continued_from_step: int | Unset = UNSET
     """The step of `continued_from` this run went back to. Absent when it continues from that run's end."""
     tool_calls_after_step: int | Unset = UNSET
@@ -66,6 +72,8 @@ class HostedAgentRun:
     checkpoints: HostedAgentRunCheckpoints | Unset = UNSET
     """The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its
     agent version sets `checkpoints`."""
+    input_untrusted: bool | Unset = UNSET
+    """True when the run started with text an outsider may have written. Only reading one run sets it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -139,6 +147,14 @@ class HostedAgentRun:
         if not isinstance(self.workspace, Unset):
             workspace = self.workspace.to_dict()
 
+        fanout: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.fanout, Unset):
+            fanout = self.fanout.to_dict()
+
+        fanout_member: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.fanout_member, Unset):
+            fanout_member = self.fanout_member.to_dict()
+
         continued_from_step = self.continued_from_step
 
         tool_calls_after_step = self.tool_calls_after_step
@@ -146,6 +162,8 @@ class HostedAgentRun:
         checkpoints: dict[str, Any] | Unset = UNSET
         if not isinstance(self.checkpoints, Unset):
             checkpoints = self.checkpoints.to_dict()
+
+        input_untrusted = self.input_untrusted
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -192,12 +210,18 @@ class HostedAgentRun:
             field_dict["continued_from"] = continued_from
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
+        if fanout is not UNSET:
+            field_dict["fanout"] = fanout
+        if fanout_member is not UNSET:
+            field_dict["fanout_member"] = fanout_member
         if continued_from_step is not UNSET:
             field_dict["continued_from_step"] = continued_from_step
         if tool_calls_after_step is not UNSET:
             field_dict["tool_calls_after_step"] = tool_calls_after_step
         if checkpoints is not UNSET:
             field_dict["checkpoints"] = checkpoints
+        if input_untrusted is not UNSET:
+            field_dict["input_untrusted"] = input_untrusted
 
         return field_dict
 
@@ -206,6 +230,8 @@ class HostedAgentRun:
         from ..models.hosted_agent_outcome import HostedAgentOutcome
         from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
         from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
+        from ..models.hosted_agent_run_fanout import HostedAgentRunFanout
+        from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
         from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -314,6 +340,20 @@ class HostedAgentRun:
         else:
             workspace = HostedAgentRunWorkspace.from_dict(_workspace)
 
+        _fanout = d.pop("fanout", UNSET)
+        fanout: HostedAgentRunFanout | Unset
+        if isinstance(_fanout, Unset):
+            fanout = UNSET
+        else:
+            fanout = HostedAgentRunFanout.from_dict(_fanout)
+
+        _fanout_member = d.pop("fanout_member", UNSET)
+        fanout_member: HostedAgentRunFanoutMember | Unset
+        if isinstance(_fanout_member, Unset):
+            fanout_member = UNSET
+        else:
+            fanout_member = HostedAgentRunFanoutMember.from_dict(_fanout_member)
+
         continued_from_step = d.pop("continued_from_step", UNSET)
 
         tool_calls_after_step = d.pop("tool_calls_after_step", UNSET)
@@ -324,6 +364,8 @@ class HostedAgentRun:
             checkpoints = UNSET
         else:
             checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
+
+        input_untrusted = d.pop("input_untrusted", UNSET)
 
         hosted_agent_run = cls(
             id=id,
@@ -350,9 +392,12 @@ class HostedAgentRun:
             usage=usage,
             continued_from=continued_from,
             workspace=workspace,
+            fanout=fanout,
+            fanout_member=fanout_member,
             continued_from_step=continued_from_step,
             tool_calls_after_step=tool_calls_after_step,
             checkpoints=checkpoints,
+            input_untrusted=input_untrusted,
         )
 
         hosted_agent_run.additional_properties = d
