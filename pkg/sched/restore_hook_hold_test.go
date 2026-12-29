@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -44,8 +46,29 @@ func newHookVisits(t *testing.T) *hookVisits {
 	if err := f.engine.Park(f.ctx, ins.ID); err != nil {
 		t.Fatalf("Park: %v", err)
 	}
-	f.refresher.DrainCleanRecaptures(f.ctx)
+	v.drain(t)
 	return v
+}
+
+// drain runs the due recaptures and records each capture's snapshot row, as
+// imaged does.
+func (v *hookVisits) drain(t *testing.T) {
+	t.Helper()
+	before := v.captures()
+	v.refresher.DrainCleanRecaptures(v.ctx)
+	if v.captures() == before {
+		return
+	}
+	row, err := v.store.CreateSnapshot(v.ctx, state.Snapshot{
+		DeploymentID: v.dep.ID, Tier: state.SnapshotTierInit, FCVersion: "1.10.0", MemBytes: 256 << 20,
+		StorageKey: state.SnapshotCaptureMemKey(v.dep.ID, state.SnapshotTierInit, uuid.NewString()),
+	})
+	if err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+	if err := v.store.RecordSnapshotOrigin(v.ctx, row.ID, v.nodeA.ID); err != nil {
+		t.Fatalf("RecordSnapshotOrigin: %v", err)
+	}
 }
 
 func (v *hookVisits) visit(t *testing.T) sched.WakeResult {
@@ -57,7 +80,7 @@ func (v *hookVisits) visit(t *testing.T) sched.WakeResult {
 	if err := v.engine.Park(v.ctx, res.InstanceID); err != nil {
 		t.Fatalf("Park: %v", err)
 	}
-	v.refresher.DrainCleanRecaptures(v.ctx)
+	v.drain(t)
 	return res
 }
 
@@ -105,7 +128,7 @@ func TestRestoreHookHold_StopsTheRecaptureLoop(t *testing.T) {
 	}
 
 	v.now = v.now.Add(api.RestoreHookHoldMin)
-	v.refresher.DrainCleanRecaptures(v.ctx)
+	v.drain(t)
 	if got := v.captures() - before; got != 1 {
 		t.Fatalf("captures after the hold = %d, want 1", got)
 	}
@@ -113,7 +136,7 @@ func TestRestoreHookHold_StopsTheRecaptureLoop(t *testing.T) {
 	// The next rejection holds for twice as long.
 	v.visit(t)
 	v.now = v.now.Add(api.RestoreHookHoldMin)
-	v.refresher.DrainCleanRecaptures(v.ctx)
+	v.drain(t)
 	if got := v.captures() - before; got != 1 {
 		t.Fatalf("captures inside the longer hold = %d, want no more", got-1)
 	}
@@ -123,7 +146,7 @@ func TestRestoreHookHold_ASuccessfulRestoreEndsIt(t *testing.T) {
 	v := newHookVisits(t)
 	v.rejectUntilHeld(t)
 	v.now = v.now.Add(api.RestoreHookHoldMin)
-	v.refresher.DrainCleanRecaptures(v.ctx)
+	v.drain(t)
 
 	v.boots.SetRestoreHookRejects(false)
 	if res := v.visit(t); res.Method != vmmdpb.WakeMethod_WAKE_RESTORE {
