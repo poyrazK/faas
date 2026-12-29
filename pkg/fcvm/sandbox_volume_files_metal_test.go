@@ -81,14 +81,14 @@ func TestMetalVolumeFilesOverALoadingVolume(t *testing.T) {
 		t.Fatal("the new version is wrong")
 	}
 	// The edits run in the same sandbox: each is one debugfs script.
-	if _, refused, err := node.WriteFiles(ctx, held, volumeWrite("v3", "v4",
+	if _, refused, err := first.WriteFiles(ctx, store, volumeWrite("v3", "v4",
 		SandboxVolumeFile{UploadID: "d", Operation: api.SandboxVolumeMakeDirectory, Path: "/deep/er"},
 		SandboxVolumeFile{UploadID: "e", Operation: api.SandboxVolumeMoveFile, Path: "/a", ToPath: "/deep/er/a"},
 		SandboxVolumeFile{UploadID: "f", Operation: api.SandboxVolumeDeleteFile, Path: "/new", Recursive: true},
 	)); err != nil || len(refused) != 0 {
 		t.Fatalf("the edits: %v, %v", refused, err)
 	}
-	noEditLeft(t, node)
+	noEditLeft(t, first)
 	fs = readVersion(t, store, "v4")
 	if string(versionFile(t, fs, "/deep/er/a")) != "a" || !bytes.Equal(versionFile(t, fs, "/big"), big) {
 		t.Fatal("the edited version is wrong")
