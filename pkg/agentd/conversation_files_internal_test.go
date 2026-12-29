@@ -50,7 +50,7 @@ func TestFilesNoteNeverFailsATurn(t *testing.T) {
 	message := strings.Repeat("m", api.AgentRunPromptMaxBytes)
 	for name, harness := range map[string]agentstore.Harness{"preset": {Preset: "claude-code"}, "own command": {Preset: "claude-code", Run: []string{"agent", "{prompt}"}}} {
 		for _, template := range []int{100, api.AgentPromptTemplateMaxBytes - 30, api.AgentPromptTemplateMaxBytes - 2} {
-			claim := agentstore.Claim{Plan: "pro", TimeoutSec: 600, Harness: harness, Template: strings.Repeat("t", template), Prompt: &message}
+			claim := agentstore.Claim{RunID: "run-1", Plan: "pro", TimeoutSec: 600, Harness: harness, Template: strings.Repeat("t", template), Prompt: &message}
 			for i := range api.AgentConversationTurnFilesMax {
 				claim.ConversationFiles = append(claim.ConversationFiles, agentstore.ConversationFile{Seq: int64(i + 1), Name: strings.Repeat("n", 200)})
 			}
