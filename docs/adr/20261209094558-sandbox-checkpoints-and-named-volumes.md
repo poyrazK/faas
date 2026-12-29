@@ -194,7 +194,7 @@ Readers never see a writer's later writes. A version is a point in time, and tak
 | `SandboxVolumeAttachMax` (per session) | 0 | 2 | 4 | 8 |
 
 - `size_gb` is bounded by `SandboxVolumeMaxGB`.
-- Stored bytes are the unique chunks of the volume's kept versions. Kept versions are the newest one, those a checkpoint or a live attachment names, and those younger than `SandboxVolumeVersionKeepHours` (24). They are metered as `sandbox_storage` beside checkpoints, deduplicated the same way.
+- Stored bytes are the unique chunks of the volume's kept versions. Kept versions are the newest one, those a checkpoint or a live attachment names, and those a later one replaced less than `SandboxVolumeVersionKeepHours` (24) ago (ADR-20261228053000 §1; younger than that before it). They are metered as `sandbox_storage` beside checkpoints, deduplicated the same way.
 - A volume with a running writer is also counted at its allocated size, as a running workspace volume is.
 
 ### 3. Security

@@ -1,6 +1,6 @@
--- filename: 20261229090000200_sandbox_desktop_run_input_files_batches_validate.sql
+-- filename: 20261229120000200_sandbox_desktop_run_input_files_batches_validate.sql
 -- migration-compat: expand
--- ADR-20261215080439 amendments 9 and 10: validates the CHECKs 20261229090000100 added,
+-- ADR-20261215080439 amendments 9 and 10: validates the CHECKs 20261229120000100 added,
 -- each in its own transaction so the scan never blocks writes.
 -- +goose NO TRANSACTION
 

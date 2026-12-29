@@ -419,6 +419,14 @@ type Handler struct {
 	// desktops (amendment 27 §1).
 	DesktopHelp bool
 
+	// VolumeFiles is FAAS_SANDBOX_VOLUME_FILES: rolling a named volume back,
+	// and its files without a session (ADR-20261228053000), on with
+	// NamedVolumes once agentd, schedd and vmmd carry them. It needs Files.
+	VolumeFiles bool
+
+	volumeReads volumeReads
+	// volumeReceives counts the uploads being received.
+	volumeReceives   volumeUses
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
 
