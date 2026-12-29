@@ -1,6 +1,6 @@
 # ADR-20261223211542 · Automatic issue capture for Node and Python apps
 
-- **Status:** proposed, built dark behind the platform flag `issue_auto_capture`
+- **Status:** accepted; on in production for Hobby, Pro and Scale since 2026-12-29 (platform flag `issue_auto_capture`)
 - **Date:** 2026-12-23
 - **Builds on:** ADR-20261207194149 (Issues beta), ADR-958 (guest tracing bridge), ADR-687 (preload injection), ADR-20261215205834 (runtime failure issues).
 - **Decision:** guest-init loads a small hook into an app's Node and Python processes. The hook notes the errors that web frameworks hand to their own error paths and reports those that end in a 5xx, or that kill the process, to Gregale Issues. The customer writes no code.
