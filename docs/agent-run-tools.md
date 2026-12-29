@@ -294,6 +294,20 @@ gregale agent run trace "$RUN_ID" --otlp |
 
 The export has names, times, tokens and cost, and no recorded content.
 
+### From a run to the requests it made
+
+When a tool of the run calls one of your own apps, the request joins the run's
+trace, so its logs, spans and database queries are one lookup away. This covers
+`web_fetch` to an app's `gregale.dev` hostname or verified custom domain, and
+the MCP servers you connect with a stored credential. `gregale agent run trace`
+lists the requests, and `gregale debug trace` with the run ID without dashes
+shows their logs and spans. No other site gets the header.
+
+It works the other way too: when a request to your app starts a run with
+`POST /v1/agents/{agent}/runs`, pass on its `traceparent` header. The run then
+has it as `caller`, `gregale debug trace` of that request lists the run, and the
+OpenTelemetry export links the two traces.
+
 Agents read it over MCP with `gregale_list_agent_runs` and
 `gregale_get_agent_run_trace`, in the opt-in `sandbox` toolset.
 
@@ -314,6 +328,43 @@ A result has the ID of the call it answers. The tool ran between the two model
 calls, which gives the longest it can have taken. At most 16 tools of each are
 listed, Gemini results may have no ID, and only the Anthropic and Bedrock
 formats mark failures. A harness that shortens its history starts a new `thread`.
+
+### Runs that loop
+
+A run loops when it makes the same tool calls 5 times in a row and gets the same
+results. A cycle of up to 4 different calls counts too, such as an edit, a test
+and a revert. Gregale then adds a `loop_detected` event to the timeline, for the
+tools inside the run's own machine as well:
+
+| Field | Meaning |
+|---|---|
+| `tool` | the tool, or the last one of the cycle |
+| `calls` | how many different calls the cycle has |
+| `repeats` | how many times in a row it was made when the event was written |
+| `thread` | the conversation it happened in |
+| `stopped` | the version's `loop_limit` stopped the run |
+
+A run is only marked. To stop it, set `loop_limit` on the agent version, from 5
+to 100 repeats:
+
+```yaml
+agents:
+  - name: pr-triage
+    loop_limit: 20
+```
+
+Gregale then refuses the run's model calls, and a run that fails because of it
+ends with `loop_stopped`. An agent that polls for something slow repeats its
+calls on purpose: give it a higher limit, or none.
+
+Times and durations in a result are ignored. Results that differ in any other
+way are progress, not a loop. A new user message starts the count again. A loop
+is not seen when the harness keeps its conversation at the model provider
+instead of sending it with each call. Gregale compares the calls in memory and
+stores the tool's name and the counts, never the arguments or results.
+
+To hear about it, use the
+[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
 
 ### Send every run to your tracing tool
 
@@ -355,6 +406,8 @@ run the endpoint refuses is dropped and counted. A run can arrive twice, with
 the same trace and span IDs. A trace has at most the run's first 5,000 events;
 a longer one has `gregale.agent_run.steps_truncated` on its first span.
 
+To see agents that run elsewhere in Gregale, [send their traces](agent-traces.md).
+
 ### Compare an agent's versions
 
 ```bash
@@ -365,6 +418,49 @@ It shows each version's success rate, model spend per successful run and time,
 and which tools fail. Runs that a person cancelled or that Gregale ended do not
 count against a version. It covers the latest 5,000 finished runs of up to 90
 days, and tools the latest 100 runs. Over MCP, use `gregale_get_agent_stats`.
+
+### Score runs
+
+> Scores are off until Gregale turns them on for your account.
+
+A score says how good a run was, from 0 to 1. Give one from your own check, a
+review by a person, or another agent:
+
+```bash
+gregale agent score set "$RUN_ID" --name accuracy --value 0.4 --comment "missed the second file"
+gregale agent run list --score-below 0.5
+```
+
+`gregale agent stats` then shows each version's average. Over the API, use
+`PUT /v1/agent-runs/{id}/scores/{name}`, and over MCP `gregale_score_agent_run`.
+A run holds up to 100 scores. `rater` is your own ID of who scored: each rater
+has one score of a name, and a new one replaces it.
+
+To let a visitor of your site vote on a run, create a token on your server and
+give it to the page:
+
+```bash
+curl -X POST "https://api.gregale.dev/v1/agent-runs/$RUN_ID/score-tokens" \
+  -H "Authorization: Bearer $GREGALE_TOKEN" \
+  -d '{"rater": "user_42", "allowed_origins": ["https://app.example.com"]}'
+```
+
+```js
+await fetch("https://api.gregale.dev/v1/agent-score", {
+  method: "PUT",
+  headers: { Authorization: `Bearer ${scoreToken}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ value: 1, comment: "This solved it" }),
+});
+```
+
+The token can only set and read that one score. It lasts 24 hours unless you set
+`ttl_seconds`, up to 30 days, and works only on pages of its `allowed_origins`.
+`DELETE /v1/agent-runs/{id}/score-tokens` ends every token of a run. Scores from
+a token have the source `user`, so you can tell them from your own.
+
+Credentials and personal data are removed from comments. Comments are deleted
+after your plan's output retention; the values stay with the run. `rater` is
+stored as you send it, so use an ID and not a name or email address.
 
 ### Record what a run read and wrote
 
@@ -478,6 +574,7 @@ that one's result is delivered.
 
 ```sh
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --pick escalate   # one at a time
 gregale agent run get RUN_ID   # the candidates, their cost and the winner
 ```
 
@@ -495,10 +592,16 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 | `variants` | Presets the tries take turns on. The agent needs a model integration for each, for example `openai` for `codex` and `anthropic` for `claude-code` |
 | `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
 | `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
-| `pick` | `cheapest` (default), `first` or `judge` |
+| `pick` | `cheapest` (default), `first`, `escalate` or `judge` |
 | `judge` | `preset` and `instructions` of the run that compares the tries. It needs a model integration too |
 | `ai_budget_millicents` | Most that all the runs together may spend on models |
 
+- `escalate` makes one try at a time and starts the next only if the one before
+  did not pass, so an easy task costs one run. List `variants` from cheap to
+  strong. It needs a `test` or `checks` to tell a bad result from a good one;
+  without them only a run that fails counts as not passed.
+- `cheapest` stops a try as soon as it has cost more than one that passed. Its
+  verdict is `stopped`.
 - `first` takes the first try that passes and cancels the rest. `judge` starts
   one more run that reads the results and gives a reason. If it gives no usable
   answer, the cheapest try wins.
@@ -519,8 +622,11 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - Continuing the run continues the winner. For `test`, Gregale keeps every try's
   files until the fan-out ends, also when the agent keeps none. Then it keeps
   only the winner's, which count toward your kept workspaces.
-- If your account reaches its spend cap, no test and no judge start: a try
-  without its test does not pass, and the cheapest try that passed wins.
+- If your account reaches its spend cap, no test, no judge and no further try
+  start: a try without its test does not pass, and the cheapest try that passed
+  wins. `escalate` also stops when the shared budget leaves too little for
+  another try, when you cancel a try, when the run's context is deleted, or when
+  the workflow step waiting for it has no time left for another whole try.
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.

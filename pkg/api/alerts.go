@@ -117,7 +117,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricNegativeMarginCustomers,
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
-	AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns,
+	AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend,
 	AlertMetricCacheMemoryUsedPct, AlertMetricCacheEvictedKeys, AlertMetricCacheResets,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
@@ -278,6 +278,8 @@ var alertMetricCapabilities = map[string]string{
 	AlertMetricAIBudgetAlerts:                   "ai-gateway",
 	AlertMetricAgentRunFailures:                 "agents",
 	AlertMetricAgentMissedRuns:                  "agents",
+	AlertMetricAgentRunLoops:                    "agents",
+	AlertMetricAgentRunSpend:                    "agents",
 }
 
 // AlertMetricCapability returns the capability an alert metric needs beyond
@@ -426,7 +428,7 @@ type CreateAlertRuleRequest struct {
 	// cron to one cron of the app (ADR-045 amendment 1).
 	JobName string `json:"job_name,omitempty"`
 	CronID  string `json:"cron_id,omitempty"`
-	// AgentName narrows an agent_run_failures or agent_missed_runs rule to
+	// AgentName narrows an agent metric's rule (IsAgentAlertMetric) to
 	// one hosted agent (ADR-20261225110748).
 	AgentName string `json:"agent_name,omitempty"`
 	// ChannelIDs are ADR-749 notification channels the rule delivers to.
@@ -943,7 +945,7 @@ func AlertMetricActionRestriction(metric string) string {
 		return "job failure alerts support webhook action only"
 	case AlertMetricCronMissedRuns:
 		return "missed cron run alerts support webhook action only"
-	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns:
+	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend:
 		return "agent alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"

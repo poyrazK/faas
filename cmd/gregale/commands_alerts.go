@@ -134,7 +134,7 @@ func cmdAlertAdd(args []string) int {
 	customMetric := fs.String("custom-metric", "", "pushed custom metric name — required iff --metric=custom_metric")
 	jobName := fs.String("job", "", "with --metric job_failures: count only this job's failed runs")
 	cronID := fs.String("cron", "", "with --metric cron_missed_runs, or failed_invocations --failure-source cron: watch only this cron (cron id)")
-	agentName := fs.String("agent", "", "with --metric agent_run_failures or agent_missed_runs: watch only this agent")
+	agentName := fs.String("agent", "", "with an agent_* --metric: watch only this agent")
 	var metricLabels multiFlag
 	fs.Var(&metricLabels, "metric-label", "with --custom-metric: watch the series with this label, key=value (repeatable)")
 	sloID := fs.String("slo", "", "SLO id or name — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
@@ -551,7 +551,7 @@ func cmdAlertUpdate(args []string) int {
 	notifyResolved := fs.Bool(flagNameNotifyResolved, false, "send the webhook alert.resolved events (--notify-resolved=false turns them off)")
 	jobName := fs.String("job", "", "job_failures: count only this job's failed runs (--job= clears)")
 	cronID := fs.String("cron", "", "cron_missed_runs, or failed_invocations with failure source cron: watch only this cron (--cron= clears)")
-	agentName := fs.String("agent", "", "agent_run_failures or agent_missed_runs: watch only this agent (--agent= clears)")
+	agentName := fs.String("agent", "", "agent_* rule: watch only this agent (--agent= clears)")
 	// `alerts info|deliveries|rm <id> --app X` take the id first; update
 	// stopped parsing at it and never saw --app (production-us hunt #4).
 	if err := parseInterspersed(fs, args); err != nil {

@@ -11,6 +11,10 @@ type AgentRunQuery struct {
 	Agent  string
 	State  string
 	Tenant string
+	// ScoreBelow keeps runs that have a score under it, of the name Score
+	// when that is set.
+	ScoreBelow *float64
+	Score      string
 	// Before continues after a page: its next_before.
 	Before string
 	// Limit is the page size, or 0 for the server's.
@@ -20,10 +24,13 @@ type AgentRunQuery struct {
 // QueryAgentRuns reads a page of the account's runs, newest first.
 func (c *Client) QueryAgentRuns(ctx context.Context, query AgentRunQuery) (AgentRunList, error) {
 	q := url.Values{}
-	for name, value := range map[string]string{"agent": query.Agent, "state": query.State, "tenant": query.Tenant, "before": query.Before} {
+	for name, value := range map[string]string{"agent": query.Agent, "state": query.State, "tenant": query.Tenant, "score": query.Score, "before": query.Before} {
 		if value != "" {
 			q.Set(name, value)
 		}
+	}
+	if query.ScoreBelow != nil {
+		q.Set("score_below", strconv.FormatFloat(*query.ScoreBelow, 'g', -1, 64))
 	}
 	if query.Limit > 0 {
 		q.Set("limit", strconv.Itoa(query.Limit))

@@ -254,10 +254,11 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 		if req.sandboxDedicatedEgress.IsValid() {
 			return nil, fmt.Errorf("%w: %w", ErrDedicatedEgressUnavailable, registerErr)
 		}
-		if req.sandboxBroker != nil {
+		if req.sandboxBroker != nil && !agentproxy.Restarting(registerErr) {
 			// A gateway that cannot take the broker (one from before it, or
 			// a body over its cap) is the broker's refusal, not a lost
-			// tunnel (ADR-20261208174206 §6).
+			// tunnel (ADR-20261208174206 §6). One that is restarting is a lost
+			// tunnel: the session is queued again, not failed.
 			return nil, fmt.Errorf("%w: %w: %w", ErrCredentialBrokerUnsupported, errAgentEgressUnavailable, registerErr)
 		}
 		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, registerErr)

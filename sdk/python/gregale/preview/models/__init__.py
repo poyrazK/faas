@@ -56,6 +56,8 @@ from .account_sandbox_close_response import AccountSandboxCloseResponse
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_agent_run import AccountTraceAgentRun
+from .account_trace_agent_run_relation import AccountTraceAgentRunRelation
 from .account_trace_invocation import AccountTraceInvocation
 from .account_trace_lookup_error import AccountTraceLookupError
 from .account_trace_lookup_response import AccountTraceLookupResponse
@@ -3289,6 +3291,7 @@ from .hosted_agent_outputs import HostedAgentOutputs
 from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
+from .hosted_agent_run_caller import HostedAgentRunCaller
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
 from .hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
 from .hosted_agent_run_checkpoints_stopped import HostedAgentRunCheckpointsStopped
@@ -9634,6 +9637,8 @@ __all__ = (
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
+    "AccountTraceAgentRun",
+    "AccountTraceAgentRunRelation",
     "AccountTraceInvocation",
     "AccountTraceLookupError",
     "AccountTraceLookupResponse",
@@ -12772,6 +12777,7 @@ __all__ = (
     "HostedAgentOutputsDeliveriesItem",
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
+    "HostedAgentRunCaller",
     "HostedAgentRunCheckout",
     "HostedAgentRunCheckpoints",
     "HostedAgentRunCheckpointsStopped",

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# faas-agentproxyd-roll NEW_BINARY NETNS LISTEN_IP REGISTRATION_PORT
+#
+# Move a compute node's running faas-agentproxyd onto the installed release
+# (ADR-20261117185346 amendment 2026-12-29). faas-reload-or-restart hands it
+# over where both releases can, and restarts it otherwise. If the new release
+# does not serve, the previous one's binary is put back: the node may still
+# hold sessions, and without the proxy every one of them loses web egress.
+#
+# Exit status: 0 the new release serves; 1 it does not, and the message says
+# whether the previous one does.
+set -euo pipefail
+
+(( $# == 4 )) || { echo "usage: $0 NEW_BINARY NETNS LISTEN_IP REGISTRATION_PORT" >&2; exit 2; }
+new="$1" netns="$2" ip="$3" port="$4"
+unit=faas-agentproxyd.service
+installed=/opt/faas/current/bin/agentproxyd
+systemctl="${FAAS_SYSTEMCTL:-systemctl}"
+reload="${FAAS_RELOAD_OR_RESTART:-/usr/local/sbin/faas-reload-or-restart}"
+proc="${FAAS_ROLL_PROC:-/proc}"
+unit_file="${FAAS_ROLL_UNIT_FILE:-/etc/systemd/system/$unit}"
+# In /run: a reboot starts the installed release again.
+dropin="${FAAS_ROLL_DROPIN_DIR:-/run/systemd/system/$unit.d}/90-previous-release.conf"
+# 10 s: it starts in under one, and sessions have no web egress meanwhile.
+tries="${FAAS_ROLL_TRIES:-20}"
+poll="${FAAS_ROLL_POLL_SECONDS:-0.5}"
+probe="${FAAS_ROLL_PROBE:-}"
+
+log() { echo "faas-agentproxyd-roll: $*"; }
+
+running() {
+  local pid
+  pid="$("$systemctl" show "$unit" --property=MainPID --value 2>/dev/null || true)"
+  [[ -n "$pid" && "$pid" != 0 ]] || return 0
+  readlink "$proc/$pid/exe" 2>/dev/null | sed 's/ (deleted)$//' || true
+}
+
+listening() {
+  if [[ -n "$probe" ]]; then "$probe"; return; fi
+  timeout 2 ip netns exec "$netns" bash -c "exec 3<>/dev/tcp/$ip/$port" 2>/dev/null
+}
+
+# serves BINARY: the unit runs BINARY and answers, within the bound.
+serves() {
+  local i
+  for (( i = 0; i < tries; i++ )); do
+    if [[ "$(running)" == "$1" ]] && listening; then return 0; fi
+    sleep "$poll"
+  done
+  return 1
+}
+
+previous="$(running)"
+rolled_back=""
+if [[ -e "$dropin" ]]; then
+  # An earlier roll went back to an older release. A hand-off starts the
+  # path the running process was started with, so this one restarts.
+  rolled_back=1
+  rm -f "$dropin"
+fi
+"$systemctl" daemon-reload
+"$systemctl" enable "$unit"
+
+status=0
+if [[ -z "$previous" ]]; then
+  "$systemctl" reset-failed "$unit" 2>/dev/null || true
+  "$systemctl" start "$unit" || status=$?
+elif [[ -n "$rolled_back" ]]; then
+  "$systemctl" restart "$unit" || status=$?
+else
+  "$reload" "$unit" agentproxyd || status=$?
+fi
+if (( status == 0 )) && serves "$new"; then
+  log "serving from $new"
+  exit 0
+fi
+
+log "the installed release does not serve (running: $(running))"
+if [[ -z "$previous" || "$previous" == "$new" || ! -x "$previous" ]]; then
+  log "no previous release to go back to: agent egress is down on this node"
+  exit 1
+fi
+if [[ "$(running)" != "$previous" ]] || ! listening; then
+  mkdir -p "$(dirname "$dropin")"
+  {
+    echo "# Written by faas-agentproxyd-roll: the installed release did not serve."
+    echo "[Service]"
+    echo "ExecStart="
+    awk '/^ExecStart=/ { on = 1 } on { print; if ($0 !~ /\\$/) exit }' "$unit_file" | sed "s#$installed#$previous#"
+  } >"$dropin"
+  "$systemctl" daemon-reload
+  "$systemctl" reset-failed "$unit" 2>/dev/null || true
+  "$systemctl" restart "$unit" || true
+fi
+if serves "$previous"; then
+  log "the previous release serves again: $previous"
+else
+  log "the previous release does not serve either: agent egress is down on this node"
+fi
+exit 1

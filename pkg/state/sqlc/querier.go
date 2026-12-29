@@ -226,6 +226,11 @@ type Querier interface {
 	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
 	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
+	// The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
+	// model spend of the runs whose spend last changed in a window, the dearest
+	// runs first, with the total of all of them on each row. Every run counts,
+	// dev and test runs too: they cost the same.
+	AgentRunSpend(ctx context.Context, db DBTX, arg AgentRunSpendParams) ([]AgentRunSpendRow, error)
 	// The runs of the agent the tenant's plan in effect at the given time
 	// includes per UTC month, and how many of that month's runs used them.
 	AgentRunsIncludedAt(ctx context.Context, db DBTX, arg AgentRunsIncludedAtParams) (AgentRunsIncludedAtRow, error)
@@ -1317,6 +1322,11 @@ type Querier interface {
 	// left out of an organization's app, whose rules its members read: they are
 	// the creator's own.
 	CountAgentRunFailures(ctx context.Context, db DBTX, arg CountAgentRunFailuresParams) (int64, error)
+	// The agent_run_loops alert metric (ADR-20261222121500 amendment 5): hosted
+	// agent runs first seen repeating the same tool calls in a window. It counts
+	// the agents agent_run_failures counts, and no dev or test runs. A member of a
+	// fan-out counts too: it is the run that loops.
+	CountAgentRunLoops(ctx context.Context, db DBTX, arg CountAgentRunLoopsParams) (int64, error)
 	CountAnalyticsSubjectProfiles(ctx context.Context, db DBTX, environmentID pgtype.UUID) (int64, error)
 	// The boot_failures alert metric: the app's failed VM boots in a window.
 	// record_runtime_failed (schedd could not publish runtime state) is a
@@ -5039,6 +5049,8 @@ type Querier interface {
 	LatestAppConfigRevision(ctx context.Context, db DBTX, arg LatestAppConfigRevisionParams) (AppConfigRevision, error)
 	// ADR-20261026163015: the newest anchor, or no row before the first.
 	LatestAuditLogAnchor(ctx context.Context, db DBTX) ([]AuditLogAnchor, error)
+	LatestBaseImageProducer(ctx context.Context, db DBTX, arg LatestBaseImageProducerParams) (BaseImageProducer, error)
+	LatestBaseImageScanID(ctx context.Context, db DBTX, arg LatestBaseImageScanIDParams) (pgtype.UUID, error)
 	// The newest build-only deployment of an app in a scope
 	// (ADR-20261209221722 amendment 2).
 	LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error)
@@ -5189,6 +5201,9 @@ type Querier interface {
 	// The newest failed runs a firing agent_run_failures rule counted, for the
 	// notification.
 	ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error)
+	// The newest loops a firing agent_run_loops rule counted, for the
+	// notification.
+	ListAgentRunLoops(ctx context.Context, db DBTX, arg ListAgentRunLoopsParams) ([]ListAgentRunLoopsRow, error)
 	// §2: every run token of the keyless CI run this token belongs to: same
 	// agent key, same GitHub Actions run (ADR-20261211105719 amendment 2). A
 	// token with no recorded run is its own run.

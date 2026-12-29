@@ -23,7 +23,7 @@ func TestSandboxPreviewDomains(t *testing.T) {
 	}
 	t.Parallel()
 	j := &sandboxJourney{tg: tg, label: tg.slug("sbxdomain")}
-	j.key = tg.scopedKey(t, "sandbox-preview-domain", "sandboxes:write")
+	j.key = tg.scopedKey(t, "sbx-preview-domain", "sandboxes:write")
 	s := newStory(t)
 	s.check("domain_is_active", func(t *testing.T) {
 		res := tg.run(t, time.Minute, "sandbox", "preview", "domain", "verify", domain, "--json")

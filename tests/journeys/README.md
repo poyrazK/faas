@@ -93,7 +93,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   account with a real key. The provider bills about $0.15; the run is capped at
   $0.40. The rest of the journey uses no model. `TestAgentRunRewind` uses the same
   integration for four short runs, each capped at $0.40; without it only its
-  refusals run.
+  refusals run. `TestAgentRunFanout/a_judge_picks` uses it for one short run with
+  the same cap.
 - **Agent starter model** (optional): `TestAgentStarter` deploys the
   `pr-reviewer` starter when `GREGALE_E2E_AGENT_STARTER_INTEGRATION` names an
   OpenAI integration of the account with a real key. The provider bills two
