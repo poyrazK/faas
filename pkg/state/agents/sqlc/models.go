@@ -2437,6 +2437,7 @@ type SandboxNamedVolume struct {
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
 	CopyFromVersionID  pgtype.UUID
+	UnsavedWrites      bool
 	PrivateSessionID   pgtype.UUID
 	ForkOfVolumeID     pgtype.UUID
 	Labels             []byte
@@ -3078,6 +3079,26 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxVolumeUpload struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	VolumeID        pgtype.UUID
+	Path            string
+	Mode            int32
+	SizeBytes       int64
+	Sha256          string
+	State           string
+	Seq             pgtype.Int8
+	Attempts        int32
+	ClaimedUntil    pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
+	VersionID       pgtype.UUID
+	TriedVersionIds []pgtype.UUID
+	Error           string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type SandboxWarmSnapshot struct {

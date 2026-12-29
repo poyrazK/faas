@@ -215,6 +215,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
+	// ADR-20261228053000: a volume's files without a session.
+	{"sandbox volume file list", "sandbox-volumes files"},
+	{"sandbox volume file download", "sandbox-volumes download"},
+	{"sandbox volume file upload", "sandbox-volumes upload"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
