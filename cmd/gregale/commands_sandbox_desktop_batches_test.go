@@ -32,7 +32,7 @@ type desktopBatchesAPI struct {
 func serveDesktopBatches(t *testing.T) *desktopBatchesAPI {
 	t.Helper()
 	f := &desktopBatchesAPI{}
-	const run = `{"id":"run-1","sandbox_id":"sbx-1","state":"succeeded","answer":"done","files":[{"name":"out.csv","size":3,"url":"/v1/sandboxes/sbx-1/runs/run-1/files/out.csv"}]}`
+	const run = `{"id":"run-1","sandbox_id":"sbx-1","state":"succeeded","answer":"done","files":[{"name":"out.csv","size":3,"sha256":"sha256:dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22","url":"/v1/sandboxes/sbx-1/runs/run-1/files/out.csv"}]}`
 	answers := map[string]string{
 		"GET /v1/desktop-run-batches/batch-1?limit=20": `{"id":"batch-1","state":"active","runs":{"succeeded":1,"waiting":1},"items":[` +
 			`{"n":1,"inputs":{"file":"a"},"state":"succeeded","sandbox_id":"sbx-1","run_id":"run-1","answer":"first"},{"n":2,"inputs":{"file":"b"},"state":"waiting"}]}`,
