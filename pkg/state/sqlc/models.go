@@ -5121,6 +5121,18 @@ type AppVerificationContract struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AppVisualCheck struct {
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Paths         []string
+	Width         int32
+	MaxDifference int32
+	HoldSince     pgtype.Timestamptz
+	UpdatedBy     string
+	EnabledAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type AppWafEmergencyExclusion struct {
 	AppID     pgtype.UUID
 	RuleID    string
@@ -21569,6 +21581,27 @@ type ReleaseSecretRekeyDocument struct {
 	Kind    string
 	ID      interface{}
 	Payload []byte
+}
+
+type ReleaseVisualCheck struct {
+	DeploymentID      pgtype.UUID
+	AppID             pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseDeploymentID  pgtype.UUID
+	Paths             []string
+	Width             int32
+	MaxDifference     int32
+	State             string
+	Detail            string
+	Pages             []byte
+	Attempts          int32
+	NextAttemptAt     pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	AcceptedAt        pgtype.Timestamptz
+	AcceptedBy        string
+	AcceptComment     string
+	PicturesDeletedAt pgtype.Timestamptz
 }
 
 // Per gateway node and app: the last analytics loss or late rollup and the requests still late (ADR-20261103113952 amendment 6); written only by apid.

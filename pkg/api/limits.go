@@ -26236,3 +26236,44 @@ const (
 	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
 	SandboxTelemetryErrorMaxBytes = 512
 )
+
+// Visual checks of releases (ADR-20261229210000).
+const (
+	// A check opens up to VisualCheckPathsMax pages three times each: once in
+	// the serving release and twice in the new one.
+	VisualCheckPathsMax     = 5
+	VisualCheckPathMaxBytes = 512
+	VisualCheckWidthDefault = 1280
+	VisualCheckWidthMin     = 320
+	VisualCheckWidthMax     = 1920
+	// VisualCheckHeight is the browser window's height; the picture is of the
+	// whole page.
+	VisualCheckHeight = 800
+	// VisualCheckSettleMS is how long a loaded page gets to finish drawing.
+	VisualCheckSettleMS = 1500
+	// VisualCheckMaxDifferenceDefault is in hundredths of a percent.
+	VisualCheckMaxDifferenceDefault = 2
+	VisualCheckCommentMaxBytes      = 1000
+	// VisualCheckHoldHours is how long a held release waits to be accepted
+	// before its rollout is aborted.
+	VisualCheckHoldHours = 24
+	// VisualCheckPictureDays is how long the pictures of a release that no
+	// longer serves are kept.
+	VisualCheckPictureDays = 30
+
+	VisualCheckIntervalSecs  = 10
+	VisualCheckLookbackHours = 24
+	VisualCheckBatch         = 4
+	// VisualCheckTimeoutSecs bounds one check, its browser session included.
+	// The lease is longer, so no check still runs when another starts.
+	VisualCheckTimeoutSecs = 480
+	VisualCheckLeaseSecs   = 600
+	VisualCheckAttemptsMax = 4
+	// VisualCheckPixelsMax is the largest full-page picture: the widest page
+	// by SandboxScreenshotFullPageMaxPx.
+	VisualCheckPixelsMax = VisualCheckWidthMax * SandboxScreenshotFullPageMaxPx
+)
+
+// VisualChecksEnabled are the plans that may turn visual checks on: a check
+// uses sandbox browser time, which Free does not have.
+var VisualChecksEnabled = [4]bool{false, true, true, true}

@@ -60,6 +60,10 @@ const (
 	// The route health guard held the canary past RouteHealthHoldDeadline
 	// (ADR-20261028110044).
 	RolloutRuleAbortRouteHealthTimeout = "abort_route_health_timeout"
+	// Visual checks (ADR-20261229210000): the release waits until its pages
+	// are compared or someone accepts the difference, or it waited too long.
+	RolloutRuleHoldVisualCheck         = "hold_visual_check"
+	RolloutRuleAbortVisualCheckTimeout = "abort_visual_check_timeout"
 )
 
 var rolloutDecisionRules = map[string]string{
@@ -93,6 +97,8 @@ var rolloutDecisionRules = map[string]string{
 	RolloutRuleAbortApprovalTimeout:  RolloutDecisionAbort,
 
 	RolloutRuleAbortRouteHealthTimeout: RolloutDecisionAbort,
+	RolloutRuleHoldVisualCheck:         RolloutDecisionHold,
+	RolloutRuleAbortVisualCheckTimeout: RolloutDecisionAbort,
 }
 
 // RollbackSkippedFailed marks a post-release decision whose automatic

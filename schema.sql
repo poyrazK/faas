@@ -49214,6 +49214,27 @@ COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.ya
 
 
 --
+-- Name: app_visual_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_visual_checks (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    paths text[] NOT NULL,
+    width integer NOT NULL,
+    max_difference integer NOT NULL,
+    hold_since timestamp with time zone,
+    updated_by text NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_visual_checks_max_difference_check CHECK (((max_difference >= 0) AND (max_difference <= 10000))),
+    CONSTRAINT app_visual_checks_paths_check CHECK (((cardinality(paths) >= 1) AND (cardinality(paths) <= 5))),
+    CONSTRAINT app_visual_checks_updated_by_check CHECK (((length(updated_by) >= 1) AND (length(updated_by) <= 320))),
+    CONSTRAINT app_visual_checks_width_check CHECK (((width >= 320) AND (width <= 1920)))
+);
+
+
+--
 -- Name: app_waf_emergency_exclusions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78961,6 +78982,37 @@ UNION ALL
 
 
 --
+-- Name: release_visual_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_visual_checks (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    base_deployment_id uuid,
+    paths text[] NOT NULL,
+    width integer NOT NULL,
+    max_difference integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    pages jsonb DEFAULT '[]'::jsonb NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    accepted_at timestamp with time zone,
+    accepted_by text DEFAULT ''::text NOT NULL,
+    accept_comment text DEFAULT ''::text NOT NULL,
+    pictures_deleted_at timestamp with time zone,
+    CONSTRAINT release_visual_checks_accepted_check CHECK (((accepted_at IS NULL) = (accepted_by = ''::text))),
+    CONSTRAINT release_visual_checks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT release_visual_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_visual_checks_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'first'::text, 'unchanged'::text, 'changed'::text, 'failed'::text]))),
+    CONSTRAINT release_visual_checks_text_check CHECK (((length(detail) <= 2000) AND (length(accept_comment) <= 1000) AND (length(accepted_by) <= 320)))
+);
+
+
+--
 -- Name: request_analytics_app_gaps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -91830,6 +91882,14 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: app_visual_checks app_visual_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -105377,6 +105437,14 @@ ALTER TABLE ONLY public.release_secret_key_retirements
 
 
 --
+-- Name: release_visual_checks release_visual_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: request_analytics_app_gaps request_analytics_app_gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112797,6 +112865,13 @@ CREATE UNIQUE INDEX app_udp_listeners_public_port_uniq ON public.app_udp_listene
 --
 
 CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_contracts USING btree (account_id);
+
+
+--
+-- Name: app_visual_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_visual_checks_account_idx ON public.app_visual_checks USING btree (account_id);
 
 
 --
@@ -123672,6 +123747,41 @@ CREATE INDEX release_recovery_closeouts_validation_to_send ON public.release_rec
 --
 
 CREATE INDEX release_recovery_retention_captures_due ON public.release_recovery_retention_captures USING btree (next_check_at, cohort_id, fix_activation_id, segment_index, follow_up_days) WHERE (next_check_at IS NOT NULL);
+
+
+--
+-- Name: release_visual_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_account_idx ON public.release_visual_checks USING btree (account_id);
+
+
+--
+-- Name: release_visual_checks_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_app_idx ON public.release_visual_checks USING btree (app_id, created_at DESC);
+
+
+--
+-- Name: release_visual_checks_base_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_base_idx ON public.release_visual_checks USING btree (base_deployment_id) WHERE (base_deployment_id IS NOT NULL);
+
+
+--
+-- Name: release_visual_checks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_due_idx ON public.release_visual_checks USING btree (next_attempt_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: release_visual_checks_pictures_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_pictures_idx ON public.release_visual_checks USING btree (finished_at) WHERE ((finished_at IS NOT NULL) AND (pictures_deleted_at IS NULL));
 
 
 --
@@ -141385,6 +141495,22 @@ ALTER TABLE ONLY public.app_verification_contracts
 
 
 --
+-- Name: app_visual_checks app_visual_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_visual_checks app_visual_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -156926,6 +157052,38 @@ ALTER TABLE ONLY public.release_recovery_closeouts
 
 ALTER TABLE ONLY public.release_recovery_retention_captures
     ADD CONSTRAINT release_recovery_retention_captures_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.saved_account_cohorts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_base_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_base_deployment_id_fkey FOREIGN KEY (base_deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

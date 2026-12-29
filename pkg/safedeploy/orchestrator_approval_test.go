@@ -34,6 +34,7 @@ func TestOrchestrator_LeavesReleasesWaitingForApprovalToTheirTimeout(t *testing.
 		detecting int
 	}{
 		{name: "fresh approval hold", hold: hold(api.RolloutRuleHoldAwaitingApproval, time.Minute), awaiting: 1},
+		{name: "fresh visual check hold", hold: hold(api.RolloutRuleHoldVisualCheck, time.Minute), awaiting: 1},
 		{name: "stale approval hold", hold: hold(api.RolloutRuleHoldAwaitingApproval, 2*StuckAfterDuration), aborted: 1, detecting: 1},
 		{name: "other hold", hold: hold(api.RolloutRuleHoldInsufficient, time.Minute), aborted: 1, detecting: 1},
 		{name: "no hold", aborted: 1, detecting: 1},

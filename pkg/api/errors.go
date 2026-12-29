@@ -1205,6 +1205,12 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeVisualCheckRequired means the release waits for its visual check to
+	// pass or to be accepted (ADR-20261229210000).
+	CodeVisualCheckRequired = "visual_check_required"
+	// CodeVisualCheckNotReady means the check still runs, so it cannot be
+	// accepted yet.
+	CodeVisualCheckNotReady = "visual_check_not_ready"
 	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
 	// with no earlier release, or whose commits could not be read.
 	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
