@@ -44,6 +44,13 @@ const apidLoopbackDefault = "http://127.0.0.1:8081"
 func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.Logger) ([]outbound.CapabilityTool, error) {
 	on := func(name string) bool { return strings.TrimSpace(getenv(name)) == "1" }
 	webFetch := &outbound.WebFetch{On: on("FAAS_OUTBOUND_AGENT_WEB_FETCH")}
+	if webFetch.On && pool != nil {
+		runs, err := outbound.NewPostgresAgentRuns(pool)
+		if err != nil {
+			return nil, err
+		}
+		webFetch.OwnHost = (&outbound.AppHosts{Runs: runs, Domain: getenv("FAAS_APPS_DOMAIN")}).Owns
+	}
 	if webFetch.On {
 		log.Info("capability gateway: web_fetch is on")
 	}

@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.hosted_agent_outcome import HostedAgentOutcome
+    from ..models.hosted_agent_run_caller import HostedAgentRunCaller
     from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
     from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
     from ..models.hosted_agent_run_fanout import HostedAgentRunFanout
@@ -56,6 +57,8 @@ class HostedAgentRun:
     runs, which answer with a reply."""
     usage: HostedAgentRunUsage | Unset = UNSET
     """What a hosted run has used so far. Only reading one run returns it."""
+    caller: HostedAgentRunCaller | Unset = UNSET
+    """The W3C trace context (`traceparent`) of the request that started the run, when it carried one."""
     continued_from: UUID | Unset = UNSET
     """The finished run this run continues."""
     workspace: HostedAgentRunWorkspace | Unset = UNSET
@@ -72,6 +75,8 @@ class HostedAgentRun:
     checkpoints: HostedAgentRunCheckpoints | Unset = UNSET
     """The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its
     agent version sets `checkpoints`."""
+    input_untrusted: bool | Unset = UNSET
+    """True when the run started with text an outsider may have written. Only reading one run sets it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -137,6 +142,10 @@ class HostedAgentRun:
         if not isinstance(self.usage, Unset):
             usage = self.usage.to_dict()
 
+        caller: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.caller, Unset):
+            caller = self.caller.to_dict()
+
         continued_from: str | Unset = UNSET
         if not isinstance(self.continued_from, Unset):
             continued_from = str(self.continued_from)
@@ -160,6 +169,8 @@ class HostedAgentRun:
         checkpoints: dict[str, Any] | Unset = UNSET
         if not isinstance(self.checkpoints, Unset):
             checkpoints = self.checkpoints.to_dict()
+
+        input_untrusted = self.input_untrusted
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -202,6 +213,8 @@ class HostedAgentRun:
             field_dict["no_result"] = no_result
         if usage is not UNSET:
             field_dict["usage"] = usage
+        if caller is not UNSET:
+            field_dict["caller"] = caller
         if continued_from is not UNSET:
             field_dict["continued_from"] = continued_from
         if workspace is not UNSET:
@@ -216,12 +229,15 @@ class HostedAgentRun:
             field_dict["tool_calls_after_step"] = tool_calls_after_step
         if checkpoints is not UNSET:
             field_dict["checkpoints"] = checkpoints
+        if input_untrusted is not UNSET:
+            field_dict["input_untrusted"] = input_untrusted
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.hosted_agent_outcome import HostedAgentOutcome
+        from ..models.hosted_agent_run_caller import HostedAgentRunCaller
         from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
         from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
         from ..models.hosted_agent_run_fanout import HostedAgentRunFanout
@@ -320,6 +336,13 @@ class HostedAgentRun:
         else:
             usage = HostedAgentRunUsage.from_dict(_usage)
 
+        _caller = d.pop("caller", UNSET)
+        caller: HostedAgentRunCaller | Unset
+        if isinstance(_caller, Unset):
+            caller = UNSET
+        else:
+            caller = HostedAgentRunCaller.from_dict(_caller)
+
         _continued_from = d.pop("continued_from", UNSET)
         continued_from: UUID | Unset
         if isinstance(_continued_from, Unset):
@@ -359,6 +382,8 @@ class HostedAgentRun:
         else:
             checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
 
+        input_untrusted = d.pop("input_untrusted", UNSET)
+
         hosted_agent_run = cls(
             id=id,
             agent=agent,
@@ -382,6 +407,7 @@ class HostedAgentRun:
             outcome=outcome,
             no_result=no_result,
             usage=usage,
+            caller=caller,
             continued_from=continued_from,
             workspace=workspace,
             fanout=fanout,
@@ -389,6 +415,7 @@ class HostedAgentRun:
             continued_from_step=continued_from_step,
             tool_calls_after_step=tool_calls_after_step,
             checkpoints=checkpoints,
+            input_untrusted=input_untrusted,
         )
 
         hosted_agent_run.additional_properties = d

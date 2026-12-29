@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/onebox-faas/faas/pkg/guestdisk"
 )
 
 const (
@@ -56,6 +58,9 @@ type SandboxVolumes struct {
 	// loader restores volumes on demand (EnableLoads); nil restores them
 	// whole.
 	loader *volumeLoader
+
+	// editor opens volumes to write files into (EnableFileWrites).
+	editor func() (*guestdisk.Editor, error)
 }
 
 // NewSandboxVolumes keeps volumes under root.

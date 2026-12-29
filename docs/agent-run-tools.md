@@ -76,6 +76,55 @@ Give each tool a mode:
 }
 ```
 
+## Decide by a call's arguments
+
+A rule changes a tool's mode for the calls whose arguments match. This agent refunds
+up to $50 alone, asks you up to $500, and never goes above that. In one run it
+refunds at most $200 in total.
+
+```json
+"capability_policy": {
+  "caller_tools": [{"name": "refund", "description": "Refunds an order.", "mode": "approve"}],
+  "rules": [
+    {"tool": "refund", "when": [{"argument": "amount", "op": "at_most", "value": 50}], "mode": "allow"},
+    {"tool": "refund", "when": [{"argument": "amount", "op": "more_than", "value": 500}], "mode": "deny",
+     "reason": "refunds over $500 are made by hand"}
+  ],
+  "limits": [{"tool": "refund", "sum": {"argument": "amount", "max": 200}, "over": "approve"}]
+}
+```
+
+- **Conditions.** All conditions of a rule must match. `op` is `equals`, `not_equals`,
+  `in`, `not_in`, `less_than`, `at_most`, `more_than`, `at_least`, `starts_with`,
+  `ends_with`, `contains` or `present`. Text must match exactly, including upper and
+  lower case. Write `customer.country` for an argument inside another one.
+- **Several rules.** The strictest matching rule decides. If none matches, the tool
+  keeps its own mode.
+- **Lists.** When the argument is a list, an `allow` rule needs every entry to match.
+  Other rules need one.
+- **Calls that cannot be checked.** If the argument is missing or is not what the rule
+  expects, the call waits for your approval.
+- **Limits.** `calls` bounds the number of calls in one run, and `sum` the total of one
+  number argument. A call past the limit is refused, or waits for you with
+  `"over": "approve"`. A call counts even if the tool then fails. A rewound or
+  continued run counts from zero.
+
+Do not use `starts_with` on an address without its host's end: `https://shop.example`
+also matches `https://shop.example.evil.com`. Write `https://shop.example/`.
+
+Try your rules before you deploy them:
+
+```sh
+gregale agent rule check support --tool refund --args '{"amount": 70}'
+gregale agent rule check support --runs 20
+```
+
+The second command shows what the rules in your `gregale.yaml` would have done with the
+calls of the last 20 runs. It can check a call only if the run recorded its arguments
+(`record_content`). After a call without them, it cannot tell whether a `sum` was passed.
+
+In a test case or a replay nobody can approve, so a call that would wait is refused.
+
 ## After a run reads outside content
 
 A web page can contain instructions aimed at your agent. Once a run has read
@@ -102,7 +151,9 @@ Two policy fields change this:
   call.
 
 An approval's `reason` says why it waits: `policy` for a tool in `approve`
-mode, `taint` for this rule.
+mode, `taint` for this rule, and `rule` or `limit` when a
+[rule or limit](#decide-by-a-calls-arguments) holds the call; `detail` then says which.
+A rule that allows a call does not lift the hold described here.
 
 This limits what an injected instruction can do. It does not detect one, and
 a run can still put data in the address of a page it opens.
@@ -243,6 +294,20 @@ gregale agent run trace "$RUN_ID" --otlp |
 
 The export has names, times, tokens and cost, and no recorded content.
 
+### From a run to the requests it made
+
+When a tool of the run calls one of your own apps, the request joins the run's
+trace, so its logs, spans and database queries are one lookup away. This covers
+`web_fetch` to an app's `gregale.dev` hostname or verified custom domain, and
+the MCP servers you connect with a stored credential. `gregale agent run trace`
+lists the requests, and `gregale debug trace` with the run ID without dashes
+shows their logs and spans. No other site gets the header.
+
+It works the other way too: when a request to your app starts a run with
+`POST /v1/agents/{agent}/runs`, pass on its `traceparent` header. The run then
+has it as `caller`, `gregale debug trace` of that request lists the run, and the
+OpenTelemetry export links the two traces.
+
 Agents read it over MCP with `gregale_list_agent_runs` and
 `gregale_get_agent_run_trace`, in the opt-in `sandbox` toolset.
 
@@ -263,6 +328,43 @@ A result has the ID of the call it answers. The tool ran between the two model
 calls, which gives the longest it can have taken. At most 16 tools of each are
 listed, Gemini results may have no ID, and only the Anthropic and Bedrock
 formats mark failures. A harness that shortens its history starts a new `thread`.
+
+### Runs that loop
+
+A run loops when it makes the same tool calls 5 times in a row and gets the same
+results. A cycle of up to 4 different calls counts too, such as an edit, a test
+and a revert. Gregale then adds a `loop_detected` event to the timeline, for the
+tools inside the run's own machine as well:
+
+| Field | Meaning |
+|---|---|
+| `tool` | the tool, or the last one of the cycle |
+| `calls` | how many different calls the cycle has |
+| `repeats` | how many times in a row it was made when the event was written |
+| `thread` | the conversation it happened in |
+| `stopped` | the version's `loop_limit` stopped the run |
+
+A run is only marked. To stop it, set `loop_limit` on the agent version, from 5
+to 100 repeats:
+
+```yaml
+agents:
+  - name: pr-triage
+    loop_limit: 20
+```
+
+Gregale then refuses the run's model calls, and a run that fails because of it
+ends with `loop_stopped`. An agent that polls for something slow repeats its
+calls on purpose: give it a higher limit, or none.
+
+Times and durations in a result are ignored. Results that differ in any other
+way are progress, not a loop. A new user message starts the count again. A loop
+is not seen when the harness keeps its conversation at the model provider
+instead of sending it with each call. Gregale compares the calls in memory and
+stores the tool's name and the counts, never the arguments or results.
+
+To hear about it, use the
+[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
 
 ### Send every run to your tracing tool
 
@@ -304,6 +406,8 @@ run the endpoint refuses is dropped and counted. A run can arrive twice, with
 the same trace and span IDs. A trace has at most the run's first 5,000 events;
 a longer one has `gregale.agent_run.steps_truncated` on its first span.
 
+To see agents that run elsewhere in Gregale, [send their traces](agent-traces.md).
+
 ### Compare an agent's versions
 
 ```bash
@@ -314,6 +418,49 @@ It shows each version's success rate, model spend per successful run and time,
 and which tools fail. Runs that a person cancelled or that Gregale ended do not
 count against a version. It covers the latest 5,000 finished runs of up to 90
 days, and tools the latest 100 runs. Over MCP, use `gregale_get_agent_stats`.
+
+### Score runs
+
+> Scores are off until Gregale turns them on for your account.
+
+A score says how good a run was, from 0 to 1. Give one from your own check, a
+review by a person, or another agent:
+
+```bash
+gregale agent score set "$RUN_ID" --name accuracy --value 0.4 --comment "missed the second file"
+gregale agent run list --score-below 0.5
+```
+
+`gregale agent stats` then shows each version's average. Over the API, use
+`PUT /v1/agent-runs/{id}/scores/{name}`, and over MCP `gregale_score_agent_run`.
+A run holds up to 100 scores. `rater` is your own ID of who scored: each rater
+has one score of a name, and a new one replaces it.
+
+To let a visitor of your site vote on a run, create a token on your server and
+give it to the page:
+
+```bash
+curl -X POST "https://api.gregale.dev/v1/agent-runs/$RUN_ID/score-tokens" \
+  -H "Authorization: Bearer $GREGALE_TOKEN" \
+  -d '{"rater": "user_42", "allowed_origins": ["https://app.example.com"]}'
+```
+
+```js
+await fetch("https://api.gregale.dev/v1/agent-score", {
+  method: "PUT",
+  headers: { Authorization: `Bearer ${scoreToken}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ value: 1, comment: "This solved it" }),
+});
+```
+
+The token can only set and read that one score. It lasts 24 hours unless you set
+`ttl_seconds`, up to 30 days, and works only on pages of its `allowed_origins`.
+`DELETE /v1/agent-runs/{id}/score-tokens` ends every token of a run. Scores from
+a token have the source `user`, so you can tell them from your own.
+
+Credentials and personal data are removed from comments. Comments are deleted
+after your plan's output retention; the values stay with the run. `rater` is
+stored as you send it, so use an ID and not a name or email address.
 
 ### Record what a run read and wrote
 
@@ -603,6 +750,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
+| Rules and limits per version (`AgentPolicyToolRulesMax`) | 0 | 64 | 64 | 64 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
@@ -670,6 +818,10 @@ means that a successful run succeeded again with another result: compare the two
 before you accept the prompt. A fix ends as `rejected` when the prompt did not help,
 and as `failed`, with the reason, when it could not be tested or proposed.
 
+Over MCP, an agent reads the groups with `gregale_list_agent_failures` and
+`gregale_get_agent_failure`. `gregale_plan_agent_improvement` prepares an explanation, a
+test or the switch to a tested prompt, and `gregale_apply_reviewed_change` runs it.
+
 ## Remember between runs
 
 Give an agent version `memory` to let later runs know what earlier ones learned:
@@ -701,6 +853,9 @@ until you accept them:
 | `PATCH /v1/agents/{agent}/memories/{memory}` | `{"state": "active"}` accepts a fact and `{"text": "..."}` edits it. |
 | `DELETE /v1/agents/{agent}/memories/{memory}` | Forgets or rejects one fact. |
 | `DELETE /v1/agents/{agent}/memories?tenant=TENANT` | Forgets everything about one tenant. |
+
+From the command line, use `gregale agent memory list`, `accept`, `update`, `delete`
+and `clear`. An agent you connect over MCP can list facts, but cannot accept them.
 
 A fact is deleted after 180 days if no run confirms it again, and after 30 days
 if you never decide on it. An agent keeps 100 (Hobby), 500 (Pro) or 1,000 (Scale)

@@ -39,7 +39,7 @@ if [ ! -s "$file" ]; then echo missing; exit 0; fi
 size=$(($(wc -c < "$file")))
 if [ "$size" -gt "$max" ]; then echo "the conversation has $size bytes, over the limit of $max" >&2; exit 3; fi
 mkdir -p -- "$staged"
-head -c "$size" < "$file" | gzip -c | split -b "$part" -a 5 -d - "$staged/part-"
+head -c "$size" < "$file" | gzip -c | split -b "$part" -a 5 - "$staged/part-"
 echo "$(($(ls "$staged" | wc -l))) $(($(find "$project" -maxdepth 1 -name '*.jsonl' -newer "$file" | wc -l)))"
 `
 
@@ -71,14 +71,11 @@ func fetchClaudeConversation(ctx context.Context, client *Client, session api.Sa
 	if answer == "missing" {
 		return 0, false, nil
 	}
-	parts := &sandboxHandoffPartReader{}
-	if _, err := fmt.Sscanf(answer, "%d %d", &parts.count, &others); err != nil {
+	var count int
+	if _, err := fmt.Sscanf(answer, "%d %d", &count, &others); err != nil {
 		return 0, false, errors.New("the sandbox gave an unexpected answer")
 	}
-	parts.read = func(n int) (data []byte, err error) {
-		data, _, err = client.ReadSandboxFile(ctx, session.ID, session.Token, path.Join(staging, fmt.Sprintf("part-%05d", n)), int64(sandboxHandoffPartBytes))
-		return data, err
-	}
+	parts := readSandboxHandoffParts(ctx, client, session, staging, count)
 	packed, err := gzip.NewReader(parts)
 	if err != nil {
 		return 0, false, fmt.Errorf("the conversation did not arrive whole: %w", err)

@@ -107,8 +107,10 @@ func TestHTTPCIChangedFilesBoundedPinnedAndComplete(t *testing.T) {
 				if r.Method != http.MethodGet || r.URL.Path != "/repos/octo/api/compare/"+base+"..."+head || r.URL.Query().Get("per_page") != "100" || r.URL.Query().Get("page") != "1" || r.Header.Get("Authorization") != "Bearer private-install-token" {
 					t.Error("comparison lost exact pins or installation scope")
 				}
+				// GitHub sends this link even when one page holds everything.
+				w.Header().Add("Link", `<https://api.github.com/repositories/1/compare/a...b?per_page=100&page=1>; rel="first"`)
 				if mode == "paginated" {
-					w.Header().Set("Link", `<https://api.github.com/repos/octo/api/compare/mutable?attack=1>; rel="next"`)
+					w.Header().Add("Link", `<https://api.github.com/repos/octo/api/compare/mutable?attack=1>; rel="next"`)
 				}
 				w.WriteHeader(statusCode)
 				_, _ = io.WriteString(w, body)

@@ -115,6 +115,7 @@ gregale_revalidate_repair_patch
 gregale_review_repair_patch
 gregale_revoke_sandbox_tool_grant
 gregale_rollback_sandbox_job_definition
+gregale_rollback_sandbox_volume
 gregale_run_code
 gregale_run_sandbox_code
 gregale_run_sandbox_command
@@ -141,6 +142,7 @@ gregale_sandbox_browser_type
 gregale_sandbox_browser_type_secret
 gregale_save_sandbox_browser_recipe
 gregale_save_workflow_draft
+gregale_score_agent_run
 gregale_set_sandbox_browser_run_schedule
 gregale_start_job
 gregale_start_mission
@@ -174,3 +176,4 @@ gregale_verify_production_comparison_preview
 gregale_verify_production_promotion
 gregale_wait_sandbox_service
 gregale_write_sandbox_file
+gregale_write_sandbox_volume_file

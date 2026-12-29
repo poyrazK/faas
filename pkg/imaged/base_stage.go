@@ -138,6 +138,9 @@ func (h *Handler) ensureBaseExt4(
 	if resolver, ok := h.oci.(oci.ImageResolver); ok {
 		return h.ensureVerifiedBaseExt4(ctx, verifiedBaseRequest{ref: ref, key: baseKey, digestKey: digestKey, out: outImage, parentRef: parentRef, parentKey: parentBaseKey, guestDigest: guestInitDigest, be: be, mp: mp}, resolver)
 	}
+	if reusesBaseOnly(ctx) {
+		return BaseStageResult{}, errBaseNeedsBuild
+	}
 
 	// Production base refs are immutable manifest digests. Once a staged
 	// artifact records that exact source ref, its current layout and
@@ -1164,6 +1167,10 @@ func (h *Handler) EnsureBases(ctx context.Context, arch string, refs []RuntimeBa
 		}
 	}
 	for _, row := range refs {
+		if reusesBaseOnly(ctx) && row.Runtime == RuntimeDebianParent && len(refs) > 1 {
+			// refs name the parent only so its children resolve its ref.
+			continue
+		}
 		ref := row.Ref
 		if testRef := strings.TrimSpace(envLookup(testDeployBaseRefEnv)); testRef != "" {
 			if node := strings.TrimSpace(envLookup("FAAS_NODE_NAME")); node != "" {
@@ -1303,7 +1310,7 @@ func (h *Handler) EnsureRuntimeBase(ctx context.Context, runtime, arch string, e
 		return BaseStageResult{}, fmt.Errorf("imaged: EnsureRuntimeBase: unsupported runtime %q", runtime)
 	}
 
-	// A parent-ref runtime must be staged after its parent. Keep this call
+	// A parent-ref runtime must be built after its parent. Keep this call
 	// serialized with other deployment-triggered staging so two first-use
 	// requests cannot publish the same parent/child pair concurrently.
 	h.runtimeBaseMu.Lock()
@@ -1321,7 +1328,14 @@ func (h *Handler) EnsureRuntimeBase(ctx context.Context, runtime, arch string, e
 			return BaseStageResult{}, fmt.Errorf("imaged: EnsureRuntimeBase: parent ref %q is not in runtime matrix", row.ParentRef)
 		}
 	}
-	results, err := h.EnsureBases(ctx, arch, refs, envLookup)
+	// Only building the runtime reads its parent. Staging the parent for every
+	// deploy took it from another release's node in the middle of that node's
+	// own build, which then failed as stale: on production-us the parent
+	// changed hands eight times in 50 minutes (rc.425, 2026-12-29).
+	results, err := h.EnsureBases(withReusedBaseOnly(ctx), arch, refs, envLookup)
+	if errors.Is(err, errBaseNeedsBuild) {
+		results, err = h.EnsureBases(ctx, arch, refs, envLookup)
+	}
 	if err != nil {
 		return BaseStageResult{}, err
 	}

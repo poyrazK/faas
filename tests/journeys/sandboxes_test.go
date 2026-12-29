@@ -125,6 +125,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("workspace_sync_review", j.workspaceSyncReview)
 	s.check("workspace_fork_transfer", j.workspaceForkTransfer)
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
+	s.check("handoff_and_pull", j.keepingMainAlive(j.handoff))
 	s.check("cli_port_forward", j.portForward)
 	s.check("public_tcp_port", j.publicTCP)
 	// These run on their own sessions for ~10 minutes; the main session is
@@ -144,6 +145,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("checkpoint_volume_gating", j.storageGating)
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
 	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
+	s.check("named_volume_files", j.keepingMainAlive(j.namedVolumeFiles))
 	s.check("checkpoints_and_volumes_cli", j.keepingMainAlive(j.checkpointsCLI))
 	s.step("close_session", j.close)
 }
