@@ -3450,6 +3450,9 @@ type Deployment struct {
 	// creation and never changes; nil carries forward the released pins.
 	// Written only; the agent store reads the column.
 	AgentVersions json.RawMessage `json:"-"`
+	// AgentTeams pins the source's agent teams the same way
+	// (ADR-20261229103500 §3).
+	AgentTeams json.RawMessage `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;

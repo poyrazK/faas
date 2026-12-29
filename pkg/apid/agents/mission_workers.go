@@ -163,9 +163,9 @@ func (h *Handler) startTaskRun(ctx context.Context, acct state.Account, w agents
 	if err != nil {
 		return err
 	}
-	a := agentstore.Admission{AccountID: acct.ID, Agent: w.Agent, Trigger: "api", DedupeKey: fmt.Sprintf("mission-task-%s-%d-%d", t.MissionID, t.Task.Number, t.Claim),
+	a := agentstore.Admission{AccountID: acct.ID, Agent: w.Agent, Version: w.Version, Trigger: "api", DedupeKey: fmt.Sprintf("mission-task-%s-%d-%d", t.MissionID, t.Task.Number, t.Claim),
 		Inputs: inputs, InputUntrusted: t.Untrusted, Limits: agentstore.PlanLimits(acct.Plan),
-		MissionTask: &agentstore.MissionTaskLink{MissionID: t.MissionID, Task: t.Task.Number, Claim: t.Claim, BudgetMillicents: t.BudgetMillicents}}
+		MissionTask: &agentstore.MissionTaskLink{MissionID: t.MissionID, Task: t.Task.Number, Claim: t.Claim, BudgetMillicents: t.BudgetMillicents, Team: t.Team != nil}}
 	// An answered question goes on in the files of the run that asked it,
 	// unless the task got files that run did not have.
 	var run agentstore.Run
@@ -237,6 +237,13 @@ type taskPrompt struct {
 	Attempt      int                 `json:"attempt"`
 	Needs        []taskPromptNeed    `json:"needed_tasks,omitempty"`
 	Thread       []taskPromptMessage `json:"thread,omitempty"`
+	// The rest is set on a team's tasks (ADR-20261229103500 §5).
+	Team *taskPromptTeam `json:"team,omitempty"`
+	Plan *taskPromptPlan `json:"plan,omitempty"`
+	// Checks is the task this one checks, and Approve what an approving
+	// result says.
+	Checks  int                  `json:"checks,omitempty"`
+	Approve *api.AgentTestExpect `json:"approve,omitempty"`
 	// LeftOut names what did not fit.
 	LeftOut []string `json:"left_out,omitempty"`
 }
@@ -256,6 +263,7 @@ func missionTaskPrompt(t agentstore.MissionTaskRun, files []taskPromptFile, left
 			p.Thread = append(p.Thread, taskPromptMessage{m.Kind, m.Author, m.Body})
 		}
 	}
+	instructions := missionTaskInstructions + p.addTeam(t)
 	for {
 		var doc bytes.Buffer
 		enc := json.NewEncoder(&doc)
@@ -263,7 +271,7 @@ func missionTaskPrompt(t agentstore.MissionTaskRun, files []taskPromptFile, left
 		if err := enc.Encode(p); err != nil {
 			return "", fmt.Errorf("encode mission task: %w", err)
 		}
-		if out := missionTaskInstructions + "\n\n" + strings.TrimSpace(doc.String()); len(out) <= api.AgentMissionWorkerPromptBytes {
+		if out := instructions + "\n\n" + strings.TrimSpace(doc.String()); len(out) <= api.AgentMissionWorkerPromptBytes {
 			return out, nil
 		}
 		if !p.shrink() {

@@ -15580,6 +15580,7 @@ const (
 	AgentTeamRoundsMax      = 10
 	AgentTeamDefaultRounds  = 3
 	AgentTeamInputsMaxBytes = 16 << 10
+	AgentTeamKeyMaxLen      = 255 // an Idempotency-Key
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act

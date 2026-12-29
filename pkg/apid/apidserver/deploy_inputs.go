@@ -645,6 +645,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			ActorFromIP:               middleware.ClientIP(r),
 			Workflows:                 append(json.RawMessage(nil), rollout.Workflows...),
 			AgentVersions:             rollout.AgentVersions,
+			AgentTeams:                rollout.AgentTeams,
 			Sidecars:                  append(json.RawMessage(nil), rollout.Sidecars...),
 			Reason:                    ann.Reason,
 			Tag:                       ann.Tag,

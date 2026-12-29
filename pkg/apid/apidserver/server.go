@@ -4862,6 +4862,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).GetMissionFile)))))
 	mux.HandleFunc("DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).DeleteMissionFile)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}/feed", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).MissionFeed)))))
+	// ADR-20261229103500: agent teams of an app's gregale.yaml.
+	mux.HandleFunc("GET /v1/apps/{slug}/agent-teams", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTeamRoute((*agents.Handler).ListTeams)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/agent-teams/{name}/missions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentTeamRoute(startAgentTeam)))))
 	// ADR-20261218143724 slice 5a: A2A 1.0 servers for listed agents.
 	mux.HandleFunc("/v1/a2a/agents/{slug}", s.serveA2A)
 	mux.HandleFunc("/v1/a2a/agents/{slug}/{rest...}", s.serveA2A)

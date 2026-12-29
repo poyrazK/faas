@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -16,6 +17,15 @@ import (
 type agentValidation struct {
 	Plan   api.Plan         `json:"plan"`
 	Agents []validatedAgent `json:"agents"`
+	Teams  []validatedTeam  `json:"teams,omitempty"`
+}
+
+type validatedTeam struct {
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+	Tasks   int      `json:"tasks"`
+	// Result is the task whose result is the team's.
+	Result string `json:"result"`
 }
 
 type validatedAgent struct {
@@ -54,6 +64,9 @@ func cmdAgentValidate(args []string) int {
 		for _, workflow := range a.Workflows {
 			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
 		}
+	}
+	for _, t := range report.Teams {
+		_, _ = fmt.Fprintf(osStdout, "team %s\t%d task(s) for %s, result from %s\n", t.Name, t.Tasks, strings.Join(t.Members, ", "), t.Result)
 	}
 	PrintOK(osStdout, "%d agent(s) valid; the deploy checks integration, bucket and endpoint names", len(report.Agents))
 	return 0
@@ -94,7 +107,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	if err != nil {
 		return agentValidation{}, err
 	}
-	if len(manifest.Agents) == 0 {
+	if len(manifest.Agents) == 0 && len(manifest.Teams) == 0 {
 		return agentValidation{}, errors.New("gregale.yaml declares no agents")
 	}
 	if err := manifest.ValidateForPlan(plan); err != nil {
@@ -115,6 +128,18 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
 		}
 		report.Agents = append(report.Agents, validated)
+	}
+	for i := range manifest.Teams {
+		t := &manifest.Teams[i]
+		def, err := t.Definition(manifest.Agents)
+		if err != nil {
+			return agentValidation{}, fmt.Errorf("teams.%s: %w", t.Name, err)
+		}
+		team := validatedTeam{Name: t.Name, Tasks: len(def.Tasks), Result: def.Result}
+		for _, m := range def.Members {
+			team.Members = append(team.Members, m.Agent)
+		}
+		report.Teams = append(report.Teams, team)
 	}
 	return report, nil
 }

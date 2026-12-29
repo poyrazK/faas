@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run start|run list|run get|run trace|run approval list|run approve|run deny|run steps|run rewind|input list|input respond|oauth client list|oauth client create|oauth client delete|conversation …|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|stats|telemetry …|rollout get|rollout promote|rollout rollback|pull|adopt|failure list|failure explain|failure explanation list|failure fix create|failure fix list|failure fix apply> [args]"
+	agentsUsage            = "usage: gregale agent <run start|run list|run get|run trace|run approval list|run approve|run deny|run steps|run rewind|input list|input respond|oauth client list|oauth client create|oauth client delete|conversation …|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|stats|telemetry …|rollout get|rollout promote|rollout rollback|team list|team run|pull|adopt|failure list|failure explain|failure explanation list|failure fix create|failure fix list|failure fix apply> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -86,6 +86,8 @@ func cmdAgents(args []string) int {
 		return cmdAgentRollout(args[1:])
 	case "pull":
 		return cmdAgentPull(args[1:])
+	case "team":
+		return cmdAgentTeam(args[1:])
 	case "adopt":
 		return cmdAgentAdopt(args[1:])
 	case "failures":
