@@ -307,3 +307,26 @@ real conversation files, each cut at 30 random places.
 6. **What is checked.** The size, that every line is a JSON object, and that the
    part after the sent bytes belongs to the conversation. The replaced file
    goes to the sync trash, and `sandbox session undo` restores it.
+
+## Amendment 3 (2026-12-29): how the commits come back
+
+1. **What comes.** The commits of the branch checked out in the sandbox, beyond
+   the HEAD the last sync left there. Commits only other branches hold are
+   counted, named and stay.
+2. **Where they go.** `gregale/<session>`, which a later pull moves on. A branch
+   that is checked out, or whose commits the sandbox's no longer continue (an
+   amend there, a commit here), is left as it is, and the commits go to
+   `gregale/<session>-<commit>`. Commits the checked-out branch already holds
+   make no branch.
+3. **The files come too.** The sync has already put the committed changes in the
+   working tree, where they show as uncommitted. If the new branch continues the
+   checked-out one, the CLI prints the `git reset` that takes the commits over
+   and leaves the files alone. It does not run it.
+4. **What is checked.** The size on both sides, and by Git the objects
+   (`fetch.fsckObjects`) and that their history is complete. They are fetched to
+   a temporary ref first.
+5. **No shared history.** A sandbox whose repository did not start from this one
+   (no reachable origin, or `git init` there) keeps its commits, and the CLI says
+   so. The files come back.
+6. **Failures** do not stop the files or the conversation, but the command exits
+   with an error.
