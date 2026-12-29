@@ -5043,6 +5043,8 @@ type Querier interface {
 	LatestAppConfigRevision(ctx context.Context, db DBTX, arg LatestAppConfigRevisionParams) (AppConfigRevision, error)
 	// ADR-20261026163015: the newest anchor, or no row before the first.
 	LatestAuditLogAnchor(ctx context.Context, db DBTX) ([]AuditLogAnchor, error)
+	LatestBaseImageProducer(ctx context.Context, db DBTX, arg LatestBaseImageProducerParams) (BaseImageProducer, error)
+	LatestBaseImageScanID(ctx context.Context, db DBTX, arg LatestBaseImageScanIDParams) (pgtype.UUID, error)
 	// The newest build-only deployment of an app in a scope
 	// (ADR-20261209221722 amendment 2).
 	LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error)
@@ -9287,7 +9289,8 @@ type Querier interface {
 	// The product whose customer MCP server a public host serves
 	// (ADR-20261223083954): the app named slug, or the owner of the verified
 	// custom domain host, when its current catalog has an mcp block. A domain
-	// bound to one project environment is not the product's own address.
+	// bound to one project environment is not the product's own address. The
+	// owner's account lets the edge decide the product_control flag for it.
 	ReadPublicHostProductMCP(ctx context.Context, db DBTX, arg ReadPublicHostProductMCPParams) (ReadPublicHostProductMCPRow, error)
 	ReadPublicHostProductionDeployment(ctx context.Context, db DBTX, arg ReadPublicHostProductionDeploymentParams) ([][]byte, error)
 	// A routing miss is not a free hostname while customer intent still reserves
