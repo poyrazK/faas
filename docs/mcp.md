@@ -658,7 +658,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_plan_source_deploy` | Connected GitHub source review: exact commit, repository/install identities and target configuration. |
 | `gregale_continue_first_deploy` | Apply, resume, and check the exact first release from a reviewed hosted upload plan with `first_deploy: true`. |
 | `gregale_plan_deploy` | Preview a digest-pinned image release, with advisory PostgreSQL rollout capacity when available. |
-| `gregale_plan_rollback` | Preview rollback to an exact retained release; changes no traffic. |
+| `gregale_plan_rollback` | Preview rollback to the release that served before, or to an exact retained release; changes no traffic. |
 | `gregale_plan_promotion` | Preview sending 100% traffic to a deployment already staged at 0%; changes no traffic. |
 | `gregale_verify_production_promotion` | Resume the canonical production URL check by guarded promotion attempt ID. Can wake the app and requires deploy access. |
 | `gregale_find_tools` | Listed when a catalog exceeds the listing limit. Rank tools by task or name. Use `preview: true` to explore without changing the list. |
@@ -6438,11 +6438,15 @@ including from a fresh session on the same connection. Gregale verifies which
 release answers at the canonical production URL. If a newer candidate is staged
 while approval is pending, reopen the PR review to plan again.
 
-For rollback, call `gregale_plan_rollback` with the app, exact
-`target_deployment_id`, and reason, then review and apply its `plan_id` through
-`gregale_apply_rollback`. Checked rollback verifies the current release, artifact
-integrity, and bindings. If the result includes `rollback_operation`, follow its
-`id` using `gregale_get_rollback` to observe completion.
+For rollback, call `gregale_plan_rollback` with the app and reason. Without a
+`target_deployment_id` it plans to restore the release that served before the
+current one, which is not always the next-lower revision. Name an exact
+`target_deployment_id` to restore a different retained release; the plan's
+`traffic_effect` warns when that release did not serve just before the current
+one. Review the plan, then apply its `plan_id` through
+`gregale_apply_rollback`. Checked rollback verifies the current release,
+artifact integrity, and bindings. If the result includes `rollback_operation`,
+follow its `id` using `gregale_get_rollback` to observe completion.
 
 To restore the exact predecessor recorded by a promotion, use
 `promotion_attempt_id` in `gregale_plan_rollback` with `app` and `reason`.
