@@ -10526,10 +10526,10 @@ SELECT a.id, a.account_id, a.slug FROM apps a
 
 -- name: InsertAgentMissionTask :one
 WITH n AS (UPDATE agent_missions SET tasks = tasks + 1 WHERE id = sqlc.arg(mission_id) RETURNING tasks)
-INSERT INTO agent_mission_tasks (mission_id, number, title, brief, labels, needs, assignee_id, result_schema, state, created_by,
+INSERT INTO agent_mission_tasks (mission_id, number, title, brief, labels, needs, assignee_id, result_schema, output_files, state, created_by,
  created_by_name, created_at, updated_at)
 SELECT sqlc.arg(mission_id), n.tasks, sqlc.arg(title), sqlc.arg(brief), sqlc.arg(labels)::text[], sqlc.arg(needs)::integer[],
- sqlc.narg(assignee_id), sqlc.narg(result_schema), sqlc.arg(state), sqlc.arg(created_by), sqlc.arg(created_by_name),
+ sqlc.narg(assignee_id), sqlc.narg(result_schema), sqlc.arg(output_files)::text[], sqlc.arg(state), sqlc.arg(created_by), sqlc.arg(created_by_name),
  sqlc.arg(created_at), sqlc.arg(created_at) FROM n
 RETURNING *;
 
@@ -10834,8 +10834,8 @@ UPDATE agent_mission_task_claims SET run_open = false WHERE run_id = sqlc.arg(ru
 
 -- name: AgentMissionTaskTaint :one
 -- Whether a run that reads the task reads text Gregale can't vouch for: a
--- brief, message or needed result by anyone but a person or a hosted run
--- that read nothing untrusted.
+-- brief, message, file or needed result by anyone but a person or a hosted
+-- run that read nothing untrusted.
 SELECT (EXISTS (
   SELECT 1 FROM agent_mission_tasks t JOIN agent_mission_participants p ON p.id = t.created_by
    WHERE t.mission_id = sqlc.arg(mission_id) AND (t.number = sqlc.arg(number) OR t.number = ANY(sqlc.arg(needs)::integer[]))
@@ -10844,6 +10844,10 @@ SELECT (EXISTS (
   SELECT 1 FROM agent_mission_task_messages x
    WHERE x.mission_id = sqlc.arg(mission_id) AND x.redacted_at IS NULL AND x.author_kind IN ('profile', 'key', 'app')
    AND (x.number = sqlc.arg(number) OR x.number = ANY(sqlc.arg(needs)) AND x.kind = 'result'))
+ OR EXISTS (
+  SELECT 1 FROM agent_mission_files f
+   WHERE f.mission_id = sqlc.arg(mission_id) AND f.ready_at IS NOT NULL AND f.removed_at IS NULL AND f.author_kind IN ('profile', 'key', 'app')
+   AND (f.number = sqlc.arg(number) OR f.number = ANY(sqlc.arg(needs))))
  OR EXISTS (
   SELECT 1 FROM agent_mission_task_claims c JOIN agent_runs r ON r.id = c.run_id
    LEFT JOIN agent_run_capability_summaries s ON s.run_id = r.id
@@ -11796,6 +11800,63 @@ SELECT a.account_id::text AS account_id, a.name, coalesce(v.version, 0)::integer
 
 -- name: SetAgentOfferManagedVersion :exec
 UPDATE agent_offers SET managed_version=sqlc.narg(managed_version)::integer, updated_at=now() WHERE agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: AgentMissionFiles :many
+-- The files on these tasks, or on every task of the mission.
+SELECT * FROM agent_mission_files WHERE mission_id = sqlc.arg(mission_id)::uuid AND ready_at IS NOT NULL AND removed_at IS NULL
+ AND (sqlc.arg(all_tasks)::boolean OR number = ANY(sqlc.arg(numbers)::integer[]))
+ ORDER BY number, name;
+
+-- name: AgentMissionFileUse :one
+-- What is stored or being uploaded: files on one task, and bytes of the
+-- mission and of its account.
+SELECT count(*) FILTER (WHERE mission_id = sqlc.arg(mission_id)::uuid AND number = sqlc.arg(number))::integer AS task_files,
+ coalesce(sum(bytes) FILTER (WHERE mission_id = sqlc.arg(mission_id)::uuid), 0)::bigint AS mission_bytes,
+ coalesce(sum(bytes), 0)::bigint AS account_bytes
+ FROM agent_mission_files WHERE account_id = sqlc.arg(account_id) AND removed_at IS NULL;
+
+-- name: InsertAgentMissionFile :one
+INSERT INTO agent_mission_files (account_id, mission_id, number, name, bytes, sha256, author_id, author, author_kind, created_at)
+VALUES (sqlc.arg(account_id), sqlc.arg(mission_id)::uuid, sqlc.arg(number), sqlc.arg(name), sqlc.arg(bytes), sqlc.arg(sha256), sqlc.arg(author_id),
+ sqlc.arg(author), sqlc.arg(author_kind), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: PendingAgentMissionFile :one
+SELECT * FROM agent_mission_files WHERE id = sqlc.arg(id) AND mission_id = sqlc.arg(mission_id)::uuid AND number = sqlc.arg(number)
+ AND author_id = sqlc.arg(author_id) AND ready_at IS NULL AND removed_at IS NULL FOR UPDATE;
+
+-- name: CompleteAgentMissionFile :one
+UPDATE agent_mission_files SET ready_at = sqlc.arg(as_of)::timestamptz WHERE id = sqlc.arg(id) RETURNING *;
+
+-- name: RemoveAgentMissionFile :exec
+UPDATE agent_mission_files SET removed_at = sqlc.arg(as_of)::timestamptz WHERE id = sqlc.arg(id) AND removed_at IS NULL;
+
+-- name: AbandonAgentMissionFile :exec
+UPDATE agent_mission_files SET removed_at = sqlc.arg(as_of)::timestamptz WHERE id = sqlc.arg(id) AND ready_at IS NULL AND removed_at IS NULL;
+
+-- name: UnusedAgentMissionFile :one
+-- One file whose bytes can go: removed, of a deleted mission, or of an
+-- upload that never finished.
+SELECT id, account_id FROM agent_mission_files
+ WHERE mission_id IS NULL OR removed_at IS NOT NULL OR ready_at IS NULL AND created_at < sqlc.arg(started_before)::timestamptz
+ ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED;
+
+-- name: DeleteAgentMissionFile :exec
+DELETE FROM agent_mission_files WHERE id = $1;
+
+-- name: AgentMissionFeedEnd :one
+-- The newest event a feed may show now.
+SELECT coalesce(max(id), 0)::bigint AS id FROM agent_mission_events WHERE mission_id = sqlc.arg(mission_id) AND at <= sqlc.arg(settled_before)::timestamptz AND NOT outside;
+
+-- name: AgentMissionOpenQuestions :many
+-- The question each blocked task waits on.
+SELECT DISTINCT ON (x.number) x.* FROM agent_mission_task_messages x
+ JOIN agent_mission_tasks t ON t.mission_id = x.mission_id AND t.number = x.number AND t.state = 'blocked'
+ WHERE x.mission_id = sqlc.arg(mission_id) AND x.kind = 'question'
+ ORDER BY x.number, x.seq DESC;
+
+-- name: AgentMissionLatestMessages :many
+SELECT * FROM agent_mission_task_messages WHERE mission_id = sqlc.arg(mission_id) ORDER BY seq DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- ADR-20261227203000: a seller's public page, the customers who sign up on
 -- it, and what they may spend.

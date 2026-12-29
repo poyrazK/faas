@@ -53,6 +53,8 @@ type AgentMission struct {
 	StartedBy          string `json:"started_by,omitempty"`
 	ReportedMillicents int64  `json:"reported_millicents,omitempty"`
 	UnreportedClaims   int    `json:"unreported_claims,omitempty"`
+	// PageURL is where a signed-in person follows the mission in a browser.
+	PageURL string `json:"page_url,omitempty"`
 	// Cost is worked out when the mission is read on its own, not in lists.
 	Cost *AgentMissionCost `json:"cost,omitempty"`
 }
