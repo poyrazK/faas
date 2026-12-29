@@ -42,7 +42,7 @@ You need the Hobby, Pro or Scale plan, and a
 
    To also test the branch itself after each merge, add `--push main`. To run
    only on pushes, add `--no-pull-requests` too, without `--base`. To run at set
-   times, see [Run on a schedule](#run-on-a-schedule).
+   times, see [Test a branch at set times](#test-a-branch-at-set-times).
 
 Open a pull request or push to one. The Check `Gregale / ci` appears on its
 latest commit. To block merges until it passes, add `Gregale / ci` as a
@@ -99,7 +99,7 @@ values that GitHub Actions gives them:
 `GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
 matrix variable or a secret of the same name replaces the value.
 
-## Run on a schedule
+## Test a branch at set times
 
 A nightly run finds what no commit shows, such as a dependency that changed. Use
 it for slow suites too:
@@ -113,14 +113,14 @@ Each run tests the commit that is at the head of the branch when it is due, also
 when that commit was tested before. The Check on that commit is
 `Gregale / nightly (schedule)`.
 
-- `--schedule` is a cron expression with five fields. It may run at most once an
-  hour. Without `--timezone` the times are UTC.
+- `--schedule` is a cron expression with five fields. Leave at least 60
+  minutes between two times. Without `--timezone` they are UTC.
 - A definition has one trigger, so `trigger set` replaces all of it. Repeat
   `--base` and `--push` to keep them, or save the job under a second name.
 - When a run is due while the last one still runs, it waits. For the same commit
   it is skipped.
-- When GitHub can't be read, or 100 runs already wait, Gregale tries again every
-  minute for an hour, then skips to the next time.
+- When GitHub can't be read, or 100 runs already wait, Gregale keeps trying
+  for 60 minutes, then skips to the next time.
 
 `gregale sandbox job trigger get nightly` shows the next run, and why the last
 one did not start:
@@ -130,7 +130,7 @@ one did not start:
 | `github_unavailable` | Gregale could not read the branch, for example because the GitHub App lost access. |
 | `branch_deleted` | The branch does not exist. |
 | `account_inactive` | The account is suspended, or its plan has no sandbox jobs. |
-| `missed` | The run was more than an hour late. |
+| `missed` | The run was more than 60 minutes late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
 ## Test the merge result
