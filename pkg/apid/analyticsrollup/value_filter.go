@@ -36,7 +36,7 @@ func (f ValueFilter) Active() bool { return f.Kind != "" }
 func (f ValueFilter) Country() string { return f.valueOf(requestanalytics.KindCountry) }
 
 // ConsumerID is the filter's API consumer, empty for another kind.
-func (f ValueFilter) ConsumerID() string { return f.valueOf(requestanalytics.KindConsumer) }
+func (f ValueFilter) ConsumerID() string { return f.valueOf(requestanalytics.KindConsumerID) }
 
 func (f ValueFilter) valueOf(kind string) string {
 	if f.Kind != kind {
@@ -63,13 +63,13 @@ func ParseValueFilter(country, consumerID string) (ValueFilter, error) {
 		return ValueFilter{Kind: requestanalytics.KindCountry, Value: code}, nil
 	case consumerID != "":
 		if consumerID == requestanalytics.AnonymousConsumer {
-			return ValueFilter{Kind: requestanalytics.KindConsumer, Value: consumerID}, nil
+			return ValueFilter{Kind: requestanalytics.KindConsumerID, Value: consumerID}, nil
 		}
 		id, err := uuid.Parse(consumerID)
 		if err != nil {
 			return ValueFilter{}, fmt.Errorf("consumer_id must be an API consumer's UUID or %s", requestanalytics.AnonymousConsumer)
 		}
-		return ValueFilter{Kind: requestanalytics.KindConsumer, Value: id.String()}, nil
+		return ValueFilter{Kind: requestanalytics.KindConsumerID, Value: id.String()}, nil
 	default:
 		return ValueFilter{}, nil
 	}
