@@ -158,16 +158,28 @@ func (j *sandboxJobsJourney) setDefinitionFile(t *testing.T, name string, spec m
 	t.Cleanup(func() { j.deleteDefinition(t, name) })
 }
 
-// expectSandboxCheck waits until the commit's one Check of that name has ended.
-func expectSandboxCheck(t *testing.T, repo, sha, name, conclusion string) {
+// expectSandboxCheck waits until the commit's one Check of that name has ended
+// and returns its title. A Check that ended in another way never recovers, so it
+// fails at once.
+func expectSandboxCheck(t *testing.T, repo, sha, name, conclusion string) string {
 	t.Helper()
+	var title string
 	eventually(t, "Check "+name+" ends as "+conclusion, 10*time.Minute, 15*time.Second, func() (bool, string) {
 		got, err := ghTry("api", "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100",
-			"--jq", `[.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)"] | join(";")`)
+			"--jq", `.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)|\(.output.title)"`)
 		if err != nil {
 			return false, err.Error()
 		}
 		got = strings.TrimSpace(got)
-		return got == "completed|"+conclusion, "Checks: " + got
+		ended, only := strings.CutPrefix(got, "completed|")
+		if !only || strings.Contains(got, "\n") {
+			return false, "Checks: " + got
+		}
+		var result string
+		if result, title, _ = strings.Cut(ended, "|"); result != conclusion {
+			t.Fatalf("Check %s ended as %s (%s), want %s", name, result, title, conclusion)
+		}
+		return true, ""
 	})
+	return title
 }

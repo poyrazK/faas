@@ -125,21 +125,18 @@ func (j *sandboxJobOptionsJourney) mergeResult(t *testing.T) {
 }
 
 func (j *sandboxJobOptionsJourney) mergeConflict(t *testing.T) {
-	expectSandboxCheck(t, j.repo, j.conflicting, j.name("merge"), "failure")
-	j.expectTitle(t, j.conflicting, j.name("merge"), "Merge conflict")
+	j.expectTitle(t, j.conflicting, "merge", "failure", "Merge conflict")
 }
 
 func (j *sandboxJobOptionsJourney) paths(t *testing.T) {
-	expectSandboxCheck(t, j.repo, j.good, j.name("matched"), "failure")
-	expectSandboxCheck(t, j.repo, j.good, j.name("skipped"), "success")
-	j.expectTitle(t, j.good, j.name("skipped"), "Nothing to test")
+	// The title tells a job whose command failed from one that never started.
+	j.expectTitle(t, j.good, "matched", "failure", "Failed")
+	j.expectTitle(t, j.good, "skipped", "success", "Nothing to test")
 }
 
-func (j *sandboxJobOptionsJourney) expectTitle(t *testing.T, sha, name, want string) {
+func (j *sandboxJobOptionsJourney) expectTitle(t *testing.T, sha, kind, conclusion, want string) {
 	t.Helper()
-	got := strings.TrimSpace(gh(t, "api", "repos/"+j.repo+"/commits/"+sha+"/check-runs?per_page=100",
-		"--jq", `[.check_runs[] | select(.name == "Gregale / `+name+`") | .output.title] | join(";")`))
-	if got != want {
-		t.Errorf("Check %s says %q, want %q", name, got, want)
+	if got := expectSandboxCheck(t, j.repo, sha, j.name(kind), conclusion); got != want {
+		t.Errorf("Check %s says %q, want %q", j.name(kind), got, want)
 	}
 }
