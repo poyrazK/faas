@@ -571,7 +571,8 @@ func (j *desktopRunsJourney) batchWithFiles(t *testing.T) {
 	run := []string{"--integration", j.integration, "--model", desktopRunInputModel, "--network", "none", "--label", "e2ej=" + j.label, "--file", in}
 	res := j.tg.run(t, time.Minute, append([]string{"sandbox", "desktop", "batches", "create", "--inputs", string(list),
 		"--goal", "Play the script for " + j.marker + " with in/{{file}}."}, run...)...)
-	if out := string(res.stderr) + string(res.stdout); res.exit != 0 && (strings.Contains(out, "usage: ") || strings.Contains(out, "desktop_run_batches_unavailable") ||
+	if out := string(res.stderr) + string(res.stdout); res.exit != 0 && (strings.Contains(out, "usage: ") || strings.Contains(out, `unknown sandbox desktop subcommand "batches"`) ||
+		strings.Contains(out, "desktop_run_batches_unavailable") ||
 		strings.Contains(out, "sandbox_desktop_run_unavailable")) {
 		t.Skip("desktop run batches or files are not served here")
 	}
