@@ -106,6 +106,7 @@ func (b *executionBrokerBridge) output(ctx context.Context, outputStream string,
 // client frame starts the execution; all later client frames must answer an
 // outbound call previously emitted by vmmd.
 func (s *Server) ExecuteExecutionBrokerStream(stream vmmdpb.Vmmd_ExecuteExecutionBrokerStreamServer) error {
+	defer s.trackExecution()()
 	const op = "ExecuteExecutionBrokerStream"
 	started := time.Now()
 	var callErr error

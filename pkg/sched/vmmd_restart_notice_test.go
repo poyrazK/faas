@@ -252,3 +252,67 @@ func TestHeartbeatIgnoresFailedPingsUnderARestartNotice(t *testing.T) {
 		t.Fatal("failed pings after the notice were not counted")
 	}
 }
+
+// executionAcrossRestart fails its first restores as a stopped vmmd does.
+type executionAcrossRestart struct {
+	*fakeRouterVMM
+	failures, calls int
+}
+
+func (v *executionAcrossRestart) RestoreExecution(_ context.Context, req ExecutionRestoreRequest) (*ExecutionRestoreOutcome, error) {
+	v.calls++
+	if v.calls <= v.failures {
+		return nil, status.Error(codes.Unavailable, "vmmd restarting")
+	}
+	return &ExecutionRestoreOutcome{Instance: req.ID}, nil
+}
+
+// adr: 171 amendment 15 — a run claimed just before the notice starts on the
+// successor.
+func TestExecutionRestoreRetriesThroughARestartNotice(t *testing.T) {
+	store, node, notices := noticeFixture(t)
+	ctx := context.Background()
+	client := &executionAcrossRestart{fakeRouterVMM: &fakeRouterVMM{}, failures: 2}
+	router := NewVMMRouter([]ComputeNodeInfo{{ID: node.ID, TargetURL: "unix:///node.sock"}},
+		func(context.Context, string, *tls.Config) (VMM, error) { return client, nil }, nil).WithRestartNotices(notices)
+	req := ExecutionRestoreRequest{ID: "run-1"}
+	if _, err := router.RestoreExecution(ctx, node.ID, req); status.Code(err) != codes.Unavailable || client.calls != 1 {
+		t.Fatalf("no notice: %v after %d calls", err, client.calls)
+	}
+	if err := store.SetComputeNodeVMMDRestartNotice(ctx, node.ID, api.VMMDRestartNoticeSeconds); err != nil {
+		t.Fatal(err)
+	}
+	notices.until = nil
+	client.calls = 0
+	if out, err := router.RestoreExecution(ctx, node.ID, req); err != nil || out.Instance != "run-1" || client.calls != 3 {
+		t.Fatalf("under a notice: %+v, %v after %d calls", out, err, client.calls)
+	}
+}
+
+// adr: 171 amendment 15 — a node whose vmmd is stopping claims no run until
+// the notice ends; the run stays queued for it or another node.
+func TestExecutionClaimsPauseUnderARestartNotice(t *testing.T) {
+	noticeStore, node, notices := noticeFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := noticeStore.SetComputeNodeVMMDRestartNotice(ctx, node.ID, api.VMMDRestartNoticeSeconds); err != nil {
+		t.Fatal(err)
+	}
+	store, account, runs, _ := newExecutionCoordinatorFixture(t, 1, 20_000)
+	c := NewExecutionCoordinator(store, succeedingExecutionBackend(func() {}), executionCoordinatorTestConfig(), nil).WithRestartNotices(notices, node.ID)
+
+	paused, stop := context.WithTimeout(ctx, 3*restartNoticeRetryEvery)
+	defer stop()
+	if claim, ok := c.nextClaim(paused, "", newClaimTurn()); ok {
+		t.Fatalf("claimed %s under a notice", claim.ID)
+	}
+	if row, err := store.ExecutionByID(ctx, account.ID, runs[0].ID); err != nil || row.Status != api.ExecutionStatusQueued {
+		t.Fatalf("run under a notice = %s, %v; want queued", row.Status, err)
+	}
+	if err := noticeStore.ClearComputeNodeVMMDRestartNotice(ctx, node.ID); err != nil {
+		t.Fatal(err)
+	}
+	if claim, ok := c.nextClaim(ctx, "", newClaimTurn()); !ok || claim.ID != runs[0].ID {
+		t.Fatalf("claim after the notice = %q, %v", claim.ID, ok)
+	}
+}

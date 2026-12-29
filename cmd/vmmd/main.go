@@ -2837,8 +2837,16 @@ heartbeat:
 	//nolint:contextcheck // the caller ctx is already done; the handoff is shutdown work.
 	impl.HandOffSandboxes(context.WithoutCancel(ctx))
 	evacuateStarted := time.Now()
+	// Code runs finish here: no successor adopts them, and a guest's lookups
+	// need this vmmd (ADR-171 amendment 15).
+	runsDone := make(chan struct{})
+	go func() {
+		defer close(runsDone)
+		impl.DrainExecutions(context.WithoutCancel(ctx), vmmdgrpc.ExecutionDrainWait, log)
+	}()
 	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
 	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
+	<-runsDone
 	if cfg.AdoptRunningVMs && adoptionReport != nil && time.Since(evacuateStarted) > time.Second {
 		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)

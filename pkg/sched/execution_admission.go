@@ -31,6 +31,16 @@ func (c *ExecutionCoordinator) WithAdmission(admitter ExecutionAdmitter) *Execut
 	return c
 }
 
+// WithRestartNotices stops claims while nodeID's vmmd restarts under a notice:
+// the stopping vmmd finishes the runs it has, and queued ones wait for it or
+// go to another node (ADR-171 amendment 15).
+func (c *ExecutionCoordinator) WithRestartNotices(notices *RestartNotices, nodeID string) *ExecutionCoordinator {
+	if c != nil {
+		c.restartNotices, c.restartNodeID = notices, nodeID
+	}
+	return c
+}
+
 // AdmitExecution books a code run VM in the node ledger: its memory plus the
 // VM overhead, its vCPUs and its CPU quota (invariant 2).
 func (e *Engine) AdmitExecution(ctx context.Context, request ExecutionRestoreRequest) (func(), error) {
@@ -128,6 +138,12 @@ func (c *ExecutionCoordinator) nextClaim(ctx context.Context, class api.Executio
 	}
 	defer turn.pass()
 	for ctx.Err() == nil {
+		if c.restartNotices.Active(ctx, c.restartNodeID) {
+			if !waitExecutionInterval(ctx, max(c.config.PollInterval, restartNoticeRetryEvery)) {
+				break
+			}
+			continue
+		}
 		claim, claimed, err := c.claimForClass(ctx, class)
 		if err == nil && claimed {
 			return claim, true

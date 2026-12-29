@@ -522,3 +522,28 @@ the host and shows a Run going back to its quarter while its code still runs,
 restored and cold; the leak check was clean. The merged code with the final
 one-second boost passed the same test and leak check on 2026-12-28, and the
 production switch followed.
+
+## Amendment 15 (2026-12-29): a planned vmmd restart lets runs finish
+
+A stopping vmmd gave open calls two seconds and hands only app VMs to its
+successor, so a planned restart cut every longer Run. On 2026-12-29 one on
+production lost its name lookup that way: the node's DNS server asks vmmd who
+owns a query, vmmd had closed its listener, and the Run was reported as
+`guest_error`, a failure of the customer's code.
+
+**Decision.**
+
+1. After it sets the planned-restart notice, a stopping vmmd serves until its
+   Runs have ended, for at most the longest standard Run plus 5 s
+   (`ExecutionDrainWait`, 35 s). This passes beside the sandbox evacuation, so
+   the stop stays inside systemd's 90 s.
+2. schedd claims no Run for a node while its notice is active. The other node
+   takes queued Runs; with one node they wait, within their deadline.
+3. A restore refused because vmmd is down is repeated while the notice is
+   active. No customer code has reached the VM by then. A Run whose code started
+   is still never replayed.
+
+A crash sets no notice and still ends its Runs. A Run of the extended class
+(five minutes, off) can outlast the wait. During a rollout from an older release
+either half may be missing: an old vmmd stops after two seconds as before, and
+an old schedd keeps claiming, so the wait runs to its bound.
