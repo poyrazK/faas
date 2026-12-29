@@ -743,7 +743,8 @@ push gets its own two Checks. It passed on production on 2026-12-26 (rc.423). It
 skips while the feature is switched off (`FAAS_SANDBOX_JOB_PULL_REQUESTS`).
 `TestSandboxJobTriggers` (full tier, same fixture and switch) covers the other
 events: `push`, `matrix` (two jobs, one set up to fail), `schedule` (a slot two
-minutes away) and `pipeline_on_pull_request` (two stages, one Check). Re-run and a
+minutes away) and `pipeline_on_pull_request` (two stages, one Check; the second
+reads the event, which needs the release after rc.425). Re-run and a
 fork were checked by hand on 2026-12-26: Re-run needs GitHub's own button, and a
 fork needs a second account.
 

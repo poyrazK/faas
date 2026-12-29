@@ -113,7 +113,8 @@ func TestLaterPipelineStagesKnowTheEvent(t *testing.T) {
 	head := strings.Repeat("c", 40)
 	source := &agentstore.SandboxPipelineSource{SandboxJobPullRequestLink: agentstore.SandboxJobPullRequestLink{Branch: "main"},
 		Event: agentstore.SandboxJobEventPush, Repository: "acme/app", HeadSHA: head}
-	event := sandboxes.StageGitHubEvent(source, api.SandboxCheckoutRequest{}, api.SandboxPipelineStage{Artifact: "dist"})
+	commit, dist := api.SandboxPipelineStage{Repository: "acme/app", CommitSHA: head}, api.SandboxPipelineStage{Artifact: "dist"}
+	event := sandboxes.StageGitHubEvent(source, []api.SandboxPipelineStage{commit, dist, dist})
 	job := agentstore.SandboxJob{Request: agentstore.SandboxJobInput{WorkflowStage: &agentstore.SandboxJobStageLink{}, GitHubEvent: event}}
 	job.Request.SnapshotID = "files" // From the stage before.
 	got := sandboxes.JobCommandEnv(&job, nil)
@@ -123,15 +124,23 @@ func TestLaterPipelineStagesKnowTheEvent(t *testing.T) {
 			t.Errorf("%s=%q, want %q", name, got[name], want)
 		}
 	}
-	for name, checkout := range map[string]api.SandboxCheckoutRequest{
-		"another repository": {Repository: "acme/infra", Ref: head},
-		"another commit":     {Repository: "acme/app", Ref: strings.Repeat("d", 40)},
+	infra := api.SandboxPipelineStage{Repository: "acme/infra", CommitSHA: head}
+	reused := dist
+	reused.ReuseTTLSeconds = 60
+	for name, stages := range map[string][]api.SandboxPipelineStage{
+		"another repository":           {commit, infra},
+		"another commit":               {commit, {Repository: "acme/app", CommitSHA: strings.Repeat("d", 40)}},
+		"a saved snapshot":             {commit, {SnapshotID: "saved"}},
+		"files of another repository":  {commit, infra, dist},
+		"files of a saved snapshot":    {commit, {SnapshotID: "saved"}, dist},
+		"a result that runs may reuse": {commit, reused},
 	} {
-		if event := sandboxes.StageGitHubEvent(source, checkout, api.SandboxPipelineStage{}); event != nil {
+		if event := sandboxes.StageGitHubEvent(source, stages); event != nil {
 			t.Errorf("%s got the event %+v", name, event)
 		}
 	}
-	if sandboxes.StageGitHubEvent(source, api.SandboxCheckoutRequest{Repository: "Acme/App", Ref: head}, api.SandboxPipelineStage{}) == nil {
+	commit.Repository = "Acme/App"
+	if sandboxes.StageGitHubEvent(source, []api.SandboxPipelineStage{reused, commit}) == nil {
 		t.Error("the case of the repository's name hides the event")
 	}
 }

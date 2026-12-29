@@ -61,13 +61,19 @@ func linkGitHubEvent(link agentstore.SandboxJobPullRequestLink, name string, mer
 		Ref: "refs/pull/" + strconv.FormatInt(link.Number, 10) + "/" + kind}
 }
 
-// stageGitHubEvent describes the event that started a stage's pipeline, or
-// returns nil for a stage that must not depend on it (amendment 11): one that
-// checks out other code than the event's, and one whose result other runs may
-// reuse, since they can stand for another event.
-func stageGitHubEvent(source *agentstore.SandboxPipelineSource, checkout api.SandboxCheckoutRequest, stage api.SandboxPipelineStage) *agentstore.SandboxJobGitHubEvent {
-	own := checkout.Repository != "" && (!strings.EqualFold(checkout.Repository, source.Repository) || checkout.Ref != source.HeadSHA)
-	if own || stage.ReuseTTLSeconds > 0 {
+// stageGitHubEvent describes the event that started a pipeline to the last of
+// stages, or returns nil if that stage must not depend on it (amendment 11):
+// its files come from other code than the event's commit, or other runs may
+// reuse its result, and they can stand for another event.
+func stageGitHubEvent(source *agentstore.SandboxPipelineSource, stages []api.SandboxPipelineStage) *agentstore.SandboxJobGitHubEvent {
+	files := len(stages) - 1
+	if files < 0 || stages[files].ReuseTTLSeconds > 0 {
+		return nil
+	}
+	for files > 0 && stages[files].Artifact != "" {
+		files-- // An artifact comes from the stage before.
+	}
+	if from := stages[files]; from.CommitSHA != source.HeadSHA || !strings.EqualFold(from.Repository, source.Repository) {
 		return nil
 	}
 	event := linkGitHubEvent(source.SandboxJobPullRequestLink, source.Event, false)

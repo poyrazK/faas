@@ -529,8 +529,9 @@ condition could not work in a pipeline.
 
 - **Every stage of a run that GitHub or a schedule started gets the event** of amendment 10. A
   later stage has no checkout, so it also gets the repository and commit from the event.
-- **A stage with a source of its own gets none:** another repository, or a fixed commit. The
-  branch would not belong to its code. It keeps the variables of its own checkout.
+- **A stage whose files are not from the event's commit gets none:** another repository, another
+  commit, a saved snapshot, or an artifact of such a stage. The branch and commit would not
+  belong to its files. It keeps the variables of its own checkout, if it has one.
 - **A stage with `reuse` gets none.** Its result may serve other runs, which can stand for
   another event. Adding the event to the comparison was rejected: a test stage would then run
   again for each commit that builds the same files, which is what reuse avoids. The store

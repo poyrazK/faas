@@ -89,12 +89,27 @@ values that GitHub Actions gives them:
 
 | Variable | Example | When |
 |---|---|---|
-| `GITHUB_SHA` | `8f3c…` | Always. For a merge result it is the test merge commit |
-| `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER` | `acme/api`, `acme` | Always |
-| `GITHUB_SERVER_URL`, `GITHUB_WORKSPACE` | `https://github.com` | Always |
-| `GITHUB_EVENT_NAME` | `pull_request`, `push`, `schedule` or `workflow_dispatch` | Always, but see pipelines below |
+| `GITHUB_SHA` | `8f3c…` | Always, except in some pipeline stages. For a merge result it is the test merge commit |
+| `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER` | `acme/api`, `acme` | As `GITHUB_SHA` |
+| `GITHUB_SERVER_URL`, `GITHUB_WORKSPACE` | `https://github.com` | As `GITHUB_SHA` |
+| `GITHUB_EVENT_NAME` | `pull_request`, `push`, `schedule` or `workflow_dispatch` | As `GITHUB_SHA`, but see the pipeline stages below |
 | `GITHUB_REF`, `GITHUB_REF_NAME` | `refs/heads/main`, `main` | Runs from a trigger, or by hand with a full `--ref` |
 | `GITHUB_BASE_REF` | `main` | Pull requests |
+
+`GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
+matrix variable or a secret of the same name replaces the value.
+
+In a [pipeline](#run-a-pipeline) that GitHub or a schedule starts, every stage that works
+on the commit has these variables, also a later one that only gets its files. A deploy
+stage can therefore check for `push` and `main`. These stages do not know the event:
+
+- A stage whose files come from another repository, another commit or a saved snapshot.
+- A stage that sets [`reuse`](#run-a-pipeline), because its result can serve runs of
+  other events.
+- Every stage of a pipeline that you start yourself.
+
+Such a stage still has `GITHUB_SHA` and the repository when it checks out a commit
+itself. When it only gets files from the stage before, it has none of the variables.
 
 `GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
 matrix variable or a secret of the same name replaces the value.
@@ -244,8 +259,11 @@ gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflo
 - A pull request's run is never the baseline of a later run's filters or
   regression gate.
 - **Re-run** starts the whole pipeline again.
-- No stage's definition may use secrets. A trigger with `--workflow` takes no
-  `--matrix`.
+- A stage may set `"reuse": {"enabled": true, "ttl": "24h"}` in the workflow. When the
+  same revision of the definition already passed on the same commit or files, in this
+  run or another one of the app, Gregale takes that result and starts no sandbox. A
+  result serves for an hour, or for `ttl`, up to 24 hours. The definition needs a
+  `template` and the network mode `none`, and no cache.
 
 ## Read the result
 

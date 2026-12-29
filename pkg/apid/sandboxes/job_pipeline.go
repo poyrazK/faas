@@ -231,9 +231,10 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	}
 	var locked api.SandboxPipelineStage
 	var predecessor string
+	var upTo []api.SandboxPipelineStage // The stage and those before it.
 	for i, item := range plan.Check.Stages {
 		if item.Name == stage.StepName {
-			locked = item
+			locked, upTo = item, plan.Check.Stages[:i+1]
 			if i > 0 {
 				predecessor = plan.Check.Stages[i-1].Name
 			}
@@ -342,7 +343,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		if from.Number > 0 || req.Ref == from.HeadSHA {
 			input.PullRequest = &from.SandboxJobPullRequestLink
 		}
-		input.GitHubEvent = stageGitHubEvent(from, req.SandboxCheckoutRequest, locked)
+		input.GitHubEvent = stageGitHubEvent(from, upTo)
 	}
 	_, err = h.admitJob(r, acct, stage.Key(), input)
 	if err == nil || errors.Is(err, agentstore.ErrWorkflowStageInactive) || errors.Is(err, agentstore.ErrSandboxPipelineWaiting) {
