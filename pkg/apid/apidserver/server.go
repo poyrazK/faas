@@ -79,6 +79,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/agenttelemetry"
+	"github.com/onebox-faas/faas/pkg/apid/agenttraces"
 	"github.com/onebox-faas/faas/pkg/apid/dashboards"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/apid/gregalemodels"
@@ -190,6 +191,9 @@ type server struct {
 	// agentTelemetry sends finished agent runs to accounts' OpenTelemetry
 	// endpoints (ADR-20261222121500 amendment 4).
 	agentTelemetry *agenttelemetry.Handler
+	// agentTraces holds traces of agents that run outside Gregale
+	// (ADR-20261228150000).
+	agentTraces *agenttraces.Handler
 	// sandboxRegistrySealer has secretd seal a project's registry
 	// credentials for Docker sessions (ADR-20261207161113 §12), over the
 	// same connection; nil refuses them.
@@ -4747,6 +4751,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{agent}/adoption", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.adoptAgent))))
 	// ADR-20261222121500 amendment 4. Writing takes the scope of secret groups:
 	// the caller picks where a secret is sent.
+	// Traces of agents that run outside Gregale (ADR-20261228150000). The
+	// intake asks for no MFA, as other telemetry pushes: exporters are programs.
+	mux.HandleFunc("POST /v1/agent-traces/v1/traces", s.authLimited(s.requireScope(api.ScopesTracesWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).Ingest))))
+	mux.HandleFunc("GET /v1/agent-traces", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).List)))))
+	mux.HandleFunc("GET /v1/agent-traces/{trace}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).Get)))))
+	mux.HandleFunc("GET /v1/agent-traces/{trace}/spans/{span}/content", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).GetContent)))))
+	mux.HandleFunc("DELETE /v1/agent-traces/{trace}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).Delete)))))
+	mux.HandleFunc("GET /v1/agent-trace-stats", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).Stats)))))
+	mux.HandleFunc("GET /v1/agent-trace-settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).GetSettings)))))
+	mux.HandleFunc("PATCH /v1/agent-trace-settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).UpdateSettings)))))
 	mux.HandleFunc("GET /v1/agent-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).List)))))
 	mux.HandleFunc("POST /v1/agent-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.idempotent(s.agentTelemetryRoute((*agenttelemetry.Handler).Create))))))
 	mux.HandleFunc("PATCH /v1/agent-telemetry/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.agentTelemetryRoute((*agenttelemetry.Handler).Update)))))
@@ -4798,6 +4812,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("OPTIONS /v1/agent-chat/stop", agents.ChatPreflight)
 	mux.HandleFunc("GET /v1/agent-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRuns))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRun))))
+	// ADR-20261222121500 amendment 7: scores. A visitor's token authorizes
+	// /v1/agent-score.
+	mux.HandleFunc("GET /v1/agent-runs/{id}/scores", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentScore((*agents.Handler).ListScores)))))
+	mux.HandleFunc("PUT /v1/agent-runs/{id}/scores/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScore((*agents.Handler).PutScore)))))
+	mux.HandleFunc("DELETE /v1/agent-runs/{id}/scores/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScore((*agents.Handler).DeleteScore)))))
+	mux.HandleFunc("POST /v1/agent-runs/{id}/score-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScore((*agents.Handler).CreateScoreToken)))))
+	mux.HandleFunc("DELETE /v1/agent-runs/{id}/score-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScore((*agents.Handler).RevokeScoreTokens)))))
+	mux.Handle("GET /v1/agent-score", s.visitorScore((*agents.Handler).GetVisitorScore))
+	mux.Handle("PUT /v1/agent-score", s.visitorScore((*agents.Handler).PutVisitorScore))
+	mux.HandleFunc("OPTIONS /v1/agent-score", agents.VisitorScorePreflight)
 	mux.HandleFunc("GET /v1/agent-runs/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunEvents))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}/events/{seq}/content", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRunEventContent))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}/inputs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRunInputs))))

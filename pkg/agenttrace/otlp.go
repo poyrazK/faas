@@ -41,7 +41,13 @@ type otlpSpan struct {
 	Start      string     `json:"startTimeUnixNano"`
 	End        string     `json:"endTimeUnixNano"`
 	Attributes []otlpAttr `json:"attributes"`
+	Links      []otlpLink `json:"links,omitempty"`
 	Status     otlpStatus `json:"status"`
+}
+
+type otlpLink struct {
+	TraceID string `json:"traceId"`
+	SpanID  string `json:"spanId"`
 }
 
 type otlpStatus struct {
@@ -78,6 +84,9 @@ func OTLP(service string, spans []Span) ([]byte, error) {
 		}
 		if s.Failed {
 			span.Status = otlpStatus{Code: otlpStatusError, Message: s.Message}
+		}
+		if s.LinkTraceID != "" {
+			span.Links = []otlpLink{{TraceID: s.LinkTraceID, SpanID: s.LinkSpanID}}
 		}
 		out = append(out, span)
 	}

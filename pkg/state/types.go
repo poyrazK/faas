@@ -4234,6 +4234,11 @@ const (
 	// last successful run (ADR-20261225110748): a schedule that stopped
 	// firing, is always skipped or whose runs fail.
 	AlertMetricAgentMissedRuns AlertMetric = "agent_missed_runs"
+	// AlertMetricAgentRunLoops counts hosted agent runs that kept repeating
+	// the same tool calls, and AlertMetricAgentRunSpend is what agents' runs
+	// spent on models, in dollars (ADR-20261222121500 amendment 5).
+	AlertMetricAgentRunLoops AlertMetric = "agent_run_loops"
+	AlertMetricAgentRunSpend AlertMetric = "agent_run_spend_usd"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
@@ -4498,7 +4503,7 @@ type AlertRule struct {
 	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
 	// counts every job or cron.
 	JobName, CronID string
-	// AgentName narrows an agent_run_failures or agent_missed_runs rule to
+	// AgentName narrows an agent metric's rule (api.IsAgentAlertMetric) to
 	// one hosted agent (ADR-20261225110748). Empty watches every agent.
 	AgentName           string
 	SLOID               string      // set only for the ADR-747 SLO metrics

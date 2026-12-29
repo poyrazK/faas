@@ -28,6 +28,7 @@ export type { AccountRateLimitsResponse } from './models/AccountRateLimitsRespon
 export type { AccountReleaseWebhookResponse } from './models/AccountReleaseWebhookResponse.js';
 export type { AccountResponse } from './models/AccountResponse.js';
 export type { AccountSLOResponse } from './models/AccountSLOResponse.js';
+export type { AccountTraceAgentRun } from './models/AccountTraceAgentRun.js';
 export type { AccountTraceInvocation } from './models/AccountTraceInvocation.js';
 export type { AccountTraceLookupError } from './models/AccountTraceLookupError.js';
 export type { AccountTraceLookupResponse } from './models/AccountTraceLookupResponse.js';
