@@ -146,7 +146,7 @@ func billingPortalWithheld(ctx context.Context) bool {
 // agent to hand that step to a person.
 func (s *server) attachBillingPortal(ctx context.Context, problem *api.Problem, acct state.Account) {
 	if billingPortalWithheld(ctx) {
-		problem.WithHint("Ask the account's owner to update the payment method in the billing portal (gregale billing portal), then repeat the same request. An agent cannot open the portal.")
+		_ = problem.WithHint("Ask the account's owner to update the payment method in the billing portal (gregale billing portal), then repeat the same request. An agent cannot open the portal.")
 		return
 	}
 	problem.BillingPortalURL = s.billingPortalURLForProvider(ctx, acct)
