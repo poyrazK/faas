@@ -4,7 +4,8 @@ package main
 // (ADR-20261227143703). Claude Code keeps one append-only JSON Lines file
 // per conversation, in a directory named after the project's path. The
 // format is not a public interface: this reads only where lines end, the
-// file's name and the last prompt, and never writes a local file.
+// file's name and the last prompt, and never writes a local file. Bringing
+// one back is in commands_sandbox_handoff_return.go.
 
 import (
 	"bytes"
@@ -239,9 +240,8 @@ func openSentClaudeConversation(record sandboxHandoffRecord) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	hash := sha256.New()
-	n, err := io.Copy(hash, io.NewSectionReader(f, 0, record.Bytes))
-	if err == nil && (n == 0 || n != record.Bytes || hex.EncodeToString(hash.Sum(nil)) != record.SHA256) {
+	begins, err := beginsWithSent(f, record)
+	if err == nil && !begins {
 		err = fmt.Errorf("%s no longer holds what was sent", record.File)
 	}
 	if err != nil {
@@ -249,6 +249,14 @@ func openSentClaudeConversation(record sandboxHandoffRecord) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+// beginsWithSent reports whether f still begins with the bytes both sides
+// had when the conversation was last sent or brought back.
+func beginsWithSent(f io.ReaderAt, record sandboxHandoffRecord) (bool, error) {
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.NewSectionReader(f, 0, record.Bytes))
+	return n > 0 && n == record.Bytes && hex.EncodeToString(hash.Sum(nil)) == record.SHA256, err
 }
 
 // sandboxHasClaudeConversation reports whether the sandbox still has the
@@ -314,10 +322,18 @@ func (p *sandboxHandoffParts) flush() error {
 // sendPart retries: a part has a name of its own, so sending it again only
 // replaces it.
 func (p *sandboxHandoffParts) sendPart(data []byte) error {
+	err := trySandboxHandoffPart(func() error { return p.send(p.sent, data) })
+	if err == nil {
+		p.sent++
+	}
+	return err
+}
+
+// trySandboxHandoffPart moves one part, again when that may help.
+func trySandboxHandoffPart(move func() error) error {
 	var err error
 	for range sandboxHandoffPartTries {
-		if err = p.send(p.sent, data); err == nil {
-			p.sent++
+		if err = move(); err == nil {
 			return nil
 		}
 		var apiErr *api.APIError

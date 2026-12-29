@@ -15,6 +15,14 @@ export type AITaskRolloutReview = {
   open_calls: number;
   control_fallback_percent: number;
   candidate_fallback_percent: number;
+  /**
+   * Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left out of the report; above that they stay in it and block a promotion with incomplete_spend.
+   */
+  control_lost_tasks?: number;
+  /**
+   * The same count for the candidate.
+   */
+  candidate_lost_tasks?: number;
   targets: Array<{
     arm: string;
     integration_id: string;
