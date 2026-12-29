@@ -44,6 +44,9 @@ var sandboxSyncCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 type sandboxSyncGit struct {
 	// Fetched is the commit the sandbox fetched from origin.
 	Fetched string `json:"fetched,omitempty"`
+	// Sent is the commit a handoff sent because the sandbox could not
+	// fetch from origin.
+	Sent string `json:"sent,omitempty"`
 	// Head is the commit the sandbox's HEAD was moved to, Branch its branch.
 	Head   string `json:"head,omitempty"`
 	Branch string `json:"branch,omitempty"`
