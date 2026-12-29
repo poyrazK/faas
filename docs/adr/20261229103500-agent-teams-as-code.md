@@ -1,6 +1,6 @@
 # ADR-20261229103500 · Agent teams in gregale.yaml
 
-- **Status:** proposed (owner decisions D1–D4 below, 2026-12-29)
+- **Status:** accepted; slices 1 and 2 built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
 - **Related:** [ADR-20261225073835](20261225073835-mission-tasks-for-any-agent.md)
   (mission tasks), [ADR-20261223120000](20261223120000-agents-as-code.md)
   (agents as code), [ADR-20261224190100](20261224190100-agent-run-results.md)
@@ -208,6 +208,28 @@ Limits live in `pkg/api/limits.go`: teams per manifest, members, tasks, added
 tasks, rounds, triggers and open missions per team. apid is the only writer of
 the new tables; schedd starts a triggered mission through the agents store, as
 it admits agent runs today. New tables are left out of environment clones.
+
+### As built in slices 1 and 2
+
+- `outside`, `triggers` and `deliver` are still unknown keys, so a file that
+  uses them is refused instead of half understood.
+- A team with several last tasks needs `result`. When the one last task is a
+  check, the team's result is the work it checks.
+- A task that plans can't be reviewed, because its tasks start before a check
+  could send it back. A check can't plan and can't be checked.
+- A planner that already added tasks can't be reopened: they would stay
+  next to the second plan's.
+- A mission that an API key starts is untrusted input, as a pull request's is.
+  A signed-in person's start is trusted.
+- An `Idempotency-Key` belongs to one team of one app. With other inputs, title
+  or a higher budget it is refused. Starting the same team again without it
+  always makes a new mission.
+- A person is told once per cause: a question (including a check that used up
+  its rounds), a ready task whose agent can't start, and a failed or cancelled
+  task that leaves nothing that can go on. The message names the task but
+  leaves out what an agent wrote.
+- Starting needs the organization role that may deploy the app. Reading the
+  app's teams needs the role that may read it.
 
 ## Consequences
 

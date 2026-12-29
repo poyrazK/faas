@@ -232,6 +232,9 @@ func TestTeamMission(t *testing.T) {
 	f.end(t, f.next(t, "reviewer")[0], `{"approved":false,"why":"still short"}`)
 	f.next(t)
 	f.wantStates(t, "done done blocked done done")
+	// The program that started a team must not buy itself more rounds.
+	f.sql(t, `UPDATE agent_mission_participants SET kind='key', key_principal=$2 WHERE mission_id=$1 AND account_id=$3 AND kind='person'`, f.mission, script.key.RunsPrincipalID, callbackAccount)
+	f.change(t, script, 3, "answer", api.ChangeAgentMissionTaskRequest{Text: "try again"}, 403)
 	f.change(t, owner, 3, "answer", api.ChangeAgentMissionTaskRequest{Text: "add a summary"}, 200)
 	write = f.next(t, "writer")[0]
 	if !strings.Contains(write.prompt, "add a summary") {

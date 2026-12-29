@@ -877,6 +877,10 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 			}
 		}
 		if awaitsDecision(r) {
+			// Each answer buys another round, so an agent can't give it.
+			if !t.a.Person {
+				return ErrMissionPeopleOnly
+			}
 			return t.answerCheck(ctx, r, in.Text)
 		}
 		_, err := t.setState(ctx, r.Number, taskChange{state: TaskReady, kind: TaskAnswer, body: in.Text, by: by})
