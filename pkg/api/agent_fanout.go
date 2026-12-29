@@ -13,6 +13,9 @@ const (
 	AgentFanoutPickFirst = "first"
 	// AgentFanoutPickJudge has one more run compare the candidates.
 	AgentFanoutPickJudge = "judge"
+	// AgentFanoutPickEscalate runs one candidate at a time and starts the
+	// next only when the one before did not pass; the one that passes wins.
+	AgentFanoutPickEscalate = "escalate"
 	// AgentFanoutPickedOnly is reported when one candidate passed, so there
 	// was nothing to compare. It cannot be asked for.
 	AgentFanoutPickedOnly = "only"
@@ -54,15 +57,20 @@ const (
 	AgentFanoutJudgeRun  = "judge"
 )
 
-// Verdicts on a candidate.
+// Verdicts on a candidate. A stopped one could no longer win: under
+// cheapest, it had already spent more than one that passed.
 const (
-	AgentFanoutPassed = "passed"
-	AgentFanoutFailed = "failed"
+	AgentFanoutPassed  = "passed"
+	AgentFanoutFailed  = "failed"
+	AgentFanoutStopped = "stopped"
 )
 
 // AgentRunFanout is the state of a run that fans out.
 type AgentRunFanout struct {
-	Pick               string                    `json:"pick"`
+	Pick string `json:"pick"`
+	// Count is how many candidates it may run. Under escalate, Candidates
+	// lists only those that were started.
+	Count              int                       `json:"count,omitempty"`
 	AIBudgetMillicents int64                     `json:"ai_budget_millicents,omitempty"`
 	Candidates         []AgentRunFanoutCandidate `json:"candidates"`
 	JudgeRunID         string                    `json:"judge_run_id,omitempty"`

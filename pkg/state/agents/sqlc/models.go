@@ -1176,6 +1176,14 @@ type AgentRun struct {
 	CustomerStarted             bool
 }
 
+type AgentRunAiReservation struct {
+	LeaseID            string
+	RunID              pgtype.UUID
+	ReservedMillicents int64
+	ExpiresAt          pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+}
+
 type AgentRunAiSpend struct {
 	RunID           pgtype.UUID
 	AccountID       pgtype.UUID
