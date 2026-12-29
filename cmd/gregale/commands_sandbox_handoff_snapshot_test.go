@@ -1,7 +1,9 @@
 package main_test
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,11 +91,17 @@ func TestSandboxHandoffCommitStaysHere(t *testing.T) {
 			if said := r.stderr.String(); !strings.Contains(said, tc.says) || !strings.Contains(said, "will not come back") {
 				t.Errorf("said %s", said)
 			}
-			if got, _ := filepath.Glob(filepath.Join(r.app, "*")); len(got) != 4 { // a.txt b.txt src u.txt
-				t.Errorf("the sandbox has %v", got)
+			entries, err := os.ReadDir(r.app)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got, _ := filepath.Glob(filepath.Join(r.app, ".git")); got != nil {
-				t.Error("the sandbox has a repository")
+			var got []string
+			for _, e := range entries {
+				got = append(got, e.Name())
+			}
+			// The files, without .git and the ignored kept.log and debug.log.
+			if want := []string{".gitignore", "a.txt", "b.txt", "src", "u.txt"}; !slices.Equal(got, want) {
+				t.Errorf("the sandbox has %v, want %v", got, want)
 			}
 		})
 	}
