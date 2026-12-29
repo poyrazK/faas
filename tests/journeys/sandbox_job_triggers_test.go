@@ -85,7 +85,8 @@ func (j *sandboxJobTriggersJourney) schedule(t *testing.T) {
 }
 
 // pullRequestPipeline runs a two-stage pipeline on a pull request: the first
-// stage checks the commit out, the second reads the file it hands over.
+// stage checks the commit out, the second reads the file it hands over and
+// knows the event (amendment 11).
 func (j *sandboxJobTriggersJourney) pullRequestPipeline(t *testing.T) {
 	slug, _ := j.tg.sharedProbe(t) // A workflow is published only on a deployed app.
 	appID := str(object(t, j.tg.ok(t, time.Minute, "app", "get", slug, "--json").stdout), "id")
@@ -96,7 +97,7 @@ func (j *sandboxJobTriggersJourney) pullRequestPipeline(t *testing.T) {
 	})
 	j.setDefinitionFile(t, verify, map[string]any{
 		"workflow": map[string]any{"app_id": appID, "artifact": "dist"},
-		"command":  []string{"grep", "-q", "pipeline-" + j.tg.runID, "version.txt"},
+		"command":  []string{"sh", "-ec", `grep -q "pipeline-` + j.tg.runID + `" version.txt; test "$GITHUB_EVENT_NAME" = pull_request; test "$GITHUB_BASE_REF" = "` + j.branch + `-base"`},
 	})
 	j.applyWorkflow(t, slug, workflow, []map[string]any{
 		{"name": "build", "sandbox": map[string]any{"definition": build}},
