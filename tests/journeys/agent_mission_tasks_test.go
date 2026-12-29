@@ -37,18 +37,25 @@ const missionReviewScript = `
 import json, os, sys
 os.makedirs("/work/output", exist_ok=True)
 with open("/work/output/result.json", "w") as f:
-    json.dump({"approved": "e2e-pull-42" in sys.argv[1]}, f)
+    patch = open("/input/repo/files/1/e2e.patch").read()
+    json.dump({"approved": "e2e-pull-42" in sys.argv[1] and "e2e-patch-9" in patch}, f)
+with open("/work/output/review.md", "w") as f:
+    f.write("e2e-review-3")
 `
 
 // missionFixScript is the command of the outside agent's 'task run': $1 is
 // the CLI and $2 a folder. It keeps the prompt, tries a result that breaks
-// the task's schema, then settles the task with a good one and its cost.
+// the task's schema and one without the file the task asks for, then attaches
+// the file and settles the task with a good result and its cost.
 const missionFixScript = `
 set -eu
 cat > "$2/prompt.md"
 echo '{"wrong": true}' > "$2/bad.json"
 echo '{"pull_request": "e2e-pull-42"}' > "$2/good.json"
 if "$1" agent mission task complete --result "$2/bad.json" >/dev/null 2> "$2/refusal.txt"; then exit 7; fi
+if "$1" agent mission task complete --result "$2/good.json" >/dev/null 2> "$2/no-file.txt"; then exit 8; fi
+echo 'e2e-patch-9' > "$2/e2e.patch"
+"$1" agent mission task attach "$2/e2e.patch" >/dev/null
 "$1" agent mission task renew --message "Found the cause" >/dev/null
 "$1" agent mission task complete --result "$2/good.json" --cost-usd 0.25 >/dev/null
 `
@@ -58,6 +65,7 @@ const missionPlanFile = `tasks:
     title: Fix the login test
     brief: "Marker e2e-brief-7."
     labels: [role=fix]
+    output_files: [e2e.patch]
     result_schema:
       type: object
       required: [pull_request]
@@ -95,6 +103,7 @@ func TestMissionTasks(t *testing.T) {
 	s.step("plan_tasks", j.planTasks)
 	s.step("agent_key_needs_invitation", j.keyNeedsInvitation(t))
 	s.step("command_works_on_a_task", j.commandWorks)
+	s.check("files_are_shared", j.filesAreShared)
 	s.check("question_and_answer", j.questionAndAnswer)
 	s.check("hosted_agent_reviews", j.hostedAgentReviews)
 	s.check("feed_tells_the_story", j.feed)
@@ -103,6 +112,7 @@ func TestMissionTasks(t *testing.T) {
 	s.check("budget_stops_model_calls", j.budgetStopsCalls)
 	s.step("raise_continues", j.raiseContinues)
 	s.step("cancel_ends_the_work", j.cancelEnds)
+	s.check("watch_ends_with_the_mission", j.watchEnds)
 }
 
 func (j *missionTasksJourney) owner(t *testing.T, args ...string) map[string]any {
@@ -184,7 +194,7 @@ func (j *missionTasksJourney) commandWorks(t *testing.T) {
 	if res.exit != 0 {
 		t.Fatalf("task run: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 2000)))
 	}
-	for file, want := range map[string]string{"prompt.md": "e2e-brief-7", "refusal.txt": "mission_task_result_invalid"} {
+	for file, want := range map[string]string{"prompt.md": "e2e-brief-7", "refusal.txt": "mission_task_result_invalid", "no-file.txt": "e2e.patch"} {
 		if raw, err := os.ReadFile(filepath.Join(dir, file)); err != nil || !strings.Contains(string(raw), want) {
 			t.Errorf("%s lacks %q: %v: %s", file, want, err, tail(string(raw), 800))
 		}
@@ -210,6 +220,30 @@ func (j *missionTasksJourney) create(t *testing.T, title, label string) int {
 		t.Fatalf("task create answered %s", compact(doc))
 	}
 	return n
+}
+
+// download is a file of a task as the person gets it.
+func (j *missionTasksJourney) download(t *testing.T, number int, name string) string {
+	t.Helper()
+	dir := t.TempDir()
+	j.owner(t, "task", "download", j.id, strconv.Itoa(number), name, "--dir", dir)
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func (j *missionTasksJourney) filesAreShared(t *testing.T) {
+	if got := strings.TrimSpace(j.download(t, 1, "e2e.patch")); got != "e2e-patch-9" {
+		t.Fatalf("downloaded %q", got)
+	}
+	if res := j.agent(t, "task", "detach", j.id, "1", "e2e.patch"); res.exit == 0 {
+		t.Fatal("an agent changed the files of a finished task")
+	}
+	if got := j.task(t, 2); !strings.Contains(compact(got), "e2e.patch") {
+		t.Fatalf("the next task does not list the file: %s", compact(got))
+	}
 }
 
 func (j *missionTasksJourney) questionAndAnswer(t *testing.T) {
@@ -258,6 +292,9 @@ func (j *missionTasksJourney) hostedAgentReviews(t *testing.T) {
 	claims := asList(field(review, "claims"))
 	if str(review, "state") != "done" || str(review, "result.approved") != "true" || len(claims) == 0 || str(claims[len(claims)-1], "run_id") == "" {
 		t.Fatalf("review = %s, want done by a run that saw the fix's result", compact(review))
+	}
+	if got := j.download(t, 2, "review.md"); got != "e2e-review-3" {
+		t.Errorf("the run's output file on the task = %q", got)
 	}
 	j.owner(t, "revoke", j.id, "reviewer")
 }
@@ -364,5 +401,13 @@ func (j *missionTasksJourney) cancelEnds(t *testing.T) {
 	}
 	if j.modelsStop {
 		j.waitCall(t, "tagged calls refused after the cancel", "403", "mission_closed")
+	}
+}
+
+// watchEnds: watching a cancelled mission prints it and exits 1 at once.
+func (j *missionTasksJourney) watchEnds(t *testing.T) {
+	res := j.tg.run(t, time.Minute, "agent", "mission", "watch", j.id)
+	if text := string(res.stdout); res.exit != 1 || !strings.Contains(text, `"cancelled"`) {
+		t.Fatalf("watch: exit %d: %s", res.exit, tail(text, 1000))
 	}
 }

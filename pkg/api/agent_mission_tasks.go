@@ -5,8 +5,10 @@ package api
 // agent_mission_tasks flag, so these routes stay out of the public OpenAPI
 // spec, like the other mission routes.
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -80,6 +82,9 @@ type AgentMissionTaskInput struct {
 	Needs        []string        `json:"needs,omitempty" yaml:"needs"`
 	Assignee     string          `json:"assignee,omitempty" yaml:"assignee"`
 	ResultSchema json.RawMessage `json:"result_schema,omitempty" yaml:"-"`
+	// OutputFiles names files that must be on the task before it can be
+	// completed.
+	OutputFiles []string `json:"output_files,omitempty" yaml:"output_files"`
 }
 
 // CreateAgentMissionTasksRequest creates every task or none.
@@ -151,6 +156,7 @@ type AgentMissionTask struct {
 	Needs        []int           `json:"needs"`
 	Assignee     string          `json:"assignee,omitempty"`
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	OutputFiles  []string        `json:"output_files,omitempty"`
 	State        string          `json:"state"`
 	CreatedBy    string          `json:"created_by"`
 	CreatedAt    time.Time       `json:"created_at"`
@@ -190,18 +196,42 @@ type AgentMissionTaskClaim struct {
 	ReportedMillicents *int64 `json:"reported_millicents,omitempty"`
 }
 
+// AgentMissionFile is a file on a task. A person or an agent wrote its name
+// and contents.
+type AgentMissionFile struct {
+	Task       int       `json:"task"`
+	Name       string    `json:"name"`
+	Bytes      int64     `json:"bytes"`
+	SHA256     string    `json:"sha256"`
+	Author     string    `json:"author"`
+	AuthorKind string    `json:"author_kind"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
 // AgentMissionTaskDetail is a task with its claims and the results of the tasks
-// it needed.
+// it needed. Files are its own and those of the tasks it needed.
 type AgentMissionTaskDetail struct {
 	AgentMissionTask
 	Claims      []AgentMissionTaskClaim `json:"claims"`
 	NeedResults []AgentMissionTask      `json:"need_results"`
+	Files       []AgentMissionFile      `json:"files"`
 }
 
 // AgentMissionTaskHold is a new claim. Token is shown once.
 type AgentMissionTaskHold struct {
 	Task  AgentMissionTaskDetail `json:"task"`
 	Token string                 `json:"token"`
+}
+
+// FileSizeText writes a file's size for people.
+func FileSizeText(n int64) string {
+	switch {
+	case n < 1<<10:
+		return fmt.Sprintf("%d bytes", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
 func missionPath(id string, parts ...string) string {
@@ -294,6 +324,64 @@ func (c *Client) RedactAgentMissionTaskMessage(ctx context.Context, id string, n
 	var out AgentMissionTaskMessage
 	return out, c.do(ctx, http.MethodDelete, missionPath(id, "tasks", strconv.Itoa(number), "messages", strconv.FormatInt(seq, 10)), nil, &out)
 }
+
+func missionFilePath(id string, number int, name string) string {
+	return missionPath(id, "tasks", strconv.Itoa(number), "files", name)
+}
+
+// AttachAgentMissionFile puts a file on a task. The same name replaces the
+// file that is there.
+func (c *Client) AttachAgentMissionFile(ctx context.Context, id string, number int, name, as string, content []byte) (AgentMissionFile, error) {
+	var out AgentMissionFile
+	path := missionFilePath(id, number, name)
+	if as != "" {
+		path += "?as=" + url.QueryEscape(as)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, bytes.NewReader(content))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	client := *c.uploadHTTP()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return out, c.doReq(&client, req, &out)
+}
+
+// DownloadAgentMissionFile reads a task's file.
+func (c *Client) DownloadAgentMissionFile(ctx context.Context, id string, number int, name string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+missionFilePath(id, number, name), nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.uploadHTTP().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach the API: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := readBoundedResponse(resp, AgentArtifactMaxBytes)
+	if err == nil && resp.StatusCode != http.StatusOK {
+		err = apiErrorFromResponse(resp, data)
+	}
+	return data, err
+}
+
+func (c *Client) RemoveAgentMissionFile(ctx context.Context, id string, number int, name, as string) error {
+	path := missionFilePath(id, number, name)
+	if as != "" {
+		path += "?as=" + url.QueryEscape(as)
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// AgentMissionFeedLatest is the cursor of the feed's end: only what happens
+// next follows it.
+const AgentMissionFeedLatest = "latest"
 
 // GetAgentMissionFeed reads what happened after a cursor, waiting up to
 // waitSeconds for something new.

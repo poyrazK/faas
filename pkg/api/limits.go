@@ -15507,6 +15507,25 @@ const (
 	AgentMissionTaskMaxLease        = 3600 // seconds
 	AgentMissionTaskPageSize        = 100
 	AgentMissionFeedMaxWaitSeconds  = 25
+	// Files on tasks (slice 4), each at most AgentArtifactMaxBytes with a name
+	// of at most AgentArtifactMaxNameBytes, kept as long as the mission. An
+	// upload that has not finished after AgentMissionFileUploadSeconds is
+	// removed. A worker's run gets at most AgentMissionRunFilesMaxBytes of its
+	// task's files and of the files of the tasks it needed.
+	AgentMissionFilesPerTask         = 16
+	AgentMissionFilesMaxBytes        = 256 << 20
+	AgentMissionFilesAccountMaxBytes = 2 << 30
+	AgentMissionFileUploadSeconds    = 600
+	AgentMissionFileSweepBatch       = 100
+	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// What the mission page shows of a mission.
+	AgentMissionPageTasksMax    = 500
+	AgentMissionPageMessagesMax = 30
+	// AgentMissionPageRequestsPerMinute is per address: an open page loads 4
+	// times a minute, and a whole office can share one address.
+	AgentMissionPageRequestsPerMinute = 300
+	// An MCP tool call carries at most this much of a file.
+	AgentMissionFileInlineMaxBytes = 64 << 10
 	// The feed shows a mission event once it is this old, so one that
 	// commits late is never skipped.
 	AgentMissionFeedSettleSeconds = 2
@@ -25949,10 +25968,12 @@ const (
 	AIDevelopmentPilotMaxRequestBytes = 4 << 10
 	AIDevelopmentPilotMaxOutputTokens = 256
 	// Task canaries: launches per app in any 30 days, logical calls per
-	// task, and an outcome report's size.
+	// task, an outcome report's size, and the largest share of an arm's
+	// tasks a review may leave out because their gateway host died.
 	AITaskRolloutsPerApp  = 20
 	AITaskMaxCallsPerTask = 64
 	AITaskOutcomeMaxBytes = 1024
+	AITaskMaxLostPercent  = 2
 )
 
 // SandboxToolTimeoutMaxSec is the longest timeout_sec a version with
