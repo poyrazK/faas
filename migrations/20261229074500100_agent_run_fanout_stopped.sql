@@ -7,8 +7,16 @@
 -- replaces agent_run_fanout_members_verdict_check: 20261229074500200 validates
 -- it and 20261229074500300 drops the old one.
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE agent_run_fanout_members ADD CONSTRAINT agent_run_fanout_members_verdict_values_check
-    CHECK (verdict IN ('passed', 'failed', 'stopped')) NOT VALID;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'agent_run_fanout_members'::regclass AND conname = 'agent_run_fanout_members_verdict_values_check') THEN
+        ALTER TABLE agent_run_fanout_members ADD CONSTRAINT agent_run_fanout_members_verdict_values_check
+            CHECK (verdict IN ('passed', 'failed', 'stopped')) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
