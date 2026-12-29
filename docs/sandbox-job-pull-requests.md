@@ -247,6 +247,8 @@ gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflo
 - A pull request's run is never the baseline of a later run's filters or
   regression gate.
 - **Re-run** starts the whole pipeline again.
+- No stage's definition may use secrets. A trigger with `--workflow` takes no
+  `--matrix`.
 - A stage may set `"reuse": {"enabled": true, "ttl": "24h"}` in the workflow. When the
   same revision of the definition already passed on the same commit or files, in this
   run or another one of the app, Gregale takes that result and starts no sandbox. A
