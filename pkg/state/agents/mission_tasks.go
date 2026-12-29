@@ -878,7 +878,7 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 		}
 		if awaitsDecision(r) {
 			// Each answer buys another round, so an agent can't give it.
-			if !t.a.Person {
+			if !t.decides() {
 				return ErrMissionPeopleOnly
 			}
 			return t.answerCheck(ctx, r, in.Text)
@@ -890,6 +890,9 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 			return wrong("done, failed or cancelled")
 		}
 		if err := t.reopenable(ctx, r); err != nil {
+			return err
+		}
+		if err := t.recheck(ctx, r); err != nil {
 			return err
 		}
 		unmet, err := t.s.q.AgentMissionUnmetNeeds(ctx, t.tx, sqlc.AgentMissionUnmetNeedsParams{MissionID: t.m.ID, Needs: r.Needs, Plans: r.NeedsPlans})
@@ -904,17 +907,24 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 		return err
 	}
 	if in.Action == TaskDoAccept {
-		if !t.a.Person {
+		if !t.decides() {
 			return ErrMissionPeopleOnly
 		}
 		if !awaitsDecision(r) {
 			return fmt.Errorf("%w: only a check that asks for a decision can be accepted", ErrTaskState)
+		}
+		if _, err := t.checkedWork(ctx, r); err != nil {
+			return err
 		}
 		_, err := t.setState(ctx, r.Number, taskChange{state: TaskDone, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by})
 		return err
 	}
 	if r.FinishedAt.Valid {
 		return wrong("open")
+	}
+	// Without its check a team would finish with work nobody approved.
+	if r.Reviews.Valid && !t.decides() {
+		return ErrMissionPeopleOnly
 	}
 	return t.endClaim(ctx, r, "cancelled", taskChange{state: TaskCancelled, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by})
 }

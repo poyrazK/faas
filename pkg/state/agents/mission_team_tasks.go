@@ -88,6 +88,9 @@ func (t *missionTx) addPlanned(ctx context.Context, r sqlc.AgentMissionTask, res
 		if !slices.Contains(plan.Agents, p.Agent) {
 			return bad("task %d: agent must be one of %s", i+1, strings.Join(plan.Agents, ", "))
 		}
+		if t.acc.find(func(o sqlc.AgentMissionParticipant) bool { return o.Name == p.Agent }) == nil {
+			return bad("task %d: %s no longer takes part in this mission", i+1, p.Agent)
+		}
 		in = append(in, MissionTaskInput{Key: p.Key, Title: p.Title, Brief: p.Brief, Needs: p.Needs, Assignee: p.Agent})
 	}
 	keys, err := planKeys(in)
@@ -111,10 +114,10 @@ func (t *missionTx) addPlanned(ctx context.Context, r sqlc.AgentMissionTask, res
 	}
 	first := t.m.Tasks + 1
 	for i, item := range in {
-		if _, err := t.create(ctx, item, first, keys, teamTask{addedBy: r.Number}); errors.Is(err, ErrMissionInput) {
-			return bad("task %d: %v", i+1, err)
-		} else if err != nil {
-			return err
+		// Everything a plan can get wrong is refused above: a TaskResultError
+		// here would keep the tasks created so far.
+		if _, err := t.create(ctx, item, first, keys, teamTask{addedBy: r.Number}); err != nil {
+			return fmt.Errorf("create planned task %d: %w", i+1, err)
 		}
 	}
 	t.m.Tasks += int32(len(in))
@@ -133,6 +136,10 @@ func approved(r sqlc.AgentMissionTask, result json.RawMessage) (bool, error) {
 // settleCheck ends a check's claim. It answers false when the work is
 // approved, and the check is done as any other task.
 func (t *missionTx) settleCheck(ctx context.Context, r sqlc.AgentMissionTask, result json.RawMessage, said string) (bool, error) {
+	// No verdict is a failed check, not rejected work.
+	if len(result) == 0 {
+		return false, &TaskResultError{Detail: "a check needs a result that says whether the work is approved"}
+	}
 	work, err := t.task(ctx, int(r.Reviews.Int32))
 	if err != nil {
 		return false, err
@@ -172,14 +179,49 @@ func (t *missionTx) setRound(ctx context.Context, number, round int32) error {
 	return t.s.q.SetAgentMissionTaskRound(ctx, t.tx, sqlc.SetAgentMissionTaskRoundParams{Round: round, MissionID: t.m.ID, Number: number})
 }
 
-// answerCheck sends the work back once more with a person's answer.
-func (t *missionTx) answerCheck(ctx context.Context, r sqlc.AgentMissionTask, answer string) error {
+// decides reports whether a person decides, and not an agent that acts under
+// a profile of that person's login.
+func (t *missionTx) decides() bool { return t.a.Person && t.a.Profile == "" }
+
+// checkedWork is the work a check that waits for a decision is about. It must
+// still be done.
+func (t *missionTx) checkedWork(ctx context.Context, r sqlc.AgentMissionTask) (sqlc.AgentMissionTask, error) {
 	work, err := t.task(ctx, int(r.Reviews.Int32))
+	if err == nil && work.State != TaskDone {
+		err = fmt.Errorf("%w: #%d is %s, not done", ErrTaskState, work.Number, work.State)
+	}
+	return work, err
+}
+
+// recheck prepares the check of a task that is opened again, so new work is
+// never taken on an old verdict. A check that used up its rounds gets one
+// more, because its next question is not that decision.
+func (t *missionTx) recheck(ctx context.Context, r sqlc.AgentMissionTask) error {
+	if r.Reviews.Valid {
+		return t.setRound(ctx, r.Number, min(r.Round, r.MaxRounds))
+	}
+	check, err := t.s.q.AgentMissionTaskCheck(ctx, t.tx, sqlc.AgentMissionTaskCheckParams{MissionID: t.m.ID, Number: optInt(int(r.Number))})
+	if noRows(err) {
+		return nil
+	}
 	if err != nil {
+		return fmt.Errorf("read the task's check: %w", err)
+	}
+	if check.State != TaskDone && !awaitsDecision(check) {
+		return nil
+	}
+	if err := t.setRound(ctx, check.Number, min(check.Round, check.MaxRounds)); err != nil {
 		return err
 	}
-	if work.State != TaskDone {
-		return fmt.Errorf("%w: #%d is %s, not done", ErrTaskState, work.Number, work.State)
+	_, err = t.setState(ctx, check.Number, taskChange{state: TaskWaiting, reopen: true, body: fmt.Sprintf("#%d was opened again", r.Number), by: t.acc.self})
+	return err
+}
+
+// answerCheck sends the work back once more with a person's answer.
+func (t *missionTx) answerCheck(ctx context.Context, r sqlc.AgentMissionTask, answer string) error {
+	work, err := t.checkedWork(ctx, r)
+	if err != nil {
+		return err
 	}
 	if err := t.setRound(ctx, r.Number, r.MaxRounds); err != nil {
 		return err

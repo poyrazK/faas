@@ -4043,6 +4043,51 @@ func (q *Queries) AgentMissionTask(ctx context.Context, db DBTX, arg AgentMissio
 	return i, err
 }
 
+const agentMissionTaskCheck = `-- name: AgentMissionTaskCheck :one
+SELECT mission_id, number, title, brief, labels, needs, assignee_id, result_schema, state, created_by, created_by_name, created_at, updated_at, attempts, claim_number, claimed_by, claim_hash, lease_until, result, finished_at, output_files, added_by_task, needs_plans, plan, reviews, approve, max_rounds, round FROM agent_mission_tasks WHERE mission_id = $1 AND reviews = $2
+`
+
+type AgentMissionTaskCheckParams struct {
+	MissionID pgtype.UUID
+	Number    pgtype.Int4
+}
+
+func (q *Queries) AgentMissionTaskCheck(ctx context.Context, db DBTX, arg AgentMissionTaskCheckParams) (AgentMissionTask, error) {
+	row := db.QueryRow(ctx, agentMissionTaskCheck, arg.MissionID, arg.Number)
+	var i AgentMissionTask
+	err := row.Scan(
+		&i.MissionID,
+		&i.Number,
+		&i.Title,
+		&i.Brief,
+		&i.Labels,
+		&i.Needs,
+		&i.AssigneeID,
+		&i.ResultSchema,
+		&i.State,
+		&i.CreatedBy,
+		&i.CreatedByName,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Attempts,
+		&i.ClaimNumber,
+		&i.ClaimedBy,
+		&i.ClaimHash,
+		&i.LeaseUntil,
+		&i.Result,
+		&i.FinishedAt,
+		&i.OutputFiles,
+		&i.AddedByTask,
+		&i.NeedsPlans,
+		&i.Plan,
+		&i.Reviews,
+		&i.Approve,
+		&i.MaxRounds,
+		&i.Round,
+	)
+	return i, err
+}
+
 const agentMissionTaskClaims = `-- name: AgentMissionTaskClaims :many
 SELECT mission_id, number, claim_number, participant_id, participant, claimed_at, ended_at, outcome, reported_millicents, run_id, run_budget_millicents, run_open FROM agent_mission_task_claims WHERE mission_id = $1 AND number = $2 ORDER BY claim_number
 `
@@ -17197,7 +17242,9 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
-  v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  -- A team delivers its own result (ADR-20261229103500 §7).
+  v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
+    WHERE tc.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -35795,6 +35842,14 @@ SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number
    JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready') x ON x.seq IS NOT NULL
    WHERE t.state = 'ready'
   UNION ALL
+  -- The task's agent was removed. A team's own tasks always had one.
+  SELECT t.mission_id, x.seq, 'stopped', t.number FROM agent_mission_tasks t
+   JOIN agent_mission_teams o ON o.mission_id = t.mission_id AND (t.created_at = o.created_at OR t.added_by_task IS NOT NULL)
+   JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready') x ON x.seq IS NOT NULL
+   WHERE t.state = 'ready' AND t.assignee_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_mission_workers w
+     JOIN agent_mission_participants p ON p.id = w.participant_id AND p.removed_at IS NULL
+     WHERE w.mission_id = t.mission_id AND NOT w.assigned_only AND w.stopped_reason = '' AND t.labels @> w.labels)
+  UNION ALL
   SELECT t.mission_id, x.seq, 'stuck', t.number FROM agent_mission_tasks t
    JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.state IN ('failed', 'cancelled')
      ORDER BY q.seq DESC LIMIT 1) x ON x.number = t.number
@@ -35812,7 +35867,7 @@ type QueueAgentMissionTeamNoticesParams struct {
 }
 
 // Open missions of a team that wait for a person, once per cause: a question,
-// a ready task whose agent cannot start, or a failed or cancelled task that
+// a ready task whose agent cannot start or was removed, or a failed or cancelled task that
 // leaves nothing that can go on.
 func (q *Queries) QueueAgentMissionTeamNotices(ctx context.Context, db DBTX, arg QueueAgentMissionTeamNoticesParams) error {
 	_, err := db.Exec(ctx, queueAgentMissionTeamNotices, arg.PageBase, arg.AsOf)

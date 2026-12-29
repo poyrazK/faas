@@ -673,7 +673,9 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
-  v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  -- A team delivers its own result (ADR-20261229103500 §7).
+  v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
+    WHERE tc.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -11096,6 +11098,9 @@ SELECT o.number, coalesce(o.number = ANY(t.needs_plans) OR o.added_by_task = ANY
  AND (o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans) OR o.number = t.added_by_task OR o.reviews = t.number)
  ORDER BY o.number;
 
+-- name: AgentMissionTaskCheck :one
+SELECT * FROM agent_mission_tasks WHERE mission_id = sqlc.arg(mission_id) AND reviews = sqlc.arg(number);
+
 -- name: SetAgentMissionTaskRound :exec
 UPDATE agent_mission_tasks SET round = sqlc.arg(round) WHERE mission_id = sqlc.arg(mission_id) AND number = sqlc.arg(number);
 
@@ -11104,7 +11109,7 @@ SELECT count(*)::integer FROM agent_mission_tasks WHERE mission_id = $1 AND adde
 
 -- name: QueueAgentMissionTeamNotices :exec
 -- Open missions of a team that wait for a person, once per cause: a question,
--- a ready task whose agent cannot start, or a failed or cancelled task that
+-- a ready task whose agent cannot start or was removed, or a failed or cancelled task that
 -- leaves nothing that can go on.
 INSERT INTO agent_mission_team_notices (mission_id, seq, reason, number, review_url, available_at, created_at)
 SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number, sqlc.arg(page_base)::text || w.mission_id::text,
@@ -11118,6 +11123,14 @@ SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number
    JOIN agent_mission_workers w ON w.participant_id = t.assignee_id AND w.stopped_reason <> ''
    JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready') x ON x.seq IS NOT NULL
    WHERE t.state = 'ready'
+  UNION ALL
+  -- The task's agent was removed. A team's own tasks always had one.
+  SELECT t.mission_id, x.seq, 'stopped', t.number FROM agent_mission_tasks t
+   JOIN agent_mission_teams o ON o.mission_id = t.mission_id AND (t.created_at = o.created_at OR t.added_by_task IS NOT NULL)
+   JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready') x ON x.seq IS NOT NULL
+   WHERE t.state = 'ready' AND t.assignee_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_mission_workers w
+     JOIN agent_mission_participants p ON p.id = w.participant_id AND p.removed_at IS NULL
+     WHERE w.mission_id = t.mission_id AND NOT w.assigned_only AND w.stopped_reason = '' AND t.labels @> w.labels)
   UNION ALL
   SELECT t.mission_id, x.seq, 'stuck', t.number FROM agent_mission_tasks t
    JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.state IN ('failed', 'cancelled')

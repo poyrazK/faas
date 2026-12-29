@@ -364,3 +364,132 @@ func TestTeamNotices(t *testing.T) {
 		t.Fatalf("notice of a cancelled mission: %+v", n)
 	}
 }
+
+// toCheck runs the team up to its check, with a plan of no tasks.
+func (f *teamFixture) toCheck(t *testing.T) teamRun {
+	t.Helper()
+	f.end(t, f.next(t, "lead")[0], `{"tasks":[]}`)
+	f.end(t, f.next(t, "writer")[0], `{"text":"draft"}`)
+	return f.next(t, "reviewer")[0]
+}
+
+func (f *teamFixture) as(t *testing.T, profile string, number int, action string, want int) {
+	t.Helper()
+	f.change(t, owner, number, action, api.ChangeAgentMissionTaskRequest{As: profile, Text: "ok"}, want)
+}
+
+// A plan that is refused leaves none of its tasks behind.
+func TestTeamPlanOfARemovedMember(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, strings.Replace(teamYAML, "plan: {agents: [writer]", "plan: {agents: [writer, lead]", 1))
+	f.begin(t, owner)
+	lead := f.next(t, "lead")[0]
+	f.do(t, owner, "DELETE", "./participants/writer", nil, 200, nil)
+	f.end(t, lead, `{"tasks":[{"key":"a","title":"A","brief":"b","agent":"lead"},{"key":"b","title":"B","brief":"b","agent":"writer"}]}`)
+	if lead = f.next(t, "lead")[0]; !strings.Contains(lead.prompt, "writer no longer takes part") {
+		t.Fatalf("prompt: %s", lead.prompt)
+	}
+	f.wantStates(t, "claimed waiting waiting")
+
+	// The removed agent's own task then has nobody, and a person is told.
+	f.end(t, lead, `{"tasks":[]}`)
+	f.next(t)
+	f.wantStates(t, "done ready waiting")
+	now := time.Now().Add(time.Minute)
+	notices := func() []agentstore.MissionTeamNotice {
+		t.Helper()
+		if err := f.store.QueueMissionTeamNotices(t.Context(), "https://x/", now); err != nil {
+			t.Fatal(err)
+		}
+		n, err := f.store.ClaimMissionTeamNotices(t.Context(), 10, time.Minute, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := notices(); len(n) != 1 || n[0].Reason != agentstore.TeamNoticeStopped || n[0].Task != 2 || !n[0].Waiting {
+		t.Fatalf("notices: %+v", n)
+	}
+	// Adding the agent again, as the notice says, lets the team go on.
+	f.do(t, owner, "POST", "./participants", api.AddAgentMissionParticipantRequest{Agent: "writer"}, 200, nil)
+	f.next(t, "writer")
+}
+
+// A check without a verdict is tried again; the work stays as it is.
+func TestTeamCheckWithoutAVerdict(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, teamYAML)
+	f.begin(t, owner)
+	f.end(t, f.toCheck(t), "")
+	f.next(t, "reviewer")
+	if d := f.task(t, "3"); d.Round != 0 || d.Attempts != 1 {
+		t.Fatalf("check: %+v", d.AgentMissionTask)
+	}
+	f.wantStates(t, "done done claimed")
+}
+
+// Only a person decides about a check, and only about work that is done.
+func TestTeamDecisions(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, teamYAML)
+	f.begin(t, script)
+	f.do(t, owner, "POST", "./participants", api.AddAgentMissionParticipantRequest{As: "codex"}, 200, nil)
+	f.change(t, script, 3, "cancel", api.ChangeAgentMissionTaskRequest{}, 403)
+	f.as(t, "codex", 3, "cancel", 403)
+	extra := f.create(t, owner, api.AgentMissionTaskInput{Title: "Keeps the mission open"})
+	if len(extra) != 1 {
+		t.Fatal(extra)
+	}
+	f.end(t, f.toCheck(t), `{"approved":false}`)
+	f.end(t, f.next(t, "writer")[0], `{"text":"again"}`)
+	f.end(t, f.next(t, "reviewer")[0], `{"approved":false}`)
+	f.next(t)
+	f.wantStates(t, "done done blocked ready")
+	f.change(t, script, 3, "cancel", api.ChangeAgentMissionTaskRequest{}, 403)
+	for _, action := range []string{"accept", "answer", "cancel"} {
+		f.as(t, "codex", 3, action, 403)
+	}
+
+	// Work that is opened again needs its check again, even an accepted one.
+	f.as(t, "", 3, "accept", 200)
+	f.as(t, "", 2, "reopen", 200)
+	f.wantStates(t, "done ready waiting ready")
+	f.end(t, f.next(t, "writer")[0], `{"text":"third"}`)
+	check := f.next(t, "reviewer")[0]
+	// A question of this run is an ordinary one, not the decision.
+	f.end(t, check, `{"needs_input":"Which style?"}`)
+	f.next(t)
+	f.as(t, "", 3, "accept", 409)
+	f.as(t, "", 3, "answer", 200)
+	f.wantStates(t, "done done ready ready")
+	f.end(t, f.next(t, "reviewer")[0], `{"approved":false}`)
+	f.next(t)
+	f.wantStates(t, "done done blocked ready")
+
+	// Opening the work again withdraws the decision.
+	f.as(t, "", 2, "reopen", 200)
+	f.as(t, "", 3, "accept", 409)
+	f.wantStates(t, "done ready waiting ready")
+}
+
+// A member's own deliveries are not in its run's instructions, and a deleted
+// app's agent starts nothing.
+func TestTeamRunClaimAndDeletedApp(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, teamYAML)
+	f.begin(t, owner)
+	f.next(t, "lead")
+	c, found, err := f.store.ClaimRun(t.Context(), "agentd", "token", time.Minute, func(string) int { return 5 })
+	if err != nil || !found || c.AgentName != "lead" || len(c.Deliveries) != 0 {
+		t.Fatalf("claim %+v %v %v", c.Deliveries, found, err)
+	}
+
+	f.sql(t, `UPDATE agents SET app_id=$1 WHERE name=$2`, otherEventApp, reviewer)
+	f.sql(t, `INSERT INTO deployments(app_id, status, rootfs_key, image_digest, traffic_percent, rollout_state, agents)
+	 VALUES ($1,'live','k','sha256:test',100,'complete',$2::jsonb)`, otherEventApp, `{"`+reviewer+`":1}`)
+	f.start(t, owner, "", api.StartAgentTeamRequest{}, 200)
+	f.sql(t, `UPDATE apps SET status='deleted' WHERE id=$1`, otherEventApp)
+	if _, code := f.start(t, owner, "", api.StartAgentTeamRequest{}, 409); code != api.CodeAgentTeamNotReleased {
+		t.Fatal(code)
+	}
+}

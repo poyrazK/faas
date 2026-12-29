@@ -254,6 +254,14 @@ func (s *Store) memberVersion(ctx context.Context, tx pgx.Tx, accountID string, 
 	case agent.AppID == "":
 		version = agent.LatestVersion
 	default:
+		// A deleted app keeps its deployments until it is purged.
+		app, err := s.managingApp(ctx, tx, accountID, agent)
+		if err != nil {
+			return 0, err
+		}
+		if app == "" {
+			return 0, missing
+		}
 		if version, err = s.releasedVersion(ctx, tx, agent); errors.Is(err, ErrNotReleased) {
 			return 0, missing
 		}

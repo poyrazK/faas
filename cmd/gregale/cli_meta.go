@@ -8163,7 +8163,7 @@ var cliCommands = []cliCommand{
 						Flags: []cliFlag{{Name: "as", Short: "profile to act as (or $GREGALE_MISSION_AS)", Value: "NAME"}, {Name: "message", Short: "text for the task's thread", Value: "TEXT"}, {Name: "json", Short: "Print JSON", Bool: true}},
 					},
 					{Name: "accept", Short: "Accept work a team's check still rejects after its last round", Positionals: []string{"<mission-id>", "<number>"},
-						Notes: []string{"The number is the check's. To send the work back once more instead, answer the check. Only a person can do either."},
+						Notes: []string{"The number is the check's. To send the work back once more instead, answer the check. Only a person can do either, so a profile (--as) is refused."},
 						Flags: []cliFlag{{Name: "as", Short: "profile to act as (or $GREGALE_MISSION_AS)", Value: "NAME"}, {Name: "message", Short: "text for the task's thread", Value: "TEXT"}, {Name: "json", Short: "Print JSON", Bool: true}},
 					},
 					{Name: "attach", Short: "Put files on a task for the mission's people and agents", Positionals: []string{"<mission-id>", "<number>", "<file>..."},

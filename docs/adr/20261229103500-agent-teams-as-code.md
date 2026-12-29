@@ -219,6 +219,13 @@ it admits agent runs today. New tables are left out of environment clones.
   could send it back. A check can't plan and can't be checked.
 - A planner that already added tasks can't be reopened: they would stay
   next to the second plan's.
+- Only a person answers, accepts or cancels a check. An agent that acts under
+  a profile of a person's login can't. Otherwise a team could end with work
+  that nobody approved.
+- A check without a result is a failed attempt, not a rejection.
+- Opening checked work again opens its check again, also an accepted one.
+- When a member is removed, a person is told about its ready tasks. The other
+  members don't take them, and adding the agent again does.
 - A mission that an API key starts is untrusted input, as a pull request's is.
   A signed-in person's start is trusted.
 - An `Idempotency-Key` belongs to one team of one app. With other inputs, title
