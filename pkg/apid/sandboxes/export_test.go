@@ -23,6 +23,9 @@ func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string
 // JobCommandEnv exposes jobCommandEnv to sandboxes_test.
 var JobCommandEnv = jobCommandEnv
 
+// StageGitHubEvent exposes stageGitHubEvent to sandboxes_test.
+var StageGitHubEvent = stageGitHubEvent
+
 // RerunGitHubEvent exposes rerunGitHubEvent to sandboxes_test.
 var RerunGitHubEvent = rerunGitHubEvent
 

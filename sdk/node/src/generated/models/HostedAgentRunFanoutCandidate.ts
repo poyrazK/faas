@@ -10,9 +10,9 @@ export type HostedAgentRunFanoutCandidate = {
   preset?: string;
   state: string;
   /**
-   * Absent until the candidate is scored.
+   * Absent until the candidate is scored. `stopped` means it had already cost more than a candidate that passed, under `cheapest`.
    */
-  verdict?: 'passed' | 'failed';
+  verdict?: 'passed' | 'failed' | 'stopped';
   reason?: string;
   test_run_id?: string;
   model_spend_millicents: number;

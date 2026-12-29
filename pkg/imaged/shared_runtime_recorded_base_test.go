@@ -56,7 +56,11 @@ func tarBytes(t *testing.T, files map[string]string) []byte {
 // given uncompressed tarballs, bottom first.
 func layeredArtifactFixture(t *testing.T, layers ...[]byte) string {
 	t.Helper()
-	raw := minimalConfigBytes(layers...)
+	return layeredArtifactWithConfig(t, minimalConfigBytes(layers...), layers...)
+}
+
+func layeredArtifactWithConfig(t *testing.T, raw []byte, layers ...[]byte) string {
+	t.Helper()
 	entries := map[string][]byte{blobPath(digestFor(t, raw)): raw}
 	compressed := make([][]byte, len(layers))
 	for i, layer := range layers {

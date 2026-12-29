@@ -208,6 +208,12 @@ type Handler struct {
 	// BrowserRunsAllowed reports whether the account may still use browser
 	// runs when one of a batch or schedule is due. Nil allows every account.
 	BrowserRunsAllowed func(state.Account) bool
+	// DesktopBatches is FAAS_SANDBOX_DESKTOP_BATCHES: batches and schedules of
+	// one-call desktop runs (ADR-20261215080439 amendment 10). It needs
+	// DesktopRuns.
+	DesktopBatches bool
+	// DesktopRunsAllowed is BrowserRunsAllowed for desktop runs.
+	DesktopRunsAllowed func(state.Account) bool
 	// BrowserRunCaller is ctx for a request by the stored API key keyID of
 	// keyAccountID, or ErrBrowserRunKeyEnded once the key may not start runs.
 	BrowserRunCaller func(ctx context.Context, keyAccountID, keyID string) (context.Context, error)

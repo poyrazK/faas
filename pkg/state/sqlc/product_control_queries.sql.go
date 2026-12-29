@@ -1071,7 +1071,7 @@ func (q *Queries) ProductControlUsage(ctx context.Context, db DBTX, arg ProductC
 }
 
 const readPublicHostProductMCP = `-- name: ReadPublicHostProductMCP :one
-SELECT a.slug::text AS slug, coalesce(nullif(r.spec->'mcp'->>'path',''),'/mcp')::text AS path
+SELECT a.slug::text AS slug, coalesce(nullif(r.spec->'mcp'->>'path',''),'/mcp')::text AS path, a.account_id::text AS account_id
 FROM apps a
 JOIN product_control_heads h ON h.app_id=a.id
 JOIN product_control_revisions r ON r.app_id=h.app_id AND r.revision=h.revision
@@ -1088,17 +1088,19 @@ type ReadPublicHostProductMCPParams struct {
 }
 
 type ReadPublicHostProductMCPRow struct {
-	Slug string
-	Path string
+	Slug      string
+	Path      string
+	AccountID string
 }
 
 // The product whose customer MCP server a public host serves
 // (ADR-20261223083954): the app named slug, or the owner of the verified
 // custom domain host, when its current catalog has an mcp block. A domain
-// bound to one project environment is not the product's own address.
+// bound to one project environment is not the product's own address. The
+// owner's account lets the edge decide the product_control flag for it.
 func (q *Queries) ReadPublicHostProductMCP(ctx context.Context, db DBTX, arg ReadPublicHostProductMCPParams) (ReadPublicHostProductMCPRow, error) {
 	row := db.QueryRow(ctx, readPublicHostProductMCP, arg.Slug, arg.Host)
 	var i ReadPublicHostProductMCPRow
-	err := row.Scan(&i.Slug, &i.Path)
+	err := row.Scan(&i.Slug, &i.Path, &i.AccountID)
 	return i, err
 }

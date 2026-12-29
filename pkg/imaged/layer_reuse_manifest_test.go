@@ -68,7 +68,7 @@ func TestBuildOrReuseAppLayerPatchesRuntimeSettings(t *testing.T) {
 	v2 := api.AppManifest{Entrypoint: v1.Entrypoint, Port: 8000, Env: map[string]string{}}
 	deploy := func(dep string, m api.AppManifest) rootfs.BuildResult {
 		t.Helper()
-		res, err := h.buildOrReuseAppLayer(ctx, key, app, state.Deployment{ID: dep}, rootfs.BuildInput{Manifest: m, Storage: be, StorageKey: "apps/kroki/" + dep + ".ext4"}, nil)
+		res, err := h.buildOrReuseAppLayer(ctx, layerKeys{reuse: key}, app, state.Deployment{ID: dep}, rootfs.BuildInput{Manifest: m, Storage: be, StorageKey: "apps/kroki/" + dep + ".ext4"}, nil)
 		if err != nil {
 			t.Fatalf("deploy %s: %v", dep, err)
 		}

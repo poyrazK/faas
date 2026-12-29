@@ -47,7 +47,9 @@ type fanoutTest struct {
 // run starts a fan-out and returns it once it ended and its VMs are gone.
 func (f fanoutTest) run(prompt string, fanout api.AgentFanout) (api.AgentRun, map[string]api.AgentRunFanoutCandidate) {
 	f.t.Helper()
-	fanout.Variants = []string{"claude-code", "opencode"}
+	if fanout.Variants == nil {
+		fanout.Variants = []string{"claude-code", "opencode"}
+	}
 	started := time.Now()
 	var run api.AgentRun
 	f.client.do(http.MethodPost, "/v1/agents/coder/runs", api.CreateAgentRunRequest{Prompt: &prompt, Fanout: &fanout}, &run)
@@ -159,6 +161,20 @@ func TestMetalAgentRunFanout(t *testing.T) {
 		f.requireWinner(run, candidates, "opencode", api.AgentFanoutPickJudge)
 		if want := "claude compared 2 answers to name yourself"; !strings.Contains(run.Fanout.Reason, want) || run.Fanout.JudgeRunID == "" {
 			f.t.Errorf("the judge %s said %q, want %q", run.Fanout.JudgeRunID, run.Fanout.Reason, want)
+		}
+	})
+
+	sub("an escalation starts the next after a failure", func(f fanoutTest) {
+		run, candidates := f.run("fix it", api.AgentFanout{Count: 3, Pick: api.AgentFanoutPickEscalate,
+			Variants: []string{"opencode", "claude-code"}, Test: "grep -qx claude answer.txt"})
+		f.requireWinner(run, candidates, "claude-code", api.AgentFanoutPickedOnly)
+		tries := run.Fanout.Candidates
+		if len(tries) != 2 || tries[0].Preset != "opencode" || tries[0].Verdict != api.AgentFanoutFailed {
+			f.t.Fatalf("tries %+v, want OpenCode's to fail and Claude Code's to be the last", tries)
+		}
+		first, second := f.client.awaitRun(api.AgentRun{ID: tries[0].TestRunID}), f.client.awaitRun(api.AgentRun{ID: tries[1].RunID})
+		if second.QueuedAt.Before(*first.FinishedAt) {
+			f.t.Errorf("the second try was queued at %v, before the first one's test ended at %v", second.QueuedAt, first.FinishedAt)
 		}
 	})
 

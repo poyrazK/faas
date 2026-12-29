@@ -5,6 +5,9 @@ or Go SDK, the REST API or an OpenTelemetry exporter. Reported exceptions carry
 stack traces, so they group more precisely than the HTTP 5xx and runtime
 failures Gregale records on its own.
 
+Node and Python apps can also have their unhandled errors
+[captured automatically](issues-automatic-capture.md), with no code.
+
 Issues is available on Hobby, Pro and Scale.
 
 ## Report from code running on Gregale
