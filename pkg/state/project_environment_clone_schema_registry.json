@@ -21362,6 +21362,7 @@
       "id",
       "key_account_id",
       "key_id",
+      "kind",
       "next_at",
       "request",
       "schedule"
@@ -21376,6 +21377,7 @@
       "cron",
       "key_account_id",
       "key_id",
+      "kind",
       "last_error",
       "name",
       "next_at",
@@ -27698,6 +27700,7 @@
       "help_reason",
       "id",
       "idempotency_key",
+      "input_files",
       "input_tokens",
       "integration_id",
       "max_steps",

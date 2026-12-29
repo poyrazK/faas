@@ -687,6 +687,17 @@ browser run` on a public page, and `cancel_closes_the_session` a cancel. It
 skips where browser runs are not offered. It does not cover the screenshots
 view, a person's help or a real model, which `TestMetalBrowserRun` does.
 
+`TestSandboxBrowserRecipes` (full tier, ADR-20261226090000 and
+ADR-20261226110000) saves a run on a mocked price page as a recipe and repeats
+it with other inputs: every step runs and the model is called once, for the
+answer. When the page's button has another name, the model takes over at that
+step, and its run is saved over the recipe. A batch answers for three inputs, a
+second batch is cancelled, and a schedule due in two minutes runs the recipe
+with no model call. The model is the shared probe's stand-in. It skips where
+recipes, batches or schedules are not offered. It does not cover a recipe that
+signs in, signed requests or a real model; `TestMetalBrowserRecipes` checks a
+signature inside a VM.
+
 `TestSandboxBrowserRunSites` (full tier) measures how often a real model
 finishes ten known errands on public practice sites (search, tables, forms,
 dialogs, sign-in, a checkout up to the order) and logs the steps and tokens of
@@ -753,9 +764,17 @@ push gets its own two Checks. It passed on production on 2026-12-26 (rc.423). It
 skips while the feature is switched off (`FAAS_SANDBOX_JOB_PULL_REQUESTS`).
 `TestSandboxJobTriggers` (full tier, same fixture and switch) covers the other
 events: `push`, `matrix` (two jobs, one set up to fail), `schedule` (a slot two
-minutes away) and `pipeline_on_pull_request` (two stages, one Check). Re-run and a
+minutes away) and `pipeline_on_pull_request` (two stages, one Check; the second
+reads the event, which needs the release after rc.425). Re-run and a
 fork were checked by hand on 2026-12-26: Re-run needs GitHub's own button, and a
 fork needs a second account.
+
+`TestSandboxJobOptions` (full tier, same fixture and switch) covers what depends on
+GitHub's own answers: `imported_job` (a job converted from a GitHub Actions
+workflow, with a step output and conditions, on a push and a pull request),
+`merge_result`, `merge_conflict` and `paths` (one job that the changed files
+start and one that they do not). `paths` needs the release after rc.425: before
+it, path filters ran every job.
 
 `TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
 what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
