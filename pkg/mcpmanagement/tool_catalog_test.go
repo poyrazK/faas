@@ -198,7 +198,7 @@ func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := toolNamesOf(catalog.Tools)
-	for _, tool := range append([]string{desktopRunStartTool, browserRunStartTool}, browserBatchTools...) {
+	for _, tool := range slices.Concat([]string{desktopRunStartTool, browserRunStartTool}, browserBatchTools, desktopBatchTools) {
 		if slices.Contains(names, tool) {
 			t.Errorf("%s listed while its capability is hidden", tool)
 		}
