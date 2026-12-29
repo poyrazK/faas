@@ -192,9 +192,15 @@ func TestExplanationFailureNamesTheModel(t *testing.T) {
 		"known reason":            {"timed_out", true, "timed_out"},
 		"no reason":               {"", false, agentstore.StateFailed},
 	} {
-		got := explanationFailure(agentstore.StateFailed, tc.code, "", tc.modelFailed)
-		if got.Code != tc.want || strings.Contains(got.Message, "key is valid") != (tc.want == "model_unavailable") {
-			t.Errorf("%s: %+v", name, got)
+		store := newFailureStore()
+		store.answer.State, store.answer.OutcomeCode, store.answer.ModelFailed = agentstore.StateFailed, tc.code, tc.modelFailed
+		var got api.AgentFailureExplanation
+		if err := json.Unmarshal(explainFailure(store, "g1", "").Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != api.IssueExplanationFailed || got.Failure == nil || got.Failure.Code != tc.want ||
+			strings.Contains(got.Failure.Message, "key is valid") != (tc.want == "model_unavailable") {
+			t.Errorf("%s: %+v", name, got.Failure)
 		}
 	}
 }
