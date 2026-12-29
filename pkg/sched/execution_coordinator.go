@@ -533,6 +533,13 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			return err
 		}
 		c.log.Warn("schedd: execution restore failed", "execution_id", claim.ID, "error_class", executionErrorClass(restoreErr))
+		var problem *api.Problem
+		if errors.As(restoreErr, &problem) && problem.Code == api.CodeCapacity {
+			// The node is below its free-disk floor (amendment 15).
+			return c.complete(parent, claim, executionFailure(
+				"capacity_unavailable", "the platform has no room for the execution's disk right now; try again",
+			), c.now().UTC())
+		}
 		return c.complete(parent, claim, executionFailure(
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())

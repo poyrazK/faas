@@ -33,7 +33,8 @@ No host directory, object-store URL, or storage credential reaches the guest.
 Files expire 24 hours after reservation. Inputs plus the output allowance must
 fit the selected ephemeral disk with source, JSON and scratch headroom. The
 default output allowance is reduced to available space; an explicit allowance
-that does not fit is rejected. Transfers share the existing overall Run
+that does not fit is rejected. A Run that fills its disk while it runs fails with
+`disk_full`; ask for a larger `ephemeral_disk_mb`. Transfers share the existing overall Run
 deadline and do not extend it. Stored bytes have their own budget; result JSON,
 logs and artifact metadata continue to share `max_output_bytes`.
 

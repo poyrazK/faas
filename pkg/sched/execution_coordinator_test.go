@@ -342,6 +342,22 @@ func TestExecutionCoordinatorLogsNoBackendPayloadAndUsesBoundedFailureLabels(t *
 	}
 }
 
+// adr: 171 — amendment 15: a node below its free-disk floor is not the Run's fault.
+func TestExecutionRefusedForNodeDiskNamesCapacity(t *testing.T) {
+	store, account, executions, _ := newExecutionCoordinatorFixture(t, 1, 2000)
+	backend := executionBackendFunc(func(context.Context, ExecutionRestoreRequest) (ExecutionSession, error) {
+		return nil, fmt.Errorf("restore: %w", api.NewProblem(503, api.CodeCapacity, "Node disk low", "private node detail"))
+	})
+	coordinator := NewExecutionCoordinator(store, backend, executionCoordinatorTestConfig(), slog.New(slog.DiscardHandler))
+	if processed, err := coordinator.ProcessNext(t.Context()); err != nil || !processed {
+		t.Fatalf("ProcessNext = %v, %v", processed, err)
+	}
+	row, err := store.ExecutionByID(t.Context(), account.ID, executions[0].ID)
+	if err != nil || row.FailureCode == nil || *row.FailureCode != "capacity_unavailable" || row.FailureMessage == nil || strings.Contains(*row.FailureMessage, "private") {
+		t.Fatalf("row = %#v, %v", row, err)
+	}
+}
+
 func executionMetricValue(t *testing.T, metrics *wire.OpsMetrics, name string, labels map[string]string) float64 {
 	t.Helper()
 	families, err := metrics.Registry().Gather()

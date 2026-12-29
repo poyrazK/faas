@@ -17,6 +17,7 @@ func TestProtocolFailureNullNormalizesForTerminalReceipt(t *testing.T) {
 		{"guest error", "guest_error", "guest_error", api.ExecutionStatusFailed, "null", ""},
 		{"output limit", "output_limit", "output_limit_exceeded", api.ExecutionStatusFailed, "null", ""},
 		{"artifact error", "artifact_invalid", "artifact_invalid", api.ExecutionStatusFailed, "null", ""},
+		{"full disk", "disk_full", "disk_full", api.ExecutionStatusFailed, "null", ""},
 		{"timeout", "timeout", "timeout", api.ExecutionStatusTimedOut, "null", ""},
 		{"oom", "out_of_memory", "out_of_memory", api.ExecutionStatusOutOfMemory, " \nnull ", ""},
 		{"successful null", "", "", api.ExecutionStatusSucceeded, "null", "null"},

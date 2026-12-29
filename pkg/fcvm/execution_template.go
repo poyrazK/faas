@@ -111,6 +111,9 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 		AccountID: c.AccountID, Plan: api.PlanScale, Runtime: c.Runtime,
 		BaseKey: c.BaseKey, LayerKey: c.LayerKey, VcpuCount: api.SizeVCPUs(c.MemoryMB),
 		MemSizeMiB: c.MemoryMB, CPUMillicores: api.SizeVCPUs(c.MemoryMB) * 1000,
+		// The guest grows its filesystem at boot, so the template holds the
+		// disk its Runs were admitted with (amendment 15).
+		sandboxLayerBytes: api.ExecutionDriveBytes(c.EphemeralDiskMB),
 	})
 	if err != nil {
 		return nil, info, err
