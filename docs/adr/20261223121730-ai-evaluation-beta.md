@@ -159,3 +159,25 @@ reservation (ADR-1431).
 
 General availability still needs a decision on a second outboundd and the load
 test on production-like hardware.
+
+## Amendment 3 (2026-12-28): a few lost tasks do not end a canary
+
+Amendment 2 left open whether tasks that lost their gateway host may be left out
+of the comparison. One such task blocked a promotion for good, so one gateway
+crash threw away a canary of thousands of tasks.
+
+1. **Up to 2% of each arm's measured tasks is left out**
+   (`api.AITaskMaxLostPercent`). A task counts as lost when the only unknown
+   spend it has is in calls closed with status -1. It is left out whole,
+   whatever outcome the app reported, so the outcome cannot decide which tasks
+   count. The other limits, including 50 tasks per arm, apply to the rest.
+2. **Above 2% in either arm nothing is left out**, and the review says
+   `incomplete_spend` as before. Long tasks are likelier to lose their host, so
+   leaving many out would favor the arm that has them.
+3. **The review shows the counts** as `control_lost_tasks` and
+   `candidate_lost_tasks`, below and above the cap.
+4. **The calls are still charged** at their reservation, and stay in the
+   review's targets and fallback analysis, which describe what was served.
+
+Any other unknown spend (a planned stop, an answer without usage, a settlement
+that failed) still blocks a promotion.
