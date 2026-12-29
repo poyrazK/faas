@@ -18,9 +18,10 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
+const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | file get <id> <SEQ> <NAME> | budget <id> <USD|none> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
 
 // agentConversationFlags is every flag of the group; each command takes its own.
 type agentConversationFlags struct {
@@ -28,6 +29,9 @@ type agentConversationFlags struct {
 	version, maxMessages            int
 	after                           int64
 	tenant, inputs, agent, before   string
+	budget, output                  string
+	files                           repeatedFlag
+	pageFiles                       bool
 	noWait, untrusted, history, yes bool
 	ttl                             time.Duration
 	origins                         repeatedFlag
@@ -44,10 +48,13 @@ var agentConversationCommands = map[string]agentConversationCommand{
 		f.fs.IntVar(&f.version, "agent-version", 0, "agent version every turn runs")
 		f.fs.StringVar(&f.tenant, "tenant", "", "platform tenant the conversation belongs to")
 		f.fs.StringVar(&f.inputs, "inputs", "", "JSON file the agent reads on every turn")
+		f.fs.StringVar(&f.budget, "budget", "", "model spend cap in US dollars for the whole conversation")
 		f.fs.BoolVar(&f.untrusted, "untrusted", false, "an outsider may have written the messages")
+		f.fs.Var(&f.files, "file", "file to send with the message")
 		f.fs.BoolVar(&f.noWait, "no-wait", false, "do not wait for the reply")
 	}},
 	"send": {min: 2, max: 2, run: sendAgentConversation, flags: func(f *agentConversationFlags) {
+		f.fs.Var(&f.files, "file", "file to send with the message")
 		f.fs.BoolVar(&f.noWait, "no-wait", false, "do not wait for the reply")
 	}},
 	"list": {run: listAgentConversations, flags: func(f *agentConversationFlags) {
@@ -72,10 +79,15 @@ var agentConversationCommands = map[string]agentConversationCommand{
 	"delete": {min: 1, max: 1, run: deleteAgentConversation, flags: func(f *agentConversationFlags) {
 		f.fs.BoolVar(&f.yes, "yes", false, "delete without asking")
 	}},
+	"file-get": {min: 3, max: 3, run: getAgentConversationFile, flags: func(f *agentConversationFlags) {
+		f.fs.StringVar(&f.output, "output", "", "where to save it; - prints it")
+	}},
+	"budget": {min: 2, max: 2, run: setAgentConversationBudget},
 	"token-create": {min: 1, max: 1, run: createAgentConversationToken, flags: func(f *agentConversationFlags) {
 		f.fs.Var(&f.origins, "origin", "web origin that may use the token")
 		f.fs.DurationVar(&f.ttl, "ttl", 0, "how long the token lasts")
 		f.fs.IntVar(&f.maxMessages, "max-messages", 0, "messages the token may send")
+		f.fs.BoolVar(&f.pageFiles, "files", false, "let the page send files and read those of the conversation")
 	}},
 	"token-revoke": {min: 1, max: 1, run: revokeAgentConversationTokens},
 }
@@ -147,12 +159,25 @@ func startAgentConversation(ctx context.Context, client *Client, f *agentConvers
 		}
 		req.Inputs = raw
 	}
+	var err error
+	if req.AIBudgetMillicents, err = gregalemanifest.AgentUSDMillicents("--budget", f.budget); err != nil {
+		return printErr("Could not start the conversation", err)
+	}
+	if err := checkConversationFiles(f.files); err != nil {
+		return printErr("Could not start the conversation", err)
+	}
+	var message *api.SendAgentMessageRequest
 	if f.fs.NArg() == 2 {
 		content, err := agentMessageArgument(f.fs.Arg(1))
 		if err != nil {
 			return printErr("Could not start the conversation", err)
 		}
-		req.Message = &api.SendAgentMessageRequest{Content: content}
+		message = &api.SendAgentMessageRequest{Content: content}
+	} else if len(f.files) > 0 {
+		return printErr("Could not start the conversation", errors.New("--file needs a message to go with"))
+	}
+	if len(f.files) == 0 {
+		req.Message = message // else it follows its files, which need a conversation
 	}
 	conv, err := client.CreateAgentConversation(ctx, f.fs.Arg(0), req)
 	if err != nil {
@@ -162,7 +187,16 @@ func startAgentConversation(ctx context.Context, client *Client, f *agentConvers
 		// On stderr: standard output holds only the reply.
 		_, _ = fmt.Fprintf(osStderr, "Conversation %s\n", terminalSafe(conv.ID))
 	}
-	if req.Message == nil || f.noWait {
+	if len(f.files) > 0 {
+		message.Files, err = uploadConversationFiles(ctx, client, conv.ID, f.files)
+		if err == nil {
+			_, err = client.SendAgentConversationMessage(ctx, conv.ID, *message)
+		}
+		if err != nil {
+			return printErr("The conversation started, but the message was not sent", err)
+		}
+	}
+	if message == nil || f.noWait {
 		if jsonOutput {
 			return jsonOut(writeJSON(agentConversationStarted{Conversation: conv}))
 		}
@@ -183,8 +217,15 @@ func sendAgentConversation(ctx context.Context, client *Client, f *agentConversa
 	if err != nil {
 		return printErr("Could not send the message", err)
 	}
+	if err := checkConversationFiles(f.files); err != nil {
+		return printErr("Could not send the message", err)
+	}
 	id := f.fs.Arg(0)
-	sent, err := client.SendAgentConversationMessage(ctx, id, api.SendAgentMessageRequest{Content: content})
+	files, err := uploadConversationFiles(ctx, client, id, f.files)
+	if err != nil {
+		return printErr("Could not send the message", err)
+	}
+	sent, err := client.SendAgentConversationMessage(ctx, id, api.SendAgentMessageRequest{Content: content, Files: files})
 	if err != nil {
 		return printErr("Could not send the message", err)
 	}
@@ -396,6 +437,7 @@ func (p *agentReplyPrinter) reply(m api.AgentConversationMessage) {
 		p.show(content)
 	}
 	p.endLine()
+	printConversationFiles(osStderr, "", m.Files)
 	if q := m.Question; q != nil {
 		if content != "" {
 			_, _ = fmt.Fprintln(p.w)
@@ -739,6 +781,7 @@ func (w *agentConversationWatcher) event(ctx context.Context, e agentConversatio
 	case e.Message != nil:
 		w.print.next()
 		_ = printTerminalSafeLines(w.print.w, "> ", e.Message.Content)
+		printConversationFiles(w.print.w, "> ", e.Message.Files)
 	case e.State != nil:
 		w.working = e.State.State == api.AgentConversationWorking
 	case e.Draft != nil && w.working:
@@ -797,6 +840,7 @@ func showAgentConversation(c api.AgentConversation, err error, failed string) in
 			_, _ = fmt.Fprintf(osStdout, "  Waits for approval: gregale agent run approval list %s\n", c.RunID)
 		}
 	}
+	_, _ = fmt.Fprintf(osStdout, "  Model calls %s\n", conversationSpend(c))
 	_, _ = fmt.Fprintf(osStdout, "  Created %s  expires %s\n", c.CreatedAt.UTC().Format(time.RFC3339), c.ExpiresAt.UTC().Format(time.RFC3339))
 	return 0
 }
@@ -816,6 +860,7 @@ func listAgentConversationMessages(ctx context.Context, client *Client, f *agent
 	for _, m := range out.Items {
 		_, _ = fmt.Fprintf(osStdout, "%d  %s  %s  %s\n", m.Seq, m.Role, m.State, m.CreatedAt.UTC().Format(time.RFC3339))
 		_ = printTerminalSafeLines(osStdout, "    ", m.Content)
+		printConversationFiles(osStdout, "    ", m.Files)
 		if m.Question != nil {
 			printConversationQuestion(osStdout, "    ", *m.Question)
 		}
@@ -851,7 +896,7 @@ func createAgentConversationToken(ctx context.Context, client *Client, f *agentC
 		return printErr("Could not create a token", errors.New("--origin is required: the web origin of the page, like https://app.example.com"))
 	}
 	token, err := client.CreateAgentConversationToken(ctx, f.fs.Arg(0), api.CreateAgentConversationTokenRequest{
-		AllowedOrigins: f.origins, TTLSeconds: int(math.Ceil(f.ttl.Seconds())), MaxMessages: f.maxMessages})
+		AllowedOrigins: f.origins, TTLSeconds: int(math.Ceil(f.ttl.Seconds())), MaxMessages: f.maxMessages, Files: f.pageFiles})
 	if err != nil {
 		return printErr("Could not create a token", err)
 	}

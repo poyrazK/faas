@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/builderslots"
@@ -2293,6 +2294,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.ChainUnaryInterceptor(vmmdgrpc.CallerPolicyUnaryInterceptor()),
 		grpc.ChainStreamInterceptor(vmmdgrpc.CallerPolicyStreamInterceptor()),
 		vmmdgrpc.StreamWorkers(),
+		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
 	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
 	sandboxVolumes.EnableFileWrites(jailer)

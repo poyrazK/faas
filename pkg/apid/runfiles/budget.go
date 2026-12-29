@@ -83,7 +83,33 @@ func sandboxOperationPath(path, prefix, operation string) bool {
 	return ok && found && id != "" && suffix == operation
 }
 
+// isConversationFile: a file going to or from a conversation with a hosted
+// agent, for its owner or for a web page (ADR-20261224213000 amendment 6).
+func isConversationFile(r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/agent-chat/")
+	if !ok {
+		if rest, ok = strings.CutPrefix(r.URL.Path, "/v1/agent-conversations/"); !ok {
+			return false
+		}
+		if _, rest, ok = strings.Cut(rest, "/"); !ok {
+			return false
+		}
+	}
+	switch r.Method {
+	case http.MethodPost:
+		return rest == "files"
+	case http.MethodGet, http.MethodHead:
+		message, ok := strings.CutPrefix(rest, "messages/")
+		seq, name, found := strings.Cut(message, "/files/")
+		return ok && found && seq != "" && !strings.Contains(seq, "/") && name != ""
+	}
+	return false
+}
+
 func isTransferRequest(r *http.Request) bool {
+	if isConversationFile(r) {
+		return true
+	}
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/apps/") && strings.Contains(r.URL.Path, "/run-artifact-deliveries/") {
 		return len(strings.Split(strings.Trim(r.URL.Path, "/"), "/")) == 5
 	}
