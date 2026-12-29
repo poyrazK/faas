@@ -1,0 +1,320 @@
+//go:build metal && linux
+
+// A session whose guest crashed while its Firecracker process runs on (seen
+// on production, 2026-12-26), on real VMs through vmmd's own RunSandbox and
+// SandboxCall: vmmd notices, logs what the host sees and, with
+// WithSandboxDeadGuestKill, ends the VM and the session with nothing left on
+// the host. Without it the VM stays until the session is closed. A guest that
+// is only busy must keep its VM.
+package fcvm_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
+)
+
+const (
+	deadGuestLine     = "sandbox: the guest stopped answering"
+	deadGuestHostLine = "sandbox: silent guest, host view"
+	// deadGuestWithin bounds the detection: the dead time, one disk interval
+	// before the first miss and one after, the evidence, and a slow host.
+	deadGuestWithin = (api.SandboxGuestDeadSec + 3*api.SandboxStatsDiskSec) * time.Second
+)
+
+// jsonLog keeps a server's log lines.
+type jsonLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *jsonLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// lines returns the records with message msg about instance.
+func (l *jsonLog) lines(t *testing.T, msg, instance string) []map[string]any {
+	t.Helper()
+	l.mu.Lock()
+	raw := l.buf.String()
+	l.mu.Unlock()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == msg && rec["instance"] == instance {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// deadGuestNode is one manager served by a vmmd with the switch on or off.
+type deadGuestNode struct {
+	m   *fcvm.Manager
+	cli vmmdpb.VmmdClient
+	log *jsonLog
+}
+
+// deadGuestSession is a session vmmd keeps; ended yields its stream's error.
+type deadGuestSession struct {
+	node         *deadGuestNode
+	instance, id string
+	stream       vmmdpb.Vmmd_RunSandboxClient
+	ended        chan error
+}
+
+func (n *deadGuestNode) open(t *testing.T, instance, base string) *deadGuestSession {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	t.Cleanup(cancel)
+	stream, err := n.cli.RunSandbox(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &deadGuestSession{node: n, instance: instance, id: "id-" + instance, stream: stream, ended: make(chan error, 1)}
+	if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Start{Start: &vmmdpb.RunSandboxStart{
+		Instance: s.instance, SandboxId: s.id, AccountId: "acct-dead-guest", Plan: string(api.PlanPro), BaseKey: base,
+		LayerKey: fcvm.SandboxRootLayerForTest(t), VcpuCount: 1, MemSizeMib: int32(fcvm.MetalSandboxMemMiBForTest(t)),
+		CpuMillicores: 1000, NetworkMode: api.SandboxNetworkNone,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := stream.Recv()
+	if err != nil || ev.GetBooted() == nil {
+		t.Fatalf("boot %s = %v %v", instance, ev, err)
+	}
+	t.Cleanup(func() { _ = n.m.Destroy(context.Background(), instance) })
+	go func() {
+		for {
+			if _, err := stream.Recv(); err != nil {
+				s.ended <- err
+				return
+			}
+		}
+	}()
+	return s
+}
+
+// call runs script as root through SandboxCall and returns the call's error.
+func (s *deadGuestSession) call(script string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := json.Marshal(sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", script},
+		RunAs: sandboxproto.RunAsRoot, TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: 1 << 20})
+	if err != nil {
+		return err
+	}
+	stream, err := s.node.cli.SandboxCall(ctx)
+	if err != nil {
+		return err
+	}
+	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: &vmmdpb.SandboxCallStart{
+		Instance: s.instance, SandboxId: s.id, Request: req}}}); err != nil {
+		return err
+	}
+	for {
+		ev, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		switch ev.GetFrame().GetType() {
+		case sandboxproto.FrameResult:
+			return nil
+		case sandboxproto.FrameError:
+			return status.Error(codes.Internal, string(ev.GetFrame().GetBody()))
+		}
+	}
+}
+
+// vmProcesses returns the host processes whose command line names instance.
+func vmProcesses(t *testing.T, instance string) []string {
+	t.Helper()
+	paths, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue // It exited meanwhile.
+		}
+		for _, arg := range strings.Split(string(raw), "\x00") {
+			if arg == instance {
+				out = append(out, path+" "+strings.ReplaceAll(string(raw), "\x00", " "))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// wantNothingLeft waits for the VM's process, cgroup and jail to be gone.
+func wantNothingLeft(t *testing.T, instance string) {
+	t.Helper()
+	jails := os.Getenv("FAAS_TEST_JAIL_BASE")
+	if jails == "" {
+		jails = fcvm.JailChrootBase
+	}
+	left := func() []string {
+		out := vmProcesses(t, instance)
+		if _, err := fcvm.VMCgroupIntForTest(api.PlanPro, instance, "memory.current"); !os.IsNotExist(err) {
+			out = append(out, "its cgroup")
+		}
+		dirs, _ := filepath.Glob(filepath.Join(jails, "*", instance))
+		return append(out, dirs...)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		got := left()
+		if len(got) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("left on the host: %q", got)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// wantEvidence checks the lines vmmd logged about a dead guest.
+func (s *deadGuestSession) wantEvidence(t *testing.T, endsVM bool) {
+	t.Helper()
+	dead := s.node.log.lines(t, deadGuestLine, s.instance)
+	if len(dead) != 1 || dead[0]["ends_vm"] != endsVM {
+		t.Fatalf("dead guest lines = %v, want one with ends_vm %v", dead, endsVM)
+	}
+	views := s.node.log.lines(t, deadGuestHostLine, s.instance)
+	if len(views) != 4 {
+		t.Fatalf("%d host views, want 4: %v", len(views), views)
+	}
+	for _, v := range views {
+		threads, cgroup := joinAny(v["threads"]), joinAny(v["cgroup"])
+		if !strings.Contains(threads, "fc_vcpu 0") || !strings.Contains(cgroup, "memory.stat: ") {
+			t.Fatalf("a host view without the vCPU thread or the memory: threads %s, cgroup %s", threads, cgroup)
+		}
+	}
+	t.Logf("host view of the dead guest:\n%s\n%s", joinAny(views[3]["threads"]), joinAny(views[3]["cgroup"]))
+}
+
+func joinAny(v any) string {
+	list, _ := v.([]any)
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		s, _ := e.(string)
+		out = append(out, s)
+	}
+	return strings.Join(out, "\n")
+}
+
+// TestMetalSandboxDeadGuest crashes guests on purpose. The sessions run at
+// the same time: noticing a dead guest takes over a minute.
+func TestMetalSandboxDeadGuest(t *testing.T) {
+	kernel, base := os.Getenv("FAAS_TEST_KERNEL"), os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
+	if kernel == "" || base == "" {
+		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_AGENT_RUN_BASE")
+	}
+	fcvm.WithCgroupRootAtForTest(t, "/sys/fs/cgroup")
+	m, vmm := pausableManager(t, kernel, base)
+	m.WithLivenessSink(func(context.Context, string, string) {})
+	vmm.WithProcessExitAttemptSink(m.ProcessExitedAttempt)
+	node := func(kill bool) *deadGuestNode {
+		log := &jsonLog{}
+		impl := vmmdgrpc.New(acceptanceSignalAdapter{m}, nil, os.Getenv("FAAS_TEST_FC_VERSION"),
+			slog.New(slog.NewJSONHandler(log, nil))).WithAgentRuns(true).WithSandboxDeadGuestKill(kill)
+		return &deadGuestNode{m: m, cli: serveVmmdServer(t, impl), log: log}
+	}
+	on, off := node(true), node(false)
+
+	// The subtests are grouped so the servers outlive them.
+	t.Run("sessions", func(t *testing.T) {
+		for name, trigger := range map[string]string{"panic": "c", "reboot": "b"} {
+			t.Run("switch on, guest "+name, func(t *testing.T) {
+				t.Parallel()
+				s := on.open(t, "dg-"+name, base)
+				if err := s.call("true", 30*time.Second); err != nil {
+					t.Fatalf("a call before the crash: %v", err)
+				}
+				begun := time.Now()
+				err := s.call("echo 1 > /proc/sys/kernel/sysrq; echo "+trigger+" > /proc/sysrq-trigger; sleep 600", deadGuestWithin)
+				t.Logf("the call that crashed the guest ended after %s: %v", time.Since(begun).Round(time.Second), err)
+				if status.Code(err) != codes.Aborted && status.Code(err) != codes.NotFound {
+					t.Errorf("that call = %v, want it to say the VM ended", err)
+				}
+				select {
+				case err := <-s.ended:
+					if status.Code(err) != codes.NotFound {
+						t.Fatalf("the session ended with %v, want NotFound", err)
+					}
+				case <-time.After(30 * time.Second):
+					t.Fatal("the session did not end")
+				}
+				s.wantEvidence(t, true)
+				wantNothingLeft(t, s.instance)
+			})
+		}
+		t.Run("switch off, guest panic", func(t *testing.T) {
+			t.Parallel()
+			s := off.open(t, "dg-off", base)
+			go func() { _ = s.call("echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger", 10*time.Second) }()
+			deadline := time.Now().Add(deadGuestWithin)
+			for len(off.log.lines(t, deadGuestHostLine, s.instance)) < 4 {
+				if time.Now().After(deadline) {
+					t.Fatal("the dead guest was not noticed")
+				}
+				time.Sleep(time.Second)
+			}
+			s.wantEvidence(t, false)
+			// Past another disk reading: still there, still logged once.
+			time.Sleep((api.SandboxStatsDiskSec + 10) * time.Second)
+			s.wantEvidence(t, false)
+			if len(vmProcesses(t, s.instance)) == 0 {
+				t.Fatal("the VM is gone with the switch off")
+			}
+			if err := s.stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Close{Close: &vmmdpb.RunSandboxClose{}}}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-s.ended:
+			case <-time.After(60 * time.Second):
+				t.Fatal("closing a session with a dead guest did not end")
+			}
+			wantNothingLeft(t, s.instance)
+		})
+		t.Run("switch on, busy guest", func(t *testing.T) {
+			t.Parallel()
+			s := on.open(t, "dg-busy", base)
+			// Many CPU hogs on one vCPU, and writes that outrun the drive.
+			script := `for i in $(seq 32); do (while :; do :; done) & done
+for i in $(seq 4); do (while :; do dd if=/dev/zero of=/workspace/w$i bs=1M count=150 2>/dev/null; done) & done
+sleep 150; kill $(jobs -p) 2>/dev/null; exit 0`
+			if err := s.call(script, 4*time.Minute); err != nil {
+				t.Errorf("the busy call: %v", err)
+			}
+			if got := on.log.lines(t, deadGuestLine, s.instance); len(got) != 0 {
+				t.Fatalf("a busy guest was taken for dead: %v", got)
+			}
+			if err := s.call("true", 60*time.Second); err != nil {
+				t.Fatalf("a call after the load: %v", err)
+			}
+		})
+	})
+}
