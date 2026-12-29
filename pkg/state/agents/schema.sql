@@ -701,6 +701,7 @@ CREATE TABLE sandbox_named_volumes (
  version_requested_at timestamptz,
  latest_version_id uuid,
  copy_from_version_id uuid,
+ unsaved_writes boolean NOT NULL DEFAULT false,
  private_session_id uuid,
  fork_of_volume_id uuid,
  labels jsonb NOT NULL DEFAULT '{}',
@@ -3245,6 +3246,30 @@ CREATE TABLE agent_run_memory_jobs (
  attempts integer NOT NULL DEFAULT 0,
  claimed_until timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ADR-20261228053000 §3: files uploaded to a named volume.
+CREATE TABLE sandbox_volume_uploads (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ volume_id uuid NOT NULL REFERENCES sandbox_named_volumes(id) ON DELETE CASCADE,
+ path text NOT NULL CHECK (path ~ '^/' AND octet_length(path) BETWEEN 2 AND 1024),
+ mode integer NOT NULL CHECK (mode BETWEEN 0 AND 511),
+ size_bytes bigint NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+ sha256 text NOT NULL DEFAULT '',
+ state text NOT NULL DEFAULT 'receiving' CHECK (state IN ('receiving', 'pending', 'applied', 'failed')),
+ seq bigint GENERATED ALWAYS AS IDENTITY,
+ attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+ claimed_until timestamptz,
+ retry_at timestamptz,
+ version_id uuid,
+ tried_version_ids uuid[] NOT NULL DEFAULT '{}',
+ error text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ CHECK (state <> 'pending' OR sha256 ~ '^[0-9a-f]{64}$'),
+ CHECK ((state = 'applied') = (version_id IS NOT NULL)),
+ CHECK ((state = 'failed') = (error <> ''))
 );
 -- ADR-20261227203000: a seller's public page.
 CREATE TABLE agent_public_pages (

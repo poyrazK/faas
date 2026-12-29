@@ -23450,6 +23450,7 @@ type SandboxNamedVolume struct {
 	PrivateSessionID pgtype.UUID
 	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
 	ForkOfVolumeID pgtype.UUID
+	UnsavedWrites  bool
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -24157,6 +24158,27 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+// ADR-20261228053000 §3: a file uploaded to a named sandbox volume, until agentd has it written into a version.
+type SandboxVolumeUpload struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	VolumeID        pgtype.UUID
+	Path            string
+	Mode            int32
+	SizeBytes       int64
+	Sha256          string
+	State           string
+	Seq             int64
+	Attempts        int32
+	ClaimedUntil    pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
+	VersionID       pgtype.UUID
+	TriedVersionIds []pgtype.UUID
+	Error           string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 // ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.

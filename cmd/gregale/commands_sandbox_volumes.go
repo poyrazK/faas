@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|resize|rm> [args]"
+	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|rollback|file|resize|rm> [args]"
 	sandboxVolumePublishUsage = "usage: gregale sandbox volume publish <name> [--no-wait] [--wait-timeout D]"
 	sandboxVolumeCreateUsage  = "usage: gregale sandbox volume create <name> (--size-gb N | --from-version VERSION [--size-gb N]) [--label K=V]..."
 	sandboxVolumeGrowUsage    = "usage: gregale sandbox volume resize <name> --size-gb N"
@@ -42,6 +42,14 @@ func cmdSandboxVolumes(args []string) int {
 		return cmdSandboxVolumeGrow(args[1:])
 	case "publish":
 		return cmdSandboxVolumePublish(args[1:])
+	case "rollback":
+		return cmdSandboxVolumeRollback(args[1:])
+	case "files":
+		return cmdSandboxVolumeFiles(args[1:])
+	case "download":
+		return cmdSandboxVolumeDownload(args[1:])
+	case "upload":
+		return cmdSandboxVolumeUpload(args[1:])
 	case subRm:
 		return cmdSandboxVolumeRm(args[1:])
 	}
@@ -151,6 +159,9 @@ func printSandboxVolume(v api.SandboxVolume) int {
 		v.Name, v.ID, v.SizeGB, writer, latest, sandboxSessionBytes(v.StoredBytes))
 	if v.CopyFromVersion != "" {
 		_, _ = fmt.Fprintf(osStdout, "copying: from version %s\n", v.CopyFromVersion)
+	}
+	if v.PendingUploads > 0 {
+		_, _ = fmt.Fprintf(osStdout, "uploads: %d not stored yet\n", v.PendingUploads)
 	}
 	return 0
 }
