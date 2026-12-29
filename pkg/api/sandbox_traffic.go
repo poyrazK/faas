@@ -110,11 +110,10 @@ func SandboxEgressWouldRefuse(allow, deny []string, host string, port int, proto
 		}
 	}
 	if !isAddr {
-		web, ports := SandboxEgressNamePorts(nil, deny, host)
-		if !web {
+		if web, _ := SandboxEgressNamePorts(nil, deny, host); !web {
 			return true
 		}
-		if web, ports = SandboxEgressNamePorts(allow, nil, host); !udp && ((web && (p == 80 || p == 443)) || slices.Contains(ports, p)) {
+		if web, ports := SandboxEgressNamePorts(allow, nil, host); !udp && ((web && (p == 80 || p == 443)) || slices.Contains(ports, p)) {
 			return false
 		}
 	}
