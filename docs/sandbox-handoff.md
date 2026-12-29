@@ -58,6 +58,8 @@ gregale sandbox handoff pull SANDBOX_ID
 - **Files** changed in the sandbox come back into the directory you handed off.
   If a file changed on both sides, no file is changed here and the command
   prints how to settle it. The conversation still comes back.
+- **Commits** made in the sandbox go to a new branch, `gregale/SANDBOX_ID`. Your
+  own branch, index and remotes do not change.
 - **The conversation** takes the place of your copy, which is kept for 7 days.
   If you went on with it here in the meantime, nothing is merged: the
   sandbox's conversation is saved beside yours under a new ID.
@@ -74,8 +76,7 @@ tool here.
 
 You can pull while Claude still works there, and again later for the turns
 made since. A conversation you started in the sandbox itself, with `/clear`
-for example, stays there. So do commits made there: their changes come back as
-files.
+for example, stays there.
 
 ## What a conversation holds
 
