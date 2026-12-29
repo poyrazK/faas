@@ -56,7 +56,7 @@ func cmdSandboxSessionExec(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	session, err := openSandboxCommandSession(ctx, client, id)
+	session, err := openSandboxSessionResuming(ctx, client, id)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
