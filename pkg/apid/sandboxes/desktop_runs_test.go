@@ -118,7 +118,7 @@ func TestOneCallDesktopRunStartsWithFiles(t *testing.T) {
 		}
 	}
 	// Each use renews the files for the plan's retention.
-	if kept := folderSnapshotID + " 720h0m0s"; !slices.Equal(store.retained, []string{kept, kept}) {
+	if kept := folderSnapshotID + " " + f.now.Add(30*24*time.Hour).UTC().Format(time.RFC3339); !slices.Equal(store.retained, []string{kept, kept}) {
 		t.Errorf("renewed %v", store.retained)
 	}
 }

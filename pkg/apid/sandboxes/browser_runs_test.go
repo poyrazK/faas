@@ -54,7 +54,7 @@ func (f *runFakeStore) RetainSandboxSnapshot(_ context.Context, _, id string, un
 	if f.snapshotGone {
 		return agentstore.ErrSnapshotUnavailable
 	}
-	f.retained = append(f.retained, id+" "+time.Until(until).Round(time.Hour).String())
+	f.retained = append(f.retained, id+" "+until.UTC().Format(time.RFC3339))
 	return nil
 }
 
