@@ -2344,6 +2344,12 @@ type AppManifest struct {
 	// from sandbox sessions naming this app (ADR-20261223130000 §1). A project
 	// apply keeps them: they are set on the app, not in its source.
 	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments are the ones that accept calls from
+	// platform tenants' sessions, and SandboxTargetEnvironments the ones whose
+	// code may connect to sessions that let this app in (ADR-20261225075804).
+	// A project apply keeps both.
+	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
+	SandboxTargetEnvironments       []string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2457,7 +2463,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && len(m.TenantSandboxCallerEnvironments) == 0 && len(m.SandboxTargetEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.IssueCapture == "" && m.Profiling == nil && m.Tracing == nil &&
@@ -4228,6 +4234,11 @@ const (
 	// last successful run (ADR-20261225110748): a schedule that stopped
 	// firing, is always skipped or whose runs fail.
 	AlertMetricAgentMissedRuns AlertMetric = "agent_missed_runs"
+	// AlertMetricAgentRunLoops counts hosted agent runs that kept repeating
+	// the same tool calls, and AlertMetricAgentRunSpend is what agents' runs
+	// spent on models, in dollars (ADR-20261222121500 amendment 5).
+	AlertMetricAgentRunLoops AlertMetric = "agent_run_loops"
+	AlertMetricAgentRunSpend AlertMetric = "agent_run_spend_usd"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
@@ -4492,7 +4503,7 @@ type AlertRule struct {
 	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
 	// counts every job or cron.
 	JobName, CronID string
-	// AgentName narrows an agent_run_failures or agent_missed_runs rule to
+	// AgentName narrows an agent metric's rule (api.IsAgentAlertMetric) to
 	// one hosted agent (ADR-20261225110748). Empty watches every agent.
 	AgentName           string
 	SLOID               string      // set only for the ADR-747 SLO metrics

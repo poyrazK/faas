@@ -47,15 +47,17 @@ func roundedShare(a, b, of int64) *big.Int {
 // on a code that is missing here.
 var agentRunOutcomes = map[string]bool{
 	// Gregale lost the run, or could not give it what it was promised.
-	"infra":                 true,
-	"checkout":              true,
-	"context":               true,
-	"workspace":             true,
-	"workspace_unavailable": true,
-	"outputs_unavailable":   true,
-	"transport_failed":      true,
-	"lease_lost":            true,
-	"rejected":              true,
+	"infra":                    true,
+	"judge_inputs_unavailable": true,
+	"checkout":                 true,
+	"context":                  true,
+	"workspace":                true,
+	"workspace_unavailable":    true,
+	"files_unavailable":        true, // of a conversation's message (ADR-20261224213000 amendment 6)
+	"outputs_unavailable":      true,
+	"transport_failed":         true,
+	"lease_lost":               true,
+	"rejected":                 true,
 
 	// The agent, its settings, the seller or the customer.
 	"":                          false, // the harness exited, timed out or ran out of memory
@@ -67,9 +69,12 @@ var agentRunOutcomes = map[string]bool{
 	"context_unavailable":       false,
 	"image_unavailable":         false,
 	"invalid_run":               false,
+	"no_candidate_passed":       false, // every try of a fan-out failed (ADR-20261224162000)
 	"delivery_failed":           false,
 	"delivery_outcome_unknown":  false,
 	AgentOutcomeBudgetExhausted: false,
+	AgentOutcomeLoopStopped:     false,
+	AgentOutcomeMissionClosed:   false,
 	AgentOutcomeResultSchema:    false,
 }
 
@@ -104,6 +109,19 @@ func AgentRunJudgingOutcomes() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// AgentRunPromptOutcomes are the judging outcomes that another prompt can
+// change (ADR-20261227160000 §3). A replay delivers nothing, tries once and
+// has no mission, so it would always seem to fix the ones left out.
+func AgentRunPromptOutcomes() []string {
+	return slices.DeleteFunc(AgentRunJudgingOutcomes(), func(code string) bool {
+		switch code {
+		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed:
+			return true
+		}
+		return false
+	})
 }
 
 // AgentRunOutcomeClassified reports whether a code is classified.

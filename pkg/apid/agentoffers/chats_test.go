@@ -298,14 +298,16 @@ func TestCustomerMessagesHideTheSellersReasons(t *testing.T) {
 		{Seq: 2, Role: agentstore.RoleUser, RunID: "r2", RunState: agentstore.StateFailed, OutcomeCode: "delivery_failed", OutcomeMessage: "secret"},
 		{Seq: 3, Role: agentstore.RoleUser, ErrorCode: "spend_cap_reached"},
 		{Seq: 4, Role: agentstore.RoleUser, ErrorCode: "customer_limit_reached"},
+		{Seq: 5, Role: agentstore.RoleAssistant, RunID: "r1", RunState: agentstore.StateSucceeded, Question: &api.AgentConversationQuestion{Text: "Which site?"}},
 	}
 	rec := asChat(f, (*agentoffers.Service).ListSelfMessages, "c1", "")
 	var got api.CustomerAgentMessageList
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Items) != 4 || strings.Contains(rec.Body.String(), "secret") {
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Items) != 5 || strings.Contains(rec.Body.String(), "secret") {
 		t.Fatalf("%s, %v", rec.Body, err)
 	}
 	if got.Items[0].Error.Code != "failed" || got.Items[1].State != api.AgentMessageDone || got.Items[1].Error != nil ||
-		got.Items[2].Error.Code != "unavailable" || got.Items[3].Error.Code != "customer_limit_reached" {
+		got.Items[2].Error.Code != "unavailable" || got.Items[3].Error.Code != "customer_limit_reached" ||
+		got.Items[4].Question == nil || got.Items[4].Question.Text != "Which site?" {
 		t.Errorf("messages = %s", rec.Body)
 	}
 }

@@ -120840,6 +120840,8 @@ components:
         open_calls: { type: integer }
         control_fallback_percent: { type: number }
         candidate_fallback_percent: { type: number }
+        control_lost_tasks: { type: integer, description: 'Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left out of the report; above that they stay in it and block a promotion with incomplete_spend.' }
+        candidate_lost_tasks: { type: integer, description: 'The same count for the candidate.' }
         targets:
           type: array
           items:
@@ -131502,6 +131504,16 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omitted when none do."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted when none may."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -134439,6 +134451,16 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or [] to accept none."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or [] to allow none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -136829,6 +136851,16 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        tenant_sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        sandbox_target_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or null to keep unchanged; [] allows none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
@@ -160302,6 +160334,8 @@ components:
             - cron_missed_runs
             - agent_run_failures
             - agent_missed_runs
+            - agent_run_loops
+            - agent_run_spend_usd
             - cache_memory_used_pct
             - cache_evicted_keys
             - cache_resets
@@ -160340,7 +160374,7 @@ components:
         agent_name:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: 'The agent an agent_run_failures or agent_missed_runs rule watches; absent when it watches every agent the rule may see.'
+          description: 'The agent an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule watches; absent when it watches every agent the rule may see.'
         slo_id:
           type: string
           format: uuid
@@ -160427,7 +160461,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -160465,7 +160499,7 @@ components:
         agent_name:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: 'agent_run_failures and agent_missed_runs rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
+          description: 'agent_run_failures, agent_missed_runs, agent_run_loops and agent_run_spend_usd rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
         slo_id:
           type: string
           format: uuid
@@ -160541,13 +160575,13 @@ components:
         agent_name:
           type: string
           maxLength: 63
-          description: 'Change the agent filter of an agent_run_failures or agent_missed_runs rule. Omission preserves it and an empty string clears it.'
+          description: 'Change the agent filter of an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule. Omission preserves it and an empty string clears it.'
         name: { type: string }
         enabled: { type: boolean }
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: { type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline] }
         threshold: { type: number, format: double }
         window_spec: { type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d'] }
@@ -163687,11 +163721,53 @@ components:
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
         no_result: { type: boolean, description: "The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply." }
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
+        caller:
+          type: object
+          description: "The W3C trace context (`traceparent`) of the request that started the run, when it carried one."
+          required: [trace_id, span_id]
+          properties:
+            trace_id: { type: string, pattern: '^[a-f0-9]{32}$' }
+            span_id: { type: string, pattern: '^[a-f0-9]{16}$' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        fanout: { $ref: '#/components/schemas/HostedAgentRunFanout' }
+        fanout_member:
+          type: object
+          description: "Set on a run that another run started as part of its fan-out."
+          required: [run_id, role]
+          properties:
+            run_id: { type: string, format: uuid }
+            role: { type: string, enum: [candidate, test, judge] }
         continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
         tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
         checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
+        input_untrusted: { type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it. }
+
+    HostedAgentRunFanout:
+      description: The candidates of a run that tries its task several times, and which one won.
+      type: object
+      required: [pick, candidates]
+      properties:
+        pick: { type: string, enum: [cheapest, first, judge] }
+        ai_budget_millicents: { type: integer, format: int64, description: "Model spend cap for all the runs together." }
+        candidates: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunFanoutCandidate' } }
+        judge_run_id: { type: string, format: uuid }
+        winner_run_id: { type: string, format: uuid }
+        picked_by: { type: string, enum: [only, cheapest, first, judge], description: "How the winner was found. `only` means one candidate passed." }
+        reason: { type: string }
+
+    HostedAgentRunFanoutCandidate:
+      description: One try of a run's task.
+      type: object
+      required: [run_id, state, model_spend_millicents]
+      properties:
+        run_id: { type: string, format: uuid }
+        preset: { type: string }
+        state: { type: string }
+        verdict: { type: string, enum: [passed, failed], description: "Absent until the candidate is scored." }
+        reason: { type: string }
+        test_run_id: { type: string, format: uuid }
+        model_spend_millicents: { type: integer, format: int64 }
 
     HostedAgentRunCheckpoints:
       description: The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its agent version sets `checkpoints`.
@@ -163743,7 +163819,7 @@ components:
       required: [seq, type, at, data]
       properties:
         seq: { type: integer, format: int64, description: "The event's position, from 1 without gaps." }
-        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call] }
+        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call, loop_detected] }
         at: { type: string, format: date-time }
         data: { type: object, additionalProperties: true, description: Metadata of the event; its keys depend on the type. }
         has_content: { type: boolean, description: The event's recorded content can be read. }
@@ -163779,7 +163855,8 @@ components:
         arguments_sha256: { type: string }
         arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
         arguments_incomplete: { type: boolean, description: True when the call sends more than arguments_summary shows. Absent otherwise. }
-        reason: { type: string, enum: [policy, taint], description: "Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint)." }
+        reason: { type: string, enum: [policy, taint, rule, limit], description: "What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit." }
+        detail: { type: string, description: What the rule or limit says. Also names a limit the call passes while it waits for another reason. }
         state: { type: string, enum: [pending, approved, denied, expired, closed] }
         note: { type: string }
         created_at: { type: string, format: date-time }
@@ -171423,6 +171500,21 @@ components:
           type: array
           items: { $ref: '#/components/schemas/QueueLeaseReceiptFailure' }
 
+    AccountTraceAgentRun:
+      type: object
+      description: A hosted agent run that belongs to a trace.
+      required: [id, agent, agent_version, state, relation, queued_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent: { type: string }
+        agent_version: { type: integer }
+        state: { type: string }
+        relation:
+          type: string
+          enum: [own, started]
+          description: "`own`: the trace is the run's, and its requests were made by the run's tools. `started`: a request of the trace started the run."
+        queued_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
     AccountTraceLookupResponse:
       type: object
       description: "Tenant-scoped distributed-trace correlation envelope."
@@ -171447,6 +171539,11 @@ components:
           maxItems: 100
           items: { $ref: '#/components/schemas/DebugTelemetrySpan' }
         spans_truncated: { type: boolean }
+        agent_runs:
+          type: array
+          maxItems: 100
+          description: The hosted agent runs of the trace.
+          items: { $ref: '#/components/schemas/AccountTraceAgentRun' }
         partial: { type: boolean }
         errors:
           type: array

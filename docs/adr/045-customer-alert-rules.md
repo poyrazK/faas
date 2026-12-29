@@ -258,3 +258,16 @@ ADR-20261225110748 §5 adds two metrics for hosted agents, both behind the
   left, its owners and admins (`pkg/noticerecipients`, as for agent approvals).
 - **Times an account could not run its schedules are not missed.** schedd moves
   `schedule_since` along while the account is suspended or on a hold.
+
+## Amendment 4 (2026-12-28): agents that loop or cost too much
+
+ADR-20261222121500 amendment 5 adds two metrics beside those of amendment 3, with
+the same scope, `agent_name` filter, shape and capability.
+
+- **`agent_run_loops`** counts the runs whose first loop was seen in the window,
+  except `dev` and `test` runs.
+- **`agent_run_spend_usd`** adds up the model spend of the runs whose spend last
+  changed in the window, `dev` and `test` runs included, because they cost the
+  same. It is the whole spend of each such run, not only the window's part:
+  the spend ledger keeps one total per run, and an alert that comes early is
+  better than one that misses a long run.

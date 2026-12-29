@@ -34,7 +34,10 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
-	cliAppGrants bool
+	// planRetention is the plan's retention the last change passed.
+	planRetention time.Duration
+	forkWriters   bool // AllowWriters of the last ForkSandbox
+	cliAppGrants  bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
 	nameRace bool
@@ -106,8 +109,10 @@ type fakeStore struct {
 	recordingSegs map[string][]agentstore.BrowserRecordingSegmentInfo
 	// proxies are the account's egress proxies, and proxyInUse the names a
 	// live session uses.
-	proxies    []agentstore.NewEgressProxy
-	proxyInUse map[string]bool
+	proxies         []agentstore.NewEgressProxy
+	proxyInUse      map[string]bool
+	connectors      []agentstore.SandboxConnector
+	connectorDigest []byte
 	// challengeChannels are each account's CAPTCHA alert channel IDs.
 	challengeChannels map[string][]string
 	// orgProfiles are each organization namespace's browser profiles.
@@ -125,7 +130,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		return agentstore.Sandbox{}, f.err
 	}
 	if a.Name != "" && f.named(a.AccountID, a.Name) >= 0 {
-		return agentstore.Sandbox{}, agentstore.ErrSandboxNameTaken
+		return agentstore.Sandbox{}, &agentstore.SandboxNameTakenError{Name: a.Name}
 	}
 	queued := f.queued
 	for _, s := range f.sessions {
@@ -153,7 +158,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 	now := f.now()
 	sb := agentstore.Sandbox{ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1), AccountID: a.AccountID, TenantID: a.TenantID,
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
-		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, PausedRetentionSec: a.PausedRetentionSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, SignedRequests: a.SignedRequests, PaymentFrames: a.PaymentFrames,
 		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name}
@@ -224,6 +229,18 @@ func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id strin
 	return f.sessions[i], nil
 }
 
+func (f *fakeStore) SetSandboxPausedRetention(_ context.Context, accountID, id string, seconds int64, planRetention time.Duration) (agentstore.Sandbox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, err := f.find(accountID, id)
+	if err != nil {
+		return agentstore.Sandbox{}, err
+	}
+	f.planRetention = planRetention
+	f.sessions[i].PausedRetentionSec = seconds
+	return f.sessions[i], nil
+}
+
 // PauseSandbox and ResumeSandbox record the request as the store does
 // (ADR-20261122132055 §1).
 func (f *fakeStore) PauseSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
@@ -281,6 +298,7 @@ func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, fro
 func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.forkWriters = a.AllowWriters
 	i, err := f.find(a.AccountID, a.SourceID)
 	if err != nil {
 		return nil, err
@@ -308,10 +326,16 @@ func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmis
 	if a.Kind == agentstore.SandboxPersistent && persistent+a.Count > a.PersistentMax {
 		return nil, &agentstore.LimitError{Limit: "SandboxPersistentMax", Max: a.PersistentMax, Observed: persistent + a.Count}
 	}
+	for i := range a.Count {
+		if n := api.SandboxNumberedName(a.Name, i, a.Count); n != "" && f.named(a.AccountID, n) >= 0 {
+			return nil, &agentstore.SandboxNameTakenError{Name: n}
+		}
+	}
 	now := f.now()
 	out := make([]agentstore.Sandbox, 0, a.Count)
-	for range a.Count {
+	for i := range a.Count {
 		sb := src
+		sb.Name = api.SandboxNumberedName(a.Name, i, a.Count)
 		sb.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1)
 		sb.Kind, sb.State, sb.Labels, sb.ExpiresAt, sb.ForkedFrom = a.Kind, agentstore.SandboxQueued, a.Labels, a.ExpiresAt, src.ID
 		sb.CreatedAt, sb.UpdatedAt, sb.PausedAt, sb.NodeID, sb.InstanceID = now, now, nil, "", ""

@@ -58,11 +58,18 @@ var (
 	ErrTaskNotYours = errors.New("only a person or the task's creator can do this")
 )
 
-// TaskResultError is a result that does not match the task's schema. The
-// claim is kept, so the holder can fix the result.
-type TaskResultError struct{ Detail string }
+// TaskResultError is a result that does not match the task's schema, or
+// output files the task still needs. The claim is kept, so the holder can fix
+// it.
+type TaskResultError struct {
+	Detail  string
+	Missing []string
+}
 
 func (e *TaskResultError) Error() string {
+	if len(e.Missing) > 0 {
+		return "the task needs these files before it can be completed: " + strings.Join(e.Missing, ", ")
+	}
 	return "the result does not match the task's schema: " + e.Detail
 }
 
@@ -73,6 +80,7 @@ type MissionTaskInput struct {
 	Labels, Needs     []string
 	Assignee          string
 	ResultSchema      json.RawMessage
+	OutputFiles       []string
 }
 
 // The records are the API's own types: readers of a mission get all of it.
@@ -82,12 +90,13 @@ type (
 	MissionTaskClaim   = api.AgentMissionTaskClaim
 	MissionTaskDetail  = api.AgentMissionTaskDetail
 	MissionTaskHold    = api.AgentMissionTaskHold
+	MissionFile        = api.AgentMissionFile
 	MissionFeedItem    = api.AgentMissionFeedItem
 )
 
 func (a *missionAccess) task(r sqlc.AgentMissionTask) MissionTask {
 	t := MissionTask{Number: int(r.Number), Title: r.Title, Brief: r.Brief, Labels: r.Labels, Needs: make([]int, len(r.Needs)),
-		Assignee: a.name(r.AssigneeID), ResultSchema: r.ResultSchema, State: r.State, CreatedBy: r.CreatedByName,
+		Assignee: a.name(r.AssigneeID), ResultSchema: r.ResultSchema, OutputFiles: r.OutputFiles, State: r.State, CreatedBy: r.CreatedByName,
 		CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(), Attempts: int(r.Attempts), ClaimNumber: int(r.ClaimNumber),
 		ClaimedBy: a.name(r.ClaimedBy), Result: r.Result}
 	for i, n := range r.Needs {
@@ -135,7 +144,8 @@ func (s *Store) taskDetail(ctx context.Context, db sqlc.DBTX, acc *missionAccess
 		v.Brief, v.ResultSchema = "", nil
 		out.NeedResults = append(out.NeedResults, v)
 	}
-	return out, nil
+	out.Files, err = s.missionFiles(ctx, db, r.MissionID, append([]int32{r.Number}, r.Needs...))
+	return out, err
 }
 
 // message appends to a task's thread. By nobody means the platform.
@@ -310,7 +320,7 @@ func (s *Store) CreateMissionTasks(ctx context.Context, id string, a MissionActo
 
 func (t *missionTx) create(ctx context.Context, in MissionTaskInput, first int32, keys map[string]int) (sqlc.AgentMissionTask, error) {
 	p := sqlc.InsertAgentMissionTaskParams{MissionID: t.m.ID, Title: strings.TrimSpace(in.Title), Brief: in.Brief, Labels: nonNil(in.Labels), State: TaskReady,
-		Needs: []int32{}, ResultSchema: in.ResultSchema, CreatedBy: t.acc.self.ID, CreatedByName: t.acc.self.Name, CreatedAt: eventTime(t.now)}
+		Needs: []int32{}, ResultSchema: in.ResultSchema, OutputFiles: nonNil(in.OutputFiles), CreatedBy: t.acc.self.ID, CreatedByName: t.acc.self.Name, CreatedAt: eventTime(t.now)}
 	planned := false
 	var existing []int32
 	for _, need := range in.Needs {
@@ -425,6 +435,17 @@ func checkTask(in *MissionTaskInput) error {
 		}
 		if _, err := executionworkflow.CompileResultSchema(in.ResultSchema); err != nil {
 			return bad("%v", err)
+		}
+	}
+	if len(in.OutputFiles) > api.AgentMissionFilesPerTask {
+		return bad("a task needs at most %d output_files", api.AgentMissionFilesPerTask)
+	}
+	for i, name := range in.OutputFiles {
+		if err := checkFileName(name); err != nil {
+			return err
+		}
+		if slices.Contains(in.OutputFiles[:i], name) {
+			return bad("output_files names %q twice", name)
 		}
 	}
 	return nil
@@ -659,6 +680,9 @@ type TaskChangeRequest struct {
 	// CostMillicents is the claim's own total so far, as the holder reports
 	// it; nil reports nothing.
 	CostMillicents *int64
+	// Question is the seq of the question an answer is for; 0 answers
+	// whatever the task waits on.
+	Question int64
 }
 
 // taskTextPrefix opens the message of a change that takes an optional text.
@@ -767,6 +791,9 @@ func (t *missionTx) complete(ctx context.Context, r sqlc.AgentMissionTask, in Ta
 			return &TaskResultError{Detail: detail}
 		}
 	}
+	if err := t.checkOutputFiles(ctx, r); err != nil {
+		return err
+	}
 	body := in.Text
 	if strings.TrimSpace(body) == "" {
 		body = string(in.Result)
@@ -806,6 +833,15 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 	case TaskDoAnswer:
 		if r.State != TaskBlocked {
 			return wrong("blocked")
+		}
+		if in.Question != 0 {
+			open, err := t.s.q.AgentMissionOpenQuestions(ctx, t.tx, t.m.ID)
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(open, func(q sqlc.AgentMissionTaskMessage) bool { return q.Number == r.Number && q.Seq == in.Question }) {
+				return fmt.Errorf("%w: #%d waits on another question", ErrTaskState, r.Number)
+			}
 		}
 		_, err := t.setState(ctx, r.Number, taskChange{state: TaskReady, kind: TaskAnswer, body: in.Text, by: by})
 		return err
@@ -873,8 +909,12 @@ func (s *Store) MissionFeed(ctx context.Context, id string, a MissionActor, curs
 	if err != nil {
 		return nil, "", Mission{}, err
 	}
-	rows, err := s.q.AgentMissionFeedEvents(ctx, s.pool, sqlc.AgentMissionFeedEventsParams{MissionID: m.ID, AfterID: event, MaxRows: int32(limit),
-		SettledBefore: eventTime(now.Add(-api.AgentMissionFeedSettleSeconds * time.Second))})
+	settled := eventTime(now.Add(-api.AgentMissionFeedSettleSeconds * time.Second))
+	if cursor == api.AgentMissionFeedLatest {
+		event, err = s.q.AgentMissionFeedEnd(ctx, s.pool, sqlc.AgentMissionFeedEndParams{MissionID: m.ID, SettledBefore: settled})
+		return nil, fmt.Sprintf("%d.%d", event, m.TaskSeq), missionRow(m, now), err
+	}
+	rows, err := s.q.AgentMissionFeedEvents(ctx, s.pool, sqlc.AgentMissionFeedEventsParams{MissionID: m.ID, AfterID: event, MaxRows: int32(limit), SettledBefore: settled})
 	if err != nil {
 		return nil, "", Mission{}, err
 	}
@@ -896,7 +936,7 @@ func (s *Store) MissionFeed(ctx context.Context, id string, a MissionActor, curs
 }
 
 func feedCursor(cursor string) (event, seq int64, err error) {
-	if cursor == "" {
+	if cursor == "" || cursor == api.AgentMissionFeedLatest {
 		return 0, 0, nil
 	}
 	e, m, ok := strings.Cut(cursor, ".")

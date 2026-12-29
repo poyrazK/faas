@@ -190,6 +190,12 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// LoopLimit is after how many repeats a looping run is stopped; 0 never
+	// (ADR-20261222121500 amendment 5).
+	LoopLimit int `json:",omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *api.AgentFanout `json:",omitempty"`
 	// Memory has the version's runs remember (ADR-20261224201500); nil is
 	// off.
 	Memory *api.AgentMemory `json:",omitempty"`
@@ -242,9 +248,15 @@ type Run struct {
 	// continues from the end (ADR-20261224211500).
 	ContinuedFromStep *int
 	Workspace         *Workspace
+	// Caller is the trace that started it through the API, if it had one.
+	Caller *TraceContext
 	// NoResult: it succeeded without a result.json or an output file.
-	NoResult          bool
-	GitHub            *GitHubTarget
+	NoResult bool
+	GitHub   *GitHubTarget
+	// Fanout is set on a run that fans out, and Member on the runs it
+	// started; only Run reads them.
+	Fanout            *Fanout
+	Member            *api.AgentRunFanoutMember
 	State             string
 	RAMMB             int
 	TimeoutSec        int
@@ -275,6 +287,7 @@ type AdmitLimits struct {
 	QueuedMax     int
 	TimeoutMaxSec int
 	RAMMBMax      int
+	FanoutMax     int
 	// CustomerStartsPerDay is how many runs one tenant starts itself.
 	CustomerStartsPerDay int
 }
@@ -284,7 +297,7 @@ func PlanLimits(plan api.Plan) AdmitLimits {
 	idx := plan.PlanIndex()
 	return AdmitLimits{RunsPerDay: api.AgentRunsPerDay[idx], QueuedMax: api.AgentRunQueuedPerAccount[idx],
 		TimeoutMaxSec: api.AgentRunTimeoutMaxSec[idx], RAMMBMax: api.AgentRunRAMMBMax[idx],
-		CustomerStartsPerDay: api.AgentCustomerStartsPerTenantPerDay[idx]}
+		CustomerStartsPerDay: api.AgentCustomerStartsPerTenantPerDay[idx], FanoutMax: api.AgentFanoutRunsMax[idx]}
 }
 
 // Admission is a run to admit.
@@ -330,9 +343,17 @@ type Admission struct {
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
 	Issue *IssueLink
+	// Fanout replaces the version's fan-out, or extends it; a count of 1
+	// runs once.
+	Fanout *api.AgentFanout
+	// member is the fan-out this run belongs to; only AdmitRun and
+	// AdvanceFanouts set it.
+	member *fanoutMember
 	// MissionTask links a run to the mission task claim it works on
 	// (ADR-20261225073835 §5).
 	MissionTask *MissionTaskLink
+	// Caller is the trace context the request that starts the run carried.
+	Caller *TraceContext
 	// Failure links a run to the failure group it explains
 	// (ADR-20261224201600).
 	Failure *FailureLink
@@ -347,6 +368,9 @@ type Admission struct {
 	paidConversation string
 	conversationPaid bool
 }
+
+// TraceContext is a W3C trace context's IDs, in lowercase hex.
+type TraceContext struct{ TraceID, SpanID string }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
 // it finishes. IssuedAt is the issue time of the callback URL the call
@@ -365,8 +389,9 @@ type WorkflowLink struct {
 	RunID string
 	Step  string
 	Event string
-	// Wait is how long the step waits for the run.
-	Wait time.Duration
+	// Wait is how long the step waits for the run, and FanoutWait how long
+	// if the run fans out (0: the same).
+	Wait, FanoutWait time.Duration
 }
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
@@ -375,8 +400,11 @@ type RunFilter struct {
 	Agent            string
 	State            string
 	TenantID         string
-	Before           *Run
-	Limit            int
+	// ScoreBelow keeps runs with a score under it, of ScoreName when set.
+	ScoreBelow *float64
+	ScoreName  string
+	Before     *Run
+	Limit      int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -384,6 +412,8 @@ type Store struct {
 	payloads agentpayload.Keys
 	pool     *pgxpool.Pool
 	q        *sqlc.Queries
+	// runFanout: see WithRunFanout.
+	runFanout func(accountID string, plan api.Plan) bool
 	// market charges for skills sold on the marketplace.
 	market *marketstore.Store
 	// marketReleased: see WithMarketReleased.
@@ -537,6 +567,10 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	fanout, err := encodeFanout(spec.Fanout)
+	if err != nil {
+		return Agent{}, Version{}, err
+	}
 	var memory []byte
 	if spec.Memory != nil {
 		if memory, err = json.Marshal(spec.Memory); err != nil {
@@ -566,8 +600,8 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		Checkpoints: spec.Checkpoints, Memory: memory,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer,
+		Checkpoints: spec.Checkpoints, Memory: memory, LoopLimit: optInt(spec.LoopLimit),
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -738,6 +772,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		var from continued
 		if a.ContinueFrom != "" {
+			if a.ContinueFrom, err = s.continuable(ctx, tx, a.AccountID, a.ContinueFrom); err != nil {
+				return err
+			}
 			if from, err = s.continued(ctx, tx, a.AccountID, agent.ID, a.ContinueFrom); err != nil {
 				return err
 			}
@@ -810,11 +847,21 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 			return "", err
 		}
 	}
+	if a.MissionTask != nil {
+		// The task's files were stored as a dev run's working files are.
+		if err := s.useDevSource(ctx, tx, &a); err != nil {
+			return "", err
+		}
+	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err
 	}
-	if err := s.checkAdmission(ctx, tx, a, version); err != nil {
+	fanout, err := s.admissionFanout(ctx, tx, a, version, offer)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkAdmission(ctx, tx, a, version, fanout); err != nil {
 		return "", err
 	}
 	if offer.Revision != 0 {
@@ -834,11 +881,25 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
 		return "", err
 	}
+	if w := a.Workflow; w != nil && fanout != nil && w.FanoutWait > 0 {
+		link := *w
+		link.Wait = w.FanoutWait
+		a.Workflow = &link
+	}
+	id, err := s.insertLinkedRun(ctx, tx, a, agentID, version, offer)
+	if err != nil || fanout == nil {
+		return id, err
+	}
+	return id, s.fanOut(ctx, tx, a, agentID, version, id, *fanout)
+}
+
+// insertLinkedRun inserts a run with its links.
+func (s *Store) insertLinkedRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
 	id, err := s.insertRun(ctx, tx, a, agentID, version, offer)
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask, s.linkFanout} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
@@ -978,6 +1039,11 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
 	}
+	if c := a.Caller; c != nil {
+		if err := s.q.InsertAgentRunCaller(ctx, tx, sqlc.InsertAgentRunCallerParams{RunID: id, AccountID: a.AccountID, TraceID: c.TraceID, SpanID: c.SpanID}); err != nil {
+			return "", fmt.Errorf("link agent run to its caller: %w", err)
+		}
+	}
 	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
 		return "", fmt.Errorf("announce queued run: %w", err)
 	}
@@ -1007,7 +1073,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 // checkAdmission applies the tenant and plan checks of ADR-20261027090010 §4 and §5.
 // The plan may have changed since the version was written, so its size and
 // timeout are checked again here.
-func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Version) error {
+func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Version, fanout *api.AgentFanout) error {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return err
 	}
@@ -1024,19 +1090,25 @@ func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Ve
 	if v.RAMMB > a.Limits.RAMMBMax {
 		return &LimitError{Limit: "AgentRunRAMMBMax", Max: a.Limits.RAMMBMax, Observed: v.RAMMB}
 	}
+	runs := 1
+	if fanout != nil {
+		if runs = fanout.Count; runs > a.Limits.FanoutMax {
+			return &LimitError{Limit: "AgentFanoutRunsMax", Max: a.Limits.FanoutMax, Observed: runs}
+		}
+	}
 	today, err := s.q.CountAgentRunsToday(ctx, tx, a.AccountID)
 	if err != nil {
 		return fmt.Errorf("count runs today: %w", err)
 	}
-	if int(today) >= a.Limits.RunsPerDay {
-		return &LimitError{Limit: "AgentRunsPerDay", Max: a.Limits.RunsPerDay, Observed: int(today)}
+	if int(today)+runs > a.Limits.RunsPerDay {
+		return &LimitError{Limit: "AgentRunsPerDay", Max: a.Limits.RunsPerDay, Observed: int(today) + runs - 1}
 	}
 	queued, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return fmt.Errorf("count queued runs: %w", err)
 	}
-	if int(queued) >= a.Limits.QueuedMax {
-		return &LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.Limits.QueuedMax, Observed: int(queued)}
+	if int(queued)+runs > a.Limits.QueuedMax {
+		return &LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.Limits.QueuedMax, Observed: int(queued) + runs - 1}
 	}
 	return nil
 }
@@ -1054,7 +1126,13 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 		return Run{}, fmt.Errorf("read agent run: %w", err)
 	}
 	run := runFrom(row)
-	run.Context, err = s.runContext(ctx, s.pool, id)
+	if run.Context, err = s.runContext(ctx, s.pool, id); err != nil {
+		return Run{}, err
+	}
+	if run.Fanout, err = s.readFanout(ctx, s.pool, accountID, id); err != nil {
+		return Run{}, err
+	}
+	run.Member, err = s.member(ctx, s.pool, id)
 	return run, err
 }
 
@@ -1074,6 +1152,9 @@ func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run,
 	}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Run{}, nil
+	}
+	if f.ScoreBelow != nil {
+		params.ScoreBelow, params.ScoreName = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}, optText(f.ScoreName)
 	}
 	if f.Before != nil {
 		params.BeforeQueuedAt = pgtype.Timestamptz{Time: f.Before.QueuedAt, Valid: true}
@@ -1200,6 +1281,10 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	fanout, err := decodeFanout(row.Fanout)
+	if err != nil {
+		return Version{}, err
+	}
 	var memory *api.AgentMemory
 	if len(row.Memory) > 0 {
 		memory = &api.AgentMemory{}
@@ -1214,7 +1299,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1263,6 +1348,9 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 	if row.ExitCode.Valid {
 		exit := int(row.ExitCode.Int32)
 		run.ExitCode = &exit
+	}
+	if row.CallerTraceID != "" {
+		run.Caller = &TraceContext{TraceID: row.CallerTraceID, SpanID: row.CallerSpanID}
 	}
 	return run
 }

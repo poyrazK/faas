@@ -126,10 +126,12 @@ func (h *Handler) missionProblem(acct state.Account, operation string, err error
 		return api.NewProblem(status, code, title, err.Error())
 	case errors.As(err, &result):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentMissionTaskResultInvalid, "Result does not match", err.Error())
+	case errors.Is(err, errMissionFilesOff):
+		return api.ErrCapacity("files are unavailable on this control-plane host")
 	case errors.As(err, &limit):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentMissionLimit, "Mission limit reached", err.Error())
 	case errors.Is(err, agentstore.ErrNotFound):
-		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Mission or task not found", "you can read no such mission, task, message or participant")
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Mission or task not found", "you can read no such mission, task, message, file or participant")
 	case errors.Is(err, agentstore.ErrMissionClosed):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentMissionClosed, "Mission already ended", err.Error())
 	case errors.Is(err, agentstore.ErrTaskClaimLost):
@@ -137,7 +139,7 @@ func (h *Handler) missionProblem(acct state.Account, operation string, err error
 	case errors.Is(err, agentstore.ErrTaskState), errors.Is(err, agentstore.ErrParticipantTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Conflict", err.Error())
 	case errors.Is(err, agentstore.ErrMissionReadOnly), errors.Is(err, agentstore.ErrMissionManage), errors.Is(err, agentstore.ErrMissionPeopleOnly),
-		errors.Is(err, agentstore.ErrTaskNotYours):
+		errors.Is(err, agentstore.ErrTaskNotYours), errors.Is(err, agentstore.ErrFileNotYours):
 		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Not allowed", err.Error())
 	case errors.Is(err, agentstore.ErrMissionInput), errors.Is(err, agentstore.ErrMissionProfile), errors.Is(err, agentstore.ErrMissionBudget), errors.Is(err, errMissionArgs):
 		return api.ErrValidation(err.Error())
@@ -190,7 +192,11 @@ func (h *Handler) StartMission(w http.ResponseWriter, r *http.Request, acct stat
 			return nil, err
 		}
 		h.missionAudit(r, "agent_mission.started", acct, map[string]any{"mission_id": v.ID, "budget_cents": v.BudgetCents, "org_id": in.OrgID})
-		return missionAPI(v), nil
+		out := missionAPI(v)
+		if h.MissionPageBase != "" {
+			out.PageURL = h.MissionPageBase + v.ID
+		}
+		return out, nil
 	})
 }
 
@@ -486,6 +492,9 @@ func (h *Handler) waitForFeed(ctx context.Context, store missionTaskStore, a age
 	for {
 		items, next, m, err := store.MissionFeed(ctx, id, a, after, api.AgentMissionTaskPageSize, h.now())
 		out := api.AgentMissionFeed{MissionState: m.State, Items: items, Next: next}
+		if after == api.AgentMissionFeedLatest {
+			after = next // what happens during the wait comes after it
+		}
 		settled := m.State != agentstore.MissionOpen && h.now().Sub(m.FinishedAt) > (api.AgentMissionFeedSettleSeconds+1)*time.Second
 		if err != nil || len(items) > 0 || settled || !time.Now().Before(deadline) {
 			return out, err

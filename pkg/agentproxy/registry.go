@@ -67,6 +67,14 @@ type Registry struct {
 	// adds it to the namespace before registering. Nil refuses every
 	// dedicated address.
 	LocalAddr func(netip.Addr) bool
+
+	// frozen is open while a hand-off is under way, and handedOff is set
+	// once a successor serves (handoff.go); guarded by mu.
+	frozen    chan struct{}
+	handedOff bool
+	// onBrokerChange tells a draining predecessor about a new broker; set
+	// before the registry serves.
+	onBrokerChange func(netip.Addr, *BrokerSpec)
 }
 
 // NewRegistry is an empty registry for the tunnel's slices; a registration
@@ -115,6 +123,11 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, 
 		}
 	}
 	r.mu.Lock()
+	if err := r.movingLocked(); err != nil {
+		r.mu.Unlock()
+		return Registration{}, err
+	}
+	before := r.regs[addr].Broker
 	if old, ok := r.regs[addr]; ok && old.Broker.Same(broker) {
 		// vmmd's renewal resends the broker: keep the one with its
 		// certificates (ADR-20261208174206 §5).
@@ -128,6 +141,9 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, 
 	for _, c := range stale {
 		c.cut()
 	}
+	if r.onBrokerChange != nil && before != broker {
+		r.onBrokerChange(addr, broker.source())
+	}
 	return reg, nil
 }
 
@@ -137,8 +153,11 @@ func (r *Registry) Unregister(peer, addr netip.Addr) error {
 		return ErrNotYourSlice
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.movingLocked(); err != nil {
+		return err
+	}
 	delete(r.regs, addr)
-	r.mu.Unlock()
 	return nil
 }
 

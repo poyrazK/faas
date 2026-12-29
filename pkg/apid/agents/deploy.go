@@ -37,7 +37,13 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 	for i := range m.Agents {
 		agent, prob := h.deployedAgent(&m.Agents[i], acct.Plan)
 		if prob == nil {
+			prob = h.fanoutProblem(acct, agent.Spec.Fanout)
+		}
+		if prob == nil {
 			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace, agent.Spec.Checkpoints)
+		}
+		if prob == nil {
+			prob = h.memoryProblem(acct, agent.Spec.Memory != nil)
 		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
@@ -107,7 +113,13 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a),
-		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace}
+		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, LoopLimit: a.LoopLimit, Checkpoints: a.Checkpoints}
+	if m := a.Memory; m != nil {
+		in.Memory = &api.AgentMemory{Provider: m.Provider, Model: m.Model}
+	}
+	if in.Fanout, err = a.AgentFanout(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}

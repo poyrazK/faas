@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"google.golang.org/grpc/codes"
@@ -22,6 +23,9 @@ type SandboxRunner interface {
 	// DeleteSandboxVolume removes a session's volume from one node
 	// (ADR-20261122132055 §4).
 	DeleteSandboxVolume(ctx context.Context, nodeID, accountID, sandboxID string) (bool, error)
+	// WriteSandboxVolumeFiles has a node write uploaded files into a new
+	// version of a named volume (ADR-20261228053000 §3).
+	WriteSandboxVolumeFiles(ctx context.Context, w sched.SandboxVolumeWrite) (nodeID string, resp *vmmdpb.WriteSandboxVolumeFilesResponse, err error)
 }
 
 // WithSandboxRunner serves RunSandbox (ADR-20261027090013 §4). Without it,
@@ -160,10 +164,14 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: reason}}})
 		},
 		Forked: func(_ context.Context, f sched.SandboxForked) error {
+			var named []*scheddpb.SandboxRunForkVolumeVersion
+			for _, v := range f.NamedVersions {
+				named = append(named, &scheddpb.SandboxRunForkVolumeVersion{VolumeId: v.VolumeID, VersionId: v.VersionID})
+			}
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: f.Snapshot.StorageKey, VmstateStorageKey: f.Snapshot.VMStateStorageKey, FcVersion: f.Snapshot.FCVersion,
 				MemBytes: f.Snapshot.MemBytes, VmstateBytes: f.VMStateBytes, ForkMs: f.ForkMs, HasBacking: f.HasBacking,
-				VolumeBackupId: f.VolumeBackupID, SessionEnvChecked: f.SessionEnvChecked}}})
+				VolumeBackupId: f.VolumeBackupID, SessionEnvChecked: f.SessionEnvChecked, NamedVersions: named}}})
 		},
 		ForkRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: reason}}})
@@ -361,6 +369,36 @@ func (s *Server) DeleteSandboxVolume(ctx context.Context, req *scheddpb.DeleteSa
 		return nil, agentRunStatus(err)
 	}
 	return &scheddpb.DeleteSandboxVolumeResponse{Deleted: deleted}, nil
+}
+
+// WriteSandboxVolumeFiles has a node store a version of a named volume with
+// uploaded files written into it, for agentd.
+func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *scheddpb.WriteSandboxVolumeFilesRequest) (*scheddpb.WriteSandboxVolumeFilesResponse, error) {
+	if s.sandboxRuns == nil {
+		return nil, status.Error(codes.Unimplemented, "schedd sandbox sessions are not enabled")
+	}
+	if uuid.Validate(req.GetAccountId()) != nil || uuid.Validate(req.GetVolumeId()) != nil || uuid.Validate(req.GetVersionId()) != nil {
+		return nil, status.Error(codes.InvalidArgument, "account_id, volume_id and version_id must be UUIDs")
+	}
+	w := &vmmdpb.WriteSandboxVolumeFilesRequest{AccountId: req.GetAccountId(), VolumeId: req.GetVolumeId(), BaseVersionId: req.GetBaseVersionId(),
+		VersionId: req.GetVersionId(), SizeGb: req.GetSizeGb()}
+	for _, f := range req.GetFiles() {
+		w.Files = append(w.Files, &vmmdpb.SandboxVolumeFile{UploadId: f.GetUploadId(), Path: f.GetPath(), Mode: f.GetMode(),
+			SizeBytes: f.GetSizeBytes(), Sha256: f.GetSha256()})
+	}
+	node, resp, err := s.sandboxRuns.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: req.GetPreferredNodeId(), Request: w})
+	if errors.Is(err, sched.ErrNoVolumeWriteNode) {
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	if err != nil {
+		return nil, agentRunStatus(err)
+	}
+	out := &scheddpb.WriteSandboxVolumeFilesResponse{NodeId: node, Stored: resp.GetStored(), SizeBytes: resp.GetSizeBytes(),
+		DataChunks: resp.GetDataChunks(), UploadedBytes: resp.GetUploadedBytes()}
+	for _, f := range resp.GetFailures() {
+		out.Failures = append(out.Failures, &scheddpb.SandboxVolumeFileFailure{UploadId: f.GetUploadId(), Message: f.GetMessage()})
+	}
+	return out, nil
 }
 
 func browserRecordingFromProto(r *scheddpb.SandboxBrowserRecording) *sched.SandboxBrowserRecording {

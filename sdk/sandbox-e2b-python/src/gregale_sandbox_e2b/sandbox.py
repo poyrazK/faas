@@ -55,6 +55,12 @@ BROWSER_CDP_PORT = 9222
 BROWSER_ACTION_POLL_S = 20
 BROWSER_START_MAX_S = 120
 
+#: How get_or_create says its session is still being set up
+#: (ADR-20261224200000 amendment 2): the label holds a value of that call's
+#: own, and the file gets it once the setup is done. All the SDKs use them.
+SETUP_LABEL = "gregale-workspace"
+SETUP_FILE = f"{WORKSPACE}/.gregale-workspace"
+
 _SANDBOX_ID = re.compile(r"^[0-9a-f-]{36}$")
 _LIVE = {"queued", "starting", "ready", "frozen"}
 #: Sessions Sandbox.list shows: running ones and paused persistent ones.
@@ -253,6 +259,7 @@ class Sandbox:
         kind: Optional[str] = None,
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
+        lifecycle: Optional[Dict[str, Any]] = None,
         resolution: Optional[Tuple[int, int]] = None,
         checkpoint: Optional[str] = None,
         volumes: Optional[List["VolumeAttach"]] = None,
@@ -283,8 +290,6 @@ class Sandbox:
         _conn: Optional[Connection] = None,
         _get_or_create: bool = False,
     ) -> None:
-        # True when get_or_create returned a session that was already open.
-        self._reused = False
         self._port_visibility = port_visibility
         self._ports: Dict[int, Dict[str, Any]] = {}
         if _conn is not None:
@@ -308,6 +313,7 @@ class Sandbox:
             kind=kind,
             volume_gb=volume_gb,
             vcpu=vcpu,
+            lifecycle=lifecycle,
             resolution=resolution,
             checkpoint=checkpoint,
             volumes=volumes,
@@ -366,6 +372,14 @@ class Sandbox:
         # ADR-20261224200000 §1: a name is unique among the open sessions.
         body["name"] = name or None
         body["get_or_create"] = True if _get_or_create else None
+        setup = None
+        if _get_or_create and (envs or ports or folders or storage_state is not None):
+            setup = secrets.token_hex(8)
+            labels = metadata
+            if labels is None and checkpoint:
+                # A checkpoint's own labels apply only when the request has none.
+                labels = Sandbox.get_checkpoint(checkpoint, **connection).labels
+            body["labels"] = {**(labels or {}), SETUP_LABEL: setup}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
@@ -374,16 +388,44 @@ class Sandbox:
         self._attach(Connection(api, view["id"], None, ready_timeout))
         if view.get("reused"):
             # Someone else's work may be in it: a failure never closes it.
-            self._reused = True
             _resume_if_paused(self._conn)
             self._conn.wait_ready()
+            pending = (view.get("labels") or {}).get(SETUP_LABEL)
+            if pending:
+                self._wait_for_setup(pending)
             self._load_ports()
             return
         try:
             self._start(envs, ports, storage_state, folders)
+            if setup:
+                self.files.write(SETUP_FILE, setup)
         except BaseException:
-            _kill_quietly([self])
+            # With nothing to set up, another get_or_create may already work
+            # in it. Otherwise the others are still waiting, and a half-made
+            # session under the name would only make them wait in vain.
+            if setup or not _get_or_create:
+                _kill_quietly([self])
             raise
+
+    def _wait_for_setup(self, setup: str) -> None:
+        """Waits until the get_or_create that started the session has set it up."""
+        deadline = time.monotonic() + self._conn.ready_timeout
+        delay = 0.25
+        while True:
+            try:
+                if self.files.read(SETUP_FILE) == setup:
+                    return
+            except NotFoundException:
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutException(
+                    f"sandbox {self.sandbox_id} is still being set up by the get_or_create that started it, or that call "
+                    "stopped partway: close it to start again, or use it as it is with Sandbox.connect"
+                )
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
+            # Raises once the call that started it has given up and closed it.
+            self._conn.wait_ready()
 
     def _start(
         self,
@@ -440,6 +482,12 @@ class Sandbox:
         new session: an open one is returned as it is, resumed first when it
         is paused. A name is 1-63 lowercase letters, digits and inner
         hyphens, and is free again once its session is closed.
+
+        A session another get_or_create is still setting up (envs, folders,
+        ports, storage_state) is returned once that is done; if it is not
+        within ready_timeout, or that call failed, this one raises. A new
+        session with any of those gets the label gregale-workspace and the
+        file /workspace/.gregale-workspace for that.
         """
         if not name:
             raise InvalidArgumentException("get_or_create needs a name")
@@ -455,6 +503,7 @@ class Sandbox:
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
         folders: Optional[Dict[str, str]] = None,
+        name: Optional[str] = None,
         ready_timeout: float = 120.0,
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
@@ -467,7 +516,8 @@ class Sandbox:
         It takes create's options and waits until every session runs. The
         batch is admitted whole or not at all, so a plan cap reached partway
         starts none; if a session then fails to start, every session of the
-        batch is closed and the error is raised.
+        batch is closed and the error is raised. A name names them name-1,
+        name-2 and so on.
         """
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             raise InvalidArgumentException("count must be a whole number of at least 1")
@@ -475,7 +525,7 @@ class Sandbox:
         if storage_state is not None and not opts.get("browser"):
             raise InvalidArgumentException("storage_state needs browser=True")
         connection = {"api_key": api_key, "api_base": api_base, "request_timeout": request_timeout, "transport": transport}
-        body = {**_create_body(resolve_template(template, connection), **opts), "count": count}
+        body = {**_create_body(resolve_template(template, connection), **opts), "name": name or None, "count": count}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             page = api.control("POST", "/v1/sandboxes:batch_create", json_body=body)
@@ -585,6 +635,21 @@ class Sandbox:
         cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._set_timeout(timeout)
 
     set_timeout = _ClassOrInstance(_set_timeout, _set_timeout_by_id)
+
+    def _set_paused_retention(self, paused_retention: Optional[int]) -> None:
+        """Sets how long a persistent session stays paused before it is
+        deleted: 1 hour to 100 years, in seconds. None keeps it until it is
+        killed, as in E2B (100 years here). A paused session's clock starts
+        again from this call; a running one takes it at its next pause."""
+        seconds = PAUSED_RETENTION_MAX if paused_retention is None else _paused_retention("paused_retention", paused_retention)
+        self._conn.control("PATCH", "", json_body={"paused_retention_s": seconds})
+
+    @staticmethod
+    def _set_paused_retention_by_id(cls: Any, sandbox_id: str, paused_retention: Optional[int], **opts: Any) -> None:
+        _check_id(sandbox_id)
+        cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._set_paused_retention(paused_retention)
+
+    set_paused_retention = _ClassOrInstance(_set_paused_retention, _set_paused_retention_by_id)
 
     def set_lifetime(self, lifetime: float) -> None:
         """Gregale only: moves the session's end to lifetime seconds after its
@@ -738,15 +803,19 @@ class Sandbox:
         kind: Optional[str] = None,
         metadata: Optional[Dict[str, str]] = None,
         ready_timeout: Optional[float] = None,
+        name: Optional[str] = None,
     ) -> List["Sandbox"]:
         """Gregale only: starts count new sessions from this one's memory and
         /workspace as they are now, and waits until they run.
 
         A running session is captured without stopping; a paused one forks
         from its pause. Forks are ephemeral unless kind="persistent"; their
-        labels are the source's unless metadata is given.
+        labels are the source's unless metadata is given. name names the fork
+        among the account's open sessions, or several forks name-1, name-2 and
+        so on; if one of the names is taken, no fork starts. If a fork then fails
+        to start, every fork of the call is closed and the error is raised.
         """
-        res = self._conn.control("POST", "/fork", json_body={"count": count, "kind": kind, "labels": metadata})
+        res = self._conn.control("POST", "/fork", json_body={"count": count, "name": name or None, "kind": kind, "labels": metadata})
         forks = [
             type(self)(
                 _conn=Connection(self._conn.api, v["id"], None, ready_timeout or self._conn.ready_timeout),
@@ -754,8 +823,14 @@ class Sandbox:
             )
             for v in res["forks"]
         ]
-        for f in forks:
-            f._conn.wait_ready()
+        try:
+            for f in forks:
+                f._conn.wait_ready()
+        except BaseException:
+            # The caller never gets their ids: left open, they would run on
+            # and keep their names.
+            _kill_quietly(forks)
+            raise
         return forks
 
     def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None, allowed_ips: Optional[List[str]] = None) -> str:
@@ -1361,6 +1436,34 @@ class SnapshotInfo:
     extra: Dict[str, Any] = field(default_factory=dict)
 
 
+#: 100 years of 365 days, the longest paused retention: E2B's "until you kill it".
+PAUSED_RETENTION_MAX = 100 * 365 * 86_400
+
+
+def _paused_retention(field: str, seconds: Any) -> int:
+    """A paused retention in whole seconds; the API checks its range."""
+    # bool is an int; True would pass as one second. 0 is the API's "the
+    # plan's retention", which E2B has no word for.
+    if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds <= 0:
+        raise InvalidArgumentException(f"{field} must be a positive whole number of seconds; got {seconds!r}")
+    return seconds
+
+
+def _lifecycle_retention(lifecycle: Optional[Dict[str, Any]]) -> Optional[int]:
+    """The create request's paused_retention_s for E2B's lifecycle option,
+    of which Gregale takes paused_retention alone."""
+    if not lifecycle:
+        return None
+    other = sorted(k for k in lifecycle if k != "paused_retention")
+    if other:
+        raise InvalidArgumentException(
+            f"lifecycle takes paused_retention only; got {', '.join(other)}: create the session with kind=\"persistent\" to have it pause when idle"
+        )
+    # None is E2B's "until you kill it", as in set_paused_retention.
+    seconds = lifecycle["paused_retention"]
+    return PAUSED_RETENTION_MAX if seconds is None else _paused_retention('lifecycle["paused_retention"]', seconds)
+
+
 def _create_body(
     template: Optional[str],
     *,
@@ -1379,6 +1482,7 @@ def _create_body(
     kind: Optional[str] = None,
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
+    lifecycle: Optional[Dict[str, Any]] = None,
     resolution: Optional[Tuple[int, int]] = None,
     checkpoint: Optional[str] = None,
     volumes: Optional[List[VolumeAttach]] = None,
@@ -1435,6 +1539,7 @@ def _create_body(
         "kind": kind,
         "volume_gb": volume_gb,
         "vcpu": vcpu,
+        "paused_retention_s": _lifecycle_retention(lifecycle),
         "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
         "locale": locale or None,
         "timezone": timezone or None,

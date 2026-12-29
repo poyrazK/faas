@@ -85,8 +85,8 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 
 // devAgent reads one agent of the request's manifest with the checks of a
 // deploy. Triggers are dropped: only a release starts runs. Deliveries are
-// dropped too unless the caller asks for them, and so is keep_workspace:
-// nothing can continue a run of the hidden agent.
+// dropped too unless the caller asks for them, and so are keep_workspace and
+// checkpoints: nothing can continue a run of the hidden agent.
 func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
 	invalid := func(err error) (agentstore.DeployedAgent, *api.Problem) {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
@@ -116,7 +116,9 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 			prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
 			return agentstore.DeployedAgent{}, prob
 		}
-		declared.Spec.Triggers, declared.Spec.Rollout, declared.Spec.KeepWorkspace = nil, nil, false
+		declared.Spec.Triggers, declared.Spec.Rollout = nil, nil
+		// Nor does it teach the agent anything (ADR-20261224201500).
+		declared.Spec.KeepWorkspace, declared.Spec.Checkpoints, declared.Spec.Memory = false, false, nil
 		if body.Test != nil {
 			if body.Deliver {
 				return agentstore.DeployedAgent{}, api.ErrValidation("a test run makes no deliveries")

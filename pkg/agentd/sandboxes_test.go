@@ -59,6 +59,10 @@ type fakeSandboxSchedd struct {
 	// namedVersions are the named volume versions the fake vmmd stored, as
 	// volume/version, final ones last.
 	namedVersions []string
+	// volumeWrites are the volume file writes asked for, answered by
+	// volumeAnswer; without one no node takes them.
+	volumeWrites []*scheddpb.WriteSandboxVolumeFilesRequest
+	volumeAnswer func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse
 }
 
 // sendNamedVersions reports a version of each named volume the session
@@ -367,10 +371,19 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				volumeBackup = uuid.NewString()
 				f.volumeBackups = append(f.volumeBackups, volumeBackup)
 			}
+			var named []*scheddpb.SandboxRunForkVolumeVersion
+			for _, v := range start.GetNamedVolumes() {
+				if v.GetMode() == "rw" && !noEnv && script != "old-vmmd" {
+					version := uuid.NewString()
+					f.namedVersions = append(f.namedVersions, v.GetVolumeId()+"/"+version)
+					named = append(named, &scheddpb.SandboxRunForkVolumeVersion{VolumeId: v.GetVolumeId(), VersionId: version})
+				}
+			}
 			f.mu.Unlock()
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup, SessionEnvChecked: checked}}})
+				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup, SessionEnvChecked: checked,
+				NamedVersions: named}}})
 		case frame.GetClose() != nil:
 			f.mu.Lock()
 			f.closes++

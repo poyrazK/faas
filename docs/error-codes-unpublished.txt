@@ -18,6 +18,7 @@ agent_*
 mission_*
 deployment_agent_tests_*
 issue_explanation_*
+issue_fix_*
 sandbox_*
 browser_*
 desktop_profile_*
@@ -250,3 +251,6 @@ gregale_model_*
 
 # First production release of a project (dark, ADR-20261223170000).
 project_release_start_*
+
+# Free code runs, off until faas_code_runs_free is set (ADR-20261224120000).
+plan_limit_runs_per_day

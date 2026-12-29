@@ -17,7 +17,8 @@ import (
 // StreamConversation handles GET /v1/agent-conversations/{id}/stream: server
 // sent events for a chat (ADR-20261224213000 §11). `message` is a message or
 // a saved reply, with its seq as the event ID; `state` says whether a turn
-// runs; `draft` is what the agent is writing. A client that reconnects with
+// runs; `draft` is what the agent is writing, `activity` the tool it uses and
+// `approvals` the calls that wait for a decision (amendment 5). A client that reconnects with
 // Last-Event-ID misses no message, and gets the current draft again.
 func (h *Handler) StreamConversation(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	h.stream(w, r, acct, conversationFollower{id: r.PathValue("id")}, api.AgentRunEventStreamMaxSec*time.Second)
@@ -70,6 +71,7 @@ type conversationFollower struct {
 	w           http.ResponseWriter
 	account, id string
 	browser     bool // show what a browser token may see
+	files       bool // and the names of files
 	// alive says whether the caller may go on; nil means always.
 	alive   func(context.Context) error
 	wake    <-chan struct{} // the conversation has a new message or reply
@@ -78,7 +80,12 @@ type conversationFollower struct {
 	status  *api.AgentConversationStatus
 	callID  string
 	draft   string
-	sent    time.Time
+	// activity and approvals are what the last events of these kinds said;
+	// nil before the first. Every stream says both once, as its client may
+	// still show what ended between two streams.
+	activity  *api.AgentConversationActivity
+	approvals *string
+	sent      time.Time
 }
 
 // follow sends live and every later change until ctx ends or the
@@ -136,7 +143,7 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 				break
 			}
 			if f.browser {
-				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m))
+				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m, f.files))
 			} else {
 				writeRunEvent(f.w, m.Seq, "message", messageJSON(m))
 			}
@@ -149,6 +156,9 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 		if !f.browser && live.RunID != "" && !(agentstore.Run{State: live.RunState}).Terminal() {
 			status.RunID = live.RunID
 		}
+		if live.PendingApprovals != "" {
+			status.WaitingFor = api.AgentConversationWaitsApproval
+		}
 	}
 	if f.status == nil || *f.status != status {
 		f.status, changed = &status, true
@@ -158,16 +168,92 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 		changed = true
 		f.event("draft", d)
 	}
+	if a, ok := f.nextActivity(live); ok {
+		changed = true
+		f.event("activity", a)
+	}
+	if !f.browser && (f.approvals == nil || live.PendingApprovals != *f.approvals) {
+		pending, err := f.pendingApprovals(ctx, live)
+		if err != nil {
+			return err
+		}
+		f.approvals, changed = &live.PendingApprovals, true
+		f.event("approvals", pending)
+	}
 	if changed {
 		f.flush()
 	}
 	return nil
 }
 
+// nextActivity is what the turn does now, when that changed.
+func (f *conversationFollower) nextActivity(live agentstore.LiveConversation) (api.AgentConversationActivity, bool) {
+	var a api.AgentConversationActivity
+	if kind := activityKind(live.Activity); kind != "" {
+		a.Kind = kind
+		if !f.browser {
+			a.RunID, a.Tool = live.RunID, live.Activity
+		}
+	}
+	if f.activity != nil && a == *f.activity {
+		return a, false
+	}
+	f.activity = &a
+	return a, true
+}
+
+// activityKinds names what the harnesses' own tools and the gateway's do.
+var activityKinds = map[string]string{
+	"read": api.AgentActivityReadingFiles, "grep": api.AgentActivityReadingFiles, "glob": api.AgentActivityReadingFiles,
+	"ls": api.AgentActivityReadingFiles, "list": api.AgentActivityReadingFiles,
+	"gregale_read_result": api.AgentActivityReadingFiles, api.AgentCapabilitySearchMemory: api.AgentActivityReadingFiles,
+	"edit": api.AgentActivityEditingFiles, "multiedit": api.AgentActivityEditingFiles, "write": api.AgentActivityEditingFiles,
+	"notebookedit": api.AgentActivityEditingFiles, "patch": api.AgentActivityEditingFiles, "apply_patch": api.AgentActivityEditingFiles,
+	"bash": api.AgentActivityRunningCommands, "bashoutput": api.AgentActivityRunningCommands, "shell": api.AgentActivityRunningCommands,
+	"local_shell": api.AgentActivityRunningCommands, "exec_command": api.AgentActivityRunningCommands,
+	"write_stdin": api.AgentActivityRunningCommands, "gregale_sandbox": api.AgentActivityRunningCommands,
+	"webfetch": api.AgentActivityBrowsing, "websearch": api.AgentActivityBrowsing, "web_fetch": api.AgentActivityBrowsing,
+	"web_search": api.AgentActivityBrowsing, "gregale_browse": api.AgentActivityBrowsing, "gregale_browser": api.AgentActivityBrowsing,
+	"todowrite": api.AgentActivityPlanning, "update_plan": api.AgentActivityPlanning,
+	api.AgentCapabilityAskUser: "", // its question comes with the reply
+	"":                         "",
+}
+
+// activityKind is what a tool does, as a page may show it. Harnesses put the
+// gateway's name before its tools.
+func activityKind(tool string) string {
+	name := strings.ToLower(strings.TrimPrefix(tool, "mcp__gregale__"))
+	for _, n := range []string{name, strings.TrimPrefix(name, "gregale_")} {
+		if kind, ok := activityKinds[n]; ok {
+			return kind
+		}
+	}
+	return api.AgentActivityUsingTool
+}
+
+// pendingApprovals are the calls that wait for a decision.
+func (f *conversationFollower) pendingApprovals(ctx context.Context, live agentstore.LiveConversation) (api.AgentConversationApprovals, error) {
+	out := api.AgentConversationApprovals{Items: []api.AgentRunApproval{}}
+	if live.PendingApprovals == "" {
+		return out, nil
+	}
+	all, err := f.h.Store.RunApprovals(ctx, f.account, live.RunID)
+	if err != nil {
+		return out, fmt.Errorf("read the turn's approvals: %w", err)
+	}
+	now := f.h.now()
+	for _, a := range all {
+		if a.State(now) == api.AgentRunApprovalPending {
+			out.Items = append(out.Items, approvalJSON(a, now))
+		}
+	}
+	return out, nil
+}
+
 // nextDraft is what the draft gained since the last event. A new model call
-// starts over.
+// starts over, once it says something.
 func (f *conversationFollower) nextDraft(live agentstore.LiveConversation) (api.AgentConversationDraft, bool) {
-	if live.CallID == "" || live.CallID == f.callID && live.Draft == f.draft {
+	if live.CallID == "" || live.Draft == "" || live.CallID == f.callID && live.Draft == f.draft {
 		return api.AgentConversationDraft{}, false
 	}
 	d := api.AgentConversationDraft{RunID: live.RunID, Text: live.Draft, Reset: true}

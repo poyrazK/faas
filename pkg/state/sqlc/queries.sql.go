@@ -21976,6 +21976,25 @@ func (q *Queries) ExecutionCountExtendedActive(ctx context.Context, db DBTX, acc
 	return count, err
 }
 
+const executionCountSince = `-- name: ExecutionCountSince :one
+SELECT count(*) FROM executions
+WHERE account_id = $1
+  AND created_at > $2::timestamptz
+`
+
+type ExecutionCountSinceParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+func (q *Queries) ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error) {
+	row := db.QueryRow(ctx, executionCountSince, arg.AccountID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const executionExpireQueued = `-- name: ExecutionExpireQueued :many
 WITH candidates AS (
   SELECT id
@@ -46750,6 +46769,50 @@ func (q *Queries) LatchStoredWorkflowFailurePause(ctx context.Context, db DBTX, 
 		arg.PolicyVersion,
 	)
 	return err
+}
+
+const latestBaseImageProducer = `-- name: LatestBaseImageProducer :one
+SELECT id, storage_key, parent_producer_id, input_snapshot, input_hash, published_at FROM base_image_producers
+WHERE storage_key=$1 AND input_snapshot->>'source_reference'=$2::text
+ AND input_snapshot->>'guest_init_digest'=$3::text
+ORDER BY published_at DESC,id DESC LIMIT 1
+`
+
+type LatestBaseImageProducerParams struct {
+	StorageKey      string
+	SourceReference string
+	GuestInitDigest string
+}
+
+func (q *Queries) LatestBaseImageProducer(ctx context.Context, db DBTX, arg LatestBaseImageProducerParams) (BaseImageProducer, error) {
+	row := db.QueryRow(ctx, latestBaseImageProducer, arg.StorageKey, arg.SourceReference, arg.GuestInitDigest)
+	var i BaseImageProducer
+	err := row.Scan(
+		&i.ID,
+		&i.StorageKey,
+		&i.ParentProducerID,
+		&i.InputSnapshot,
+		&i.InputHash,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
+const latestBaseImageScanID = `-- name: LatestBaseImageScanID :one
+SELECT id FROM base_image_scans WHERE base_producer_id=$1::uuid AND storage_key=$2::text
+ORDER BY scanned_at DESC,id DESC LIMIT 1
+`
+
+type LatestBaseImageScanIDParams struct {
+	BaseProducerID pgtype.UUID
+	StorageKey     string
+}
+
+func (q *Queries) LatestBaseImageScanID(ctx context.Context, db DBTX, arg LatestBaseImageScanIDParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, latestBaseImageScanID, arg.BaseProducerID, arg.StorageKey)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const latestDefaultDeploymentPromotionAttempt = `-- name: LatestDefaultDeploymentPromotionAttempt :one

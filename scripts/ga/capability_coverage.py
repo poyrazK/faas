@@ -105,6 +105,9 @@ RULES = [
     (r"/v1/internal/(apps|services)/", "INFRA"),
     # agentproxyd's registration API, reached by vmmd over wg-agent (ADR-20261117185346 §4).
     (r"^/v1/registrations/", "INFRA"),
+    # Its hand-off to the next generation over a root-only unix socket, and the
+    # test seams of the rollout script (faas-agentproxyd-roll).
+    (r"^/registrations$|^roll-(dropin-dir|poll-seconds|proc|tries)$", "INFRA"),
     (r"/v1/apps/\{slug\}/diff|^diff$", "Affected-workload preview"),
     (r"apps/\{slug\}/env/|app-envs?$", "Env vars:"),
     (r"health/history|^apps/status status$|^conditions$", "App health assessment"),
@@ -220,7 +223,7 @@ RULES = [
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
     # Agents on any site (ADR-20261223163000).
     (r"^add-agent-to-site$|^sitelearn$", "Gregale Agents"),
-    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    (r"agent-run|agent-score|agent-trace|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),

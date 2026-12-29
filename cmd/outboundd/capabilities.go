@@ -44,6 +44,13 @@ const apidLoopbackDefault = "http://127.0.0.1:8081"
 func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.Logger) ([]outbound.CapabilityTool, error) {
 	on := func(name string) bool { return strings.TrimSpace(getenv(name)) == "1" }
 	webFetch := &outbound.WebFetch{On: on("FAAS_OUTBOUND_AGENT_WEB_FETCH")}
+	if webFetch.On && pool != nil {
+		runs, err := outbound.NewPostgresAgentRuns(pool)
+		if err != nil {
+			return nil, err
+		}
+		webFetch.OwnHost = (&outbound.AppHosts{Runs: runs, Domain: getenv("FAAS_APPS_DOMAIN")}).Owns
+	}
 	if webFetch.On {
 		log.Info("capability gateway: web_fetch is on")
 	}
@@ -132,6 +139,12 @@ func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WE
 // MCP servers that agent versions connect to (ADR-20261027090017).
 func agentConnectionsEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+}
+
+// agentCallerToolsEnabled offers runs the tools their account's own code
+// answers (ADR-20261227160000 §2).
+func agentCallerToolsEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
 }
 
 // agentMemoryEnabled reads finished agent runs for facts to remember and

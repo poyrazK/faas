@@ -70,6 +70,11 @@ type Claims struct {
 	// WorkspaceMaxBytes bounds what one workspace archive unpacks
 	// (SandboxWorkspaceArchiveMaxMB).
 	WorkspaceMaxBytes int64 `json:"wb,omitempty"`
+	// KeepAwakeMaxMillis bounds a keep_awake command, and 0 refuses one;
+	// HourMillicentsMax prices the session's running hour for its spend limit
+	// (ADR-20261227143703 amendment 1).
+	KeepAwakeMaxMillis int64 `json:"ka,omitempty"`
+	HourMillicentsMax  int64 `json:"hc,omitempty"`
 }
 
 // Placed reports whether the token routes to a booted session.

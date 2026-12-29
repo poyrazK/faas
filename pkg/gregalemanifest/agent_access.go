@@ -2,8 +2,11 @@
 package gregalemanifest
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -46,6 +49,59 @@ type AgentConnectionToolConfig struct {
 	Mode     string `yaml:"mode,omitempty"`
 }
 
+// AgentCallerToolConfig is one tool your own code runs (ADR-20261227160000
+// §2). InputSchema is a JSON Schema, written as YAML.
+type AgentCallerToolConfig struct {
+	Name        string         `yaml:"name"`
+	Description string         `yaml:"description"`
+	InputSchema map[string]any `yaml:"input_schema,omitempty"`
+	ReadOnly    bool           `yaml:"read_only,omitempty"`
+	Trusted     bool           `yaml:"trusted,omitempty"`
+	Mode        string         `yaml:"mode,omitempty"`
+	// Timeout is a Go duration of whole seconds.
+	Timeout string `yaml:"timeout,omitempty"`
+}
+
+// Tool is the declared tool as a capability policy holds it.
+func (c AgentCallerToolConfig) Tool() (api.AgentCallerTool, error) {
+	t := api.AgentCallerTool{Name: c.Name, Description: c.Description, ReadOnly: c.ReadOnly, Trusted: c.Trusted, Mode: c.Mode}
+	if c.InputSchema != nil {
+		raw, err := json.Marshal(c.InputSchema)
+		if err != nil {
+			return t, fmt.Errorf("caller_tools.%s.input_schema: %w", c.Name, err)
+		}
+		t.InputSchema = raw
+	}
+	if c.Timeout != "" {
+		d, err := time.ParseDuration(c.Timeout)
+		if err != nil || d < time.Second || d%time.Second != 0 {
+			return t, fmt.Errorf("caller_tools.%s.timeout must be whole seconds, such as 30s or 5m", c.Name)
+		}
+		t.TimeoutSec = int(d / time.Second)
+	}
+	return t, nil
+}
+
+// AgentCallerTools are the declared tools, checked as far as the file alone
+// shows.
+func (a *AgentConfig) AgentCallerTools() ([]api.AgentCallerTool, error) {
+	var out []api.AgentCallerTool
+	for i, c := range a.CallerTools {
+		if c.Name == "" || c.Description == "" {
+			return nil, fmt.Errorf("caller_tools[%d] needs a name and a description", i)
+		}
+		if slices.ContainsFunc(out, func(t api.AgentCallerTool) bool { return t.Name == c.Name }) {
+			return nil, fmt.Errorf("caller_tools: %q is declared twice", c.Name)
+		}
+		tool, err := c.Tool()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tool)
+	}
+	return out, nil
+}
+
 // validateAccess checks taint_mode, web_search and connections as far as the
 // file alone shows; the deploy checks the rest as the API does.
 func (a *AgentConfig) validateAccess() error {
@@ -53,6 +109,12 @@ func (a *AgentConfig) validateAccess() error {
 		return fmt.Errorf("taint_mode must be %s (the default) or %s", api.AgentCapabilityApprove, api.AgentCapabilityDeny)
 	}
 	if err := a.validateWebSearch(); err != nil {
+		return err
+	}
+	if _, err := a.AgentCallerTools(); err != nil {
+		return err
+	}
+	if err := a.validateMemory(); err != nil {
 		return err
 	}
 	if len(a.Connections) > api.AgentPolicyConnectionsMax {
@@ -72,7 +134,7 @@ func (a *AgentConfig) validateAccess() error {
 		}
 		seen[c.Name] = true
 	}
-	return nil
+	return a.validateToolRules()
 }
 
 func (a *AgentConfig) validateWebSearch() error {
@@ -108,5 +170,7 @@ func (a *AgentConfig) usable(tool string) bool {
 			}
 		}
 	}
-	return false
+	return slices.ContainsFunc(a.CallerTools, func(t AgentCallerToolConfig) bool {
+		return t.Name == tool && t.Mode != api.AgentCapabilityDeny
+	})
 }

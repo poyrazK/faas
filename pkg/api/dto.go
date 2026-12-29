@@ -584,6 +584,13 @@ type CreateAppRequest struct {
 	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
 	// Omitted or empty accepts none.
 	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
+	// sessions of platform tenants (ADR-20261225075804 §2).
+	TenantSandboxCallerEnvironments *[]string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// SandboxTargetEnvironments are the environments whose code may connect
+	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
+	// Omitted or empty allows none.
+	SandboxTargetEnvironments *[]string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes grants named callers a narrower method/path
 	// policy. When present, callers absent from the map are denied.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -1134,6 +1141,13 @@ type UpdateAppRequest struct {
 	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
 	// Nil leaves them unchanged; [] accepts none.
 	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
+	// sessions of platform tenants (ADR-20261225075804 §2).
+	TenantSandboxCallerEnvironments *[]string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// SandboxTargetEnvironments are the environments whose code may connect
+	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
+	// Nil leaves them unchanged; [] allows none.
+	SandboxTargetEnvironments *[]string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is raw JSON so omitted leaves the current policy,
 	// null clears it, and an object (including {}) replaces it.
 	AllowedServiceCallScopes json.RawMessage `json:"allowed_service_call_scopes,omitempty"`
@@ -2352,6 +2366,13 @@ type AppResponse struct {
 	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
 	// Absent accepts none.
 	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
+	// sessions of platform tenants (ADR-20261225075804 §2).
+	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// SandboxTargetEnvironments are the environments whose code may connect
+	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
+	// Absent allows none.
+	SandboxTargetEnvironments []string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is the optional method/path policy for internal
 	// callers. When present, only callers with a matching scope are permitted.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -6579,11 +6600,31 @@ type AccountTraceLookupResponse struct {
 	// Logs contains metadata-only HTTP access events within trace retention.
 	Logs []LogQueryEvent `json:"logs"`
 	// LogsTruncated indicates that the bounded per-trace log result omitted rows.
-	LogsTruncated  bool                      `json:"logs_truncated"`
-	Spans          []DebugTelemetrySpan      `json:"spans"`
-	SpansTruncated bool                      `json:"spans_truncated"`
-	Partial        bool                      `json:"partial,omitempty"`
-	Errors         []AccountTraceLookupError `json:"errors,omitempty"`
+	LogsTruncated  bool                 `json:"logs_truncated"`
+	Spans          []DebugTelemetrySpan `json:"spans"`
+	SpansTruncated bool                 `json:"spans_truncated"`
+	// AgentRuns are the hosted agent runs of the trace.
+	AgentRuns []AccountTraceAgentRun    `json:"agent_runs,omitempty"`
+	Partial   bool                      `json:"partial,omitempty"`
+	Errors    []AccountTraceLookupError `json:"errors,omitempty"`
+}
+
+// How an agent run belongs to a trace: the trace is the run's own, or one of
+// its requests started the run.
+const (
+	AccountTraceAgentRunOwn     = "own"
+	AccountTraceAgentRunStarted = "started"
+)
+
+// AccountTraceAgentRun is one hosted agent run of the trace.
+type AccountTraceAgentRun struct {
+	ID           string     `json:"id"`
+	Agent        string     `json:"agent"`
+	AgentVersion int        `json:"agent_version"`
+	State        string     `json:"state"`
+	Relation     string     `json:"relation"`
+	QueuedAt     time.Time  `json:"queued_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 }
 
 // AccountTraceMatch is one retained request-telemetry match for the trace.

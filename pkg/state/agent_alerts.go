@@ -27,6 +27,28 @@ type FailedAgentRun struct {
 	FinishedAt                  time.Time
 }
 
+// LoopingAgentRun is one loop an agent_run_loops rule counted.
+type LoopingAgentRun struct {
+	RunID, AgentName, Tool string
+	Repeats, Calls         int
+	// Stopped: the agent version's loop_limit stopped the run.
+	Stopped bool
+	At      time.Time
+}
+
+// AgentRunSpend is what the runs of a window spent on models, and the dearest
+// of them.
+type AgentRunSpend struct {
+	Millicents int64
+	Runs       []SpendingAgentRun
+}
+
+// SpendingAgentRun is one run of an AgentRunSpend.
+type SpendingAgentRun struct {
+	RunID, AgentName, Trigger string
+	Millicents                int64
+}
+
 // AgentScheduleFilter selects agent schedules in (agent, schedule) order.
 type AgentScheduleFilter struct {
 	// AppID and AgentName are optional.
@@ -150,6 +172,14 @@ type AgentAlertStore interface {
 	// ListAgentRunFailures returns up to limit of the newest runs
 	// CountAgentRunFailures counts.
 	ListAgentRunFailures(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) ([]FailedAgentRun, error)
+	// CountAgentRunLoops counts the runs first seen looping in the window,
+	// dev and test runs apart, and ListAgentRunLoops returns up to limit of
+	// their newest loops (ADR-20261222121500 amendment 5).
+	CountAgentRunLoops(ctx context.Context, accountID, appID, agentName string, since, until time.Time) (int64, error)
+	ListAgentRunLoops(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) ([]LoopingAgentRun, error)
+	// AgentRunSpend adds up the model spend of the runs that spent in the
+	// window, and returns up to limit of the dearest.
+	AgentRunSpend(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) (AgentRunSpend, error)
 	// AlertAgentTarget reports whether a rule of the app may watch the agent,
 	// and whether an app declares it: only then can it have a schedule. It
 	// returns ErrNotFound for an agent the rule may not watch.
@@ -249,6 +279,52 @@ func (s *PgStore) ListAgentRunFailures(ctx context.Context, accountID, appID, ag
 	for _, r := range rows {
 		out = append(out, FailedAgentRun{ID: pgUUIDString(r.ID), AgentName: r.AgentName, Trigger: r.Trigger, State: r.State,
 			OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, FinishedAt: r.FinishedAt.Time.UTC()})
+	}
+	return out, nil
+}
+
+// CountAgentRunLoops runs the sqlc CountAgentRunLoops query.
+func (s *PgStore) CountAgentRunLoops(ctx context.Context, accountID, appID, agentName string, since, until time.Time) (int64, error) {
+	n, err := sqlc.New().CountAgentRunLoops(ctx, s.pool, sqlc.CountAgentRunLoopsParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("state: count agent run loops: %w", err)
+	}
+	return n, nil
+}
+
+// ListAgentRunLoops runs the sqlc ListAgentRunLoops query.
+func (s *PgStore) ListAgentRunLoops(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) ([]LoopingAgentRun, error) {
+	rows, err := sqlc.New().ListAgentRunLoops(ctx, s.pool, sqlc.ListAgentRunLoopsParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until), RowLimit: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: list agent run loops: %w", err)
+	}
+	out := make([]LoopingAgentRun, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, LoopingAgentRun{RunID: pgUUIDString(r.ID), AgentName: r.AgentName, Tool: r.Tool, Repeats: int(r.Repeats),
+			Calls: int(r.Calls), Stopped: r.Stopped, At: r.FirstAt.Time.UTC()})
+	}
+	return out, nil
+}
+
+// AgentRunSpend runs the sqlc AgentRunSpend query.
+func (s *PgStore) AgentRunSpend(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) (AgentRunSpend, error) {
+	rows, err := sqlc.New().AgentRunSpend(ctx, s.pool, sqlc.AgentRunSpendParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until), RowLimit: int32(limit),
+	})
+	if err != nil {
+		return AgentRunSpend{}, fmt.Errorf("state: read agent run spend: %w", err)
+	}
+	var out AgentRunSpend
+	for _, r := range rows {
+		out.Millicents = r.TotalMillicents
+		out.Runs = append(out.Runs, SpendingAgentRun{RunID: pgUUIDString(r.ID), AgentName: r.AgentName, Trigger: r.Trigger, Millicents: r.SpentMillicents})
 	}
 	return out, nil
 }

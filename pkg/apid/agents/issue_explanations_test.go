@@ -116,6 +116,11 @@ func TestExplainIssueReusesItsAgentAndReplacesAnEditedOne(t *testing.T) {
 	edited.CapabilityPolicy = &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: "gregale_sandbox", Mode: "allow"}}}
 	store.versions = append(store.versions, edited)
 	explain(t, store, api.CreateIssueExplanationRequest{})
+	store.versions[2].Fanout = &api.AgentFanout{Count: 3}
+	explain(t, store, api.CreateIssueExplanationRequest{})
+	if last := store.admissions[3]; last.Version != 4 || last.Fanout == nil || last.Fanout.Count != 1 || store.versions[3].Fanout != nil {
+		t.Fatalf("ran version %d as %+v", last.Version, last.Fanout)
+	}
 	if last := store.admissions[2]; last.Version != 3 || store.versions[2].CapabilityPolicy != nil {
 		t.Fatalf("ran version %d with %+v", last.Version, store.versions[last.Version-1].CapabilityPolicy)
 	}

@@ -714,6 +714,10 @@ func run(args []string) (status int) {
 		return cmdSandboxTools(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-preview-domains":
+		return cmdSandboxPreviewDomains(args[1:])
+	case "sandbox-connector":
+		return cmdSandboxConnector(args[1:])
 	case "sandbox-preview-policy":
 		return cmdSandboxPreviewPolicy(args[1:])
 	case "sandbox-telemetry":
@@ -724,6 +728,8 @@ func run(args []string) (status int) {
 		return cmdSandboxEgressAddresses(args[1:])
 	case "sandbox-dev":
 		return cmdSandboxDev(args[1:])
+	case "sandbox-handoff":
+		return cmdSandboxHandoff(args[1:])
 	case "sandbox-sdk":
 		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":

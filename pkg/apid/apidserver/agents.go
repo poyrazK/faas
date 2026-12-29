@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	h.IssueFixGitHub = s.issueFixGitHub()
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
 		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
@@ -178,6 +180,8 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+	s.configureAgentTelemetry(os.Getenv)
+	s.configureAgentTraces()
 }
 
 func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -267,6 +271,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if s.cliAuthURLBase != "" {
 		h.MissionReviewBase = s.missionReviewURL("")
+		h.MissionPageBase = s.missionPageURL("")
 	}
 
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent
@@ -275,6 +280,13 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	// ADR-20261224162000: runs fan out once every agentd scores them.
+	h.RunFanoutEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunFanout, acct) }
+	if st, ok := h.Store.(*agentstore.Store); ok {
+		st.WithRunFanout(func(accountID string, plan api.Plan) bool {
+			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+		})
+	}
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
@@ -290,7 +302,18 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.ConversationsEnabled = func(acct state.Account) bool {
 		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 	}
+	if files, ok := h.Store.(agents.ConversationFileStore); ok {
+		h.ConversationFiles = files
+	}
+	h.ConversationFilesEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationFiles, acct)
+	}
 	h.ChatAccount = s.agentChatAccount
+	if scores, ok := h.Store.(agents.ScoreStore); ok {
+		h.Scores = scores
+	}
+	h.ScoresEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunScores, acct) }
+	h.ScoreAccount = s.agentScoreAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -508,6 +531,39 @@ func (s *server) agentChat(serve func(*agents.Handler, http.ResponseWriter, *htt
 		}))
 }
 
+// agentScoreAccount reads the account of a visitor's score token, or
+// state.ErrNotFound when agents are not released to it.
+func (s *server) agentScoreAccount(ctx context.Context, accountID string) (state.Account, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return state.Account{}, err
+	}
+	if s.capGate != nil && !s.capGate.Enabled(agentsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
+		return state.Account{}, state.ErrNotFound
+	}
+	return acct, nil
+}
+
+// agentScore serves a score route of the API.
+func (s *server) agentScore(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			h.ScoreRoute(serve, w, r, acct)
+		}
+	}
+}
+
+// visitorScore serves a web page's visitor: the score token is the only
+// credential, and failed ones count against the caller's address.
+func (s *server) visitorScore(serve func(*agents.Handler, http.ResponseWriter, *http.Request)) http.Handler {
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h, ok := s.agentHandlers(w); ok {
+				serve(h, w, r)
+			}
+		}))
+}
+
 func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.CreateDevRun(w, r, acct)
@@ -517,6 +573,12 @@ func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct 
 func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.Adopt(w, r, acct)
+	}
+}
+
+func (s *server) getAgentStats(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetStats(w, r, acct)
 	}
 }
 
@@ -923,6 +985,24 @@ func (s *server) agentInputs(w http.ResponseWriter, r *http.Request, acct state.
 func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunApprovals(w, r, acct)
+	}
+}
+
+func (s *server) listAgentRunToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) listWaitingAgentToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListWaitingCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) answerAgentRunToolCall(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.AnswerRunCallerCall(w, r, acct)
 	}
 }
 

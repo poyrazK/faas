@@ -268,9 +268,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			log.Info("capability gateway: large results are kept and shortened")
 		}
+		capabilities.Questions = agentRuns
 		if agentMemoryEnabled() {
 			capabilities.Memory = agentRuns
 			log.Info("capability gateway: agent memory is on")
+		}
+		if agentCallerToolsEnabled() {
+			capabilities.CallerTools = agentRuns
+			log.Info("capability gateway: caller tools are on")
 		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
@@ -326,6 +331,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.AgentContextPins = contextStore
 	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
 		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+	}
+	// ADR-20261225073835 §6: a mission's model calls stop at its budget.
+	if handler.MissionStops, err = outbound.NewPostgresMissionStops(pool); err != nil {
+		return err
+	}
+	handler.MissionStopEnabled = func(accountID string, plan api.Plan) bool {
+		return outbound.MissionModelStopEnabled(aiGatewayFlags.Snapshot(), accountID, plan)
 	}
 	handler.Development = aidev.New(pool)
 	// The subject carries the plan, as apid's check does, so a flag rule

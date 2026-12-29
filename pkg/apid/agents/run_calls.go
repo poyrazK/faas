@@ -136,11 +136,15 @@ func (h *Handler) requireRunCallApproval(ctx context.Context, acct state.Account
 	if err != nil {
 		return h.problem(acct, "agent_run.tool_call_taint", err)
 	}
-	mode, byTaint := agenttools.CallMode(policy, tool, req.Arguments, tainted)
-	switch mode {
-	case api.AgentCapabilityAllow:
+	decision := agenttools.DecideCall(policy, tool, req.Arguments, tainted)
+	byTaint := decision.Reason == api.AgentRunApprovalReasonTaint
+	switch {
+	case decision.Mode == api.AgentCapabilityAllow:
 		return nil
-	case api.AgentCapabilityDeny:
+	case decision.Mode == api.AgentCapabilityDeny && !byTaint:
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Tool denied",
+			fmt.Sprintf("a rule of the run's agent version refuses this %s call: %s", tool, decision.Detail))
+	case decision.Mode == api.AgentCapabilityDeny:
 		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Tool denied",
 			fmt.Sprintf("the run has read outside content, and its agent version's taint_mode refuses this %s call", tool))
 	}
@@ -154,7 +158,7 @@ func (h *Handler) requireRunCallApproval(ctx context.Context, acct state.Account
 	}
 	if !ok {
 		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Approval required",
-			fmt.Sprintf("the run's agent version needs the seller's approval for each %s call, and this call has none", tool))
+			fmt.Sprintf("the run's agent version needs the seller's approval for this %s call, and it has none", tool))
 	}
 	return nil
 }

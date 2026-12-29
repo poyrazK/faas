@@ -85,6 +85,8 @@ var sandboxTools = []string{
 	"gregale_start_sandbox_checkpoint", "gregale_delete_sandbox_checkpoint",
 	"gregale_create_sandbox_volume", "gregale_list_sandbox_volumes", "gregale_get_sandbox_volume",
 	"gregale_list_sandbox_volume_versions", "gregale_publish_sandbox_volume", "gregale_delete_sandbox_volume",
+	"gregale_rollback_sandbox_volume", "gregale_list_sandbox_volume_files", "gregale_read_sandbox_volume_file",
+	"gregale_write_sandbox_volume_file", "gregale_get_sandbox_volume_upload",
 	"gregale_run_sandbox_command", "gregale_list_sandbox_commands", "gregale_get_sandbox_command", "gregale_kill_sandbox_command",
 	sandboxCommandStatsTool, listSandboxEventsTool,
 	startSandboxStackTool, getSandboxStackTool, stopSandboxStackTool, waitSandboxStackTool, retrySandboxStackTool,
@@ -205,6 +207,7 @@ type createSandboxArgs struct {
 	Network             string                          `json:"network,omitempty" jsonschema:"Egress: registries (default; package registries and git hosts), web (general web over 80/443) or none"`
 	IdleTimeoutS        int                             `json:"idle_timeout_s,omitempty" jsonschema:"Seconds without calls before the session expires (persistent: pauses); default from the plan"`
 	LifetimeS           int                             `json:"lifetime_s,omitempty" jsonschema:"Longest lifetime in seconds; default the plan's maximum"`
+	PausedRetentionS    int64                           `json:"paused_retention_s,omitempty" jsonschema:"Seconds a persistent session stays paused before it is deleted, 3600 (1 hour) to 3153600000 (100 years); default the plan's 7, 30 or 90 days"`
 	Labels              map[string]string               `json:"labels,omitempty" jsonschema:"Labels to find the session by later"`
 	SnapshotID          string                          `json:"snapshot_id,omitempty" jsonschema:"Start from a persisted workspace snapshot"`
 	Checkpoint          string                          `json:"checkpoint,omitempty" jsonschema:"Name of a ready sandbox checkpoint to start from, with its memory and disk, instead of a preset; it fixes the session's shape"`
@@ -280,6 +283,8 @@ type updateSandboxArgs struct {
 	IdleTimeoutS *int   `json:"idle_timeout_s,omitempty" jsonschema:"New idle timeout in seconds within the plan's limit"`
 	LifetimeS    *int   `json:"lifetime_s,omitempty" jsonschema:"New lifetime in seconds from creation within the plan's limit"`
 	VolumeGB     *int   `json:"volume_gb,omitempty" jsonschema:"Grow a persistent session's volume to this many GB"`
+	// A paused session's clock starts again from the change.
+	PausedRetentionS *int64 `json:"paused_retention_s,omitempty" jsonschema:"Seconds a persistent session stays paused before it is deleted, 3600 to 3153600000; 0 goes back to the plan's. For a paused session it counts from now"`
 }
 
 type pauseSandboxArgs struct {
@@ -295,6 +300,7 @@ type resumeSandboxArgs struct {
 
 type forkSandboxArgs struct {
 	SandboxID string            `json:"sandbox_id" jsonschema:"Running or paused persistent session to fork"`
+	Name      string            `json:"name,omitempty" jsonschema:"Name of the fork among the account's open sessions; with count, name-1, name-2 and so on. A taken name starts none"`
 	Count     int               `json:"count,omitempty" jsonschema:"Forks to start, 1 (default) to the plan's SandboxForkMax"`
 	Kind      string            `json:"kind,omitempty" jsonschema:"Kind of the forks: ephemeral (default) or persistent"`
 	Labels    map[string]string `json:"labels,omitempty" jsonschema:"Labels for the forks"`
@@ -747,7 +753,7 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 		return nil, invalid("invalid_argument", "wait_seconds must be from 0 to 45")
 	}
 	req := api.CreateSandboxRequest{Name: a.Name, GetOrCreate: a.GetOrCreate, Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
-		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
+		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, PausedRetentionS: a.PausedRetentionS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
 		Browser: a.Browser, Dialogs: a.Dialogs, Docker: a.Docker, RegistryCredentials: a.RegistryCredentials.request(), Checkpoint: a.Checkpoint,
 		RequestRules: a.RequestRules, BlockResourceTypes: a.BlockResourceTypes}
 	volumes, err := sandboxVolumeAttaches(a.Volumes)
@@ -867,10 +873,10 @@ func (m *management) updateSandbox(ctx context.Context, a updateSandboxArgs) (an
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
-	if a.IdleTimeoutS == nil && a.LifetimeS == nil && a.VolumeGB == nil {
-		return nil, invalid("invalid_argument", "give idle_timeout_s, lifetime_s or volume_gb")
+	if a.IdleTimeoutS == nil && a.LifetimeS == nil && a.VolumeGB == nil && a.PausedRetentionS == nil {
+		return nil, invalid("invalid_argument", "give idle_timeout_s, lifetime_s, volume_gb or paused_retention_s")
 	}
-	sb, err := m.client.UpdateSandbox(ctx, a.SandboxID, api.UpdateSandboxRequest{IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, VolumeGB: a.VolumeGB})
+	sb, err := m.client.UpdateSandbox(ctx, a.SandboxID, api.UpdateSandboxRequest{IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, VolumeGB: a.VolumeGB, PausedRetentionS: a.PausedRetentionS})
 	if err != nil {
 		return nil, err
 	}
@@ -931,7 +937,7 @@ func (m *management) forkSandbox(ctx context.Context, a forkSandboxArgs) (any, e
 		return nil, invalid("invalid_argument", "kind must be ephemeral or persistent")
 	}
 	m.markSandboxFork(ctx, a.SandboxID)
-	res, err := m.client.ForkSandbox(ctx, a.SandboxID, api.ForkSandboxRequest{Count: a.Count, Kind: a.Kind, Labels: a.Labels})
+	res, err := m.client.ForkSandbox(ctx, a.SandboxID, api.ForkSandboxRequest{Name: a.Name, Count: a.Count, Kind: a.Kind, Labels: a.Labels})
 	if err != nil {
 		return nil, err
 	}

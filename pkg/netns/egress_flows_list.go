@@ -13,3 +13,8 @@ func ListEgressFlowsInNetns(context.Context, string) ([]EgressFlow, error) {
 func ListEgressDropsInNetns(context.Context, string) ([]EgressFlow, error) {
 	return nil, nil
 }
+
+// ListEgressUDPFlowsInNetns is the non-metal stub.
+func ListEgressUDPFlowsInNetns(context.Context, string) ([]EgressFlow, error) {
+	return nil, nil
+}

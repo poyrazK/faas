@@ -44,6 +44,12 @@ class FoldersTest(unittest.TestCase):
         Sandbox.create_many(1, folders={"deps": SNAP}, **opts)
         self.assertEqual(sum(c[1].endswith("/folders") for c in calls), 1)
 
+    # adr: 20261224200000 amendment 2
+    def test_create_many_names_the_batch(self) -> None:
+        calls, opts = fake(answers((201, {})))
+        Sandbox.create_many(2, name="eval", **opts)
+        self.assertEqual(calls[0][2], {"preset": "codex", "name": "eval", "count": 2})
+
     def test_failed_mount_closes_the_session(self) -> None:
         calls, opts = fake(answers((409, {"code": "sandbox_directory_not_empty"})))
         with self.assertRaises(Exception):

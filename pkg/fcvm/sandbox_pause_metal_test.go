@@ -26,6 +26,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -79,6 +80,31 @@ echo started`)
 	if code != 0 || !strings.Contains(out, "started") {
 		t.Fatalf("prepare: %q exit %d", out, code)
 	}
+
+	// A keep_awake command counts before the pause and after the resume
+	// (ADR-20261227143703 amendment 1).
+	guestOp := func(req sandboxproto.Request, result any) {
+		t.Helper()
+		conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+		if err != nil {
+			t.Fatalf("%s: %v", req.Op, err)
+		}
+		defer func() { _ = conn.Close() }()
+		if err := sandboxproto.Do(ctx, conn, req, func(uint32, []byte) error { return nil }, result); err != nil {
+			t.Fatalf("%s: %v", req.Op, err)
+		}
+	}
+	keptAwake := func(when string) {
+		t.Helper()
+		var got sandboxproto.AwakeResult
+		guestOp(sandboxproto.Request{Op: sandboxproto.OpAwakeWait, WaitMillis: 100}, &got)
+		if !got.Awake || got.Commands != 1 {
+			t.Fatalf("%s: %+v, want one command holding the session awake", when, got)
+		}
+	}
+	guestOp(sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"sleep", "7200"}, Background: true, KeepAwake: true,
+		TimeoutMillis: 2 * sandboxproto.MaxTimeoutMillis, MaxOutputBytes: 1024}, &sandboxproto.ExecResult{})
+	keptAwake("before the pause")
 
 	captureID := uuid.NewString()
 	begun := time.Now()
@@ -149,6 +175,7 @@ echo started`)
 		t.Fatalf("resumed by %s, want a restore: %q (%s)", restored.Method, restored.RestoreError, restored.RestoreFallbackReason)
 	}
 	t.Logf("resumed in %d ms", time.Since(begun).Milliseconds())
+	keptAwake("after the resume")
 	after := restored.Lease
 	if after.Slot == before.Slot || after.UID == before.UID || after.HostIP == before.HostIP {
 		t.Fatalf("the restore kept the paused VM's identity: slot %d→%d uid %d→%d ip %s→%s",
