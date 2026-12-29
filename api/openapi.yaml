@@ -163871,7 +163871,8 @@ components:
       type: object
       required: [pick, candidates]
       properties:
-        pick: { type: string, enum: [cheapest, first, judge] }
+        pick: { type: string, enum: [cheapest, first, escalate, judge] }
+        count: { type: integer, minimum: 2, description: "How many candidates it may run. Under `escalate`, `candidates` lists only those that were started." }
         ai_budget_millicents: { type: integer, format: int64, description: "Model spend cap for all the runs together." }
         candidates: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunFanoutCandidate' } }
         judge_run_id: { type: string, format: uuid }
@@ -163887,7 +163888,7 @@ components:
         run_id: { type: string, format: uuid }
         preset: { type: string }
         state: { type: string }
-        verdict: { type: string, enum: [passed, failed], description: "Absent until the candidate is scored." }
+        verdict: { type: string, enum: [passed, failed, stopped], description: "Absent until the candidate is scored. `stopped` means it had already cost more than a candidate that passed, under `cheapest`." }
         reason: { type: string }
         test_run_id: { type: string, format: uuid }
         model_spend_millicents: { type: integer, format: int64 }

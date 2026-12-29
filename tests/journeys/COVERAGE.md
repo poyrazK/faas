@@ -42,6 +42,16 @@ stored ones, and keep a tool call without the secret in it),
 `GREGALE_E2E_AGENT_RUN_INTEGRATION`: Claude Code opens a page under the default
 tool policy, corrects a result its schema refused, and stays within its spend cap.
 
+Trying a run's task several times (internal `agents` capability,
+ADR-20261224162000) has `TestAgentRunFanout` (full tier; skips while
+`agent_run_fanout` is off for the account): `bad_fanouts_are_refused`,
+`a_test_command_scores_both_tries` (skips without `agent_run_workspaces`),
+`an_easy_task_runs_once` and `the_next_try_starts_after_a_failure`
+(`pick: escalate`), `no_try_passes`, and with `GREGALE_E2E_AGENT_RUN_INTEGRATION`
+`a_judge_picks`. Not covered: `first`, variants and the files a follow-up gets, which
+`TestMetalAgentRunFanout` checks; a try stopped because it cost more, and the shared
+budget, which store tests check.
+
 Going back to a step of an agent run (internal `agents` capability,
 ADR-20261224211500) has `TestAgentRunRewind` (full tier; skips while
 `agent_run_checkpoints` or `agent_run_workspaces` is off for the account):

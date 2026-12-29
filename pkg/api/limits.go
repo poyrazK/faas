@@ -5832,6 +5832,15 @@ const (
 	// snapshot again: a clean recapture usually lands within a minute. A
 	// cold boot after it counts, so a snapshot that never comes back shows.
 	PlatformWakeSnapshotGrace = time.Minute
+	// RestoreHookFreeRecaptures is how many restores in a row an app's
+	// after_restore hook may reject before the clean recapture of its
+	// snapshot is held back; one or two rejections can be a passing fault.
+	RestoreHookFreeRecaptures = 2
+	// RestoreHookHoldMin is the first hold. It doubles with each further
+	// rejection up to RestoreHookHoldMax, so an app whose hook always fails
+	// costs a few useless snapshots a day instead of one per visit.
+	RestoreHookHoldMin = 15 * time.Minute
+	RestoreHookHoldMax = 6 * time.Hour
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off

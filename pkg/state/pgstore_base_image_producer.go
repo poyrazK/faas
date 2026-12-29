@@ -154,6 +154,81 @@ func (s *PgStore) GetCurrentBaseImageProducer(ctx context.Context, key string) (
 	}
 	return baseImageProducerRow(row)
 }
+func (s *PgStore) LatestBaseImageProducer(ctx context.Context, key, sourceReference, guestInitDigest string) (BaseImageProducer, error) {
+	if !imagechain.ValidBaseKey(key) || sourceReference == "" {
+		return BaseImageProducer{}, ErrInvalidArgument
+	}
+	row, err := sqlc.New().LatestBaseImageProducer(ctx, s.pool, sqlc.LatestBaseImageProducerParams{
+		StorageKey: key, SourceReference: sourceReference, GuestInitDigest: guestInitDigest})
+	if err != nil {
+		return BaseImageProducer{}, registryVerificationError(err)
+	}
+	return baseImageProducerRow(row)
+}
+
+func (s *PgStore) SelectBaseImageProducer(ctx context.Context, id, replacedID string) (BaseImageProducer, error) {
+	if !validStandardResourceRead(id, id) || !validStandardResourceRead(replacedID, replacedID) {
+		return BaseImageProducer{}, ErrInvalidArgument
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return BaseImageProducer{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := sqlc.New()
+	row, err := q.GetBaseImageProducerByID(ctx, tx, mustPgUUID(id))
+	if err != nil {
+		return BaseImageProducer{}, registryVerificationError(err)
+	}
+	value, err := baseImageProducerRow(row)
+	if err != nil {
+		return BaseImageProducer{}, err
+	}
+	key := value.Input.Artifact.StorageKey
+	if err := lockBaseImageProducerKeys(ctx, tx, key); err != nil {
+		return BaseImageProducer{}, err
+	}
+	// Read under the key's lock, which every publication and selection takes.
+	current, err := q.GetCurrentBaseImageProducer(ctx, tx, key)
+	if err != nil {
+		return BaseImageProducer{}, registryVerificationError(err)
+	}
+	latest, err := q.LatestBaseImageProducer(ctx, tx, sqlc.LatestBaseImageProducerParams{
+		StorageKey: key, SourceReference: value.Input.SourceReference, GuestInitDigest: value.Input.GuestInitDigest})
+	if err != nil {
+		return BaseImageProducer{}, registryVerificationError(err)
+	}
+	if !selectsBaseImageProducer(value.ID, replacedID, pgUUIDString(current.ID), pgUUIDString(latest.ID)) {
+		return BaseImageProducer{}, ErrApplicationStandardRuntimeStale
+	}
+	// The producer and its scan move together, so the base is never current
+	// with another producer's verdict.
+	if err := q.AuthorizeBaseImageProducerInsert(ctx, tx, value.ID); err != nil {
+		return BaseImageProducer{}, err
+	}
+	if err := q.SelectBaseImageProducer(ctx, tx, sqlc.SelectBaseImageProducerParams{StorageKey: key, ProducerID: row.ID}); err != nil {
+		return BaseImageProducer{}, err
+	}
+	scan, err := q.LatestBaseImageScanID(ctx, tx, sqlc.LatestBaseImageScanIDParams{BaseProducerID: row.ID, StorageKey: key})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Never scanned: the staging that selected it scans it next.
+	case err != nil:
+		return BaseImageProducer{}, err
+	default:
+		if err := q.AuthorizeBaseImageScanInsert(ctx, tx, scan); err != nil {
+			return BaseImageProducer{}, err
+		}
+		if err := q.SelectBaseImageScan(ctx, tx, sqlc.SelectBaseImageScanParams{StorageKey: key, ID: scan}); err != nil {
+			return BaseImageProducer{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return BaseImageProducer{}, err
+	}
+	return value, nil
+}
+
 func (s *PgStore) GetBaseImageProducerByID(ctx context.Context, id string) (BaseImageProducer, error) {
 	if !validStandardResourceRead(id, id) {
 		return BaseImageProducer{}, ErrInvalidArgument
