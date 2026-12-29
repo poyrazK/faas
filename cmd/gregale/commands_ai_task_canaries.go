@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"strconv"
 	"text/tabwriter"
 	"time"
@@ -243,6 +244,13 @@ func printAITaskCanaryReview(slug string, review aitasks.Review) {
 	printAITaskCanary(review.Rollout)
 	_, _ = fmt.Fprintf(osStdout, "  %d eligible tasks, %d calls still open, outcomes complete %s\n", review.Eligible, review.OpenCalls,
 		review.Matures.UTC().Format(time.RFC3339))
+	if lost := review.LostControl + review.LostCandidate; lost > 0 {
+		outcome := "left out of the comparison"
+		if slices.Contains(review.Report.Recommendation.Reasons, "incomplete_spend") {
+			outcome = "their spend is unknown"
+		}
+		_, _ = fmt.Fprintf(osStdout, "  %d control and %d candidate tasks lost their gateway: %s\n", review.LostControl, review.LostCandidate, outcome)
+	}
 	printAITaskReport(review.Report)
 	for _, target := range review.Targets {
 		_, _ = fmt.Fprintf(osStdout, "  %s served by %s %s (position %d): %d calls, %d failed, %s\n", target.Arm, target.Integration, target.Model,

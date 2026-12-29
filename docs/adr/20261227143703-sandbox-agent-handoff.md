@@ -274,3 +274,36 @@ The file format is not a public interface. Three guards:
 
 Built in two steps: guest-init and vmmd first, then the API, the limit, the CLI
 and `handoff`.
+
+## Amendment 2 (2026-12-28): how the conversation comes back
+
+`gregale sandbox handoff pull ID` brings the files, with the sync's pull rules,
+and the conversation. Neither waits for the other. Commits come in a later
+step. Tested with Claude Code 2.1.302 (the sandbox's) and 2.1.358, and on 150
+real conversation files, each cut at 30 random places.
+
+1. **Who went on here.** The rule above reads only the `last-prompt` records.
+   On the real files that missed 61 of 1,976 cuts with a prompt after them (the
+   same prompt typed twice), and reported 99 without one, because Claude Code
+   writes the record late. The CLI therefore looks for the prompts themselves:
+   `user` records and queued prompts that a person typed. The `last-prompt`
+   record is a second sign, for a format that changed, and does not count when
+   it names the last prompt sent; alone it would still have caught 1,902 of
+   1,964 cuts. Together they reported 4 of 1,336 cuts without a prompt, which
+   costs only a copy.
+2. **A copy under a new ID is the same bytes.** Claude Code takes the ID from
+   the file's name, writes new records with it and leaves the first file alone.
+   Nothing in the file is rewritten, so later pulls still compare by prefix.
+3. **What the next pull compares with.** After each pull the record holds the
+   bytes and the file that came back. A copy becomes the file later pulls go on
+   in, so pulling twice does not make two copies.
+4. **When a copy is made** though nobody typed here: the conversation is open in
+   the Claude Code the command runs in, it belongs to another directory, or
+   this computer's file no longer begins with what was sent.
+5. **Permission mode.** A plain `--resume` of a conversation that ran with
+   permissions bypassed does not bypass them again, but Claude Code can start in
+   auto mode, which does not ask either. `--permission-mode default` starts it
+   in the mode that asks, so the printed command always has it.
+6. **What is checked.** The size, that every line is a JSON object, and that the
+   part after the sent bytes belongs to the conversation. The replaced file
+   goes to the sync trash, and `sandbox session undo` restores it.

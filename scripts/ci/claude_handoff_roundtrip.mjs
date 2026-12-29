@@ -6,7 +6,10 @@
 //
 //   - a conversation resumes in another home and another directory,
 //   - the resumed one sends the earlier turns to the model,
-//   - a resume only appends to the file.
+//   - a resume only appends to the file,
+//   - a copy under another ID resumes, and leaves the first file alone,
+//   - `--permission-mode default` wins over a conversation that ran with
+//     permissions bypassed.
 //
 // Usage: claude_handoff_roundtrip.mjs PATH_TO_CLAUDE_A PATH_TO_CLAUDE_B
 //
@@ -24,6 +27,7 @@ if (binaries.length !== 2) {
 }
 const RUN_TIMEOUT_MS = 60_000;
 const conversation = '5f0c1a52-3f0e-4a53-9f0b-0d5a3c1be111';
+const copy = '5f0c1a52-3f0e-4a53-9f0b-0d5a3c1be222';
 const code = 'plum-4471';
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'claude-handoff-')));
 
@@ -70,7 +74,7 @@ function claude(binary, home, dir, args) {
 }
 
 // The rule of claudeProjectKey in cmd/gregale.
-const file = (home, dir) => path.join(home, '.claude', 'projects', dir.replace(/[^A-Za-z0-9]/g, '-'), `${conversation}.jsonl`);
+const file = (home, dir, id = conversation) => path.join(home, '.claude', 'projects', dir.replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`);
 const check = (ok, what) => { if (!ok) throw new Error(what); };
 
 async function handoff(name, from, to) {
@@ -90,6 +94,20 @@ async function handoff(name, from, to) {
   await claude(from, here.home, here.dir, ['-p', `remember ${code}`, '--session-id', conversation]);
   await resume(to, here, there, 'second-turn', [code]);
   await resume(from, there, here, 'third-turn', [code, 'second-turn']);
+
+  // What `handoff pull` does when both sides went on.
+  const first = readFileSync(file(here.home, here.dir));
+  await claude(to, here.home, here.dir, ['-p', 'fourth-turn', '--resume', conversation, '--permission-mode', 'bypassPermissions']);
+  const bypassed = readFileSync(file(here.home, here.dir));
+  check(bypassed.length > first.length, 'the bypassed turn was not saved');
+  copyFileSync(file(here.home, here.dir), file(here.home, here.dir, copy));
+  requests = [];
+  const out = await claude(from, here.home, here.dir, ['-p', 'fifth-turn', '--resume', copy, '--permission-mode', 'default', '--output-format', 'stream-json', '--verbose']);
+  check(requests.some((r) => r.includes(code) && r.includes('fourth-turn')), 'a copy under another ID did not send the earlier turns');
+  check(out.includes('"permissionMode":"default"'), 'a resumed copy did not start in the default permission mode');
+  const copied = readFileSync(file(here.home, here.dir, copy));
+  check(copied.length > bypassed.length && copied.subarray(0, bypassed.length).equals(bypassed), 'a resume changed the earlier part of the copy');
+  check(readFileSync(file(here.home, here.dir)).equals(bypassed), 'resuming the copy changed the first conversation');
 }
 
 let failed = false;
