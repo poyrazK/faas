@@ -227,6 +227,10 @@ SELECT * FROM (
 -- name: ReadPaths :many
 SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = @run_id AND kind = 'read';
 
+-- name: RunInjected :one
+SELECT EXISTS (SELECT 1 FROM agent_context_run_events
+  WHERE run_id = @run_id AND kind = 'inject' AND resolution_id = @resolution_id);
+
 -- name: UpsertOutcome :one
 INSERT INTO agent_context_run_outcomes (run_id, result, score, note) VALUES (@run_id, @result, @score, @note)
 ON CONFLICT (run_id) DO UPDATE SET result = EXCLUDED.result, score = EXCLUDED.score, note = EXCLUDED.note, recorded_at = now()

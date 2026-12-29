@@ -4841,6 +4841,23 @@ func (q *Queries) RunEvents(ctx context.Context, db DBTX, arg RunEventsParams) (
 	return items, nil
 }
 
+const runInjected = `-- name: RunInjected :one
+SELECT EXISTS (SELECT 1 FROM agent_context_run_events
+  WHERE run_id = $1 AND kind = 'inject' AND resolution_id = $2)
+`
+
+type RunInjectedParams struct {
+	RunID        pgtype.UUID
+	ResolutionID pgtype.UUID
+}
+
+func (q *Queries) RunInjected(ctx context.Context, db DBTX, arg RunInjectedParams) (bool, error) {
+	row := db.QueryRow(ctx, runInjected, arg.RunID, arg.ResolutionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const runTurn = `-- name: RunTurn :many
 SELECT run_id, n, created_at, integration_id, call_id, model, usage_known, input_tokens, cached_input_tokens, output_tokens, cost_millicents, content_kept, segments FROM agent_context_turns WHERE run_id = $1 AND n BETWEEN $2 AND $3 ORDER BY n
 `

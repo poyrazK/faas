@@ -456,8 +456,8 @@ func runWarnings(overBudget, unknown int, duplicateTokens int64, row sqlc.ListRu
 	return w
 }
 
-// unread lists the pinned resolution's files the run never read, as
-// package@version/path, sorted.
+// unread lists the files of the run's resolution that it neither read nor got
+// injected, as package@version/path, sorted.
 func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsRow) ([]string, error) {
 	if !row.ResolutionID.Valid {
 		return nil, nil
@@ -477,9 +477,15 @@ func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsR
 	for _, r := range reads {
 		read[r.Package+"/"+r.Path] = true
 	}
+	// An inject event names the resolution, not its files: injection sends
+	// every pinned one.
+	injected, err := s.q.RunInjected(ctx, s.pool, sqlc.RunInjectedParams{RunID: row.ID, ResolutionID: row.ResolutionID})
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, f := range res.Files {
-		if !read[f.Package+"/"+f.Path] {
+		if !(injected && f.Pinned) && !read[f.Package+"/"+f.Path] {
 			out = append(out, fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path))
 		}
 	}
