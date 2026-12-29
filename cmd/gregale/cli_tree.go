@@ -221,7 +221,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox volume file upload", "sandbox-volumes upload"},
 	{"sandbox volume file delete", "sandbox-volumes delete-file"},
 	{"sandbox volume file move", "sandbox-volumes move-file"},
-	{"sandbox volume file mkdir", "sandbox-volumes mkdir"},
+	{"sandbox volume directory create", "sandbox-volumes mkdir"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.

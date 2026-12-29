@@ -79,7 +79,7 @@ func (j *sandboxJourney) namedVolumeFiles(t *testing.T) {
 	if out := must("diff", vol.Name, before.LatestVersion.ID, written.LatestVersion.ID); !strings.Contains(out, "/conf/config.txt") || !strings.Contains(out, "/conf/new.txt") {
 		t.Errorf("the comparison is %q", out)
 	}
-	must("file", "mkdir", vol.Name, "/out/today")
+	must("directory", "create", vol.Name, "/out/today")
 	must("file", "move", vol.Name, "/conf/new.txt", "/out/today/moved.txt")
 	must("file", "delete", vol.Name, "/conf", "--recursive")
 	if got := read("/out/today/moved.txt"); got != "made" {

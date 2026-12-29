@@ -143,7 +143,7 @@ gregale sandbox volume file list data /models
 gregale sandbox volume file download data /models/config.json
 gregale sandbox volume file upload data config.json /models/config.json
 gregale sandbox volume file move data /models/config.json /models/old.json
-gregale sandbox volume file mkdir data /results/today
+gregale sandbox volume directory create data /results/today
 gregale sandbox volume file delete data /models/old.json
 ```
 

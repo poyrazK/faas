@@ -7034,7 +7034,7 @@ var cliCommands = []cliCommand{
 			{Name: "mkdir", Short: "Make a directory, and its parents, in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 				{Name: "no-wait", Short: "return before it is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
-			}, Examples: []string{"gregale sandbox volume file mkdir data /models/new"}},
+			}, Examples: []string{"gregale sandbox volume directory create data /models/new"}},
 			{Name: "diff", Short: "List what changed between two of a volume's stored versions", Positionals: []string{"<name>", "<from>", "[to]"},
 				Notes: []string{"Without a second version it compares with the newest. To see what a rollback would do, give the newest version first and the one to go back to second."}, Flags: []cliFlag{
 					{Name: "path", Short: "compare only this file or directory", Value: "PATH"},

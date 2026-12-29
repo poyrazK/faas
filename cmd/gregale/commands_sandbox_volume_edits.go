@@ -17,7 +17,7 @@ import (
 const (
 	sandboxVolumeDeleteFileUsage = "usage: gregale sandbox volume file delete <name> <path> [--recursive] [--no-wait] [--wait-timeout D]"
 	sandboxVolumeMoveFileUsage   = "usage: gregale sandbox volume file move <name> <from> <to> [--no-wait] [--wait-timeout D]"
-	sandboxVolumeMkdirUsage      = "usage: gregale sandbox volume file mkdir <name> <path> [--no-wait] [--wait-timeout D]"
+	sandboxVolumeMkdirUsage      = "usage: gregale sandbox volume directory create <name> <path> [--no-wait] [--wait-timeout D]"
 	sandboxVolumeDiffUsage       = "usage: gregale sandbox volume diff <name> <from> [to] [--path PATH]"
 )
 
