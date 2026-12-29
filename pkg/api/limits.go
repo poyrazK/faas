@@ -14457,6 +14457,17 @@ var (
 	SandboxToolPublishSec         = 1800
 	SandboxToolPublishSetupSec    = 600
 	SandboxToolExampleStartSec    = 60
+	// SandboxToolSecretScanSec bounds the search for credentials in a
+	// version's files; one that runs out is tried again for
+	// SandboxToolSecretRetrySec after the publish, as each try finds more in
+	// the page cache. Files of SandboxToolSecretFileMaxBytes or more are
+	// skipped (about what deploys skip; at most SandboxExecOutputMaxBytes of
+	// every plan with tools), and at most SandboxToolSecretFilesMax that seem
+	// to hold a credential are read.
+	SandboxToolSecretScanSec      = 30
+	SandboxToolSecretRetrySec     = 180
+	SandboxToolSecretFileMaxBytes = 1 << 20
+	SandboxToolSecretFilesMax     = 50
 	// SandboxToolCallsActiveMax bounds an account's queued and running
 	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
 	// session, which the session limits bound as well. A finished call is
