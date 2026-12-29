@@ -24,12 +24,13 @@ type createOnly struct {
 	hidden string
 }
 
-func (s *createOnly) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+func (s *createOnly) Exists(ctx context.Context, key string) (bool, error) {
 	if key == s.hidden {
 		s.hidden = ""
-		return nil, storage.ErrNotFound
+		return false, nil
 	}
-	return s.StorageBackend.Get(ctx, key)
+	exists, _, err := storage.Exists(ctx, s.StorageBackend, key)
+	return exists, err
 }
 
 var errExists = errors.New("the object exists")
@@ -40,6 +41,13 @@ func (s *createOnly) Put(ctx context.Context, key string, r io.Reader) error {
 		return errExists
 	}
 	return s.StorageBackend.Put(ctx, key, r)
+}
+
+// noProbe is a store without a cheap existence check.
+type noProbe struct{ *createOnly }
+
+func (noProbe) Exists(context.Context, string) (bool, error) {
+	return false, storage.ErrExistenceUnsupported
 }
 
 func TestBackupToACreateOnlyStore(t *testing.T) {
@@ -58,6 +66,9 @@ func TestBackupToACreateOnlyStore(t *testing.T) {
 	again, _, err := volbackup.Backup(ctx, store, account, sandbox, id, path, nil, nil, time.Now())
 	if err != nil || !again.CreatedAt.Equal(first.CreatedAt) {
 		t.Fatalf("again = %v, %v; want the first of %v", again.CreatedAt, err, first.CreatedAt)
+	}
+	if _, _, err := volbackup.Backup(ctx, noProbe{store}, account, sandbox, id, path, nil, nil, time.Now()); err != nil {
+		t.Fatalf("without an existence check: %v", err)
 	}
 	// Another node stored a chunk after this one looked.
 	store.hidden = volbackup.ChunkKey(account, first.Chunks[0])

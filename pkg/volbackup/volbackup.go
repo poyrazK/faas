@@ -226,7 +226,14 @@ func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID,
 func putChunk(ctx context.Context, store storage.StorageBackend, key string, packed []byte) error {
 	err := store.Put(ctx, key, bytes.NewReader(packed))
 	if err != nil {
-		if exists, _, probeErr := storage.Exists(ctx, store, key); probeErr == nil && exists {
+		exists, supported, probeErr := storage.Exists(ctx, store, key)
+		if !supported && probeErr == nil { // GCS has no cheap probe
+			if rc, getErr := store.Get(ctx, key); getErr == nil {
+				exists = true
+				_ = rc.Close()
+			}
+		}
+		if probeErr == nil && exists {
 			return nil
 		}
 	}
