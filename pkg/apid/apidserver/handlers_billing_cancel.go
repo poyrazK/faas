@@ -49,6 +49,9 @@ func (s *server) postBillingCancel(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, api.ErrCapacity("billing identity temporarily unavailable"))
 		return
 	}
+	if !s.clearAgentPlanMandates(w, r, acct) {
+		return
+	}
 	effectiveAt, err := s.billingProvider.CancelAtPeriodEnd(r.Context(), acct)
 	if err != nil {
 		s.log.Error("billing_cancel",
