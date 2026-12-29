@@ -1,10 +1,17 @@
 // adr: 463 — a stale runtime-base staging failure resumes from its checkpoint.
+// adr: 20261112170911 (amendment 4) — so does a signed layer that could not be
+// published again.
 package imaged
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // errRuntimeBaseStale marks a runtime-base staging failure caused by another
@@ -18,6 +25,35 @@ import (
 // runs the same release as the fleet, or the race is over, it succeeds.
 var errRuntimeBaseStale = errors.New("imaged: another node changed the runtime base while it was staged")
 
+// errLayerResume marks a deployment whose own signed layer could not be
+// published again, for example because storage or signd did not answer. signd
+// refuses any other bytes for the layer's key, so the layer is not built
+// again: the preparation is left for the recovery loop.
+var errLayerResume = errors.New("imaged: the layer this deployment already signed could not be published again")
+
+// layerResumeError marks err with errLayerResume, unless signd refused the
+// layer: asking again gets the same answer.
+func layerResumeError(err error) error {
+	if status.Code(err) == codes.PermissionDenied {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errLayerResume, err)
+}
+
+// preparationDeferred reports whether a later attempt can get past err.
+func preparationDeferred(err error) bool {
+	return errors.Is(err, errRuntimeBaseStale) || errors.Is(err, errLayerResume)
+}
+
+// markLayerFailed fails deployment id for a layer that could not be made. It
+// leaves a deferred one to settleImagePreparation, which fails the deployment
+// once its retry window is over.
+func (h *Handler) markLayerFailed(ctx context.Context, id string, err error, prefix string) {
+	if !preparationDeferred(err) {
+		_ = h.markDeployFailed(ctx, id, err, prefix)
+	}
+}
+
 const (
 	// runtimeBaseRetryEvery holds a deferred preparation back between
 	// attempts; the recovery loop itself ticks every 2 s, and each attempt
@@ -28,10 +64,10 @@ const (
 	runtimeBaseRetryWindow = 30 * time.Minute
 )
 
-// runtimeBaseRetries tracks deployments whose stale runtime-base staging is
-// deferred to the recovery loop. It lives in memory: a restart, usually the
-// node's own update, retries every deployment at once. A nil value defers
-// nothing.
+// runtimeBaseRetries tracks deployments deferred to the recovery loop: their
+// runtime-base staging was stale, or their signed layer was not published
+// again. It lives in memory: a restart, usually the node's own update, retries
+// every deployment at once. A nil value defers nothing.
 type runtimeBaseRetries struct {
 	mu      sync.Mutex
 	now     func() time.Time
@@ -44,9 +80,10 @@ func newRuntimeBaseRetries() *runtimeBaseRetries {
 	return &runtimeBaseRetries{now: time.Now, pending: map[string]runtimeBaseRetry{}}
 }
 
-// hold reports whether a stale-base failure of deployment id is left for the
-// recovery loop, and holds its next attempt back by runtimeBaseRetryEvery.
-// Past runtimeBaseRetryWindow from its first stale failure the deployment is
+// hold reports whether a failure of deployment id that preparationDeferred
+// accepts is left for the recovery loop, and holds its next attempt back by
+// runtimeBaseRetryEvery.
+// Past runtimeBaseRetryWindow from its first such failure the deployment is
 // forgotten and hold reports false, so the failure stands.
 func (r *runtimeBaseRetries) hold(id string) bool {
 	if r == nil {
