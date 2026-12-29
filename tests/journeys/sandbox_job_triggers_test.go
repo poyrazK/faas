@@ -162,8 +162,12 @@ func (j *sandboxJobsJourney) setDefinitionFile(t *testing.T, name string, spec m
 func expectSandboxCheck(t *testing.T, repo, sha, name, conclusion string) {
 	t.Helper()
 	eventually(t, "Check "+name+" ends as "+conclusion, 10*time.Minute, 15*time.Second, func() (bool, string) {
-		got := strings.TrimSpace(gh(t, "api", "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100",
-			"--jq", `[.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)"] | join(";")`))
+		got, err := ghTry("api", "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100",
+			"--jq", `[.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)"] | join(";")`)
+		if err != nil {
+			return false, err.Error()
+		}
+		got = strings.TrimSpace(got)
 		return got == "completed|"+conclusion, "Checks: " + got
 	})
 }

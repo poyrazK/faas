@@ -30,10 +30,8 @@ func TestSandboxJobOptions(t *testing.T) {
 		repo:               repo, branch: "e2ej-options-" + tg.runID,
 	}}
 	j.base = strings.TrimSpace(gh(t, "api", "repos/"+j.repo+"/git/ref/heads/main", "--jq", ".object.sha"))
+	j.start(t) // Not a step: a step's cleanup would remove the branches before the others read them.
 	s := newStory(t)
-	if !s.step("start", j.start) {
-		return
-	}
 	s.check("imported_job", j.importedJob)
 	s.check("merge_result", j.mergeResult)
 	s.check("merge_conflict", j.mergeConflict)
