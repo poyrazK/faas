@@ -731,6 +731,14 @@ var routeExclude = map[string]bool{
 	"GET /v1/browser-run-schedules":                                       true,
 	"GET /v1/browser-run-schedules/{name}":                                true,
 	"DELETE /v1/browser-run-schedules/{name}":                             true,
+	"POST /v1/desktop-run-batches":                                        true, // ADR-20261215080439 amendment 10, dark behind FAAS_SANDBOX_DESKTOP_BATCHES
+	"GET /v1/desktop-run-batches":                                         true,
+	"GET /v1/desktop-run-batches/{id}":                                    true,
+	"POST /v1/desktop-run-batches/{id}/cancel":                            true,
+	"PUT /v1/desktop-run-schedules/{name}":                                true,
+	"GET /v1/desktop-run-schedules":                                       true,
+	"GET /v1/desktop-run-schedules/{name}":                                true,
+	"DELETE /v1/desktop-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -3233,6 +3241,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
 		filepath.Join(root, "pkg", "api", "agent_guardrails.go"),       // ADR-20261213183141: agent runaway guardrails
+		filepath.Join(root, "pkg", "api", "agent_plan_mandate.go"),     // ADR-20261225143614: agent plan mandates and upgrades
+		filepath.Join(root, "pkg", "api", "plan_upgrade.go"),           // ADR-20261225143614: the plan that lifts a refusal
 		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health

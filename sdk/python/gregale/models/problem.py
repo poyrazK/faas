@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.plan_upgrade import PlanUpgrade
     from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
     from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
@@ -143,6 +144,8 @@ class Problem:
     where the consumer moves to another plan. On a platform tenant's
     request budget or missing feature refusal, the tenant's plan page.
     """
+    plan_upgrade: PlanUpgrade | Unset = UNSET
+    """The lowest Gregale plan that lifts a plan-limit refusal, and its price. Omitted when no plan lifts it."""
     feature: str | Unset = UNSET
     """On a `tenant_feature_not_included` 403, the key of the plan
     feature the platform tenant lacks.
@@ -393,6 +396,10 @@ class Problem:
 
         upgrade_url = self.upgrade_url
 
+        plan_upgrade: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.plan_upgrade, Unset):
+            plan_upgrade = self.plan_upgrade.to_dict()
+
         feature = self.feature
 
         billing_portal_url = self.billing_portal_url
@@ -538,6 +545,8 @@ class Problem:
             field_dict["checkout_url"] = checkout_url
         if upgrade_url is not UNSET:
             field_dict["upgrade_url"] = upgrade_url
+        if plan_upgrade is not UNSET:
+            field_dict["plan_upgrade"] = plan_upgrade
         if feature is not UNSET:
             field_dict["feature"] = feature
         if billing_portal_url is not UNSET:
@@ -583,6 +592,7 @@ class Problem:
         from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.plan_upgrade import PlanUpgrade
         from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
         from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
@@ -796,6 +806,13 @@ class Problem:
 
         upgrade_url = d.pop("upgrade_url", UNSET)
 
+        _plan_upgrade = d.pop("plan_upgrade", UNSET)
+        plan_upgrade: PlanUpgrade | Unset
+        if isinstance(_plan_upgrade, Unset):
+            plan_upgrade = UNSET
+        else:
+            plan_upgrade = PlanUpgrade.from_dict(_plan_upgrade)
+
         feature = d.pop("feature", UNSET)
 
         billing_portal_url = d.pop("billing_portal_url", UNSET)
@@ -901,6 +918,7 @@ class Problem:
             retry_after_seconds=retry_after_seconds,
             checkout_url=checkout_url,
             upgrade_url=upgrade_url,
+            plan_upgrade=plan_upgrade,
             feature=feature,
             billing_portal_url=billing_portal_url,
             paddle_checkout_url=paddle_checkout_url,

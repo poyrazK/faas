@@ -83,7 +83,8 @@ func (s *server) planDowngradeProblem(ctx context.Context, subject state.Account
 			WithLimit(storage.CeilingBytes, storage.StoredBytes).WithDocs(api.ObjectStorageLimitsDocsURL)
 	}
 	problem.Detail = fmt.Sprintf("the %s plan does not fit your apps, databases and stored objects yet; before downgrading: %s", target, strings.Join(tasks, "; "))
-	return problem
+	// The refusal is about a lower plan; an upgrade does not answer it.
+	return problem.WithoutPlanUpgrade()
 }
 
 // planDowngradeDatabaseTasks lists what the subject's managed PostgreSQL

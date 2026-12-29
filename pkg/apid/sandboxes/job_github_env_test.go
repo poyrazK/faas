@@ -41,7 +41,11 @@ func TestJobCommandEnv(t *testing.T) {
 			agentstore.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{SandboxCheckoutRequest: api.SandboxCheckoutRequest{Ref: "refs/tags/v1"}}},
 			map[string]string{"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/tags/v1", "GITHUB_REF_NAME": "v1"},
 		},
-		"a pipeline stage": {agentstore.SandboxJobInput{WorkflowStage: &agentstore.SandboxJobStageLink{}}, map[string]string{}},
+		"a pipeline stage without the event": {agentstore.SandboxJobInput{WorkflowStage: &agentstore.SandboxJobStageLink{}, PullRequest: link(7, "main", "")}, map[string]string{}},
+		"a pipeline stage": {
+			agentstore.SandboxJobInput{WorkflowStage: &agentstore.SandboxJobStageLink{}, GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: "push", Ref: "refs/heads/main"}},
+			map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_REF_NAME": "main"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			job := agentstore.SandboxJob{Request: tc.request, Progress: agentstore.SandboxJobProgress{
@@ -63,6 +67,81 @@ func TestJobCommandEnv(t *testing.T) {
 	job.Progress.Checkout = &api.SandboxCheckout{Repository: "acme/api", CommitSHA: sha}
 	if got := sandboxes.JobCommandEnv(&job, map[string]string{"GITHUB_SHA": "mine"}); got["GITHUB_SHA"] != "mine" {
 		t.Errorf("the platform replaced the job's own GITHUB_SHA: %v", got)
+	}
+}
+
+func TestPipelineStagesKnowTheEvent(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	pull := agentstore.SandboxJobGitHubEvent{Name: "pull_request", Ref: "refs/pull/5/head", BaseRef: "main", Repository: "acme/app", SHA: head}
+	push := agentstore.SandboxJobGitHubEvent{Name: "push", Ref: "refs/heads/release", Repository: "acme/app", SHA: head}
+	schedule := push
+	schedule.Name = "schedule"
+	branch := func(event string) func(*sourcedPipelineFixture) {
+		return func(s *sourcedPipelineFixture) {
+			s.source.Number, s.source.Branch, s.source.Event = 0, "release", event
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit func(*sourcedPipelineFixture)
+		want *agentstore.SandboxJobGitHubEvent
+	}{
+		"pull request":    {func(*sourcedPipelineFixture) {}, &pull},
+		"push":            {branch(agentstore.SandboxJobEventPush), &push},
+		"schedule":        {branch(agentstore.SandboxJobEventSchedule), &schedule},
+		"started by hand": {func(s *sourcedPipelineFixture) { s.source = nil }, nil},
+		"result that other runs may reuse": {func(s *sourcedPipelineFixture) {
+			s.spec.Steps[0].Reuse = &api.SandboxPipelineReuse{Enabled: true, TTL: "24h"}
+			s.def.Spec.Network = &api.SandboxNetwork{Mode: api.SandboxNetworkNone}
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s, _ := newSourcedPipeline(t)
+			tc.edit(s)
+			if err := f.h.ProcessWorkflowStage(t.Context()); err != nil || s.event != nil || s.plan == nil {
+				t.Fatalf("stage did not start: %v, %+v", err, s.event)
+			}
+			if got := s.job.Request.GitHubEvent; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("event %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A later stage has no checkout, so the event is all it knows of the commit.
+// A stage with code of its own must not get another repository's branch.
+func TestLaterPipelineStagesKnowTheEvent(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	source := &agentstore.SandboxPipelineSource{SandboxJobPullRequestLink: agentstore.SandboxJobPullRequestLink{Branch: "main"},
+		Event: agentstore.SandboxJobEventPush, Repository: "acme/app", HeadSHA: head}
+	commit, dist := api.SandboxPipelineStage{Repository: "acme/app", CommitSHA: head}, api.SandboxPipelineStage{Artifact: "dist"}
+	event := sandboxes.StageGitHubEvent(source, []api.SandboxPipelineStage{commit, dist, dist})
+	job := agentstore.SandboxJob{Request: agentstore.SandboxJobInput{WorkflowStage: &agentstore.SandboxJobStageLink{}, GitHubEvent: event}}
+	job.Request.SnapshotID = "files" // From the stage before.
+	got := sandboxes.JobCommandEnv(&job, nil)
+	for name, want := range map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_REF_NAME": "main",
+		"GITHUB_REPOSITORY": "acme/app", "GITHUB_SHA": head, "GITHUB_WORKSPACE": "/workspace"} {
+		if got[name] != want {
+			t.Errorf("%s=%q, want %q", name, got[name], want)
+		}
+	}
+	infra := api.SandboxPipelineStage{Repository: "acme/infra", CommitSHA: head}
+	reused := dist
+	reused.ReuseTTLSeconds = 60
+	for name, stages := range map[string][]api.SandboxPipelineStage{
+		"another repository":           {commit, infra},
+		"another commit":               {commit, {Repository: "acme/app", CommitSHA: strings.Repeat("d", 40)}},
+		"a saved snapshot":             {commit, {SnapshotID: "saved"}},
+		"files of another repository":  {commit, infra, dist},
+		"files of a saved snapshot":    {commit, {SnapshotID: "saved"}, dist},
+		"a result that runs may reuse": {commit, reused},
+	} {
+		if event := sandboxes.StageGitHubEvent(source, stages); event != nil {
+			t.Errorf("%s got the event %+v", name, event)
+		}
+	}
+	commit.Repository = "Acme/App"
+	if sandboxes.StageGitHubEvent(source, []api.SandboxPipelineStage{reused, commit}) == nil {
+		t.Error("the case of the repository's name hides the event")
 	}
 }
 

@@ -224,28 +224,26 @@ function batchOf(v: BatchView): GregaleBrowserBatch {
   };
 }
 
-/** The account's batches of browser runs. */
-export class BrowserBatches {
-  constructor(readonly api: SandboxApi) {}
+/** Reads and cancels the account's batches of one kind of run. */
+export class RunBatches {
+  constructor(
+    readonly api: SandboxApi,
+    protected readonly path: string,
+  ) {}
 
-  /**
-   * Starts a run for each object of `inputs`: the recipe's inputs or, without
-   * one, `{{name}}` in the goal and startUrl. In startUrl write `{{name:path}}`
-   * or `{{name:query}}`, which encode the value, unless it is the whole URL.
-   */
-  async create(run: GregaleBrowserRunOptions, inputs: Record<string, string>[]): Promise<GregaleBrowserBatch> {
-    return batchOf(await this.api.control<BatchView>('POST', '/v1/browser-run-batches', { json: { run: runWire(run), inputs } }));
+  protected async post(path: string, json?: unknown): Promise<GregaleBrowserBatch> {
+    return batchOf(await this.api.control<BatchView>('POST', path, json === undefined ? {} : { json }));
   }
 
   /** The newest batches; `schedule` keeps the ones it started. */
   async list(options: { schedule?: string } = {}): Promise<GregaleBrowserBatch[]> {
     const query = { schedule: options.schedule };
-    return (await this.api.control<{ batches: BatchView[] }>('GET', '/v1/browser-run-batches', { query })).batches.map(batchOf);
+    return (await this.api.control<{ batches: BatchView[] }>('GET', this.path, { query })).batches.map(batchOf);
   }
 
   /** A batch with all its items. */
   async get(id: string): Promise<GregaleBrowserBatch> {
-    const path = `/v1/browser-run-batches/${encodeURIComponent(id)}`;
+    const path = `${this.path}/${encodeURIComponent(id)}`;
     let page = await this.api.control<BatchView>('GET', path);
     const items = page.items ?? [];
     while (page.next_after) {
@@ -257,7 +255,23 @@ export class BrowserBatches {
 
   /** Cancels the waiting and active runs. */
   async cancel(id: string): Promise<GregaleBrowserBatch> {
-    return batchOf(await this.api.control<BatchView>('POST', `/v1/browser-run-batches/${encodeURIComponent(id)}/cancel`));
+    return this.post(`${this.path}/${encodeURIComponent(id)}/cancel`);
+  }
+}
+
+/** The account's batches of browser runs. */
+export class BrowserBatches extends RunBatches {
+  constructor(api: SandboxApi) {
+    super(api, '/v1/browser-run-batches');
+  }
+
+  /**
+   * Starts a run for each object of `inputs`: the recipe's inputs or, without
+   * one, `{{name}}` in the goal and startUrl. In startUrl write `{{name:path}}`
+   * or `{{name:query}}`, which encode the value, unless it is the whole URL.
+   */
+  async create(run: GregaleBrowserRunOptions, inputs: Record<string, string>[]): Promise<GregaleBrowserBatch> {
+    return this.post(this.path, { run: runWire(run), inputs });
   }
 }
 
@@ -285,25 +299,45 @@ function scheduleOf(v: ScheduleView): GregaleBrowserSchedule {
   };
 }
 
-/** The account's schedules of browser runs. */
-export class BrowserSchedules {
-  constructor(readonly api: SandboxApi) {}
+/** When a schedule runs. */
+export interface GregaleRunScheduleTimes {
+  /** A five-field cron expression, such as `0 9 * * 1-5`. */
+  cron: string;
+  /** The IANA timezone of `cron` (default UTC). */
+  timezone?: string;
+  paused?: boolean;
+}
 
-  /** Creates the schedule or replaces the one with this name. */
-  async set(
-    name: string,
-    options: { cron: string; timezone?: string; paused?: boolean; run: GregaleBrowserRunOptions },
-  ): Promise<GregaleBrowserSchedule> {
-    const json = { cron: options.cron, timezone: options.timezone, paused: options.paused, run: runWire(options.run) };
-    return scheduleOf(await this.api.control<ScheduleView>('PUT', `/v1/browser-run-schedules/${encodeURIComponent(name)}`, { json }));
+/** Lists and deletes the account's schedules of one kind of run. */
+export class RunSchedules {
+  constructor(
+    readonly api: SandboxApi,
+    protected readonly path: string,
+  ) {}
+
+  protected async put(name: string, times: GregaleRunScheduleTimes, run: unknown): Promise<GregaleBrowserSchedule> {
+    const json = { cron: times.cron, timezone: times.timezone, paused: times.paused, run };
+    return scheduleOf(await this.api.control<ScheduleView>('PUT', `${this.path}/${encodeURIComponent(name)}`, { json }));
   }
 
   async list(): Promise<GregaleBrowserSchedule[]> {
-    return (await this.api.control<{ schedules: ScheduleView[] }>('GET', '/v1/browser-run-schedules')).schedules.map(scheduleOf);
+    return (await this.api.control<{ schedules: ScheduleView[] }>('GET', this.path)).schedules.map(scheduleOf);
   }
 
   async delete(name: string): Promise<void> {
-    await this.api.control('DELETE', `/v1/browser-run-schedules/${encodeURIComponent(name)}`);
+    await this.api.control('DELETE', `${this.path}/${encodeURIComponent(name)}`);
+  }
+}
+
+/** The account's schedules of browser runs. */
+export class BrowserSchedules extends RunSchedules {
+  constructor(api: SandboxApi) {
+    super(api, '/v1/browser-run-schedules');
+  }
+
+  /** Creates the schedule or replaces the one with this name. */
+  async set(name: string, options: GregaleRunScheduleTimes & { run: GregaleBrowserRunOptions }): Promise<GregaleBrowserSchedule> {
+    return this.put(name, options, runWire(options.run));
   }
 }
 

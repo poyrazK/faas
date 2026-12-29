@@ -464,7 +464,9 @@ const (
 type Account struct {
 	// ResourceOrgID is set only on a resource policy/billing projection. Such a
 	// value is never returned by AccountByID or used as a human principal.
-	ResourceOrgID            string
+	ResourceOrgID string
+	// ResourceOrgSlug names that organization to the customer (NamePlanOwner).
+	ResourceOrgSlug          string
 	ResourceOwnershipEnabled bool
 	// AsyncQuotaPooled is set on a resource projection once the organization's
 	// async reservations moved to its own counter. Until then a company app's
