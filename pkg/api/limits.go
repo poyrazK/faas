@@ -25956,10 +25956,12 @@ const (
 	AIDevelopmentPilotMaxRequestBytes = 4 << 10
 	AIDevelopmentPilotMaxOutputTokens = 256
 	// Task canaries: launches per app in any 30 days, logical calls per
-	// task, and an outcome report's size.
+	// task, an outcome report's size, and the largest share of an arm's
+	// tasks a review may leave out because their gateway host died.
 	AITaskRolloutsPerApp  = 20
 	AITaskMaxCallsPerTask = 64
 	AITaskOutcomeMaxBytes = 1024
+	AITaskMaxLostPercent  = 2
 )
 
 // SandboxToolTimeoutMaxSec is the longest timeout_sec a version with

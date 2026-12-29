@@ -1764,6 +1764,8 @@ export type { HostedAgentRunCheckpoints } from './HostedAgentRunCheckpoints.js';
 export type { HostedAgentRunEvent } from './HostedAgentRunEvent.js';
 export type { HostedAgentRunEventContent } from './HostedAgentRunEventContent.js';
 export type { HostedAgentRunEventList } from './HostedAgentRunEventList.js';
+export type { HostedAgentRunFanout } from './HostedAgentRunFanout.js';
+export type { HostedAgentRunFanoutCandidate } from './HostedAgentRunFanoutCandidate.js';
 export type { HostedAgentRunID } from './HostedAgentRunID.js';
 export type { HostedAgentRunList } from './HostedAgentRunList.js';
 export type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
