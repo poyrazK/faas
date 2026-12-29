@@ -529,7 +529,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 	manifestApp := app
 	manifestApp.RootDir = sourceRoot
-	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct))
+	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct, app.OrgID))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return

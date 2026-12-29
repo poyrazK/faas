@@ -19,6 +19,8 @@ import (
 )
 
 type missionWorkerStore interface {
+	MissionOwner(ctx context.Context, id string) (accountID, orgID string, err error)
+	MissionParticipants(ctx context.Context, a agentstore.MissionActor, id string) ([]agentstore.MissionParticipant, error)
 	AddMissionWorker(ctx context.Context, a agentstore.MissionActor, id string, in agentstore.MissionWorkerAdd, now time.Time) (agentstore.MissionParticipant, error)
 	DueMissionWorkers(ctx context.Context, now time.Time) ([]agentstore.MissionWorker, error)
 	PauseMissionWorker(ctx context.Context, workerID string, until time.Time, reason string) error
@@ -319,7 +321,15 @@ func (h *Handler) addMissionWorker(ctx context.Context, a agentstore.MissionActo
 	if req.As != "" || req.KeyID != "" || req.App != "" {
 		return agentstore.MissionParticipant{}, missionInput("name one of as, key_id, app and agent")
 	}
-	if _, allowed, err := h.MissionWorkerAccount(ctx, a.AccountID); err != nil {
+	// The runs belong to the mission's account, not to who asks.
+	owner, _, err := store.MissionOwner(ctx, id)
+	if err != nil {
+		return agentstore.MissionParticipant{}, err
+	}
+	if _, err := store.MissionParticipants(ctx, a, id); err != nil {
+		return agentstore.MissionParticipant{}, err
+	}
+	if _, allowed, err := h.MissionWorkerAccount(ctx, owner); err != nil {
 		return agentstore.MissionParticipant{}, err
 	} else if !allowed {
 		return agentstore.MissionParticipant{}, missionInput("hosted agents cannot take tasks for this account yet")

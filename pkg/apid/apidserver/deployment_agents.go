@@ -36,21 +36,22 @@ func (s *server) agentsAsCodeAllowed(acct state.Account) bool {
 }
 
 // declaredAgentsAllowed reports whether acct may declare agents in
-// gregale.yaml, and teams of them (ADR-20261229103500).
-func (s *server) declaredAgentsAllowed(acct state.Account) (agents, teams bool) {
+// gregale.yaml, and teams of them (ADR-20261229103500) in an app of the
+// organization orgID, as the team routes decide it.
+func (s *server) declaredAgentsAllowed(acct state.Account, orgID string) (agents, teams bool) {
 	agents = s.agentsAsCodeAllowed(acct)
-	return agents, agents && s.platformFlagEnabled(platformflags.AgentTeams, acct)
+	return agents, agents && s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, state.App{OrgID: orgID}))
 }
 
-func (s *server) manifestAgents(acct state.Account) manifestAgents {
-	declared, teams := s.declaredAgentsAllowed(acct)
+func (s *server) manifestAgents(acct state.Account, orgID string) manifestAgents {
+	declared, teams := s.declaredAgentsAllowed(acct, orgID)
 	return manifestAgents{steps: s.agentStepsAllowed(acct), declared: declared, teams: teams}
 }
 
-func (b *githubdBridge) manifestAgents(acct state.Account) manifestAgents {
+func (b *githubdBridge) manifestAgents(acct state.Account, orgID string) manifestAgents {
 	out := manifestAgents{steps: b.agentSteps != nil && b.agentSteps(acct)}
 	if b.agentsAsCode != nil {
-		out.declared, out.teams = b.agentsAsCode(acct)
+		out.declared, out.teams = b.agentsAsCode(acct, orgID)
 	}
 	return out
 }

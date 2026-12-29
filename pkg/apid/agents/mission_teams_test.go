@@ -4,6 +4,7 @@ package agents_test
 // gregale.yaml starts a mission, its planner adds tasks, its check sends work
 // back, and the mission finishes on its own.
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -466,7 +467,9 @@ func TestTeamDecisions(t *testing.T) {
 	f.next(t)
 	f.wantStates(t, "done done blocked ready")
 
-	// Opening the work again withdraws the decision.
+	// Opening the work again withdraws the decision, which buys a round.
+	f.change(t, script, 2, "reopen", api.ChangeAgentMissionTaskRequest{}, 403)
+	f.as(t, "codex", 2, "reopen", 403)
 	f.as(t, "", 2, "reopen", 200)
 	f.as(t, "", 3, "accept", 409)
 	f.wantStates(t, "done ready waiting ready")
@@ -492,4 +495,88 @@ func TestTeamRunClaimAndDeletedApp(t *testing.T) {
 	if _, code := f.start(t, owner, "", api.StartAgentTeamRequest{}, 409); code != api.CodeAgentTeamNotReleased {
 		t.Fatal(code)
 	}
+}
+
+// A verdict is only about the work it read: opening the work again restarts
+// a check in any state.
+func TestTeamReopenedWorkRestartsItsCheck(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, teamYAML)
+	f.begin(t, owner)
+	old := f.toCheck(t)
+	f.as(t, "", 2, "reopen", 200)
+	f.wantStates(t, "done ready waiting")
+	f.end(t, f.next(t, "writer")[0], `{"text":"new"}`)
+	f.end(t, old, `{"approved":true}`)
+	check := f.next(t, "reviewer")[0]
+	if check.id == old.id || !strings.Contains(check.prompt, "new") || f.current(t).State != "open" {
+		t.Fatalf("the old verdict counted: %s, %+v", f.states(t), check)
+	}
+	// So does a check that failed for good.
+	for range api.AgentMissionTaskAttempts {
+		f.end(t, check, "")
+		f.work(t)
+		if f.states(t) == "done done failed" {
+			break
+		}
+		check = f.next(t, "reviewer")[0]
+	}
+	f.wantStates(t, "done done failed")
+	f.as(t, "", 2, "reopen", 200)
+	f.wantStates(t, "done ready waiting")
+}
+
+// Fixing the newest failure still leaves an earlier one to tell about.
+func TestTeamStuckOnAnEarlierFailure(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, teamYAML)
+	f.begin(t, owner)
+	f.end(t, f.next(t, "lead")[0], `{"tasks":[{"key":"a","title":"A","brief":"a","agent":"writer"},{"key":"b","title":"B","brief":"b","agent":"writer"}]}`)
+	f.next(t, "writer", "writer")
+	f.as(t, "", 4, "cancel", 200)
+	f.as(t, "", 5, "cancel", 200)
+	now := time.Now().Add(time.Minute)
+	stuck := func(task int) {
+		t.Helper()
+		if err := f.store.QueueMissionTeamNotices(t.Context(), "https://x/", now); err != nil {
+			t.Fatal(err)
+		}
+		n, err := f.store.ClaimMissionTeamNotices(t.Context(), 10, time.Minute, now)
+		if err != nil || len(n) != 1 || n[0].Task != task || n[0].Reason != agentstore.TeamNoticeStuck {
+			t.Fatalf("notices %+v, want one for #%d: %v", n, task, err)
+		}
+		if err := f.store.FinishMissionTeamNotice(t.Context(), n[0], agentstore.MissionNoticeSent, "", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stuck(5)
+	f.as(t, "", 5, "reopen", 200)
+	f.end(t, f.next(t, "writer")[0], `{"text":"b"}`)
+	f.next(t)
+	stuck(4)
+}
+
+// Whoever manages a company's team mission can start its members again, but
+// no other agent of the account that owns the app.
+func TestTeamMemberRestartedByItsManager(t *testing.T) {
+	f := newTeamFixture(t)
+	f.deploy(t, teamYAML)
+	f.h.MissionWorkerAccount = func(_ context.Context, id string) (state.Account, bool, error) {
+		return state.Account{ID: id, Plan: api.PlanPro}, id == callbackAccount, nil
+	}
+	if _, _, err := f.store.CreateAgent(t.Context(), callbackAccount, "other", "", agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"}, PromptTemplate: "x", TimeoutSec: 300}, 10); err != nil {
+		t.Fatal(err)
+	}
+	f.begin(t, dev)
+	f.sql(t, `UPDATE agent_mission_workers SET stopped_reason='no version' WHERE agent='lead'`)
+	f.next(t)
+	add := func(as missionCaller, agent string, want int) {
+		t.Helper()
+		f.do(t, as, "POST", "./participants", api.AddAgentMissionParticipantRequest{Agent: agent}, want, nil)
+	}
+	add(dev, "other", 403)
+	add(viewer, "lead", 403)
+	add(outside, "lead", 404)
+	add(dev, "lead", 200)
+	f.next(t, "lead")
 }

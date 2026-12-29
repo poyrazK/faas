@@ -195,7 +195,8 @@ func (t *missionTx) checkedWork(ctx context.Context, r sqlc.AgentMissionTask) (s
 
 // recheck prepares the check of a task that is opened again, so new work is
 // never taken on an old verdict. A check that used up its rounds gets one
-// more, because its next question is not that decision.
+// more, because its next question is not that decision. Withdrawing a decision
+// buys a round too, so only a person can.
 func (t *missionTx) recheck(ctx context.Context, r sqlc.AgentMissionTask) error {
 	if r.Reviews.Valid {
 		return t.setRound(ctx, r.Number, min(r.Round, r.MaxRounds))
@@ -207,13 +208,21 @@ func (t *missionTx) recheck(ctx context.Context, r sqlc.AgentMissionTask) error 
 	if err != nil {
 		return fmt.Errorf("read the task's check: %w", err)
 	}
-	if check.State != TaskDone && !awaitsDecision(check) {
+	if awaitsDecision(check) && !t.decides() {
+		return ErrMissionPeopleOnly
+	}
+	if check.State == TaskWaiting || check.State == TaskCancelled {
 		return nil
 	}
 	if err := t.setRound(ctx, check.Number, min(check.Round, check.MaxRounds)); err != nil {
 		return err
 	}
-	_, err = t.setState(ctx, check.Number, taskChange{state: TaskWaiting, reopen: true, body: fmt.Sprintf("#%d was opened again", r.Number), by: t.acc.self})
+	c := taskChange{state: TaskWaiting, reopen: true, body: fmt.Sprintf("#%d was opened again", r.Number), by: t.acc.self}
+	if check.State == TaskClaimed {
+		// Its holder read the work as it was.
+		return t.endClaim(ctx, check, "released", c)
+	}
+	_, err = t.setState(ctx, check.Number, c)
 	return err
 }
 

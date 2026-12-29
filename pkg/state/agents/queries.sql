@@ -10966,6 +10966,11 @@ ON CONFLICT (participant_id) DO UPDATE SET agent = excluded.agent, labels = excl
 -- name: AgentMissionWorkers :many
 SELECT * FROM agent_mission_workers WHERE mission_id = $1;
 
+-- name: AgentMissionTeamDeclares :one
+-- Whether the team that started a mission has this agent as a member, also
+-- one that was removed from the mission.
+SELECT EXISTS (SELECT 1 FROM agent_mission_workers WHERE mission_id = sqlc.arg(mission_id) AND agent = sqlc.arg(agent) AND assigned_only)::boolean AS declares;
+
 -- name: AgentMissionWorkerAgent :one
 -- An agent the mission's own account has and may run.
 SELECT name FROM agents WHERE account_id = sqlc.arg(account_id) AND name = sqlc.arg(name) AND deleted_at IS NULL;
@@ -11133,7 +11138,9 @@ SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number
      WHERE w.mission_id = t.mission_id AND NOT w.assigned_only AND w.stopped_reason = '' AND t.labels @> w.labels)
   UNION ALL
   SELECT t.mission_id, x.seq, 'stuck', t.number FROM agent_mission_tasks t
-   JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.state IN ('failed', 'cancelled')
+   JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q
+     JOIN agent_mission_tasks f ON f.mission_id = q.mission_id AND f.number = q.number AND f.state IN ('failed', 'cancelled')
+     WHERE q.mission_id = t.mission_id AND q.state IN ('failed', 'cancelled')
      ORDER BY q.seq DESC LIMIT 1) x ON x.number = t.number
    WHERE t.state IN ('failed', 'cancelled') AND NOT EXISTS (SELECT 1 FROM agent_mission_tasks a
      WHERE a.mission_id = t.mission_id AND a.state IN ('ready', 'claimed', 'blocked'))

@@ -50,7 +50,16 @@ func (s *Store) AddMissionWorker(ctx context.Context, a MissionActor, id string,
 		if !a.Person {
 			return ErrMissionPeopleOnly
 		}
-		if t.m.AccountID != eventID(a.AccountID) {
+		// The release that declares a team agreed to its members' bills, so
+		// whoever manages the mission may start them again.
+		declared := false
+		if t.acc.manage {
+			var err error
+			if declared, err = s.q.AgentMissionTeamDeclares(ctx, t.tx, sqlc.AgentMissionTeamDeclaresParams{MissionID: t.m.ID, Agent: in.Agent}); err != nil {
+				return err
+			}
+		}
+		if t.m.AccountID != eventID(a.AccountID) && !declared {
 			return fmt.Errorf("%w: only the account that owns the mission can add its hosted agents", ErrMissionManage)
 		}
 		if _, err := s.q.AgentMissionWorkerAgent(ctx, t.tx, sqlc.AgentMissionWorkerAgentParams{AccountID: t.m.AccountID, Name: in.Agent}); errors.Is(err, pgx.ErrNoRows) {

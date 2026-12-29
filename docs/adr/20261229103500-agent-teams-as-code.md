@@ -223,7 +223,11 @@ it admits agent runs today. New tables are left out of environment clones.
   a profile of a person's login can't. Otherwise a team could end with work
   that nobody approved.
 - A check without a result is a failed attempt, not a rejection.
-- Opening checked work again opens its check again, also an accepted one.
+- Opening checked work again restarts its check in any state but cancelled, and
+  ends a running one, which read the old work. While a check waits for a
+  decision, only a person can open the work again.
+- Whoever may manage the mission can start the team's members in it again,
+  also when another account owns the app. The release agreed to their bills.
 - When a member is removed, a person is told about its ready tasks. The other
   members don't take them, and adding the agent again does.
 - A mission that an API key starts is untrusted input, as a pull request's is.
