@@ -15841,6 +15841,20 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Sending the notes (ADR-20261229180000): how often apid looks for
+	// releases, how many it handles per pass, the lease on one, how far back a
+	// release may have taken over, the tries while GitHub is unavailable, and
+	// what a channel message and a webhook payload hold.
+	ReleaseNotesSendIntervalSecs      = 30
+	ReleaseNotesSendBatch             = 20
+	ReleaseNotesSendLeaseSecs         = 600
+	ReleaseNotesSendLookbackHours     = 168
+	ReleaseNotesSendAttemptsMax       = 5
+	ReleaseNotesNoticeItemsMax        = 12
+	ReleaseNotesNoticeItemMaxBytes    = 140
+	ReleaseNotesNoticeSummaryMaxBytes = 700
+	ReleaseNotesNoticeChangesMaxBytes = 300
+	ReleaseNotesWebhookCommitsMax     = 100
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30

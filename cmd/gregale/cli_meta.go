@@ -3771,6 +3771,12 @@ var cliCommands = []cliCommand{
 				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
 				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
 			}},
+			{Name: "notes-delivery", Short: "Send each release's notes to Slack, email or a webhook", Notes: []string{"The notes are sent once, when a release has taken over production.", "A webhook gets them when its events name release.notes.ready."}, Examples: []string{"gregale release notes-delivery --app my-api --notify team-slack,ops-email", "gregale release notes-delivery --app my-api --webhooks", "gregale release notes-delivery --app my-api --off"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug (defaults to linked project app)"},
+				{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels that get the notes"},
+				{Name: "off", Bool: true, Short: "stop sending the notes"},
+				{Name: "webhooks", Bool: true, Short: "send the notes only to webhooks that name release.notes.ready"},
+			}},
 			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
 				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
