@@ -46850,6 +46850,24 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/deployments/{id}/migration-check:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getMigrationCheck
+      summary: List what a release's new SQL migrations can break.
+      description: "Compares the SQL migrations of a source deploy that has a release command with those of the release that was serving, and lists new statements that can break that release or lock a table it uses. The status is not_checked for other deployments."
+      responses:
+        '200':
+          description: The migration check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCheck' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/deployments/{id}/release-notes:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -131596,6 +131614,10 @@ components:
           description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -137004,6 +137026,10 @@ components:
         old_tab_protection:
           description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
           type: [boolean, "null"]
+        migration_check:
+          description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -138198,6 +138224,10 @@ components:
           description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -140207,6 +140237,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "One-use operator override to allow this deployment to cut over while queued MCP tasks still need handler versions it does not provide."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
@@ -158107,6 +158140,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted handler versions."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
@@ -166672,6 +166708,34 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    MigrationRisk:
+      type: object
+      required: [code, effect, path, next_action]
+      properties:
+        code: { type: string, description: "What the statement does, such as column_dropped or index_build_blocks_writes." }
+        effect: { type: string, enum: [breaks_serving_release, locks_table] }
+        path: { type: string, description: "The migration file, relative to the source." }
+        line: { type: integer, minimum: 1 }
+        schema: { type: string }
+        table: { type: string }
+        column: { type: string }
+        next_action: { type: string, description: "The safe way to make the change." }
+    MigrationCheck:
+      type: object
+      required: [deployment_id, status, migrations, new_migrations, risks, unread]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [clear, risky, first_release, no_baseline, no_migrations, unavailable, not_checked] }
+        policy: { type: string, enum: [warn, block], description: "The app's migration_check when it was deployed." }
+        baseline_deployment_id: { type: string, format: uuid, description: "The release that was serving." }
+        migrations: { type: integer, minimum: 0, description: "SQL migrations in the source." }
+        new_migrations: { type: array, maxItems: 50, items: { type: string }, description: "Migrations the serving release did not have." }
+        risks: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MigrationRisk' } }
+        truncated: { type: boolean, description: "More new migrations or risks were found than are listed." }
+        unread: { type: array, maxItems: 50, items: { type: string }, description: "New migrations that could not be read as PostgreSQL." }
+        accepted: { type: boolean, description: "The deploy was told to go on with its risks." }
+        note: { type: string, description: "Why there is nothing to show." }
+        checked_at: { type: string, format: date-time }
     ReleaseNotes:
       description: "What a release brought since the release before it."
       type: object

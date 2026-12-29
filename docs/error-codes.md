@@ -2610,6 +2610,10 @@ Review the recorded binding in the release diff before choosing a database to re
 
 HTTP 409 Conflict · Migration recovery blocked
 
+### `migration_risks_found`
+
+HTTP 422 Unprocessable Entity · Risky migrations
+
 ### `mirror_cross_app_mismatch`
 
 HTTP 422 Unprocessable Entity · Source and mirror deployments must belong to the same app
