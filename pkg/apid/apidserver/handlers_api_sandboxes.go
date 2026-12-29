@@ -217,7 +217,7 @@ func writeAPISandboxQuota(w http.ResponseWriter, acct state.Account, err error) 
 	if quota.Kind == state.QuotaErrorKindDeveloperApps {
 		api.WriteProblem(w, api.ErrPlanLimitDeveloperApps(limits, quota.Observed))
 	} else {
-		api.WriteProblem(w, api.ErrPlanLimitApps(limits, quota.Observed))
+		api.WriteProblem(w, acct.NamePlanOwner(api.ErrPlanLimitApps(limits, quota.Observed)))
 	}
 	return true
 }
