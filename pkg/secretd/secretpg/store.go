@@ -524,6 +524,19 @@ func (s *Store) NodeRunsSandboxOf(ctx context.Context, accountID, nodeID string)
 	return ok, nil
 }
 
+// NodeWritesSandboxVolumeOf implements secretd.StorageGrantStore.
+func (s *Store) NodeWritesSandboxVolumeOf(ctx context.Context, accountID, nodeID string) (bool, error) {
+	account, err := pgUUID(accountID)
+	if err != nil || nodeID == "" {
+		return false, nil //nolint:nilerr // a malformed id writes nothing
+	}
+	ok, err := s.q.NodeWritesSandboxVolumeOf(ctx, s.db, sqlc.NodeWritesSandboxVolumeOfParams{AccountID: account, NodeID: nodeID})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node writes sandbox volume: %w", err)
+	}
+	return ok, nil
+}
+
 // RecordStorageGrant implements secretd.StorageGrantStore.
 func (s *Store) RecordStorageGrant(ctx context.Context, r secretd.StorageGrantRecord) error {
 	node, err := pgUUID(r.NodeID)
