@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,8 +23,13 @@ import (
 
 func TestEdgeTLSDrainAnswersAClientStillConnecting(t *testing.T) {
 	ca := newTestCA(t, "public")
-	certFile, keyFile := writePEMPair(t, t.TempDir(), ca.issue(t, x509.ExtKeyUsageServerAuth, "*.gregale.app"))
-	cfg := edgeTLSConfig{addr: "127.0.0.1:0", certFile: certFile, keyFile: keyFile, front: edgeFrontNone}
+	dir := t.TempDir()
+	certFile, keyFile := writePEMPair(t, dir, ca.issue(t, x509.ExtKeyUsageServerAuth, "*.gregale.app"))
+	clientCAFile := filepath.Join(dir, "client-ca.pem")
+	if err := os.WriteFile(clientCAFile, newTestCA(t, "zone").pem(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := edgeTLSConfig{addr: "127.0.0.1:0", certFile: certFile, keyFile: keyFile, clientCAFile: clientCAFile, front: edgeFrontNone}
 	limits := edgeClientLimits{on: true, refused: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "refused"}, []string{"reason"})}
 	ln, err := openEdgeTLSListener(t.Context(), cfg, func(string) bool { return true }, nil, limits, func(net.Addr, error) {})
 	if err != nil {
