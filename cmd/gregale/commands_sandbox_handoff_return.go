@@ -39,7 +39,7 @@ if [ ! -s "$file" ]; then echo missing; exit 0; fi
 size=$(($(wc -c < "$file")))
 if [ "$size" -gt "$max" ]; then echo "the conversation has $size bytes, over the limit of $max" >&2; exit 3; fi
 mkdir -p -- "$staged"
-head -c "$size" < "$file" | gzip -c | split -b "$part" -a 5 -d - "$staged/part-"
+head -c "$size" < "$file" | gzip -c | split -b "$part" -a 5 - "$staged/part-"
 echo "$(($(ls "$staged" | wc -l))) $(($(find "$project" -maxdepth 1 -name '*.jsonl' -newer "$file" | wc -l)))"
 `
 

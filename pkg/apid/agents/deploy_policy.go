@@ -4,9 +4,6 @@ package agents
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
-
-	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -23,17 +20,7 @@ const (
 // declaredPolicy is the capability policy of the file. It is always
 // explicit, so an agent never gains a tool its file does not name.
 func declaredPolicy(a *gregalemanifest.AgentConfig) *api.AgentCapabilityPolicy {
-	policy := &api.AgentCapabilityPolicy{Sensitive: slices.Sorted(slices.Values(a.Sensitive)), TaintMode: a.TaintMode}
-	// The catalog's order keeps the version's content independent of the
-	// file's key order.
-	for _, tool := range append(slices.Clone(api.AgentCapabilityTools), api.AgentCapabilityWebSearch) {
-		if mode, ok := a.Tools[tool]; ok {
-			policy.Tools = append(policy.Tools, api.AgentCapabilityTool{Name: tool, Mode: mode})
-		}
-	}
-	if a.ToolCalls != 0 {
-		policy.Budgets = &api.AgentCapabilityBudgets{ToolCalls: a.ToolCalls}
-	}
+	policy := a.ToolPolicy()
 	if s := a.WebSearch; s != nil {
 		search := agentsearch.Policy{Binding: agentsearch.Binding{Provider: s.Provider, IntegrationID: searchPlaceholder, Anonymous: s.Anonymous},
 			MaxResults: s.MaxResults, AllowDomains: s.AllowDomains, DenyDomains: s.DenyDomains}
@@ -42,21 +29,6 @@ func declaredPolicy(a *gregalemanifest.AgentConfig) *api.AgentCapabilityPolicy {
 		}
 		policy.Web, _ = json.Marshal(agentsearch.Web{Search: &search})
 	}
-	if len(a.Connections) > 0 {
-		policy.Data = &api.AgentCapabilityData{}
-	}
-	for _, c := range a.Connections {
-		connection := api.AgentConnection{Name: c.Name, Provider: c.Provider, Path: c.Path, Trusted: c.Trusted}
-		if c.Integration != "" {
-			connection.Integration = uuid.Nil.String()
-		}
-		for _, t := range c.Tools {
-			connection.Tools = append(connection.Tools, api.AgentConnectionTool{Name: t.Name, ReadOnly: t.ReadOnly, Mode: t.Mode})
-		}
-		policy.Data.Connections = append(policy.Data.Connections, connection)
-	}
-	// The manifest was validated, so its caller tools decode.
-	policy.CallerTools, _ = a.AgentCallerTools()
 	return policy
 }
 

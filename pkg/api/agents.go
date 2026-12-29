@@ -247,6 +247,10 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls with the same
+	// results this many times in a row: its model calls are refused from then
+	// on (ADR-20261222121500 amendment 5). Omitted, a loop is only marked.
+	LoopLimit int `json:"loop_limit,omitempty"`
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *AgentFanout `json:"fanout,omitempty"`
@@ -417,6 +421,14 @@ type AgentCapabilityPolicy struct {
 	// CallerTools are the tools the account's own code runs
 	// (ADR-20261227160000 §2).
 	CallerTools []AgentCallerTool `json:"caller_tools,omitempty"`
+	// Rules decide a call from its arguments, and Limits bound a tool's use
+	// in one run (ADR-20261228090000).
+	Rules  []AgentToolRule  `json:"rules,omitempty"`
+	Limits []AgentToolLimit `json:"limits,omitempty"`
+	// Unattended: nobody can decide, as in a test run, so a call that a rule
+	// or a limit would hold is refused. The platform sets it; a version that
+	// carries it is refused.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -555,6 +567,10 @@ const (
 	// run is tainted and the call acts.
 	AgentRunApprovalReasonPolicy = "policy"
 	AgentRunApprovalReasonTaint  = "taint"
+	// A rule on the call's arguments, or the tool's limit for one run
+	// (ADR-20261228090000).
+	AgentRunApprovalReasonRule  = "rule"
+	AgentRunApprovalReasonLimit = "limit"
 )
 
 // What taints a run before any tool does (amendment 5): input the seller
@@ -574,8 +590,10 @@ type AgentRunApproval struct {
 	ArgumentsSummary string `json:"arguments_summary"`
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
-	// Reason is why the call waits: policy or taint.
+	// Reason is why the call waits: policy, taint, rule or limit. Detail is
+	// what the rule or the limit says.
 	Reason    string     `json:"reason,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
 	State     string     `json:"state"`
 	Note      string     `json:"note,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -607,6 +625,7 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
 	Reason              string `json:"reason,omitempty"`
+	Detail              string `json:"detail,omitempty"`
 	// Approver is customer when the run's tenant may decide the call too.
 	Approver  string    `json:"approver,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -794,6 +813,12 @@ type AgentRunOutcome struct {
 	Message string `json:"message,omitempty"`
 }
 
+// AgentRunCaller is the W3C trace context a run was started with.
+type AgentRunCaller struct {
+	TraceID string `json:"trace_id"`
+	SpanID  string `json:"span_id"`
+}
+
 // AgentRun is one agent run.
 type AgentRun struct {
 	ID                string             `json:"id"`
@@ -819,6 +844,8 @@ type AgentRun struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	RunningAt  *time.Time `json:"running_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Caller is the trace context of the request that started the run.
+	Caller *AgentRunCaller `json:"caller,omitempty"`
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`
@@ -839,6 +866,10 @@ type AgentRun struct {
 	// its usage is its members' and its outputs are the winner's.
 	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
 	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// InputUntrusted: the run started with text an outsider may have written,
+	// or on a pull request or issue, so it was tainted before its first call;
+	// only reading one run sets it.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -868,6 +899,7 @@ const (
 	AgentRunEventApprovalClosed    = "approval_closed"
 	AgentRunEventTainted           = "tainted"
 	AgentRunEventModelCall         = "model_call"
+	AgentRunEventLoopDetected      = "loop_detected"
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never

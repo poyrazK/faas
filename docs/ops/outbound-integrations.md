@@ -2124,6 +2124,13 @@ server itself. Nothing is written to the read-only agent-base drive.
   refused as `disabled`. A held call is lost when outboundd restarts: the run gets an
   error, and an answer that comes later gets `409`. Calls that expired are in
   `agent_run_caller_calls` with `answered = false`.
+- **Tool rules and limits** (ADR-20261228090000). `faas_agent_tool_rules` sets
+  `FAAS_AGENT_TOOL_RULES=1` on apid only: off, apid refuses a version with `rules` or
+  `limits`. outboundd always enforces what a stored version has, so turn the switch on
+  only when apid, outboundd and agentd all run a release with it, and do not roll
+  outboundd back below that release while such a version exists. What a run used of a
+  limited tool is in `agent_run_tool_usage`. A refusal is a `tool_refused` event with
+  `reason` `rule` or `limit`.
 
 Read a run's refusals:
 

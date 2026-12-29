@@ -115,6 +115,7 @@ export type { AccountRateLimitsResponse } from './AccountRateLimitsResponse.js';
 export type { AccountReleaseWebhookResponse } from './AccountReleaseWebhookResponse.js';
 export type { AccountResponse } from './AccountResponse.js';
 export type { AccountSLOResponse } from './AccountSLOResponse.js';
+export type { AccountTraceAgentRun } from './AccountTraceAgentRun.js';
 export type { AccountTraceInvocation } from './AccountTraceInvocation.js';
 export type { AccountTraceLookupError } from './AccountTraceLookupError.js';
 export type { AccountTraceLookupResponse } from './AccountTraceLookupResponse.js';

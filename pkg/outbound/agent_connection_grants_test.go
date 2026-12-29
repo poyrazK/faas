@@ -73,7 +73,7 @@ func TestProviderConnectionUsesTheTenantsGrant(t *testing.T) {
 		t.Errorf("taints %v, renewals %d", f.store.taints, g.renewals)
 	}
 	for _, h := range f.server.headers {
-		if h.Get(api.AgentConnectionRunHeader) != "" || h.Get(api.AgentConnectionTenantHeader) != "" {
+		if h.Get(api.AgentConnectionRunHeader) != "" || h.Get(api.AgentConnectionTenantHeader) != "" || h.Get("Traceparent") != "" {
 			t.Fatalf("a provider learned whose run it is: %v", h)
 		}
 	}

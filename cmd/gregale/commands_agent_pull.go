@@ -194,14 +194,14 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	if v.Harness.Image != "" {
 		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
 	}
-	if v.Memory != nil {
-		return gregalemanifest.AgentConfig{}, errors.New("memory cannot be written to gregale.yaml")
-	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
 		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
-		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, Checkpoints: v.Checkpoints}
+		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit, Checkpoints: v.Checkpoints}
+	if m := v.Memory; m != nil {
+		out.Memory = &gregalemanifest.AgentMemoryConfig{Provider: m.Provider, Model: m.Model}
+	}
 	if f := v.Fanout; f != nil {
 		fanout, err := pulledFanout(*f)
 		if err != nil {
@@ -294,6 +294,7 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	if policy.Budgets != nil {
 		out.ToolCalls = policy.Budgets.ToolCalls
 	}
+	out.SetToolRules(policy.Rules, policy.Limits)
 	return nil
 }
 

@@ -59,20 +59,9 @@ func runToolCalls(tools *aiToolCalls) []runToolCall {
 // request adds since the model's last answer. A harness sends the whole
 // conversation each time, so only its first and its last items are decoded.
 func runRequestSteps(runID string, body []byte) (thread string, results []runToolResult) {
-	var request struct {
-		Messages []json.RawMessage `json:"messages"`
-		Input    json.RawMessage   `json:"input"`
-		Contents []json.RawMessage `json:"contents"`
-	}
-	if len(body) == 0 || json.Unmarshal(body, &request) != nil {
-		return "", nil
-	}
-	items := request.Messages
+	items := conversationItems(body)
 	if len(items) == 0 {
-		items = request.Contents
-	}
-	if len(items) == 0 && json.Unmarshal(request.Input, &items) != nil {
-		return "", nil // a plain prompt
+		return "", nil
 	}
 	start := len(items)
 	for start > 0 && !rawFromModel(items[start-1]) {

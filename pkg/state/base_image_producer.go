@@ -38,6 +38,24 @@ type BaseImageProducerStore interface {
 	PublishBaseImageProducer(context.Context, BaseImageProducerInput) (BaseImageProducer, error)
 	GetCurrentBaseImageProducer(context.Context, string) (BaseImageProducer, error)
 	GetBaseImageProducerByID(context.Context, string) (BaseImageProducer, error)
+	// LatestBaseImageProducer returns the newest producer of a key, current
+	// or not, made from sourceReference with this guest-init.
+	LatestBaseImageProducer(ctx context.Context, key, sourceReference, guestInitDigest string) (BaseImageProducer, error)
+	// SelectBaseImageProducer makes a published producer the current one of
+	// its key again, with its newest scan. The caller has checked that the
+	// key's stored bytes are the producer's, while replacedID was current. It
+	// returns ErrApplicationStandardRuntimeStale when that check no longer
+	// holds: a third producer is current, or a newer one was published from
+	// the same source reference and guest-init.
+	SelectBaseImageProducer(ctx context.Context, id, replacedID string) (BaseImageProducer, error)
+}
+
+// selectsBaseImageProducer reports whether id may become current again: the
+// key still names the producer id was chosen against (or id itself, which
+// another deploy selected meanwhile), and id is still the newest of its own
+// source reference and guest-init, whose bytes the shared copy holds.
+func selectsBaseImageProducer(id, replacedID, currentID, latestID string) bool {
+	return latestID == id && (currentID == id || currentID == canonicalStandardUUID(replacedID))
 }
 
 func cloneBaseImageProducer(value BaseImageProducer) BaseImageProducer {

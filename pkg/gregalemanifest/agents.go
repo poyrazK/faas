@@ -50,11 +50,20 @@ type AgentConfig struct {
 	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
 	// CallerTools are tools your own code answers (ADR-20261227160000 §2).
 	CallerTools []AgentCallerToolConfig `yaml:"caller_tools,omitempty"`
+	// ToolRules decide a call from its arguments, and ToolLimits bound a
+	// tool's use in one run (ADR-20261228090000).
+	ToolRules  []AgentToolRuleConfig  `yaml:"tool_rules,omitempty"`
+	ToolLimits []AgentToolLimitConfig `yaml:"tool_limits,omitempty"`
+	// Memory has runs remember facts for later runs (ADR-20261224201500).
+	Memory *AgentMemoryConfig `yaml:"memory,omitempty"`
 	// RecordContent keeps what runs read and wrote, redacted.
 	RecordContent bool `yaml:"record_content,omitempty"`
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
 	// one (ADR-20261223080000).
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls this many times in
+	// a row (ADR-20261222121500 amendment 5).
+	LoopLimit int `yaml:"loop_limit,omitempty"`
 	// Checkpoints also keeps the run as it was before each model call, so a
 	// new run can start from any of them (ADR-20261224211500).
 	Checkpoints bool `yaml:"checkpoints,omitempty"`

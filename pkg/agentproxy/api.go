@@ -86,8 +86,11 @@ func Handler(reg *Registry) http.Handler {
 				return
 			}
 		}
-		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress)
-		if err != nil {
+		var stored Registration
+		if err := settled(r.Context(), func() (err error) {
+			stored, err = reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress)
+			return err
+		}); err != nil {
 			registrationError(w, err)
 			return
 		}
@@ -110,7 +113,7 @@ func Handler(reg *Registry) http.Handler {
 		if !ok {
 			return
 		}
-		if err := reg.Unregister(peer, addr); err != nil {
+		if err := settled(r.Context(), func() error { return reg.Unregister(peer, addr) }); err != nil {
 			registrationError(w, err)
 			return
 		}
@@ -139,6 +142,12 @@ func registrationTarget(w http.ResponseWriter, r *http.Request) (peer, addr neti
 func registrationError(w http.ResponseWriter, err error) {
 	if errors.Is(err, ErrNotYourSlice) {
 		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if errors.Is(err, ErrRestarting) {
+		// The next request must reach the successor, not this connection.
+		w.Header().Set("Connection", "close")
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	http.Error(w, err.Error(), http.StatusBadRequest)

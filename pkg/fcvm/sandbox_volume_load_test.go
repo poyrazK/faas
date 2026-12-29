@@ -469,6 +469,24 @@ func TestVolumeLoadDropKeepsPendingBackups(t *testing.T) {
 	}
 }
 
+// A removed volume takes the backups taken while it loaded with it.
+func TestVolumeLoadRemoveDropsItsBackups(t *testing.T) {
+	ctx := context.Background()
+	node, held, _, path := loadingFixture(t)
+	if _, err := node.Backup(ctx, held, backupAccount, backupSandbox, "b2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + volumeLoadingBaseInfix + "b2"); err != nil {
+		t.Fatalf("setup: the backup of a loading volume kept no base: %v", err)
+	}
+	if err := node.Remove(backupAccount, backupSandbox); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := filepath.Glob(path + "*"); err != nil || len(left) != 0 {
+		t.Fatalf("left behind: %v, %v", left, err)
+	}
+}
+
 // placedGate records whether the volume's old file was still there when the
 // new one was about to take its place.
 type placedGate struct {
