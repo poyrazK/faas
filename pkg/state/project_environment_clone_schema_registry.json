@@ -27851,12 +27851,24 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_tool_usage",
+    "columns": [
+      "account_id",
+      "amount",
+      "calls",
+      "run_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_approvals",
     "columns": [
       "account_id",
       "arguments_sha256",
       "arguments_summary",
       "created_at",
+      "detail",
       "expires_at",
       "id",
       "reason",

@@ -114,6 +114,9 @@ func (a *AgentConfig) validateAccess() error {
 	if _, err := a.AgentCallerTools(); err != nil {
 		return err
 	}
+	if err := a.validateMemory(); err != nil {
+		return err
+	}
 	if len(a.Connections) > api.AgentPolicyConnectionsMax {
 		return fmt.Errorf("connections: %d exceed the limit of %d per agent", len(a.Connections), api.AgentPolicyConnectionsMax)
 	}
@@ -131,7 +134,7 @@ func (a *AgentConfig) validateAccess() error {
 		}
 		seen[c.Name] = true
 	}
-	return nil
+	return a.validateToolRules()
 }
 
 func (a *AgentConfig) validateWebSearch() error {

@@ -73,3 +73,9 @@ faas_agent_long_runs: false
 # Tools that an account's own code answers (ADR-20261227160000 §2): apid
 # accepts them in a version, and outboundd lists them to its runs.
 faas_agent_caller_tools: false
+
+# Tool rules and limits (ADR-20261228090000): apid accepts them in a version.
+# outboundd always enforces them, so turn this on only once apid, outboundd
+# and agentd all run a release that has this setting: an older outboundd would
+# ignore the rules of a version it runs.
+faas_agent_tool_rules: false

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentsearch"
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -133,6 +134,13 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		}
 		out.Budgets = &api.AgentCapabilityBudgets{ToolCalls: b.ToolCalls}
 	}
+	if in.Unattended {
+		return nil, api.ErrValidation("capability_policy.unattended is set by Gregale for test runs; leave it out")
+	}
+	if err := agenttools.CheckRules(in.Rules, in.Limits, out.Lists); err != nil {
+		return nil, api.ErrValidation("capability_policy: " + err.Error())
+	}
+	out.Rules, out.Limits = in.Rules, in.Limits
 	if len(out.Tools) == 0 && out.Data == nil && len(out.CallerTools) == 0 && out.Budgets == nil {
 		return nil, nil
 	}
