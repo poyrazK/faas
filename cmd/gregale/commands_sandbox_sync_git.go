@@ -152,7 +152,8 @@ func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, sc
 // the fetch began, so everything in it is the fetch's own:
 // sandboxGitFetchCleanupScript reads it when the script was killed (its
 // timeout) before it could clean up after itself. /workspace of a persistent
-// session is a file system of its own, so it always holds lost+found.
+// session is a file system of its own, so it always holds lost+found; Git
+// is told to skip that and what sync keeps there.
 const sandboxGitFetchScript = `set -e
 dir=$1 url=$2 commit=$3
 mkdir -p -- "$dir"
@@ -164,7 +165,7 @@ cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 ! -name lost+found -e
 trap cleanup EXIT
 git init -q .
 : > .git/gregale-sync-fetch
-echo /lost+found/ >> .git/info/exclude
+printf '%s\n' /lost+found/ '` + wsync.StagingPrefix + `*' >> .git/info/exclude
 if ! { git remote add origin "$url" && GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$commit" &&
        git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; }; then
   exit 5

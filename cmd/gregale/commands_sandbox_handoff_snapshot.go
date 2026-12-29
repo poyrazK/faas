@@ -46,7 +46,7 @@ command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; e
 own=1
 git init -q .
 : > .git/gregale-sync-fetch
-echo /lost+found/ >> .git/info/exclude
+printf '%s\n' /lost+found/ '` + wsync.StagingPrefix + `*' >> .git/info/exclude
 cat -- "$staged"/part-* | git index-pack --stdin >/dev/null
 rm -rf -- "$staged"
 echo "$commit" > .git/shallow

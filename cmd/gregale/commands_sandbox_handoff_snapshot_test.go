@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 // privateRepo is a repository whose origin the sandbox cannot fetch.
@@ -132,6 +133,7 @@ func TestSandboxHandoffToWorkspaceRoot(t *testing.T) {
 			if got, want := git(f.remote, "rev-parse", "HEAD"), git(local, "rev-parse", "HEAD"); got != want {
 				t.Fatalf("the sandbox is at %s, want %s: %s", got, want, f.stderr)
 			}
+			writeFiles(t, f.remote, map[string]string{wsync.StagingPrefix + "chunks/x": "sync's own"})
 			if got := git(f.remote, "status", "--porcelain"); got != "?? u.txt" {
 				t.Errorf("sandbox status %q", got)
 			}
