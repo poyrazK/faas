@@ -43953,9 +43953,11 @@ CREATE TABLE public.agent_run_approvals (
     expires_at timestamp with time zone NOT NULL,
     released_at timestamp with time zone,
     reason text DEFAULT 'policy'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_run_approvals_arguments_sha256_check CHECK ((arguments_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_run_approvals_arguments_summary_check CHECK ((octet_length(arguments_summary) <= 2048)),
     CONSTRAINT agent_run_approvals_check CHECK ((expires_at > created_at)),
+    CONSTRAINT agent_run_approvals_reason_v2_check CHECK ((reason = ANY (ARRAY['policy'::text, 'taint'::text, 'rule'::text, 'limit'::text]))),
     CONSTRAINT agent_run_approvals_tool_check CHECK (((char_length(tool) >= 1) AND (char_length(tool) <= 64)))
 );
 
@@ -43979,6 +43981,13 @@ COMMENT ON COLUMN public.agent_run_approvals.released_at IS 'ADR-20261027090016 
 --
 
 COMMENT ON COLUMN public.agent_run_approvals.reason IS 'ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).';
+
+
+--
+-- Name: COLUMN agent_run_approvals.detail; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_approvals.detail IS 'ADR-20261228090000: what the rule or the limit that holds the call says; the version''s author wrote it.';
 
 
 --
@@ -44634,6 +44643,29 @@ COMMENT ON COLUMN public.agent_run_timelines.dropped IS 'ADR-20261222121500: eve
 --
 
 COMMENT ON COLUMN public.agent_run_timelines.content_dropped IS 'ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.';
+
+
+--
+-- Name: agent_run_tool_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_tool_usage (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tool text NOT NULL,
+    calls integer DEFAULT 0 NOT NULL,
+    amount numeric DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_run_tool_usage_amount_check CHECK ((amount >= (0)::numeric)),
+    CONSTRAINT agent_run_tool_usage_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT agent_run_tool_usage_tool_check CHECK (((char_length(tool) >= 1) AND (char_length(tool) <= 200)))
+);
+
+
+--
+-- Name: TABLE agent_run_tool_usage; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_tool_usage IS 'ADR-20261228090000: a run''s calls of each limited tool, and the sum of the argument its limit adds up.';
 
 
 --
@@ -82440,7 +82472,7 @@ CREATE TABLE public.sandbox_named_volume_versions (
     CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
     CONSTRAINT sandbox_named_volume_versions_node_id_check CHECK ((node_id <> ''::text)),
-    CONSTRAINT sandbox_named_volume_versions_reason_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text, 'copy'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_reason_v2_chk CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text, 'copy'::text, 'rollback'::text, 'upload'::text]))),
     CONSTRAINT sandbox_named_volume_versions_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT sandbox_named_volume_versions_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
     CONSTRAINT sandbox_named_volume_versions_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
@@ -82474,6 +82506,7 @@ CREATE TABLE public.sandbox_named_volumes (
     deleted_at timestamp with time zone,
     private_session_id uuid,
     fork_of_volume_id uuid,
+    unsaved_writes boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -83963,6 +83996,60 @@ CREATE TABLE public.sandbox_volume_backups (
     CONSTRAINT sandbox_volume_backups_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT sandbox_volume_backups_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
     CONSTRAINT sandbox_volume_backups_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
+);
+
+
+--
+-- Name: sandbox_volume_uploads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_volume_uploads (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    path text NOT NULL,
+    mode integer NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    sha256 text DEFAULT ''::text NOT NULL,
+    state text DEFAULT 'receiving'::text NOT NULL,
+    seq bigint NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    retry_at timestamp with time zone,
+    version_id uuid,
+    tried_version_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_volume_uploads_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT sandbox_volume_uploads_check CHECK (((state <> 'pending'::text) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT sandbox_volume_uploads_check1 CHECK (((state = 'applied'::text) = (version_id IS NOT NULL))),
+    CONSTRAINT sandbox_volume_uploads_check2 CHECK (((state = 'failed'::text) = (error <> ''::text))),
+    CONSTRAINT sandbox_volume_uploads_mode_check CHECK (((mode >= 0) AND (mode <= 511))),
+    CONSTRAINT sandbox_volume_uploads_path_check CHECK (((path ~ '^/'::text) AND ((octet_length(path) >= 2) AND (octet_length(path) <= 1024)))),
+    CONSTRAINT sandbox_volume_uploads_size_bytes_check CHECK ((size_bytes >= 0)),
+    CONSTRAINT sandbox_volume_uploads_state_check CHECK ((state = ANY (ARRAY['receiving'::text, 'pending'::text, 'applied'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_volume_uploads; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_volume_uploads IS 'ADR-20261228053000 §3: a file uploaded to a named sandbox volume, until agentd has it written into a version.';
+
+
+--
+-- Name: sandbox_volume_uploads_seq_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_volume_uploads ALTER COLUMN seq ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_volume_uploads_seq_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -89267,14 +89354,6 @@ ALTER TABLE ONLY public.agent_run_approvals
 
 
 --
--- Name: agent_run_approvals agent_run_approvals_reason_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.agent_run_approvals
-    ADD CONSTRAINT agent_run_approvals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'taint'::text]))) NOT VALID;
-
-
---
 -- Name: agent_run_billing agent_run_billing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89512,6 +89591,14 @@ ALTER TABLE ONLY public.agent_run_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_run_timelines
     ADD CONSTRAINT agent_run_timelines_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_tool_usage agent_run_tool_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_tool_usage
+    ADD CONSTRAINT agent_run_tool_usage_pkey PRIMARY KEY (run_id, tool);
 
 
 --
@@ -106955,6 +107042,14 @@ ALTER TABLE ONLY public.sandbox_volume_backups
 
 
 --
+-- Name: sandbox_volume_uploads sandbox_volume_uploads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_uploads
+    ADD CONSTRAINT sandbox_volume_uploads_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_volumes sandbox_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110567,6 +110662,13 @@ CREATE INDEX agent_run_timelines_account_idx ON public.agent_run_timelines USING
 --
 
 CREATE INDEX agent_run_timelines_finished_idx ON public.agent_run_timelines USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: agent_run_tool_usage_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_tool_usage_account_idx ON public.agent_run_tool_usage USING btree (account_id);
 
 
 --
@@ -124770,6 +124872,27 @@ CREATE INDEX sandbox_volume_backups_session ON public.sandbox_volume_backups USI
 
 
 --
+-- Name: sandbox_volume_uploads_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_uploads_account ON public.sandbox_volume_uploads USING btree (account_id);
+
+
+--
+-- Name: sandbox_volume_uploads_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_uploads_pending ON public.sandbox_volume_uploads USING btree (volume_id, seq) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_volume_uploads_sweep; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_uploads_sweep ON public.sandbox_volume_uploads USING btree (updated_at) WHERE (state <> 'pending'::text);
+
+
+--
 -- Name: sandbox_warm_snapshots_live_slot; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -138085,6 +138208,22 @@ ALTER TABLE ONLY public.agent_run_timelines
 
 ALTER TABLE ONLY public.agent_run_timelines
     ADD CONSTRAINT agent_run_timelines_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_tool_usage agent_run_tool_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_tool_usage
+    ADD CONSTRAINT agent_run_tool_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_tool_usage agent_run_tool_usage_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_tool_usage
+    ADD CONSTRAINT agent_run_tool_usage_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -158477,6 +158616,22 @@ ALTER TABLE ONLY public.sandbox_volume_backups
 
 ALTER TABLE ONLY public.sandbox_volume_backups
     ADD CONSTRAINT sandbox_volume_backups_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volume_uploads sandbox_volume_uploads_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_uploads
+    ADD CONSTRAINT sandbox_volume_uploads_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volume_uploads sandbox_volume_uploads_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_uploads
+    ADD CONSTRAINT sandbox_volume_uploads_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --

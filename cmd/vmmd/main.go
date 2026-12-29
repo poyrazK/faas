@@ -2297,6 +2297,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
 	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
+	sandboxVolumes.EnableFileWrites(jailer)
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,

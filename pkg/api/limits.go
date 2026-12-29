@@ -14504,6 +14504,48 @@ var (
 	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
+	// A volume's files without a session (ADR-20261228053000). A listing
+	// returns SandboxVolumeListMax entries at most, a download
+	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
+	// larger files go through a session that attaches the volume.
+	// SandboxVolumeReadsMax bounds the reads of chunks one apid makes at
+	// once, and SandboxVolumeReadCacheChunks the 4 MiB chunks it keeps for
+	// them. A listing or download, however slow its client, counts against
+	// SandboxVolumeOpensMax in an apid and SandboxVolumeOpensPerAccount; an
+	// account makes SandboxVolumeReadsPerAccount of the reads at once.
+	// SandboxVolumeReceivesMax and SandboxVolumeReceivesPerAccount bound the
+	// uploads an apid receives at once: each is a file on its disk.
+	SandboxVolumeListMax          = 1000
+	SandboxVolumeDownloadMaxBytes = 1 << 30
+	SandboxVolumeUploadMaxBytes   = 16 << 20
+	SandboxVolumeReadsMax         = 8
+	SandboxVolumeReadsPerAccount  = 2
+	SandboxVolumeOpensMax         = 64
+	SandboxVolumeOpensPerAccount  = 4
+	SandboxVolumeReadCacheChunks  = 16
+
+	SandboxVolumeReceivesMax        = 64
+	SandboxVolumeReceivesPerAccount = 4
+	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
+	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to
+	// SandboxVolumeUploadBatchBytes, from a node that has
+	// SandboxVolumeUploadLeaseSec to write them. After
+	// SandboxVolumeUploadBatchTries tries together each is tried alone, so a
+	// bad one does not fail the others; after SandboxVolumeUploadAttempts, or
+	// a failed one SandboxVolumeUploadGiveUpSec after it began, they fail. An
+	// account has SandboxVolumeUploadWritersPerAccount volumes written at
+	// once. A finished upload is listed for SandboxVolumeUploadKeepHours.
+	SandboxVolumeUploadsPendingMax = 256
+	SandboxVolumeUploadBatchFiles  = 32
+	SandboxVolumeUploadBatchBytes  = 64 << 20
+	SandboxVolumeUploadLeaseSec    = 600
+	SandboxVolumeUploadBatchTries  = 2
+	SandboxVolumeUploadAttempts    = 5
+	SandboxVolumeUploadGiveUpSec   = 1800
+
+	SandboxVolumeUploadWritersPerAccount = 1
+
+	SandboxVolumeUploadKeepHours = 24
 	// SandboxVolumeMountPathMax bounds a named volume's mount path: the
 	// paths ride the guest's kernel command line.
 	SandboxVolumeMountPathMax = 96
@@ -15321,6 +15363,17 @@ const (
 	AgentRunApprovalSummaryMaxBytes   = 2048
 	AgentRunApprovalNoteMaxBytes      = 1024
 	AgentRunApprovalPollMillis        = 1000
+	// Tool rules (ADR-20261228090000): the rules and limits of one version,
+	// the conditions of a rule, the values an `in` list may hold, and the
+	// largest sum. AgentToolRuleTextMaxBytes bounds a reason, an argument's
+	// path and a compared text, AgentToolRuleDetailMaxBytes what an approval
+	// or a timeline event says about the rule that decided.
+	AgentPolicyToolRulesMax     = 64
+	AgentToolRuleConditionsMax  = 8
+	AgentToolRuleValuesMax      = 100
+	AgentToolRuleTextMaxBytes   = 256
+	AgentToolRuleDetailMaxBytes = 1024
+	AgentToolSumMax             = 1_000_000_000_000
 	// Caller tools (ADR-20261227160000 §2): tools of a version that the
 	// account's own code runs. A call waits for its answer for the tool's
 	// timeout, and never past the run's deadline less

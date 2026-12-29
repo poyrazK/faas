@@ -22292,6 +22292,7 @@
       "node_id",
       "private_session_id",
       "size_gb",
+      "unsaved_writes",
       "updated_at",
       "version_requested_at",
       "writer_session_id"
@@ -22313,6 +22314,29 @@
       "state",
       "stored_at",
       "uploaded_bytes",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_volume_uploads",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "error",
+      "id",
+      "mode",
+      "path",
+      "retry_at",
+      "seq",
+      "sha256",
+      "size_bytes",
+      "state",
+      "tried_version_ids",
+      "updated_at",
+      "version_id",
       "volume_id"
     ],
     "kind": "operational"
@@ -27816,12 +27840,24 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_tool_usage",
+    "columns": [
+      "account_id",
+      "amount",
+      "calls",
+      "run_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_approvals",
     "columns": [
       "account_id",
       "arguments_sha256",
       "arguments_summary",
       "created_at",
+      "detail",
       "expires_at",
       "id",
       "reason",

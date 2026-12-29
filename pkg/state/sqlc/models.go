@@ -2163,6 +2163,8 @@ type AgentRunApproval struct {
 	ReleasedAt pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).
 	Reason string
+	// ADR-20261228090000: what the rule or the limit that holds the call says; the version's author wrote it.
+	Detail string
 }
 
 // ADR-20261027090016 amendment 2: the seller's decision on an agent run approval, written once by apid; outboundd reads it.
@@ -2480,6 +2482,15 @@ type AgentRunTimeline struct {
 	ContentBytes int64
 	// ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.
 	ContentDropped int64
+}
+
+// ADR-20261228090000: a run's calls of each limited tool, and the sum of the argument its limit adds up.
+type AgentRunToolUsage struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	Tool      string
+	Calls     int32
+	Amount    pgtype.Numeric
 }
 
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).
@@ -23402,6 +23413,7 @@ type SandboxNamedVolume struct {
 	PrivateSessionID pgtype.UUID
 	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
 	ForkOfVolumeID pgtype.UUID
+	UnsavedWrites  bool
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -24109,6 +24121,27 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+// ADR-20261228053000 §3: a file uploaded to a named sandbox volume, until agentd has it written into a version.
+type SandboxVolumeUpload struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	VolumeID        pgtype.UUID
+	Path            string
+	Mode            int32
+	SizeBytes       int64
+	Sha256          string
+	State           string
+	Seq             int64
+	Attempts        int32
+	ClaimedUntil    pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
+	VersionID       pgtype.UUID
+	TriedVersionIds []pgtype.UUID
+	Error           string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 // ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.

@@ -85,7 +85,7 @@ func (v *JailerVMM) guestDiskEditor() (*guestdisk.Editor, error) {
 	ed, err := guestdisk.New(guestdisk.Config{
 		Helper:      helper,
 		ScratchRoot: filepath.Join(v.chrootBase, ".guestdisk"),
-		AllowOwner:  jailDriveOwner,
+		AllowOwner:  func(uid, gid int) bool { return jailDriveOwner(uid, gid) || uid == volumeEditUID && gid == uid },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("vmm: guest disk editor: %w", err)

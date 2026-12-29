@@ -104,6 +104,10 @@ Environment=FAAS_SANDBOX_NAMED_VOLUMES=1
 # ADR-20261227150000 §4: fork a session that writes named volumes.
 Environment=FAAS_SANDBOX_FORK_WRITTEN_VOLUMES=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_named_volumes | default(false) | bool) and (faas_sandbox_volume_files | default(false) | bool) %}
+# ADR-20261228053000: roll a named volume back, and its files without a session.
+Environment=FAAS_SANDBOX_VOLUME_FILES=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) %}
 # ADR-20261116182615: browser sandbox sessions; needs web mode. The actions
 # API (ADR-20261128180713 §3), saved profiles and recordings follow it.
@@ -194,6 +198,8 @@ Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production'
 # ADR-20261227160000: longer runs, and tools that the account's own code answers.
 Environment=FAAS_AGENT_LONG_RUNS={{ '1' if (faas_agent_long_runs | default(false) | bool) else '0' }}
 Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}
+# ADR-20261228090000: accept a version's tool rules and limits.
+Environment=FAAS_AGENT_TOOL_RULES={{ (faas_agent_tool_rules | default(false) | bool) | ternary('1', '0') }}
 {% if faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) %}
 # ADR-20261124075005 amendment 2: admit preset desktop on the shared desktop
 # base; its live view needs the preview domain.

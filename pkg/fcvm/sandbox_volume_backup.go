@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -220,8 +221,8 @@ func (v *SandboxVolumes) PendingBackups() []*PendingVolumeBackup {
 		if !ok {
 			volume, id, ok = strings.Cut(clone, volumeLoadingPendingInfix)
 		}
-		if !ok || !safeVolumeSegment(id) {
-			continue
+		if !ok || !safeVolumeSegment(id) || strings.HasPrefix(filepath.Base(volume), SandboxVolumeEditPrefix) {
+			continue // the last: a crashed file write's, which nothing records
 		}
 		info, err := os.Stat(clone)
 		if err != nil {
@@ -525,6 +526,7 @@ func (v *SandboxVolumes) dropBackupBase(path string) {
 // beside it but its load's record and log.
 func volumeSideFiles(path string) []string {
 	files, _ := filepath.Glob(path + ".backup*")
-	loading, _ := filepath.Glob(path + volumeLoadingSuffix + "[-.]*")
-	return append(files, loading...)
+	named, _ := filepath.Glob(path + volumeLoadingSuffix + "-*")
+	dotted, _ := filepath.Glob(path + volumeLoadingSuffix + ".*")
+	return slices.Concat(files, named, dotted)
 }

@@ -137,6 +137,14 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{reader, http.MethodPost, sandbox + "/checkpoints", false},
 		{reader, http.MethodPost, "/v1/sandbox-volumes", false},
 		{reader, http.MethodDelete, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff", false},
+		// ADR-20261228053000: rollbacks and files without a session.
+		{writer, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/rollback", true},
+		{writer, http.MethodPut, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:list", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/uploads/00000000-0000-4000-8000-0000000000fe", true},
+		{reader, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/rollback", false},
+		{reader, http.MethodPut, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", false},
 	} {
 		r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + tc.key})
 		refused := r.Code == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body.String()), "scope")

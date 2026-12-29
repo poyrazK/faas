@@ -83,3 +83,6 @@ var ActionOutput = actionOutput
 
 // AddSandboxUsage is an adopted session's usage record: base, then more.
 func AddSandboxUsage(base, more fcvm.AgentRunUsage) fcvm.AgentRunUsage { return addUsage(base, more) }
+
+// TakeVolumeWrite is a file write's wait for the one before it.
+func (s *Server) TakeVolumeWrite(ctx context.Context) (func(), error) { return s.takeVolumeWrite(ctx) }

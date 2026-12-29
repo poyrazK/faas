@@ -249,6 +249,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents listings reject` | `gregale agent listing reject` |
 | `gregale agents listings revoke` | `gregale agent listing revoke` |
 | `gregale agents mcp-generate` | `gregale agent mcp generate` |
+| `gregale agents memories accept` | `gregale agent memory accept` |
+| `gregale agents memories clear` | `gregale agent memory clear` |
+| `gregale agents memories delete` | `gregale agent memory delete` |
+| `gregale agents memories list` | `gregale agent memory list` |
+| `gregale agents memories update` | `gregale agent memory update` |
 | `gregale agents missions budget` | `gregale agent mission budget` |
 | `gregale agents missions cancel` | `gregale agent mission cancel` |
 | `gregale agents missions events` | `gregale agent mission events` |
@@ -316,6 +321,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents rollout get` | `gregale agent rollout get` |
 | `gregale agents rollout promote` | `gregale agent rollout promote` |
 | `gregale agents rollout rollback` | `gregale agent rollout rollback` |
+| `gregale agents rules-check` | `gregale agent rule check` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -941,6 +947,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-tools price` | `gregale sandbox tool price set` |
 | `gregale sandbox-tools spend-cap-delete` | `gregale sandbox tool spend-cap delete` |
 | `gregale sandbox-tools spend-cap-set` | `gregale sandbox tool spend-cap set` |
+| `gregale sandbox-volumes download` | `gregale sandbox volume file download` |
+| `gregale sandbox-volumes files` | `gregale sandbox volume file list` |
+| `gregale sandbox-volumes upload` | `gregale sandbox volume file upload` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
