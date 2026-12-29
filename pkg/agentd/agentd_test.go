@@ -193,6 +193,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261211072955300_sandbox_named_volumes.sql",
 		// ADR-20261227150000 §4: private volumes of forks.
 		"20261228004452100_sandbox_fork_volumes.sql", "20261228004452200_sandbox_fork_volumes_index.sql",
+		// ADR-20261228053000: rollback and file uploads.
+		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).

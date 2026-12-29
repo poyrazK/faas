@@ -146,10 +146,12 @@ func (s *Sandboxes) nudged(n agentstore.SandboxNudge) {
 	case db.NotifySandboxSessionClaimable:
 		s.claimWake()
 		// It may be a fork of a paused session, whose private volumes are
-		// copied before it starts.
-		select {
-		case s.copies <- struct{}{}:
-		default:
+		// copied before it starts, or a volume's rollback or uploads.
+		for _, ch := range []chan struct{}{s.copies, s.uploads} {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
 		}
 	case db.NotifySandboxActionCreated, db.NotifySandboxExtractionDone:
 		// An extraction's answer ends its action on the pump's next

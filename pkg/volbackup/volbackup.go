@@ -79,6 +79,13 @@ func ManifestKey(accountID, sandboxID, backupID string) string {
 	return "sandbox-volumes/" + accountID + "/" + sandboxID + "/backups/" + backupID + ".json"
 }
 
+// UploadKey holds a file uploaded to a named volume until a node wrote it
+// into a version (ADR-20261228053000 §3). It is outside the volumes' prefix,
+// which chunk collection lists.
+func UploadKey(accountID, uploadID string) string {
+	return "sandbox-volume-uploads/" + accountID + "/" + uploadID
+}
+
 // Backup reads the volume at path and stores backup id. prev is the last
 // backup of the same volume, or nil; changed lists the byte ranges that may
 // differ from it, or with a nil prev the ranges that hold data (the rest are
@@ -285,15 +292,15 @@ func ReadManifest(ctx context.Context, store storage.StorageBackend, accountID, 
 		return Manifest{}, fmt.Errorf("volbackup: read manifest: %w", err)
 	}
 	if len(raw) > maxManifestBytes {
-		return Manifest{}, errors.New("volbackup: manifest too large")
+		return Manifest{}, fmt.Errorf("%w: manifest too large", ErrUnreadable)
 	}
 	var m Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return Manifest{}, fmt.Errorf("volbackup: decode manifest: %w", err)
+		return Manifest{}, fmt.Errorf("%w: decode manifest: %w", ErrUnreadable, err)
 	}
 	if m.Version != manifestVersion || m.ID != id || m.ChunkBytes != ChunkBytes || m.SizeBytes < 0 ||
 		int64(len(m.Chunks)) != (m.SizeBytes+ChunkBytes-1)/ChunkBytes {
-		return Manifest{}, fmt.Errorf("volbackup: manifest %s is malformed", id)
+		return Manifest{}, fmt.Errorf("%w: manifest %s is malformed", ErrUnreadable, id)
 	}
 	return m, nil
 }
@@ -302,14 +309,58 @@ func ReadManifest(ctx context.Context, store storage.StorageBackend, accountID, 
 // of dstSandbox's: the manifest is rewritten, the account's chunks are
 // shared. Copying again overwrites the same manifest.
 func CopyManifest(ctx context.Context, store storage.StorageBackend, accountID, srcSandbox, srcID, dstSandbox, dstID string) (Manifest, error) {
+	return copyManifest(ctx, store, accountID, srcSandbox, srcID, dstSandbox, dstID, nil)
+}
+
+// RollbackManifest stores backup srcID of a volume again as its backup
+// dstID, taken after backup latestID (ADR-20261228053000 §1), which was stored
+// at latestStored. A node keeps its own copy of a volume unless the wanted
+// backup was taken later, so a copy with the old backup's time would be passed
+// over for what it replaces. The latest may be unreadable: that is what a
+// rollback is for. ErrUnreadable: srcID itself is.
+func RollbackManifest(ctx context.Context, store storage.StorageBackend, accountID, volumeID, srcID, latestID, dstID string, latestStored, now time.Time) (Manifest, error) {
+	latest, err := ReadManifest(ctx, store, accountID, volumeID, latestID)
+	switch {
+	case unreadable(err):
+		latest = Manifest{CreatedAt: latestStored}
+	case err != nil:
+		return Manifest{}, err
+	}
+	at := TakenAfter(now, latest)
+	return copyManifest(ctx, store, accountID, volumeID, srcID, volumeID, dstID, &at)
+}
+
+// ErrUnreadable: a backup's manifest is not in the store, or not one.
+var ErrUnreadable = errors.New("volbackup: the backup cannot be read")
+
+func unreadable(err error) bool {
+	return errors.Is(err, ErrUnreadable) || storage.IsNotFound(err)
+}
+
+// TakenAfter is now, or just after prev where the clock that stamped prev
+// ran ahead.
+func TakenAfter(now time.Time, prev Manifest) time.Time {
+	if now = now.UTC(); now.After(prev.CreatedAt) {
+		return now
+	}
+	return prev.CreatedAt.Add(time.Millisecond)
+}
+
+func copyManifest(ctx context.Context, store storage.StorageBackend, accountID, srcSandbox, srcID, dstSandbox, dstID string, at *time.Time) (Manifest, error) {
 	if err := checkIDs(dstSandbox, dstID); err != nil {
 		return Manifest{}, err
 	}
 	m, err := ReadManifest(ctx, store, accountID, srcSandbox, srcID)
 	if err != nil {
+		if unreadable(err) {
+			err = errors.Join(ErrUnreadable, err)
+		}
 		return Manifest{}, err
 	}
 	m.ID = dstID
+	if at != nil {
+		m.CreatedAt = *at
+	}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return Manifest{}, err
