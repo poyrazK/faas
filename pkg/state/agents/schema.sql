@@ -2752,6 +2752,13 @@ CREATE TABLE agent_run_ai_spend (
  refused_at timestamptz,
  mission_refusal text
 );
+CREATE TABLE agent_run_ai_reservations (
+ lease_id text PRIMARY KEY,
+ run_id uuid NOT NULL,
+ reserved_millicents bigint NOT NULL,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE agent_run_callers (
  run_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

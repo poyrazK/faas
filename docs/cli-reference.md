@@ -25262,7 +25262,7 @@ Start a run of a deployed agent and follow it
 | `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
 | `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
 | `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
-| `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `judge` |
+| `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `escalate` · `judge` |
 | `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
 | `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
 | `--no-wait` | return once the run is queued |  |
@@ -25273,9 +25273,12 @@ Examples:
 ```sh
 gregale agent run start fixer --prompt "Fix issue 12"
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --pick escalate
 ```
 
 With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
+
+--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass.
 
 Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
 

@@ -8288,6 +8288,7 @@ var cliCommands = []cliCommand{
 				{Name: "start", Short: "Start a run of a deployed agent and follow it", Positionals: []string{"<agent>"},
 					Notes: []string{
 						"With --fanout or --variants the task is tried several times side by side. Tries that fail the agent's checks or --test are dropped, one of the rest is kept, and only its result is delivered.",
+						"--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass.",
 						"Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.",
 						"--test runs in a machine of its own on a copy of the try's files, without models or tools.",
 					},
@@ -8299,13 +8300,13 @@ var cliCommands = []cliCommand{
 						{Name: "fanout", Short: "try the task N times and keep the best result; 1 turns off the agent's own fan-out", Value: "N"},
 						{Name: "variants", Short: "comma-separated harness presets the tries take turns on", Value: "PRESET,..."},
 						{Name: "test", Short: "shell command that must pass on a try's files", Value: "COMMAND"},
-						{Name: "pick", Short: "how to pick among tries that passed (default cheapest)", Value: "RULE", ClosedSet: []string{"cheapest", "first", "judge"}},
+						{Name: "pick", Short: "how to pick among tries that passed (default cheapest)", Value: "RULE", ClosedSet: []string{"cheapest", "first", "escalate", "judge"}},
 						{Name: "judge-instructions", Short: "what the judge should look for (with --pick judge)", Value: "TEXT"},
 						{Name: "fanout-budget", Short: "model spend cap in US dollars for all tries together", Value: "USD"},
 						{Name: "no-wait", Short: "return once the run is queued", Bool: true},
 						{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},
 					},
-					Examples: []string{"gregale agent run start fixer --prompt \"Fix issue 12\"", "gregale agent run start fixer --variants codex,claude-code --test \"npm test\" --fanout-budget 2"}},
+					Examples: []string{"gregale agent run start fixer --prompt \"Fix issue 12\"", "gregale agent run start fixer --variants codex,claude-code --test \"npm test\" --fanout-budget 2", "gregale agent run start fixer --variants codex,claude-code --test \"npm test\" --pick escalate"}},
 				{Name: subList, Short: "List agent runs, newest first",
 					Flags: []cliFlag{
 						{Name: "agent", Short: "only this agent's runs", Value: "NAME"},
