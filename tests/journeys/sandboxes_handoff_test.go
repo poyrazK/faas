@@ -59,7 +59,9 @@ func (j *sandboxJourney) handoff(t *testing.T) {
 	sent := handoffTurn("fix the login")
 	writeJourneyFiles(t, filepath.Dir(conversation), map[string]string{filepath.Base(conversation): sent})
 
-	env := []string{"CLAUDE_CONFIG_DIR=" + config, "CLAUDE_CODE_SESSION_ID="}
+	// The CLI hides the command until it is announced (capability
+	// sandbox-handoff).
+	env := []string{"CLAUDE_CONFIG_DIR=" + config, "CLAUDE_CODE_SESSION_ID=", "FAAS_CAPABILITY_FLAGS_RELEASE_ALL=1"}
 	res := j.tg.runWithEnv(t, env, 5*time.Minute, "sandbox", "handoff", local, "--to", "/workspace/app", "--send-conversation", "--no-open", "--json")
 	if m := handoffSession.FindSubmatch(res.stderr); m != nil {
 		id := string(m[1])

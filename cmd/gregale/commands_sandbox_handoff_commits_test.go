@@ -54,7 +54,7 @@ func (r handedOffRepo) branches() string {
 // moves that branch on, and the printed reset takes the commits over.
 func TestSandboxHandoffPullCommits(t *testing.T) {
 	r := newHandedOffRepo(t)
-	main.SetSandboxHandoffPartBytesForTest(t, 100)
+	main.SetSandboxHandoffPartBytesForTest(t, 20) // more than 26 parts
 	r.write(t, filepath.Join(r.local, "staged.txt"), "staged")
 	r.git(r.local, "add", "staged.txt")
 	head, index, config := r.git(r.local, "rev-parse", "HEAD"), r.git(r.local, "ls-files", "-s"), r.git(r.local, "config", "--local", "--list")
