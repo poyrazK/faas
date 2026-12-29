@@ -1029,6 +1029,14 @@ const (
 	// Longer than the request may run, so nothing can still be executing it.
 	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
 
+	// PromotionReviewTTLDefault, Min and Max bound how long a person can
+	// open and approve the review link of a protected promotion (ADR-1242
+	// amendment 3). The default suits an agent's conversation; a CI job asks
+	// for longer.
+	PromotionReviewTTLDefault = 5 * time.Minute
+	PromotionReviewTTLMin     = time.Minute
+	PromotionReviewTTLMax     = 24 * time.Hour
+
 	// ProjectEnvironmentsMax bounds the named environments of one project,
 	// environment branches included.
 	ProjectEnvironmentsMax = 50

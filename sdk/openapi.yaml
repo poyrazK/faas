@@ -30925,6 +30925,56 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug owning the promotion to resume.
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+      - name: environment
+        in: path
+        required: true
+        description: Target environment of the promotion to resume.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'}
+      - name: promotion
+        in: path
+        required: true
+        description: Durable promotion operation identifier to resume.
+        schema: {type: string, minLength: 1}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Stable key that makes this resume replayable without repeating cutover.
+        schema: {type: string, minLength: 1, maxLength: 255}
+    post:
+      tags: [projects]
+      operationId: resumeProjectEnvironmentPromotion
+      summary: Finish a project environment promotion that stopped part way.
+      description: |
+        Continues a failed promotion, or a running one without progress for
+        two minutes, from its stored record: no promotion token is needed.
+        Services that already serve the promoted build are left as they are.
+        The releases and configuration it was started with must be unchanged.
+        A rolled back promotion, and one with health checks, is refused. A
+        promotion that already succeeded is returned as it is.
+      responses:
+        '200':
+          description: Promotion result with its per-workload status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectEnvironmentPromotionResponse'}
+        '202':
+          description: Promotion accepted and still running.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectEnvironmentPromotionResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/projects/{slug}/delete-preview:
     parameters:
       - name: slug
@@ -46788,6 +46838,35 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ProjectEnvironmentPromotionStatusResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - $ref: '#/components/parameters/OrgProjectPromotion'
+      - $ref: '#/components/parameters/OrgProjectIdempotencyKey'
+    post:
+      tags: [projects]
+      operationId: resumeOrgProjectEnvironmentPromotion
+      summary: "Finish a company promotion that stopped part way."
+      description: "Continues an interrupted company promotion from its stored record, with the same rules as the personal resume route. Requires deployment permission in the organization."
+      responses:
+        '200':
+          description: "Company promotion result with its per-workload status."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectEnvironmentPromotionResponse'}
+        '202':
+          description: "Company promotion accepted and still running."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectEnvironmentPromotionResponse'}
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -83642,8 +83721,9 @@ components:
       properties:
         promotion_token: {type: string, minLength: 1, maxLength: 16384}
         reason: {type: string, minLength: 1, maxLength: 280}
+        expires_in_seconds: {type: integer, minimum: 60, maximum: 86400, description: How long the review link works. Five minutes when omitted.}
     BrowserPromotionApprovalResponse:
-      description: Five-minute human review link with separate private polling material. Only review_url and expires_at may be exposed to agents.
+      description: Human review link with separate private polling material. Only review_url and expires_at may be exposed to agents.
       type: object
       required: [review_url, ticket, exchange_code, expires_at]
       properties:
