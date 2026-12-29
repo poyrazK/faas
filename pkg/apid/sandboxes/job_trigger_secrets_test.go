@@ -56,6 +56,13 @@ func newDeployTest(t *testing.T) (*pullRequestTest, *triggerSecretVault, *string
 	return f, vault, head, headErr
 }
 
+func asPullRequest(f *pullRequestTest) {
+	f.s.run.Number, f.s.run.Branch, f.s.run.Event = 5, "", agentstore.SandboxJobEventPullRequest
+	f.h.JobPullRequest = func(context.Context, string, int64, string, int64) (ci.PullRequestState, error) {
+		return ci.PullRequestState{Number: 5, State: "open", HeadSHA: f.s.run.HeadSHA, BaseBranch: "main", HeadRepositoryID: 42, BaseRepositoryID: 42}, nil
+	}
+}
+
 func TestTriggerSecretsReachNamedBranches(t *testing.T) {
 	for _, event := range []string{agentstore.SandboxJobEventPush, agentstore.SandboxJobEventSchedule} {
 		f, _, _, _ := newDeployTest(t)
@@ -82,10 +89,11 @@ func TestTriggerSecretsAreRefused(t *testing.T) {
 			f.s.trigger.SkipPullRequests = false
 		}, refused},
 		"a pull request": {func(f *pullRequestTest, _ *triggerSecretVault, _ *string, _ *error) {
-			f.s.run.Number, f.s.run.Branch, f.s.run.Event = 5, "", agentstore.SandboxJobEventPullRequest
-			f.h.JobPullRequest = func(context.Context, string, int64, string, int64) (ci.PullRequestState, error) {
-				return ci.PullRequestState{Number: 5, State: "open", HeadSHA: f.s.run.HeadSHA, BaseBranch: "main", HeadRepositoryID: 42, BaseRepositoryID: 42}, nil
-			}
+			asPullRequest(f)
+		}, "finish cancelled " + agentstore.SandboxJobPullRequestBaseBranch},
+		"a pull request, with pull requests on again": {func(f *pullRequestTest, _ *triggerSecretVault, _ *string, _ *error) {
+			asPullRequest(f)
+			f.s.trigger.SkipPullRequests = false
 		}, refused},
 		"registry credentials": {func(f *pullRequestTest, _ *triggerSecretVault, _ *string, _ *error) {
 			f.s.defs[0].Spec.RegistryCredentials = &api.SandboxRegistryCredentials{}
