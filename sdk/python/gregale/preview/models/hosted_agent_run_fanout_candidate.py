@@ -25,7 +25,8 @@ class HostedAgentRunFanoutCandidate:
     model_spend_millicents: int
     preset: str | Unset = UNSET
     verdict: HostedAgentRunFanoutCandidateVerdict | Unset = UNSET
-    """Absent until the candidate is scored."""
+    """Absent until the candidate is scored. `stopped` means it had already cost more than a candidate that passed,
+    under `cheapest`."""
     reason: str | Unset = UNSET
     test_run_id: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
