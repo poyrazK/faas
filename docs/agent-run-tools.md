@@ -76,6 +76,55 @@ Give each tool a mode:
 }
 ```
 
+## Decide by a call's arguments
+
+A rule changes a tool's mode for the calls whose arguments match. This agent refunds
+up to $50 alone, asks you up to $500, and never goes above that. In one run it
+refunds at most $200 in total.
+
+```json
+"capability_policy": {
+  "caller_tools": [{"name": "refund", "description": "Refunds an order.", "mode": "approve"}],
+  "rules": [
+    {"tool": "refund", "when": [{"argument": "amount", "op": "at_most", "value": 50}], "mode": "allow"},
+    {"tool": "refund", "when": [{"argument": "amount", "op": "more_than", "value": 500}], "mode": "deny",
+     "reason": "refunds over $500 are made by hand"}
+  ],
+  "limits": [{"tool": "refund", "sum": {"argument": "amount", "max": 200}, "over": "approve"}]
+}
+```
+
+- **Conditions.** All conditions of a rule must match. `op` is `equals`, `not_equals`,
+  `in`, `not_in`, `less_than`, `at_most`, `more_than`, `at_least`, `starts_with`,
+  `ends_with`, `contains` or `present`. Text must match exactly, including upper and
+  lower case. Write `customer.country` for an argument inside another one.
+- **Several rules.** The strictest matching rule decides. If none matches, the tool
+  keeps its own mode.
+- **Lists.** When the argument is a list, an `allow` rule needs every entry to match.
+  Other rules need one.
+- **Calls that cannot be checked.** If the argument is missing or is not what the rule
+  expects, the call waits for your approval.
+- **Limits.** `calls` bounds the number of calls in one run, and `sum` the total of one
+  number argument. A call past the limit is refused, or waits for you with
+  `"over": "approve"`. A call counts even if the tool then fails. A rewound or
+  continued run counts from zero.
+
+Do not use `starts_with` on an address without its host's end: `https://shop.example`
+also matches `https://shop.example.evil.com`. Write `https://shop.example/`.
+
+Try your rules before you deploy them:
+
+```sh
+gregale agent rule check support --tool refund --args '{"amount": 70}'
+gregale agent rule check support --runs 20
+```
+
+The second command shows what the rules in your `gregale.yaml` would have done with the
+calls of the last 20 runs. It can check a call only if the run recorded its arguments
+(`record_content`). After a call without them, it cannot tell whether a `sum` was passed.
+
+In a test case or a replay nobody can approve, so a call that would wait is refused.
+
 ## After a run reads outside content
 
 A web page can contain instructions aimed at your agent. Once a run has read
@@ -102,7 +151,9 @@ Two policy fields change this:
   call.
 
 An approval's `reason` says why it waits: `policy` for a tool in `approve`
-mode, `taint` for this rule.
+mode, `taint` for this rule, and `rule` or `limit` when a
+[rule or limit](#decide-by-a-calls-arguments) holds the call; `detail` then says which.
+A rule that allows a call does not lift the hold described here.
 
 This limits what an injected instruction can do. It does not detect one, and
 a run can still put data in the address of a page it opens.
@@ -603,6 +654,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
+| Rules and limits per version (`AgentPolicyToolRulesMax`) | 0 | 64 | 64 | 64 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
@@ -670,6 +722,10 @@ means that a successful run succeeded again with another result: compare the two
 before you accept the prompt. A fix ends as `rejected` when the prompt did not help,
 and as `failed`, with the reason, when it could not be tested or proposed.
 
+Over MCP, an agent reads the groups with `gregale_list_agent_failures` and
+`gregale_get_agent_failure`. `gregale_plan_agent_improvement` prepares an explanation, a
+test or the switch to a tested prompt, and `gregale_apply_reviewed_change` runs it.
+
 ## Remember between runs
 
 Give an agent version `memory` to let later runs know what earlier ones learned:
@@ -701,6 +757,9 @@ until you accept them:
 | `PATCH /v1/agents/{agent}/memories/{memory}` | `{"state": "active"}` accepts a fact and `{"text": "..."}` edits it. |
 | `DELETE /v1/agents/{agent}/memories/{memory}` | Forgets or rejects one fact. |
 | `DELETE /v1/agents/{agent}/memories?tenant=TENANT` | Forgets everything about one tenant. |
+
+From the command line, use `gregale agent memory list`, `accept`, `update`, `delete`
+and `clear`. An agent you connect over MCP can list facts, but cannot accept them.
 
 A fact is deleted after 180 days if no run confirms it again, and after 30 days
 if you never decide on it. An agent keeps 100 (Hobby), 500 (Pro) or 1,000 (Scale)

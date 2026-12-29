@@ -15367,6 +15367,17 @@ const (
 	AgentRunApprovalSummaryMaxBytes   = 2048
 	AgentRunApprovalNoteMaxBytes      = 1024
 	AgentRunApprovalPollMillis        = 1000
+	// Tool rules (ADR-20261228090000): the rules and limits of one version,
+	// the conditions of a rule, the values an `in` list may hold, and the
+	// largest sum. AgentToolRuleTextMaxBytes bounds a reason, an argument's
+	// path and a compared text, AgentToolRuleDetailMaxBytes what an approval
+	// or a timeline event says about the rule that decided.
+	AgentPolicyToolRulesMax     = 64
+	AgentToolRuleConditionsMax  = 8
+	AgentToolRuleValuesMax      = 100
+	AgentToolRuleTextMaxBytes   = 256
+	AgentToolRuleDetailMaxBytes = 1024
+	AgentToolSumMax             = 1_000_000_000_000
 	// Caller tools (ADR-20261227160000 §2): tools of a version that the
 	// account's own code runs. A call waits for its answer for the tool's
 	// timeout, and never past the run's deadline less

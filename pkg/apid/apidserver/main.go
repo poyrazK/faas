@@ -2006,6 +2006,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	srv.agentAPI.LongRuns = strings.TrimSpace(deps.getenv("FAAS_AGENT_LONG_RUNS")) == "1"
 	srv.configureMarket(deps.pool)
 	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+	srv.agentAPI.ToolRulesEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_TOOL_RULES")) == "1"
 	srv.agentAPI.CallerToolsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
 	srv.configureTenantConnections(deps.pool)
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))

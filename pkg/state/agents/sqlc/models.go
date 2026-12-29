@@ -1235,6 +1235,7 @@ type AgentRunApproval struct {
 	ExpiresAt        pgtype.Timestamptz
 	ReleasedAt       pgtype.Timestamptz
 	Reason           string
+	Detail           string
 }
 
 type AgentRunApprovalDecision struct {

@@ -69,5 +69,9 @@ export type HostedAgentRun = {
    */
   tool_calls_after_step?: number;
   checkpoints?: HostedAgentRunCheckpoints;
+  /**
+   * True when the run started with text an outsider may have written. Only reading one run sets it.
+   */
+  input_untrusted?: boolean;
 };
 
