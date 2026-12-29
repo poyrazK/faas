@@ -32,12 +32,49 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 ```
 
 Every field of the first request is optional: `message`, `version`, `tenant`,
-`inputs`, `checkout`, `input_untrusted` and `dedupe_key`. They hold for the whole
+`inputs`, `checkout`, `input_untrusted`, `ai_budget_millicents` and `dedupe_key`. They hold for the whole
 conversation. The agent version is fixed when it starts, so a new release does
 not change an agent halfway. Send a `dedupe_key` to make a retry safe: the
 same key returns the first message.
 
 One turn runs at a time. A message sent while the agent works waits its turn.
+
+## Send files
+
+Upload each file to the conversation, then name it in a message:
+
+```bash
+FILE=$(curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" --data-binary @error.log \
+  "https://api.gregale.dev/v1/agent-conversations/$ID/files?name=error.log" | jq -r .id)
+
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-conversations/$ID/messages \
+  -d "{\"content\": \"What went wrong here?\", \"files\": [\"$FILE\"]}"
+```
+
+The body of the upload is the file itself. To send files with the first message, start
+the conversation without one. From a terminal, `start` and `send` take `--file`.
+
+The agent finds the files in `/input/files/<seq>/`, where `seq` is the number of the
+message, and its prompt names them. Later turns get them too: the newest ones first, up
+to 10 MiB together.
+
+A file can say anything, so a message with files makes the conversation
+[tainted](agent-run-tools.md#after-a-run-reads-outside-content), like a message from a
+web page. Send a file within an hour of its upload; after that
+it is deleted.
+
+## Get files from the agent
+
+A reply lists the files the agent wrote to `output/` in `files`, and a message lists what
+was sent with it. Read either by name:
+
+```bash
+curl -OJ -H "Authorization: Bearer $GREGALE_TOKEN" \
+  https://api.gregale.dev/v1/agent-conversations/$ID/messages/2/files/report.csv
+```
+
+`gregale agent conversation file get <id> <seq> <name>` does the same.
 
 ## Read the replies
 
@@ -106,6 +143,26 @@ The next message is the answer: send the text of a choice, or anything else. Not
 while you wait, so an answer can take days. An agent with a command of its own can write
 the same `question` next to `reply` in its `result.json`. A turn that failed asks nothing.
 
+## Limit what a conversation costs
+
+`ai_budget_millicents` limits what the model calls of all turns cost together. 100,000
+is one US dollar. Set it when you start the conversation, or change it later; `0` removes
+it:
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-conversations/$ID \
+  -d '{"ai_budget_millicents": 200000}'
+```
+
+A turn whose next model call does not fit what is left fails with `budget_exhausted`, so
+a little of the limit can stay unspent. After that a new message is
+refused with `agent_conversation_budget_reached`, and one that was waiting fails with
+`conversation_budget_reached`. `ai_spent_millicents` shows what the turns have cost. The
+agent's own budget still applies to each turn, and compute is not part of this limit.
+
+From a terminal, use `start --budget 2` and `budget <id> 2`.
+
 ## Let a web page talk
 
 Never put your API key in a page. Ask for a token for one conversation in your
@@ -127,6 +184,8 @@ conversation ID:
 | `POST /v1/agent-chat/messages` | Send a message |
 | `GET /v1/agent-chat/stream` | Follow it live |
 | `POST /v1/agent-chat/stop` | Stop the agent |
+| `POST /v1/agent-chat/files?name=` | Upload a file, with a token made with `"files": true` |
+| `GET /v1/agent-chat/messages/{seq}/files/{name}` | Read a file, with such a token |
 
 ```js
 const res = await fetch("https://api.gregale.dev/v1/agent-chat/stream", {
@@ -148,8 +207,10 @@ shows drafts and what the agent does, and turns choices into buttons. `gregale a
   for your approval.
 - Pages see no run IDs, no agent, tool or call names and no error details. An `activity`
   event has only its `kind`.
+- A page can send and read files only when its token was made with `files`. It gets no
+  files of a turn that failed.
 - Each message starts a run that you pay for. Limit it with `max_messages`, the
-  agent's model budget and its timeout. A conversation takes at most 10 messages
+  conversation's `ai_budget_millicents`, the agent's model budget and its timeout. A conversation takes at most 10 messages
   a minute from pages.
 - `DELETE /v1/agent-conversations/{id}/tokens` ends every token of a conversation.
   Open streams close within seconds.
@@ -160,7 +221,7 @@ shows drafts and what the agent does, and turns choices into buttons. `gregale a
 that wait. The conversation goes on with the next message.
 
 A conversation is kept for 30 days after its last message.
-`DELETE /v1/agent-conversations/{id}` ends it sooner. Both delete its messages,
+`DELETE /v1/agent-conversations/{id}` ends it sooner. Both delete its messages and files,
 and its runs' prompts, inputs, outputs, files, logs and timelines. The runs' usage
 stays for your bill. `DELETE` also removes what an agent with memory first learned in
 the conversation; expiry keeps those facts.
@@ -187,12 +248,17 @@ If any turn read untrusted content, every later turn starts
 | Open conversations (`AgentConversationsPerAccount`) | 0 | 100 | 1,000 | 10,000 |
 | Conversations that keep files (`AgentConversationWorkspacesKept`) | 0 | 20 | 200 | 1,000 |
 | Streams open at once (`AgentConversationStreamsPerAccount`) | 0 | 25 | 100 | 300 |
+| Stored files users sent (`AgentConversationFileBytesPerAccount`) | 0 | 1 GiB | 10 GiB | 50 GiB |
 
 | Per conversation | |
 |---|---|
 | Messages and replies | 2,000 |
 | Messages that wait | 10 |
 | Size of a message | 32 KiB |
+| Files of a message | 5, and 10 MiB together |
+| Files users sent | 200, and 200 MiB together |
+| Uploaded files not sent yet | 10, and 20 MiB together |
+| Files uploaded from pages | 20 a minute |
 | Size of a question | 2,000 bytes, and 200 for a choice |
 | Live tokens | 20 |
 | Lifetime of a token | 1 minute to 24 hours, 1 hour by default |

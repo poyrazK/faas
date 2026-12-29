@@ -17,6 +17,12 @@ const (
 	// CodeAgentConversationsUnavailable: conversations are not switched on
 	// for the account.
 	CodeAgentConversationsUnavailable = "agent_conversations_unavailable"
+	// CodeAgentConversationBudgetReached: the model calls of the
+	// conversation's turns cost all that its budget allows.
+	CodeAgentConversationBudgetReached = "agent_conversation_budget_reached"
+	// CodeAgentConversationFileNotFound: a message names a file that was not
+	// uploaded to its conversation, was sent already, or waited too long.
+	CodeAgentConversationFileNotFound = "agent_conversation_file_not_found"
 )
 
 // States of an AgentConversation.
@@ -63,7 +69,11 @@ type CreateAgentConversationRequest struct {
 	// have written: every turn starts tainted.
 	InputUntrusted bool   `json:"input_untrusted,omitempty"`
 	DedupeKey      string `json:"dedupe_key,omitempty"`
-	// Message is the first message; its turn starts at once.
+	// AIBudgetMillicents caps what the model calls of all turns cost
+	// together; omitted, only each turn's own budget applies.
+	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
+	// Message is the first message; its turn starts at once. It has no
+	// files: they are uploaded to a conversation.
 	Message *SendAgentMessageRequest `json:"message,omitempty"`
 }
 
@@ -73,6 +83,28 @@ type CreateAgentConversationRequest struct {
 type SendAgentMessageRequest struct {
 	Content   string `json:"content"`
 	DedupeKey string `json:"dedupe_key,omitempty"`
+	// Files are the IDs of files uploaded to the conversation.
+	Files []string `json:"files,omitempty"`
+}
+
+// UpdateAgentConversationRequest is the body of PATCH
+// /v1/agent-conversations/{id}. A budget of 0 removes the limit; a turn that
+// runs keeps the one it started with.
+type UpdateAgentConversationRequest struct {
+	AIBudgetMillicents *int64 `json:"ai_budget_millicents"`
+}
+
+// AgentConversationUpload is a file to send with a message, by its ID.
+type AgentConversationUpload struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// AgentConversationFile is a file of a message, read by its name.
+type AgentConversationFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
 }
 
 // AgentConversation is one conversation with an agent.
@@ -94,6 +126,10 @@ type AgentConversation struct {
 	Checkout      *AgentCheckout `json:"checkout,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	LastMessageAt *time.Time     `json:"last_message_at,omitempty"`
+	// AIBudgetMillicents is the cap on all turns' model calls, if it has
+	// one, and AISpentMillicents what they have cost.
+	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
+	AISpentMillicents  int64 `json:"ai_spent_millicents"`
 	// ExpiresAt moves with every message sent.
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -115,6 +151,8 @@ type AgentConversationMessage struct {
 	// ReplyTo is the seq of the message a reply answers.
 	ReplyTo int64  `json:"reply_to,omitempty"`
 	RunID   string `json:"run_id,omitempty"`
+	// Files are what the user sent, or what the agent wrote to output/.
+	Files []AgentConversationFile `json:"files,omitempty"`
 	// Question is what the reply asks. The next message is its answer.
 	Question *AgentConversationQuestion `json:"question,omitempty"`
 	// Error says why the turn failed or never started.
@@ -182,6 +220,8 @@ type CreateAgentConversationTokenRequest struct {
 	TTLSeconds     int      `json:"ttl_seconds,omitempty"`
 	// MaxMessages is how many messages the token may send.
 	MaxMessages int `json:"max_messages,omitempty"`
+	// Files lets the page send files and read those of the conversation.
+	Files bool `json:"files,omitempty"`
 }
 
 // AgentConversationToken is a new token. It is shown once.
@@ -190,17 +230,20 @@ type AgentConversationToken struct {
 	ConversationID string    `json:"conversation_id"`
 	AllowedOrigins []string  `json:"allowed_origins"`
 	MaxMessages    int       `json:"max_messages"`
+	Files          bool      `json:"files,omitempty"`
 	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 // AgentChat is what a browser token sees of its conversation. It names no
 // run, agent version or repository.
 type AgentChat struct {
-	State          string    `json:"state"`
-	WaitingFor     string    `json:"waiting_for,omitempty"`
-	QueuedMessages int       `json:"queued_messages"`
-	MessageCount   int       `json:"message_count"`
-	MessagesLeft   int       `json:"messages_left"`
+	State          string `json:"state"`
+	WaitingFor     string `json:"waiting_for,omitempty"`
+	QueuedMessages int    `json:"queued_messages"`
+	MessageCount   int    `json:"message_count"`
+	MessagesLeft   int    `json:"messages_left"`
+	// Files says the page may send and read files.
+	Files          bool      `json:"files,omitempty"`
 	TokenExpiresAt time.Time `json:"token_expires_at"`
 }
 
@@ -213,6 +256,7 @@ type AgentChatMessage struct {
 	Content   string                     `json:"content"`
 	Truncated bool                       `json:"truncated,omitempty"`
 	ReplyTo   int64                      `json:"reply_to,omitempty"`
+	Files     []AgentConversationFile    `json:"files,omitempty"`
 	Question  *AgentConversationQuestion `json:"question,omitempty"`
 	ErrorCode string                     `json:"error_code,omitempty"`
 	CreatedAt time.Time                  `json:"created_at"`

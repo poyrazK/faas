@@ -301,6 +301,12 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.ConversationsEnabled = func(acct state.Account) bool {
 		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 	}
+	if files, ok := h.Store.(agents.ConversationFileStore); ok {
+		h.ConversationFiles = files
+	}
+	h.ConversationFilesEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationFiles, acct)
+	}
 	h.ChatAccount = s.agentChatAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
