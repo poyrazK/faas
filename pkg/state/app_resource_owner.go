@@ -37,6 +37,7 @@ func AppResourceAccount(ctx context.Context, store AppOwnerReader, app App) (Acc
 		if err != nil {
 			return Account{}, err
 		}
+		legacy.ResourceOrgSlug = org.Slug
 		legacy.Status = orgLegacyOwnerStatus(org, legacy.Status)
 		if org.AbuseHoldAt != nil {
 			legacy.AbuseHoldAt = org.AbuseHoldAt
@@ -68,13 +69,16 @@ func (a Account) ResourceOwnerID() string {
 
 // NamePlanOwner makes the plan upgrade a refusal offers name the organization
 // whose plan refused it: a, the account that owns the resources. The personal
-// account's offer stays unnamed. An organization the account does not name
-// gets no offer, because the caller would upgrade their own account instead.
+// account's offer stays unnamed. There is no offer when the caller could
+// upgrade the wrong account: the organization has no name here, or it does not
+// pay for its apps yet and the plan is the one of whoever created the app.
 func (a Account) NamePlanOwner(problem *api.Problem) *api.Problem {
 	switch {
-	case problem == nil || problem.PlanUpgrade == nil || a.ResourceOrgID == "":
+	case problem == nil || problem.PlanUpgrade == nil:
 		return problem
-	case a.ResourceOrgSlug == "":
+	case a.ResourceOrgID == "" && a.ResourceOrgSlug == "":
+		return problem
+	case a.ResourceOrgID == "" || a.ResourceOrgSlug == "":
 		return problem.WithoutPlanUpgrade()
 	}
 	return problem.ForOrganization(a.ResourceOrgSlug)

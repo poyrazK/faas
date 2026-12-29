@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // planBuyer is an account with a subscription and an agent key that chose no
@@ -411,7 +412,7 @@ func (b *planBuyer) subscribedAccount() state.Account {
 }
 
 // mandateKeeper cannot clear mandates.
-type mandateKeeper struct{ *state.MemStore }
+type mandateKeeper struct{ MemStore *state.MemStore }
 
 func (mandateKeeper) ClearAgentPlanMandates(context.Context, string) (int64, error) {
 	return 0, errors.New("store unavailable")
@@ -422,7 +423,7 @@ func TestDashboardDowngradeNeedsMandatesEnded(t *testing.T) {
 	b := newPlanBuyer(t, api.PlanHobby, "si_agent", nil)
 	b.setMandate("scale")
 	acct := b.subscribedAccount()
-	b.srv.store = mandateKeeper{b.env.store}
+	b.srv.store = statetest.NewMem(mandateKeeper{MemStore: b.env.store})
 	if flag, ok := b.srv.dashboardScheduleDowngrade(t.Context(), acct, api.PlanFree); !ok || flag != "downgrade_failed" || b.provider.planChangeCalls != 0 {
 		t.Fatalf("downgrade = %q, %v after %d provider calls; want downgrade_failed and none", flag, ok, b.provider.planChangeCalls)
 	}

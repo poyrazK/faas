@@ -86,8 +86,9 @@ A refusal that a higher plan would lift carries `plan_upgrade` in its problem:
 - When the plan that refused is an organization's, `plan_upgrade` also carries
   `organization`, its slug. A route can judge an app by its organization's
   plan although the request named only the app, and upgrading the caller's own
-  account would buy the wrong plan. An organization the server cannot name
-  gets no offer. Neither does a refused move into an organization: a client
+  account would buy the wrong plan. An app of an organization that does not
+  pay for itself yet runs on its creator's plan; it gets no offer, because the
+  caller may be someone else. Neither does a refused move into an organization: a client
   would apply it to the account the move starts from, and the hint already
   names the target.
 - The name is not `upgrade`, because `upgrade_url` on the same problem already

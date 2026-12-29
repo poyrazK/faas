@@ -57,6 +57,9 @@ func TestNamePlanOwner(t *testing.T) {
 	if got := (state.Account{ID: "person", ResourceOrgID: "org"}).NamePlanOwner(refusal()).PlanUpgrade; got != nil {
 		t.Errorf("unnamed organization's offer = %+v, want none", got)
 	}
+	if got := (state.Account{ID: "creator", ResourceOrgSlug: "acme"}).NamePlanOwner(refusal()).PlanUpgrade; got != nil {
+		t.Errorf("offer on the creator's plan = %+v, want none", got)
+	}
 	if got := (state.Account{}).NamePlanOwner(nil); got != nil {
 		t.Errorf("no refusal = %+v", got)
 	}
