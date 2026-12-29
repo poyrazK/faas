@@ -253,6 +253,33 @@ func TestBudgetStopIsNamed(t *testing.T) {
 	}, agents.Finish{State: agents.StateFailed})
 }
 
+// adr: 20261222121500 amendment 5 — a run its loop_limit stopped says so,
+// whatever its budget says.
+func TestLoopStopIsNamed(t *testing.T) {
+	pool, s := deliveryFixture(t)
+	for name, tc := range map[string]struct {
+		stopped bool
+		f       agents.Finish
+		want    string
+	}{
+		"failed":           {true, agents.Finish{State: agents.StateFailed}, api.AgentOutcomeLoopStopped},
+		"only marked":      {false, agents.Finish{State: agents.StateFailed}, api.AgentOutcomeBudgetExhausted},
+		"succeeded":        {true, agents.Finish{State: agents.StateSucceeded}, ""},
+		"platform failure": {true, agents.Finish{State: agents.StateFailed, OutcomeCode: "transport_failed"}, "transport_failed"},
+	} {
+		run := endRun(t, s, agents.Admission{AIBudgetMillicents: 200_000}, func(c agents.Claim) {
+			spend(t, pool, c.RunID, true)
+			if _, err := pool.Exec(context.Background(), `INSERT INTO agent_run_loops (run_id, account_id, tool, repeats, calls, stopped_at)
+				VALUES ($1, $2, 'Bash', 9, 1, CASE WHEN $3 THEN now() END)`, c.RunID, account, tc.stopped); err != nil {
+				t.Fatal(err)
+			}
+		}, tc.f)
+		if run.OutcomeCode != tc.want || (tc.want == api.AgentOutcomeLoopStopped && !strings.Contains(run.OutcomeMessage, "9 times in a row with the same results, the last one to Bash")) {
+			t.Errorf("%s: %q %q", name, run.OutcomeCode, run.OutcomeMessage)
+		}
+	}
+}
+
 func spend(t *testing.T, pool *pgxpool.Pool, runID string, refused bool) {
 	t.Helper()
 	ctx := context.Background()

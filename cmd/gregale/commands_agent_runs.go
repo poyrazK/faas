@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	agentRunListUsage  = "usage: gregale agent run list [--agent NAME] [--state STATE] [--tenant TENANT_ID] [--limit N] [--before RUN_ID] [--json]"
+	agentRunListUsage  = "usage: gregale agent run list [--agent NAME] [--state STATE] [--tenant TENANT_ID] [--score-below N] [--score NAME] [--limit N] [--before RUN_ID] [--json]"
 	agentRunGetUsage   = "usage: gregale agent run get <run-id> [--json]"
 	agentRunTraceUsage = "usage: gregale agent run trace <run-id> [--follow] [--content] [--otlp] [--json]"
 )
@@ -37,11 +38,20 @@ func cmdAgentRunList(args []string) int {
 	fs.StringVar(&q.State, "state", "", "only runs in this state")
 	fs.StringVar(&q.Tenant, "tenant", "", "only runs for this platform tenant")
 	fs.StringVar(&q.Before, "before", "", "continue a list after this run")
+	fs.StringVar(&q.Score, "score", "", "the name of the score --score-below looks at")
+	fs.Func("score-below", "only runs with a score under this", func(raw string) error {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !(v >= 0 && v <= 1) {
+			return errors.New("give a number from 0 to 1")
+		}
+		q.ScoreBelow = &v
+		return nil
+	})
 	fs.IntVar(&q.Limit, "limit", 0, "how many runs to list")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 0 || q.Limit < 0 || q.Limit > api.AgentListPageMax {
+	if fs.NArg() != 0 || q.Score != "" && q.ScoreBelow == nil || q.Limit < 0 || q.Limit > api.AgentListPageMax {
 		PrintUsage(os.Stderr, agentRunListUsage, "agents")
 		return 1
 	}
@@ -115,6 +125,11 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 	row := func(name, value string) {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\n", name, terminalSafe(terminalSafeLine(value, 300)))
 	}
+	if run.Caller != nil {
+		defer func() {
+			_, _ = fmt.Fprintf(w, "Started by a request: gregale debug trace %s\n", terminalSafe(run.Caller.TraceID))
+		}()
+	}
 	row("Run", run.ID)
 	row("Agent", fmt.Sprintf("%s version %d", run.Agent, run.AgentVersion))
 	row("State", run.State)
@@ -157,6 +172,9 @@ type agentRunTrace struct {
 	Contents       map[int64]api.AgentRunEventContent `json:"contents,omitempty"`
 	Dropped        int64                              `json:"dropped"`
 	ContentDropped int64                              `json:"content_dropped,omitempty"`
+	// Requests are the requests the run's tools made to the account's own
+	// apps, whose traces are kept for their own time.
+	Requests []api.AccountTraceMatch `json:"requests,omitempty"`
 	// Finished: the run has ended and Events holds its whole timeline.
 	Finished bool `json:"finished"`
 }
@@ -194,6 +212,7 @@ func cmdAgentRunTrace(args []string) int {
 	if *otlp {
 		return printAgentRunOTLP(trace)
 	}
+	trace.Requests = agentRunRequests(ctx, client, id)
 	if jsonOutput {
 		return jsonOut(writeJSON(trace))
 	}
@@ -209,12 +228,39 @@ func cmdAgentRunTrace(args []string) int {
 	if *content && len(trace.Events) > 0 && len(trace.Contents) == 0 && trace.ContentDropped == 0 {
 		_, _ = fmt.Fprintln(osStdout, "\nNo recorded content. Set record_content on the agent version to keep it for the next runs.")
 	}
+	printAgentRunRequests(osStdout, id, trace.Requests)
 	_, _ = fmt.Fprintln(osStdout)
 	printAgentRun(osStdout, trace.Run)
 	if !trace.Finished {
 		_, _ = fmt.Fprintf(osStdout, "\nThe run has not ended. Follow it: gregale agent run trace %s --follow\n", terminalSafe(id))
 	}
 	return 0
+}
+
+// agentRunRequests reads the requests of the run's trace. They are an extra to
+// the timeline: without them, or without a plan that keeps them, there are none.
+func agentRunRequests(ctx context.Context, client *Client, id string) []api.AccountTraceMatch {
+	traceID := agenttrace.TraceID(id)
+	if traceID == "" {
+		return nil
+	}
+	found, err := client.GetAccountTrace(ctx, traceID)
+	if err != nil {
+		return nil
+	}
+	return found.Matches
+}
+
+func printAgentRunRequests(w io.Writer, id string, requests []api.AccountTraceMatch) {
+	if len(requests) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "\nRequests to your apps:")
+	for _, m := range requests {
+		line := fmt.Sprintf("%s  %s  HTTP %d  %d ms", m.App, requestLine(m.Request.Method, m.Request.Route), m.Request.Status, m.Request.LatencyMS)
+		_, _ = fmt.Fprintf(w, "  %s\n", terminalSafe(terminalSafeLine(line, 200)))
+	}
+	_, _ = fmt.Fprintf(w, "Logs and spans: gregale debug trace %s\n", agenttrace.TraceID(id))
 }
 
 // printAgentRunOTLP prints the body of an OTLP/HTTP trace export. A run that
