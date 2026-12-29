@@ -69,8 +69,8 @@ class RequestAnalyticsTimeseriesResponse:
     consumer_id: str | Unset = UNSET
     """The `consumer_id` filter the series was read with, if any."""
     unlisted_requests: int | Unset = UNSET
-    """Requests of the series window whose country or consumer was not kept; the filtered series can be short by
-    up to this many. Absent when it is zero."""
+    """Requests of the series window whose country or consumer was not kept; the filtered series can be short by up
+    to this many. Absent when it is zero."""
     series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
     telemetry_complete: bool | Unset = UNSET
     """Same as on the analytics overview: true when every gateway delivered the series window, judged up to two

@@ -78,8 +78,8 @@ class RequestAnalyticsResponse:
     """The `consumer_id` filter of the request; absent without one."""
     unlisted_requests: int | Unset = UNSET
     """With a country or consumer filter: requests of the window whose country or consumer was not kept, because
-    each minute keeps its 50 busiest values. The filtered counts can be short by up to this many. Absent when
-    it is zero."""
+    each minute keeps its 50 busiest values. The filtered counts can be short by up to this many. Absent when it is
+    zero."""
     previous: RequestAnalyticsPreviousPeriod | Unset = UNSET
     """Totals of the window of the same length just before the analytics window (compare=previous). Past the minute
     tier's horizon its edges widen to whole hours, so it can be up to an hour longer."""
