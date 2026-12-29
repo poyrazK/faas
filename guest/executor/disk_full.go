@@ -49,7 +49,7 @@ func (w *spillWriter) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	if diskFull(err) {
 		w.full = err
-		return len(p), nil
+		return len(p), nil //nolint:nilerr // kept in w.full, which the caller reports once the transfer is over
 	}
 	return n, err
 }
