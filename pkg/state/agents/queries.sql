@@ -663,6 +663,10 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   coalesce((SELECT c.run_budget_millicents FROM agent_mission_task_claims c WHERE c.run_id=r.id),0)::bigint AS mission_budget_millicents,
+  -- What the conversation has left for this turn; at least 1, as 0 is no limit.
+  coalesce((SELECT greatest(c.ai_budget_millicents-coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q
+     JOIN agent_run_ai_spend s ON s.run_id=q.run_id WHERE q.conversation_id=c.id AND q.role='user' AND q.run_id<>r.id),0),1)
+    FROM agent_conversations c WHERE c.id=conv.conversation_id AND c.ai_budget_millicents IS NOT NULL),0)::bigint AS conversation_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
   r.github_repository, r.github_number, r.github_installation_id, r.trigger, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
@@ -10527,10 +10531,10 @@ SELECT a.id, a.account_id, a.slug FROM apps a
 
 -- name: InsertAgentMissionTask :one
 WITH n AS (UPDATE agent_missions SET tasks = tasks + 1 WHERE id = sqlc.arg(mission_id) RETURNING tasks)
-INSERT INTO agent_mission_tasks (mission_id, number, title, brief, labels, needs, assignee_id, result_schema, state, created_by,
+INSERT INTO agent_mission_tasks (mission_id, number, title, brief, labels, needs, assignee_id, result_schema, output_files, state, created_by,
  created_by_name, created_at, updated_at)
 SELECT sqlc.arg(mission_id), n.tasks, sqlc.arg(title), sqlc.arg(brief), sqlc.arg(labels)::text[], sqlc.arg(needs)::integer[],
- sqlc.narg(assignee_id), sqlc.narg(result_schema), sqlc.arg(state), sqlc.arg(created_by), sqlc.arg(created_by_name),
+ sqlc.narg(assignee_id), sqlc.narg(result_schema), sqlc.arg(output_files)::text[], sqlc.arg(state), sqlc.arg(created_by), sqlc.arg(created_by_name),
  sqlc.arg(created_at), sqlc.arg(created_at) FROM n
 RETURNING *;
 
@@ -10835,8 +10839,8 @@ UPDATE agent_mission_task_claims SET run_open = false WHERE run_id = sqlc.arg(ru
 
 -- name: AgentMissionTaskTaint :one
 -- Whether a run that reads the task reads text Gregale can't vouch for: a
--- brief, message or needed result by anyone but a person or a hosted run
--- that read nothing untrusted.
+-- brief, message, file or needed result by anyone but a person or a hosted
+-- run that read nothing untrusted.
 SELECT (EXISTS (
   SELECT 1 FROM agent_mission_tasks t JOIN agent_mission_participants p ON p.id = t.created_by
    WHERE t.mission_id = sqlc.arg(mission_id) AND (t.number = sqlc.arg(number) OR t.number = ANY(sqlc.arg(needs)::integer[]))
@@ -10845,6 +10849,10 @@ SELECT (EXISTS (
   SELECT 1 FROM agent_mission_task_messages x
    WHERE x.mission_id = sqlc.arg(mission_id) AND x.redacted_at IS NULL AND x.author_kind IN ('profile', 'key', 'app')
    AND (x.number = sqlc.arg(number) OR x.number = ANY(sqlc.arg(needs)) AND x.kind = 'result'))
+ OR EXISTS (
+  SELECT 1 FROM agent_mission_files f
+   WHERE f.mission_id = sqlc.arg(mission_id) AND f.ready_at IS NOT NULL AND f.removed_at IS NULL AND f.author_kind IN ('profile', 'key', 'app')
+   AND (f.number = sqlc.arg(number) OR f.number = ANY(sqlc.arg(needs))))
  OR EXISTS (
   SELECT 1 FROM agent_mission_task_claims c JOIN agent_runs r ON r.id = c.run_id
    LEFT JOIN agent_run_capability_summaries s ON s.run_id = r.id
@@ -11093,12 +11101,12 @@ SELECT id::text AS id FROM agent_conversations
 
 -- name: InsertAgentConversation :one
 INSERT INTO agent_conversations (account_id, agent_id, agent_version, tenant_id, dedupe_key, inputs,
-  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, version_fixed, customer_started, customer_files_id, offer_revision, expires_at)
+  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, version_fixed, customer_started, customer_files_id, offer_revision, ai_budget_millicents, expires_at)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(agent_version)::integer, sqlc.narg(tenant_id)::text::uuid,
   sqlc.narg(dedupe_key)::text, sqlc.arg(inputs)::jsonb, sqlc.narg(checkout_repository)::text, sqlc.narg(checkout_commit)::text,
   sqlc.narg(checkout_installation_id)::bigint, sqlc.arg(input_untrusted)::boolean, sqlc.arg(version_fixed)::boolean,
   sqlc.arg(customer_started)::boolean, sqlc.narg(customer_files_id)::text::uuid, sqlc.narg(offer_revision)::integer,
-  now()+make_interval(days=>sqlc.arg(retention_days)::integer))
+  sqlc.narg(ai_budget_millicents)::bigint, now()+make_interval(days=>sqlc.arg(retention_days)::integer))
 RETURNING id::text AS id;
 
 -- name: GetAgentConversation :one
@@ -11118,9 +11126,15 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(c.offer_revision, 0)::integer AS offer_revision,
   coalesce((SELECT v.chat_messages_max FROM agent_offer_revisions v WHERE v.agent_id=c.agent_id AND v.revision=c.offer_revision), 0)::integer AS messages_max,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user' AND q.error_code IS NULL)::integer AS messages_sent,
-  coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title
+  coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title,
+  coalesce(c.ai_budget_millicents, 0)::bigint AS ai_budget_millicents,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q JOIN agent_run_ai_spend s ON s.run_id=q.run_id
+    WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
+  coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
+  coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now();
@@ -11141,9 +11155,15 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(c.offer_revision, 0)::integer AS offer_revision,
   coalesce((SELECT v.chat_messages_max FROM agent_offer_revisions v WHERE v.agent_id=c.agent_id AND v.revision=c.offer_revision), 0)::integer AS messages_max,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user' AND q.error_code IS NULL)::integer AS messages_sent,
-  coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title
+  coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title,
+  coalesce(c.ai_budget_millicents, 0)::bigint AS ai_budget_millicents,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q JOIN agent_run_ai_spend s ON s.run_id=q.run_id
+    WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
+  coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
+  coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
  AND (sqlc.narg(agent_id)::text::uuid IS NULL OR c.agent_id=sqlc.narg(agent_id)::text::uuid)
@@ -11204,8 +11224,8 @@ SELECT pg_notify('agent_conversation_changed', m.conversation_id::text) FROM age
  WHERE m.run_id=sqlc.arg(run_id)::text::uuid AND m.role='assistant';
 
 -- name: InsertAgentConversationToken :one
-INSERT INTO agent_conversation_tokens (conversation_id, token_hash, allowed_origins, messages_left, expires_at)
-VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(token_hash)::bytea, sqlc.arg(allowed_origins)::text[], sqlc.arg(messages_left)::integer,
+INSERT INTO agent_conversation_tokens (conversation_id, token_hash, allowed_origins, messages_left, files, expires_at)
+VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(token_hash)::bytea, sqlc.arg(allowed_origins)::text[], sqlc.arg(messages_left)::integer, sqlc.arg(files)::boolean,
   now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision))
 RETURNING expires_at;
 
@@ -11213,7 +11233,7 @@ RETURNING expires_at;
 SELECT count(*)::integer FROM agent_conversation_tokens WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND expires_at > now();
 
 -- name: GetAgentConversationToken :one
-SELECT t.id::text AS id, t.conversation_id::text AS conversation_id, c.account_id::text AS account_id, t.allowed_origins, t.messages_left, t.expires_at
+SELECT t.id::text AS id, t.conversation_id::text AS conversation_id, c.account_id::text AS account_id, t.allowed_origins, t.messages_left, t.files, t.expires_at
  FROM agent_conversation_tokens t JOIN agent_conversations c ON c.id=t.conversation_id
  WHERE t.token_hash=sqlc.arg(token_hash)::bytea AND t.expires_at > now() AND c.deleted_at IS NULL AND c.expires_at > now();
 
@@ -11254,10 +11274,14 @@ SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS
  AND c.deleted_at IS NULL AND c.expires_at > now();
 
 -- name: ListAgentConversationMessages :many
--- reply_to is the message an assistant's reply answers.
+-- reply_to is the message an assistant's reply answers. files are what the
+-- user sent, or the output files of the reply's run.
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
   m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code,
-  coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question
+  coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question,
+  coalesce(CASE WHEN m.role='assistant' THEN (SELECT o.files FROM agent_run_outputs o WHERE o.run_id=m.run_id)
+    ELSE (SELECT jsonb_agg(jsonb_build_object('name', f.name, 'size', f.bytes, 'sha256', f.sha256, 'key', f.object_key) ORDER BY f.name)
+      FROM agent_conversation_files f WHERE f.conversation_id=m.conversation_id AND f.message_seq=m.seq) END, '[]'::jsonb)::jsonb AS files
  FROM agent_conversation_messages m
  LEFT JOIN agent_runs r ON r.id=m.run_id
  LEFT JOIN agent_conversation_messages u ON m.role='assistant' AND u.run_id=m.run_id AND u.role='user'
@@ -11265,14 +11289,73 @@ SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text
  ORDER BY m.seq LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: NextAgentConversationMessage :one
--- The oldest message waiting for its turn.
-SELECT seq, content, untrusted FROM agent_conversation_messages
+-- The oldest message waiting for its turn. What a file says is untrusted.
+SELECT seq, content, (untrusted OR EXISTS (SELECT 1 FROM agent_conversation_files f WHERE f.conversation_id=agent_conversation_messages.conversation_id
+  AND f.message_seq=agent_conversation_messages.seq))::boolean AS untrusted FROM agent_conversation_messages
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
  ORDER BY seq LIMIT 1;
 
 -- name: StartAgentConversationMessage :execrows
 UPDATE agent_conversation_messages SET run_id=sqlc.arg(run_id)::text::uuid
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND seq=sqlc.arg(seq)::bigint AND run_id IS NULL AND error_code IS NULL;
+
+-- name: SetAgentConversationBudget :exec
+UPDATE agent_conversations SET ai_budget_millicents=sqlc.narg(ai_budget_millicents)::bigint WHERE id=sqlc.arg(conversation_id)::text::uuid;
+
+-- Files users send (ADR-20261224213000 amendment 6).
+
+-- name: AgentConversationFileUse :one
+SELECT coalesce(sum(bytes), 0)::bigint AS account_bytes,
+  coalesce(sum(bytes) FILTER (WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid), 0)::bigint AS conversation_bytes,
+  (count(*) FILTER (WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid))::integer AS conversation_files
+ FROM agent_conversation_files WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: InsertAgentConversationFile :exec
+INSERT INTO agent_conversation_files (id, account_id, conversation_id, name, bytes, object_key)
+VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(conversation_id)::text::uuid, sqlc.arg(name)::text,
+  sqlc.arg(bytes)::bigint, sqlc.arg(object_key)::text);
+
+-- name: CompleteAgentConversationFile :execrows
+UPDATE agent_conversation_files SET sha256=sqlc.arg(sha256)::text WHERE id=sqlc.arg(id)::text::uuid AND sha256 IS NULL;
+
+-- name: DeleteAgentConversationFile :exec
+DELETE FROM agent_conversation_files WHERE id=sqlc.arg(id)::text::uuid;
+
+-- name: UnsentAgentConversationFileUse :one
+-- What a conversation holds that no message took, and its latest uploads.
+SELECT (count(*) FILTER (WHERE message_seq IS NULL AND created_at > now()-make_interval(secs=>sqlc.arg(ttl_seconds)::double precision)))::integer AS files,
+  coalesce(sum(bytes) FILTER (WHERE message_seq IS NULL AND created_at > now()-make_interval(secs=>sqlc.arg(ttl_seconds)::double precision)), 0)::bigint AS bytes,
+  (count(*) FILTER (WHERE created_at > now()-interval '1 minute'))::integer AS last_minute
+ FROM agent_conversation_files WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid;
+
+-- name: UnsentAgentConversationFiles :many
+-- The files among ids that a message may still take.
+SELECT id::text AS id, name, bytes FROM agent_conversation_files
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND id=ANY(sqlc.arg(ids)::text[]::uuid[])
+ AND message_seq IS NULL AND sha256 IS NOT NULL AND created_at > now()-make_interval(secs=>sqlc.arg(ttl_seconds)::double precision)
+ FOR UPDATE;
+
+-- name: AttachAgentConversationFiles :exec
+UPDATE agent_conversation_files SET message_seq=sqlc.arg(seq)::bigint
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND message_seq IS NULL;
+
+-- name: AgentConversationTurnFiles :many
+-- What users sent up to a turn's message, newest first. A message that got no
+-- turn was never read, so its files are left out.
+SELECT f.message_seq::bigint AS seq, (f.message_seq=u.seq)::boolean AS is_current, f.name, f.bytes, f.sha256::text AS sha256, f.object_key
+ FROM agent_conversation_messages u JOIN agent_conversation_files f ON f.conversation_id=u.conversation_id AND f.message_seq<=u.seq
+ JOIN agent_conversation_messages m ON m.conversation_id=f.conversation_id AND m.seq=f.message_seq AND m.run_id IS NOT NULL
+ WHERE u.run_id=sqlc.arg(run_id)::text::uuid AND u.role='user'
+ ORDER BY f.message_seq DESC, f.name LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListLeftoverAgentConversationFiles :many
+-- Files whose conversation is gone, and those no message took. An upload may
+-- still be storing one without a digest, so it is left alone for an hour.
+SELECT f.id::text AS id, f.object_key FROM agent_conversation_files f
+ WHERE (f.sha256 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_conversations c WHERE c.id=f.conversation_id))
+  OR (f.sha256 IS NULL AND f.created_at < now()-interval '1 hour')
+  OR (f.message_seq IS NULL AND f.created_at < now()-make_interval(secs=>sqlc.arg(ttl_seconds)::double precision)-interval '1 hour')
+ ORDER BY f.created_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: FailAgentConversationMessage :exec
 UPDATE agent_conversation_messages SET error_code=sqlc.arg(error_code)::text
@@ -11722,6 +11805,63 @@ SELECT a.account_id::text AS account_id, a.name, coalesce(v.version, 0)::integer
 
 -- name: SetAgentOfferManagedVersion :exec
 UPDATE agent_offers SET managed_version=sqlc.narg(managed_version)::integer, updated_at=now() WHERE agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: AgentMissionFiles :many
+-- The files on these tasks, or on every task of the mission.
+SELECT * FROM agent_mission_files WHERE mission_id = sqlc.arg(mission_id)::uuid AND ready_at IS NOT NULL AND removed_at IS NULL
+ AND (sqlc.arg(all_tasks)::boolean OR number = ANY(sqlc.arg(numbers)::integer[]))
+ ORDER BY number, name;
+
+-- name: AgentMissionFileUse :one
+-- What is stored or being uploaded: files on one task, and bytes of the
+-- mission and of its account.
+SELECT count(*) FILTER (WHERE mission_id = sqlc.arg(mission_id)::uuid AND number = sqlc.arg(number))::integer AS task_files,
+ coalesce(sum(bytes) FILTER (WHERE mission_id = sqlc.arg(mission_id)::uuid), 0)::bigint AS mission_bytes,
+ coalesce(sum(bytes), 0)::bigint AS account_bytes
+ FROM agent_mission_files WHERE account_id = sqlc.arg(account_id) AND removed_at IS NULL;
+
+-- name: InsertAgentMissionFile :one
+INSERT INTO agent_mission_files (account_id, mission_id, number, name, bytes, sha256, author_id, author, author_kind, created_at)
+VALUES (sqlc.arg(account_id), sqlc.arg(mission_id)::uuid, sqlc.arg(number), sqlc.arg(name), sqlc.arg(bytes), sqlc.arg(sha256), sqlc.arg(author_id),
+ sqlc.arg(author), sqlc.arg(author_kind), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: PendingAgentMissionFile :one
+SELECT * FROM agent_mission_files WHERE id = sqlc.arg(id) AND mission_id = sqlc.arg(mission_id)::uuid AND number = sqlc.arg(number)
+ AND author_id = sqlc.arg(author_id) AND ready_at IS NULL AND removed_at IS NULL FOR UPDATE;
+
+-- name: CompleteAgentMissionFile :one
+UPDATE agent_mission_files SET ready_at = sqlc.arg(as_of)::timestamptz WHERE id = sqlc.arg(id) RETURNING *;
+
+-- name: RemoveAgentMissionFile :exec
+UPDATE agent_mission_files SET removed_at = sqlc.arg(as_of)::timestamptz WHERE id = sqlc.arg(id) AND removed_at IS NULL;
+
+-- name: AbandonAgentMissionFile :exec
+UPDATE agent_mission_files SET removed_at = sqlc.arg(as_of)::timestamptz WHERE id = sqlc.arg(id) AND ready_at IS NULL AND removed_at IS NULL;
+
+-- name: UnusedAgentMissionFile :one
+-- One file whose bytes can go: removed, of a deleted mission, or of an
+-- upload that never finished.
+SELECT id, account_id FROM agent_mission_files
+ WHERE mission_id IS NULL OR removed_at IS NOT NULL OR ready_at IS NULL AND created_at < sqlc.arg(started_before)::timestamptz
+ ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED;
+
+-- name: DeleteAgentMissionFile :exec
+DELETE FROM agent_mission_files WHERE id = $1;
+
+-- name: AgentMissionFeedEnd :one
+-- The newest event a feed may show now.
+SELECT coalesce(max(id), 0)::bigint AS id FROM agent_mission_events WHERE mission_id = sqlc.arg(mission_id) AND at <= sqlc.arg(settled_before)::timestamptz AND NOT outside;
+
+-- name: AgentMissionOpenQuestions :many
+-- The question each blocked task waits on.
+SELECT DISTINCT ON (x.number) x.* FROM agent_mission_task_messages x
+ JOIN agent_mission_tasks t ON t.mission_id = x.mission_id AND t.number = x.number AND t.state = 'blocked'
+ WHERE x.mission_id = sqlc.arg(mission_id) AND x.kind = 'question'
+ ORDER BY x.number, x.seq DESC;
+
+-- name: AgentMissionLatestMessages :many
+SELECT * FROM agent_mission_task_messages WHERE mission_id = sqlc.arg(mission_id) ORDER BY seq DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- ADR-20261227203000: a seller's public page, the customers who sign up on
 -- it, and what they may spend.

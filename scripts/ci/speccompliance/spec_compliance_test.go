@@ -796,6 +796,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"PUT /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
@@ -880,6 +883,13 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-chat":                                                  true,
 	"GET /v1/agent-chat/messages":                                         true,
 	"POST /v1/agent-chat/messages":                                        true,
+	"PATCH /v1/agent-conversations/{id}":                                  true,
+	"POST /v1/agent-conversations/{id}/files":                             true,
+	"GET /v1/agent-conversations/{id}/messages/{seq}/files/{name...}":     true,
+	"POST /v1/agent-chat/files":                                           true,
+	"GET /v1/agent-chat/messages/{seq}/files/{name...}":                   true,
+	"OPTIONS /v1/agent-chat/files":                                        true,
+	"OPTIONS /v1/agent-chat/messages/{seq}/files/{name...}":               true,
 	"GET /v1/agent-chat/stream":                                           true,
 	"POST /v1/agent-chat/stop":                                            true,
 	"OPTIONS /v1/agent-chat":                                              true,

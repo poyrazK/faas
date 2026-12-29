@@ -4779,13 +4779,20 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-conversations/{id}/stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).StopConversation)))))
 	mux.HandleFunc("POST /v1/agent-conversations/{id}/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).CreateConversationToken)))))
 	mux.HandleFunc("DELETE /v1/agent-conversations/{id}/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).RevokeConversationTokens)))))
+	mux.HandleFunc("PATCH /v1/agent-conversations/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).UpdateConversation)))))
+	mux.HandleFunc("POST /v1/agent-conversations/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).UploadConversationFile)))))
+	mux.HandleFunc("GET /v1/agent-conversations/{id}/messages/{seq}/files/{name...}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentConversation((*agents.Handler).GetConversationFile)))))
 	// A web page's token for one conversation authorizes these.
 	mux.Handle("GET /v1/agent-chat", s.agentChat((*agents.Handler).ChatStatus))
 	mux.Handle("GET /v1/agent-chat/messages", s.agentChat((*agents.Handler).ChatMessages))
 	mux.Handle("POST /v1/agent-chat/messages", s.agentChat((*agents.Handler).ChatSend))
 	mux.Handle("GET /v1/agent-chat/stream", s.agentChat((*agents.Handler).ChatStream))
 	mux.Handle("POST /v1/agent-chat/stop", s.agentChat((*agents.Handler).ChatStop))
+	mux.Handle("POST /v1/agent-chat/files", s.agentChat((*agents.Handler).ChatUpload))
+	mux.Handle("GET /v1/agent-chat/messages/{seq}/files/{name...}", s.agentChat((*agents.Handler).ChatFile))
 	mux.HandleFunc("OPTIONS /v1/agent-chat", agents.ChatPreflight)
+	mux.HandleFunc("OPTIONS /v1/agent-chat/files", agents.ChatPreflight)
+	mux.HandleFunc("OPTIONS /v1/agent-chat/messages/{seq}/files/{name...}", agents.ChatPreflight)
 	mux.HandleFunc("OPTIONS /v1/agent-chat/messages", agents.ChatPreflight)
 	mux.HandleFunc("OPTIONS /v1/agent-chat/stream", agents.ChatPreflight)
 	mux.HandleFunc("OPTIONS /v1/agent-chat/stop", agents.ChatPreflight)
@@ -4860,6 +4867,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).RedactMissionTaskMessage)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/claims", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).ClaimMissionTask)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/tasks/{number}/{action}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).ChangeMissionTask)))))
+	mux.HandleFunc("PUT /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).PutMissionFile)))))
+	mux.HandleFunc("GET /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).GetMissionFile)))))
+	mux.HandleFunc("DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).DeleteMissionFile)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}/feed", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).MissionFeed)))))
 	// ADR-20261218143724 slice 5a: A2A 1.0 servers for listed agents.
 	mux.HandleFunc("/v1/a2a/agents/{slug}", s.serveA2A)
@@ -7887,9 +7897,9 @@ func (s *server) handler() http.Handler {
 	// can resume after sign-in. POST uses its own bucket so a customer
 	// retrying `faas login` from a shared NAT doesn't burn the /login
 	// budget.
-	mux.Handle("GET "+cliAuthPath, s.dashboardAuthChain(middleware.AuthLimitConfig{
+	mux.Handle("GET "+cliAuthPath, cli.withMissionPage(s.dashboardAuthChain(middleware.AuthLimitConfig{
 		CountStatuses: []int{middleware.CountEveryAttempt},
-	}, s.sessionAuth(http.HandlerFunc(cli.renderCliAuthPage))))
+	}, s.sessionAuth(http.HandlerFunc(cli.renderCliAuthPage)))))
 	mux.Handle("POST "+cliAuthPath, s.cliAuthSubmitChain(s.sessionAuth(http.HandlerFunc(cli.postCliAuthPage))))
 
 	// Loopback infra probe (issue #85). gatewayd-internal forwards /healthz to

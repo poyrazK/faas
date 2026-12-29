@@ -41446,6 +41446,35 @@ COMMENT ON TABLE public.agent_conversation_drafts IS 'ADR-20261224213000: live t
 
 
 --
+-- Name: agent_conversation_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_files (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    message_seq bigint,
+    name text NOT NULL,
+    bytes bigint NOT NULL,
+    sha256 text,
+    object_key text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_conversation_files_bytes_check CHECK ((bytes >= 1)),
+    CONSTRAINT agent_conversation_files_message_seq_check CHECK ((message_seq >= 1)),
+    CONSTRAINT agent_conversation_files_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 200))),
+    CONSTRAINT agent_conversation_files_sent_check CHECK (((message_seq IS NULL) OR (sha256 IS NOT NULL))),
+    CONSTRAINT agent_conversation_files_sha256_check CHECK ((sha256 ~ '^sha256:[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_conversation_files; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_files IS 'ADR-20261224213000 amendment 6: files users sent in conversations; the contents are in the artifact store under object_key.';
+
+
+--
 -- Name: agent_conversation_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41491,6 +41520,7 @@ CREATE TABLE public.agent_conversation_tokens (
     messages_left integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    files boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_conversation_tokens_allowed_origins_check CHECK (((cardinality(allowed_origins) >= 1) AND (cardinality(allowed_origins) <= 10))),
     CONSTRAINT agent_conversation_tokens_messages_left_check CHECK ((messages_left >= 0)),
     CONSTRAINT agent_conversation_tokens_token_hash_check CHECK ((octet_length(token_hash) = 32))
@@ -41529,6 +41559,8 @@ CREATE TABLE public.agent_conversations (
     customer_started boolean DEFAULT false NOT NULL,
     customer_files_id uuid,
     offer_revision integer,
+    ai_budget_millicents bigint,
+    CONSTRAINT agent_conversations_ai_budget_check CHECK (((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint))),
     CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
     CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
     CONSTRAINT agent_conversations_checkout_installation_id_check CHECK ((checkout_installation_id > 0)),
@@ -42997,6 +43029,32 @@ ALTER TABLE public.agent_mission_events ALTER COLUMN id ADD GENERATED ALWAYS AS 
 
 
 --
+-- Name: agent_mission_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_files (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    mission_id uuid,
+    number integer NOT NULL,
+    name text NOT NULL,
+    bytes bigint NOT NULL,
+    sha256 text NOT NULL,
+    author_id uuid NOT NULL,
+    author text NOT NULL,
+    author_kind text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    ready_at timestamp with time zone,
+    removed_at timestamp with time zone,
+    CONSTRAINT agent_mission_files_author_kind_check CHECK ((author_kind = ANY (ARRAY['person'::text, 'profile'::text, 'key'::text, 'app'::text, 'agent'::text]))),
+    CONSTRAINT agent_mission_files_bytes_check CHECK (((bytes >= 1) AND (bytes <= 8388608))),
+    CONSTRAINT agent_mission_files_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 128))),
+    CONSTRAINT agent_mission_files_number_check CHECK (((number >= 1) AND (number <= 4096))),
+    CONSTRAINT agent_mission_files_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_mission_parked_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43207,6 +43265,7 @@ CREATE TABLE public.agent_mission_tasks (
     lease_until timestamp with time zone,
     result jsonb,
     finished_at timestamp with time zone,
+    output_files text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT agent_mission_tasks_attempts_check CHECK (((attempts >= 0) AND (attempts <= 5))),
     CONSTRAINT agent_mission_tasks_brief_check CHECK ((octet_length(brief) <= 16384)),
     CONSTRAINT agent_mission_tasks_check CHECK (((state = 'claimed'::text) = ((claimed_by IS NOT NULL) AND (claim_hash IS NOT NULL) AND (lease_until IS NOT NULL)))),
@@ -88454,6 +88513,14 @@ ALTER TABLE ONLY public.agent_conversation_drafts
 
 
 --
+-- Name: agent_conversation_files agent_conversation_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_files
+    ADD CONSTRAINT agent_conversation_files_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_conversation_messages agent_conversation_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88827,6 +88894,14 @@ ALTER TABLE ONLY public.agent_mission_estimates
 
 ALTER TABLE ONLY public.agent_mission_events
     ADD CONSTRAINT agent_mission_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_mission_files agent_mission_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_files
+    ADD CONSTRAINT agent_mission_files_pkey PRIMARY KEY (id);
 
 
 --
@@ -109220,6 +109295,34 @@ CREATE UNIQUE INDEX agent_contexts_name_key ON public.agent_contexts USING btree
 
 
 --
+-- Name: agent_conversation_files_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_files_account_idx ON public.agent_conversation_files USING btree (account_id);
+
+
+--
+-- Name: agent_conversation_files_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_files_conversation_idx ON public.agent_conversation_files USING btree (conversation_id);
+
+
+--
+-- Name: agent_conversation_files_name_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversation_files_name_idx ON public.agent_conversation_files USING btree (conversation_id, message_seq, name) WHERE (message_seq IS NOT NULL);
+
+
+--
+-- Name: agent_conversation_files_unsent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_files_unsent_idx ON public.agent_conversation_files USING btree (created_at) WHERE (message_seq IS NULL);
+
+
+--
 -- Name: agent_conversation_messages_dedupe_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -109728,6 +109831,34 @@ CREATE INDEX agent_mission_estimates_mission_idx ON public.agent_mission_estimat
 --
 
 CREATE INDEX agent_mission_events_mission_idx ON public.agent_mission_events USING btree (mission_id, id);
+
+
+--
+-- Name: agent_mission_files_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_files_account_idx ON public.agent_mission_files USING btree (account_id) WHERE (removed_at IS NULL);
+
+
+--
+-- Name: agent_mission_files_mission_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_files_mission_idx ON public.agent_mission_files USING btree (mission_id);
+
+
+--
+-- Name: agent_mission_files_name_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_files_name_key ON public.agent_mission_files USING btree (mission_id, number, name) WHERE ((ready_at IS NOT NULL) AND (removed_at IS NULL));
+
+
+--
+-- Name: agent_mission_files_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_files_sweep_idx ON public.agent_mission_files USING btree (created_at) WHERE ((mission_id IS NULL) OR (removed_at IS NOT NULL) OR (ready_at IS NULL));
 
 
 --
@@ -137056,6 +137187,14 @@ ALTER TABLE ONLY public.agent_mission_estimates
 
 ALTER TABLE ONLY public.agent_mission_events
     ADD CONSTRAINT agent_mission_events_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_files agent_mission_files_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_files
+    ADD CONSTRAINT agent_mission_files_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE SET NULL;
 
 
 --

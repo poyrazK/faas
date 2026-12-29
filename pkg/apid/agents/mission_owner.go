@@ -101,6 +101,9 @@ func (h *Handler) GetMission(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	out := missionAPI(v)
+	if _, _, on := h.missionAccess(r, acct); on && h.MissionPageBase != "" {
+		out.PageURL = h.MissionPageBase + v.ID
+	}
 	out.Cost = &api.AgentMissionCost{TotalMillicents: total, Items: make([]api.AgentMissionCostItem, 0, len(costs))}
 	for _, c := range costs {
 		out.Cost.Items = append(out.Cost.Items, api.AgentMissionCostItem(c))

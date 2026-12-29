@@ -14650,6 +14650,9 @@ var (
 	// it the longest idle one goes on from its transcript.
 	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
 	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+	// AgentConversationFileBytesPerAccount is what an account may store in
+	// files that users sent in conversations (ADR-20261224213000 amendment 6).
+	AgentConversationFileBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
 	// AgentConversationStreamsPerAccount is how many conversations an account
 	// and its users may follow at once on one apid.
 	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
@@ -15082,6 +15085,27 @@ const (
 	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
 	// does. A stream lasts AgentRunEventStreamMaxSec.
 	AgentConversationDraftMaxBytes = 32 << 10
+	// A user may send up to AgentConversationMessageFilesMax files with one
+	// message (ADR-20261224213000 amendment 6). A turn gets those and the
+	// newest earlier ones, at most AgentConversationTurnFilesMax files of
+	// AgentConversationTurnFileBytesMax together: they travel in the run's
+	// start frame, beside AgentRunInputFilesMaxBytes. A conversation stores at
+	// most AgentConversationFilesMax files of AgentConversationFileBytesMax
+	// together. A message must take a file within
+	// AgentConversationFileUnsentTTLSec; until then a conversation holds at
+	// most AgentConversationFilesUnsentMax files of
+	// AgentConversationFileUnsentBytesMax, so that a web page cannot fill the
+	// account. Pages upload at most AgentConversationUploadsPerMinute.
+	AgentConversationMessageFilesMax    = 5
+	AgentConversationTurnFilesMax       = 40
+	AgentConversationTurnFileBytesMax   = 10 << 20
+	AgentConversationFilesMax           = 200
+	AgentConversationFileBytesMax       = 200 << 20
+	AgentConversationFileNameMaxBytes   = 200
+	AgentConversationFileUnsentTTLSec   = 3600
+	AgentConversationFilesUnsentMax     = 10
+	AgentConversationFileUnsentBytesMax = 20 << 20
+	AgentConversationUploadsPerMinute   = 20
 	// The agent's question to the user (amendment 5) has at most
 	// AgentConversationQuestionMaxBytes, and offers up to
 	// AgentConversationChoicesMax answers of AgentConversationChoiceMaxBytes.
@@ -15514,6 +15538,25 @@ const (
 	AgentMissionTaskMaxLease        = 3600 // seconds
 	AgentMissionTaskPageSize        = 100
 	AgentMissionFeedMaxWaitSeconds  = 25
+	// Files on tasks (slice 4), each at most AgentArtifactMaxBytes with a name
+	// of at most AgentArtifactMaxNameBytes, kept as long as the mission. An
+	// upload that has not finished after AgentMissionFileUploadSeconds is
+	// removed. A worker's run gets at most AgentMissionRunFilesMaxBytes of its
+	// task's files and of the files of the tasks it needed.
+	AgentMissionFilesPerTask         = 16
+	AgentMissionFilesMaxBytes        = 256 << 20
+	AgentMissionFilesAccountMaxBytes = 2 << 30
+	AgentMissionFileUploadSeconds    = 600
+	AgentMissionFileSweepBatch       = 100
+	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// What the mission page shows of a mission.
+	AgentMissionPageTasksMax    = 500
+	AgentMissionPageMessagesMax = 30
+	// AgentMissionPageRequestsPerMinute is per address: an open page loads 4
+	// times a minute, and a whole office can share one address.
+	AgentMissionPageRequestsPerMinute = 300
+	// An MCP tool call carries at most this much of a file.
+	AgentMissionFileInlineMaxBytes = 64 << 10
 	// The feed shows a mission event once it is this old, so one that
 	// commits late is never skipped.
 	AgentMissionFeedSettleSeconds = 2

@@ -218,7 +218,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents conversations budget` | `gregale agent conversation budget` |
 | `gregale agents conversations delete` | `gregale agent conversation delete` |
+| `gregale agents conversations file-get` | `gregale agent conversation file get` |
 | `gregale agents conversations get` | `gregale agent conversation get` |
 | `gregale agents conversations list` | `gregale agent conversation list` |
 | `gregale agents conversations messages` | `gregale agent conversation message list` |
@@ -261,12 +263,15 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions revoke` | `gregale agent mission revoke` |
 | `gregale agents missions start` | `gregale agent mission start` |
 | `gregale agents missions task answer` | `gregale agent mission task answer` |
+| `gregale agents missions task attach` | `gregale agent mission task attach` |
 | `gregale agents missions task block` | `gregale agent mission task block` |
 | `gregale agents missions task cancel` | `gregale agent mission task cancel` |
 | `gregale agents missions task claim` | `gregale agent mission task claim` |
 | `gregale agents missions task comment` | `gregale agent mission task comment` |
 | `gregale agents missions task complete` | `gregale agent mission task complete` |
 | `gregale agents missions task create` | `gregale agent mission task create` |
+| `gregale agents missions task detach` | `gregale agent mission task detach` |
+| `gregale agents missions task download` | `gregale agent mission task download` |
 | `gregale agents missions task fail` | `gregale agent mission task fail` |
 | `gregale agents missions task get` | `gregale agent mission task get` |
 | `gregale agents missions task list` | `gregale agent mission task list` |
@@ -275,6 +280,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions task renew` | `gregale agent mission task renew` |
 | `gregale agents missions task reopen` | `gregale agent mission task reopen` |
 | `gregale agents missions task run` | `gregale agent mission task run` |
+| `gregale agents missions watch` | `gregale agent mission watch` |
 | `gregale agents missions worker create` | `gregale agent mission worker create` |
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |

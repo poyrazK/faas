@@ -1153,6 +1153,8 @@ gregale mcp serve --transport stdio --tools core,missions --allow-writes
 | `gregale_get_mission_task` | Read a task, its claims and its thread |
 | `gregale_claim_mission_task` | Take a task and get its claim token |
 | `gregale_update_mission_task` | Renew, complete, fail, block, release, comment, answer, reopen or cancel |
+| `gregale_attach_mission_file` | Put a file of up to 64 KiB on a task |
+| `gregale_get_mission_file` | Read a task's file, 64 KiB at a time |
 | `gregale_wait_mission` | Wait up to 25 seconds for something new |
 
 The tools are listed only on account-wide connections. An agent key sees a

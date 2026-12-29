@@ -971,6 +971,7 @@ type AgentConversation struct {
 	CustomerStarted        bool
 	CustomerFilesID        pgtype.UUID
 	OfferRevision          pgtype.Int4
+	AiBudgetMillicents     pgtype.Int8
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -981,6 +982,19 @@ type AgentConversationDraft struct {
 	UpdatedAt pgtype.Timestamptz
 	Activity  string
 	Question  []byte
+}
+
+// ADR-20261224213000 amendment 6: files users sent in conversations; the contents are in the artifact store under object_key.
+type AgentConversationFile struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ConversationID pgtype.UUID
+	MessageSeq     pgtype.Int8
+	Name           string
+	Bytes          int64
+	Sha256         pgtype.Text
+	ObjectKey      string
+	CreatedAt      pgtype.Timestamptz
 }
 
 // ADR-20261224213000: the messages of a conversation and the replies its runs saved.
@@ -1007,6 +1021,7 @@ type AgentConversationToken struct {
 	MessagesLeft   int32
 	CreatedAt      pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
+	Files          bool
 }
 
 type AgentCustomerEmail struct {
@@ -1542,6 +1557,22 @@ type AgentMissionEvent struct {
 	Outside   bool
 }
 
+type AgentMissionFile struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	MissionID  pgtype.UUID
+	Number     int32
+	Name       string
+	Bytes      int64
+	Sha256     string
+	AuthorID   pgtype.UUID
+	Author     string
+	AuthorKind string
+	CreatedAt  pgtype.Timestamptz
+	ReadyAt    pgtype.Timestamptz
+	RemovedAt  pgtype.Timestamptz
+}
+
 type AgentMissionParkedCall struct {
 	ID              pgtype.UUID
 	MissionID       pgtype.UUID
@@ -1623,6 +1654,7 @@ type AgentMissionTask struct {
 	LeaseUntil    pgtype.Timestamptz
 	Result        []byte
 	FinishedAt    pgtype.Timestamptz
+	OutputFiles   []string
 }
 
 type AgentMissionTaskClaim struct {

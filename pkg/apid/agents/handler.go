@@ -83,6 +83,10 @@ type Handler struct {
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
 	ConversationsEnabled func(acct state.Account) bool
+	// ConversationFiles records the files users send, while
+	// ConversationFilesEnabled (conversation_files.go).
+	ConversationFiles        ConversationFileStore
+	ConversationFilesEnabled func(acct state.Account) bool
 	// ConversationTokens holds the browser tokens of conversations (chat.go).
 	ConversationTokens ConversationTokenStore
 	// ChatAccount returns the account a browser token acts for, or
@@ -224,6 +228,9 @@ type Handler struct {
 	// MissionReviewBase is the mission budget review page URL that a
 	// mission ID completes (slice 1d); empty sends no notices.
 	MissionReviewBase string
+	// MissionPageBase is the mission page URL that a mission ID completes
+	// (ADR-20261225073835 slice 4); empty names no page.
+	MissionPageBase string
 	// A2AMissions decides the agent_missions flag for the account owning
 	// an A2A agent; inbound tasks then join context missions (slice 5d).
 	A2AMissions A2AMissionsFunc
