@@ -5828,6 +5828,15 @@ const (
 	// snapshot again: a clean recapture usually lands within a minute. A
 	// cold boot after it counts, so a snapshot that never comes back shows.
 	PlatformWakeSnapshotGrace = time.Minute
+	// RestoreHookFreeRecaptures is how many restores in a row an app's
+	// after_restore hook may reject before the clean recapture of its
+	// snapshot is held back; one or two rejections can be a passing fault.
+	RestoreHookFreeRecaptures = 2
+	// RestoreHookHoldMin is the first hold. It doubles with each further
+	// rejection up to RestoreHookHoldMax, so an app whose hook always fails
+	// costs a few useless snapshots a day instead of one per visit.
+	RestoreHookHoldMin = 15 * time.Minute
+	RestoreHookHoldMax = 6 * time.Hour
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off
@@ -13984,7 +13993,9 @@ var (
 	// ADR-20261226110000 §5: an account keeps at most
 	// SandboxBrowserRunSchedulesMax schedules of browser runs, and at most
 	// SandboxBrowserRunItemsWaitingMax runs of batches waiting for a place
-	// among its active runs. That also bounds one batch.
+	// among its active runs. That also bounds one batch. Desktop runs'
+	// schedules and batches count toward both (ADR-20261215080439 amendment
+	// 10).
 	SandboxBrowserRunSchedulesMax    = [4]int{0, 2, 20, 100}
 	SandboxBrowserRunItemsWaitingMax = [4]int{0, 50, 500, 2000}
 	// ADR-20261201081510 §4: a browser session started with record: true
@@ -14052,6 +14063,11 @@ var (
 	SandboxDesktopRunFileNameMaxBytes   = 512
 	SandboxDesktopRunFilesRetentionDays = 7
 	SandboxDesktopRunFilesTimeoutSec    = 120
+	// Amendment 9: a run's model is told of at most
+	// SandboxDesktopRunInputFilesMax of the files its desktop starts with. An
+	// MCP call carries at most SandboxDesktopRunInlineFilesMaxBytes of them.
+	SandboxDesktopRunInputFilesMax       = 50
+	SandboxDesktopRunInlineFilesMaxBytes = 1 << 20
 	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
 	SandboxBrowserRecipeInputsMax     = 20
 	SandboxBrowserRecipeInputMaxChars = 2_000

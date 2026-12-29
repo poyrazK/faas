@@ -92,6 +92,12 @@ deleted, and an environment with branches must lose them first.
 - A project can have 50 environments, not counting branches.
 - An environment name has at most 33 lowercase letters, digits and inner
   hyphens.
+- A service's environments share your plan's
+  [concurrent instances](plans.md#at-a-glance), and one is kept for production
+  while it is asleep. Hobby has two, so only one other environment of a
+  service runs at a time: a request to a second one, such as `qa` next to
+  `staging`, waits until the first goes idle and can fail. Pro and Scale have
+  room for several.
 - Instances and database copies in every environment are billed like
   production's. A service that is idle there stops as usual.
 

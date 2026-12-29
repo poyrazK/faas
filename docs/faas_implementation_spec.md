@@ -1153,7 +1153,9 @@ still being captured, so its wait belongs to the deploy pipeline. A wake that
 cold-boots in the first minute after its deployment's snapshot on that node
 stopped being usable is excluded too (`reason="snapshot_grace"`,
 ADR-20261123170000 amendment 2), while the platform makes the snapshot again;
-a cold boot after that minute counts. A wake whose first upstream byte was
+a cold boot after that minute counts, unless the snapshot is held back because
+the app's own `after_restore` hook keeps rejecting restores
+(ADR-20261115113000 amendment 2026-12-29). A wake whose first upstream byte was
 never stamped has no platform interval and is excluded as well
 (`reason="first_byte_unstamped"`, ADR-20261219122834); otherwise the gateway's
 fallback would record the full request. `gateway_platform_wake_latency_seconds` is the canonical
