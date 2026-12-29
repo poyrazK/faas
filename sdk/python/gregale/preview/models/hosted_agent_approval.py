@@ -33,7 +33,7 @@ class HostedAgentApproval:
     reason: HostedAgentApprovalReason | Unset = UNSET
     """What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit."""
     detail: str | Unset = UNSET
-    """What the rule or limit says, also when the call passes a limit and waits for another reason."""
+    """What the rule or limit says. Also names a limit the call passes while it waits for another reason."""
     note: str | Unset = UNSET
     decided_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

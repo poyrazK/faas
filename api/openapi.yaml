@@ -163847,7 +163847,7 @@ components:
         arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
         arguments_incomplete: { type: boolean, description: True when the call sends more than arguments_summary shows. Absent otherwise. }
         reason: { type: string, enum: [policy, taint, rule, limit], description: "What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit." }
-        detail: { type: string, description: What the rule or limit says, also when the call passes a limit and waits for another reason. }
+        detail: { type: string, description: What the rule or limit says. Also names a limit the call passes while it waits for another reason. }
         state: { type: string, enum: [pending, approved, denied, expired, closed] }
         note: { type: string }
         created_at: { type: string, format: date-time }

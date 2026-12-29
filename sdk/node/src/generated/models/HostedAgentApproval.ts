@@ -23,7 +23,7 @@ export type HostedAgentApproval = {
    */
   reason?: 'policy' | 'taint' | 'rule' | 'limit';
   /**
-   * What the rule or limit says, also when the call passes a limit and waits for another reason.
+   * What the rule or limit says. Also names a limit the call passes while it waits for another reason.
    */
   detail?: string;
   state: 'pending' | 'approved' | 'denied' | 'expired' | 'closed';
