@@ -37,6 +37,18 @@ type hookVisits struct {
 func newHookVisits(t *testing.T) *hookVisits {
 	t.Helper()
 	f := newRefreshFixture(t)
+	// One node, so every wake, park and recapture meets the same snapshot.
+	nodes, err := f.store.ListComputeNodes(f.ctx, false)
+	if err != nil {
+		t.Fatalf("ListComputeNodes: %v", err)
+	}
+	for _, n := range nodes {
+		if n.ID != f.nodeA.ID {
+			if err := f.store.SetComputeNodeActive(f.ctx, n.ID, false); err != nil {
+				t.Fatalf("SetComputeNodeActive: %v", err)
+			}
+		}
+	}
 	v := &hookVisits{refreshFixture: f, now: time.Now()}
 	clock := func() time.Time { return v.now }
 	f.engine.XSetNow(clock)
@@ -220,6 +232,9 @@ func TestRestoreHookHold_OtherDeploymentKeepsItsRecapture(t *testing.T) {
 func TestRestoreHookHold_EndingItReleasesEveryNode(t *testing.T) {
 	v := newHookVisits(t)
 	v.rejectUntilHeld(t)
+	if err := v.store.SetComputeNodeActive(v.ctx, v.nodeB.ID, true); err != nil {
+		t.Fatalf("SetComputeNodeActive: %v", err)
+	}
 	v.refresher.RequestCleanRecapture(v.app.ID, v.dep.ID, v.nodeB.ID)
 	if err := v.store.UpsertAppEnv(v.ctx, v.app.AccountID, v.app.ID, "DATABASE_HOST", "db.example.com"); err != nil {
 		t.Fatalf("UpsertAppEnv: %v", err)
