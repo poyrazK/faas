@@ -65,7 +65,7 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		var err error
 		ctx, intent, err = deploystaging.PrepareSourceCrons(ctx, store, acct, app, m)
 		if err != nil {
-			return sourceRefManifestStaged{}, sourceRefManifestStoreProblem(err, acct.Plan, true)
+			return sourceRefManifestStaged{}, sourceRefManifestStoreProblem(err, acct, true)
 		}
 	}
 	// Never fall back to early cron writes if another deploy supersedes the
