@@ -1702,6 +1702,17 @@ func (s *PgStore) JobRunReopenDeadLetter(ctx context.Context, runID string) erro
 // Failure modes:
 //   - mapErr-wrapped SQL errors on tx begin / commit.
 func (s *PgStore) JobTaskClaimBatch(ctx context.Context, limit int) ([]JobTask, error) {
+	return s.JobTaskClaimBatchForNode(ctx, "", limit)
+}
+
+// JobTaskClaimBatchForNode implements NodeScopedJobTaskClaimer.
+func (s *PgStore) JobTaskClaimBatchForNode(ctx context.Context, nodeID string, limit int) ([]JobTask, error) {
+	var node pgtype.UUID
+	if nodeID != "" {
+		if err := node.Scan(nodeID); err != nil {
+			return nil, fmt.Errorf("state: claim tasks: node id: %w", err)
+		}
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("state: begin tx: %w", err)
@@ -1735,11 +1746,14 @@ func (s *PgStore) JobTaskClaimBatch(ctx context.Context, limit int) ([]JobTask, 
 		      select 1 from job_tasks started where started.run_id = r.id and started.started_at is not null))
 		    and j.image_materialization_status = 'ready'
 		    and j.image_storage_key is not null
+		    and ($2::uuid is null or not exists (
+		      select 1 from app_environment_workload_intents w join apps a on a.id = w.app_id
+		      where w.job_id = j.id and a.node_id is not null and a.node_id <> $2::uuid))
 		  order by case when r.execution_class = 'standard' then 0 else 1 end,
 		           job_tasks.created_at asc
 		  limit $1
 		  for update skip locked`,
-		limit)
+		limit, node)
 	if err != nil {
 		return nil, fmt.Errorf("state: claim tasks: %w", err)
 	}
@@ -1752,7 +1766,7 @@ func (s *PgStore) JobTaskClaimBatch(ctx context.Context, limit int) ([]JobTask, 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("state: commit claim tasks: %w", err)
 	}
-	native, err := sqlc.New().QueuedCustomerOperationJobTasks(ctx, s.pool, int32(limit))
+	native, err := sqlc.New().QueuedCustomerOperationJobTasks(ctx, s.pool, sqlc.QueuedCustomerOperationJobTasksParams{NodeID: node, PageLimit: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
