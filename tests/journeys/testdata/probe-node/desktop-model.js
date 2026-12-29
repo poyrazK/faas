@@ -14,6 +14,8 @@
 //   claude-e2e-files    a run that opened its own desktop: saves the marker in
 //                       its output folder from a terminal, then answers; it
 //                       answers files=off when the prompt names no such folder
+//   claude-e2e-input    as claude-e2e-files, but it saves a copy of the
+//                       /workspace/in/ file its goal names
 //   claude-e2e-browser-signin  a browser run (TestSandboxBrowserRuns): loads
 //                       the page, types the credential it is offered into the
 //                       password field, then answers what the page shows
@@ -65,11 +67,12 @@ function helpTurn(turn) {
   ][turn];
 }
 
-function filesTurn(turn, marker) {
+function filesTurn(turn, marker, input) {
+  const save = input ? `mkdir -p /workspace/outputs && cp /workspace/${input} /workspace/outputs/` : `mkdir -p /workspace/outputs/q4 && echo ${marker} > /workspace/outputs/q4/leads.csv`;
   return [
     [member("screenshot"), member("key", { text: "ctrl+alt+t" }), member("wait", { duration: 4 }), member("screenshot")],
     [
-      member("type", { text: `mkdir -p /workspace/outputs/q4 && echo ${marker} > /workspace/outputs/q4/leads.csv` }),
+      member("type", { text: save }),
       member("key", { text: "Return" }),
       member("wait", { duration: 1 }),
       member("screenshot"),
@@ -175,6 +178,13 @@ function answer(body) {
       calls = filesTurn(seen.turns, marker);
       if (!calls) return text(`${marker} errors=${seen.errors} saved leads.csv`);
       break;
+    case "claude-e2e-input": {
+      const input = /in\/[a-z0-9]+\.csv/.exec(goal)?.[0];
+      if (!input) return { problem: "the goal names no file in in/" };
+      calls = filesTurn(seen.turns, marker, input);
+      if (!calls) return text(`${marker} errors=${seen.errors} saved ${input}`);
+      break;
+    }
     case "claude-e2e-answer": {
       const last = JSON.stringify(body.messages.at(-1).content);
       return text(last.includes("does not match the schema") ? JSON.stringify({ marker, ok: true }) : "all done");

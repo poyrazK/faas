@@ -161,6 +161,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// Amendment 8: a one-call desktop run keeps its files once agentd,
 		// outboundd and every vmmd store them.
 		DesktopRunFiles: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUN_FILES")) == "1",
+		// Amendment 10: their batches and schedules, once every apid runs a
+		// release that starts them.
+		DesktopBatches: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BATCHES")) == "1",
 		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
 		// and vmmd carry them and the agent base image has help_status.
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
@@ -345,7 +348,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.JobPullRequest = s.sandboxJobPullRequest
 	h.JobSchedulesAllowed = s.agentStepsAllowed
 	h.JobFailureMail = s.sandboxJobFailureMail()
-	h.BrowserRunsAllowed = s.browserRunsAllowed
+	h.BrowserRunsAllowed = s.runsAllowed(browserRunsCapability)
+	h.DesktopRunsAllowed = s.runsAllowed(desktopRunsCapability)
 	h.BrowserRunCaller = s.browserRunCaller
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
