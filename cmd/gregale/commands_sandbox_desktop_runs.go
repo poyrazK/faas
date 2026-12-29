@@ -107,7 +107,7 @@ func cmdSandboxDesktopRun(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if _, err := uploadSandboxDesktopRunFiles(ctx, client, &req, f.files); err != nil {
+	if err := uploadSandboxDesktopRunFiles(ctx, client, &req, f.files); err != nil {
 		return printErr("Could not upload the run's files", err)
 	}
 	return startSandboxDesktopRun(ctx, client, sandboxID, req, f)

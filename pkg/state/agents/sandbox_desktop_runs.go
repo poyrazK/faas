@@ -234,7 +234,7 @@ func desktopRunParams(accountID, sessionID, key string, req api.SandboxDesktopRu
 		Recipe:         pgtype.Text{String: req.Recipe, Valid: req.Recipe != ""},
 		RecipeRevision: pgtype.Int4{Int32: int32(req.RecipeRevision), Valid: req.Recipe != ""}, //nolint:gosec // one per save
 		Replay:         req.Replay, SkipAnswer: req.SkipAnswer, FilesMode: pgtype.Text{String: req.FilesMode, Valid: req.FilesMode != ""},
-		InputFiles: inputFiles,
+		InputFiles:       inputFiles,
 		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)}, nil //nolint:gosec // a small limit
 }
 

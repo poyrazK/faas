@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -107,7 +106,7 @@ func cmdSandboxDesktopBatchCreate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if _, err := uploadSandboxDesktopRunFiles(ctx, client, &req.Run, f.files); err != nil {
+	if err := uploadSandboxDesktopRunFiles(ctx, client, &req.Run, f.files); err != nil {
 		return printErr("Could not upload the runs' files", err)
 	}
 	batch, err := client.CreateSandboxDesktopRunBatch(ctx, req)
@@ -208,14 +207,9 @@ func cmdSandboxDesktopScheduleSet(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	files, err := uploadSandboxDesktopRunFiles(ctx, client, &req.Run, f.files)
-	if err != nil {
+	if err := uploadSandboxDesktopRunFiles(ctx, client, &req.Run, f.files); err != nil {
 		return printErr("Could not upload the runs' files", err)
 	}
 	saved, err := client.PutSandboxDesktopRunSchedule(ctx, name, req)
-	if code := printSandboxBrowserScheduleResult(saved, err); code != 0 || files.ID == "" {
-		return code
-	}
-	_, _ = fmt.Fprintf(os.Stderr, "Its files are kept until %s; runs after that fail until you set the schedule again\n", files.ExpiresAt.UTC().Format(time.RFC3339))
-	return 0
+	return printSandboxBrowserScheduleResult(saved, err)
 }

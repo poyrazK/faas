@@ -7,6 +7,7 @@ package sandboxes
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -103,7 +104,17 @@ func (h *Handler) prepareDesktopRun(r *http.Request, store RunStore, acct state.
 		}
 	}
 	create := desktopRunSession(acct, *body)
-	return h.createAdmission(r, acct, &create)
+	admission, p := h.createAdmission(r, acct, &create)
+	if p != nil || body.SnapshotID == "" {
+		return admission, p
+	}
+	// Each use renews the files, so a schedule keeps its own while it runs,
+	// and a batch's waiting runs do not outlive theirs.
+	until := h.now().Add(time.Duration(api.SandboxSnapshotRetentionDays[acct.Plan.PlanIndex()]) * 24 * time.Hour)
+	if err := store.RetainSandboxSnapshot(r.Context(), acct.ID, body.SnapshotID, until); err != nil {
+		return agentstore.SandboxAdmission{}, h.problem(acct, "sandbox.run.files", err)
+	}
+	return admission, nil
 }
 
 // desktopRunSession is the session a one-call run opens: a desktop with

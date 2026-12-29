@@ -487,6 +487,10 @@ vmmd must run a release that has it: an older vmmd refuses the
 `desktop_run_files` action, and the run ends with `files_error`. Runs that
 were recorded before the switch keep no files, so a run may be mid-turn.
 
+The switch also lets a run start with files (`snapshot_id`, amendment 9). An
+older outboundd does not tell the model of them, so outboundd must have that
+release too.
+
 Check that:
 
 - a run told to save a file lists it in `files`, and
@@ -498,6 +502,25 @@ Check that:
 
 Off: `faas_sandbox_desktop_run_files: false`; new runs keep no files, and the
 kept ones can still be downloaded until they expire.
+
+### Batches and schedules of desktop runs
+
+`faas_sandbox_desktop_batches: true` (ADR-20261215080439 amendment 10) renders
+apid's `FAAS_SANDBOX_DESKTOP_BATCHES=1`, and only while
+`faas_sandbox_desktop_runs` is on. It serves `/v1/desktop-run-batches` and
+`/v1/desktop-run-schedules`, and has apid start their runs. Before the switch,
+every apid must run a release that has it: an older one would start a desktop
+row as a browser run, which fails. For the same reason, before rolling apid
+back past that release, turn the switch off and check that nothing is left to
+start:
+
+`SELECT count(*) FROM sandbox_browser_run_batch_items i JOIN sandbox_browser_run_batches b ON b.id = i.batch_id WHERE b.kind = 'desktop' AND i.state = 'waiting';`
+is 0, and so is
+`SELECT count(*) FROM sandbox_browser_run_schedules WHERE kind = 'desktop' AND next_at IS NOT NULL;`
+(pause or delete them first).
+
+To check the switch, run `TestSandboxDesktopRuns/batch_with_files`. Turning it
+off starts nothing more; runs that started go on.
 
 ## 8. Brokered credentials
 

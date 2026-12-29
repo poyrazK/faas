@@ -96,18 +96,18 @@ func localRunFile(local, name string, size int64) workspacearchive.File {
 }
 
 // uploadSandboxDesktopRunFiles sends args' files and points req at them.
-func uploadSandboxDesktopRunFiles(ctx context.Context, client *api.Client, req *api.SandboxDesktopOneCallRunRequest, args []string) (api.SandboxSnapshot, error) {
+func uploadSandboxDesktopRunFiles(ctx context.Context, client *api.Client, req *api.SandboxDesktopOneCallRunRequest, args []string) error {
 	if len(args) == 0 {
-		return api.SandboxSnapshot{}, nil
+		return nil
 	}
 	files, names, err := sandboxDesktopRunInputs(args)
 	if err != nil {
-		return api.SandboxSnapshot{}, err
+		return err
 	}
 	snap, err := sandboxrunfiles.Upload(ctx, client, files)
 	if err != nil {
-		return snap, err
+		return err
 	}
 	req.SnapshotID, req.Files = snap.ID, names
-	return snap, nil
+	return nil
 }

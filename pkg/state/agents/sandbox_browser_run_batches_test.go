@@ -167,3 +167,60 @@ func TestBrowserRunSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// adr: 20261215080439 amendment 10 — browser and desktop batches and schedules
+// share tables: each kind's reads, claims and deletes leave the other's alone,
+// and they share an account's schedule names.
+func TestRunBatchKinds(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	key := agents.BrowserRunKey{AccountID: account, ID: batchRunKeyID}
+	browser, desktop := []string{agents.RunKindBrowser}, []string{agents.RunKindDesktop}
+	id, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindDesktop, key, json.RawMessage(`{"goal":"Enter {{f}}"}`), json.RawMessage(`[{"f":"a"}]`), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BrowserRunBatches(ctx, account, agents.RunKindBrowser, id, "", 1); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("read as a browser batch: %v", err)
+	}
+	if _, err := s.CancelBrowserRunBatch(ctx, account, agents.RunKindBrowser, id); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("cancelled as a browser batch: %v", err)
+	}
+	if _, err := s.ClaimBrowserRunBatch(ctx, time.Minute, browser); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("claimed as a browser batch: %v", err)
+	}
+	if c, err := s.ClaimBrowserRunBatch(ctx, time.Minute, append(desktop, browser...)); err != nil || c.ID != id || c.Kind != agents.RunKindDesktop {
+		t.Errorf("claim = %+v, %v", c, err)
+	}
+
+	next := time.Now().Add(time.Hour)
+	sc := agents.BrowserRunSchedule{AccountID: account, Kind: agents.RunKindDesktop, Name: "daily", Cron: "0 9 * * *", Timezone: "UTC", NextAt: &next,
+		Request: json.RawMessage(`{"goal":"Export the leads"}`), Key: key}
+	if _, err := s.SaveBrowserRunSchedule(ctx, sc, 5); err != nil {
+		t.Fatal(err)
+	}
+	taken := sc
+	taken.Kind = agents.RunKindBrowser
+	if _, err := s.SaveBrowserRunSchedule(ctx, taken, 5); !errors.Is(err, agents.ErrRunScheduleKind) {
+		t.Errorf("a browser schedule took the name: %v", err)
+	}
+	if err := s.DeleteBrowserRunSchedule(ctx, account, agents.RunKindBrowser, "daily"); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("deleted as a browser schedule: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_run_schedules SET next_at = now(), try_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimBrowserRunSchedule(ctx, time.Minute, browser); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("claimed as a browser schedule: %v", err)
+	}
+	due, err := s.ClaimBrowserRunSchedule(ctx, time.Minute, desktop)
+	if err != nil || due.Kind != agents.RunKindDesktop {
+		t.Fatalf("due = %+v, %v", due, err)
+	}
+	if err := s.FireBrowserRunSchedule(ctx, due, next, "busy", 5); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.BrowserRunBatches(ctx, account, agents.RunKindDesktop, "", "daily", 5); err != nil || len(list) != 1 {
+		t.Errorf("the schedule's batches = %+v, %v", list, err)
+	}
+}

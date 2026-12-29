@@ -1395,22 +1395,28 @@ func (m *management) editSandboxFile(ctx context.Context, a editSandboxFileArgs)
 	return result, m.sandboxDataError(a.SandboxID, err)
 }
 
+// fileContent is a file given as text or as base64.
+func fileContent(text, encoded string) ([]byte, error) {
+	if encoded == "" {
+		return []byte(text), nil
+	}
+	if text != "" {
+		return nil, invalid("invalid_argument", "give content or content_base64, not both")
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, invalid("invalid_argument", "content_base64 must be standard base64")
+	}
+	return data, nil
+}
+
 func (m *management) writeSandboxFile(ctx context.Context, a writeSandboxFileArgs) (any, error) {
 	if err := validSandboxPath(a.Path); err != nil {
 		return nil, err
 	}
-	var data []byte
-	switch {
-	case a.Content != "" && a.ContentBase64 != "":
-		return nil, invalid("invalid_argument", "give content or content_base64, not both")
-	case a.ContentBase64 != "":
-		decoded, err := base64.StdEncoding.DecodeString(a.ContentBase64)
-		if err != nil {
-			return nil, invalid("invalid_argument", "content_base64 must be standard base64")
-		}
-		data = decoded
-	default:
-		data = []byte(a.Content)
+	data, err := fileContent(a.Content, a.ContentBase64)
+	if err != nil {
+		return nil, err
 	}
 	if len(data) > sandboxWriteMax {
 		return nil, invalid("invalid_argument", "a file written through MCP is at most 262144 bytes; write larger files from a command in the session")

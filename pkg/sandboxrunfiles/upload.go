@@ -19,6 +19,9 @@ import (
 // Upload saves files as a workspace snapshot and returns it. The same files
 // answer the snapshot of their first upload while it is kept.
 func Upload(ctx context.Context, client *api.Client, files []workspacearchive.File) (api.SandboxSnapshot, error) {
+	if len(files) == 0 {
+		return api.SandboxSnapshot{}, errors.New("no files to upload")
+	}
 	staged, err := os.CreateTemp("", "gregale-run-files-*")
 	if err != nil {
 		return api.SandboxSnapshot{}, err
