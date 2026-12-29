@@ -1,18 +1,16 @@
 package journeys
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 )
 
-// TestSandboxCredentialUses gives a session a private npm registry's token and
-// one AI integration (ADR-20261224200000 §4, §5). The journey's app is both the
-// registry and the model provider, so it needs no real token or provider key.
-// It skips where the switch is off.
+// TestSandboxCredentialUses gives a session an npm token and one AI
+// integration (ADR-20261224200000 §4, §5). The journey's app stands in for the
+// model provider, so it needs no real token or provider key. It skips where
+// the switch is off.
 func TestSandboxCredentialUses(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -23,7 +21,7 @@ func TestSandboxCredentialUses(t *testing.T) {
 	s := newStory(t)
 	s.step("ai_access_tokens_enabled", func(t *testing.T) { featureEnabled(t, tg, "ai-access-tokens") })
 	s.step("deploy_app", j.ai.deployApp)
-	s.check("npm_token_goes_with_reads_only", j.npm)
+	s.check("npm_works_through_the_broker", j.npm)
 	s.check("model_call_needs_no_key_in_the_sandbox", j.model)
 }
 
@@ -51,19 +49,21 @@ func (j *sandboxUsesJourney) open(t *testing.T, credential map[string]any) (id, 
 	return id, j.waitReady(t, id)
 }
 
+// npm reads a public package through the broker with a made-up token, which
+// the registry ignores there. That the token goes with reads only is
+// TestMetalAgentEgressGatewayCredentialUses's to prove: the journey's own app
+// cannot be the registry, since a sandbox's calls to Gregale apps stay on the
+// node and are not brokered.
 func (j *sandboxUsesJourney) npm(t *testing.T) {
 	value := "npm_" + randomHex(t, 36)
 	j.tg.addSensitive(value)
-	id, token := j.open(t, map[string]any{"use": "npm", "hosts": []string{strings.TrimPrefix(j.ai.provider, "https://")}, "value": value})
-	registry := j.ai.provider + "/npm/"
-	sum := sha256.Sum256([]byte("Bearer " + value))
-	out := j.run(t, id, token, "user", "npm view @e2e/private description --@e2e:registry="+registry)
-	if out.ExitCode != 0 || !strings.Contains(out.Stdout, hex.EncodeToString(sum[:])) {
-		t.Errorf("npm view = exit %d, %s %s; want the package, read with the token", out.ExitCode, tail(out.Stdout, 300), j.tg.redact(tail(out.Stderr, 500)))
+	id, token := j.open(t, map[string]any{"use": "npm", "value": value})
+	if out := j.run(t, id, token, "user", "curl -sv -o /dev/null --max-time 30 https://registry.npmjs.org/ 2>&1 | grep -i 'issuer:'"); !strings.Contains(out.Stdout, "Gregale sandbox egress") {
+		t.Errorf("the registry's TLS is not brokered: %s", tail(out.Stdout, 300))
 	}
-	out = j.run(t, id, token, "user", "curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -X PUT --data '{}' "+registry+"@e2e%2fprivate")
-	if got := strings.TrimSpace(out.Stdout); got != "401" {
-		t.Errorf("a publish = %s, want 401: it goes out without the token", got)
+	out := j.run(t, id, token, "user", "npm view is-number@7.0.0 version")
+	if out.ExitCode != 0 || strings.TrimSpace(out.Stdout) != "7.0.0" {
+		t.Errorf("npm view = exit %d, %s %s", out.ExitCode, tail(out.Stdout, 300), j.tg.redact(tail(out.Stderr, 500)))
 	}
 	if out := j.run(t, id, token, "user", "env; cat ~/.npmrc 2>/dev/null; true"); strings.Contains(out.Stdout, value) {
 		t.Error("the sandbox holds the npm token")
@@ -81,8 +81,10 @@ func (j *sandboxUsesJourney) model(t *testing.T) {
 		t.Helper()
 		out := j.run(t, id, token, "user", `curl -sS --max-time 60 -w '\n%{http_code}' -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' `+
 			`--data '{"model":"`+aiProbeModel+`","messages":[{"role":"user","content":"ping"}],"max_tokens":100}' "`+base+`/chat/completions"`)
-		body, status, _ := strings.Cut(strings.TrimSpace(out.Stdout), "\n")
-		return status, body + tail(out.Stderr, 300)
+		// The status is the last line; a problem's body ends with a newline.
+		answer := strings.TrimSpace(out.Stdout)
+		at := strings.LastIndex(answer, "\n") + 1
+		return answer[at:], answer[:at] + tail(out.Stderr, 300)
 	}
 	// A new integration takes a moment to reach the gateway.
 	var status, body string
