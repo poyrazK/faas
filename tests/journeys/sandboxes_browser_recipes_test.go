@@ -134,7 +134,7 @@ type browserRecipeView struct {
 
 func (j *browserRecipesJourney) saveRun(t *testing.T, run browserRunView, inputs map[string]string, extra ...string) browserRecipeView {
 	t.Helper()
-	args := []string{"sandbox", "browser", "recipes", "save", j.name, run.SandboxID, run.ID,
+	args := []string{"sandbox", "browser", "recipes", "create", j.name, run.SandboxID, run.ID,
 		"--input", "item=" + inputs["item"], "--input", "quantity=" + inputs["quantity"]}
 	res := j.tg.run(t, time.Minute, append(args, extra...)...)
 	if strings.Contains(res.problem(), "browser_recipe_unavailable") {
