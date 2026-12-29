@@ -641,7 +641,13 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-volumes/{id}/versions":  true,
 	"PATCH /v1/sandbox-volumes/{id}":          true,
 	"DELETE /v1/sandbox-volumes/{id}":         true,
-	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261228053000, dark behind FAAS_SANDBOX_VOLUME_FILES.
+	"POST /v1/sandbox-volumes/{id}/rollback":           true,
+	"GET /v1/sandbox-volumes/{id}/files:list":          true,
+	"GET /v1/sandbox-volumes/{id}/files":               true,
+	"PUT /v1/sandbox-volumes/{id}/files":               true,
+	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,
 	"GET /v1/sandbox-tools":                             true,

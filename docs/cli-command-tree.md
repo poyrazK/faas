@@ -947,6 +947,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-tools price` | `gregale sandbox tool price set` |
 | `gregale sandbox-tools spend-cap-delete` | `gregale sandbox tool spend-cap delete` |
 | `gregale sandbox-tools spend-cap-set` | `gregale sandbox tool spend-cap set` |
+| `gregale sandbox-volumes download` | `gregale sandbox volume file download` |
+| `gregale sandbox-volumes files` | `gregale sandbox volume file list` |
+| `gregale sandbox-volumes upload` | `gregale sandbox volume file upload` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |

@@ -68,6 +68,25 @@ func (q *Queries) AbandonSandboxNamedVolumeVersion(ctx context.Context, db DBTX,
 	return result.RowsAffected(), nil
 }
 
+const abandonSandboxVolumeUpload = `-- name: AbandonSandboxVolumeUpload :one
+WITH ended AS (
+  UPDATE sandbox_volume_uploads SET state='failed', error='the upload did not finish', updated_at=now()
+   WHERE id=$1::text::uuid AND state='receiving'
+  RETURNING id
+)
+SELECT (NOT EXISTS (SELECT 1 FROM ended))::boolean AS received
+ FROM sandbox_volume_uploads u WHERE u.id=$1::text::uuid
+`
+
+// An upload still receiving fails, so its bytes may go. received: agentd has
+// it. A row lock orders it with the transaction that receives it.
+func (q *Queries) AbandonSandboxVolumeUpload(ctx context.Context, db DBTX, id string) (bool, error) {
+	row := db.QueryRow(ctx, abandonSandboxVolumeUpload, id)
+	var received bool
+	err := row.Scan(&received)
+	return received, err
+}
+
 const acceptAgentA2AOutbound = `-- name: AcceptAgentA2AOutbound :one
 UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz, recipient_call = $2,
  recipient_issued_at = $1, a2a_remote_state = $3, a2a_poll_at = $4::timestamptz,
@@ -5782,6 +5801,24 @@ func (q *Queries) ApplyPromptFix(ctx context.Context, db DBTX, arg ApplyPromptFi
 	return err
 }
 
+const applySandboxVolumeUploads = `-- name: ApplySandboxVolumeUploads :execrows
+UPDATE sandbox_volume_uploads SET state='applied', version_id=$1::text::uuid, claimed_until=NULL, updated_at=now()
+ WHERE id=ANY($2::text[]::uuid[]) AND state='pending'
+`
+
+type ApplySandboxVolumeUploadsParams struct {
+	VersionID string
+	Ids       []string
+}
+
+func (q *Queries) ApplySandboxVolumeUploads(ctx context.Context, db DBTX, arg ApplySandboxVolumeUploadsParams) (int64, error) {
+	result, err := db.Exec(ctx, applySandboxVolumeUploads, arg.VersionID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const approveAgentA2ARemoteFirst = `-- name: ApproveAgentA2ARemoteFirst :exec
 UPDATE agent_a2a_remotes SET first_approved_at = coalesce(first_approved_at, $2::timestamptz) WHERE id = $1
 `
@@ -6638,6 +6675,27 @@ func (q *Queries) CancelSandboxJob(ctx context.Context, db DBTX, arg CancelSandb
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const cancelSandboxNamedVolumeRollback = `-- name: CancelSandboxNamedVolumeRollback :execrows
+UPDATE sandbox_named_volumes SET copy_from_version_id=NULL, updated_at=now()
+ WHERE id=$1::text::uuid AND copy_from_version_id=$2::text::uuid
+   AND latest_version_id IS NOT NULL AND deleted_at IS NULL
+`
+
+type CancelSandboxNamedVolumeRollbackParams struct {
+	VolumeID        string
+	SourceVersionID string
+}
+
+// The version a volume was to be rolled back to cannot be read: the volume
+// keeps its newest.
+func (q *Queries) CancelSandboxNamedVolumeRollback(ctx context.Context, db DBTX, arg CancelSandboxNamedVolumeRollbackParams) (int64, error) {
+	result, err := db.Exec(ctx, cancelSandboxNamedVolumeRollback, arg.VolumeID, arg.SourceVersionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const cancelSandboxSessionPause = `-- name: CancelSandboxSessionPause :execrows
@@ -9159,6 +9217,113 @@ func (q *Queries) ClaimSandboxToolVersion(ctx context.Context, db DBTX, arg Clai
 	return i, err
 }
 
+const claimSandboxVolumeForUploads = `-- name: ClaimSandboxVolumeForUploads :one
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+ FROM sandbox_named_volumes v
+ WHERE v.deleted_at IS NULL AND v.writer_session_id IS NULL AND v.copy_from_version_id IS NULL
+   AND EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')
+   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending'
+     AND (u.claimed_until > now() OR u.retry_at > now()))
+   AND (SELECT count(DISTINCT held.volume_id) FROM sandbox_volume_uploads held
+     WHERE held.account_id=v.account_id AND held.state='pending' AND held.claimed_until > now()) < $1::integer
+ ORDER BY (SELECT min(u.seq) FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')
+ LIMIT 1 FOR UPDATE OF v SKIP LOCKED
+`
+
+type ClaimSandboxVolumeForUploadsRow struct {
+	VolumeID        string
+	AccountID       string
+	SizeGb          int32
+	NodeID          string
+	LatestVersionID string
+}
+
+// The volume that waited longest for its uploads to be written, unless a
+// replica holds them, or they wait after a try, or its account has
+// account_writers volumes written now. The caller claims its uploads next.
+func (q *Queries) ClaimSandboxVolumeForUploads(ctx context.Context, db DBTX, accountWriters int32) (ClaimSandboxVolumeForUploadsRow, error) {
+	row := db.QueryRow(ctx, claimSandboxVolumeForUploads, accountWriters)
+	var i ClaimSandboxVolumeForUploadsRow
+	err := row.Scan(
+		&i.VolumeID,
+		&i.AccountID,
+		&i.SizeGb,
+		&i.NodeID,
+		&i.LatestVersionID,
+	)
+	return i, err
+}
+
+const claimSandboxVolumeUploads = `-- name: ClaimSandboxVolumeUploads :many
+WITH next AS (
+  SELECT u.id, sum(u.size_bytes) OVER (ORDER BY u.seq) AS bytes FROM sandbox_volume_uploads u
+   WHERE u.volume_id=$4::text::uuid AND u.state='pending'
+   ORDER BY u.seq LIMIT (SELECT CASE WHEN o.attempts >= $5::integer THEN 1 ELSE $6::integer END
+     FROM sandbox_volume_uploads o WHERE o.volume_id=$4::text::uuid AND o.state='pending' ORDER BY o.seq LIMIT 1)
+)
+UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => $1::double precision), retry_at=NULL,
+  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, $2::text::uuid), updated_at=now()
+ FROM next WHERE u.id=next.id AND next.bytes <= $3::bigint
+RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq
+`
+
+type ClaimSandboxVolumeUploadsParams struct {
+	LeaseSeconds float64
+	VersionID    string
+	MaxBytes     int64
+	VolumeID     string
+	BatchTries   int32
+	MaxFiles     int32
+}
+
+type ClaimSandboxVolumeUploadsRow struct {
+	ID        string
+	Path      string
+	Mode      int32
+	SizeBytes int64
+	Sha256    string
+	Attempts  int32
+	Seq       pgtype.Int8
+}
+
+// The volume's oldest pending uploads that fit one version, or the oldest
+// alone once it was tried batch_tries times.
+func (q *Queries) ClaimSandboxVolumeUploads(ctx context.Context, db DBTX, arg ClaimSandboxVolumeUploadsParams) ([]ClaimSandboxVolumeUploadsRow, error) {
+	rows, err := db.Query(ctx, claimSandboxVolumeUploads,
+		arg.LeaseSeconds,
+		arg.VersionID,
+		arg.MaxBytes,
+		arg.VolumeID,
+		arg.BatchTries,
+		arg.MaxFiles,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimSandboxVolumeUploadsRow{}
+	for rows.Next() {
+		var i ClaimSandboxVolumeUploadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.Mode,
+			&i.SizeBytes,
+			&i.Sha256,
+			&i.Attempts,
+			&i.Seq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimSandboxWorkflowStage = `-- name: ClaimSandboxWorkflowStage :one
 WITH candidate AS (
  SELECT s.event_name,s.account_id,(r.id IS NULL OR a.id IS NULL OR e.id IS NOT NULL)::boolean AS stopped,
@@ -11097,6 +11262,19 @@ func (q *Queries) CountSandboxTools(ctx context.Context, db DBTX, accountID stri
 	return column_1, err
 }
 
+const countSandboxVolumeUploads = `-- name: CountSandboxVolumeUploads :one
+SELECT count(*)::bigint FROM sandbox_volume_uploads
+ WHERE volume_id=$1::text::uuid AND state IN ('receiving', 'pending')
+`
+
+// A volume's uploads not yet in a version.
+func (q *Queries) CountSandboxVolumeUploads(ctx context.Context, db DBTX, volumeID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxVolumeUploads, volumeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countWaitingBrowserRunItems = `-- name: CountWaitingBrowserRunItems :one
 SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
  WHERE b.account_id = $1::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting'
@@ -12602,6 +12780,18 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 
 func (q *Queries) DeleteSandboxVolume(ctx context.Context, db DBTX, sessionID string) (int64, error) {
 	result, err := db.Exec(ctx, deleteSandboxVolume, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxVolumeUpload = `-- name: DeleteSandboxVolumeUpload :execrows
+DELETE FROM sandbox_volume_uploads WHERE id=$1::text::uuid AND state <> 'pending'
+`
+
+func (q *Queries) DeleteSandboxVolumeUpload(ctx context.Context, db DBTX, id string) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxVolumeUpload, id)
 	if err != nil {
 		return 0, err
 	}
@@ -14137,6 +14327,58 @@ func (q *Queries) ExpiredSandboxScreenshots(ctx context.Context, db DBTX, arg Ex
 	return items, nil
 }
 
+const expiredSandboxVolumeUploads = `-- name: ExpiredSandboxVolumeUploads :many
+SELECT u.id::text AS id, u.account_id::text AS account_id, u.volume_id::text AS volume_id,
+  ARRAY(SELECT t.id::text FROM unnest(u.tried_version_ids) AS t(id)
+    WHERE NOT EXISTS (SELECT 1 FROM sandbox_named_volume_versions x WHERE x.id=t.id))::text[] AS unrecorded_version_ids
+ FROM sandbox_volume_uploads u JOIN sandbox_named_volumes v ON v.id=u.volume_id
+ WHERE u.state IN ('applied', 'failed') AND u.updated_at < now() - make_interval(hours => $1::integer)
+    OR u.state='receiving' AND u.updated_at < now() - interval '1 hour'
+    OR v.deleted_at IS NOT NULL AND (u.claimed_until IS NULL OR u.claimed_until < now())
+ ORDER BY u.updated_at LIMIT $2::integer
+`
+
+type ExpiredSandboxVolumeUploadsParams struct {
+	KeepHours int32
+	MaxRows   int32
+}
+
+type ExpiredSandboxVolumeUploadsRow struct {
+	ID                   string
+	AccountID            string
+	VolumeID             string
+	UnrecordedVersionIds []string
+}
+
+// Uploads whose bytes and row go: final for keep_hours, never finished
+// within the hour, or of a deleted volume no node may still be writing.
+// unrecorded_version_ids are versions they were tried in and that were never
+// the volume's.
+func (q *Queries) ExpiredSandboxVolumeUploads(ctx context.Context, db DBTX, arg ExpiredSandboxVolumeUploadsParams) ([]ExpiredSandboxVolumeUploadsRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxVolumeUploads, arg.KeepHours, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxVolumeUploadsRow{}
+	for rows.Next() {
+		var i ExpiredSandboxVolumeUploadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.VolumeID,
+			&i.UnrecordedVersionIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const extendAgentLock = `-- name: ExtendAgentLock :one
 UPDATE agent_resource_locks SET expires_at=$2 WHERE id=$1 AND state='held'
  AND expires_at > clock_timestamp() RETURNING id, ticket, account_id, org_id, resource, app_id, app_slug, endpoint_id, thread_id, tool_call_id, issued_at, issuer_org, issuer_account, issuer_revision, ttl_seconds, state, created_at, wait_until, granted_at, expires_at, closed_at, registered, next_attempt_at
@@ -14485,6 +14727,24 @@ UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_volume_unavaila
 // upload may take.
 func (q *Queries) FailSandboxForksWithoutVolumes(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, failSandboxForksWithoutVolumes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failSandboxVolumeUpload = `-- name: FailSandboxVolumeUpload :execrows
+UPDATE sandbox_volume_uploads SET state='failed', error=$1::text, claimed_until=NULL, updated_at=now()
+ WHERE id=$2::text::uuid AND state='pending'
+`
+
+type FailSandboxVolumeUploadParams struct {
+	Error string
+	ID    string
+}
+
+func (q *Queries) FailSandboxVolumeUpload(ctx context.Context, db DBTX, arg FailSandboxVolumeUploadParams) (int64, error) {
+	result, err := db.Exec(ctx, failSandboxVolumeUpload, arg.Error, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -15786,18 +16046,20 @@ func (q *Queries) FinishSandboxJobWait(ctx context.Context, db DBTX, arg FinishS
 
 const finishSandboxNamedVolumeCopy = `-- name: FinishSandboxNamedVolumeCopy :one
 WITH pending AS (
-  SELECT v.id, v.account_id FROM sandbox_named_volumes v
+  SELECT v.id, v.account_id, v.latest_version_id FROM sandbox_named_volumes v
    WHERE v.id=$2::text::uuid AND v.copy_from_version_id=$3::text::uuid
      AND v.deleted_at IS NULL
 ), version AS (
   INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks, stored_at)
-  SELECT $1::text::uuid, p.id, p.account_id, $4::text, 'copy', 'stored',
+  SELECT $1::text::uuid, p.id, p.account_id, $4::text,
+    CASE WHEN p.latest_version_id IS NULL THEN 'copy' ELSE 'rollback' END, 'stored',
     $5::bigint, $6::integer, now()
   FROM pending p
   ON CONFLICT (id) DO NOTHING
   RETURNING volume_id
 )
-UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, copy_from_version_id=NULL, updated_at=now()
+UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, copy_from_version_id=NULL,
+  unsaved_writes=false, updated_at=now()
  FROM version x WHERE v.id=x.volume_id
 RETURNING v.id::text AS id
 `
@@ -15811,7 +16073,8 @@ type FinishSandboxNamedVolumeCopyParams struct {
 	DataChunks      int32
 }
 
-// agentd stored the copied manifest as the volume's first version.
+// agentd stored the copied manifest as the volume's newest version: its
+// first, or a rollback to one of its own (ADR-20261228053000 §1).
 func (q *Queries) FinishSandboxNamedVolumeCopy(ctx context.Context, db DBTX, arg FinishSandboxNamedVolumeCopyParams) (string, error) {
 	row := db.QueryRow(ctx, finishSandboxNamedVolumeCopy,
 		arg.VersionID,
@@ -18910,6 +19173,52 @@ func (q *Queries) GetSandboxToolStatement(ctx context.Context, db DBTX, arg GetS
 		&i.TotalMillicents,
 		&i.HandoffInvoiceID,
 		&i.FinalizedAt,
+	)
+	return i, err
+}
+
+const getSandboxVolumeUpload = `-- name: GetSandboxVolumeUpload :one
+SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.path, u.mode, u.size_bytes, u.sha256, u.state,
+  coalesce(u.version_id::text, '')::text AS version_id, u.error, u.created_at, u.updated_at
+ FROM sandbox_volume_uploads u
+ WHERE u.id=$1::text::uuid AND u.volume_id=$2::text::uuid AND u.account_id=$3::text::uuid
+`
+
+type GetSandboxVolumeUploadParams struct {
+	ID        string
+	VolumeID  string
+	AccountID string
+}
+
+type GetSandboxVolumeUploadRow struct {
+	ID        string
+	VolumeID  string
+	Path      string
+	Mode      int32
+	SizeBytes int64
+	Sha256    string
+	State     string
+	VersionID string
+	Error     string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetSandboxVolumeUpload(ctx context.Context, db DBTX, arg GetSandboxVolumeUploadParams) (GetSandboxVolumeUploadRow, error) {
+	row := db.QueryRow(ctx, getSandboxVolumeUpload, arg.ID, arg.VolumeID, arg.AccountID)
+	var i GetSandboxVolumeUploadRow
+	err := row.Scan(
+		&i.ID,
+		&i.VolumeID,
+		&i.Path,
+		&i.Mode,
+		&i.SizeBytes,
+		&i.Sha256,
+		&i.State,
+		&i.VersionID,
+		&i.Error,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -23910,6 +24219,31 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const insertSandboxVolumeUpload = `-- name: InsertSandboxVolumeUpload :one
+INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::integer)
+RETURNING id::text AS id
+`
+
+type InsertSandboxVolumeUploadParams struct {
+	AccountID string
+	VolumeID  string
+	Path      string
+	Mode      int32
+}
+
+func (q *Queries) InsertSandboxVolumeUpload(ctx context.Context, db DBTX, arg InsertSandboxVolumeUploadParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxVolumeUpload,
+		arg.AccountID,
+		arg.VolumeID,
+		arg.Path,
+		arg.Mode,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSettledAgentVersion = `-- name: InsertSettledAgentVersion :exec
 INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,started_at,finished_at)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::integer,
@@ -28818,6 +29152,7 @@ const listSandboxNamedVolumes = `-- name: ListSandboxNamedVolumes :many
 SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
   coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
   coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
+  (SELECT count(*) FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')::bigint AS pending_uploads,
   coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
   coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
   (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
@@ -28847,6 +29182,7 @@ type ListSandboxNamedVolumesRow struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	CopyFromVersionID  string
+	PendingUploads     int64
 	LatestVersionID    string
 	LatestVersionAt    pgtype.Timestamptz
 	LatestVersionBytes int64
@@ -28877,6 +29213,7 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CopyFromVersionID,
+			&i.PendingUploads,
 			&i.LatestVersionID,
 			&i.LatestVersionAt,
 			&i.LatestVersionBytes,
@@ -31900,7 +32237,8 @@ func (q *Queries) LockSandboxJobWorkflow(ctx context.Context, db DBTX, arg LockS
 const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
-  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
+  v.unsaved_writes
  FROM sandbox_named_volumes v
  WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
    AND (v.name=$2::text OR v.id::text=$2::text)
@@ -31918,6 +32256,7 @@ type LockSandboxNamedVolumeRow struct {
 	WriterSessionID   string
 	LatestVersionID   string
 	CopyFromVersionID string
+	UnsavedWrites     bool
 }
 
 // A live named volume locked for an attach, a grow or a delete.
@@ -31930,6 +32269,7 @@ func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockS
 		&i.WriterSessionID,
 		&i.LatestVersionID,
 		&i.CopyFromVersionID,
+		&i.UnsavedWrites,
 	)
 	return i, err
 }
@@ -31997,6 +32337,16 @@ func (q *Queries) LockSandboxTool(ctx context.Context, db DBTX, arg LockSandboxT
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockSandboxVolumeUploadClaims = `-- name: LockSandboxVolumeUploadClaims :exec
+SELECT pg_advisory_xact_lock(hashtext('sandbox_volume_upload_claims')::bigint)
+`
+
+// Claims take turns, so each sees what the one before it holds.
+func (q *Queries) LockSandboxVolumeUploadClaims(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, lockSandboxVolumeUploadClaims)
+	return err
 }
 
 const lockWaitingPromptFixReplay = `-- name: LockWaitingPromptFixReplay :one
@@ -33471,6 +33821,17 @@ func (q *Queries) NotifySandboxSessionRequest(ctx context.Context, db DBTX, sess
 	return err
 }
 
+const notifySandboxVolumeWork = `-- name: NotifySandboxVolumeWork :exec
+SELECT pg_notify('sandbox_session_claimable', '')
+`
+
+// A volume has a copy, a rollback or uploads for agentd: the claimable
+// channel wakes the loop that does them.
+func (q *Queries) NotifySandboxVolumeWork(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, notifySandboxVolumeWork)
+	return err
+}
+
 const objectImportBatchActions = `-- name: ObjectImportBatchActions :many
 SELECT a.id,a.state,a.exit_code,a.output FROM sandbox_actions a
  WHERE a.id=ANY($1::uuid[]) AND a.session_id=$2 AND a.account_id=$3
@@ -34165,8 +34526,11 @@ func (q *Queries) PendingSandboxJobGroup(ctx context.Context, db DBTX, arg Pendi
 
 const pendingSandboxNamedVolumeCopies = `-- name: PendingSandboxNamedVolumeCopies :many
 SELECT v.id::text AS volume_id, v.account_id::text AS account_id, x.id::text AS source_version_id,
-  x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks
+  x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce(l.stored_at, v.created_at)::timestamptz AS latest_stored_at
  FROM sandbox_named_volumes v JOIN sandbox_named_volume_versions x ON x.id=v.copy_from_version_id
+  LEFT JOIN sandbox_named_volume_versions l ON l.id=v.latest_version_id
  WHERE v.deleted_at IS NULL AND x.state='stored'
  ORDER BY v.created_at LIMIT $1::integer
 `
@@ -34179,6 +34543,8 @@ type PendingSandboxNamedVolumeCopiesRow struct {
 	SourceNodeID    string
 	SizeBytes       int64
 	DataChunks      int32
+	LatestVersionID string
+	LatestStoredAt  pgtype.Timestamptz
 }
 
 // Live volumes whose copy of another volume's version is not yet stored.
@@ -34199,6 +34565,8 @@ func (q *Queries) PendingSandboxNamedVolumeCopies(ctx context.Context, db DBTX, 
 			&i.SourceNodeID,
 			&i.SizeBytes,
 			&i.DataChunks,
+			&i.LatestVersionID,
+			&i.LatestStoredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -34568,6 +34936,15 @@ func (q *Queries) PruneSandboxToolCalls(ctx context.Context, db DBTX, retentionD
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const purgeSandboxVolumeUpload = `-- name: PurgeSandboxVolumeUpload :exec
+DELETE FROM sandbox_volume_uploads WHERE id=$1::text::uuid
+`
+
+func (q *Queries) PurgeSandboxVolumeUpload(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, purgeSandboxVolumeUpload, id)
+	return err
 }
 
 const putAgentCustomerSettings = `-- name: PutAgentCustomerSettings :one
@@ -35421,6 +35798,26 @@ func (q *Queries) ReadyAgentMissionDependents(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
+const receivedSandboxVolumeUpload = `-- name: ReceivedSandboxVolumeUpload :execrows
+UPDATE sandbox_volume_uploads SET state='pending', size_bytes=$1::bigint, sha256=$2::text, updated_at=now()
+ WHERE id=$3::text::uuid AND state='receiving'
+`
+
+type ReceivedSandboxVolumeUploadParams struct {
+	SizeBytes int64
+	Sha256    string
+	ID        string
+}
+
+// apid stored the upload's bytes.
+func (q *Queries) ReceivedSandboxVolumeUpload(ctx context.Context, db DBTX, arg ReceivedSandboxVolumeUploadParams) (int64, error) {
+	result, err := db.Exec(ctx, receivedSandboxVolumeUpload, arg.SizeBytes, arg.Sha256, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recentAgentRunMemories = `-- name: RecentAgentRunMemories :many
 SELECT m.body FROM agent_runs r JOIN agent_run_memories m ON m.agent_id=r.agent_id AND m.account_id=r.account_id
   AND m.tenant_id IS NOT DISTINCT FROM r.tenant_id
@@ -36099,7 +36496,7 @@ UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, node_id=$2:
   -- it; a final one ends the writer, and with it any request.
   version_requested_at=CASE WHEN $3::boolean THEN NULL
     WHEN v.version_requested_at <= $4::timestamptz THEN NULL ELSE v.version_requested_at END,
-  updated_at=now()
+  unsaved_writes=false, updated_at=now()
  FROM version x WHERE v.id=x.volume_id
 RETURNING v.id::text AS id, (SELECT h.prev_node FROM holder h)::text AS previous_node_id
 `
@@ -36708,6 +37105,50 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 	return recorded, err
 }
 
+const recordSandboxVolumeUploadVersion = `-- name: RecordSandboxVolumeUploadVersion :execrows
+WITH held AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v
+   WHERE v.id=$1::text::uuid AND v.deleted_at IS NULL AND v.writer_session_id IS NULL
+     AND v.copy_from_version_id IS NULL AND coalesce(v.latest_version_id::text, '')=$2::text
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks,
+    uploaded_bytes, stored_at)
+  SELECT $3::text::uuid, h.id, h.account_id, $4::text, 'upload', 'stored',
+    $5::bigint, $6::integer, $7::bigint, now()
+   FROM held h
+  RETURNING id, volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=x.id, updated_at=now() FROM version x WHERE v.id=x.volume_id
+`
+
+type RecordSandboxVolumeUploadVersionParams struct {
+	VolumeID      string
+	BaseVersionID string
+	VersionID     string
+	NodeID        string
+	SizeBytes     int64
+	DataChunks    int32
+	UploadedBytes int64
+}
+
+// The version the uploads were written into, taken from base, is the
+// volume's newest. No row: the volume moved on meanwhile.
+func (q *Queries) RecordSandboxVolumeUploadVersion(ctx context.Context, db DBTX, arg RecordSandboxVolumeUploadVersionParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxVolumeUploadVersion,
+		arg.VolumeID,
+		arg.BaseVersionID,
+		arg.VersionID,
+		arg.NodeID,
+		arg.SizeBytes,
+		arg.DataChunks,
+		arg.UploadedBytes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const redactAgentMissionTaskMessage = `-- name: RedactAgentMissionTaskMessage :one
 UPDATE agent_mission_task_messages SET body = '', redacted_at = coalesce(redacted_at, $1::timestamptz),
  redacted_by = CASE WHEN redacted_at IS NULL THEN $2 ELSE redacted_by END
@@ -37092,7 +37533,9 @@ func (q *Queries) ReleaseBrowserRunBatch(ctx context.Context, db DBTX, arg Relea
 }
 
 const releaseEndedSandboxNamedVolumeWriters = `-- name: ReleaseEndedSandboxNamedVolumeWriters :many
-UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now(),
+  unsaved_writes=v.unsaved_writes OR s.node_id IS NOT NULL OR EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a
+    WHERE a.session_id=s.id AND a.volume_id=v.id AND a.pause_version_missing_at IS NOT NULL)
   FROM sandbox_sessions s
  WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
 RETURNING v.id::text AS id, v.account_id::text AS account_id
@@ -37105,7 +37548,9 @@ type ReleaseEndedSandboxNamedVolumeWritersRow struct {
 
 // A writer that ended without a final version (its node was lost, or the
 // backup failed) gives the lease up after a minute; the next writer starts
-// from the newest stored version.
+// from the newest stored version, or on the same node from its copy. That one
+// has writes no version has when the writer had a VM (a pause clears node_id)
+// or its pause stored no version (ADR-20261228053000 §3).
 func (q *Queries) ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context, db DBTX) ([]ReleaseEndedSandboxNamedVolumeWritersRow, error) {
 	rows, err := db.Query(ctx, releaseEndedSandboxNamedVolumeWriters)
 	if err != nil {
@@ -39104,6 +39549,52 @@ func (q *Queries) RetrySandboxJobPullRequestRun(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const retrySandboxVolumeUploads = `-- name: RetrySandboxVolumeUploads :exec
+WITH ended AS (
+  SELECT u.id, u.attempts >= $3::integer
+      OR u.created_at < now() - make_interval(secs => $4::double precision) AS final
+   FROM sandbox_volume_uploads u
+  WHERE u.volume_id=$5::text::uuid AND u.state='pending'
+    AND (u.id=ANY($6::text[]::uuid[]) AND u.tried_version_ids[cardinality(u.tried_version_ids)]=$7::text::uuid
+      OR u.created_at < now() - make_interval(secs => $4::double precision)
+        AND (u.claimed_until IS NULL OR u.claimed_until < now()))
+)
+UPDATE sandbox_volume_uploads u SET
+  state=CASE WHEN e.final THEN 'failed' ELSE u.state END,
+  error=CASE WHEN e.final THEN $1::text ELSE '' END,
+  claimed_until=NULL,
+  retry_at=CASE WHEN e.final THEN NULL ELSE now() + make_interval(secs => $2::double precision) END,
+  updated_at=now()
+ FROM ended e WHERE u.id=e.id AND u.state='pending'
+`
+
+type RetrySandboxVolumeUploadsParams struct {
+	Error         string
+	RetrySeconds  float64
+	MaxAttempts   int32
+	GiveUpSeconds float64
+	VolumeID      string
+	Ids           []string
+	VersionID     string
+}
+
+// The node could not write them now: they wait retry_seconds, and fail
+// after max_attempts. Not those another replica claimed since. The volume's
+// uploads begun give_up_seconds ago fail too, unless they are held: its
+// owner waits for them to write the volume.
+func (q *Queries) RetrySandboxVolumeUploads(ctx context.Context, db DBTX, arg RetrySandboxVolumeUploadsParams) error {
+	_, err := db.Exec(ctx, retrySandboxVolumeUploads,
+		arg.Error,
+		arg.RetrySeconds,
+		arg.MaxAttempts,
+		arg.GiveUpSeconds,
+		arg.VolumeID,
+		arg.Ids,
+		arg.VersionID,
+	)
+	return err
+}
+
 const returnExpiredResumingSandboxSessions = `-- name: ReturnExpiredResumingSandboxSessions :execrows
 UPDATE sandbox_sessions SET state='paused', resume_requested_at=coalesce(resume_requested_at, now()),
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
@@ -39342,6 +39833,24 @@ func (q *Queries) RevokeSandboxToolGrant(ctx context.Context, db DBTX, arg Revok
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const rollbackSandboxNamedVolume = `-- name: RollbackSandboxNamedVolume :exec
+UPDATE sandbox_named_volumes SET copy_from_version_id=$1::text::uuid, updated_at=now()
+ WHERE id=$2::text::uuid
+`
+
+type RollbackSandboxNamedVolumeParams struct {
+	VersionID string
+	VolumeID  string
+}
+
+// Rolls a volume no session writes back to one of its stored versions
+// (ADR-20261228053000 §1): agentd stores that version again as the newest, as
+// it fills a new volume's copy, and no session attaches the volume until then.
+func (q *Queries) RollbackSandboxNamedVolume(ctx context.Context, db DBTX, arg RollbackSandboxNamedVolumeParams) error {
+	_, err := db.Exec(ctx, rollbackSandboxNamedVolume, arg.VersionID, arg.VolumeID)
+	return err
 }
 
 const runCapabilityPolicy = `-- name: RunCapabilityPolicy :one
@@ -40639,6 +41148,20 @@ func (q *Queries) SandboxJobWaitPositions(ctx context.Context, db DBTX, accountI
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxNamedVolumeUploading = `-- name: SandboxNamedVolumeUploading :one
+SELECT EXISTS (SELECT 1 FROM sandbox_volume_uploads WHERE volume_id=$1::text::uuid AND state='pending')::boolean
+`
+
+// Whether files wait to be written into the volume. Asked once its row is
+// locked, by a statement of its own: the one that waited for the lock still
+// sees the uploads as they were before it.
+func (q *Queries) SandboxNamedVolumeUploading(ctx context.Context, db DBTX, volumeID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxNamedVolumeUploading, volumeID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const sandboxNamedVolumeVersionSource = `-- name: SandboxNamedVolumeVersionSource :one
@@ -44047,7 +44570,8 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
  WHERE x.state='stored'
    AND (v.deleted_at IS NOT NULL OR (
         x.id IS DISTINCT FROM v.latest_version_id
-    AND (x.created_at < now() - make_interval(hours => $1::integer)
+    AND (EXISTS (SELECT 1 FROM sandbox_named_volume_versions y WHERE y.volume_id=x.volume_id AND y.stored_at IS NOT NULL
+                  AND y.created_at > x.created_at AND y.created_at < now() - make_interval(hours => $1::integer))
       OR x.reason='periodic' AND x.created_at < now() - interval '10 minutes'
         AND EXISTS (SELECT 1 FROM sandbox_named_volume_versions y WHERE y.volume_id=x.volume_id AND y.state='stored'
                      AND y.created_at > x.created_at
@@ -44072,7 +44596,8 @@ type SupersededSandboxNamedVolumeVersionsRow struct {
 }
 
 // Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
-// one a live reader attaches, older than the keep window, or a periodic one
+// one a live reader attaches, replaced by a later one before the keep window
+// (so a rollback reaches any state the volume had within it), or a periodic one
 // with a later version in the same ten minutes (ADR-20261227150000 §2). A deleted
 // volume keeps none, but a version a pending copy names stays until the
 // copy is stored.
