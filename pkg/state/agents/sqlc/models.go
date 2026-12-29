@@ -197,6 +197,7 @@ type AgentConversation struct {
 	CustomerStarted        bool
 	CustomerFilesID        pgtype.UUID
 	OfferRevision          pgtype.Int4
+	AiBudgetMillicents     pgtype.Int8
 }
 
 type AgentConversationDraft struct {
@@ -206,6 +207,18 @@ type AgentConversationDraft struct {
 	UpdatedAt pgtype.Timestamptz
 	Activity  string
 	Question  []byte
+}
+
+type AgentConversationFile struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ConversationID pgtype.UUID
+	MessageSeq     pgtype.Int8
+	Name           string
+	Bytes          int64
+	Sha256         pgtype.Text
+	ObjectKey      string
+	CreatedAt      pgtype.Timestamptz
 }
 
 type AgentConversationMessage struct {
@@ -230,6 +243,7 @@ type AgentConversationToken struct {
 	MessagesLeft   int32
 	CreatedAt      pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
+	Files          bool
 }
 
 type AgentCustomerEmail struct {

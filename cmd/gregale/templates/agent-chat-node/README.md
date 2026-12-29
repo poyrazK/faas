@@ -2,7 +2,7 @@
 
 A chat page for a hosted agent: replies appear while the agent writes them,
 the page says what the agent is doing, the agent can ask questions with
-buttons to answer, and each visitor has one conversation that survives a reload.
+buttons to answer, files go both ways if you allow it, and each visitor has one conversation that survives a reload.
 
 This starter is a preview. Your account needs agents and agent conversations.
 
@@ -45,8 +45,10 @@ Open the site and sign in with any name and your demo password.
   conversation the browser gets.
 - Every message starts an agent run that you pay for. A token sends at most 50
   messages, and the page can get another. Count messages per visitor in your
-  own database, and set `ai_budget_millicents` in `agent.json`: it is what one
-  message may spend on models.
+  own database, set `CONVERSATION_BUDGET_USD`, and set `ai_budget_millicents` in
+  `agent.json`: it is what one message may spend on models.
+- A visitor who may use files can download everything the agent writes to
+  `output/`. Let the agent write nothing there that a visitor must not see.
 - What visitors write is untrusted. The agent's sensitive tools wait for your
   approval: the page says so, and `gregale agent conversation watch <id>` or
   the `agent_run.approval_requested` webhook tells you. A visitor never
@@ -60,6 +62,8 @@ Open the site and sign in with any name and your demo password.
 | `CHAT_API_KEY` | A Gregale API key with `deploy:write`. Replacing it starts new conversations |
 | `DEMO_PASSWORD` | Password of the demo sign-in; nobody can sign in without it |
 | `AGENT` | Name of the agent; `support` by default |
+| `CHAT_FILES` | `1` lets visitors send files and download those of their conversation. Your account needs files in conversations |
+| `CONVERSATION_BUDGET_USD` | What the model calls of one conversation may cost together in US dollars, such as `2`. No limit by default. The site does not start with a value that is no amount |
 | `PUBLIC_URL` | The page's address, if a proxy in front of the app changes the host |
 | `GREGALE_API_URL` | The Gregale API; defaults to `https://api.gregale.dev` |
 

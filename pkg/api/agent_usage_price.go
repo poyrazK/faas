@@ -53,6 +53,7 @@ var agentRunOutcomes = map[string]bool{
 	"context":                  true,
 	"workspace":                true,
 	"workspace_unavailable":    true,
+	"files_unavailable":        true, // of a conversation's message (ADR-20261224213000 amendment 6)
 	"outputs_unavailable":      true,
 	"transport_failed":         true,
 	"lease_lost":               true,
