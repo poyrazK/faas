@@ -429,7 +429,9 @@ func (g *CapabilityGateway) named(policy *api.AgentCapabilityPolicy, name string
 // not counted.
 func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.ToolHandler {
 	source := capabilitySource(tool)
-	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var handle mcp.ToolHandler
+	handle = func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		arrived := ctx
 		preflight, checked := tool.(preflightTool)
 		if checked {
 			if problem := preflight.validateInput(cr.caps, req.Params.Arguments); problem != nil {
@@ -456,7 +458,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 				return refused, err
 			}
 			if decision.use != nil {
-				decision.use.Approved = true
+				decision.use.Approved = decision.use.Over
 			}
 			ctx = withRunToolApproval(ctx, approvalID)
 		}
@@ -502,8 +504,10 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		case CallOverBudget:
 			return g.budgetExhausted(ctx, cr, tool.Name(), budget, began), nil
 		case CallOverLimit:
-			g.Metrics.observe(source, CapabilityDenied, began)
-			return g.limitTaken(ctx, cr, *decision.use), nil
+			// Another call took the room since this one was decided. The
+			// count never goes down, so deciding again finds it over: the call
+			// is refused, or a person is asked about it.
+			return handle(arrived, req)
 		}
 		finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
 		text, isError, err := call.invoke(ctx)
@@ -534,6 +538,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		}
 		return res, nil
 	}
+	return handle
 }
 
 // callCapabilityTool runs tool, with its picture when it has one.

@@ -47,7 +47,8 @@ match" is safe.
    budget, so calls that arrive together cannot pass the limit. A call that then fails
    still counts: its effect is unknown.
 3. A person's approval lets a call pass a limit whose `over` is `approve`. It does not
-   let a call pass one that denies.
+   let a call pass one that denies. When another call uses up the limit first, the call
+   is decided again, so it waits for approval where the limit asks.
 4. The counts belong to the run and survive a restart. A rewound, continued or fan-out
    run and each turn of a conversation are new runs that start at zero.
 5. Totals over several runs or per day are not built.
@@ -57,6 +58,9 @@ match" is safe.
 A run that read outside content still needs approval for a tool that acts, and
 `taint_mode: deny` still refuses it, whatever an `allow` rule says. Closing a session
 is never stopped by a rule or a limit, because that would leave the session open.
+
+A call that waits for one of these reasons and also passes a limit says both in
+`detail`, because the approval covers both.
 
 ### 5. Nobody answers in a test
 
@@ -68,7 +72,11 @@ allows by name, rules and limits that ask do not apply; those that refuse do.
 
 `gregale agent rule check` evaluates the rules of the local `gregale.yaml`, on one call
 or on the calls past runs recorded, with the same code as the gateway. It needs
-`record_content` for the arguments and changes nothing.
+`record_content` for the arguments and changes nothing. A run that started with an
+outsider's text is checked as one (`input_untrusted` on the run). A call without recorded
+arguments still counts towards `calls`; the tool's `sum` is then reported as unknown.
+
+Values keep what the file says: numbers keep every digit, and a date is text.
 
 ### 7. Where it is enforced
 
@@ -87,6 +95,7 @@ A customer of a sold agent does not see `detail`: it is the seller's policy.
 | `AgentToolRuleConditionsMax` | 8 conditions per rule |
 | `AgentToolRuleValuesMax` | 100 values in a list |
 | `AgentToolRuleTextMaxBytes` | 256 bytes for a text value or a reason |
+| `AgentToolRuleDetailMaxBytes` | 1,024 bytes of `detail`; longer text is cut |
 | `AgentToolSumMax` | 10¹², at most 9 decimals |
 
 ## Rollout

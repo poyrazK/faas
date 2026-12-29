@@ -115,31 +115,55 @@ type ruleChecker struct {
 	tainted bool
 	calls   map[string]int
 	total   map[string]*big.Rat
+	// partial: a call of the tool had no recorded arguments, so its total is
+	// at least what total says.
+	partial map[string]bool
+}
+
+// count adds a call to its tool's use. amount is empty when it is not known.
+func (c *ruleChecker) count(tool, amount string) {
+	if c.calls == nil {
+		c.calls, c.total, c.partial = map[string]int{}, map[string]*big.Rat{}, map[string]bool{}
+	}
+	if c.total[tool] == nil {
+		c.total[tool] = new(big.Rat)
+	}
+	c.calls[tool]++
+	if v, ok := new(big.Rat).SetString(amount); ok {
+		c.total[tool].Add(c.total[tool], v)
+	} else {
+		c.partial[tool] = true
+	}
+}
+
+// used is the tool's calls and total so far.
+func (c *ruleChecker) used(tool string) (int, string) {
+	if c.total[tool] == nil {
+		return 0, "0"
+	}
+	return c.calls[tool], c.total[tool].RatString()
 }
 
 func (c *ruleChecker) check(tool string, args json.RawMessage) checkedCall {
 	d := agenttools.DecideCall(c.policy, tool, args, c.tainted)
+	unsure := false
 	if limit, ok := c.policy.ToolLimit(tool); ok && !agenttools.Closes(tool, args) {
-		if c.calls == nil {
-			c.calls, c.total = map[string]int{}, map[string]*big.Rat{}
-		}
-		if c.total[tool] == nil {
-			c.total[tool] = new(big.Rat)
-		}
 		amount, readable := agenttools.LimitAmount(limit, args)
-		over := agenttools.OverLimit(limit, c.calls[tool], c.total[tool].RatString(), amount)
+		calls, total := c.used(tool)
+		over := agenttools.OverLimit(limit, calls, total, amount)
 		d = agenttools.ApplyLimit(c.policy, limit, d, over, readable)
 		if d.Mode != api.AgentCapabilityDeny {
-			c.calls[tool]++
-			if v, ok := new(big.Rat).SetString(amount); ok {
-				c.total[tool].Add(c.total[tool], v)
-			}
+			unsure = !over && limit.Sum != nil && c.partial[tool]
+			c.count(tool, amount)
 		}
 	}
 	if d.Mode != api.AgentCapabilityDeny && agenttools.Taints(c.policy, tool, args) {
 		c.tainted = true
 	}
 	out := checkedCall{Tool: tool, Result: d.Mode, Reason: d.Reason, Detail: d.Detail}
+	if unsure {
+		out = checkedCall{Tool: tool, Result: ruleResultUnknown, Detail: "an earlier call's arguments were not recorded, so the total is not known"}
+	}
 	if !c.policy.Lists(tool) {
 		out.Detail = "the policy does not offer this tool"
 	}
@@ -172,7 +196,11 @@ func (r *ruleCheckReport) pastRuns(ctx context.Context, policy *api.AgentCapabil
 }
 
 func (r *ruleCheckReport) pastRun(ctx context.Context, client *Client, policy *api.AgentCapabilityPolicy, id string) error {
-	checker := ruleChecker{policy: policy}
+	run, err := client.GetAgentRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	checker := ruleChecker{policy: policy, tainted: run.InputUntrusted || run.GitHub != nil}
 	for after := int64(0); ; {
 		page, err := client.ListAgentRunEvents(ctx, id, after)
 		if err != nil {
@@ -212,8 +240,11 @@ func checkRecordedCall(ctx context.Context, client *Client, checker *ruleChecker
 		}
 		if content.Input != nil && !content.InputTruncated {
 			call = checker.check(data.Tool, json.RawMessage(*content.Input))
+			call.Run, call.Seq = run, event.Seq
+			return call, nil
 		}
 	}
+	checker.count(data.Tool, "")
 	call.Run, call.Seq = run, event.Seq
 	return call, nil
 }
@@ -233,7 +264,7 @@ func (r ruleCheckReport) print(one bool) {
 	for _, c := range r.Calls {
 		count[c.Result]++
 	}
-	_, _ = fmt.Fprintf(osStdout, "%d recorded calls of %d runs: %d run alone, %d wait for approval, %d refused, %d without recorded arguments.\n", len(r.Calls), r.Runs,
+	_, _ = fmt.Fprintf(osStdout, "%d recorded calls of %d runs: %d run alone, %d wait for approval, %d refused, %d that the recording cannot tell.\n", len(r.Calls), r.Runs,
 		count[api.AgentCapabilityAllow], count[api.AgentCapabilityApprove], count[api.AgentCapabilityDeny], count[ruleResultUnknown])
 	if count[api.AgentCapabilityApprove]+count[api.AgentCapabilityDeny] == 0 {
 		return

@@ -144,7 +144,7 @@ func (m *management) planAgentImprovement(ctx context.Context, a planAgentImprov
 	if err != nil {
 		return nil, err
 	}
-	review, err := m.agentImprovementReview(ctx, a)
+	review, err := m.agentImprovementReview(ctx, &a)
 	if err != nil {
 		return nil, err
 	}
@@ -187,9 +187,18 @@ func (a planAgentImprovementArgs) check() (effect string, err error) {
 }
 
 // agentImprovementReview is what the person approves: the prompt itself when
-// one is applied.
-func (m *management) agentImprovementReview(ctx context.Context, a planAgentImprovementArgs) (any, error) {
-	if a.Op != agentImprovementApply {
+// one is applied, and the explanation whose prompt is tested, which it writes
+// into the plan: a newer one must not take its place before the plan runs.
+func (m *management) agentImprovementReview(ctx context.Context, a *planAgentImprovementArgs) (any, error) {
+	switch a.Op {
+	case agentImprovementTest:
+		e, err := m.testableExplanation(ctx, *a)
+		if err != nil {
+			return nil, err
+		}
+		a.Explanation = e.ID
+		return map[string]any{"explanation": e}, nil
+	case agentImprovementExplain:
 		return m.agentFailure(ctx, agentFailureArgs{Agent: a.Agent, Group: a.Group})
 	}
 	fix, err := m.client.GetAgentPromptFix(ctx, a.Agent, a.Fix)
@@ -200,6 +209,21 @@ func (m *management) agentImprovementReview(ctx context.Context, a planAgentImpr
 		return nil, invalid("fix_not_ready", "the fix is "+fix.State+"; only one that passed its test can be applied")
 	}
 	return fix, nil
+}
+
+// testableExplanation is the explanation the plan names, or the newest that
+// suggests a prompt.
+func (m *management) testableExplanation(ctx context.Context, a planAgentImprovementArgs) (api.AgentFailureExplanation, error) {
+	list, err := m.client.ListAgentFailureExplanations(ctx, a.Agent, a.Group)
+	if err != nil {
+		return api.AgentFailureExplanation{}, err
+	}
+	for _, e := range list.Items {
+		if (a.Explanation == "" || e.ID == a.Explanation) && e.Answer != nil && e.Answer.SuggestedPrompt != "" {
+			return e, nil
+		}
+	}
+	return api.AgentFailureExplanation{}, invalid("no_suggested_prompt", "no such explanation of this group suggests a prompt; plan op explain first, or read the group with gregale_get_agent_failure")
 }
 
 func (m *management) runAgentImprovement(ctx context.Context, p *reviewedPlan) (any, error) {

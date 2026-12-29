@@ -25,9 +25,9 @@ type AgentToolRuleConfig struct {
 
 // AgentToolConditionConfig compares one argument of a call.
 type AgentToolConditionConfig struct {
-	Argument string `yaml:"argument"`
-	Op       string `yaml:"op"`
-	Value    any    `yaml:"value"`
+	Argument string         `yaml:"argument"`
+	Op       string         `yaml:"op"`
+	Value    AgentToolValue `yaml:"value"`
 }
 
 // AgentToolLimitConfig bounds one run's use of a tool.
@@ -59,11 +59,10 @@ func (a *AgentConfig) AgentToolRules() ([]api.AgentToolRule, []api.AgentToolLimi
 	for i, r := range a.ToolRules {
 		rule := api.AgentToolRule{Tool: r.Tool, Mode: r.Mode, Reason: r.Reason}
 		for _, c := range r.When {
-			value, err := json.Marshal(c.Value)
-			if err != nil || c.Value == nil {
+			if len(c.Value) == 0 {
 				return nil, nil, fmt.Errorf("tool_rules[%d]: the value of %s must be text, a number, true, false or a list", i, c.Argument)
 			}
-			rule.When = append(rule.When, api.AgentToolCondition{Argument: c.Argument, Op: c.Op, Value: value})
+			rule.When = append(rule.When, api.AgentToolCondition{Argument: c.Argument, Op: c.Op, Value: json.RawMessage(c.Value)})
 		}
 		rules = append(rules, rule)
 	}
@@ -82,15 +81,11 @@ func (a *AgentConfig) AgentToolRules() ([]api.AgentToolRule, []api.AgentToolLimi
 }
 
 // SetToolRules writes rules and limits as the file declares them.
-func (a *AgentConfig) SetToolRules(rules []api.AgentToolRule, limits []api.AgentToolLimit) error {
+func (a *AgentConfig) SetToolRules(rules []api.AgentToolRule, limits []api.AgentToolLimit) {
 	for _, r := range rules {
 		rule := AgentToolRuleConfig{Tool: r.Tool, Mode: r.Mode, Reason: r.Reason}
 		for _, c := range r.When {
-			condition := AgentToolConditionConfig{Argument: c.Argument, Op: c.Op}
-			if err := json.Unmarshal(c.Value, &condition.Value); err != nil {
-				return fmt.Errorf("its rule for %s cannot be written to gregale.yaml: %w", r.Tool, err)
-			}
-			rule.When = append(rule.When, condition)
+			rule.When = append(rule.When, AgentToolConditionConfig{Argument: c.Argument, Op: c.Op, Value: AgentToolValue(c.Value)})
 		}
 		a.ToolRules = append(a.ToolRules, rule)
 	}
@@ -101,7 +96,6 @@ func (a *AgentConfig) SetToolRules(rules []api.AgentToolRule, limits []api.Agent
 		}
 		a.ToolLimits = append(a.ToolLimits, limit)
 	}
-	return nil
 }
 
 func (a *AgentConfig) validateToolRules() error {

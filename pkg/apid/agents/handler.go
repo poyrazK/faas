@@ -565,6 +565,12 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
+	if store, ok := h.Store.(DevRunStore); ok {
+		if out.InputUntrusted, err = store.RunInputUntrusted(r.Context(), acct.ID, run.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+			return
+		}
+	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

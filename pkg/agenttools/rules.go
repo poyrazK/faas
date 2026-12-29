@@ -73,6 +73,7 @@ func decideRules(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMes
 				found.detail = what
 			}
 		}
+		found.detail = shortDetail(found.detail)
 		if !out.matched || strictness(found.mode) > strictness(out.mode) {
 			out = found
 		}
@@ -483,9 +484,24 @@ func ApplyLimit(policy *api.AgentCapabilityPolicy, limit api.AgentToolLimit, d C
 		mode = api.AgentCapabilityDeny
 	}
 	if mode == api.AgentCapabilityApprove && d.Mode == api.AgentCapabilityApprove {
+		// One approval answers for both, so it names both.
+		d.Detail = shortDetail(strings.TrimPrefix(d.Detail+"; the call also needs approval for a limit: "+detail, "; "))
 		return d
 	}
-	return CallDecision{Mode: mode, Reason: api.AgentRunApprovalReasonLimit, Detail: detail}
+	return CallDecision{Mode: mode, Reason: api.AgentRunApprovalReasonLimit, Detail: shortDetail(detail)}
+}
+
+// shortDetail bounds a detail: a rule's list of values can be long, and a
+// timeline event holds only a few kilobytes.
+func shortDetail(s string) string {
+	if len(s) <= api.AgentToolRuleDetailMaxBytes {
+		return s
+	}
+	end := api.AgentToolRuleDetailMaxBytes - len("…")
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "…"
 }
 
 // DescribeLimit says a limit in words.

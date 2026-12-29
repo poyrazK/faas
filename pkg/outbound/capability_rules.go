@@ -21,9 +21,10 @@ type ToolUse struct {
 	Limit api.AgentToolLimit
 	// Amount is the decimal the call adds to the limit's sum.
 	Amount string
-	// Approved: a person let this call through, which a limit that asks
-	// accepts. One that refuses does not.
-	Approved bool
+	// Over: the call was past the limit when it was decided. Approved: a
+	// person who was told so let it through, which a limit that asks accepts.
+	// One that refuses does not.
+	Over, Approved bool
 }
 
 // AgentToolLimitStore counts the use of limited tools.
@@ -73,6 +74,7 @@ func (g *CapabilityGateway) decide(ctx context.Context, cr capabilityRun, tool s
 	if err != nil {
 		return d, fmt.Errorf("capability gateway: tool limit unavailable: %w", err)
 	}
+	d.use.Over = over
 	d.CallDecision = agenttools.ApplyLimit(policy, limit, d.CallDecision, over, readable)
 	return d, nil
 }
@@ -105,13 +107,6 @@ func (g *CapabilityGateway) refuse(ctx context.Context, cr capabilityRun, tool s
 	}
 	g.note(ctx, cr.run, api.AgentRunEventToolRefused, event)
 	return errorResult(text)
-}
-
-// limitTaken answers a call that found the limit free when it asked, and
-// used up by another call when it was counted.
-func (g *CapabilityGateway) limitTaken(ctx context.Context, cr capabilityRun, use ToolUse) *mcp.CallToolResult {
-	return g.refuse(ctx, cr, use.Tool, agenttools.CallDecision{Mode: api.AgentCapabilityDeny,
-		Reason: api.AgentRunApprovalReasonLimit, Detail: agenttools.DescribeLimit(use.Limit) + "; another call used the rest"})
 }
 
 // rulesNote tells the model that calls may be refused for their arguments.

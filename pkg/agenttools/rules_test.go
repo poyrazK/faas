@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -162,5 +163,16 @@ func TestRulesAndLimitsHoldApprovals(t *testing.T) {
 		if got := HoldsApprovals(p); got != tc.want {
 			t.Errorf("%s: got %v", name, got)
 		}
+	}
+}
+
+// A long list of values must not make a timeline event too large to store.
+func TestRuleDetailIsBounded(t *testing.T) {
+	list := `["` + strings.Repeat(strings.Repeat("é", 60)+`","`, 99) + `x"]`
+	policy := &api.AgentCapabilityPolicy{CallerTools: []api.AgentCallerTool{{Name: "mail"}},
+		Rules: []api.AgentToolRule{{Tool: "mail", Mode: "deny", When: []api.AgentToolCondition{{Argument: "to", Op: "not_in", Value: json.RawMessage(list)}}}}}
+	d := DecideCall(policy, "mail", json.RawMessage(`{"to":"a@b.c"}`), false)
+	if d.Mode != "deny" || len(d.Detail) > api.AgentToolRuleDetailMaxBytes || !utf8.ValidString(d.Detail) || !strings.HasSuffix(d.Detail, "…") {
+		t.Fatalf("mode %s, %d bytes", d.Mode, len(d.Detail))
 	}
 }

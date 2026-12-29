@@ -18,7 +18,7 @@ type fakeLimitStore struct {
 	fakeApprovalStore
 	used  int
 	total string
-	// raced: another call takes the last room between the check and the count.
+	// raced: other calls take the room between the check and the count.
 	raced bool
 }
 
@@ -34,7 +34,10 @@ func (f *fakeLimitStore) ToolLimitReached(_ context.Context, _ AgentRunIdentity,
 }
 
 func (f *fakeLimitStore) ReserveLimitedToolCall(ctx context.Context, run AgentRunIdentity, budget int, readsOnly bool, use ToolUse) (ReservedCall, error) {
-	over := f.raced || agenttools.OverLimit(use.Limit, f.used, f.sum(), use.Amount)
+	if f.raced {
+		f.raced, f.used = false, use.Limit.Calls
+	}
+	over := agenttools.OverLimit(use.Limit, f.used, f.sum(), use.Amount)
 	if over && (!use.Approved || use.Limit.EffectiveOver() != api.AgentCapabilityApprove) {
 		return CallOverLimit, nil
 	}
@@ -76,7 +79,10 @@ func TestCapabilityGatewayToolRules(t *testing.T) {
 		{"sum used up", limit(""), 1, "460", false, `{"amount":50}`, false, "", "limit refuses"},
 		{"nobody is asked past a hard limit", limit(""), 2, "10", false, `{"amount":500}`, false, "", "limit refuses"},
 		{"past a limit that asks", limit("approve"), 2, "10", false, `{"amount":50}`, true, "limit", "ran for"},
-		{"another call was faster", limit(""), 0, "", true, `{"amount":50}`, false, "", "another call used the rest"},
+		{"another call was faster", limit(""), 0, "", true, `{"amount":50}`, false, "", "limit refuses"},
+		{"another call was faster and a person decides", limit("approve"), 0, "", true, `{"amount":50}`, true, "limit", "ran for"},
+		{"approved before another call was faster", limit("approve"), 0, "", true, `{"amount":500}`, true, "policy", "ran for"},
+		{"waits anyway and past a limit", limit("approve"), 2, "10", false, `{"amount":500}`, true, "policy", "ran for"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := approve("web_fetch")
@@ -98,6 +104,12 @@ func TestCapabilityGatewayToolRules(t *testing.T) {
 			reason := ""
 			if len(store.requests) > 0 {
 				reason = store.requests[0].Reason
+			}
+			if tc.name == "approved before another call was faster" && len(store.requests) != 2 {
+				t.Errorf("asked %d times; the first approval said nothing of the limit", len(store.requests))
+			}
+			if tc.name == "waits anyway and past a limit" && !strings.Contains(store.requests[0].Detail, "at most 2 calls") {
+				t.Errorf("the approval hides the limit: %q", store.requests[0].Detail)
 			}
 			if reason != tc.reason {
 				t.Errorf("asked for %q, want %q", reason, tc.reason)

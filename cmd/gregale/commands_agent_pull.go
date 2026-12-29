@@ -294,7 +294,8 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	if policy.Budgets != nil {
 		out.ToolCalls = policy.Budgets.ToolCalls
 	}
-	return out.SetToolRules(policy.Rules, policy.Limits)
+	out.SetToolRules(policy.Rules, policy.Limits)
+	return nil
 }
 
 func pullWebSearch(out *gregalemanifest.AgentConfig, raw json.RawMessage, names agentNames) error {

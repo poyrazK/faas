@@ -4,6 +4,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,21 +139,37 @@ func TestAgentRuleCheckOneCall(t *testing.T) {
 // whose arguments were not recorded is unknown.
 func TestAgentRuleCheckPastRun(t *testing.T) {
 	inputs := map[string]string{"/v1/agent-runs/r1/events/1/content": `{"amount":50}`, "/v1/agent-runs/r1/events/2/content": `{"amount":45}`, "/v1/agent-runs/r1/events/3/content": `{"amount":10}`}
-	code, stdout, stderr := runAgentCLI(t, func(w http.ResponseWriter, r *http.Request) {
+	started := api.AgentRun{ID: "r1"}
+	serve := func(w http.ResponseWriter, r *http.Request) {
 		var out any
 		if input, ok := inputs[r.URL.Path]; ok {
 			out = api.AgentRunEventContent{Input: &input}
+		} else if r.URL.Path == "/v1/agent-runs/r1" {
+			out = started
 		} else {
 			list := api.AgentRunEventList{Finished: true, NextAfter: 4}
 			for seq := int64(1); seq <= 4; seq++ {
-				list.Items = append(list.Items, api.AgentRunEvent{Seq: seq, Type: api.AgentRunEventToolStarted, Data: json.RawMessage(`{"tool":"refund"}`), HasContent: seq < 4})
+				list.Items = append(list.Items, api.AgentRunEvent{Seq: seq, Type: api.AgentRunEventToolStarted, Data: json.RawMessage(`{"tool":"refund"}`), HasContent: inputs[fmt.Sprintf("/v1/agent-runs/r1/events/%d/content", seq)] != ""})
 			}
 			out = list
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
-	}, "agent", "rule", "check", "support", "--path", ruledAgentDir(t), "--run", "r1")
-	if code != 0 || !strings.Contains(stdout, "4 recorded calls of 1 runs: 2 run alone, 0 wait for approval, 1 refused, 1 without recorded arguments") {
-		t.Fatalf("exit %d:\n%s%s", code, stdout, stderr)
 	}
+	check := func(want string) {
+		t.Helper()
+		code, stdout, stderr := runAgentCLI(t, serve, "agent", "rule", "check", "support", "--path", ruledAgentDir(t), "--run", "r1")
+		if code != 0 || !strings.Contains(stdout, want) {
+			t.Fatalf("exit %d, want %q:\n%s%s", code, want, stdout, stderr)
+		}
+	}
+	check("4 recorded calls of 1 runs: 2 run alone, 0 wait for approval, 1 refused, 1 that the recording cannot tell")
+	// Without the first call's amount, the total of the later ones is open.
+	delete(inputs, "/v1/agent-runs/r1/events/1/content")
+	inputs["/v1/agent-runs/r1/events/3/content"] = `{"amount":600}`
+	check("4 recorded calls of 1 runs: 0 run alone, 0 wait for approval, 1 refused, 3 that the recording cannot tell")
+	// A run that started with an outsider's text is tainted before its first call.
+	inputs["/v1/agent-runs/r1/events/1/content"], inputs["/v1/agent-runs/r1/events/3/content"] = `{"amount":50}`, `{"amount":10}`
+	started.InputUntrusted = true
+	check("4 recorded calls of 1 runs: 0 run alone, 2 wait for approval, 1 refused, 1 that the recording cannot tell")
 }

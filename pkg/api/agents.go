@@ -854,6 +854,10 @@ type AgentRun struct {
 	// its usage is its members' and its outputs are the winner's.
 	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
 	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// InputUntrusted: the run started with text an outsider may have written,
+	// or on a pull request or issue, so it was tainted before its first call;
+	// only reading one run sets it.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).

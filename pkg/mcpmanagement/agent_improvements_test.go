@@ -107,7 +107,7 @@ func TestAgentImprovementPlansThenRunsOnce(t *testing.T) {
 		want string
 	}{
 		{planAgentImprovementArgs{Op: "explain", Group: "g1", Integration: "i1"}, `POST /v1/agents/triage/failures/g1/explanations {"integration_id":"i1"}`},
-		{planAgentImprovementArgs{Op: "test_prompt", Group: "g1", BudgetMillicents: 5000}, `POST /v1/agents/triage/failures/g1/fixes {"budget_millicents":5000}`},
+		{planAgentImprovementArgs{Op: "test_prompt", Group: "g1", BudgetMillicents: 5000}, `POST /v1/agents/triage/failures/g1/fixes {"explanation_id":"e1","budget_millicents":5000}`},
 		{planAgentImprovementArgs{Op: "apply_prompt", Fix: "f1"}, `POST /v1/agents/triage/fixes/f1/apply`},
 	} {
 		t.Run(tc.args.Op, func(t *testing.T) {
@@ -139,11 +139,12 @@ func TestAgentImprovementPlansThenRunsOnce(t *testing.T) {
 func TestAgentImprovementRefusals(t *testing.T) {
 	m, f := newAgentImprovementFixture(t)
 	for name, a := range map[string]planAgentImprovementArgs{
-		"no reason":       {Agent: "triage", Op: "explain", Group: "g1"},
-		"unknown op":      {Agent: "triage", Op: "accept_memory", Reason: "x"},
-		"no group":        {Agent: "triage", Op: "test_prompt", Reason: "x"},
-		"no fix":          {Agent: "triage", Op: "apply_prompt", Reason: "x"},
-		"negative budget": {Agent: "triage", Op: "test_prompt", Group: "g1", BudgetMillicents: -1, Reason: "x"},
+		"no reason":           {Agent: "triage", Op: "explain", Group: "g1"},
+		"unknown op":          {Agent: "triage", Op: "accept_memory", Reason: "x"},
+		"no group":            {Agent: "triage", Op: "test_prompt", Reason: "x"},
+		"no fix":              {Agent: "triage", Op: "apply_prompt", Reason: "x"},
+		"no such explanation": {Agent: "triage", Op: "test_prompt", Group: "g1", Explanation: "e9", Reason: "x"},
+		"negative budget":     {Agent: "triage", Op: "test_prompt", Group: "g1", BudgetMillicents: -1, Reason: "x"},
 	} {
 		if _, err := m.planAgentImprovement(t.Context(), a); err == nil {
 			t.Errorf("%s accepted", name)

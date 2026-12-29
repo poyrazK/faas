@@ -121,7 +121,7 @@ gregale agent rule check support --runs 20
 
 The second command shows what the rules in your `gregale.yaml` would have done with the
 calls of the last 20 runs. It can check a call only if the run recorded its arguments
-(`record_content`).
+(`record_content`). After a call without them, it cannot tell whether a `sum` was passed.
 
 In a test case or a replay nobody can approve, so a call that would wait is refused.
 
