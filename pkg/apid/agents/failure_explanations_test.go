@@ -179,3 +179,22 @@ func TestFailureExplanationAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A key that the provider refuses ends the run with no outcome code: the
+// answer names the integration, unless the run ended for a known reason.
+func TestExplanationFailureNamesTheModel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code        string
+		modelFailed bool
+		want        string
+	}{
+		"every model call failed": {"", true, "model_unavailable"},
+		"known reason":            {"timed_out", true, "timed_out"},
+		"no reason":               {"", false, agentstore.StateFailed},
+	} {
+		got := explanationFailure(agentstore.StateFailed, tc.code, "", tc.modelFailed)
+		if got.Code != tc.want || strings.Contains(got.Message, "key is valid") != (tc.want == "model_unavailable") {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
