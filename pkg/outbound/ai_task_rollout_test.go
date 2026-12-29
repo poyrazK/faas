@@ -347,7 +347,11 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	provider.Close()
 	unserved(http.StatusBadGateway)
-	if err := h.Backend.(ProviderCooldownBackend).RecordProviderCooldown(ctx, integration, i.PolicyRevision, time.Minute); err != nil {
+	var changed time.Time
+	if err := pool.QueryRow(ctx, `SELECT updated_at FROM outbound_integrations WHERE id=$1`, integration).Scan(&changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Backend.(ProviderCooldownBackend).RecordProviderCooldown(ctx, integration, changed.UnixNano(), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	unserved(http.StatusTooManyRequests)
