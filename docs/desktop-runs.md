@@ -45,6 +45,31 @@ curl -X POST https://api.gregale.dev/v1/desktop-runs \
 
 A retry with the same key returns the same run.
 
+## Give a run files
+
+`--file` puts a file or a directory from your computer in the desktop's
+`/workspace`, and tells the model where it is:
+
+```sh
+gregale sandbox desktop run --file ./orders.csv \
+  --goal "Enter each order of orders.csv in crm.example.com" \
+  --integration <integration-id> --model claude-sonnet-5-5
+```
+
+Repeat it for more, up to 50; a directory counts as one. Each keeps its own
+name. Links inside a directory are left out.
+
+From the API, upload a `tar.gz` with `POST /v1/sandbox-snapshots/source` and
+give its ID as `snapshot_id`. `files` names the ones to tell the model of, such
+as `["orders.csv"]`. In TypeScript, pass `files: { 'orders.csv': data }`.
+
+The upload counts toward your snapshot storage. It is kept 30 days on Pro and
+90 on Scale after the last run that used it, or after the next run of a schedule
+that uses it. The same files are not uploaded twice meanwhile.
+
+If your upload has an `outputs` folder, the run does not see it: the desktop
+starts with that folder empty, for the files the run leaves.
+
 ## Get files from a run
 
 A run that opens its own desktop has an output folder, `/workspace/outputs`.
@@ -84,8 +109,55 @@ files.
 With `--profile`, the browser keeps downloading to the profile's own Downloads
 folder, and the model moves what you asked for into the output folder.
 
-Kept files are being rolled out. Until your runs list `files`, get them by
-running on a desktop you already have.
+Files, in both directions, are being rolled out. Until then a run with `--file`
+answers `sandbox_desktop_run_unavailable`, and no run lists `files`. Use a
+desktop you already have instead.
+
+## Run a list
+
+A batch starts one run for each object of `--inputs`. The values fill
+`{{name}}` in the goal:
+
+```sh
+gregale sandbox desktop batches create --file ./invoices \
+  --goal "Enter invoices/{{file}} in crm.example.com" \
+  --inputs '[{"file":"a.pdf"},{"file":"b.pdf"}]' \
+  --integration <integration-id> --model claude-sonnet-5-5
+gregale sandbox desktop batches get <batch-id>
+gregale sandbox desktop batches download <batch-id> --output-dir ./done
+```
+
+Each run opens its own desktop, and all of them start with the same files, so
+have the goal name the one a run is about. `--inputs` also takes `@FILE`.
+`download` saves what each ended run left in a folder named after its number.
+
+Runs over your plan's active-run limit wait for a place, up to a day. `batches
+cancel` ends the waiting and the active ones. A finished batch is kept for 30
+days.
+
+## Run at set times
+
+```sh
+gregale sandbox desktop schedules set morning-leads \
+  --goal "Export yesterday's leads from crm.example.com as CSV" \
+  --cron "0 9 * * 1-5" --timezone Europe/Istanbul \
+  --integration <integration-id> --model claude-sonnet-5-5
+gregale sandbox desktop batches list --schedule morning-leads
+```
+
+A schedule runs at most 12 times an hour. It skips a time while its last run is
+still active. `schedules list` shows the next run and why the last due one did
+not start. `schedules set` with `--paused` stops it without deleting it.
+
+Batches and schedules are stored, so their logins come from a secret group with
+`--type-credential`. They need an API key or your own sign-in, and stop when
+that key is revoked. Your browser and desktop schedules share their names and
+their limits.
+
+From the API, these are `/v1/desktop-run-batches` and
+`/v1/desktop-run-schedules`. In TypeScript, use `client.desktopRuns.batches` and
+`.schedules`. They are being rolled out, and creating
+one answers `desktop_run_batches_unavailable` until then.
 
 ## Run on a desktop you already have
 
@@ -123,6 +195,8 @@ While a run is active, the session refuses other desktop actions.
 | Active runs per account, across its desktops | 5 | 20 |
 | Active runs per session | 1 | 1 |
 | Runs per session | 20 | 20 |
+| Schedules, with browser runs' | 20 | 100 |
+| Runs of batches waiting for a place, with browser runs' | 500 | 2,000 |
 
 A run waiting for a person counts as active. One run over the account's limit
 answers 429 `agent_limit` with the limit; wait for a run to end, or cancel one.

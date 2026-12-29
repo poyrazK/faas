@@ -1789,7 +1789,9 @@ gateway `integration_id`, a `model` that takes computer use (such as
 integration, whose provider bills it, and answers at once with the queued
 run. With `sandbox_id` it works on that session; without, it opens a desktop
 that closes when the run ends, shaped by `resolution`, `desktop_profile`,
-`credentials` (stored logins it may type and never sees) and `record`.
+`credentials` (stored logins it may type and never sees) and `record`. `files`
+puts files in that desktop's `/workspace`, each a `name` with its `content` or
+`content_base64`, 1 MB in all; `snapshot_id` starts it from an upload instead.
 `gregale_get_sandbox_desktop_run`, given the run's `sandbox_id` and id, waits up to 25 seconds for the run's
 state to change; call it again while the run is active. A run that needs a
 person is `waiting_for_person`, with the reason and how to open the desktop,
@@ -1800,6 +1802,15 @@ adds each model turn's note and actions. `files` lists what a run that opened
 its own desktop saved in `/workspace/outputs`, kept for 7 days: download each
 `url` with an API key, or use `gregale sandbox desktop runs download`. While a
 run works, the session's other desktop actions are refused.
+
+`gregale_start_sandbox_desktop_run_batch` starts one desktop run for each of a
+list of `inputs`, whose values fill `{{name}}` in `goal`, and
+`gregale_set_sandbox_desktop_run_schedule` runs a goal at set times
+(ADR-20261215080439 amendment 10; off until the platform enables it). Read both
+with `gregale_get_sandbox_desktop_run_batch`.
+`gregale_cancel_sandbox_desktop_run_batch`,
+`gregale_list_sandbox_desktop_run_schedules` and
+`gregale_delete_sandbox_desktop_run_schedule` manage them.
 
 `gregale_start_sandbox_browser_run` does the same for a website in one call
 (ADR-20261223230500; off until the platform enables it): give it a `start_url`,
