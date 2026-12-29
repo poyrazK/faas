@@ -48,8 +48,8 @@ type sandboxJobOptionsJourney struct {
 func (j *sandboxJobOptionsJourney) name(kind string) string { return j.key + "-" + kind }
 
 // start saves the jobs, then moves the base branch on after two pull requests
-// left it: only the merge of the good one holds both new files, and the other
-// one conflicts.
+// left it: only the merge of the good one holds both edits, and the other one
+// conflicts.
 func (j *sandboxJobOptionsJourney) start(t *testing.T) {
 	good, conflicting := j.branch+"-good", j.branch+"-conflict"
 	for _, name := range []string{j.branch, good, conflicting} {
@@ -57,20 +57,20 @@ func (j *sandboxJobOptionsJourney) start(t *testing.T) {
 	}
 	j.importDefinition(t)
 	j.setTrigger(t, j.name("import"), "--base", j.branch, "--push", j.branch)
-	j.setDefinition(t, j.name("merge"), "sh", "-c", "test -f base.txt && test -f head.txt")
+	j.setDefinition(t, j.name("merge"), "sh", "-c", "grep -qx base README.md && grep -qx head package.json")
 	j.setTrigger(t, j.name("merge"), "--base", j.branch, "--merge-result")
 	// Both jobs fail if they run, so a success means that the paths kept it
 	// from running, and a failure that they did not.
-	for kind, pattern := range map[string]string{"skipped": "web/**", "matched": "head.*"} {
+	for kind, pattern := range map[string]string{"skipped": "web/**", "matched": "package.*"} {
 		j.setDefinition(t, j.name(kind), "false")
 		j.setTrigger(t, j.name(kind), "--base", j.branch, "--paths", pattern)
 	}
 
 	message := "e2e journeys sandbox options " + j.tg.runID
-	j.good = ghPutFile(t, j.repo, good, "head.txt", "head\n", message)
+	j.good = ghPutFile(t, j.repo, good, "package.json", "head\n", message)
 	j.conflicting = ghPutFile(t, j.repo, conflicting, "version.txt", "conflict\n", message)
 	ghPutFile(t, j.repo, j.branch, "version.txt", "options\n", message)
-	j.pushed = ghPutFile(t, j.repo, j.branch, "base.txt", "base\n", message)
+	j.pushed = ghPutFile(t, j.repo, j.branch, "README.md", "base\n", message)
 	for _, head := range []string{good, conflicting} {
 		url := strings.TrimSpace(gh(t, "pr", "create", "--repo", j.repo, "--head", head, "--base", j.branch,
 			"--title", message, "--body", "Opened and closed by the Gregale journey suite."))
