@@ -1,4 +1,4 @@
--- filename: 20261229164817300_agent_customer_ratings_index.sql
+-- filename: 20261229191105300_agent_customer_ratings_index.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up
