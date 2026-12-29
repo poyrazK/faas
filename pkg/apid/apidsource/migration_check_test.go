@@ -90,8 +90,25 @@ func TestEnqueueChecksMigrations(t *testing.T) {
 	if got.BaselineDeploymentID == "" || got.Migrations != 2 || got.Policy != api.MigrationCheckPolicyWarn {
 		t.Fatalf("record = %+v", got)
 	}
-	risky := got.DeploymentID
-	got, err = deploy(func(p *EnqueueParams) { p.RetryOf, p.SourceBuildID = risky, "" })
+	retried, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, Scope: "other", SourcePath: stageMigrations(t, source)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(retried.SourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := got
+	saved.DeploymentID = retried.ID
+	if err := errors.Join(store.SaveDeploymentMigrationCheck(ctx, saved), store.FailSourceDeployment(ctx, retried.ID, "boom")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Enqueue(ctx, store, &recordingNotifier{}, EnqueueParams{RetryOf: retried.ID, RetryFrom: state.StageSecurityScan, SourceBuildID: "previous-build", AppID: app.ID,
+		Kind: retried.Kind, Scope: "other", SourcePath: retried.SourcePath, SourceBytes: info.Size(), LogSpool: t.TempDir(), Log: quietLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.DeploymentMigrationCheck(ctx, res.DeploymentID)
 	want("a retry keeps its original's check", got, err, api.MigrationCheckRisky, 1)
 	got, err = deploy(nil)
 	want("the serving release has it", got, err, api.MigrationCheckClear, 0)

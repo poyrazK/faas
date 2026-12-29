@@ -57,6 +57,6 @@ func TestMigrationCheckAPI(t *testing.T) {
 	}
 	var updated api.AppResponse
 	if rec := guardDo(t, f.e, http.MethodPatch, "/v1/apps/sql-app", api.UpdateAppRequest{MigrationCheck: &block}, &updated); rec.Code != http.StatusOK || updated.MigrationCheck != block {
-		t.Fatalf("setting = %d %q", rec.Code, updated.MigrationCheck)
+		t.Fatalf("setting = %d %q: %s", rec.Code, updated.MigrationCheck, rec.Body)
 	}
 }
