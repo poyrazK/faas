@@ -73,7 +73,15 @@ func missionTaskPrompt(t api.AgentMissionTaskDetail, thread []api.AgentMissionTa
 			_, _ = fmt.Fprintf(&b, "\n## Result of #%d: %s\n\n%s\n", n.Number, n.Title, n.Result)
 		}
 	}
-	heading := "\n## Thread so far\n"
+	if len(t.OutputFiles) > 0 {
+		_, _ = fmt.Fprintf(&b, "\n## Files to hand over\n\nPut these files on the task before you settle it, with `gregale agent mission task attach FILE`: %s\n", strings.Join(t.OutputFiles, ", "))
+	}
+	heading := "\n## Files\n\nSave one with `gregale agent mission task download NUMBER NAME`.\n\n"
+	for _, f := range t.Files {
+		_, _ = fmt.Fprintf(&b, "%s- #%d %s (%s, by %s)\n", heading, f.Task, f.Name, api.FileSizeText(f.Bytes), f.Author)
+		heading = ""
+	}
+	heading = "\n## Thread so far\n"
 	for _, m := range thread {
 		_, _ = fmt.Fprintf(&b, "%s\n%s (%s, %s):\n%s\n", heading, m.Author, m.AuthorKind, m.Kind, m.Body)
 		heading = ""

@@ -3,8 +3,10 @@ package mcpmanagement
 // adr: 20261225073835 slice 2
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,6 +43,14 @@ func (f *missionsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = task.AgentMissionTask
 	case "GET /m1/feed":
 		out = api.AgentMissionFeed{MissionState: "open", Items: []api.AgentMissionFeedItem{}, Next: "4.2"}
+	case "PUT /m1/tasks/7/files/report.md":
+		out = api.AgentMissionFile{Task: 7, Name: "report.md", Bytes: int64(len(body)), Author: "fix-bot"}
+	case "GET /m1/tasks/7/files/long.txt":
+		_, _ = io.WriteString(w, longMissionFile)
+		return
+	case "GET /m1/tasks/7/files/shot.png":
+		_, _ = io.WriteString(w, "\x89PNG\xff")
+		return
 	case "GET ":
 		out = api.AgentMissionList{}
 	default:
@@ -50,6 +60,9 @@ func (f *missionsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
+
+// longMissionFile has a two-byte character across the first page's end.
+var longMissionFile = strings.Repeat("x", api.AgentMissionFileInlineMaxBytes-1) + "é end"
 
 func connectMissions(t *testing.T, opts Options) (*missionsAPI, func(string, map[string]any) (string, bool), map[string]bool) {
 	t.Helper()
@@ -111,6 +124,50 @@ func TestMissionTools(t *testing.T) {
 	}
 	if text, bad = call(listMissionTasksTool, map[string]any{"mission_id": "gone"}); !bad || !strings.Contains(text, "agent mission invite") {
 		t.Fatalf("unknown mission: %s", text)
+	}
+}
+
+func TestMissionFileTools(t *testing.T) {
+	f, call, _ := connectMissions(t, Options{AllowWrites: true, Toolsets: []string{ToolsetMissions}})
+	file := func(name string, more map[string]any) map[string]any {
+		args := map[string]any{"mission_id": "m1", "task": 7, "name": name}
+		maps.Copy(args, more)
+		return args
+	}
+	for _, args := range []map[string]any{{"content": "aGk=", "encoding": "base64"}, {"content": "hi"}} {
+		text, bad := call(attachMissionFileTool, file("report.md", args))
+		if sent := f.sent["PUT /m1/tasks/7/files/report.md"]; bad || sent != "hi" || !strings.Contains(text, `"report.md"`) {
+			t.Fatalf("attach: %s sent %q", text, sent)
+		}
+	}
+	for _, args := range []map[string]any{file("a/b", map[string]any{"content": "x"}), file("report.md", map[string]any{"content": ""}),
+		file("report.md", map[string]any{"content": strings.Repeat("x", api.AgentMissionFileInlineMaxBytes+1)}),
+		file("report.md", map[string]any{"content": "???", "encoding": "base64"}), file("report.md", map[string]any{"content": "x", "encoding": "zip"})} {
+		if text, bad := call(attachMissionFileTool, args); !bad {
+			t.Fatalf("attached %v: %s", args["name"], text)
+		}
+	}
+	var got strings.Builder
+	for offset := 0; ; {
+		text, bad := call(getMissionFileTool, file("long.txt", map[string]any{"offset": offset}))
+		var part missionFileView
+		if err := json.Unmarshal([]byte(text), &part); bad || err != nil || part.Encoding != "utf-8" || part.Bytes != len(longMissionFile) {
+			t.Fatalf("read: %v %.200s", err, text)
+		}
+		got.WriteString(part.Content)
+		if part.NextOffset == 0 {
+			break
+		}
+		offset = part.NextOffset
+	}
+	if got.String() != longMissionFile {
+		t.Fatalf("read %d of %d", got.Len(), len(longMissionFile))
+	}
+	if text, bad := call(getMissionFileTool, file("shot.png", nil)); bad || !strings.Contains(text, `"base64"`) || !strings.Contains(text, base64.StdEncoding.EncodeToString([]byte("\x89PNG\xff"))) {
+		t.Fatalf("a file that is not text: %s", text)
+	}
+	if text, bad := call(getMissionFileTool, file("none", nil)); !bad {
+		t.Fatalf("a missing file: %s", text)
 	}
 }
 
