@@ -25,6 +25,9 @@ const (
 	// CleanRecaptureQueued: a park destroyed its instance instead of
 	// capturing it and queued a clean recapture.
 	CleanRecaptureQueued = "queued"
+	// CleanRecaptureHeld: as queued, but the app's after_restore hook keeps
+	// rejecting its restores, so the recapture waits (restore_hook_hold.go).
+	CleanRecaptureHeld = "held"
 	// CleanRecaptureRefreshed: the clean boot captured and parked.
 	CleanRecaptureRefreshed = "refreshed"
 	// CleanRecaptureDeferred: the node lacked headroom, or the app had a live
@@ -40,7 +43,7 @@ const (
 )
 
 var cleanRecaptureOutcomes = []string{
-	CleanRecaptureQueued, CleanRecaptureRefreshed, CleanRecaptureDeferred,
+	CleanRecaptureQueued, CleanRecaptureHeld, CleanRecaptureRefreshed, CleanRecaptureDeferred,
 	CleanRecaptureFailed, CleanRecaptureDropped,
 }
 
@@ -49,7 +52,7 @@ var cleanRecaptureOutcomes = []string{
 // as before.
 type cleanRecaptureSink interface {
 	CleanRecaptureEnabled() bool
-	RequestCleanRecapture(appID, deploymentID, nodeID string)
+	RequestCleanRecapture(appID, deploymentID, nodeID string, heldUntil time.Time)
 }
 
 // parkNeedsCleanRecapture reports whether this park would capture an init
@@ -82,9 +85,10 @@ func (e *Engine) parkForCleanRecapture(ctx context.Context, ins state.Instance) 
 	}
 	e.ledger.Release(ins.ID)
 	e.transitionWithKind(ctx, ins.ID, ins.AppID, state.StateStopped, "park_clean_recapture", "init_snapshot_missing")
+	heldUntil := e.restoreHooks.heldUntil(ins.DeploymentID, e.clock())
 	e.log.Info("sched: park: no init snapshot on node; queued a clean recapture instead of capturing a used instance",
-		"instance", ins.ID, "app", ins.AppID, "deployment", ins.DeploymentID, "node", ins.NodeID)
-	e.cleanRecapture.RequestCleanRecapture(ins.AppID, ins.DeploymentID, ins.NodeID)
+		"instance", ins.ID, "app", ins.AppID, "deployment", ins.DeploymentID, "node", ins.NodeID, "held", !heldUntil.IsZero())
+	e.cleanRecapture.RequestCleanRecapture(ins.AppID, ins.DeploymentID, ins.NodeID, heldUntil)
 	return nil
 }
 
@@ -93,6 +97,8 @@ type cleanRecaptureRequest struct {
 	appID, deploymentID, nodeID string
 	attempts                    int
 	notBefore                   time.Time
+	// heldUntil is the hold of the deployment's latest park; zero without one.
+	heldUntil time.Time
 }
 
 func cleanRecaptureKey(appID, nodeID string) string { return appID + "\x00" + nodeID }

@@ -42,16 +42,22 @@ func (r *SnapshotRefresher) CleanRecaptureEnabled() bool {
 }
 
 // RequestCleanRecapture implements cleanRecaptureSink. A second request for
-// the same app and node replaces the deployment and keeps the backoff.
-func (r *SnapshotRefresher) RequestCleanRecapture(appID, deploymentID, nodeID string) {
+// the same app and node replaces the deployment and the hold and keeps the
+// backoff.
+func (r *SnapshotRefresher) RequestCleanRecapture(appID, deploymentID, nodeID string, heldUntil time.Time) {
 	r.mu.Lock()
 	key := cleanRecaptureKey(appID, nodeID)
 	if req, ok := r.recaptures[key]; ok {
-		req.deploymentID = deploymentID
+		req.deploymentID, req.heldUntil = deploymentID, heldUntil
 	} else {
-		r.recaptures[key] = &cleanRecaptureRequest{appID: appID, deploymentID: deploymentID, nodeID: nodeID}
+		r.recaptures[key] = &cleanRecaptureRequest{appID: appID, deploymentID: deploymentID, nodeID: nodeID, heldUntil: heldUntil}
 	}
 	r.mu.Unlock()
+	if !heldUntil.IsZero() {
+		// Run's ticker picks it up when the hold ends.
+		r.metrics.recapture(CleanRecaptureHeld)
+		return
+	}
 	r.metrics.recapture(CleanRecaptureQueued)
 	select {
 	case r.recaptureC <- struct{}{}:
@@ -85,7 +91,7 @@ func (r *SnapshotRefresher) dueRecaptures() []cleanRecaptureRequest {
 	defer r.mu.Unlock()
 	due := make([]cleanRecaptureRequest, 0, len(r.recaptures))
 	for _, req := range r.recaptures {
-		if !now.Before(req.notBefore) {
+		if !now.Before(req.notBefore) && !now.Before(req.heldUntil) {
 			due = append(due, *req)
 		}
 	}

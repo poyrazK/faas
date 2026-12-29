@@ -1549,6 +1549,20 @@ func (f *fakeVMM) SetNodeLocalColdFallback() {
 	f.restoreFallbackReason = fcvm.RestoreFallbackNodeLocal
 }
 
+// SetRestoreHookRejects makes restores fall back to a cold boot because the
+// app's after_restore hook rejected them, or restore again.
+func (f *fakeVMM) SetRestoreHookRejects(rejects bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forceColdFallback, f.restoreFallbackReason = rejects, ""
+	if rejects {
+		f.restoreFallbackReason = fcvm.WakeReasonAfterRestoreFailed
+	}
+}
+
+// RestoreHookHoldFor exposes restoreHookHoldFor.
+var RestoreHookHoldFor = restoreHookHoldFor
+
 // InvocationCapability exposes invocationCapability (ADR-20261026201726
 // amendment 2026-12-10: a cron run replay is gated by crons).
 var InvocationCapability = invocationCapability
