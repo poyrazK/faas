@@ -71,29 +71,29 @@ func TestToolSecretCheck(t *testing.T) {
 		return func(_ http.ResponseWriter, res *api.SandboxForegroundExecResult) bool { change(res); return false }
 	}
 	for name, tc := range map[string]struct {
-		g guest
+		g *guest
 		// code is the version's failure, "" for a checked one, and "wait"
 		// for one asked again.
 		code, message, outcome string
 	}{
-		"no file":      {},
-		"allowed line": {g: guest{secrets: []secretFile{{"/workspace/a.py", "k = '" + fakeKey + "' # gregale:allow-secret\n"}}}},
-		"found": {g: guest{secrets: []secretFile{{"/workspace/a.py", "import x\nx.Client(api_key='" + fakeKey + "')\n"},
+		"no file":      {g: &guest{}},
+		"allowed line": {g: &guest{secrets: []secretFile{{"/workspace/a.py", "k = '" + fakeKey + "' # gregale:allow-secret\n"}}}},
+		"found": {g: &guest{secrets: []secretFile{{"/workspace/a.py", "import x\nx.Client(api_key='" + fakeKey + "')\n"},
 			{"/home/app/bad\tname", fakeKey}, {"/root/c", fakeKey}, {"/root/d", fakeKey}}},
 			code:    api.SandboxToolErrSecretFound,
 			message: `/workspace/a.py:2 (anthropic), "/home/app/bad\tname":1 (anthropic), /root/c:1 (anthropic) and 1 more`},
-		"too many files": {g: guest{secrets: many}, code: api.SandboxToolErrSecretCheck, message: "more than 50 files"},
-		"no grep": {g: guest{search: result(func(r *api.SandboxForegroundExecResult) { r.ExitCode = sandboxes.ToolSecretNoTools })},
+		"too many files": {g: &guest{secrets: many}, code: api.SandboxToolErrSecretCheck, message: "more than 50 files"},
+		"no grep": {g: &guest{search: result(func(r *api.SandboxForegroundExecResult) { r.ExitCode = sandboxes.ToolSecretNoTools })},
 			code: api.SandboxToolErrSecretCheck, message: "lacks find, grep"},
-		"unreadable": {g: guest{search: result(func(r *api.SandboxForegroundExecResult) { r.Stdout = "/workspace/gone\n" })},
+		"unreadable": {g: &guest{search: result(func(r *api.SandboxForegroundExecResult) { r.Stdout = "/workspace/gone\n" })},
 			code: api.SandboxToolErrSecretCheck, message: "could not read /workspace/gone"},
-		"refused": {g: guest{search: status(http.StatusForbidden)}, code: api.SandboxToolErrSecretCheck,
+		"refused": {g: &guest{search: status(http.StatusForbidden)}, code: api.SandboxToolErrSecretCheck,
 			message: "could not check", outcome: api.SandboxToolCallErrDispatch},
-		"unavailable": {g: guest{search: status(http.StatusBadGateway)}, code: "wait"},
-		"slow":        {g: guest{search: result(func(r *api.SandboxForegroundExecResult) { r.TimedOut = true })}, code: "wait"},
+		"unavailable": {g: &guest{search: status(http.StatusBadGateway)}, code: "wait"},
+		"slow":        {g: &guest{search: result(func(r *api.SandboxForegroundExecResult) { r.TimedOut = true })}, code: "wait"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, v := bootClean(t, &tc.g)
+			_, _, v := bootClean(t, tc.g)
 			switch tc.code {
 			case "":
 				if v.Step != api.SandboxToolStepReadyCheckpoint || v.Progress.ReadyCheckpointID == "" {
