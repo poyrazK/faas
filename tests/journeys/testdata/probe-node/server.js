@@ -30,6 +30,9 @@
 //                     (never a caller-chosen target) and reports the answer
 //   *    /forwarded/* a sandbox forward rule's endpoint: answers the method, the
 //                     body and the Gregale-* headers it received
+//   *    /npm/*       a private npm registry holding @e2e/private 1.0.0: 401
+//                     without a bearer token; the package's description is
+//                     the SHA-256 of the Authorization it received
 //   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
 //                     fixed what-is-my-IP service reports it
 //   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
@@ -525,6 +528,13 @@ const server = http.createServer((req, res) => {
       path: url.pathname,
       authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
     });
+  }
+  if (url.pathname.startsWith("/npm/")) {
+    const auth = req.headers.authorization || "";
+    if (!auth.startsWith("Bearer ")) return json(res, 401, { error: "authentication required" });
+    const pkg = { name: "@e2e/private", version: "1.0.0", description: createHash("sha256").update(auth).digest("hex"),
+      dist: { tarball: "https://registry.invalid/private-1.0.0.tgz", shasum: "0".repeat(40) } };
+    return json(res, 200, { name: pkg.name, description: pkg.description, "dist-tags": { latest: "1.0.0" }, versions: { "1.0.0": pkg } });
   }
   if (url.pathname === "/forwarded" || url.pathname.startsWith("/forwarded/")) {
     let body = "";
