@@ -30,9 +30,34 @@ func openSandboxCommandSession(ctx context.Context, client *api.Client, id strin
 	return &sandboxSessionConnection{client: client, session: sb}, nil
 }
 
+// openSandboxSessionResuming is openSandboxCommandSession for a command that
+// runs something in the session: a paused session is resumed first, as the
+// SDKs do, and the resume is named on stderr because a running session is
+// billed. `exec` on a session that had paused on its idle timeout answered
+// only "resume the sandbox before using its workspace".
+func openSandboxSessionResuming(ctx context.Context, client *api.Client, id string) (*sandboxSessionConnection, error) {
+	sb, err := client.GetSandbox(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if sb.State == "paused" {
+		PrintProgress(osStderr, "Sandbox session %s is paused; resuming it", sb.ID)
+		if _, err := client.ResumeSandbox(ctx, sb.ID); err != nil {
+			return nil, fmt.Errorf("resume the paused session: %w", err)
+		}
+		if sb, err = waitSandboxSession(ctx, client, sb.ID, "ready", 5*time.Minute); err != nil {
+			return nil, fmt.Errorf("resume the paused session: %w", err)
+		}
+	}
+	if sb, err = sandboxReadyForCommands(ctx, client, sb); err != nil {
+		return nil, err
+	}
+	return &sandboxSessionConnection{client: client, session: sb}, nil
+}
+
 func sandboxReadyForCommands(ctx context.Context, client *api.Client, session api.Sandbox) (api.Sandbox, error) {
 	if session.State == "paused" || session.State == "pausing" {
-		return session, errors.New("resume the sandbox before using its workspace")
+		return session, fmt.Errorf("sandbox %s is %s; run `gregale sandbox session resume %s` first", session.ID, session.State, session.ID)
 	}
 	if session.Token != "" && (session.State == "ready" || session.State == "frozen") {
 		return session, nil
