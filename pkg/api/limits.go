@@ -16957,9 +16957,9 @@ func ValidExecutionMemoryMB(memoryMB int) bool {
 }
 
 // ExecutionDiskOverheadMB is added to a Run's drive so the admitted
-// ephemeral_disk_mb is usable: ext4's own metadata takes about 5 MB of a
-// 64 MB drive and 15 MB of a 2 GB one (ADR-171 amendment 15).
-const ExecutionDiskOverheadMB = 16
+// ephemeral_disk_mb is usable: ext4's own metadata and root reserve take about
+// 5 MB of a 64 MB drive and 16 MB of a 2 GB one (ADR-171 amendment 15).
+const ExecutionDiskOverheadMB = 24
 
 // ExecutionDriveBytes is the size of the drive that gives a Run diskMB of
 // writable disk, or 0 for a shape no Run may have.

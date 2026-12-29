@@ -143,6 +143,15 @@ func TestSourceFilesContractsMetal(t *testing.T) {
 		large := fill(256)
 		large.Limits.EphemeralDiskMB = 256
 		check("disk-cold", large, 256, "cold_boot")
+		// The largest shape has the least to spare; read it, not fill it.
+		largest := runRequest(`import fs from 'node:fs'; export default (_,c)=>{const s=fs.statfsSync(c.output_dir);return s.bavail*s.bsize;}`)
+		largest.Limits.EphemeralDiskMB = 2048
+		row := f.wait(t, f.submit(t, "disk-largest", largest).ID, api.ExecutionStatusSucceeded)
+		free, err := strconv.ParseInt(string(row.Result), 10, 64)
+		t.Logf("the 2048 MB shape has %d bytes free for the Run", free)
+		if err != nil || free < 2048<<20 {
+			t.Fatalf("the 2048 MB shape has %s bytes free, %v", row.Result, err)
+		}
 		full := f.wait(t, f.submit(t, "disk-full", fill(100)).ID, api.ExecutionStatusFailed)
 		if full.Failure == nil || full.Failure.Code != "disk_full" || !strings.Contains(full.Failure.Message, "ephemeral_disk_mb") {
 			t.Fatalf("a full disk was reported as %+v", full.Failure)

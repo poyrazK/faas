@@ -536,8 +536,8 @@ missed it because their own marker layer was 64 MB.
 
 1. schedd sends the admitted size (`ephemeral_disk_mb` on `RestoreExecution`)
    and vmmd extends the Run's copy of drive1 to it, sparsely, before the VM
-   starts, as for sandboxes and agent runs. `ExecutionDiskOverheadMB` (16) comes
-   on top, because ext4's metadata takes up to 15 MB of a 2 GB drive.
+   starts, as for sandboxes and agent runs. `ExecutionDiskOverheadMB` (24) comes
+   on top, because ext4 keeps up to 16 MB of a 2 GB drive for itself.
 2. guest-init grows the filesystem at boot. A template is captured at its
    shape's size and holds the grown filesystem, so a restored Run does nothing
    extra.

@@ -180,7 +180,7 @@ origin and `FAAS_EXECUTION_SMOKE_TIMEOUT_SECONDS` to change the polling limit.
 
 ## Run disks (ADR-171 amendment 15)
 
-vmmd extends each Run's own disk to its `ephemeral_disk_mb` plus 16 MB before
+vmmd extends each Run's own disk to its `ephemeral_disk_mb` plus 24 MB before
 the VM starts; blocks are used only as the Run writes them. Right after a node
 gets this release, vmmd logs `restore failed, falling back to cold boot` with
 `captured with a smaller run disk` until the new base's templates are captured.
