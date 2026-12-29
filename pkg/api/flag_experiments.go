@@ -475,7 +475,9 @@ type FlagEventsResponse struct {
 	// experiment (ADR 20261119173702 §1).
 	Exposures int               `json:"exposures,omitempty"`
 	Dropped   FlagEventsDropped `json:"dropped"`
-	Month     FlagEventsMonth   `json:"month"`
+	// Month is left out for a browser key: anyone on the page can read the
+	// answer, and the usage is the whole account's.
+	Month FlagEventsMonth `json:"month,omitzero"`
 	// Identities is set when the batch carried identities.
 	Identities *AnalyticsIdentitiesResult `json:"identities,omitempty"`
 	// Profiles is set when the batch changed profiles, through profiles or
