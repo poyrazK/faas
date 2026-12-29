@@ -834,6 +834,12 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 			return "", err
 		}
 	}
+	if a.MissionTask != nil {
+		// The task's files were stored as a dev run's working files are.
+		if err := s.useDevSource(ctx, tx, &a); err != nil {
+			return "", err
+		}
+	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err

@@ -15,7 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | read <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD | start | finish | participants | join | invite | worker | revoke | feed | task [--json]"
+const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | read <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD | start | finish | participants | join | invite | worker | revoke | watch | feed | task [--json]"
 
 func cmdAgentMissions(args []string) int {
 	if len(args) > 0 && slices.Contains(missionVerbs, args[0]) {
@@ -147,6 +147,9 @@ func printAgentMission(m api.AgentMission) {
 			}
 			_, _ = fmt.Fprintf(osStdout, "    %-24s %-12s %s\n", terminalSafe(app), c.Source, centsUSD(c.Millicents/api.MillicentsPerCent))
 		}
+	}
+	if m.PageURL != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Page %s\n", terminalSafe(m.PageURL))
 	}
 	_, _ = fmt.Fprintf(osStdout, "  Created %s  deadline %s", m.CreatedAt.UTC().Format(time.RFC3339), m.DeadlineAt.UTC().Format(time.RFC3339))
 	if !m.FinishedAt.IsZero() {
