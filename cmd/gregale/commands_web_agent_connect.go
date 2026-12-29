@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	webAgentConnectUsage = "usage: gregale agent connect <slack|discord|mcp> [--path DIR]"
+	webAgentConnectUsage = "usage: gregale agent connect <slack|discord|mcp|handoff|questions> [--to WHO] [--from ADDRESS] [--path DIR]"
 
 	webAgentSlackSecret  = "SLACK_SIGNING_SECRET"
 	webAgentSlackToken   = "SLACK_BOT_TOKEN"
@@ -75,22 +75,27 @@ type webAgentConnect struct {
 	platformURL string
 	name        string
 	client      *api.Client
+	app         api.AppResponse
+	to, from    string // handoff only
 }
 
 func cmdWebAgentConnect(args []string) int {
 	places := map[string]func(*webAgentConnect, context.Context) int{
-		"slack": (*webAgentConnect).slack, "discord": (*webAgentConnect).discord, "mcp": (*webAgentConnect).mcp}
+		"slack": (*webAgentConnect).slack, "discord": (*webAgentConnect).discord, "mcp": (*webAgentConnect).mcp,
+		"handoff": (*webAgentConnect).handoff, "questions": (*webAgentConnect).questions}
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, webAgentConnectUsage, "web-agents")
 		return 1
 	}
 	fs := newFlagSet("web-agents connect", flag.ContinueOnError)
 	dir := fs.String("path", ".", "the agent's directory")
-	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || places[fs.Arg(0)] == nil {
+	to := fs.String("to", "", "handoff: an email address or a Slack channel (default: your account's address)")
+	from := fs.String("from", "", "handoff: the sender, on a domain you verified for email")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || places[fs.Arg(0)] == nil || fs.Arg(0) != "handoff" && *to+*from != "" {
 		return printErr("Invalid agent connect arguments", errors.New(webAgentConnectUsage))
 	}
 	place := fs.Arg(0)
-	c := &webAgentConnect{dir: *dir}
+	c := &webAgentConnect{dir: *dir, to: strings.TrimSpace(*to), from: strings.TrimSpace(*from)}
 	if err := c.checkFiles(place); err != nil {
 		return printErr("Cannot connect this agent yet", err)
 	}
@@ -104,6 +109,7 @@ func cmdWebAgentConnect(args []string) int {
 	if err != nil {
 		return printErr("Could not read the agent's app", err)
 	}
+	c.app = app
 	c.url = strings.TrimRight(canonicalAppURL(app), "/")
 	c.platformURL = strings.TrimRight(app.URL, "/")
 	return places[place](c, ctx)

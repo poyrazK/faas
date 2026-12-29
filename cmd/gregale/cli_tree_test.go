@@ -48,6 +48,8 @@ var cliTreeVerbs = []string{
 	"buy",
 	// `agent offer charge waive` takes a run's charge off a customer's bill (ADR-20261222164500).
 	"waive",
+	// `agent offer signup hold` limits a customer to free runs (ADR-20261227203000).
+	"hold",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
@@ -107,6 +109,8 @@ var cliTreeReadNouns = []string{
 	"tests",
 	// `agent mission participants` and `feed` (ADR-20261225073835).
 	"participants", "feed",
+	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
+	"questions",
 }
 
 // Rule 6: hyphens only inside these compound words.

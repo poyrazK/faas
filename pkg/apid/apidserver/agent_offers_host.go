@@ -2,6 +2,8 @@ package apidserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -87,6 +89,75 @@ func (h agentOffersHost) PlatformHost(host string) bool {
 func (h agentOffersHost) OffersOn(acct state.Account) bool {
 	return !h.s.verificationOverdueNow(acct) && (h.s.capGate == nil ||
 		h.s.capGate.Enabled(agentOffersCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}))
+}
+
+func (h agentOffersHost) CheckSignupPlan(ctx context.Context, acct state.Account, planID string) *api.Problem {
+	return h.s.tenantPlans.CheckSignupPlan(ctx, acct, planID)
+}
+
+func (h agentOffersHost) SignupTenant(ctx context.Context, acct state.Account, externalRef, name, planID string) (string, error) {
+	store, ok := h.s.store.(state.PlatformTenantStore)
+	if !ok {
+		return "", errors.New("platform tenants are unavailable")
+	}
+	// Checked first, so a plan that cannot be assigned leaves no tenant behind.
+	if prob := h.CheckSignupPlan(ctx, acct, planID); prob != nil {
+		return "", fmt.Errorf("check the sign-up plan: %s", prob.Detail)
+	}
+	tenant, created, err := store.CreatePlatformTenant(ctx, acct.ID, externalRef, name, acct.Plan.ConsumerKeysPerAccount())
+	if err != nil {
+		return "", fmt.Errorf("create the customer's tenant: %w", err)
+	}
+	if created {
+		h.s.audit.Emit(ctx, "platform_tenant.created", &acct.ID, map[string]any{"tenant_id": tenant.ID, "external_ref": tenant.ExternalRef, "by": "signup"})
+	}
+	if prob := h.s.tenantPlans.AssignFirst(ctx, acct, tenant, planID); prob != nil {
+		return "", fmt.Errorf("assign the sign-up plan: %s", prob.Detail)
+	}
+	return tenant.ID, nil
+}
+
+func (h agentOffersHost) AuthOrigin(ctx context.Context, acct state.Account, slug string) (string, error) {
+	_, origin, err := h.s.productAuthOrigin(ctx, acct, slug)
+	return origin, err
+}
+
+func (h agentOffersHost) Cards() agentoffers.Cards { return agentCards(h) }
+
+// agentCards keeps customers' cards in the seller's own Stripe
+// (ADR-20261227203000 §3).
+type agentCards struct{ s *server }
+
+// Ready wants a live key: with a test one, anyone could open paid runs with
+// Stripe's published test cards.
+func (c agentCards) Ready(ctx context.Context, acct state.Account) bool {
+	_, live, prob := c.s.statementInvoices.StripeKey(ctx, acct.ID)
+	return prob == nil && live
+}
+
+func (c agentCards) CustomerExists(ctx context.Context, acct state.Account, customer string) (bool, *api.Problem) {
+	return c.s.statementInvoices.StripeCustomerExists(ctx, acct, customer)
+}
+
+func (c agentCards) Customer(ctx context.Context, acct state.Account, tenantID, email, gone string) (string, *api.Problem) {
+	key := "gregale-agent-customer-" + tenantID
+	if gone != "" {
+		key += "-" + gone // Stripe would answer the old key with the customer that is gone
+	}
+	return c.s.statementInvoices.SignupCustomer(ctx, acct, state.BillingProviderStripe, key, email, "",
+		map[string]string{"gregale_tenant": tenantID})
+}
+
+func (c agentCards) Checkout(ctx context.Context, acct state.Account, customer, successURL, cancelURL string) (string, *api.Problem) {
+	return c.s.statementInvoices.StripeSetupCheckout(ctx, acct, customer, api.BillingCurrency, "", successURL, cancelURL)
+}
+
+func (c agentCards) Complete(ctx context.Context, acct state.Account, customer, checkout string) (*api.ProductPaymentMethod, *api.Problem) {
+	return c.s.statementInvoices.CompleteStripeSetup(ctx, acct, customer, checkout)
+}
+
+func (c agentCards) Card(ctx context.Context, acct state.Account, customer string) (*api.ProductPaymentMethod, *api.Problem) {
+	return c.s.statementInvoices.StripePaymentMethod(ctx, acct, customer)
 }
 
 func (h agentOffersHost) ChatOn(acct state.Account) bool {

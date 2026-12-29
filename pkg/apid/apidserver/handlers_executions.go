@@ -359,6 +359,11 @@ func (s *server) writeExecutionCreateError(w http.ResponseWriter, acct state.Acc
 		api.WriteProblem(w, runfiles.Problem(err))
 		return
 	}
+	var daily *state.ExecutionDailyQuotaError
+	if errors.As(err, &daily) {
+		api.WriteProblem(w, api.ErrExecutionRunsPerDay(acct.Plan, daily.Limit, daily.Observed))
+		return
+	}
 	var quota *state.ExecutionQuotaError
 	if errors.As(err, &quota) {
 		api.WriteProblem(w, api.NewProblem(

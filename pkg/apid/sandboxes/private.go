@@ -13,14 +13,19 @@ import (
 )
 
 // privateAccess admits a session's private access (ADR-20261223130000 §1).
-// Naming apps, to call or to be called by, needs a caller that may read the
-// account's apps, as cli_app does.
+// Naming apps, to call or to be called by, or a connector needs a caller that
+// may read the account's apps, as cli_app does.
 func (h *Handler) privateAccess(r *http.Request, in *api.SandboxPrivate, a *agentstore.SandboxAdmission) *api.Problem {
 	p, problem := api.NormalizeSandboxPrivate(in)
 	if p == nil || problem != nil {
 		return problem
 	}
-	if len(p.Apps)+len(p.Callers) > 0 {
+	if len(p.Connectors) > 0 && a.TenantID != "" {
+		// The customer's own network is not for their tenants' code, whatever
+		// PrivateTenants says (ADR-20261226073706 §1).
+		return linkedAppAccessDenied()
+	}
+	if len(p.Apps)+len(p.Callers)+len(p.Connectors) > 0 {
 		if !a.AppReadAllowed {
 			return linkedAppAccessDenied()
 		}
@@ -81,6 +86,8 @@ func (h *Handler) privateOff(in *api.SandboxPrivate) *api.Problem {
 		return privateDisabled("private.callers")
 	case (in.Group != "" || in.Name != "") && !h.PrivateGroups:
 		return privateDisabled("private.group")
+	case len(in.Connectors) > 0 && !h.Connectors:
+		return connectorsDisabled("private.connectors")
 	}
 	return nil
 }
@@ -95,7 +102,10 @@ func privateDisabled(field string) *api.Problem {
 func privateStoreProblem(err error) *api.Problem {
 	var app *agentstore.SandboxPrivateAppError
 	var limit *agentstore.LimitError
+	var connector *agentstore.SandboxConnectorError
 	switch {
+	case errors.As(err, &connector):
+		return connectorNotFound(connector.Connector)
 	case errors.As(err, &app):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found",
 			cmp.Or(app.Field, "private.apps")+" names "+app.App+", which is not an app in your personal account or an organization's app you can read; an API key reaches only personal apps, so sign in for an organization's")
@@ -114,7 +124,7 @@ func privateView(p *api.SandboxPrivate) *api.SandboxPrivate {
 	if p == nil {
 		return nil
 	}
-	out := &api.SandboxPrivate{Group: p.Group, Name: p.Name, Host: p.Host}
+	out := &api.SandboxPrivate{Group: p.Group, Name: p.Name, Host: p.Host, Connectors: p.Connectors}
 	for _, c := range p.Callers {
 		c.Environment = api.SandboxPrivateEnvironmentName(c.Environment)
 		out.Callers = append(out.Callers, c)

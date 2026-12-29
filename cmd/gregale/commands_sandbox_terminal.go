@@ -262,6 +262,8 @@ type sandboxTTYRequest struct {
 	Timeout    int               `json:"timeout_ms"`
 	Background bool              `json:"background"`
 	TTY        bool              `json:"tty"`
+	// KeepAwake, with Timeout 0, runs until the limits the gateway works out.
+	KeepAwake *api.SandboxKeepAwake `json:"keep_awake,omitempty"`
 	sandboxTerminalInput
 }
 
@@ -284,7 +286,7 @@ func startSandboxTTY(ctx context.Context, client *api.Client, session api.Sandbo
 	if !sandboxHandle.MatchString(started.Handle) {
 		return nil, errors.New("the sandbox did not return a terminal handle")
 	}
-	terminal.handle, terminal.limit = started.Handle, time.Duration(command.Timeout)*time.Millisecond
+	terminal.handle, terminal.limit, terminal.awake = started.Handle, time.Duration(command.Timeout)*time.Millisecond, command.KeepAwake != nil
 	return terminal, nil
 }
 
@@ -321,6 +323,9 @@ type sandboxTerminal struct {
 	reconnect string
 	// limit is how long the command may run, once this client started it.
 	limit time.Duration
+	// awake is set when the command keeps the sandbox running with nobody
+	// connected.
+	awake bool
 	// timedOut is set when the command ended at that limit.
 	timedOut bool
 }
@@ -386,6 +391,9 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 }
 
 func (t *sandboxTerminal) detachedNote() string {
+	if t.awake {
+		return "Detached. Claude Code goes on working in the sandbox. It pauses when Claude is done or waits for you, and at its spend limit."
+	}
 	if t.reconnect != "" {
 		return "Detached. The sandbox stops until you attach again."
 	}
@@ -393,6 +401,9 @@ func (t *sandboxTerminal) detachedNote() string {
 }
 
 func (t *sandboxTerminal) exitedNote() string {
+	if t.timedOut && t.awake {
+		return "The terminal was stopped at its spend limit, or at your plan's limit for a running sandbox. The sandbox keeps the work."
+	}
 	if t.timedOut {
 		return "The terminal was stopped at your plan's time limit for one command. The sandbox is still available until it expires or you end it."
 	}

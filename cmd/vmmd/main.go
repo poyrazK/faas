@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/builderslots"
@@ -2090,7 +2091,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// relay. An unset target, or one whose mTLS material is missing (for
 	// example before the outboundd-client leaf is issued), leaves the relay
 	// closed instead of failing VM hosting; plaintext TCP is never used.
-	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv)
+	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv, log)
 	if relayTargetErr != nil {
 		log.Log(ctx, outboundRelayDisabledLevel(relayTargetErr), "vmmd: outbound relay disabled", "err", relayTargetErr)
 		relayDial = nil
@@ -2293,8 +2294,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.ChainUnaryInterceptor(vmmdgrpc.CallerPolicyUnaryInterceptor()),
 		grpc.ChainStreamInterceptor(vmmdgrpc.CallerPolicyStreamInterceptor()),
 		vmmdgrpc.StreamWorkers(),
+		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
 	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
+	sandboxVolumes.EnableFileWrites(jailer)
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,

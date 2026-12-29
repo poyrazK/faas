@@ -270,6 +270,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if s.cliAuthURLBase != "" {
 		h.MissionReviewBase = s.missionReviewURL("")
+		h.MissionPageBase = s.missionPageURL("")
 	}
 
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent
@@ -299,6 +300,12 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	}
 	h.ConversationsEnabled = func(acct state.Account) bool {
 		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
+	}
+	if files, ok := h.Store.(agents.ConversationFileStore); ok {
+		h.ConversationFiles = files
+	}
+	h.ConversationFilesEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationFiles, acct)
 	}
 	h.ChatAccount = s.agentChatAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
@@ -939,6 +946,24 @@ func (s *server) agentInputs(w http.ResponseWriter, r *http.Request, acct state.
 func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunApprovals(w, r, acct)
+	}
+}
+
+func (s *server) listAgentRunToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) listWaitingAgentToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListWaitingCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) answerAgentRunToolCall(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.AnswerRunCallerCall(w, r, acct)
 	}
 }
 

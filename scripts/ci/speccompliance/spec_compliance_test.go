@@ -579,6 +579,13 @@ var routeExclude = map[string]bool{
 	"PUT /v1/account/agent-page/logo":                                        true,
 	"DELETE /v1/account/agent-page/logo":                                     true,
 	"POST /v1/customer-agents/email":                                         true,
+	"GET /v1/account/agent-signups":                                          true,
+	"PUT /v1/account/platform-tenants/{id}/agent-standing":                   true,
+	"GET /v1/customer-agents/public":                                         true,
+	"GET /v1/customer-agents/public/logo":                                    true,
+	"POST /v1/customer-agents/signup":                                        true,
+	"POST /v1/customer-agents/signup/auth":                                   true,
+	"POST /v1/customer-agents/signup/link":                                   true,
 	"GET /v1/customer-agents":                                                true,
 	"GET /v1/customer-agents.js":                                             true,
 	"GET /v1/customer-agents.css":                                            true,
@@ -634,7 +641,13 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-volumes/{id}/versions":  true,
 	"PATCH /v1/sandbox-volumes/{id}":          true,
 	"DELETE /v1/sandbox-volumes/{id}":         true,
-	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261228053000, dark behind FAAS_SANDBOX_VOLUME_FILES.
+	"POST /v1/sandbox-volumes/{id}/rollback":           true,
+	"GET /v1/sandbox-volumes/{id}/files:list":          true,
+	"GET /v1/sandbox-volumes/{id}/files":               true,
+	"PUT /v1/sandbox-volumes/{id}/files":               true,
+	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,
 	"GET /v1/sandbox-tools":                             true,
@@ -721,6 +734,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -729,6 +743,16 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
+	"GET /v1/sandbox-preview-domains":                                     true,
+	"POST /v1/sandbox-preview-domains":                                    true,
+	"GET /v1/sandbox-preview-domains/{domain}":                            true,
+	"POST /v1/sandbox-preview-domains/{domain}/verify":                    true,
+	"DELETE /v1/sandbox-preview-domains/{domain}":                         true,
+	"GET /v1/sandbox-connectors":                                          true, // ADR-20261226073706, dark behind FAAS_SANDBOX_CONNECTORS
+	"POST /v1/sandbox-connectors":                                         true,
+	"DELETE /v1/sandbox-connectors/{name}":                                true,
+	"GET /v1/sandbox-connectors/connect":                                  true,
+	"GET /v1/sandbox-connectors/dial":                                     true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
@@ -770,6 +794,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"PUT /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
@@ -828,6 +855,13 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
 	"GET /v1/agents/{agent}/failures":                                     true,
+	"GET /v1/agent-tool-calls":                                            true, // ADR-20261227160000
+	"GET /v1/agent-runs/{id}/tool-calls":                                  true,
+	"POST /v1/agent-runs/{id}/tool-calls/{call_id}":                       true,
+	"POST /v1/agents/{agent}/failures/{group}/fixes":                      true,
+	"GET /v1/agents/{agent}/fixes":                                        true,
+	"GET /v1/agents/{agent}/fixes/{id}":                                   true,
+	"POST /v1/agents/{agent}/fixes/{id}/apply":                            true,
 	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
 	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
 	"GET /v1/agents/{agent}/memories":                                     true,
@@ -847,6 +881,13 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-chat":                                                  true,
 	"GET /v1/agent-chat/messages":                                         true,
 	"POST /v1/agent-chat/messages":                                        true,
+	"PATCH /v1/agent-conversations/{id}":                                  true,
+	"POST /v1/agent-conversations/{id}/files":                             true,
+	"GET /v1/agent-conversations/{id}/messages/{seq}/files/{name...}":     true,
+	"POST /v1/agent-chat/files":                                           true,
+	"GET /v1/agent-chat/messages/{seq}/files/{name...}":                   true,
+	"OPTIONS /v1/agent-chat/files":                                        true,
+	"OPTIONS /v1/agent-chat/messages/{seq}/files/{name...}":               true,
 	"GET /v1/agent-chat/stream":                                           true,
 	"POST /v1/agent-chat/stop":                                            true,
 	"OPTIONS /v1/agent-chat":                                              true,

@@ -28,7 +28,7 @@ const runApprovalsMax = 500
 type Approval struct {
 	ID, RunID, Tool                   string
 	ArgumentsSHA256, ArgumentsSummary string
-	Decision, Note, Reason            string
+	Decision, Note, Reason, Detail    string
 	CreatedAt, ExpiresAt              time.Time
 	DecidedAt                         *time.Time
 	Closed                            bool
@@ -104,7 +104,7 @@ func (s *Store) DecideRunApproval(ctx context.Context, accountID, runID, approva
 
 func approvalFrom(r sqlc.GetAgentRunApprovalRow) Approval {
 	a := Approval{ID: r.ID, RunID: r.RunID, Tool: r.Tool, ArgumentsSHA256: r.ArgumentsSha256, ArgumentsSummary: r.ArgumentsSummary,
-		Decision: r.Decision, Note: r.Note, Reason: r.Reason, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, Closed: r.Closed, Approver: r.Approver}
+		Decision: r.Decision, Note: r.Note, Reason: r.Reason, Detail: r.Detail, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, Closed: r.Closed, Approver: r.Approver}
 	if r.DecidedAt.Valid {
 		t := r.DecidedAt.Time
 		a.DecidedAt = &t

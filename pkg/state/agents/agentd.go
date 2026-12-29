@@ -92,7 +92,12 @@ type Claim struct {
 	Override RunOverride
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
-	Continue       *Continuation
+	// ConversationBudgetMillicents is what the conversation has left for this
+	// turn, at least 1; 0 when it has no limit. ConversationFiles are the
+	// files the turn gets, its own message's first (amendment 6).
+	ConversationBudgetMillicents int64
+	ConversationFiles            []ConversationFile
+	Continue                     *Continuation
 	// Memory says the version remembers (ADR-20261224201500), and Memories
 	// are its most recent facts for the run's tenant.
 	Memory   bool
@@ -184,6 +189,11 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
 				if claim.Memory {
 					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
+				}
+				if claim.ConversationID != "" {
+					if claim.ConversationFiles, err = s.turnFiles(ctx, tx, runID); err != nil {
 						return err
 					}
 				}
@@ -650,7 +660,7 @@ func (s *Store) ExpireLeases(ctx context.Context, maxAttempts int) (Expired, err
 	if err != nil {
 		return Expired{Requeued: requeued}, err
 	}
-	return out, nil
+	return out, s.closeStaleCallerCalls(ctx)
 }
 
 // RestartRun queues a running run whose machine was lost as its next
@@ -685,6 +695,9 @@ func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason
 	}
 	if err := s.q.ReleaseAgentRunApprovals(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("release the lost attempt's approvals: %w", err)
+	}
+	if err := s.q.CloseAgentRunCallerCalls(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("close the lost attempt's tool calls: %w", err)
 	}
 	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
@@ -777,7 +790,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, ConversationBudgetMillicents: row.ConversationBudgetMillicents, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}

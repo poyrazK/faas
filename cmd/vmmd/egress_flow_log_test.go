@@ -237,3 +237,27 @@ func TestEgressFlowLoggerRecordsStaticEgressSource(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261226104500 §2 — a session whose policy lists UDP addresses has its
+// UDP flows logged as udp; no other instance is asked for any.
+func TestEgressFlowLoggerWritesListedUDP(t *testing.T) {
+	store := state.NewMemStore()
+	l := newEgressFlowLogger(store, noDrops, noDrops, "bhs-2", nil, nil)
+	asked := map[string]int{}
+	l.listUDP = func(_ context.Context, ns string) ([]netns.EgressFlow, error) {
+		asked[ns]++
+		f := flow("203.0.113.7", 3478)
+		f.Protocol = "udp"
+		return []netns.EgressFlow{f}, nil
+	}
+	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	l.tick(context.Background(), t0, map[string]fcvm.LiveEgressInstance{
+		"i-udp": {AccountID: "acct-1", Netns: "fc-udp", UDP: true}, "i-tcp": {AccountID: "acct-1", Netns: "fc-tcp"}})
+	rows, err := store.ListEgressFlows(context.Background(), state.EgressFlowFilter{From: t0, To: t0.Add(time.Hour), Limit: 100})
+	if err != nil || len(rows) != 1 || rows[0].InstanceID != "i-udp" || rows[0].Protocol != "udp" || rows[0].Blocked {
+		t.Fatalf("rows = %+v %v", rows, err)
+	}
+	if len(asked) != 1 || asked["fc-udp"] != 1 {
+		t.Errorf("asked %v", asked)
+	}
+}
