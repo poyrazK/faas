@@ -444,9 +444,16 @@ although only building a child reads it.
    back. A base without a scan, or with an expired one, is scanned as before.
 2. Before it selects a producer, imaged compares the shared copy with the
    producer's digest and publishes this node's verified copy when they differ.
-   A build whose record was refused leaves its bytes in shared storage.
-3. A deploy stages the parent only when its runtime base has to be built.
-4. An image preparation attempt no longer stages its runtime base a second time
+   A build whose record was refused leaves its bytes in shared storage. A read
+   that fails says nothing about the bytes, so it changes nothing: publishing
+   starts by refusing cold boots on the base. The deploy or start tries again
+   later, as after a lost race.
+3. The selection names the producer it replaces. Under the key's lock, the
+   catalogue refuses it as stale when, since the shared copy was checked, a
+   third producer became current or a newer one was published from the same
+   image and guest-init.
+4. A deploy stages the parent only when its runtime base has to be built.
+5. An image preparation attempt no longer stages its runtime base a second time
    because the parent changed. A base is a whole filesystem.
 
 `PublishBaseImageProducer` keeps ADR-435's rule that repeating a publication
@@ -464,5 +471,7 @@ of them. Follow-up 3 remains the fix that removes the shared pointer.
 
 `TestRolloutNodesSelectTheirPublishedBaseAgain` replays the turns with the real
 staging code and catalogue rules.
-`TestReselectedBaseIsTheOneInSharedStorage` covers the shared copy, and
+`TestReselectedBaseIsTheOneInSharedStorage` covers the shared copy,
+`TestReselectingABaseOutlastsAStorageError` a storage error,
+`TestReselectingABaseKeepsANewerPublication` the race with another node, and
 `TestReselectedBaseIsScannedAgainAfterAFailedScan` the scan.

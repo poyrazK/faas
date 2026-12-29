@@ -124,9 +124,9 @@ func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 	if err != nil {
 		return BaseStageResult{}, false, err
 	}
-	replaced := ""
+	var replaced state.BaseImageProducer
 	if producer.Input.SourceReference != source {
-		replaced = producer.Input.SourceReference
+		replaced = producer
 		producer, err = store.LatestBaseImageProducer(ctx, r.key, source, baseGuestDigest(r.guestDigest))
 		if errors.Is(err, state.ErrNotFound) {
 			return BaseStageResult{}, false, nil
@@ -146,7 +146,7 @@ func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 	if !h.verifiedBaseArtifactReusable(ctx, r, in.Artifact) {
 		return BaseStageResult{}, false, nil
 	}
-	if replaced != "" {
+	if replaced.ID != "" {
 		if err := h.selectVerifiedBase(ctx, r, store, producer, replaced); err != nil {
 			return BaseStageResult{}, false, err
 		}
@@ -170,26 +170,35 @@ func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 // current one of its key again. A new producer is only recorded after its
 // bytes were published, and a build whose record was refused leaves its bytes
 // behind, so the shared copy is checked first and replaced when it differs.
-func (h *Handler) selectVerifiedBase(ctx context.Context, r verifiedBaseRequest, store state.BaseImageProducerStore, producer state.BaseImageProducer, replaced string) error {
+//
+// replaced was the current producer when this one was chosen. Checking the
+// shared copy can take a while, so the store refuses the selection as stale
+// when another node changed the base in between.
+func (h *Handler) selectVerifiedBase(ctx context.Context, r verifiedBaseRequest, store state.BaseImageProducerStore, producer, replaced state.BaseImageProducer) error {
 	republished, err := h.restoreSharedBase(ctx, r, producer.Input.Artifact)
 	if err != nil {
-		return fmt.Errorf("imaged: restore the shared copy of base %q: %w", r.key, err)
+		// This release's base is still replaced, as after a lost race, so the
+		// deploy or start tries again later instead of failing on one storage
+		// error.
+		return fmt.Errorf("imaged: restore the shared copy of base %q: %w: %w", r.key, state.ErrApplicationStandardRuntimeStale, err)
 	}
 	if err := waitWhileEvidenceBusy(ctx, func() error {
-		_, err := store.SelectBaseImageProducer(ctx, producer.ID)
+		_, err := store.SelectBaseImageProducer(ctx, producer.ID, replaced.ID)
 		return err
 	}); err != nil {
 		return fmt.Errorf("imaged: select published base %q: %w", r.key, err)
 	}
 	if h.log != nil {
 		h.log.Info("imaged: this release's published base is current again", "key", r.key, "producer", producer.ID,
-			"source", producer.Input.SourceReference, "replaced_source", replaced, "republished", republished)
+			"source", producer.Input.SourceReference, "replaced_source", replaced.Input.SourceReference, "republished", republished)
 	}
 	return nil
 }
 
 // restoreSharedBase reports whether it had to publish this node's verified
-// copy of artifact, because the shared one was missing or held other bytes.
+// copy of artifact, because the shared one was missing or held other bytes. A
+// failed read proves neither, and publishing starts by refusing cold boots on
+// the base, so it is returned instead.
 func (h *Handler) restoreSharedBase(ctx context.Context, r verifiedBaseRequest, artifact imagechain.BaseArtifact) (bool, error) {
 	shared, err := storage.GetCanonical(ctx, r.be, artifact.StorageKey)
 	if err == nil {
@@ -198,8 +207,8 @@ func (h *Handler) restoreSharedBase(ctx context.Context, r verifiedBaseRequest, 
 	if err == nil {
 		return false, nil
 	}
-	if ctx.Err() != nil {
-		return false, ctx.Err()
+	if !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, errBaseBytesDiffer) {
+		return false, err
 	}
 	cached, err := r.be.Get(ctx, artifact.StorageKey)
 	if err != nil {

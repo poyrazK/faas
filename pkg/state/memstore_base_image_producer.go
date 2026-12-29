@@ -76,15 +76,7 @@ func (m *MemStore) LatestBaseImageProducer(ctx context.Context, key, sourceRefer
 	if err := ctx.Err(); err != nil {
 		return BaseImageProducer{}, err
 	}
-	var latest BaseImageProducer
-	for _, p := range m.baseImageProducers {
-		if p.Input.Artifact.StorageKey != key || p.Input.SourceReference != sourceReference || p.Input.GuestInitDigest != guestInitDigest {
-			continue
-		}
-		if latest.ID == "" || p.PublishedAt.After(latest.PublishedAt) || p.PublishedAt.Equal(latest.PublishedAt) && p.ID > latest.ID {
-			latest = p
-		}
-	}
+	latest := m.latestBaseImageProducerLocked(key, sourceReference, guestInitDigest)
 	if latest.ID == "" {
 		return BaseImageProducer{}, ErrNotFound
 	}
@@ -94,8 +86,21 @@ func (m *MemStore) LatestBaseImageProducer(ctx context.Context, key, sourceRefer
 	return cloneBaseImageProducer(latest), nil
 }
 
-func (m *MemStore) SelectBaseImageProducer(ctx context.Context, id string) (BaseImageProducer, error) {
-	if !validStandardResourceRead(id, id) {
+func (m *MemStore) latestBaseImageProducerLocked(key, sourceReference, guestInitDigest string) BaseImageProducer {
+	var latest BaseImageProducer
+	for _, p := range m.baseImageProducers {
+		if p.Input.Artifact.StorageKey != key || p.Input.SourceReference != sourceReference || p.Input.GuestInitDigest != guestInitDigest {
+			continue
+		}
+		if latest.ID == "" || p.PublishedAt.After(latest.PublishedAt) || p.PublishedAt.Equal(latest.PublishedAt) && p.ID > latest.ID {
+			latest = p
+		}
+	}
+	return latest
+}
+
+func (m *MemStore) SelectBaseImageProducer(ctx context.Context, id, replacedID string) (BaseImageProducer, error) {
+	if !validStandardResourceRead(id, id) || !validStandardResourceRead(replacedID, replacedID) {
 		return BaseImageProducer{}, ErrInvalidArgument
 	}
 	m.mu.Lock()
@@ -111,6 +116,10 @@ func (m *MemStore) SelectBaseImageProducer(ctx context.Context, id string) (Base
 		return BaseImageProducer{}, err
 	}
 	key := value.Input.Artifact.StorageKey
+	latestProducer := m.latestBaseImageProducerLocked(key, value.Input.SourceReference, value.Input.GuestInitDigest)
+	if !selectsBaseImageProducer(value.ID, replacedID, m.baseImageProducerCurrent[key], latestProducer.ID) {
+		return BaseImageProducer{}, ErrApplicationStandardRuntimeStale
+	}
 	m.baseImageProducerCurrent[key] = value.ID
 	var latest BaseImageScan
 	for _, scan := range m.baseImageScans {
