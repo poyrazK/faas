@@ -29,10 +29,12 @@ type AgentRunTimeline interface {
 // runEvent is an event's metadata. It must never hold a prompt, a tool's
 // arguments or result, or a model's answer.
 type runEvent struct {
-	CallID         string `json:"call_id,omitempty"`
-	Tool           string `json:"tool,omitempty"`
-	Status         string `json:"status,omitempty"`
-	Reason         string `json:"reason,omitempty"`
+	CallID string `json:"call_id,omitempty"`
+	Tool   string `json:"tool,omitempty"`
+	Status string `json:"status,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Detail is what the version's rule or limit says, never an argument.
+	Detail         string `json:"detail,omitempty"`
 	ApprovalID     string `json:"approval_id,omitempty"`
 	Outcome        string `json:"outcome,omitempty"`
 	DurationMillis *int64 `json:"duration_ms,omitempty"`

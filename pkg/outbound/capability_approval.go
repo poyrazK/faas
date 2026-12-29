@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
@@ -42,9 +43,9 @@ type ToolApprovalRequest struct {
 	Tool             string
 	ArgumentsSHA256  string
 	ArgumentsSummary string
-	// Reason is why the call waits: api.AgentRunApprovalReasonPolicy or
-	// AgentRunApprovalReasonTaint.
-	Reason string
+	// Reason is why the call waits: an api.AgentRunApprovalReason* value.
+	// Detail is what the rule or the limit that holds it says.
+	Reason, Detail string
 	// Approver is who may decide besides the seller: api.AgentApproverCustomer
 	// lets the run's tenant.
 	Approver string
@@ -112,13 +113,13 @@ func approvalRequest(tool string, args []byte) ToolApprovalRequest {
 // awaitApproval holds the call until the seller decides, the request
 // expires or the run goes away. It returns the approval's ID when the call
 // may run, for apid to check again, or the error result the agent sees.
-func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool, reason string, args []byte) (*mcp.CallToolResult, string, error) {
+func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool string, why agenttools.CallDecision, args []byte) (*mcp.CallToolResult, string, error) {
 	store, ok := g.Store.(AgentApprovalStore)
 	if !ok {
 		return nil, "", errors.New("capability gateway: the store keeps no approvals")
 	}
 	req := approvalRequest(tool, args)
-	req.Reason, req.Approver = reason, cr.caps.Policy.Approver(tool)
+	req.Reason, req.Detail, req.Approver = why.Reason, why.Detail, cr.caps.Policy.Approver(tool)
 	began := time.Now()
 	if tool == api.AgentCapabilityWebSearch {
 		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
@@ -137,7 +138,7 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	if err != nil {
 		return nil, "", fmt.Errorf("capability gateway: request approval: %w", err)
 	}
-	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: tool, ApprovalID: approval.ID, Reason: reason})
+	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: tool, ApprovalID: approval.ID, Reason: why.Reason, Detail: why.Detail})
 	closed := func(outcome string) {
 		g.Metrics.approval(outcome)
 		g.note(ctx, cr.run, api.AgentRunEventApprovalClosed, runEvent{Tool: tool, ApprovalID: approval.ID, Outcome: outcome})

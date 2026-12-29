@@ -69,6 +69,14 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 // orders the count with a restart (ADR-20261224110000): the restart either
 // sees this call, or has already taken the lease it needs.
 func (a *PostgresAgentRuns) ReserveToolCall(ctx context.Context, run AgentRunIdentity, budget int, readsOnly bool) (bool, error) {
+	return reserveToolCall(ctx, a.pool, run, budget, readsOnly)
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func reserveToolCall(ctx context.Context, db rowQuerier, run AgentRunIdentity, budget int, readsOnly bool) (bool, error) {
 	if budget < 1 {
 		return false, nil
 	}
@@ -77,7 +85,7 @@ func (a *PostgresAgentRuns) ReserveToolCall(ctx context.Context, run AgentRunIde
 		safe = 1
 	}
 	var live, counted bool
-	err := a.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		WITH live AS (`+lockLiveRun+`), counted AS (
 			INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tool_calls, safe_tool_calls)
 			SELECT id, account_id, 1, $5::int FROM live

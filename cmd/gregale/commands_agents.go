@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run start|run list|run get|run trace|run approval list|run approve|run deny|run steps|run rewind|input list|input respond|oauth client list|oauth client create|oauth client delete|conversation …|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|stats|score …|telemetry …|trace …|rollout get|rollout promote|rollout rollback|pull|adopt|failure list|failure explain|failure explanation list|failure fix create|failure fix list|failure fix apply> [args]"
+	agentsUsage            = "usage: gregale agent <run start|run list|run get|run trace|run approval list|run approve|run deny|run steps|run rewind|input list|input respond|oauth client list|oauth client create|oauth client delete|conversation …|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|stats|score …|telemetry …|trace …|rollout get|rollout promote|rollout rollback|pull|adopt|failure list|failure explain|failure explanation list|failure fix create|failure fix list|failure fix apply|memory …|rule check> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -92,6 +92,10 @@ func cmdAgents(args []string) int {
 		return cmdAgentPull(args[1:])
 	case "adopt":
 		return cmdAgentAdopt(args[1:])
+	case "memories":
+		return cmdAgentMemories(args[1:])
+	case "rules-check":
+		return cmdAgentRuleCheck(args[1:])
 	case "failures":
 		return cmdAgentFailures(args[1:])
 	case "failures-explain":
@@ -179,6 +183,9 @@ func printAgentRunApprovals(items []api.AgentRunApproval) {
 		}
 		if terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth) != a.ArgumentsSummary {
 			_, _ = fmt.Fprintf(osStdout, "\nArguments of %s:\n  %s\n", terminalSafe(a.ID), terminalSafe(a.ArgumentsSummary))
+		}
+		if a.Detail != "" {
+			_, _ = fmt.Fprintf(osStdout, "\nWhy %s waits: %s\n", terminalSafe(a.ID), terminalSafe(a.Detail))
 		}
 		if a.ArgumentsIncomplete {
 			_, _ = fmt.Fprintf(osStdout, "\nWarning: %s sends more than its arguments show: they are too long or hold bytes that cannot be shown. Deny it unless you know what the rest is.\n", terminalSafe(a.ID))

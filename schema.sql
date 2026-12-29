@@ -43953,9 +43953,11 @@ CREATE TABLE public.agent_run_approvals (
     expires_at timestamp with time zone NOT NULL,
     released_at timestamp with time zone,
     reason text DEFAULT 'policy'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_run_approvals_arguments_sha256_check CHECK ((arguments_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_run_approvals_arguments_summary_check CHECK ((octet_length(arguments_summary) <= 2048)),
     CONSTRAINT agent_run_approvals_check CHECK ((expires_at > created_at)),
+    CONSTRAINT agent_run_approvals_reason_v2_check CHECK ((reason = ANY (ARRAY['policy'::text, 'taint'::text, 'rule'::text, 'limit'::text]))),
     CONSTRAINT agent_run_approvals_tool_check CHECK (((char_length(tool) >= 1) AND (char_length(tool) <= 64)))
 );
 
@@ -43979,6 +43981,13 @@ COMMENT ON COLUMN public.agent_run_approvals.released_at IS 'ADR-20261027090016 
 --
 
 COMMENT ON COLUMN public.agent_run_approvals.reason IS 'ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).';
+
+
+--
+-- Name: COLUMN agent_run_approvals.detail; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_approvals.detail IS 'ADR-20261228090000: what the rule or the limit that holds the call says; the version''s author wrote it.';
 
 
 --
@@ -44729,6 +44738,29 @@ COMMENT ON COLUMN public.agent_run_timelines.dropped IS 'ADR-20261222121500: eve
 --
 
 COMMENT ON COLUMN public.agent_run_timelines.content_dropped IS 'ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.';
+
+
+--
+-- Name: agent_run_tool_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_tool_usage (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tool text NOT NULL,
+    calls integer DEFAULT 0 NOT NULL,
+    amount numeric DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_run_tool_usage_amount_check CHECK ((amount >= (0)::numeric)),
+    CONSTRAINT agent_run_tool_usage_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT agent_run_tool_usage_tool_check CHECK (((char_length(tool) >= 1) AND (char_length(tool) <= 200)))
+);
+
+
+--
+-- Name: TABLE agent_run_tool_usage; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_tool_usage IS 'ADR-20261228090000: a run''s calls of each limited tool, and the sum of the argument its limit adds up.';
 
 
 --
@@ -89539,14 +89571,6 @@ ALTER TABLE ONLY public.agent_run_approvals
 
 
 --
--- Name: agent_run_approvals agent_run_approvals_reason_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.agent_run_approvals
-    ADD CONSTRAINT agent_run_approvals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'taint'::text]))) NOT VALID;
-
-
---
 -- Name: agent_run_billing agent_run_billing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89816,6 +89840,14 @@ ALTER TABLE ONLY public.agent_run_scores
 
 ALTER TABLE ONLY public.agent_run_timelines
     ADD CONSTRAINT agent_run_timelines_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_tool_usage agent_run_tool_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_tool_usage
+    ADD CONSTRAINT agent_run_tool_usage_pkey PRIMARY KEY (run_id, tool);
 
 
 --
@@ -110953,6 +110985,13 @@ CREATE INDEX agent_run_timelines_account_idx ON public.agent_run_timelines USING
 --
 
 CREATE INDEX agent_run_timelines_finished_idx ON public.agent_run_timelines USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: agent_run_tool_usage_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_tool_usage_account_idx ON public.agent_run_tool_usage USING btree (account_id);
 
 
 --
@@ -138569,6 +138608,22 @@ ALTER TABLE ONLY public.agent_run_timelines
 
 ALTER TABLE ONLY public.agent_run_timelines
     ADD CONSTRAINT agent_run_timelines_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_tool_usage agent_run_tool_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_tool_usage
+    ADD CONSTRAINT agent_run_tool_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_tool_usage agent_run_tool_usage_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_tool_usage
+    ADD CONSTRAINT agent_run_tool_usage_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

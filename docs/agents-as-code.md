@@ -72,16 +72,24 @@ If the repository has only agents, and no app to serve, add
         read_only: true
         timeout: 60s
         input_schema: { type: object, required: [id], properties: { id: { type: integer } } }
+    tool_rules:                       # decide by a call's arguments
+      - { tool: billing__refund, when: [{ argument: amount, op: at_most, value: 50 }], mode: allow }
+    tool_limits:                      # and bound what one run may do
+      - { tool: billing__refund, calls: 5, sum: { argument: amount, max: 200 }, over: approve }
     sensitive: [billing__lookup]
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
     keep_workspace: true              # keep the files, so a run can continue
     loop_limit: 20                    # stop a run stuck on the same tool calls
     checkpoints: true                 # and go back to any step; preset agents only
+    memory: { model: gpt-5-mini }     # remember facts between runs; needs record_content
 ```
 
 A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
 waits for your answer ([how to answer](agent-run-tools.md#let-your-own-code-answer-a-tool)).
+
+[How rules and limits work](agent-run-tools.md#decide-by-a-calls-arguments).
+`gregale agent rule check` tries them on past runs.
 
 The agent sees only the connection tools you list. An integration is named, not
 given by ID, and the deploy stops if the account has none or two of that name.
