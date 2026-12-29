@@ -13,7 +13,7 @@ import * as path from 'node:path';
 import { gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 
 export const STAGING_PREFIX = '.gregale-sync-';
-export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store'];
+export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store', '.gregale-workspace'];
 export const MAX_PATTERNS = 4096;
 export const MAX_PATTERN_BYTES = 1024;
 /** A rebased line: a pattern under its directory's (escaped) path and a globstar. */

@@ -75,6 +75,10 @@ const (
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
+	// AgentConversationFiles lets users send files in conversations
+	// (ADR-20261224213000 amendment 6). Off until every agentd, schedd, vmmd
+	// and agent guest runs a release that takes them.
+	AgentConversationFiles = "agent_conversation_files"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -417,6 +421,16 @@ var catalog = []Spec{
 			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224213000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentConversationFiles,
+		Label: "Files in conversations with hosted agents",
+		Description: "Send files in conversations. Turn it on only after every agentd, schedd, vmmd and agent guest runs a release that takes them: " +
+			"an older one refuses the turn or leaves the files out. Files that were sent can always be read.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
+		Parent:    AgentConversationTurns,
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

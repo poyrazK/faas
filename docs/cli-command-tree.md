@@ -142,12 +142,14 @@ touch them. The tables below map each earlier name.
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
+| `gregale sandbox-connector` | `gregale sandbox connector` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-dev` | `gregale sandbox dev` |
 | `gregale sandbox-egress-addresses` | `gregale sandbox egress address` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-handoff` | `gregale sandbox handoff` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-preview-domains` | `gregale sandbox preview domain` |
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
@@ -216,7 +218,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents conversations budget` | `gregale agent conversation budget` |
 | `gregale agents conversations delete` | `gregale agent conversation delete` |
+| `gregale agents conversations file-get` | `gregale agent conversation file get` |
 | `gregale agents conversations get` | `gregale agent conversation get` |
 | `gregale agents conversations list` | `gregale agent conversation list` |
 | `gregale agents conversations messages` | `gregale agent conversation message list` |
@@ -232,6 +236,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents export` | `gregale agent export` |
 | `gregale agents failures-explain` | `gregale agent failure explain` |
 | `gregale agents failures-explanations` | `gregale agent failure explanation list` |
+| `gregale agents failures-fix-apply` | `gregale agent failure fix apply` |
+| `gregale agents failures-fix` | `gregale agent failure fix create` |
+| `gregale agents failures-fixes` | `gregale agent failure fix list` |
 | `gregale agents failures` | `gregale agent failure list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
@@ -256,12 +263,15 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions revoke` | `gregale agent mission revoke` |
 | `gregale agents missions start` | `gregale agent mission start` |
 | `gregale agents missions task answer` | `gregale agent mission task answer` |
+| `gregale agents missions task attach` | `gregale agent mission task attach` |
 | `gregale agents missions task block` | `gregale agent mission task block` |
 | `gregale agents missions task cancel` | `gregale agent mission task cancel` |
 | `gregale agents missions task claim` | `gregale agent mission task claim` |
 | `gregale agents missions task comment` | `gregale agent mission task comment` |
 | `gregale agents missions task complete` | `gregale agent mission task complete` |
 | `gregale agents missions task create` | `gregale agent mission task create` |
+| `gregale agents missions task detach` | `gregale agent mission task detach` |
+| `gregale agents missions task download` | `gregale agent mission task download` |
 | `gregale agents missions task fail` | `gregale agent mission task fail` |
 | `gregale agents missions task get` | `gregale agent mission task get` |
 | `gregale agents missions task list` | `gregale agent mission task list` |
@@ -270,6 +280,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions task renew` | `gregale agent mission task renew` |
 | `gregale agents missions task reopen` | `gregale agent mission task reopen` |
 | `gregale agents missions task run` | `gregale agent mission task run` |
+| `gregale agents missions watch` | `gregale agent mission watch` |
 | `gregale agents missions worker create` | `gregale agent mission worker create` |
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
@@ -293,6 +304,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
+| `gregale agents offers signup-approve` | `gregale agent offer signup approve` |
+| `gregale agents offers signup-hold` | `gregale agent offer signup hold` |
+| `gregale agents offers signups` | `gregale agent offer signup list` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |
@@ -935,6 +949,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-tools price` | `gregale sandbox tool price set` |
 | `gregale sandbox-tools spend-cap-delete` | `gregale sandbox tool spend-cap delete` |
 | `gregale sandbox-tools spend-cap-set` | `gregale sandbox tool spend-cap set` |
+| `gregale sandbox-volumes download` | `gregale sandbox volume file download` |
+| `gregale sandbox-volumes files` | `gregale sandbox volume file list` |
+| `gregale sandbox-volumes upload` | `gregale sandbox volume file upload` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
@@ -985,6 +1002,7 @@ touch them. The tables below map each earlier name.
 | `gregale web-agents connect` | `gregale agent connect` |
 | `gregale web-agents create` | `gregale agent create` |
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
+| `gregale web-agents questions` | `gregale agent questions` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

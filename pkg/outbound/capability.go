@@ -44,6 +44,7 @@ const (
 	capabilitySourceBuiltin    = "builtin"
 	capabilitySourceAgentTools = "agent_tools"
 	capabilitySourceConnection = "connection"
+	capabilitySourceCaller     = "caller"
 )
 
 // CapabilityTool is one tool the gateway can execute.
@@ -91,6 +92,8 @@ type CatalogCapabilityTool interface {
 // that names no tool the gateway has.
 func capabilitySource(tool CapabilityTool) string {
 	switch tool.(type) {
+	case *callerTool: // sets its own timeout, as a catalog tool does
+		return capabilitySourceCaller
 	case CatalogCapabilityTool:
 		return capabilitySourceAgentTools
 	case *connectionTool:
@@ -112,6 +115,9 @@ type AgentRunCapabilities struct {
 	RecordContent bool
 	// Memory: the run's version remembers (ADR-20261224201500).
 	Memory bool
+	// Conversation: the run is a turn of a conversation, so it has a user to
+	// ask (ADR-20261224213000 amendment 5).
+	Conversation bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -183,12 +189,16 @@ type CapabilityGateway struct {
 	Tools []CapabilityTool
 	// Connections are the MCP servers versions connect to. Nil is off.
 	Connections *AgentConnections
+	// CallerTools keeps the calls the account's own code answers. Nil is off.
+	CallerTools AgentCallerToolStore
 	// Results keeps large results out of the answers (amendment 6). Nil
 	// returns every result whole.
 	Results *AgentToolResults
 	// Memory lets runs of versions with memory search it. Nil is off.
-	Memory  AgentMemorySearcher
-	Metrics *CapabilityMetrics
+	Memory AgentMemorySearcher
+	// Questions lets conversations' turns ask their user. Nil is off.
+	Questions AgentConversationQuestions
+	Metrics   *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
@@ -295,9 +305,11 @@ func capabilityFailure(name string, err error) string {
 	return name + " is temporarily unavailable"
 }
 
-// tools are the gateway's tools and those of the policy's connections.
+// tools are the gateway's tools, those of the policy's connections, and the
+// policy's caller tools.
 func (g *CapabilityGateway) tools(policy *api.AgentCapabilityPolicy) []CapabilityTool {
-	return append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	out := append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	return append(out, callerTools(g.CallerTools, policy, g.ApprovalPoll)...)
 }
 
 // listed are the tools the run may call: switched on, and allowed or
@@ -340,6 +352,10 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	if g.Memory != nil && cr.caps.Memory {
 		registered[searchMemoryTool.Name] = nil // the gateway's own, in no policy
 		s.AddTool(searchMemoryTool, searchMemory(g.Memory, cr.run))
+	}
+	if g.Questions != nil && cr.caps.Conversation {
+		registered[askUserTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(askUserTool, askUser(g.Questions, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s

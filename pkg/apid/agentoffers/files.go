@@ -12,10 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -273,8 +270,7 @@ func filesTooLarge() *api.Problem {
 // sentFileName accepts a plain file name. The multipart reader has dropped
 // any folders already.
 func sentFileName(name string) *api.Problem {
-	if name == "" || len(name) > api.AgentCustomerFileNameMaxBytes || !utf8.ValidString(name) || strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) ||
-		strings.ContainsFunc(name, unicode.IsControl) {
+	if !agentrunproto.PlainFileName(name, api.AgentCustomerFileNameMaxBytes) {
 		return filesInvalid(http.StatusUnprocessableEntity,
 			fmt.Sprintf("each file needs a plain name of at most %d bytes, without folders and not starting with a dot", api.AgentCustomerFileNameMaxBytes))
 	}

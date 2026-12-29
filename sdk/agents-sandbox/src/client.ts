@@ -218,6 +218,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
   /**
+   * How long a persistent session stays paused before it is deleted, in
+   * seconds: 1 hour to 100 years. Left out, the plan's 7, 30 or 90 days
+   * apply. session.setPausedRetention changes it (ADR-20261227171500).
+   */
+  pausedRetentionS?: number;
+  /**
    * Brokered credentials (ADR-20261208174206): the session sees a
    * placeholder in each env variable, and the egress gateway swaps the real
    * value in only on HTTPS requests to the credential's hosts. Implies
@@ -770,6 +776,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     kind: options.kind,
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,
+    paused_retention_s: options.pausedRetentionS,
     browser_profile: options.browserProfile,
     desktop_profile: options.desktopProfile,
     record: options.record || undefined,
@@ -828,7 +835,7 @@ async function waitForSetup(session: GregaleSandboxSession, setup: string, timeo
     }
     if (Date.now() >= deadline) {
       throw new SandboxLifecycleError(
-        `Gregale sandbox ${session.sandboxId} is still being filled by the getOrCreate that started it, or that call stopped partway; delete the sandbox to start again`,
+        `Gregale sandbox ${session.sandboxId} is still being filled by the getOrCreate that started it, or that call stopped partway: delete it to start again, or use it as it is with resume()`,
         { sandboxId: session.sandboxId },
       );
     }

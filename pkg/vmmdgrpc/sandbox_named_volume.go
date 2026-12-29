@@ -42,6 +42,10 @@ func (s *Server) RemoveStaleNamedVolumeReads() {
 	if s.sandboxVolumes == nil {
 		return
 	}
+	// Also the copies uploaded files were being written into.
+	if _, err := s.sandboxVolumes.RemovePrefixed(fcvm.SandboxVolumeEditPrefix); err != nil {
+		s.log.Warn("sandbox: remove stale volume copies", "err", err)
+	}
 	n, err := s.sandboxVolumes.RemovePrefixed(namedVolumeReadPrefix)
 	if err != nil {
 		s.log.Warn("sandbox: remove stale named volume copies", "removed", n, "err", err)

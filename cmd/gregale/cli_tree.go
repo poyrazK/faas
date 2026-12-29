@@ -215,6 +215,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
+	// ADR-20261228053000: a volume's files without a session.
+	{"sandbox volume file list", "sandbox-volumes files"},
+	{"sandbox volume file download", "sandbox-volumes download"},
+	{"sandbox volume file upload", "sandbox-volumes upload"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -251,7 +255,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261226073706: connectors to the account's own network.
+	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview domain", "sandbox-preview-domains"},
 	{"sandbox preview policy", "sandbox-preview-policy"},
 	// ADR-20261226103000: OpenTelemetry destinations for sandbox metrics and events.
 	{"sandbox telemetry", "sandbox-telemetry"},
@@ -541,6 +548,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
 	{"agent connect", "web-agents connect"},
+	{"agent questions", "web-agents questions"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -583,6 +591,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission worker create", "agents missions worker create"},
 	{"agent mission revoke", "agents missions revoke"},
 	{"agent mission feed", "agents missions feed"},
+	{"agent mission watch", "agents missions watch"},
 	{"agent mission task create", "agents missions task create"},
 	{"agent mission task list", "agents missions task list"},
 	{"agent mission task get", "agents missions task get"},
@@ -596,6 +605,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission task release", "agents missions task release"},
 	{"agent mission task reopen", "agents missions task reopen"},
 	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task attach", "agents missions task attach"},
+	{"agent mission task download", "agents missions task download"},
+	{"agent mission task detach", "agents missions task detach"},
 	{"agent mission task redact", "agents missions task redact"},
 	{"agent mission task run", "agents missions task run"},
 	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000
@@ -603,6 +615,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent conversation get", "agents conversations get"},
 	{"agent conversation message list", "agents conversations messages"},
 	{"agent conversation send", "agents conversations send"},
+	{"agent conversation file get", "agents conversations file-get"},
+	{"agent conversation budget", "agents conversations budget"},
 	{"agent conversation watch", "agents conversations watch"},
 	{"agent conversation stop", "agents conversations stop"},
 	{"agent conversation delete", "agents conversations delete"},
@@ -633,6 +647,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
+	{"agent offer signup approve", "agents offers signup-approve"},
+	{"agent offer signup hold", "agents offers signup-hold"},
 	{"agent offer schedule list", "agents offers schedules"},
 	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},
@@ -675,6 +692,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
 	{"agent failure explanation list", "agents failures-explanations"},
+	{"agent failure fix create", "agents failures-fix"}, // ADR-20261227160000
+	{"agent failure fix list", "agents failures-fixes"},
+	{"agent failure fix apply", "agents failures-fix-apply"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

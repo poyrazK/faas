@@ -404,6 +404,15 @@ func (s *Store) PaidRoutes(ctx context.Context) ([]PaidRoute, error) {
 	return out, nil
 }
 
+// AnyListed reports whether a service of any kind was ever listed.
+func (s *Store) AnyListed(ctx context.Context) (bool, error) {
+	listed, err := s.q.AnyListed(ctx, s.pool)
+	if err != nil {
+		return false, fmt.Errorf("read whether a market service was listed: %w", err)
+	}
+	return listed, nil
+}
+
 // HostInUse reports whether any service was ever listed on the market host.
 func (s *Store) HostInUse(ctx context.Context) (bool, error) {
 	used, err := s.q.HostInUse(ctx, s.pool)

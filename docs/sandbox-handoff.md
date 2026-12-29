@@ -45,15 +45,37 @@ conversation.
 If the sandbox's machine fails, the sandbox starts again from the last backup
 of `/workspace`, at most 10 minutes old. The conversation and your Claude login
 in it are gone. `attach` then offers to send the conversation from this
-computer again, as it was when you handed it off.
+computer again, as it was when you handed it off or last brought it back.
 
-## Bring the files back
+## Bring it back
+
+Leave Claude Code on this computer first, then run:
 
 ```sh
-gregale sandbox session sync SANDBOX_ID .
+gregale sandbox handoff pull SANDBOX_ID
 ```
 
-The conversation and commits made in the sandbox do not come back yet.
+- **Files** changed in the sandbox come back into the directory you handed off.
+  If a file changed on both sides, no file is changed here and the command
+  prints how to settle it. The conversation still comes back.
+- **The conversation** takes the place of your copy, which is kept for 7 days.
+  If you went on with it here in the meantime, nothing is merged: the
+  sandbox's conversation is saved beside yours under a new ID.
+
+The command prints how to go on, with the right conversation ID:
+
+```sh
+claude --resume CONVERSATION_ID --permission-mode default
+```
+
+Keep `--permission-mode default`. Web pages and packages in the sandbox can
+have influenced the conversation, and with it Claude asks before it runs a
+tool here.
+
+You can pull while Claude still works there, and again later for the turns
+made since. A conversation you started in the sandbox itself, with `/clear`
+for example, stays there. So do commits made there: their changes come back as
+files.
 
 ## What a conversation holds
 

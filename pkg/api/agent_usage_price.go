@@ -53,6 +53,7 @@ var agentRunOutcomes = map[string]bool{
 	"context":                  true,
 	"workspace":                true,
 	"workspace_unavailable":    true,
+	"files_unavailable":        true, // of a conversation's message (ADR-20261224213000 amendment 6)
 	"outputs_unavailable":      true,
 	"transport_failed":         true,
 	"lease_lost":               true,
@@ -108,6 +109,19 @@ func AgentRunJudgingOutcomes() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// AgentRunPromptOutcomes are the judging outcomes that another prompt can
+// change (ADR-20261227160000 §3). A replay delivers nothing, tries once and
+// has no mission, so it would always seem to fix the ones left out.
+func AgentRunPromptOutcomes() []string {
+	return slices.DeleteFunc(AgentRunJudgingOutcomes(), func(code string) bool {
+		switch code {
+		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed:
+			return true
+		}
+		return false
+	})
 }
 
 // AgentRunOutcomeClassified reports whether a code is classified.

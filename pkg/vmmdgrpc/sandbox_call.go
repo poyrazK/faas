@@ -86,6 +86,15 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 			}
 			defer end()
+			// Before the call ends, so the session is never without a hold.
+			defer func() {
+				if req.KeepAwake {
+					act.hasAwake.Store(true)
+				}
+				if act.hasAwake.Load() {
+					s.keepAwake(instance, act)
+				}
+			}()
 			ctx = callCtx
 			if err := s.thawSandbox(ctx, instance, act); err != nil {
 				s.log.Warn("sandbox: thaw failed", "instance", instance, "err", err)

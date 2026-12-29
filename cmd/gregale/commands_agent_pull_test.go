@@ -100,7 +100,9 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 			Web:   json.RawMessage(`{"search":{"provider":"tavily","integration_id":"` + search + `","max_results":4,"deny_domains":["example.com"]}}`),
 			Data: &api.AgentCapabilityData{Connections: []api.AgentConnection{
 				{Name: "billing", Integration: "int-1", Path: "/mcp", Trusted: true, Tools: []api.AgentConnectionTool{{Name: "lookup", ReadOnly: true}}},
-				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}}}
+				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}},
+			CallerTools: []api.AgentCallerTool{{Name: "find_order", Description: "Finds an order", ReadOnly: true, Trusted: true, Mode: "approve", TimeoutSec: 90,
+				InputSchema: json.RawMessage(`{"type":"object","required":["id"]}`)}}}
 	})
 	if _, err := pullAgents(t.Context(), client, dir, "triage", "", false); err != nil {
 		t.Fatal(err)
@@ -120,6 +122,10 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	if len(a.Connections) != 2 || a.Connections[0].Integration != "main-openai" || !a.Connections[0].Trusted || !a.Connections[0].Tools[0].ReadOnly ||
 		a.Connections[1].Provider != "linear" || a.Connections[1].Tools[0].Mode != "approve" {
 		t.Errorf("connections are lost:\n%s", body)
+	}
+	if tools, err := a.AgentCallerTools(); err != nil || len(tools) != 1 || !tools[0].ReadOnly || !tools[0].Trusted || tools[0].Mode != "approve" ||
+		tools[0].TimeoutSec != 90 || string(tools[0].InputSchema) != `{"required":["id"],"type":"object"}` {
+		t.Errorf("caller tools are lost: %+v %v\n%s", tools, err, body)
 	}
 }
 

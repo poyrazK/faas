@@ -31,7 +31,8 @@ all=(SEAL_DOMAIN_OUTBOUND_AGE_KEY="$(key outbound)" SEAL_DOMAIN_OUTBOUND_AGE_REC
   SEAL_DOMAIN_RUNTIME_AGE_KEY="$(key runtime)" SEAL_DOMAIN_RUNTIME_AGE_RECIPIENT="$(pub runtime)"
   SEAL_DOMAIN_BUILD_AGE_KEY="$(key build)" SEAL_DOMAIN_BUILD_AGE_RECIPIENT="$(pub build)"
   SEAL_DOMAIN_EDGE_AGE_KEY="$(key edge)" SEAL_DOMAIN_EDGE_AGE_RECIPIENT="$(pub edge)"
-  SEAL_DOMAIN_EDGE_TLS_AGE_KEY="$(key edgetls)" SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT="$(pub edgetls)")
+  SEAL_DOMAIN_EDGE_TLS_AGE_KEY="$(key edgetls)" SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT="$(pub edgetls)"
+  SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY="$(key previewtls)" SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT="$(pub previewtls)")
 mkdir -p "$work/cp"
 printf 'faas_box_role: control-plane\n' > "$work/cp/vars.yml"
 run control-plane cp "${all[@]}" || fail "control-plane staging failed"
@@ -52,7 +53,9 @@ for want in "faas_seal_domains_managed: true" \
   "faas_seal_domain_runtime_recipient_src: \"$work/cp/out/runtime.age.pub\"" \
   "faas_seal_domain_build_recipient_src: \"$work/cp/out/build.age.pub\"" \
   "faas_seal_domain_edge_recipient_src: \"$work/cp/out/edge.age.pub\"" \
-  "faas_seal_domain_edge_tls_recipient_src: \"$work/cp/out/edge_tls.age.pub\""; do
+  "faas_seal_domain_edge_tls_recipient_src: \"$work/cp/out/edge_tls.age.pub\"" \
+  "faas_seal_domain_preview_tls_identity_src: \"$work/cp/out/preview_tls.age\"" \
+  "faas_seal_domain_preview_tls_recipient_src: \"$work/cp/out/preview_tls.age.pub\""; do
   grep -qxF "$want" "$work/cp/vars.yml" || fail "control plane is missing: $want"$'\n'"$vars"
 done
 grep -qxF "# runtime recipient: $(pub runtime)" "$work/cp/vars.yml" || fail "the runtime recipient is not recorded for the contract hash"

@@ -33,6 +33,7 @@ export {
   desktopRunEnded,
   type GregaleDesktopRun,
   type GregaleDesktopRunAction,
+  type GregaleDesktopRunFile,
   type GregaleDesktopRunOptions,
   type GregaleDesktopRunState,
   type GregaleRunRecipe,

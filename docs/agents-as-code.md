@@ -66,6 +66,12 @@ If the repository has only agents, and no app to serve, add
       - name: tasks                   # a provider your customers sign in to
         provider: linear
         tools: [{ name: save_issue }]
+    caller_tools:                     # your own code answers these
+      - name: find_order
+        description: Finds an order by its number.
+        read_only: true
+        timeout: 60s
+        input_schema: { type: object, required: [id], properties: { id: { type: integer } } }
     sensitive: [billing__lookup]
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
@@ -73,6 +79,9 @@ If the repository has only agents, and no app to serve, add
     loop_limit: 20                    # stop a run stuck on the same tool calls
     checkpoints: true                 # and go back to any step; preset agents only
 ```
+
+A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
+waits for your answer ([how to answer](agent-run-tools.md#let-your-own-code-answer-a-tool)).
 
 The agent sees only the connection tools you list. An integration is named, not
 given by ID, and the deploy stops if the account has none or two of that name.

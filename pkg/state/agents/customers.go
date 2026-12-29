@@ -28,6 +28,9 @@ var (
 	ErrCustomerStartsPaused = errors.New("agents: customer starts are paused")
 	// ErrPlanExcludesAgent means the tenant's plan does not list the agent.
 	ErrPlanExcludesAgent = errors.New("agents: the tenant's plan does not list the agent")
+	// ErrCustomerPaymentRequired means the tenant signed up by itself and has
+	// neither saved a card nor been approved, so it gets only free runs.
+	ErrCustomerPaymentRequired = errors.New("agents: the tenant may only start free runs")
 	// ErrTenantSpendHeld means the tenant reached its spend cap or has an
 	// overdue invoice.
 	ErrTenantSpendHeld = errors.New("agents: the tenant's spending is on hold")
@@ -175,6 +178,11 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 		return err
 	} else if trial || a.conversationPaid {
 		maxRun = 0
+	}
+	if maxRun > 0 {
+		if err := s.checkStanding(ctx, tx, a.AccountID, a.TenantID); err != nil {
+			return err
+		}
 	}
 	return s.checkCustomerLimits(ctx, tx, a, offer.AgentID, maxRun, plan, settings.MonthlySpendMillicents)
 }

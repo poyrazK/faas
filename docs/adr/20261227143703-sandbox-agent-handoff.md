@@ -1,10 +1,10 @@
 # ADR-20261227143703 · Hand a Claude Code task to a sandbox and back
 
-- **Status:** proposed (owner decisions 2026-12-27, see the end; nothing built)
+- **Status:** proposed (owner decisions 2026-12-27, see the end); slice 1 merged, off; slice 3 in progress (amendment 1)
 - **Date:** 2026-12-27
 - **Builds on:** ADR-20261218140941 (workspace sync), ADR-20261122132055
   (persistent sessions), ADR-20261027090013 (sandbox sessions)
-- **Would amend:** ADR-20261027090013 §5 (what counts as activity), slice 3 only
+- **Amends:** ADR-20261027090013 §5 (what counts as activity), slice 3 only
 
 ## Context
 
@@ -212,3 +212,121 @@ The file format is not a public interface. Three guards:
    working with nobody connected (slice 3).
 2. **Time limit.** A `keep_awake` command may run up to the session's own limit,
    and a spend limit is required.
+
+## Amendment 1 (2026-12-28): how `keep_awake` works
+
+1. **Who decides.** The guest does. `exec` with `background` takes `keep_awake`,
+   and guest-init keeps the flag with the command. vmmd holds the session awake
+   and asks the guest with a new host-only operation, `awake_wait`, which
+   answers when no such command counts any more, or after 60 seconds. While the
+   hold lasts, vmmd reports it to agentd as a call in flight and fences the
+   quiet pause and the freeze.
+2. **No gap.** vmmd takes the hold before the call that started the command
+   ends. It asks again after every later call while such a command runs, after
+   a restore, and after a vmmd restart that adopted the session. A guest that
+   is busy or does not answer is asked again for 10 minutes; only one that does
+   not know the operation is taken to have no such command.
+3. **It does not refuse a pause.** A pause someone asked for, the run limit, an
+   evacuation and a blocked account's pause all go ahead. The capture keeps the
+   command, and it goes on, and counts again, after the resume. (A call does
+   refuse a pause, except a blocked account's.)
+4. **Quiet commands.** An interactive Claude Code never exits: it waits at its
+   prompt, and would be billed there until its limit. `keep_awake_quiet_ms`
+   stops counting a command that has neither printed nor been sent input for
+   that long. Claude Code prints all the time while it works. The session then
+   pauses as an idle one does, with the command stopped where it was. It does
+   not go on by itself: a later call resumes the session, and the command
+   counts again if it has printed or been sent input by then, which `attach`
+   does. So a command that is silent while it works must not get a quiet time
+   shorter than its silences. 0 counts it until it exits.
+5. **A fork's copy does not count.** Every fork is billed on its own, and nobody
+   agreed to keep it awake. The same holds for a session started from a
+   checkpoint. The guest drops the flags when it is told it is a fork, and vmmd
+   does not ask a fork it starts.
+6. **Limits.** guest-init accepts a timeout of up to 7 days for such a command,
+   the longest run limit of any plan; the gateway applies the plan's own.
+   The timeout is on the guest's monotonic clock, which stands still while the
+   VM is paused, so it limits time that can be billed.
+7. **The spend limit is that timeout.** No existing limit fits: the account's
+   spend cap refuses new sessions but does not size one run. A session's
+   running time is billed for the memory its VM uses plus 8 MB, at one published
+   rate, and the VM's cgroup caps that memory (`api.AppVMMemoryMaxMB`). So a
+   limit in cents divided by the price at that cap is a running time, and it
+   needs no meter of its own. The caller must give one.
+   Included GB-hours are ignored, so the real charge is at most the limit for
+   the time the command ran.
+8. **Old parts.** A guest-init from before this refuses the unknown field, so
+   the call fails and nothing runs unattended by mistake. Nothing offers the
+   field to customers until gatewayd-internal does, behind its own switch.
+
+9. **The API.** `keep_awake: {spend_limit_cents, quiet_ms}` on `exec`. apid
+   signs the plan's run limit and the hourly price into the session's token
+   only while `FAAS_SANDBOX_KEEP_AWAKE` is 1, and the gateway refuses the field
+   without them. `timeout_ms` may shorten the run and never lengthens it.
+10. **The CLI.** `session exec --background --keep-awake --spend-limit USD`, and
+    `handoff --spend-limit USD`, which also sets a quiet time of five minutes.
+    Both print the hourly price first. The limit belongs to one start of Claude
+    Code: `attach` does not renew it by itself, and takes `--spend-limit` when
+    it has to start Claude Code again, and says when a limit ended the last
+    one. The option needs a persistent session: an ephemeral one is deleted
+    with the work in it soon after Claude stops. Without the option a handoff
+    works as before.
+
+Built in two steps: guest-init and vmmd first, then the API, the limit, the CLI
+and `handoff`.
+
+## Amendment 2 (2026-12-28): how the conversation comes back
+
+`gregale sandbox handoff pull ID` brings the files, with the sync's pull rules,
+and the conversation. Neither waits for the other. Commits come in a later
+step. Tested with Claude Code 2.1.302 (the sandbox's) and 2.1.358, and on 150
+real conversation files, each cut at 30 random places.
+
+1. **Who went on here.** The rule above reads only the `last-prompt` records.
+   On the real files that missed 61 of 1,976 cuts with a prompt after them (the
+   same prompt typed twice), and reported 99 without one, because Claude Code
+   writes the record late. The CLI therefore looks for the prompts themselves:
+   `user` records and queued prompts that a person typed. The `last-prompt`
+   record is a second sign, for a format that changed, and does not count when
+   it names the last prompt sent; alone it would still have caught 1,902 of
+   1,964 cuts. Together they reported 4 of 1,336 cuts without a prompt, which
+   costs only a copy.
+2. **A copy under a new ID is the same bytes.** Claude Code takes the ID from
+   the file's name, writes new records with it and leaves the first file alone.
+   Nothing in the file is rewritten, so later pulls still compare by prefix.
+3. **What the next pull compares with.** After each pull the record holds the
+   bytes and the file that came back. A copy becomes the file later pulls go on
+   in, so pulling twice does not make two copies.
+4. **When a copy is made** though nobody typed here: the conversation is open in
+   the Claude Code the command runs in, it belongs to another directory, or
+   this computer's file no longer begins with what was sent.
+5. **Permission mode.** A plain `--resume` of a conversation that ran with
+   permissions bypassed does not bypass them again, but Claude Code can start in
+   auto mode, which does not ask either. `--permission-mode default` starts it
+   in the mode that asks, so the printed command always has it.
+6. **What is checked.** The size, that every line is a JSON object, and that the
+   part after the sent bytes belongs to the conversation. The replaced file
+   goes to the sync trash, and `sandbox session undo` restores it.
+
+## Amendment 3 (2026-12-29): how the commits come back
+
+1. **What comes.** The commits of the branch checked out in the sandbox, beyond
+   the HEAD the last sync left there. Commits only other branches hold are
+   counted, named and stay.
+2. **Where they go.** `gregale/<session>`, which a later pull moves on. A branch
+   that is checked out, or whose commits the sandbox's no longer continue (an
+   amend there, a commit here), is left as it is, and the commits go to
+   `gregale/<session>-<commit>`. Commits the checked-out branch already holds
+   make no branch.
+3. **The files come too.** The sync has already put the committed changes in the
+   working tree, where they show as uncommitted. If the new branch continues the
+   checked-out one, the CLI prints the `git reset` that takes the commits over
+   and leaves the files alone. It does not run it.
+4. **What is checked.** The size on both sides, and by Git the objects
+   (`fetch.fsckObjects`) and that their history is complete. They are fetched to
+   a temporary ref first.
+5. **No shared history.** A sandbox whose repository did not start from this one
+   (no reachable origin, or `git init` there) keeps its commits, and the CLI says
+   so. The files come back.
+6. **Failures** do not stop the files or the conversation, but the command exits
+   with an error.
