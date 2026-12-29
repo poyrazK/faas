@@ -277,3 +277,9 @@ A publish took 26 to 31 s in production, with one example that runs for 50 ms. T
 - **Ready still means uploaded.** A version becomes `ready` only once its ready checkpoint is in the shared store, because a call may start on any node. An upload that never completes fails the version with `ready_checkpoint_failed`.
 - **What still waits.** A checkpoint with a workspace volume or named volumes waits for ready as before. So does every start from an account's own checkpoint.
 - **Pauses.** The worker goes straight from one step to the next, and looks at a capture or boot every 300 ms in a version's first minute, then every 2 s.
+
+## Amendment: a run's output bound fits every plan (2026-12-29)
+
+On production, no Hobby account could publish: 6 of 6 versions failed their first example with "could not start the command in the sandbox", while the same publish passed on Scale. A run asked for `max_output_bytes` of the result bound, the stderr tail and one byte (1,052,673), and the gateway refuses a command above its plan's `SandboxExecOutputMaxBytes`, which is 1,048,576 on Hobby.
+
+A run now asks for `SandboxToolOutputMaxBytes`. The guest applies that bound to stdout and stderr separately, so stderr needs no room of its own. A result over the bound is still refused: either the worker reads the extra bytes, or the guest dropped older ones and the read's offset shows the gap. A plan that offers tools must allow a command that much output; `TestToolRunsFitEveryPlansCommandLimits` publishes on each such plan against the limits in its session token. The worker also logs why a sandbox refused a command.
