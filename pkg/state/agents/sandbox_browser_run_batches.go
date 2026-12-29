@@ -1,7 +1,8 @@
 package agents
 
-// Batches and schedules of one-call browser runs (ADR-20261226110000). apid
-// records them and starts their runs; a started item points at its run.
+// Batches and schedules of one-call browser runs (ADR-20261226110000) and
+// desktop runs (ADR-20261215080439 amendment 10), told apart by their kind.
+// apid records them and starts their runs; a started item points at its run.
 
 import (
 	"context"
@@ -24,6 +25,15 @@ var ErrBrowserRunItemGone = errors.New("agents: the batch item no longer waits f
 // BrowserRunItemStarted is the state of an item whose run's record is gone.
 const BrowserRunItemStarted = "started"
 
+// Kinds of run a batch or schedule starts.
+const (
+	RunKindBrowser = "browser"
+	RunKindDesktop = "desktop"
+)
+
+// ErrRunScheduleKind is a schedule's name that one of the other kind has.
+var ErrRunScheduleKind = errors.New("agents: a schedule of another kind of run has this name")
+
 // Limits a LimitError of this file names.
 const (
 	LimitBrowserRunSchedules    = "SandboxBrowserRunSchedulesMax"
@@ -40,10 +50,11 @@ type BrowserRunItem struct {
 	N       int
 }
 
-// BrowserRunSchedule is a saved schedule. Request is a
-// api.SandboxBrowserRunRequest. NextAt is nil while it is paused.
+// BrowserRunSchedule is a saved schedule. Request is the body of its kind's
+// one-call run. NextAt is nil while it is paused.
 type BrowserRunSchedule struct {
 	AccountID, Name string
+	Kind            string
 	Cron, Timezone  string
 	Paused          bool
 	Request         json.RawMessage
@@ -63,9 +74,13 @@ func (s *Store) SaveBrowserRunSchedule(ctx context.Context, sc BrowserRunSchedul
 	}
 	var out BrowserRunSchedule
 	err := s.locked(ctx, sc.AccountID, func(tx pgx.Tx) error {
-		if err := s.q.UpsertBrowserRunSchedule(ctx, tx, sqlc.UpsertBrowserRunScheduleParams{AccountID: sc.AccountID, Name: sc.Name, Cron: sc.Cron,
-			Timezone: sc.Timezone, Paused: sc.Paused, Request: sc.Request, KeyAccountID: sc.Key.AccountID, KeyID: sc.Key.ID, NextAt: next}); err != nil {
+		saved, err := s.q.UpsertBrowserRunSchedule(ctx, tx, sqlc.UpsertBrowserRunScheduleParams{AccountID: sc.AccountID, Name: sc.Name, Kind: sc.Kind,
+			Cron: sc.Cron, Timezone: sc.Timezone, Paused: sc.Paused, Request: sc.Request, KeyAccountID: sc.Key.AccountID, KeyID: sc.Key.ID, NextAt: next})
+		if err != nil {
 			return fmt.Errorf("save browser run schedule: %w", err)
+		}
+		if saved == 0 {
+			return ErrRunScheduleKind
 		}
 		n, err := s.q.CountBrowserRunSchedules(ctx, tx, sc.AccountID)
 		if err != nil {
@@ -76,7 +91,7 @@ func (s *Store) SaveBrowserRunSchedule(ctx context.Context, sc BrowserRunSchedul
 		if int(n) > maxSchedules {
 			return &LimitError{Limit: LimitBrowserRunSchedules, Max: maxSchedules, Observed: int(n)}
 		}
-		list, err := s.browserRunSchedules(ctx, tx, sc.AccountID, sc.Name, 1)
+		list, err := s.browserRunSchedules(ctx, tx, sc.AccountID, sc.Kind, sc.Name, 1)
 		if err == nil && len(list) == 1 {
 			out = list[0]
 		}
@@ -85,33 +100,33 @@ func (s *Store) SaveBrowserRunSchedule(ctx context.Context, sc BrowserRunSchedul
 	return out, err
 }
 
-// BrowserRunSchedules is the account's schedules by name; with a name, that
+// BrowserRunSchedules is the account's schedules of a kind by name; with a name, that
 // one, or ErrNotFound.
-func (s *Store) BrowserRunSchedules(ctx context.Context, accountID, name string, limit int) ([]BrowserRunSchedule, error) {
-	list, err := s.browserRunSchedules(ctx, s.pool, accountID, name, limit)
+func (s *Store) BrowserRunSchedules(ctx context.Context, accountID, kind, name string, limit int) ([]BrowserRunSchedule, error) {
+	list, err := s.browserRunSchedules(ctx, s.pool, accountID, kind, name, limit)
 	if err == nil && name != "" && len(list) == 0 {
 		return nil, ErrNotFound
 	}
 	return list, err
 }
 
-func (s *Store) browserRunSchedules(ctx context.Context, db sqlc.DBTX, accountID, name string, limit int) ([]BrowserRunSchedule, error) {
-	rows, err := s.q.ListBrowserRunSchedules(ctx, db, sqlc.ListBrowserRunSchedulesParams{AccountID: accountID, Name: name,
+func (s *Store) browserRunSchedules(ctx context.Context, db sqlc.DBTX, accountID, kind, name string, limit int) ([]BrowserRunSchedule, error) {
+	rows, err := s.q.ListBrowserRunSchedules(ctx, db, sqlc.ListBrowserRunSchedulesParams{AccountID: accountID, Kind: kind, Name: name,
 		RowLimit: int32(limit)}) //nolint:gosec // a page size
 	if err != nil {
 		return nil, fmt.Errorf("list browser run schedules: %w", err)
 	}
 	out := make([]BrowserRunSchedule, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, BrowserRunSchedule{AccountID: accountID, Name: r.Name, Cron: r.Cron, Timezone: r.Timezone, Paused: r.Paused,
+		out = append(out, BrowserRunSchedule{AccountID: accountID, Name: r.Name, Kind: kind, Cron: r.Cron, Timezone: r.Timezone, Paused: r.Paused,
 			Request: r.Request, NextAt: optTime(r.NextAt), LastError: r.LastError, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC()})
 	}
 	return out, nil
 }
 
 // DeleteBrowserRunSchedule deletes a schedule. Runs it started go on.
-func (s *Store) DeleteBrowserRunSchedule(ctx context.Context, accountID, name string) error {
-	n, err := s.q.DeleteBrowserRunSchedule(ctx, s.pool, sqlc.DeleteBrowserRunScheduleParams{AccountID: accountID, Name: name})
+func (s *Store) DeleteBrowserRunSchedule(ctx context.Context, accountID, kind, name string) error {
+	n, err := s.q.DeleteBrowserRunSchedule(ctx, s.pool, sqlc.DeleteBrowserRunScheduleParams{AccountID: accountID, Kind: kind, Name: name})
 	if err != nil {
 		return fmt.Errorf("delete browser run schedule: %w", err)
 	}
@@ -124,6 +139,7 @@ func (s *Store) DeleteBrowserRunSchedule(ctx context.Context, accountID, name st
 // BrowserRunDue is a schedule's claimed slot.
 type BrowserRunDue struct {
 	AccountID, Name string
+	Kind            string
 	Cron, Timezone  string
 	LastError       string
 	Key             BrowserRunKey
@@ -131,16 +147,16 @@ type BrowserRunDue struct {
 	Late            time.Duration
 }
 
-// ClaimBrowserRunSchedule leases the next due slot, or returns ErrNotFound.
-func (s *Store) ClaimBrowserRunSchedule(ctx context.Context, lease time.Duration) (BrowserRunDue, error) {
-	r, err := s.q.ClaimBrowserRunSchedule(ctx, s.pool, int32(lease/time.Second))
+// ClaimBrowserRunSchedule leases the next due slot of the kinds, or returns ErrNotFound.
+func (s *Store) ClaimBrowserRunSchedule(ctx context.Context, lease time.Duration, kinds []string) (BrowserRunDue, error) {
+	r, err := s.q.ClaimBrowserRunSchedule(ctx, s.pool, sqlc.ClaimBrowserRunScheduleParams{Kinds: kinds, ClaimSeconds: int32(lease / time.Second)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BrowserRunDue{}, ErrNotFound
 	}
 	if err != nil {
 		return BrowserRunDue{}, fmt.Errorf("claim browser run schedule: %w", err)
 	}
-	return BrowserRunDue{AccountID: r.AccountID, Name: r.Name, Cron: r.Cron, Timezone: r.Timezone, LastError: r.LastError,
+	return BrowserRunDue{AccountID: r.AccountID, Name: r.Name, Kind: r.Kind, Cron: r.Cron, Timezone: r.Timezone, LastError: r.LastError,
 		Key: BrowserRunKey{AccountID: r.KeyAccountID, ID: r.KeyID}, Due: r.NextAt.Time, Late: time.Duration(r.LateSeconds) * time.Second}, nil
 }
 
@@ -198,10 +214,10 @@ func (s *Store) PauseBrowserRunSchedule(ctx context.Context, due BrowserRunDue, 
 
 // CreateBrowserRunBatch records a run per inputs, a JSON array of objects,
 // while the account has at most maxWaiting items waiting.
-func (s *Store) CreateBrowserRunBatch(ctx context.Context, accountID string, key BrowserRunKey, request, inputs json.RawMessage,
+func (s *Store) CreateBrowserRunBatch(ctx context.Context, accountID, kind string, key BrowserRunKey, request, inputs json.RawMessage,
 	maxWaiting int) (id string, err error) {
 	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		id, err = s.q.InsertBrowserRunBatch(ctx, tx, sqlc.InsertBrowserRunBatchParams{AccountID: accountID, Request: request,
+		id, err = s.q.InsertBrowserRunBatch(ctx, tx, sqlc.InsertBrowserRunBatchParams{AccountID: accountID, Kind: kind, Request: request,
 			KeyAccountID: key.AccountID, KeyID: key.ID})
 		if err != nil {
 			return fmt.Errorf("record browser run batch: %w", err)
@@ -228,22 +244,23 @@ func (s *Store) insertBrowserRunItems(ctx context.Context, tx pgx.Tx, accountID,
 // BrowserRunBatchClaim is a batch leased to start its waiting items.
 type BrowserRunBatchClaim struct {
 	ID, AccountID string
+	Kind          string
 	Request       json.RawMessage
 	Key           BrowserRunKey
 	Age           time.Duration
 }
 
-// ClaimBrowserRunBatch leases a batch with items waiting, or returns
-// ErrNotFound.
-func (s *Store) ClaimBrowserRunBatch(ctx context.Context, lease time.Duration) (BrowserRunBatchClaim, error) {
-	r, err := s.q.ClaimBrowserRunBatch(ctx, s.pool, int32(lease/time.Second))
+// ClaimBrowserRunBatch leases a batch of the kinds with items waiting, or
+// returns ErrNotFound.
+func (s *Store) ClaimBrowserRunBatch(ctx context.Context, lease time.Duration, kinds []string) (BrowserRunBatchClaim, error) {
+	r, err := s.q.ClaimBrowserRunBatch(ctx, s.pool, sqlc.ClaimBrowserRunBatchParams{Kinds: kinds, ClaimSeconds: int32(lease / time.Second)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BrowserRunBatchClaim{}, ErrNotFound
 	}
 	if err != nil {
 		return BrowserRunBatchClaim{}, fmt.Errorf("claim browser run batch: %w", err)
 	}
-	return BrowserRunBatchClaim{ID: r.ID, AccountID: r.AccountID, Request: r.Request, Key: BrowserRunKey{AccountID: r.KeyAccountID, ID: r.KeyID},
+	return BrowserRunBatchClaim{ID: r.ID, AccountID: r.AccountID, Kind: r.Kind, Request: r.Request, Key: BrowserRunKey{AccountID: r.KeyAccountID, ID: r.KeyID},
 		Age: time.Duration(r.AgeSeconds) * time.Second}, nil
 }
 
@@ -297,14 +314,14 @@ func (s *Store) FailBrowserRunItems(ctx context.Context, batchID string, n int, 
 
 // CancelBrowserRunBatch cancels the items that wait and returns the started
 // ones whose runs are active, for the caller to cancel.
-func (s *Store) CancelBrowserRunBatch(ctx context.Context, accountID, batchID string) (active []SandboxDesktopRun, err error) {
+func (s *Store) CancelBrowserRunBatch(ctx context.Context, accountID, kind, batchID string) (active []SandboxDesktopRun, err error) {
 	if !isUUID(batchID) {
 		return nil, ErrNotFound
 	}
 	// Under the account's lock, so an item is either cancelled or its run is
 	// already in the list.
 	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		n, err := s.q.CancelBrowserRunBatch(ctx, tx, sqlc.CancelBrowserRunBatchParams{AccountID: accountID, BatchID: batchID})
+		n, err := s.q.CancelBrowserRunBatch(ctx, tx, sqlc.CancelBrowserRunBatchParams{AccountID: accountID, Kind: kind, BatchID: batchID})
 		if err != nil {
 			return fmt.Errorf("cancel browser run batch: %w", err)
 		}
@@ -336,13 +353,13 @@ type BrowserRunBatch struct {
 	CancelledAt *time.Time
 }
 
-// BrowserRunBatches is the account's batches, newest first: with an ID that
+// BrowserRunBatches is the account's batches of a kind, newest first: with an ID that
 // one, or ErrNotFound; with a schedule that schedule's.
-func (s *Store) BrowserRunBatches(ctx context.Context, accountID, batchID, schedule string, limit int) ([]BrowserRunBatch, error) {
+func (s *Store) BrowserRunBatches(ctx context.Context, accountID, kind, batchID, schedule string, limit int) ([]BrowserRunBatch, error) {
 	if batchID != "" && !isUUID(batchID) {
 		return nil, ErrNotFound
 	}
-	rows, err := s.q.ListBrowserRunBatches(ctx, s.pool, sqlc.ListBrowserRunBatchesParams{AccountID: accountID, BatchID: batchID, Schedule: schedule,
+	rows, err := s.q.ListBrowserRunBatches(ctx, s.pool, sqlc.ListBrowserRunBatchesParams{AccountID: accountID, Kind: kind, BatchID: batchID, Schedule: schedule,
 		RowLimit: int32(limit)}) //nolint:gosec // a page size
 	if err != nil {
 		return nil, fmt.Errorf("list browser run batches: %w", err)

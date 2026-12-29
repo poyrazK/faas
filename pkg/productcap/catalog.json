@@ -2163,11 +2163,15 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/desktop-run-batches",
+        "/v1/desktop-run-schedules",
         "=/v1/desktop-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
-        "sandbox-desktop run"
+        "sandbox-desktop batches",
+        "sandbox-desktop run",
+        "sandbox-desktop schedules"
       ]
     },
     {

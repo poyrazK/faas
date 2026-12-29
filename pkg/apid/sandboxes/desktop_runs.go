@@ -5,6 +5,7 @@ package sandboxes
 // the run ends. The run is read and cancelled on its session's routes.
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -27,20 +28,43 @@ func (h *Handler) CreateDesktopRun(w http.ResponseWriter, r *http.Request, acct 
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	admission, p := h.prepareDesktopRun(r, store, acct, &body)
+	sb, id, _, p := h.startDesktopRun(r, store, acct, body, nil)
 	if p != nil {
 		api.WriteProblem(w, p)
 		return
 	}
-	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{})
-	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, body.SandboxDesktopRunRequest,
-		runTypedCredentials(admission.Credentials), "", maxActive)
+	h.answerOneCallRun(w, r, store, acct, sb.ID, id)
+}
+
+// startDesktopRun opens the desktop and its run for r's caller; item, when
+// given, is the batch item they are for. retry says that a refusal passes.
+func (h *Handler) startDesktopRun(r *http.Request, store RunStore, acct state.Account, body api.SandboxDesktopOneCallRunRequest,
+	item *agentstore.BrowserRunItem) (sb agentstore.Sandbox, id string, retry bool, p *api.Problem) {
+	admission, p := h.prepareDesktopRun(r, store, acct, &body)
+	if p != nil {
+		return sb, "", p.Status >= http.StatusInternalServerError, p
+	}
+	return h.openOneCallRun(r, store, acct, admission, body.SandboxDesktopRunRequest, "", item)
+}
+
+// openOneCallRun admits a one-call run's session and queues the run with it.
+func (h *Handler) openOneCallRun(r *http.Request, store RunStore, acct state.Account, admission agentstore.SandboxAdmission,
+	run api.SandboxDesktopRunRequest, startURL string, item *agentstore.BrowserRunItem) (sb agentstore.Sandbox, id string, retry bool, p *api.Problem) {
+	admission.BrowserRunItem = item
+	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{Browser: admission.Browser})
+	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, run, runTypedCredentials(admission.Credentials), startURL, maxActive)
+	if errors.Is(err, agentstore.ErrBrowserRunItemGone) {
+		return sb, "", false, api.NewProblem(http.StatusConflict, codeRunItemGone, "Run already started or cancelled", err.Error())
+	}
 	if err != nil {
-		api.WriteProblem(w, h.createRunProblem(acct, limit, maxActive, err))
-		return
+		p = h.createRunProblem(acct, limit, maxActive, err)
+		// The store's limits count what is live, so they free up.
+		retry = p.Status >= http.StatusInternalServerError || p.Status == http.StatusTooManyRequests ||
+			errors.As(err, new(*agentstore.LimitError)) || errors.As(err, new(*agentstore.BrowserProfileInUseError))
+		return sb, "", retry, p
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
-	h.answerOneCallRun(w, r, store, acct, sb.ID, id)
+	return sb, id, false, nil
 }
 
 // answerOneCallRun answers the queued run of a session it was opened with.
@@ -60,6 +84,13 @@ func (h *Handler) prepareDesktopRun(r *http.Request, store RunStore, acct state.
 	body *api.SandboxDesktopOneCallRunRequest) (agentstore.SandboxAdmission, *api.Problem) {
 	if refusal := api.ValidateSandboxDesktopOneCallRun(body); refusal != "" {
 		return agentstore.SandboxAdmission{}, api.ErrValidation(refusal)
+	}
+	if body.SnapshotID != "" {
+		// Amendment 9.
+		if !h.DesktopRunFiles {
+			return agentstore.SandboxAdmission{}, api.ErrSandboxDesktopRunFilesUnavailable()
+		}
+		body.InputFiles = append([]string{}, body.Files...)
 	}
 	if p := h.runRequestRefusal(r.Context(), store, acct, agentstore.Sandbox{}, &body.SandboxDesktopRunRequest); p != nil {
 		return agentstore.SandboxAdmission{}, p
@@ -87,5 +118,5 @@ func desktopRunSession(acct state.Account, body api.SandboxDesktopOneCallRunRequ
 	return createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: api.SandboxPresetDesktop, Resolution: body.Resolution,
 		DesktopProfile: body.DesktopProfile, Network: body.Network, Locale: body.Locale, Timezone: body.Timezone, RAMMB: body.RAMMB,
 		Record: body.Record, IdleTimeoutS: api.SandboxBrowserIdleCloseSec[idx], LifetimeS: lifetime, Labels: body.Labels,
-		Credentials: body.Credentials}}
+		SnapshotID: body.SnapshotID, Credentials: body.Credentials}}
 }

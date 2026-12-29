@@ -207,4 +207,6 @@ Environment=FAAS_AGENT_DESKTOP_TYPE_SECRET={{ '1' if ((faas_sandbox_credentials 
 Environment=FAAS_SANDBOX_DESKTOP_RUNS={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool)) else '0' }}
 # Amendment 8: a one-call desktop run keeps its files.
 Environment=FAAS_SANDBOX_DESKTOP_RUN_FILES={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool) and (faas_sandbox_desktop_run_files | default(false) | bool)) else '0' }}
+# Amendment 10: batches and schedules of them.
+Environment=FAAS_SANDBOX_DESKTOP_BATCHES={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool) and (faas_sandbox_desktop_batches | default(false) | bool)) else '0' }}
 {% endif %}
