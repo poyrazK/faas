@@ -23105,6 +23105,7 @@ type SandboxBrowserRunBatch struct {
 	NextAt       pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	CancelledAt  pgtype.Timestamptz
+	Kind         string
 }
 
 // ADR-20261226110000 one browser run of a batch; its result is on the run.
@@ -23134,6 +23135,7 @@ type SandboxBrowserRunSchedule struct {
 	LastError    string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Kind         string
 }
 
 type SandboxCachePolicy struct {
@@ -23278,6 +23280,7 @@ type SandboxDesktopRun struct {
 	FilesLeftOut     int32
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
+	InputFiles       []byte
 }
 
 type SandboxDesktopRunStep struct {
