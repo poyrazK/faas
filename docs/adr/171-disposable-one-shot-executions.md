@@ -559,4 +559,5 @@ not grow in step with the size: ext4 adds about 2,500 inodes per 128 MB.
 
 **Release skew.** A vmmd without the field, or a guest-init from before this
 amendment, leaves the 10 MB as before. A host from before `disk_full` reports
-`guest_error`. Between the vmmd and the base release, Runs start cold.
+`guest_error`. A schedd from before it refuses the larger template drive, so
+schedd is released first, as always. Between the vmmd and the base release, Runs start cold.
