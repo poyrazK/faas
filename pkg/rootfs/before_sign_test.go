@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -20,16 +21,12 @@ func TestBeforeSignRunsBetweenPublishAndSignature(t *testing.T) {
 	if err := os.WriteFile(guest, []byte("guest"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	const layer = "recorded layer"
 	src := filepath.Join(t.TempDir(), "src.ext4")
-	if err := os.WriteFile(src, []byte("recorded layer"), 0o600); err != nil {
+	if err := os.WriteFile(src, []byte(layer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorded, err := ReadArtifactIdentity(ctx, f)
-	_ = f.Close()
+	recorded, err := ReadArtifactIdentity(ctx, strings.NewReader(layer))
 	if err != nil {
 		t.Fatal(err)
 	}
