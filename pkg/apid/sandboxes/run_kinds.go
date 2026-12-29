@@ -134,13 +134,21 @@ var DesktopRunKind = RunKind{id: agentstore.RunKindDesktop, path: "/v1/desktop-r
 	},
 }
 
-// runKinds are the kinds whose batches and schedules are switched on, by the
-// kind their rows have.
-func (h *Handler) runKinds() map[string]RunKind {
-	kinds := map[string]RunKind{}
+// runKindOf is the kind a row has, switched on or not.
+func runKindOf(id string) RunKind {
+	if id == DesktopRunKind.id {
+		return DesktopRunKind
+	}
+	return BrowserRunKind
+}
+
+// runKinds are the kinds whose batches and schedules are switched on, as
+// their rows name them.
+func (h *Handler) runKinds() []string {
+	var kinds []string
 	for _, k := range []RunKind{BrowserRunKind, DesktopRunKind} {
 		if k.on(h) {
-			kinds[k.id] = k
+			kinds = append(kinds, k.id)
 		}
 	}
 	return kinds

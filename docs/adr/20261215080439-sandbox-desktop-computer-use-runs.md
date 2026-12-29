@@ -605,10 +605,14 @@ empty, and a caller can only add files to a session they opened themselves.
    files or folders of it. They are kept on the run (`input_files`) and named
    in the goal's message with their full path, as a file dialog wants it.
    Without `files` the message says only that the files are in `/workspace`.
-   A name in `outputs/` is refused: that folder is what the run leaves.
+   A name in `outputs/` is refused: that folder is what the run leaves. A
+   snapshot that has the folder loses it on the desktop before the run starts,
+   so an earlier run's files are not taken for this one's.
 3. **Kept while used.** A snapshot expires `SandboxSnapshotRetentionDays`
    after its upload. Each run, batch or schedule that takes one moves that to
-   the same time from now, so a schedule keeps its files while it runs.
+   the same time from now. A schedule moves it to that long after its next
+   time, whenever it is saved or due, so a monthly or yearly one keeps its
+   files between runs.
 4. **Clients.** `gregale sandbox desktop run --file PATH` takes files and
    directories; links inside a directory are left out, as they can point
    anywhere on the caller's computer. The MCP tool takes `files` with their
@@ -645,4 +649,7 @@ report every morning.
 5. **Rollout.** `FAAS_SANDBOX_DESKTOP_BATCHES` on apid, off by default, needs
    `FAAS_SANDBOX_DESKTOP_RUNS`. It goes on only when every apid has the
    release: an older one does not know `kind` and would start a desktop row as
-   a browser run, which fails.
+   a browser run, which fails. Switched off again, apid starts nothing more,
+   but stored batches and schedules can still be read, cancelled and deleted.
+   Waiting desktop runs then take none of the places browser runs share, and
+   end after a day.

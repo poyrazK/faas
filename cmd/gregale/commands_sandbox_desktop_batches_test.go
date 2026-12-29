@@ -111,6 +111,10 @@ func localRunFiles(t *testing.T) (file, dir string) {
 func TestSandboxDesktopFilesBatchesAndSchedules(t *testing.T) {
 	f := serveDesktopBatches(t)
 	file, dir := localRunFiles(t)
+	link := filepath.Join(t.TempDir(), "today.csv")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
 	out := t.TempDir()
 	run := []string{"--goal", "Enter {{file}}", "--integration", testBrowserRunIntegration, "--model", "m"}
 	const named = `"snapshot_id":"` + testRunSnapshot + `","files":["orders.csv","invoices"]`
@@ -127,6 +131,7 @@ func TestSandboxDesktopFilesBatchesAndSchedules(t *testing.T) {
 		{[]string{"batches", "cancel", "batch-1"}, 0, []string{"/v1/desktop-run-batches/batch-1/cancel"}, []string{"2 cancelled"}},
 		{append([]string{"schedules", "set", "leads", "--cron", "0 9 * * 1-5", "--file", file}, run...), 1,
 			[]string{"PUT /v1/desktop-run-schedules/leads ", `"files":["orders.csv"]`}, []string{"next 2026-12-30T09:00:00Z"}},
+		{append([]string{"run", "--no-wait", "--file", link}, run...), 1, []string{`"files":["today.csv"]`}, []string{"run-1"}},
 		{[]string{"schedules", "list"}, 0, []string{"GET /v1/desktop-run-schedules "}, []string{"leads"}},
 		{[]string{"schedules", "rm", "leads"}, 0, []string{"DELETE /v1/desktop-run-schedules/leads "}, []string{"Deleted schedule leads"}},
 	} {

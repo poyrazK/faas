@@ -64,8 +64,11 @@ give its ID as `snapshot_id`. `files` names the ones to tell the model of, such
 as `["orders.csv"]`. In TypeScript, pass `files: { 'orders.csv': data }`.
 
 The upload counts toward your snapshot storage. It is kept 30 days on Pro and
-90 on Scale after the last run that used it, and the same files are not
-uploaded twice meanwhile.
+90 on Scale after the last run that used it, or after the next run of a schedule
+that uses it. The same files are not uploaded twice meanwhile.
+
+If your upload has an `outputs` folder, the run does not see it: the desktop
+starts with that folder empty, for the files the run leaves.
 
 ## Get files from a run
 
@@ -153,8 +156,8 @@ their limits.
 
 From the API, these are `/v1/desktop-run-batches` and
 `/v1/desktop-run-schedules`. In TypeScript, use `client.desktopRuns.batches` and
-`.schedules`. They are being rolled out, and answer
-`desktop_run_batches_unavailable` until then.
+`.schedules`. They are being rolled out, and creating
+one answers `desktop_run_batches_unavailable` until then.
 
 ## Run on a desktop you already have
 

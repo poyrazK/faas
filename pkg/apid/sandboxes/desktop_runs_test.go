@@ -117,6 +117,11 @@ func TestOneCallDesktopRunStartsWithFiles(t *testing.T) {
 			t.Errorf("%s: the desktop starts from %q", tc.extra, got)
 		}
 	}
+	// As many names as a run takes, at their longest, fit in a request.
+	long := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("a/", 250)+`a",`, api.SandboxDesktopRunInputFilesMax), ",")
+	if w := f.oneCallDesktopRun(pro(), `,"files":[`+long+`]`); strings.Contains(w.Body.String(), "too large") || w.Code == http.StatusRequestEntityTooLarge {
+		t.Errorf("%d long names = %d %s", api.SandboxDesktopRunInputFilesMax, w.Code, w.Body)
+	}
 	// Each use renews the files for the plan's retention.
 	if kept := folderSnapshotID + " " + f.now.Add(30*24*time.Hour).UTC().Format(time.RFC3339); !slices.Equal(store.retained, []string{kept, kept}) {
 		t.Errorf("renewed %v", store.retained)

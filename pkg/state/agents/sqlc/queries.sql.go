@@ -7943,7 +7943,8 @@ func (q *Queries) ClaimAgentTraceDestinations(ctx context.Context, db DBTX, arg 
 const claimBrowserRunBatch = `-- name: ClaimBrowserRunBatch :one
 WITH due AS (
  SELECT id FROM sandbox_browser_run_batches
- WHERE next_at <= now() AND kind = ANY($2::text[]) ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+ WHERE next_at <= now() AND (kind = ANY($2::text[]) OR created_at < now() - make_interval(secs => $3::integer))
+ ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE sandbox_browser_run_batches b SET next_at = now() + make_interval(secs => $1::integer)
  FROM due WHERE b.id = due.id
@@ -7952,8 +7953,9 @@ RETURNING b.id::text AS id, b.account_id::text AS account_id, b.kind, b.request,
 `
 
 type ClaimBrowserRunBatchParams struct {
-	ClaimSeconds int32
-	Kinds        []string
+	ClaimSeconds   int32
+	Kinds          []string
+	WaitMaxSeconds int32
 }
 
 type ClaimBrowserRunBatchRow struct {
@@ -7966,9 +7968,10 @@ type ClaimBrowserRunBatchRow struct {
 	AgeSeconds   int64
 }
 
-// Leases the batch with items waiting that was looked at longest ago.
+// Leases the batch with items waiting that was looked at longest ago. One of a
+// kind that is switched off is leased only once its wait is over.
 func (q *Queries) ClaimBrowserRunBatch(ctx context.Context, db DBTX, arg ClaimBrowserRunBatchParams) (ClaimBrowserRunBatchRow, error) {
-	row := db.QueryRow(ctx, claimBrowserRunBatch, arg.ClaimSeconds, arg.Kinds)
+	row := db.QueryRow(ctx, claimBrowserRunBatch, arg.ClaimSeconds, arg.Kinds, arg.WaitMaxSeconds)
 	var i ClaimBrowserRunBatchRow
 	err := row.Scan(
 		&i.ID,
@@ -7989,7 +7992,7 @@ WITH due AS (
 )
 UPDATE sandbox_browser_run_schedules s SET try_at = now() + make_interval(secs => $1::integer)
  FROM due WHERE s.account_id = due.account_id AND s.name = due.name
-RETURNING s.account_id::text AS account_id, s.name, s.kind, s.cron, s.timezone, s.last_error, s.next_at,
+RETURNING s.account_id::text AS account_id, s.name, s.kind, s.cron, s.timezone, s.last_error, s.request, s.next_at,
   COALESCE(s.key_account_id::text, '')::text AS key_account_id, COALESCE(s.key_id::text, '')::text AS key_id,
   EXTRACT(EPOCH FROM now() - s.next_at)::bigint AS late_seconds
 `
@@ -8006,6 +8009,7 @@ type ClaimBrowserRunScheduleRow struct {
 	Cron         string
 	Timezone     string
 	LastError    string
+	Request      []byte
 	NextAt       pgtype.Timestamptz
 	KeyAccountID string
 	KeyID        string
@@ -8024,6 +8028,7 @@ func (q *Queries) ClaimBrowserRunSchedule(ctx context.Context, db DBTX, arg Clai
 		&i.Cron,
 		&i.Timezone,
 		&i.LastError,
+		&i.Request,
 		&i.NextAt,
 		&i.KeyAccountID,
 		&i.KeyID,
@@ -11297,10 +11302,17 @@ func (q *Queries) CountSandboxVolumeUploads(ctx context.Context, db DBTX, volume
 const countWaitingBrowserRunItems = `-- name: CountWaitingBrowserRunItems :one
 SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
  WHERE b.account_id = $1::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting'
+   AND b.kind = ANY($2::text[])
 `
 
-func (q *Queries) CountWaitingBrowserRunItems(ctx context.Context, db DBTX, accountID string) (int32, error) {
-	row := db.QueryRow(ctx, countWaitingBrowserRunItems, accountID)
+type CountWaitingBrowserRunItemsParams struct {
+	AccountID string
+	Kinds     []string
+}
+
+// Of the kinds that are switched on: another's items start nothing.
+func (q *Queries) CountWaitingBrowserRunItems(ctx context.Context, db DBTX, arg CountWaitingBrowserRunItemsParams) (int32, error) {
+	row := db.QueryRow(ctx, countWaitingBrowserRunItems, arg.AccountID, arg.Kinds)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err

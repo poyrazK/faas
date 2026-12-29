@@ -520,7 +520,8 @@ is 0, and so is
 (pause or delete them first).
 
 To check the switch, run `TestSandboxDesktopRuns/batch_with_files`. Turning it
-off starts nothing more; runs that started go on.
+off starts nothing more; runs that started go on. Customers can still read,
+cancel and delete what they stored, and waiting runs end after a day.
 
 ## 8. Brokered credentials
 

@@ -25,7 +25,7 @@ import (
 // BrowserBatchStore keeps batches and schedules; *agentstore.Store
 // implements it.
 type BrowserBatchStore interface {
-	CreateBrowserRunBatch(ctx context.Context, accountID, kind string, key agentstore.BrowserRunKey, request, inputs json.RawMessage, maxWaiting int) (string, error)
+	CreateBrowserRunBatch(ctx context.Context, accountID, kind string, key agentstore.BrowserRunKey, request, inputs json.RawMessage, maxWaiting int, counted []string) (string, error)
 	BrowserRunBatches(ctx context.Context, accountID, kind, batchID, schedule string, limit int) ([]agentstore.BrowserRunBatch, error)
 	BrowserRunItems(ctx context.Context, batchID string, after, limit int) ([]agentstore.BrowserRunBatchItem, error)
 	CancelBrowserRunBatch(ctx context.Context, accountID, kind, batchID string) ([]agentstore.SandboxDesktopRun, error)
@@ -39,7 +39,7 @@ type BrowserBatchStore interface {
 	BrowserRunSchedules(ctx context.Context, accountID, kind, name string, limit int) ([]agentstore.BrowserRunSchedule, error)
 	DeleteBrowserRunSchedule(ctx context.Context, accountID, kind, name string) error
 	ClaimBrowserRunSchedule(ctx context.Context, lease time.Duration, kinds []string) (agentstore.BrowserRunDue, error)
-	FireBrowserRunSchedule(ctx context.Context, due agentstore.BrowserRunDue, next time.Time, busy string, maxWaiting int) error
+	FireBrowserRunSchedule(ctx context.Context, due agentstore.BrowserRunDue, next time.Time, busy string, maxWaiting int, counted []string) error
 	SkipBrowserRunSchedule(ctx context.Context, due agentstore.BrowserRunDue, next time.Time, reason string) error
 	DelayBrowserRunSchedule(ctx context.Context, due agentstore.BrowserRunDue, delay time.Duration, reason string) error
 	PauseBrowserRunSchedule(ctx context.Context, due agentstore.BrowserRunDue, reason string) error
@@ -50,13 +50,21 @@ var _ BrowserBatchStore = (*agentstore.Store)(nil)
 // schedulesListMax bounds one listing: Scale's SandboxBrowserRunSchedulesMax.
 var schedulesListMax = api.SandboxBrowserRunSchedulesMax[len(api.SandboxBrowserRunSchedulesMax)-1]
 
-// store answers for a control plane without the kind's batches.
-func (k RunKind) store(h *Handler, w http.ResponseWriter) (BrowserBatchStore, bool) {
-	if !h.configured(w) {
+// startStore is store for a request that starts runs, now or later: it
+// answers for a control plane without the kind's batches.
+func (k RunKind) startStore(h *Handler, w http.ResponseWriter) (BrowserBatchStore, bool) {
+	store, ok := k.store(h, w)
+	if ok && !k.on(h) {
+		api.WriteProblem(w, k.unavailable())
 		return nil, false
 	}
-	if !k.on(h) {
-		api.WriteProblem(w, k.unavailable())
+	return store, ok
+}
+
+// store serves reads, cancels and deletes. They work while the kind is
+// switched off too: what is stored counts toward limits both kinds share.
+func (k RunKind) store(h *Handler, w http.ResponseWriter) (BrowserBatchStore, bool) {
+	if !h.configured(w) {
 		return nil, false
 	}
 	store, ok := h.Store.(BrowserBatchStore)
@@ -100,7 +108,7 @@ func (k RunKind) stored(h *Handler, r *http.Request, runs RunStore, acct state.A
 // CreateBatch handles POST /v1/browser-run-batches (§1) and
 // /v1/desktop-run-batches.
 func (k RunKind) CreateBatch(h *Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := k.store(h, w)
+	store, ok := k.startStore(h, w)
 	if !ok {
 		return
 	}
@@ -144,7 +152,7 @@ func (k RunKind) createBatch(h *Handler, r *http.Request, store BrowserBatchStor
 	if err != nil {
 		return "", api.ErrValidation("inputs could not be stored")
 	}
-	id, err := store.CreateBrowserRunBatch(r.Context(), acct.ID, k.id, key, request, inputs, maxWaiting)
+	id, err := store.CreateBrowserRunBatch(r.Context(), acct.ID, k.id, key, request, inputs, maxWaiting, h.runKinds())
 	if err != nil {
 		return "", k.problem(h, acct, "", err)
 	}
@@ -288,7 +296,7 @@ func (k RunKind) CancelBatch(h *Handler, w http.ResponseWriter, r *http.Request,
 
 // PutSchedule handles PUT /v1/browser-run-schedules/{name} (§2).
 func (k RunKind) PutSchedule(h *Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := k.store(h, w)
+	store, ok := k.startStore(h, w)
 	if !ok {
 		return
 	}
@@ -331,8 +339,13 @@ func (k RunKind) schedule(h *Handler, r *http.Request, runs RunStore, acct state
 	if sc.Key, p = browserRunKey(r.Context()); p != nil {
 		return sc, p
 	}
-	sc.Request, p = k.stored(h, r, runs, acct, body, nil)
-	return sc, p
+	if sc.Request, p = k.stored(h, r, runs, acct, body, nil); p != nil || sc.Paused {
+		return sc, p
+	}
+	if err := h.keepScheduleFiles(r.Context(), runs, acct, sc.Request, next); err != nil {
+		return sc, h.problem(acct, "sandbox.run.files", err)
+	}
+	return sc, nil
 }
 
 func browserScheduleView(s agentstore.BrowserRunSchedule) api.SandboxBrowserRunSchedule {

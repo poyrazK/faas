@@ -7495,7 +7495,7 @@ var cliCommands = []cliCommand{
 			{Name: "schedules", Short: "Set, list, get or remove (rm) desktop runs at set times", Subcommands: []cliSub{
 				{Name: "set", Short: "Create a schedule or replace the one with this name", Positionals: []string{"<name>"},
 					Notes: []string{"A time is skipped while the schedule's last run is still active. Read the results with batches list --schedule <name>.",
-						"The run is stored, so a login comes from a secret group. Files given with --file are kept 30 days on Pro and 90 on Scale after the last run that used them."},
+						"The run is stored, so a login comes from a secret group. Files given with --file are kept until 30 days on Pro and 90 on Scale after its next run."},
 					Flags: sandboxDesktopRunMetaFlags(
 						cliFlag{Name: "cron", Short: "when to run, as a five-field cron expression", Value: "EXPR", Req: true},
 						cliFlag{Name: "timezone", Short: "the IANA timezone of --cron (default UTC)", Value: "ZONE"},

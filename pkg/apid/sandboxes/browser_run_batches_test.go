@@ -31,9 +31,11 @@ type batchFakeStore struct {
 	due      agentstore.BrowserRunDue
 	outcome  string
 	fireErr  error
+	counted  []string
 }
 
-func (f *batchFakeStore) CreateBrowserRunBatch(_ context.Context, accountID, kind string, key agentstore.BrowserRunKey, request, inputs json.RawMessage, _ int) (string, error) {
+func (f *batchFakeStore) CreateBrowserRunBatch(_ context.Context, accountID, kind string, key agentstore.BrowserRunKey, request, inputs json.RawMessage, _ int, counted []string) (string, error) {
+	f.counted = counted
 	f.batch = agentstore.BrowserRunBatchClaim{ID: "b-1", AccountID: accountID, Kind: kind, Key: key, Request: request}
 	return "b-1", json.Unmarshal(inputs, &f.inputs)
 }
@@ -57,7 +59,7 @@ func (f *batchFakeStore) CancelBrowserRunBatch(context.Context, string, string, 
 }
 
 func (f *batchFakeStore) ClaimBrowserRunBatch(_ context.Context, _ time.Duration, kinds []string) (agentstore.BrowserRunBatchClaim, error) {
-	if f.batch.ID == "" || !slices.Contains(kinds, f.batch.Kind) {
+	if f.batch.ID == "" || !slices.Contains(kinds, f.batch.Kind) && f.batch.Age <= 24*time.Hour {
 		return f.batch, agentstore.ErrNotFound
 	}
 	return f.batch, nil
@@ -115,7 +117,7 @@ func (f *batchFakeStore) ClaimBrowserRunSchedule(_ context.Context, _ time.Durat
 	return f.due, nil
 }
 
-func (f *batchFakeStore) FireBrowserRunSchedule(context.Context, agentstore.BrowserRunDue, time.Time, string, int) error {
+func (f *batchFakeStore) FireBrowserRunSchedule(context.Context, agentstore.BrowserRunDue, time.Time, string, int, []string) error {
 	f.outcome = "fired"
 	return f.fireErr
 }

@@ -142,6 +142,7 @@ type BrowserRunDue struct {
 	Kind            string
 	Cron, Timezone  string
 	LastError       string
+	Request         json.RawMessage
 	Key             BrowserRunKey
 	Due             time.Time
 	Late            time.Duration
@@ -157,13 +158,15 @@ func (s *Store) ClaimBrowserRunSchedule(ctx context.Context, lease time.Duration
 		return BrowserRunDue{}, fmt.Errorf("claim browser run schedule: %w", err)
 	}
 	return BrowserRunDue{AccountID: r.AccountID, Name: r.Name, Kind: r.Kind, Cron: r.Cron, Timezone: r.Timezone, LastError: r.LastError,
-		Key: BrowserRunKey{AccountID: r.KeyAccountID, ID: r.KeyID}, Due: r.NextAt.Time, Late: time.Duration(r.LateSeconds) * time.Second}, nil
+		Request: r.Request, Key: BrowserRunKey{AccountID: r.KeyAccountID, ID: r.KeyID}, Due: r.NextAt.Time, Late: time.Duration(r.LateSeconds) * time.Second}, nil
 }
 
 // FireBrowserRunSchedule records the slot's batch of one run and moves the
 // schedule to next. While a run it started before is not over, it records
-// none and notes busy. It returns a LimitError at maxWaiting waiting items.
-func (s *Store) FireBrowserRunSchedule(ctx context.Context, due BrowserRunDue, next time.Time, busy string, maxWaiting int) error {
+// none and notes busy. It returns a LimitError past maxWaiting waiting items
+// of the counted kinds.
+func (s *Store) FireBrowserRunSchedule(ctx context.Context, due BrowserRunDue, next time.Time, busy string, maxWaiting int,
+	counted []string) error {
 	return s.locked(ctx, due.AccountID, func(tx pgx.Tx) error {
 		active, err := s.q.BrowserRunScheduleBusy(ctx, tx, sqlc.BrowserRunScheduleBusyParams{AccountID: due.AccountID, Schedule: due.Name})
 		if err != nil {
@@ -179,7 +182,7 @@ func (s *Store) FireBrowserRunSchedule(ctx context.Context, due BrowserRunDue, n
 		if err != nil {
 			return fmt.Errorf("record a schedule's browser run: %w", err)
 		}
-		return s.insertBrowserRunItems(ctx, tx, due.AccountID, id, json.RawMessage(`[{}]`), maxWaiting)
+		return s.insertBrowserRunItems(ctx, tx, due.AccountID, id, json.RawMessage(`[{}]`), maxWaiting, counted)
 	})
 }
 
@@ -213,25 +216,26 @@ func (s *Store) PauseBrowserRunSchedule(ctx context.Context, due BrowserRunDue, 
 }
 
 // CreateBrowserRunBatch records a run per inputs, a JSON array of objects,
-// while the account has at most maxWaiting items waiting.
+// while the account has at most maxWaiting items of the counted kinds waiting.
 func (s *Store) CreateBrowserRunBatch(ctx context.Context, accountID, kind string, key BrowserRunKey, request, inputs json.RawMessage,
-	maxWaiting int) (id string, err error) {
+	maxWaiting int, counted []string) (id string, err error) {
 	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		id, err = s.q.InsertBrowserRunBatch(ctx, tx, sqlc.InsertBrowserRunBatchParams{AccountID: accountID, Kind: kind, Request: request,
 			KeyAccountID: key.AccountID, KeyID: key.ID})
 		if err != nil {
 			return fmt.Errorf("record browser run batch: %w", err)
 		}
-		return s.insertBrowserRunItems(ctx, tx, accountID, id, inputs, maxWaiting)
+		return s.insertBrowserRunItems(ctx, tx, accountID, id, inputs, maxWaiting, counted)
 	})
 	return id, err
 }
 
-func (s *Store) insertBrowserRunItems(ctx context.Context, tx pgx.Tx, accountID, batchID string, inputs json.RawMessage, maxWaiting int) error {
+func (s *Store) insertBrowserRunItems(ctx context.Context, tx pgx.Tx, accountID, batchID string, inputs json.RawMessage, maxWaiting int,
+	counted []string) error {
 	if err := s.q.InsertBrowserRunBatchItems(ctx, tx, sqlc.InsertBrowserRunBatchItemsParams{BatchID: batchID, Inputs: inputs}); err != nil {
 		return fmt.Errorf("record browser run items: %w", err)
 	}
-	n, err := s.q.CountWaitingBrowserRunItems(ctx, tx, accountID)
+	n, err := s.q.CountWaitingBrowserRunItems(ctx, tx, sqlc.CountWaitingBrowserRunItemsParams{AccountID: accountID, Kinds: counted})
 	if err != nil {
 		return fmt.Errorf("count waiting browser runs: %w", err)
 	}
@@ -250,10 +254,12 @@ type BrowserRunBatchClaim struct {
 	Age           time.Duration
 }
 
-// ClaimBrowserRunBatch leases a batch of the kinds with items waiting, or
-// returns ErrNotFound.
+// ClaimBrowserRunBatch leases a batch of the kinds with items waiting, or one
+// of any kind that waited SandboxBrowserRunBatchWaitMaxSec, or returns
+// ErrNotFound.
 func (s *Store) ClaimBrowserRunBatch(ctx context.Context, lease time.Duration, kinds []string) (BrowserRunBatchClaim, error) {
-	r, err := s.q.ClaimBrowserRunBatch(ctx, s.pool, sqlc.ClaimBrowserRunBatchParams{Kinds: kinds, ClaimSeconds: int32(lease / time.Second)})
+	r, err := s.q.ClaimBrowserRunBatch(ctx, s.pool, sqlc.ClaimBrowserRunBatchParams{Kinds: kinds,
+		WaitMaxSeconds: api.SandboxBrowserRunBatchWaitMaxSec, ClaimSeconds: int32(lease / time.Second)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BrowserRunBatchClaim{}, ErrNotFound
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,15 +18,16 @@ const batchRunKeyID = "6f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11"
 // that creates the run, so it starts once and never after a cancel.
 func TestBrowserRunBatches(t *testing.T) {
 	pool, s := agentdFixture(t)
+	kinds := []string{agents.RunKindBrowser}
 	ctx := context.Background()
 	key := agents.BrowserRunKey{AccountID: account, ID: batchRunKeyID}
 	request, inputs := json.RawMessage(`{"goal":"Find {{q}}"}`), json.RawMessage(`[{"q":"a"},{"q":"b"},{"q":"c"}]`)
 	var full *agents.LimitError
-	if _, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindBrowser, key, request, inputs, 2); !errors.As(err, &full) || full.Observed != 3 ||
+	if _, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindBrowser, key, request, inputs, 2, kinds); !errors.As(err, &full) || full.Observed != 3 ||
 		full.Limit != agents.LimitBrowserRunItemsWaiting {
 		t.Fatalf("past the cap = %v", err)
 	}
-	id, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindBrowser, key, request, inputs, 3)
+	id, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindBrowser, key, request, inputs, 3, kinds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +108,7 @@ func TestBrowserRunBatches(t *testing.T) {
 // the run before it records none.
 func TestBrowserRunSchedules(t *testing.T) {
 	pool, s := agentdFixture(t)
+	kinds := []string{agents.RunKindBrowser}
 	ctx := context.Background()
 	next := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	sc := agents.BrowserRunSchedule{AccountID: account, Kind: agents.RunKindBrowser, Name: "daily", Cron: "0 9 * * *", Timezone: "UTC", NextAt: &next,
@@ -134,13 +137,13 @@ func TestBrowserRunSchedules(t *testing.T) {
 		return d
 	}
 	slot := due()
-	if err := s.FireBrowserRunSchedule(ctx, slot, next, "busy", 5); err != nil {
+	if err := s.FireBrowserRunSchedule(ctx, slot, next, "busy", 5, kinds); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FireBrowserRunSchedule(ctx, slot, next, "busy", 5); err != nil && !errors.Is(err, agents.ErrNotFound) {
+	if err := s.FireBrowserRunSchedule(ctx, slot, next, "busy", 5, kinds); err != nil && !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("the slot again = %v", err)
 	}
-	if err := s.FireBrowserRunSchedule(ctx, due(), next, "busy", 5); err != nil {
+	if err := s.FireBrowserRunSchedule(ctx, due(), next, "busy", 5, kinds); err != nil {
 		t.Fatal(err)
 	}
 	batches, err := s.BrowserRunBatches(ctx, account, agents.RunKindBrowser, "", "daily", 10)
@@ -176,7 +179,7 @@ func TestRunBatchKinds(t *testing.T) {
 	ctx := context.Background()
 	key := agents.BrowserRunKey{AccountID: account, ID: batchRunKeyID}
 	browser, desktop := []string{agents.RunKindBrowser}, []string{agents.RunKindDesktop}
-	id, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindDesktop, key, json.RawMessage(`{"goal":"Enter {{f}}"}`), json.RawMessage(`[{"f":"a"}]`), 3)
+	id, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindDesktop, key, json.RawMessage(`{"goal":"Enter {{f}}"}`), json.RawMessage(`[{"f":"a"}]`), 3, desktop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +194,25 @@ func TestRunBatchKinds(t *testing.T) {
 	}
 	if c, err := s.ClaimBrowserRunBatch(ctx, time.Minute, append(desktop, browser...)); err != nil || c.ID != id || c.Kind != agents.RunKindDesktop {
 		t.Errorf("claim = %+v, %v", c, err)
+	}
+	// While desktop runs are off, their waiting items take no browser place,
+	// and one that waited its day can be ended.
+	one := json.RawMessage(`[{"f":"a"}]`)
+	if _, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindBrowser, key, json.RawMessage(`{"goal":"g"}`), one, 1, append(desktop, browser...)); !errors.As(err, new(*agents.LimitError)) {
+		t.Errorf("both kinds share the places: %v", err)
+	}
+	other, err := s.CreateBrowserRunBatch(ctx, account, agents.RunKindBrowser, key, json.RawMessage(`{"goal":"g"}`), one, 1, browser)
+	if err != nil {
+		t.Errorf("desktop items took a browser place while switched off: %v", err)
+	}
+	if _, err := s.CancelBrowserRunBatch(ctx, account, agents.RunKindBrowser, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_run_batches SET created_at = now() - interval '25 hours', next_at = now() WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := s.ClaimBrowserRunBatch(ctx, time.Minute, browser); err != nil || c.ID != id || c.Age <= 24*time.Hour {
+		t.Errorf("a day-old batch of a kind that is off = %+v, %v", c, err)
 	}
 
 	next := time.Now().Add(time.Hour)
@@ -214,10 +236,10 @@ func TestRunBatchKinds(t *testing.T) {
 		t.Errorf("claimed as a browser schedule: %v", err)
 	}
 	due, err := s.ClaimBrowserRunSchedule(ctx, time.Minute, desktop)
-	if err != nil || due.Kind != agents.RunKindDesktop {
+	if err != nil || due.Kind != agents.RunKindDesktop || !strings.Contains(string(due.Request), "Export the leads") {
 		t.Fatalf("due = %+v, %v", due, err)
 	}
-	if err := s.FireBrowserRunSchedule(ctx, due, next, "busy", 5); err != nil {
+	if err := s.FireBrowserRunSchedule(ctx, due, next, "busy", 5, desktop); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := s.BrowserRunBatches(ctx, account, agents.RunKindDesktop, "", "daily", 5); err != nil || len(list) != 1 {

@@ -7592,7 +7592,7 @@ WITH due AS (
 )
 UPDATE sandbox_browser_run_schedules s SET try_at = now() + make_interval(secs => sqlc.arg(claim_seconds)::integer)
  FROM due WHERE s.account_id = due.account_id AND s.name = due.name
-RETURNING s.account_id::text AS account_id, s.name, s.kind, s.cron, s.timezone, s.last_error, s.next_at,
+RETURNING s.account_id::text AS account_id, s.name, s.kind, s.cron, s.timezone, s.last_error, s.request, s.next_at,
   COALESCE(s.key_account_id::text, '')::text AS key_account_id, COALESCE(s.key_id::text, '')::text AS key_id,
   EXTRACT(EPOCH FROM now() - s.next_at)::bigint AS late_seconds;
 
@@ -7639,14 +7639,18 @@ SELECT sqlc.arg(batch_id)::text::uuid, item.n::integer, item.inputs
  FROM jsonb_array_elements(sqlc.arg(inputs)::jsonb) WITH ORDINALITY AS item(inputs, n);
 
 -- name: CountWaitingBrowserRunItems :one
+-- Of the kinds that are switched on: another's items start nothing.
 SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
- WHERE b.account_id = sqlc.arg(account_id)::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting';
+ WHERE b.account_id = sqlc.arg(account_id)::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting'
+   AND b.kind = ANY(sqlc.arg(kinds)::text[]);
 
 -- name: ClaimBrowserRunBatch :one
--- Leases the batch with items waiting that was looked at longest ago.
+-- Leases the batch with items waiting that was looked at longest ago. One of a
+-- kind that is switched off is leased only once its wait is over.
 WITH due AS (
  SELECT id FROM sandbox_browser_run_batches
- WHERE next_at <= now() AND kind = ANY(sqlc.arg(kinds)::text[]) ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+ WHERE next_at <= now() AND (kind = ANY(sqlc.arg(kinds)::text[]) OR created_at < now() - make_interval(secs => sqlc.arg(wait_max_seconds)::integer))
+ ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE sandbox_browser_run_batches b SET next_at = now() + make_interval(secs => sqlc.arg(claim_seconds)::integer)
  FROM due WHERE b.id = due.id

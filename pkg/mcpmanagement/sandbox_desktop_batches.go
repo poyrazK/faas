@@ -73,7 +73,7 @@ func registerSandboxDesktopBatchWrites(s *mcp.Server, m *management) {
 			return m.client.CancelSandboxDesktopRunBatch(ctx, a.BatchID)
 		})
 	registerTool(s, m, desktopScheduleSetTool, "Run a desktop goal at set times: creates the schedule or replaces the one with this name. "+
-		"A time is skipped while its last run is active. Its files are kept 30 days on Pro and 90 on Scale after the last run that used them. "+
+		"A time is skipped while its last run is active. Its files are kept until 30 days on Pro and 90 on Scale after its next run. "+
 		"Read the results with gregale_get_sandbox_desktop_run_batch and schedule.", false, m.setDesktopSchedule)
 	registerTool(s, m, desktopScheduleDeleteTool, "Delete a schedule of desktop runs; runs it started go on.", false,
 		func(ctx context.Context, a browserScheduleRefArgs) (any, error) {

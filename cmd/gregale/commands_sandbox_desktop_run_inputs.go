@@ -52,6 +52,11 @@ func sandboxDesktopRunInputs(args []string) (files []workspacearchive.File, name
 // it. A link in a directory is left out: it can point anywhere on this
 // computer.
 func sandboxDesktopRunInputFiles(root, name string) ([]workspacearchive.File, error) {
+	// A link that is named itself stands for what it points at.
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, err
@@ -63,10 +68,6 @@ func sandboxDesktopRunInputFiles(root, name string) ([]workspacearchive.File, er
 		return nil, errors.New("not a file or a directory")
 	}
 	var out []workspacearchive.File
-	// A directory reached through a link is walked as the directory itself.
-	if root, err = filepath.EvalSymlinks(root); err != nil {
-		return nil, err
-	}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err

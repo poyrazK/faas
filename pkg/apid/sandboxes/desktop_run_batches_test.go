@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +56,22 @@ func TestCreateDesktopRunBatch(t *testing.T) {
 	if w := f.batch(create, "", "", `{}`, key); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), api.CodeDesktopRunBatchUnavailable) {
 		t.Errorf("switched off = %d %s", w.Code, w.Body)
 	}
+	// What is stored counts toward limits browser runs share, so it can still
+	// be read and ended.
+	for name, handle := range map[string]func(sandboxes.RunKind, *sandboxes.Handler, http.ResponseWriter, *http.Request, state.Account){
+		"list": sandboxes.RunKind.ListBatches, "get": sandboxes.RunKind.GetBatch, "cancel": sandboxes.RunKind.CancelBatch,
+	} {
+		w := f.batch(func(h *sandboxes.Handler, w http.ResponseWriter, r *http.Request, a state.Account) {
+			handle(sandboxes.DesktopRunKind, h, w, r, a)
+		}, "", "b-1", "", nil)
+		if w.Code != http.StatusOK {
+			t.Errorf("%s while switched off = %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := f.batch(sandboxes.BrowserRunKind.CreateBatch, "", "", `{"run":{`+batchRun+`},"inputs":[{"product":"mug"}]}`, key); w.Code != http.StatusAccepted ||
+		!slices.Equal(store.counted, []string{agentstore.RunKindBrowser}) {
+		t.Errorf("a browser batch = %d %s, counted with %v", w.Code, w.Body, store.counted)
+	}
 }
 
 func TestProcessDesktopRunBatch(t *testing.T) {
@@ -89,6 +106,11 @@ func TestProcessDesktopRunBatch(t *testing.T) {
 	if _ = f.h.ProcessBrowserRunBatch(context.Background()); len(store.created) != 0 || len(store.failed) != 0 || len(store.released) != 0 {
 		t.Errorf("switched off, but started %+v, failed %v, released %v", store.created, store.failed, store.released)
 	}
+	// Until their day is over.
+	store.batch.Age = 25 * time.Hour
+	if err := f.h.ProcessBrowserRunBatch(context.Background()); err != nil || len(store.created) != 0 || store.failed[0] != api.CodeDesktopRunItemWaitExpired {
+		t.Errorf("switched off for a day: %v, started %+v, failed %v", err, store.created, store.failed)
+	}
 }
 
 func TestDesktopRunSchedule(t *testing.T) {
@@ -116,5 +138,36 @@ func TestDesktopRunSchedule(t *testing.T) {
 	store.due.Late = 2 * time.Hour
 	if err := f.h.ProcessBrowserRunSchedule(context.Background()); err != nil || store.outcome != "skipped "+api.SandboxBrowserRunScheduleMissed {
 		t.Errorf("late: %v, %q", err, store.outcome)
+	}
+}
+
+// Amendment 9: a schedule's files outlive the time until its next run, however
+// long that is, and when a time is skipped too.
+func TestDesktopRunScheduleKeepsItsFiles(t *testing.T) {
+	f, store := desktopBatchesFixture(t)
+	put := sandboxes.DesktopRunKind.PutSchedule
+	run := `"run":{"goal":"Enter the orders","integration_id":"` + recipeIntegration + `","model":"m","snapshot_id":"` + folderSnapshotID + `"}`
+	keptAfter := func(from time.Time) string {
+		return folderSnapshotID + " " + from.Add(30*24*time.Hour).UTC().Format(time.RFC3339)
+	}
+	if w := f.batch(put, "", "yearly", `{"cron":"0 9 1 1 *",`+run+`}`, nil); w.Code != http.StatusOK || !slices.Contains(store.retained, keptAfter(*store.schedule.NextAt)) {
+		t.Fatalf("put = %d %s, kept %v past %v", w.Code, w.Body, store.retained, store.schedule.NextAt)
+	}
+	_, next, err := api.NextSandboxBrowserRun("0 9 1 1 *", "UTC", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, late := range []time.Duration{0, 2 * time.Hour} {
+		store.retained = nil
+		store.due = agentstore.BrowserRunDue{AccountID: account, Name: "yearly", Kind: agentstore.RunKindDesktop, Cron: "0 9 1 1 *", Timezone: "UTC",
+			Request: store.schedule.Request, Late: late}
+		if err := f.h.ProcessBrowserRunSchedule(context.Background()); err != nil || !slices.Equal(store.retained, []string{keptAfter(next)}) {
+			t.Errorf("%s late: %v, kept %v", late, err, store.retained)
+		}
+	}
+	// Files that are gone do not hold the slot: its run fails and says why.
+	store.snapshotGone, store.outcome, store.due.Late = true, "", 0
+	if err := f.h.ProcessBrowserRunSchedule(context.Background()); err != nil || store.outcome != "fired" {
+		t.Errorf("files gone: %v, %q", err, store.outcome)
 	}
 }

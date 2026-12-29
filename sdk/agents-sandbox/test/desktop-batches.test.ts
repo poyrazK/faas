@@ -54,6 +54,18 @@ test('files are uploaded once and named to the run', async () => {
   assert.equal(calls[3]!.query.sha256, sha256);
 });
 
+test('another upload of the same files is waited for', async () => {
+  const missing = () => new GregaleApiError(404, {});
+  const { runs, calls } = runsAnswering(missing(), new GregaleApiError(409, { code: 'sandbox_not_ready' }), { id: 'snap-1' }, run);
+  await runs.start({ ...goal, files: { a: 'x' } });
+  assert.deepEqual(calls.map((c) => c.method), ['GET', 'POST', 'GET', 'POST']);
+  assert.equal(calls[3]!.json.snapshot_id, 'snap-1');
+
+  const refused = runsAnswering(missing(), new GregaleApiError(409, { code: 'other' }));
+  await assert.rejects(refused.runs.start({ ...goal, files: { a: 'x' } }), GregaleApiError);
+  assert.equal(refused.calls.length, 2);
+});
+
 test('a refused lookup is not taken for a missing snapshot', async () => {
   const { runs, calls } = runsAnswering(new GregaleApiError(403, {}));
   await assert.rejects(runs.start({ ...goal, files: { a: 'x' } }), GregaleApiError);

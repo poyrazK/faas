@@ -9,9 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -76,14 +74,29 @@ func (h *Handler) ProcessBrowserRunSchedule(ctx context.Context) error {
 	if !ok {
 		return agentstore.ErrNotFound
 	}
-	kinds := h.runKinds()
-	due, err := store.ClaimBrowserRunSchedule(ctx, browserBatchLease, slices.Sorted(maps.Keys(kinds)))
+	runs, ok := h.Store.(RunStore)
+	if !ok {
+		return agentstore.ErrNotFound
+	}
+	due, err := store.ClaimBrowserRunSchedule(ctx, browserBatchLease, h.runKinds())
 	if err != nil {
 		return err
 	}
 	_, next, err := api.NextSandboxBrowserRun(due.Cron, due.Timezone, h.now())
 	if err != nil {
 		return err
+	}
+	acct, err := h.JobAccount(ctx, due.AccountID)
+	if err != nil {
+		return err
+	}
+	allowed := h.runsAllowed(acct, runKindOf(due.Kind)) && api.SandboxBrowserRunSchedulesMax[acct.Plan.PlanIndex()] > 0
+	if allowed {
+		// Also for a time it skips, or the next one could find them deleted.
+		// Files that are gone already fail the run, which says so.
+		if err := h.keepScheduleFiles(ctx, runs, acct, due.Request, next); err != nil && !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+			return err
+		}
 	}
 	if due.Late > api.SandboxBrowserRunScheduleLateSec*time.Second {
 		reason := due.LastError
@@ -92,11 +105,7 @@ func (h *Handler) ProcessBrowserRunSchedule(ctx context.Context) error {
 		}
 		return store.SkipBrowserRunSchedule(ctx, due, next, reason)
 	}
-	acct, err := h.JobAccount(ctx, due.AccountID)
-	if err != nil {
-		return err
-	}
-	if !h.runsAllowed(acct, kinds[due.Kind]) || api.SandboxBrowserRunSchedulesMax[acct.Plan.PlanIndex()] == 0 {
+	if !allowed {
 		return store.SkipBrowserRunSchedule(ctx, due, next, api.SandboxBrowserRunScheduleInactive)
 	}
 	if _, err := h.browserRunCaller(ctx, acct, due.Key); errors.Is(err, ErrBrowserRunKeyEnded) {
@@ -104,7 +113,7 @@ func (h *Handler) ProcessBrowserRunSchedule(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	err = store.FireBrowserRunSchedule(ctx, due, next, api.SandboxBrowserRunScheduleBusy, api.SandboxBrowserRunItemsWaitingMax[acct.Plan.PlanIndex()])
+	err = store.FireBrowserRunSchedule(ctx, due, next, api.SandboxBrowserRunScheduleBusy, api.SandboxBrowserRunItemsWaitingMax[acct.Plan.PlanIndex()], h.runKinds())
 	if errors.As(err, new(*agentstore.LimitError)) {
 		return store.DelayBrowserRunSchedule(ctx, due, api.SandboxBrowserRunScheduleRetrySec*time.Second, api.SandboxBrowserRunScheduleFull)
 	}
@@ -137,12 +146,11 @@ func (h *Handler) ProcessBrowserRunBatch(ctx context.Context) error {
 	if !ok {
 		return agentstore.ErrNotFound
 	}
-	kinds := h.runKinds()
-	batch, err := store.ClaimBrowserRunBatch(ctx, browserBatchLease, slices.Sorted(maps.Keys(kinds)))
+	batch, err := store.ClaimBrowserRunBatch(ctx, browserBatchLease, h.runKinds())
 	if err != nil {
 		return err
 	}
-	delay, err := h.startBrowserRunBatch(ctx, store, runs, kinds[batch.Kind], batch)
+	delay, err := h.startBrowserRunBatch(ctx, store, runs, runKindOf(batch.Kind), batch)
 	if err != nil {
 		return err // The lease runs out and another worker goes on.
 	}
@@ -152,7 +160,8 @@ func (h *Handler) ProcessBrowserRunBatch(ctx context.Context) error {
 func (h *Handler) startBrowserRunBatch(ctx context.Context, store BrowserBatchStore, runs RunStore, k RunKind,
 	batch agentstore.BrowserRunBatchClaim) (time.Duration, error) {
 	poll := api.SandboxBrowserRunBatchPollSec * time.Second
-	if batch.Age > api.SandboxBrowserRunBatchWaitMaxSec*time.Second {
+	// A batch of a kind that is switched off is claimed only to end its wait.
+	if batch.Age > api.SandboxBrowserRunBatchWaitMaxSec*time.Second || !k.on(h) {
 		return 0, store.FailBrowserRunItems(ctx, batch.ID, 0, k.waitExpired,
 			"the run waited a day for a place among the account's active runs")
 	}

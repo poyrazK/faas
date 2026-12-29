@@ -37,6 +37,9 @@ export interface GregaleDesktopOneCallRunOptions extends GregaleDesktopRunOption
   snapshot?: { id: string; files?: string[] };
 }
 
+/** The waits for another upload of the same files to finish, about a minute together. */
+const UPLOAD_RETRY_DELAYS_S = [1, 2, 4, 8, 16, 30];
+
 /** Uploads files, unless the account still has a snapshot of the same ones. */
 async function uploadFiles(api: SandboxApi, files: Record<string, string | Uint8Array>): Promise<string> {
   const encoder = new TextEncoder();
@@ -46,14 +49,22 @@ async function uploadFiles(api: SandboxApi, files: Record<string, string | Uint8
   });
   const body = gzipped(tar(entries));
   const sha256 = createHash('sha256').update(body).digest('hex');
-  try {
-    const query = { bytes: body.length, sha256 };
-    return (await api.control<{ id: string }>('GET', '/v1/sandbox-snapshots/source/lookup', { query })).id;
-  } catch (err) {
-    if (!(err instanceof GregaleApiError) || err.status !== 404) throw err;
-  }
+  const query = { bytes: body.length, sha256 };
   const headers = { 'X-Content-SHA256': sha256 };
-  return (await api.control<{ id: string }>('POST', '/v1/sandbox-snapshots/source', { body, contentType: 'application/gzip', headers })).id;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await api.control<{ id: string }>('GET', '/v1/sandbox-snapshots/source/lookup', { query })).id;
+    } catch (err) {
+      if (!(err instanceof GregaleApiError) || err.status !== 404) throw err;
+    }
+    try {
+      return (await api.control<{ id: string }>('POST', '/v1/sandbox-snapshots/source', { body, contentType: 'application/gzip', headers })).id;
+    } catch (err) {
+      const delay = UPLOAD_RETRY_DELAYS_S[attempt];
+      if (!(err instanceof GregaleApiError) || err.code !== 'sandbox_not_ready' || delay === undefined) throw err;
+      await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+    }
+  }
 }
 
 /** The run as the API takes it, with its files uploaded. */
@@ -103,7 +114,7 @@ export class DesktopRunSchedules extends RunSchedules {
 
   /**
    * Creates the schedule or replaces the one with this name. Its files are
-   * kept 30 days on Pro and 90 on Scale after the last run that used them.
+   * kept until 30 days on Pro and 90 on Scale after its next run.
    */
   async set(name: string, options: GregaleRunScheduleTimes & { run: GregaleDesktopOneCallRunOptions }): Promise<GregaleBrowserSchedule> {
     return this.put(name, options, await runWire(this.api, options.run));
