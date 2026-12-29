@@ -14359,6 +14359,9 @@ var (
 	// SandboxHandoffConversationMaxBytes caps the Claude Code conversation
 	// `gregale sandbox handoff` sends (ADR-20261227143703).
 	SandboxHandoffConversationMaxBytes int64 = 256 << 20
+	// SandboxHandoffSnapshotMaxBytes caps the last commit, packed, that
+	// `gregale sandbox handoff` sends when the sandbox cannot fetch origin.
+	SandboxHandoffSnapshotMaxBytes int64 = 256 << 20
 	// SandboxSnapshotPendingSec is how long agentd waits for a reserved
 	// workspace archive before its sweep drops the reservation and deletes
 	// the archive; it outlasts SandboxPersistTimeoutSec.
