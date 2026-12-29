@@ -26015,19 +26015,21 @@ Exit status 0 completes the task and any other fails it, unless the command sett
 
 ### agent conversation
 
-start · list · get · message · send · watch · stop · delete · token
+start · list · get · message · send · file · budget · watch · stop · delete · token
 
 #### agent conversation start
 
 Start a conversation and wait for the first reply
 
-`gregale agent conversation start [--agent-version <N>] [--tenant <UUID>] [--inputs <FILE>] [--untrusted] [--no-wait] [--json] <agent> [MESSAGE|-]`
+`gregale agent conversation start [--agent-version <N>] [--tenant <UUID>] [--inputs <FILE>] [--budget <USD>] [--file <PATH>] [--untrusted] [--no-wait] [--json] <agent> [MESSAGE|-]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--agent-version <N>` | agent version every turn runs (default: the one a run would get now) |  |
 | `--tenant <UUID>` | platform tenant the conversation belongs to |  |
 | `--inputs <FILE>` | JSON file the agent reads on every turn |  |
+| `--budget <USD>` | model spend cap for the whole conversation |  |
+| `--file <PATH>` | file to send with the message, up to 5; repeatable |  |
 | `--untrusted` | an outsider may have written the messages: sensitive tools wait for approval |  |
 | `--no-wait` | do not wait for the reply |  |
 | `--json` | Print JSON |  |
@@ -26086,10 +26088,11 @@ Show the messages and replies, oldest first
 
 Send the next message and wait for its reply
 
-`gregale agent conversation send [--no-wait] [--json] <conversation-id> <MESSAGE|->`
+`gregale agent conversation send [--file <PATH>] [--no-wait] [--json] <conversation-id> <MESSAGE|->`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--file <PATH>` | file to send with the message, up to 5; repeatable |  |
 | `--no-wait` | do not wait for the reply |  |
 | `--json` | Print JSON |  |
 
@@ -26097,9 +26100,53 @@ Examples:
 
 ```sh
 gregale agent conversation send <conversation-id> 'It is the api app.'
+gregale agent conversation send <conversation-id> 'What is wrong here?' --file screenshot.png
 ```
 
 Exits 1 when the turn fails or is cancelled. Ctrl-C stops waiting; the agent goes on.
+
+#### agent conversation file
+
+Download a file of a message or a reply
+
+`gregale agent conversation file <get>`
+
+##### agent conversation file get
+
+Download a file of a message or a reply
+
+`gregale agent conversation file get [--output <PATH>] [--json] <conversation-id> <seq> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <PATH>` | where to save it (default: its name, here); - prints it |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation file get <conversation-id> 2 report.csv
+```
+
+The message list shows each message&#39;s number and its files. An existing file is not replaced.
+
+#### agent conversation budget
+
+Set or remove the conversation&#39;s model spend cap
+
+`gregale agent conversation budget [--json] <conversation-id> <USD|none>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation budget <conversation-id> 5
+```
+
+At the cap new messages are refused. A turn that runs keeps the cap it started with.
 
 #### agent conversation watch
 
@@ -26143,13 +26190,14 @@ create · revoke
 
 Make a token that lets a web page talk in one conversation
 
-`gregale agent conversation token create --origin <ORIGIN> [--ttl <DURATION>] [--max-messages <N>] [--json] <conversation-id>`
+`gregale agent conversation token create --origin <ORIGIN> [--ttl <DURATION>] [--max-messages <N>] [--files] [--json] <conversation-id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--origin <ORIGIN>` | web origin that may use the token; repeatable | required |
 | `--ttl <DURATION>` | how long the token lasts, 1m to 24h (default 1h) |  |
 | `--max-messages <N>` | messages the token may send, up to 500 (default 50) |  |
+| `--files` | let the page send files and read those of the conversation |  |
 | `--json` | Print JSON |  |
 
 Examples:
