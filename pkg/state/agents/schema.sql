@@ -1262,7 +1262,8 @@ CREATE TABLE agent_run_approvals (
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
  released_at timestamptz,
- reason text NOT NULL DEFAULT 'policy'
+ reason text NOT NULL DEFAULT 'policy',
+ detail text NOT NULL DEFAULT ''
 );
 CREATE TABLE agent_run_approval_decisions (
  approval_id uuid PRIMARY KEY,

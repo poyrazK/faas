@@ -113,7 +113,11 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 		return req, err
 	}
 	// Only this agent leaves the machine, not the rest of the manifest.
-	section, err := yaml.Marshal(map[string]any{"agents": m.Agents[i : i+1]})
+	// Flow style, because yaml.v3 writes a block string that starts with a
+	// blank line or a space, such as an inline script, as invalid YAML.
+	section, err := yaml.Marshal(struct {
+		Agents []gregalemanifest.AgentConfig `yaml:"agents,flow"`
+	}{m.Agents[i : i+1]})
 	if err != nil {
 		return req, err
 	}
