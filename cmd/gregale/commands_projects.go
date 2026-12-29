@@ -559,10 +559,6 @@ func cmdProjectsEnvironmentConfigDiff(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale environment diff <project-slug> --from <environment> --to <environment>", "projects environments")
 		return 1
 	}
-	reviewWait := time.Duration(*reviewSeconds) * time.Second
-	if reviewWait < api.PromotionReviewTTLMin || reviewWait > api.PromotionReviewTTLMax {
-		return printErr("Invalid approval timeout", fmt.Errorf("--approval-timeout must be between %s and %s", api.PromotionReviewTTLMin, api.PromotionReviewTTLMax))
-	}
 	if *from == *to {
 		return printErr("Invalid environments", fmt.Errorf("--from and --to must be different"))
 	}
@@ -748,6 +744,10 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	}
 	if *timeoutSeconds <= 0 || *timeoutSeconds > 24*60*60 {
 		return printErr("Invalid wait timeout", errors.New("--timeout must be between 1 and 86400 seconds"))
+	}
+	reviewWait := time.Duration(*reviewSeconds) * time.Second
+	if reviewWait < api.PromotionReviewTTLMin || reviewWait > api.PromotionReviewTTLMax {
+		return printErr("Invalid approval timeout", fmt.Errorf("--approval-timeout must be between %s and %s", api.PromotionReviewTTLMin, api.PromotionReviewTTLMax))
 	}
 	if *from == *to {
 		return printErr("Invalid environments", fmt.Errorf("--from and --to must be different"))
