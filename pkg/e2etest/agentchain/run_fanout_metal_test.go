@@ -210,7 +210,7 @@ func TestMetalAgentRunFanout(t *testing.T) {
 			}
 			f.client.do(http.MethodGet, "/v1/agent-runs/"+try.ID, nil, &try)
 		}
-		f.client.do(http.MethodPost, "/v1/agent-runs/"+try.ID+"/cancel", nil, nil)
+		f.client.do(http.MethodDelete, "/v1/agent-runs/"+try.ID, nil, nil)
 		run = f.client.awaitRun(run)
 		f.requireOneTry(run, "ended with cancelled")
 	})
