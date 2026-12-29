@@ -3154,6 +3154,40 @@
             state: absent
           when: faas_edge_on_compute_nodes | default(false) | bool
 
+        # ADR-20261117185346 §4: the node's agentproxyd runs from this release
+        # too. Its role runs before the release install and restarts it only for
+        # a changed unit, so on production-us it served rc.420 until rc.425
+        # (2026-12-29). It keeps registrations in memory: restart it before
+        # vmmd, which registers the sessions it adopts as it starts, or their
+        # connections are refused until vmmd's next renewal.
+        - name: Restart the node's agent egress proxy onto the installed release
+          ansible.builtin.systemd:
+            name: faas-agentproxyd.service
+            enabled: true
+            state: restarted
+          when:
+            - faas_agent_egress_node_gateway | default(false) | bool
+            - faas_agentproxyd_enabled | default(false) | bool
+
+        - name: Wait for the agent egress proxy's registration listener before vmmd starts
+          ansible.builtin.command:
+            argv:
+              - ip
+              - netns
+              - exec
+              - "{{ faas_agent_egress_node_netns | default('faas-agentgw') }}"
+              - bash
+              - -c
+              - "exec 3<>/dev/tcp/{{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}/{{ faas_agentproxyd_registration_port | default(15081) }}"
+          register: faas_join_agentproxyd_listening
+          until: faas_join_agentproxyd_listening.rc == 0
+          retries: 30
+          delay: 2
+          changed_when: false
+          when:
+            - faas_agent_egress_node_gateway | default(false) | bool
+            - faas_agentproxyd_enabled | default(false) | bool
+
         # `gregalectl release install` flips /opt/faas/current, but systemd keeps
         # an already-running process on the old executable until it is restarted.
         # A join is an explicit adopt/roll operation, so restart every compute
@@ -3337,12 +3371,10 @@
       args:
         executable: /bin/bash
       changed_when: false
-      loop:
-        - vmmd
-        - schedd
-        - gatewayd-internal
-        - builderd
-        - imaged
+      loop: >-
+        {{ ['vmmd', 'schedd', 'realtimed', 'gatewayd-internal', 'builderd', 'imaged']
+           + (['agentproxyd'] if (faas_agent_egress_node_gateway | default(false) | bool)
+              and (faas_agentproxyd_enabled | default(false) | bool) else []) }}
 
     - name: Require dependency-aware readiness after release installation
       ansible.builtin.include_role:
