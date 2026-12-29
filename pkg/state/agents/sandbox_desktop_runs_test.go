@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -476,5 +479,240 @@ func TestCreateSandboxWithRun(t *testing.T) {
 			close_reason_code, ' ', outcome_code) FROM sandbox_sessions WHERE id=$1::uuid`, id).Scan(&got); err != nil || got != want {
 			t.Errorf("session %s = %q, %v; want %q", id, got, err, want)
 		}
+	}
+}
+
+// adr: 20261215080439 amendment 8 — a one-call run with an output folder is
+// held, still acting, while agentd stores its files, and then ends as the
+// model ended it. No model claims it meanwhile, a session that ends first
+// ends it without them, and the contents are due for deletion once.
+func TestSandboxDesktopRunFiles(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	req := api.SandboxDesktopRunRequest{Goal: "export the leads", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+		Model: "claude-sonnet-5-5", MaxSteps: 5, FilesMode: api.SandboxDesktopRunFilesDownloads}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// start opens a run and takes it through one turn, to the model's end.
+	start := func(req api.SandboxDesktopRunRequest) (string, agents.ClaimedSandboxDesktopRun) {
+		t.Helper()
+		sb, id, err := s.CreateSandboxWithRun(ctx, sandboxAdmission(agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048,
+			NetworkMode: "web", DesktopResolution: "1280x800"}), req, nil, "", 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`UPDATE sandbox_sessions SET state='ready' WHERE id=$1::uuid`, sb.ID)
+		c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+		if err != nil || !found || c.ID != id || c.FilesMode != req.FilesMode {
+			t.Fatalf("claim = %+v, %v, %v", c, found, err)
+		}
+		content := json.RawMessage(`[{"type":"tool_use","id":"t1","name":"screenshot","toolset_name":"computer","input":{}}]`)
+		if ok, err := s.RecordSandboxDesktopRunTurn(ctx, c, agents.SandboxDesktopRunTurn{Content: content}); err != nil || !ok {
+			t.Fatalf("record = %v, %v", ok, err)
+		}
+		acting, err := s.SandboxDesktopRunsToAct(ctx, []string{sb.ID})
+		if err != nil || len(acting) != 1 || acting[0].FilesMode != req.FilesMode || acting[0].Ending {
+			t.Fatalf("to act = %+v, %v", acting, err)
+		}
+		if ok, err := s.SaveSandboxDesktopRunResults(ctx, acting[0], []agents.SandboxDesktopRunResult{{ToolUseID: "t1"}}, true); err != nil || !ok {
+			t.Fatalf("results = %v, %v", ok, err)
+		}
+		if c, found, err = s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || !found || c.ID != id || c.Steps != 1 {
+			t.Fatalf("second claim = %+v, %v, %v", c, found, err)
+		}
+		return sb.ID, c
+	}
+	get := func(session, id string) agents.SandboxDesktopRun {
+		t.Helper()
+		run, err := s.GetSandboxDesktopRun(ctx, account, session, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	answer := "42 leads exported"
+	finish := func(c agents.ClaimedSandboxDesktopRun, o agents.SandboxDesktopRunOutcome) {
+		t.Helper()
+		if ok, err := s.FinishClaimedSandboxDesktopRun(ctx, c, o); err != nil || !ok {
+			t.Fatalf("finish = %v, %v", ok, err)
+		}
+	}
+	good := agents.SandboxDesktopRunOutcome{Answer: &answer, Usage: api.SandboxDesktopRunUsage{Calls: 1, InputTokens: 300}}
+
+	sess, c := start(req)
+	finish(c, good)
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunActing || run.FinishedAt != nil || run.Answer != nil || run.Usage.InputTokens != 300 {
+		t.Fatalf("held = %+v", run)
+	}
+	if n, err := s.CloseSessionsOfEndedOneCallRuns(ctx, []string{sess}); err != nil || n != 0 {
+		t.Fatalf("closed the desktop before its files were stored: %d, %v", n, err)
+	}
+	if acting, err := s.SandboxDesktopRunsToAct(ctx, []string{sess}); err != nil || len(acting) != 1 || !acting[0].Ending {
+		t.Fatalf("to act = %+v, %v", acting, err)
+	}
+	// The session's action cap does not stop its files.
+	for i := range 2 {
+		if _, _, err := s.CreateSandboxAPIAction(ctx, account, sess, api.SandboxDesktopActionRunFiles, agents.SandboxActionArgs{Text: "collect"},
+			fmt.Sprint("files-", i), 1); err != nil {
+			t.Fatalf("files action %d = %v", i, err)
+		}
+	}
+	kept := agents.SandboxDesktopRunFiles{LeftOut: 2, Kept: []agents.SandboxDesktopRunFile{{Name: "leads.csv", Size: 9, SHA256: "sha256:aa", Key: "k1"}}}
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, kept); err != nil || !ok {
+		t.Fatalf("end held = %v, %v", ok, err)
+	}
+	run := get(sess, c.ID)
+	if run.State != api.SandboxDesktopRunSucceeded || run.FinishedAt == nil || run.Answer == nil || *run.Answer != answer || run.ErrorCode != "" ||
+		run.Data != nil || run.Usage.Calls != 1 || run.Files.LeftOut != 2 || len(run.Files.Kept) != 1 ||
+		run.Files.Kept[0] != kept.Kept[0] || run.Files.Deleted {
+		t.Fatalf("ended = %+v", run)
+	}
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, kept); err != nil || ok {
+		t.Fatalf("ended twice: %v, %v", ok, err)
+	}
+	if n, err := s.CloseSessionsOfEndedOneCallRuns(ctx, []string{sess}); err != nil || n != 1 {
+		t.Fatalf("closed %d ended desktops, %v", n, err)
+	}
+
+	// Contents are due once, after their retention; the run still lists them.
+	const week = 7 * 24 * time.Hour
+	if due, err := s.ExpiredSandboxDesktopRunFiles(ctx, week, 10); err != nil || len(due) != 0 {
+		t.Fatalf("due at once: %v, %v", due, err)
+	}
+	exec(`UPDATE sandbox_desktop_runs SET finished_at = now() - interval '8 days' WHERE id=$1::uuid`, c.ID)
+	if due, err := s.ExpiredSandboxDesktopRunFiles(ctx, week, 10); err != nil || len(due) != 1 || !slices.Equal(due[c.ID], []string{"k1"}) {
+		t.Fatalf("due = %v, %v", due, err)
+	}
+	if err := s.MarkSandboxDesktopRunFilesDeleted(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.ExpiredSandboxDesktopRunFiles(ctx, week, 10); err != nil || len(due) != 0 || !get(sess, c.ID).Files.Deleted {
+		t.Fatalf("due again: %v, %v", due, err)
+	}
+
+	// A failed run keeps its files too, and its error.
+	sess, c = start(req)
+	finish(c, agents.SandboxDesktopRunOutcome{ErrorCode: api.CodeSandboxDesktopRunStepLimit, ErrorDetail: "the run took its 5 steps"})
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, agents.SandboxDesktopRunFiles{Error: "no room"}); err != nil || !ok {
+		t.Fatalf("end held = %v, %v", ok, err)
+	}
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunFailed || run.ErrorCode != api.CodeSandboxDesktopRunStepLimit ||
+		run.ErrorDetail != "the run took its 5 steps" || run.Files.Error != "no room" || len(run.Files.Kept) != 0 {
+		t.Fatalf("a failed run = %+v", run)
+	}
+
+	// A schema answer comes through as data alone.
+	sess, c = start(req)
+	finish(c, agents.SandboxDesktopRunOutcome{Data: json.RawMessage(`{"rows":42}`)})
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, agents.SandboxDesktopRunFiles{}); err != nil || !ok {
+		t.Fatalf("end held = %v, %v", ok, err)
+	}
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer != nil || !strings.Contains(string(run.Data), "42") {
+		t.Fatalf("a schema answer = %+v", run)
+	}
+
+	// Cancelled while its files were being stored.
+	sess, c = start(req)
+	finish(c, good)
+	if ok, err := s.CancelSandboxDesktopRun(ctx, account, sess, c.ID); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, kept); err != nil || ok || get(sess, c.ID).State != api.SandboxDesktopRunCancelled {
+		t.Fatalf("a cancelled run took files: %v, %v", ok, err)
+	}
+
+	// The desktop ended first: the run keeps its answer.
+	sess, c = start(req)
+	finish(c, good)
+	exec(`UPDATE sandbox_sessions SET state='failed', closed_at=now() WHERE id=$1::uuid`, sess)
+	if n, err := s.FailSandboxDesktopRunsOfEndedSessions(ctx); err != nil || n != 1 {
+		t.Fatalf("sweep = %d, %v", n, err)
+	}
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer == nil || run.ErrorCode != "" || run.Files.Error == "" {
+		t.Fatalf("after its desktop ended = %+v", run)
+	}
+
+	// A run agentd fails itself is held the same way while its desktop is
+	// live, and nothing else moves it then.
+	sess, c = start(req)
+	exec(`UPDATE sandbox_desktop_runs SET state='acting', claimed_at=NULL WHERE id=$1::uuid`, c.ID)
+	if ok, err := s.FailActingSandboxDesktopRun(ctx, c.ID, api.CodeSandboxDesktopRunFailed, "out of actions"); err != nil || !ok || get(sess, c.ID).State != api.SandboxDesktopRunActing {
+		t.Fatalf("fail = %v, %v: %+v", ok, err, get(sess, c.ID))
+	}
+	if ok, err := s.FailActingSandboxDesktopRun(ctx, c.ID, api.CodeSandboxDesktopRunFailed, "again"); err != nil || ok {
+		t.Fatalf("failed a held run: %v, %v", ok, err)
+	}
+	acting := agents.ActingSandboxDesktopRun{ID: c.ID, Steps: c.Steps}
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, acting, nil, true); err != nil || ok {
+		t.Fatalf("a stale worker moved a held run: %v, %v", ok, err)
+	}
+	if keeps, err := s.SandboxDesktopRunKeepsFiles(ctx, c.ID); err != nil || keeps {
+		t.Fatalf("keeps files before it ended: %v, %v", keeps, err)
+	}
+	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, kept); err != nil || !ok {
+		t.Fatalf("end held = %v, %v", ok, err)
+	}
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunFailed || run.ErrorDetail != "out of actions" || len(run.Files.Kept) != 1 {
+		t.Fatalf("a run agentd failed = %+v", run)
+	}
+	if keeps, err := s.SandboxDesktopRunKeepsFiles(ctx, c.ID); err != nil || !keeps {
+		t.Fatalf("keeps files = %v, %v", keeps, err)
+	}
+
+	// What a collect stored for a cancelled run is found an hour later, once.
+	sess, c = start(req)
+	finish(c, good)
+	collect, _, err := s.CreateSandboxAPIAction(ctx, account, sess, api.SandboxDesktopActionRunFiles,
+		agents.SandboxActionArgs{Text: api.SandboxDesktopRunFilesCollect}, "collect", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.CancelSandboxDesktopRun(ctx, account, sess, c.ID); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if lost, err := s.LostSandboxDesktopRunFiles(ctx, time.Hour, 10); err != nil || len(lost) != 0 {
+		t.Fatalf("lost at once: %v, %v", lost, err)
+	}
+	exec(`UPDATE sandbox_desktop_runs SET finished_at = now() - interval '2 hours' WHERE id=$1::uuid`, c.ID)
+	want := agents.LostSandboxDesktopRunFiles{RunID: c.ID, AccountID: account, SessionID: sess, ActionID: collect.ID}
+	if lost, err := s.LostSandboxDesktopRunFiles(ctx, time.Hour, 10); err != nil || len(lost) != 1 || lost[0] != want {
+		t.Fatalf("lost = %+v, %v; want %+v", lost, err, want)
+	}
+	if err := s.MarkSandboxDesktopRunFilesDeleted(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if lost, err := s.LostSandboxDesktopRunFiles(ctx, time.Hour, 10); err != nil || len(lost) != 0 {
+		t.Fatalf("lost again: %v, %v", lost, err)
+	}
+
+	// An agentd from before the amendment answers the held run's step again
+	// and hands it to the model: no model takes it, and the sweep ends it.
+	sess, c = start(req)
+	finish(c, good)
+	exec(`UPDATE sandbox_desktop_runs SET state='thinking' WHERE id=$1::uuid`, c.ID)
+	if _, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || found {
+		t.Fatalf("a model claimed a run that ended: %v, %v", found, err)
+	}
+	if n, err := s.FailSandboxDesktopRunsOfEndedSessions(ctx); err != nil || n != 1 || get(sess, c.ID).State != api.SandboxDesktopRunSucceeded {
+		t.Fatalf("sweep = %d, %v", n, err)
+	}
+
+	// A run without files, and one whose desktop is gone, end at once.
+	plain := req
+	plain.FilesMode = ""
+	sess, c = start(plain)
+	finish(c, good)
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded {
+		t.Fatalf("without files = %+v", run)
+	}
+	sess, c = start(req)
+	exec(`UPDATE sandbox_sessions SET state='failed', closed_at=now() WHERE id=$1::uuid`, sess)
+	finish(c, good)
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || len(run.Files.Kept) != 0 {
+		t.Fatalf("with its desktop gone = %+v", run)
 	}
 }

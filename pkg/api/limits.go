@@ -13971,6 +13971,9 @@ var (
 	// (queued, thinking, acting or waiting for a person), across its desktop
 	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
 	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
+	// SandboxDesktopRunFilesMaxMB is the most one run's kept files take
+	// together (ADR-20261215080439 amendment 8).
+	SandboxDesktopRunFilesMaxMB = [4]int{0, 0, 100, 250}
 	// ADR-20261223230500 §7: a run on a browser session starts while the
 	// account's active runs, on browsers and desktops together, are fewer
 	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
@@ -14039,6 +14042,16 @@ var (
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
 	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// ADR-20261215080439 amendment 8: a one-call run keeps at most
+	// SandboxDesktopRunFilesMax files of its output folder, with paths of at
+	// most SandboxDesktopRunFileNameMaxBytes, for
+	// SandboxDesktopRunFilesRetentionDays after it ends. Storing them takes at
+	// most SandboxDesktopRunFilesTimeoutSec; what was not stored by then is
+	// left out.
+	SandboxDesktopRunFilesMax           = 50
+	SandboxDesktopRunFileNameMaxBytes   = 512
+	SandboxDesktopRunFilesRetentionDays = 7
+	SandboxDesktopRunFilesTimeoutSec    = 120
 	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
 	SandboxBrowserRecipeInputsMax     = 20
 	SandboxBrowserRecipeInputMaxChars = 2_000
@@ -14344,7 +14357,17 @@ var (
 	SandboxPersistentIdlePauseSec = [4]int{0, 300, 600, 1800}
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
-	SandboxResumeWaitSec          = 30
+	// SandboxPausedRetentionMinSec and SandboxPausedRetentionMaxSec bound the
+	// paused retention a session asks for itself over its plan's: 1 hour to
+	// 100 years of 365 days, E2B's range (ADR-20261227171500). How much an
+	// account stores is bounded by SandboxPersistentMax sessions, not by it.
+	SandboxPausedRetentionMinSec int64 = 3600
+	SandboxPausedRetentionMaxSec int64 = 100 * 365 * 86_400
+	// SandboxUnpaidPausedRetentionDays is the longest a paused session is
+	// kept once its account is suspended or on a plan without persistent
+	// sessions.
+	SandboxUnpaidPausedRetentionDays = 90
+	SandboxResumeWaitSec             = 30
 	// SandboxKeepAwakeSpendMaxCents is the largest spend limit one keep_awake
 	// command may be given, and SandboxHandoffQuietSec how long a handed-off
 	// Claude Code may print nothing before its session pauses

@@ -48,6 +48,11 @@ export class DesktopOneCallRuns {
     return new DesktopRuns(this.api, run.sandboxId);
   }
 
+  /** The contents of a file the run left (GregaleDesktopRun.files), kept for 7 days. */
+  async readFile(run: Pick<GregaleDesktopRun, 'id' | 'sandboxId'>, name: string): Promise<Uint8Array> {
+    return this.of(run).readFile(run.id, name);
+  }
+
   /** Starts a run and waits for it to end, as DesktopRuns.run does. */
   async run(options: GregaleDesktopOneCallRunOptions & RunWaitOptions): Promise<GregaleDesktopRun> {
     const run = await this.start(options);

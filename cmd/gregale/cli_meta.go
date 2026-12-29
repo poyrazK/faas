@@ -6348,6 +6348,7 @@ var cliCommands = []cliCommand{
 				{Name: "record", Short: "record the browser session", Bool: true},
 				{Name: "max-actions", Short: "the most browser actions the session runs (default: the plan's)", Value: "N"},
 				{Name: "lifetime", Short: "end the session after this long (default: the plan's longest)", Value: "DURATION"},
+				{Name: "paused-retention", Short: "with --kind persistent: keep the session this long while paused, such as 180d (default: the plan's days)", Value: "DURATION"},
 				{Name: "profile", Short: "start the browser with this saved browser profile", Value: "NAME"},
 				{Name: "profile-org", Short: "the organization that owns --profile", Value: "ORG"},
 				{Name: "profile-mode", Short: "read_write (default) or read_only", Value: "MODE", ClosedSet: []string{"read_write", "read_only"}},
@@ -6553,11 +6554,13 @@ var cliCommands = []cliCommand{
 				{Name: "limit", Short: "sessions per page (default 50)", Value: "N"},
 				{Name: "name", Short: "only the open session of this name", Value: "NAME"},
 			}, Examples: []string{"gregale sandbox session list --paused", "gregale sandbox session list --name triage"}},
-			{Name: "update", Short: "Move a session's end or change its idle timeout", Positionals: []string{"<id>"}, Flags: []cliFlag{
+			{Name: "update", Short: "Move a session's end, or change its idle timeout or paused retention", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "lifetime", Short: "end the session this long after its start, within the plan's longest", Value: "DURATION"},
 				{Name: "idle-timeout", Short: "end or pause the session after this long without a call", Value: "DURATION"},
-			}, Notes: []string{"The lifetime counts from the session's start, not from now. A persistent session has none: it pauses when idle."},
-				Examples: []string{"gregale sandbox session update $SANDBOX_ID --lifetime 3h"}},
+				{Name: "paused-retention", Short: "keep a persistent session this long while paused, such as 180d (1h to 36500d), or plan for the plan's", Value: "DURATION|plan"},
+			}, Notes: []string{"The lifetime counts from the session's start, not from now. A persistent session has none: it pauses when idle.",
+				"A paused session's retention counts from this command. Its stored bytes are kept, and count toward your storage, until then."},
+				Examples: []string{"gregale sandbox session update $SANDBOX_ID --lifetime 3h", "gregale sandbox session update $SANDBOX_ID --paused-retention 180d"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
 			{Name: "preview-token", Short: "Mint a private port's preview token carrying your data about a user", Positionals: []string{"<id>", "<port>"},
 				Flags: []cliFlag{
@@ -7450,12 +7453,16 @@ var cliCommands = []cliCommand{
 					{Name: "record", Short: "record the new desktop", Bool: true},
 					{Name: "lifetime", Short: "end the run and its desktop after this long (default: the plan's longest)", Value: "DURATION"},
 					{Name: "label", Short: "label for the new desktop (repeatable)", Value: "K=V"},
+					{Name: "output-dir", Short: "save the files the run leaves in this directory", Value: "DIR"},
 				}, Examples: []string{
+					"gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Export the leads as CSV\" --output-dir ./leads",
 					"gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Open example.com and tell me the page's heading\"",
 					"gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Export last month's leads as CSV to ~/Downloads\""}},
-			{Name: "runs", Short: "List, read or cancel a desktop session's computer-use runs", Subcommands: []cliSub{
+			{Name: "runs", Short: "List, read or cancel a desktop session's computer-use runs, or save a run's files", Subcommands: []cliSub{
 				{Name: subList, Short: "List the session's runs, newest first", Positionals: []string{"<sandbox-id>"}},
 				{Name: "get", Short: "Read a run and, as JSON, its step trace", Positionals: []string{"<sandbox-id>", "<run-id>"}},
+				{Name: "download", Short: "Save the files a run that opened its own desktop left, for 7 days after it ends", Positionals: []string{"<sandbox-id>", "<run-id>"},
+					Flags: []cliFlag{{Name: "output-dir", Short: "directory to save them in (default: the current one)", Value: "DIR"}}},
 				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
 		},
