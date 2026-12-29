@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // AppOwnerReader deliberately excludes authentication and credential writers.
@@ -51,7 +53,7 @@ func AppResourceAccount(ctx context.Context, store AppOwnerReader, app App) (Acc
 			return Account{}, err
 		}
 	}
-	owner.ID = app.AccountID
+	owner.ID, owner.ResourceOrgSlug = app.AccountID, org.Slug
 	return owner, nil
 }
 
@@ -62,6 +64,20 @@ func (a Account) ResourceOwnerID() string {
 		return a.ResourceOrgID
 	}
 	return a.ID
+}
+
+// NamePlanOwner makes the plan upgrade a refusal offers name the organization
+// whose plan refused it: a, the account that owns the resources. The personal
+// account's offer stays unnamed. An organization the account does not name
+// gets no offer, because the caller would upgrade their own account instead.
+func (a Account) NamePlanOwner(problem *api.Problem) *api.Problem {
+	switch {
+	case problem == nil || problem.PlanUpgrade == nil || a.ResourceOrgID == "":
+		return problem
+	case a.ResourceOrgSlug == "":
+		return problem.WithoutPlanUpgrade()
+	}
+	return problem.ForOrganization(a.ResourceOrgSlug)
 }
 
 // AsyncQuotaSubjectID is the account_async_quota row a new reservation uses:
@@ -99,7 +115,7 @@ func organizationAccount(org Org) Account {
 	if org.DeletedPending {
 		status = AccountDeletedPending
 	}
-	return Account{ID: org.ID, ResourceOrgID: org.ID, ResourceOwnershipEnabled: org.ResourceOwnershipEnabled, Plan: org.Plan, Status: status,
+	return Account{ID: org.ID, ResourceOrgID: org.ID, ResourceOrgSlug: org.Slug, ResourceOwnershipEnabled: org.ResourceOwnershipEnabled, Plan: org.Plan, Status: status,
 		ProviderCustomerID: org.ProviderCustomerID, StripeSubscriptionItem: org.StripeSubscriptionItem,
 		CreatedAt: org.CreatedAt, AbuseHoldAt: org.AbuseHoldAt, AbuseHoldReason: org.AbuseHoldReason,
 		DeletionRequestedAt: org.DeletionRequestedAt}
@@ -151,7 +167,12 @@ func BillingResourceAccount(ctx context.Context, store AppOwnerReader, id string
 	if reader, ok := store.(interface {
 		OrgResourceAccount(context.Context, string) (Account, error)
 	}); ok {
-		return reader.OrgResourceAccount(ctx, id)
+		owner, err := reader.OrgResourceAccount(ctx, id)
+		if err != nil {
+			return Account{}, err
+		}
+		owner.ResourceOrgSlug = org.Slug
+		return owner, nil
 	}
 	return organizationAccount(org), nil
 }

@@ -156,6 +156,11 @@ func TestRenderAPIError_PrintsBillingHandoffURLs(t *testing.T) {
 			want: "Upgrade: the hobby plan allows this, $10.00 a month before tax: gregale billing plan hobby",
 		},
 		{
+			name: "plan upgrade of an organization",
+			raw:  `{"Problem":{"title":"Cron limit reached","code":"plan_cron_quota","status":403,"plan_upgrade":{"plan":"pro","monthly_price_cents":3000,"currency":"usd","organization":"acme"}}}`,
+			want: "Upgrade: the pro plan allows this, $30.00 a month before tax: gregale --org acme billing plan pro",
+		},
+		{
 			name:   "no plan lifts it",
 			raw:    `{"Problem":{"title":"App limit reached","code":"plan_limit_apps","status":403}}`,
 			want:   "App limit reached",

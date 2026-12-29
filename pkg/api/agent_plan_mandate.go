@@ -34,6 +34,8 @@ type AgentPlanUpgradeRequest struct {
 	Plan Plan `json:"plan"`
 }
 
+const agentPlanUpgradePath = "/v1/agent-connections/self/plan-upgrade"
+
 func agentPlanMandatePath(id string) string {
 	return "/v1/agent-connections/" + url.PathEscape(id) + "/plan-mandate"
 }
@@ -64,6 +66,6 @@ func (c *Client) ClearAgentConnectionPlanMandate(ctx context.Context, id string)
 // once under a plan mandate, otherwise after a person approves it.
 func (c *Client) AgentUpgradePlan(ctx context.Context, plan Plan) (AccountResponse, error) {
 	var out AccountResponse
-	err := c.do(ctx, "POST", "/v1/agent-connections/self/plan-upgrade", AgentPlanUpgradeRequest{Plan: plan}, &out)
+	err := c.do(ctx, "POST", agentPlanUpgradePath, AgentPlanUpgradeRequest{Plan: plan}, &out)
 	return out, err
 }

@@ -38,7 +38,7 @@ func OverPlan(ctx context.Context, store Store, app state.App, c state.Cron) *ap
 	if !refused {
 		return nil
 	}
-	return api.ErrCronRunOverPlan(r.plan, r.scope, r.limit, r.observed)
+	return r.owner.NamePlanOwner(api.ErrCronRunOverPlan(r.owner.Plan, r.scope, r.limit, r.observed))
 }
 
 // Reasons an enabled, unsuspended cron still does not fire. Status reports
@@ -95,9 +95,9 @@ func Paused(ctx context.Context, store Store, app state.App, c state.Cron) strin
 	return ""
 }
 
-// refusal is the plan limit a cron is over.
+// refusal is the plan limit a cron is over, and the account whose plan it is.
 type refusal struct {
-	plan            api.Plan
+	owner           state.Account
 	scope           string
 	limit, observed int
 }
@@ -119,13 +119,13 @@ func refuse(ctx context.Context, store Store, app state.App, c state.Cron) (refu
 		return refusal{}, false
 	}
 	if rank, count, err := appRank(ctx, store, c); err == nil && rank > limits.CronLimitPerApp {
-		return refusal{owner.Plan, string(state.CronQuotaScopeApp), limits.CronLimitPerApp, count}, true
+		return refusal{owner, string(state.CronQuotaScopeApp), limits.CronLimitPerApp, count}, true
 	}
 	withinApps, err := store.BillingSubjectEligibleCronIDs(ctx, subject, limits.CronLimitPerApp, math.MaxInt32)
 	if err != nil {
 		return refusal{}, false
 	}
-	return refusal{owner.Plan, string(state.CronQuotaScopeAccount), limits.CronLimitPerAccount, len(withinApps)}, true
+	return refusal{owner, string(state.CronQuotaScopeAccount), limits.CronLimitPerAccount, len(withinApps)}, true
 }
 
 // appRank returns c's 1-based age rank among its app's enabled, unsuspended

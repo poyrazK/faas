@@ -2,7 +2,9 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,7 +62,27 @@ func (b *planBuyer) mint(scopes ...string) (string, state.APIKey) {
 
 func (b *planBuyer) upgrade(plan string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	return b.env.doAs(b.t, http.MethodPost, planUpgradePath, map[string]string{"plan": plan}, nil, b.agent)
+	return b.upgradeWithKey(plan, "")
+}
+
+func (b *planBuyer) upgradeWithKey(plan, idempotencyKey string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	var headers map[string]string
+	if idempotencyKey != "" {
+		headers = map[string]string{"Idempotency-Key": idempotencyKey}
+	}
+	return b.env.doAs(b.t, http.MethodPost, planUpgradePath, map[string]string{"plan": plan}, headers, b.agent)
+}
+
+// waitForMails returns the mails once there are want of them, or what came
+// within 5 seconds: notices are sent after the response.
+func (b *planBuyer) waitForMails(want int) []Message {
+	b.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(b.mailer.snapshot()) < want && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return b.mailer.snapshot()
 }
 
 func (b *planBuyer) mandatePath() string {
@@ -131,11 +153,7 @@ func TestAgentPlanUpgradeWithinMandate(t *testing.T) {
 	if rec := b.upgrade("pro"); rec.Code != http.StatusAccepted || b.provider.planChangeTarget != api.PlanPro {
 		t.Fatalf("upgrade within the mandate = %d %s", rec.Code, rec.Body)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(b.mailer.snapshot()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	mails := b.mailer.snapshot()
+	mails := b.waitForMails(1)
 	if len(mails) != 1 || !strings.Contains(mails[0].TextBody, "$30.00 a month before tax") || !strings.Contains(mails[0].TextBody, "gregale billing plan hobby") {
 		t.Fatalf("mandate notice = %+v", mails)
 	}
@@ -151,6 +169,112 @@ func TestAgentPlanUpgradeDeclinedChargeSendsNoNotice(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if mails := b.mailer.snapshot(); len(mails) != 0 {
 		t.Fatalf("a declined upgrade mailed %+v", mails)
+	}
+}
+
+// Every upgrade is charged, so the second one a moment later mails its own
+// price too.
+func TestAgentPlanUpgradeMailsEachUpgrade(t *testing.T) {
+	b := newPlanBuyer(t, api.PlanHobby, "si_agent", nil)
+	b.setMandate("scale")
+	for _, plan := range []string{"pro", "scale"} {
+		if rec := b.upgrade(plan); rec.Code != http.StatusAccepted {
+			t.Fatalf("upgrade to %s = %d %s", plan, rec.Code, rec.Body)
+		}
+	}
+	mails := b.waitForMails(2)
+	if len(mails) != 2 {
+		t.Fatalf("two charged upgrades mailed %d notices: %+v", len(mails), mails)
+	}
+	if both := mails[0].TextBody + mails[1].TextBody; !strings.Contains(both, "$30.00 a month") || !strings.Contains(both, planMonthlyPrice(api.PlanScale)+" a month") {
+		t.Fatalf("the notices do not state both prices: %+v", mails)
+	}
+}
+
+// Repeating an accepted upgrade with its Idempotency-Key answers what the
+// first request got even after the plan changed, and a request that waited for
+// a person runs with the same key once they approve.
+func TestAgentPlanUpgradeRetriesWithTheSameKey(t *testing.T) {
+	b := newPlanBuyer(t, api.PlanHobby, "si_agent", nil)
+	const key = "upgrade-once"
+	id := b.wantAsks(b.upgradeWithKey("pro", key))
+	_, cookie, form := RenderAgentApprovalForTestAs(t, b.web, id, b.env.acct.Email)
+	if rec := DecideAgentApprovalForTest(t, b.web, id, cookie, form, "approve"); rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body)
+	}
+	first := b.upgradeWithKey("pro", key)
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("approved upgrade with the key that asked = %d %s", first.Code, first.Body)
+	}
+	for _, plan := range []api.Plan{api.PlanHobby, api.PlanPro} {
+		// Before and after the provider's webhook moves the account.
+		if err := b.env.store.UpdateAccountPlan(t.Context(), b.env.acct.ID, plan); err != nil {
+			t.Fatal(err)
+		}
+		again := b.upgradeWithKey("pro", key)
+		if again.Code != http.StatusAccepted || again.Body.String() != first.Body.String() {
+			t.Fatalf("retry on %s = %d %s; want the first answer", plan, again.Code, again.Body)
+		}
+	}
+	if b.provider.planChangeCalls != 1 {
+		t.Fatalf("the provider was asked %d times, want once", b.provider.planChangeCalls)
+	}
+}
+
+// portalProvider also mints signed-in customer portal sessions.
+type portalProvider struct {
+	*fakeBillingProvider
+	sessions int
+}
+
+func (p *portalProvider) CreateCustomerPortalSession(context.Context, state.Account, string) (string, error) {
+	p.sessions++
+	return "https://polar.example/portal/session", nil
+}
+
+// A portal link is a signed-in session that can cancel the subscription, so an
+// agent whose upgrade fails gets told to ask a person instead; the person's own
+// request still gets the link.
+func TestAgentPlanUpgradeNeverReturnsABillingPortal(t *testing.T) {
+	for name, failure := range map[string]error{
+		"declined":       billing.ErrPaymentDeclined,
+		"authentication": billing.ErrPaymentAuthenticationRequired,
+		"other":          errors.New("provider unavailable"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newPlanBuyer(t, api.PlanHobby, "si_agent", nil)
+			provider := &portalProvider{fakeBillingProvider: b.provider}
+			b.srv.WithBillingProvider(provider)
+			if err := b.env.store.UpdateAccountProviderCustomerID(t.Context(), b.env.acct.ID, "cus_agent"); err != nil {
+				t.Fatal(err)
+			}
+			b.setMandate("pro")
+			b.provider.planChangeErr = failure
+			rec := b.upgrade("pro")
+			var problem api.Problem
+			if rec.Code != http.StatusPaymentRequired || json.Unmarshal(rec.Body.Bytes(), &problem) != nil {
+				t.Fatalf("failed upgrade = %d %s; want 402", rec.Code, rec.Body)
+			}
+			if problem.BillingPortalURL != "" || provider.sessions != 0 || !strings.Contains(problem.Hint, "gregale billing portal") {
+				t.Fatalf("agent's refusal = %s with %d portal sessions; want none and a hint for its person", rec.Body, provider.sessions)
+			}
+			rec = b.env.doAs(t, http.MethodPatch, "/v1/account/plan", map[string]string{"plan": "pro"}, nil, b.env.key)
+			problem = api.Problem{}
+			if json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.BillingPortalURL != "https://polar.example/portal/session" {
+				t.Fatalf("person's refusal = %d %s; want the portal link", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// Without a subscription or a checkout the fallback is the portal too.
+func TestAgentPlanUpgradeWithoutCheckoutReturnsNoPortal(t *testing.T) {
+	b := newPlanBuyer(t, api.PlanFree, "", nil)
+	b.setMandate("hobby")
+	rec := b.upgrade("hobby")
+	var problem api.Problem
+	if rec.Code != http.StatusPaymentRequired || json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.BillingPortalURL != "" || problem.Hint == "" {
+		t.Fatalf("upgrade with no checkout = %d %s; want 402 without a portal link", rec.Code, rec.Body)
 	}
 }
 
@@ -235,6 +359,13 @@ func TestLoweringThePlanEndsMandates(t *testing.T) {
 		"cancel": func(b *planBuyer) *httptest.ResponseRecorder {
 			return b.env.doAs(b.t, http.MethodPost, "/v1/billing/cancel", nil, nil, b.env.key)
 		},
+		"dashboard": func(b *planBuyer) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			if flag, ok := b.srv.dashboardScheduleDowngrade(b.t.Context(), b.subscribedAccount(), api.PlanFree); !ok || flag != "downgrade_scheduled" {
+				b.t.Fatalf("dashboard downgrade = %q, %v", flag, ok)
+			}
+			return rec
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newPlanBuyer(t, api.PlanHobby, "si_agent", nil)
@@ -248,6 +379,52 @@ func TestLoweringThePlanEndsMandates(t *testing.T) {
 			b.provider.planChangeCalls = 0
 			b.wantAsks(b.upgrade("pro"))
 		})
+	}
+}
+
+// A project apply over one app's cron limit is offered the plan whose per-app
+// limit admits it, not one whose account limit does.
+func TestProjectCronQuotaOffersThePlanThatFits(t *testing.T) {
+	hobby := api.MustLimitsFor(api.PlanHobby)
+	perApp := api.MustLimitsFor(api.PlanPro).CronLimitPerApp + 5
+	for name, tc := range map[string]struct {
+		quota state.QuotaError
+		want  api.Plan
+	}{
+		"one workload": {state.QuotaError{Kind: state.QuotaErrorKindCrons, Scope: state.CronQuotaScopeApp, Limit: hobby.CronLimitPerApp, Observed: perApp}, api.PlanScale},
+		"account":      {state.QuotaError{Kind: state.QuotaErrorKindCrons, Limit: hobby.CronLimitPerAccount, Observed: perApp}, api.PlanPro},
+		"exactly full": {state.QuotaError{Kind: state.QuotaErrorKindCrons, Limit: hobby.CronLimitPerAccount, Observed: api.MustLimitsFor(api.PlanPro).CronLimitPerAccount}, api.PlanPro},
+	} {
+		if got := quotaProblem(api.PlanHobby, hobby, &tc.quota); got.PlanUpgrade == nil || got.PlanUpgrade.Plan != tc.want {
+			t.Errorf("%s: offer = %+v, want %s", name, got.PlanUpgrade, tc.want)
+		}
+	}
+}
+
+func (b *planBuyer) subscribedAccount() state.Account {
+	b.t.Helper()
+	acct, err := b.env.store.AccountByID(b.t.Context(), b.env.acct.ID)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return acct
+}
+
+// mandateKeeper cannot clear mandates.
+type mandateKeeper struct{ *state.MemStore }
+
+func (mandateKeeper) ClearAgentPlanMandates(context.Context, string) (int64, error) {
+	return 0, errors.New("store unavailable")
+}
+
+// A downgrade in the dashboard that cannot end the mandates does not happen.
+func TestDashboardDowngradeNeedsMandatesEnded(t *testing.T) {
+	b := newPlanBuyer(t, api.PlanHobby, "si_agent", nil)
+	b.setMandate("scale")
+	acct := b.subscribedAccount()
+	b.srv.store = mandateKeeper{b.env.store}
+	if flag, ok := b.srv.dashboardScheduleDowngrade(t.Context(), acct, api.PlanFree); !ok || flag != "downgrade_failed" || b.provider.planChangeCalls != 0 {
+		t.Fatalf("downgrade = %q, %v after %d provider calls; want downgrade_failed and none", flag, ok, b.provider.planChangeCalls)
 	}
 }
 

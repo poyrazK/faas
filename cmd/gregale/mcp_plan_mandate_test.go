@@ -39,6 +39,7 @@ func TestMCPConnectionPlanMandate(t *testing.T) {
 		{name: "extra argument", args: []string{"mcp", "connection", "mandate", "set", "key-1", "key-2", "--max-plan", "pro"}, wantCode: 1},
 		{name: "no id", args: []string{"mcp", "connection", "mandate", "get"}, wantCode: 1},
 		{name: "agent upgrades", args: []string{"billing", "plan", "hobby"}, scopes: []string{api.ScopeAgent, api.ScopeAppsRead}, wantMethod: http.MethodPost, wantPath: "/v1/agent-connections/self/plan-upgrade", wantBody: `{"plan":"hobby"}`},
+		{name: "agent cannot upgrade an organization", args: []string{"--org", "acme", "billing", "plan", "hobby"}, scopes: []string{api.ScopeAgent, api.ScopeAppsRead}, wantCode: 1},
 		{name: "person upgrades", args: []string{"billing", "plan", "hobby"}, scopes: []string{api.ScopeAdmin}, wantMethod: http.MethodPatch, wantPath: "/v1/account/plan", wantBody: `{"plan":"hobby"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

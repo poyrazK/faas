@@ -7,6 +7,10 @@ type PlanUpgrade struct {
 	Plan              Plan   `json:"plan"`
 	MonthlyPriceCents int64  `json:"monthly_price_cents"`
 	Currency          string `json:"currency"`
+	// Organization is the slug of the organization whose plan refused the
+	// request; empty when it is the caller's personal account's. Upgrading the
+	// other one does not lift the refusal.
+	Organization string `json:"organization,omitempty"`
 }
 
 // planUpgradeOrder lists the plans from lowest to highest tier.
@@ -38,6 +42,17 @@ func (p *Problem) WithPlanUpgrade(current Plan, admits func(Limits) bool) *Probl
 // plan, or an upgrade does not answer it.
 func (p *Problem) WithoutPlanUpgrade() *Problem {
 	p.PlanUpgrade = nil
+	return p
+}
+
+// ForOrganization makes the offer, when there is one, name the organization
+// whose plan refused the request.
+func (p *Problem) ForOrganization(slug string) *Problem {
+	if p.PlanUpgrade != nil {
+		offer := *p.PlanUpgrade
+		offer.Organization = slug
+		p.PlanUpgrade = &offer
+	}
 	return p
 }
 

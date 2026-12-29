@@ -374,7 +374,7 @@ func (s Handler) restoreOwnedApp(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		var qe *state.QuotaError
 		if errors.As(err, &qe) {
-			api.WriteProblem(w, appaccess.QuotaProblem(qe, limits))
+			api.WriteProblem(w, acct.NamePlanOwner(appaccess.QuotaProblem(qe, limits)))
 			return
 		}
 		if errors.Is(err, state.ErrOrgAppAdmissionUnavailable) {

@@ -118,7 +118,10 @@ def sync_detailed(
     prorated difference now and the answer is 202 until the provider
     confirms it, a declined charge answers 402, and an account without a
     subscription gets 402 `payment_required` with a `checkout_url` for a
-    person to open. A plan that is not higher answers 409. Answers 404 on
+    person to open. A 402 here never carries `billing_portal_url`: a person
+    opens the billing portal themselves. A plan that is not higher answers
+    409. Repeating an accepted request with the same `Idempotency-Key`
+    returns the first answer, even after the plan changed. Answers 404 on
     accounts without agent plan purchases.
 
     Args:
@@ -165,7 +168,10 @@ def sync(
     prorated difference now and the answer is 202 until the provider
     confirms it, a declined charge answers 402, and an account without a
     subscription gets 402 `payment_required` with a `checkout_url` for a
-    person to open. A plan that is not higher answers 409. Answers 404 on
+    person to open. A 402 here never carries `billing_portal_url`: a person
+    opens the billing portal themselves. A plan that is not higher answers
+    409. Repeating an accepted request with the same `Idempotency-Key`
+    returns the first answer, even after the plan changed. Answers 404 on
     accounts without agent plan purchases.
 
     Args:
@@ -207,7 +213,10 @@ async def asyncio_detailed(
     prorated difference now and the answer is 202 until the provider
     confirms it, a declined charge answers 402, and an account without a
     subscription gets 402 `payment_required` with a `checkout_url` for a
-    person to open. A plan that is not higher answers 409. Answers 404 on
+    person to open. A 402 here never carries `billing_portal_url`: a person
+    opens the billing portal themselves. A plan that is not higher answers
+    409. Repeating an accepted request with the same `Idempotency-Key`
+    returns the first answer, even after the plan changed. Answers 404 on
     accounts without agent plan purchases.
 
     Args:
@@ -252,7 +261,10 @@ async def asyncio(
     prorated difference now and the answer is 202 until the provider
     confirms it, a declined charge answers 402, and an account without a
     subscription gets 402 `payment_required` with a `checkout_url` for a
-    person to open. A plan that is not higher answers 409. Answers 404 on
+    person to open. A 402 here never carries `billing_portal_url`: a person
+    opens the billing portal themselves. A plan that is not higher answers
+    409. Repeating an accepted request with the same `Idempotency-Key`
+    returns the first answer, even after the plan changed. Answers 404 on
     accounts without agent plan purchases.
 
     Args:

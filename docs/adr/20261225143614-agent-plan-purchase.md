@@ -83,6 +83,13 @@ A refusal that a higher plan would lift carries `plan_upgrade` in its problem:
   flag in §5.
 - The CLI prints it as one line with the command to run. The MCP bridge
   puts it in the tool error, so the model reads the plan and the price.
+- When the plan that refused is an organization's, `plan_upgrade` also carries
+  `organization`, its slug. A route can judge an app by its organization's
+  plan although the request named only the app, and upgrading the caller's own
+  account would buy the wrong plan. An organization the server cannot name
+  gets no offer. Neither does a refused move into an organization: a client
+  would apply it to the account the move starts from, and the hint already
+  names the target.
 - The name is not `upgrade`, because `upgrade_url` on the same problem already
   means a seller's own customer's plan.
 
@@ -106,6 +113,12 @@ change and stay closed to agents.
   the reason on the review page, with both plans and the price.
 - The change itself is the code `PATCH /v1/account/plan` runs: a prorated
   charge on an existing subscription, or `402` with a checkout.
+- An answer to the agent never carries `billing_portal_url`. A provider's
+  portal link is a signed-in session that changes the card and cancels the
+  subscription, so a failed charge tells the agent to ask its person instead.
+- An `Idempotency-Key` covers the whole route, so a repeat of an accepted
+  upgrade gets the first answer even after the plan has changed. An answer that
+  waits for a person is not stored: the same key runs once they approve.
 
 **The mandate** lets one agent connection use that route up to a ceiling
 without asking.
@@ -133,11 +146,14 @@ without asking.
 - **When it ends.** At `expires_at`; when the connection is revoked; when a
   person clears it; and when a person downgrades or cancels the plan through
   Gregale. A downgrade is a person saying the plan is too much, so apid
-  clears every mandate of the account before it asks the provider. If it
-  cannot clear them it answers `503` and changes nothing.
+  clears every mandate of the account before it asks the provider, on the API
+  and in the dashboard. If it cannot clear them it changes nothing: the API
+  answers `503` and the dashboard says the downgrade failed.
 - **What the person hears.** The account gets an email when the provider
   accepts an upgrade a mandate let through: the agent, the old and the new
-  plan, the price before tax and how to change it back. The request is in the
+  plan, the price before tax and how to change it back. These mails have their
+  own hourly cap (`AgentPlanUpgradeMailsPerHour`) and no minimum gap, so two
+  upgrades in a minute send two. The request is in the
   agent's activity (ADR-20261107220000). The approval channels of
   ADR-20261107140000 do not get this notice yet.
 - **Budget.** The plan's price is not counted against the agent budget. A
@@ -231,6 +247,11 @@ Off, the routes answer `404`. §1 is additive and has no flag.
 - `TestAgentPlanUpgradeAsksAPerson`, `…WithinMandate`, `…Refusals`,
   `…RefusesOrganizationAgents` and `TestLoweringThePlanEndsMandates` cover the
   route, the ceiling, the email and the clearing.
+- `TestAgentPlanUpgradeRetriesWithTheSameKey`,
+  `…NeverReturnsABillingPortal` and `…MailsEachUpgrade` cover a repeated
+  request, a failed charge and two upgrades in a row.
+- `TestPlanUpgradeOfferNamesTheOrganization` and
+  `TestMoveRefusalsOfferNoPlanUpgrade` cover whose plan an offer is about.
 - Planned with slice 3: a journey that upgrades Free to Hobby from an agent
   key, on a subscription and through a sandbox checkout.
 
@@ -249,7 +270,7 @@ Off, the routes answer `404`. §1 is additive and has no flag.
   dashboard can use the same field.
 - A mandate works with any billing provider, because the in-place upgrade
   does. Only Polar gets the `checkout` object.
-- One table, four routes, one platform flag, two constants in
+- One table, four routes, one platform flag, three constants in
   `pkg/api/limits.go`, and with slice 3 one optional provider interface.
 
 ## Alternatives considered

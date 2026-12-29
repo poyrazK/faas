@@ -18,5 +18,9 @@ export type PlanUpgrade = {
    * The currency of the price.
    */
   currency: 'usd';
+  /**
+   * The slug of the organization whose plan refused the request. Omitted for your personal account's plan.
+   */
+  organization?: string;
 };
 

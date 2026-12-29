@@ -2812,11 +2812,9 @@ func (s *server) scanService(
 			prob = api.ErrPlanLimitApps(limits, projectedApps).
 				WithPlanUpgrade(acct.Plan, api.PlanFitsApps(projectedApps))
 		default:
-			prob = api.ErrPlanCronQuota(acct.Plan, "account",
-				limits.CronLimitPerAccount, projectedCrons).
-				WithPlanUpgrade(acct.Plan, api.PlanFitsCrons(api.PlanQuotaScopeAccount, projectedCrons))
+			prob = api.ErrPlanCronTotal(acct.Plan, api.PlanQuotaScopeAccount, limits.CronLimitPerAccount, projectedCrons)
 		}
-		return resp, state.Project{}, nil, nil, nil, nil, prob
+		return resp, state.Project{}, nil, nil, nil, nil, acct.NamePlanOwner(prob)
 	}
 
 	if req.SafeRelease != nil {
@@ -3068,7 +3066,7 @@ func (s *server) scanService(
 		if mapped != nil {
 			var prob *api.Problem
 			if mapped.Quota != nil {
-				prob = quotaProblem(acct.Plan, limits, mapped.Quota)
+				prob = acct.NamePlanOwner(quotaProblem(acct.Plan, limits, mapped.Quota))
 			} else {
 				prob = trafficproblem.Policy(recErr, api.NewProblem(mapped.Status, mapped.Code, mapped.Msg, ""))
 			}

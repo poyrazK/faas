@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agentconnections"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -35,7 +36,9 @@ func (s *server) agentPlanPurchaseRoute(next accountHandler) accountHandler {
 // agent moves its person's account to a higher plan (ADR-20261225143614 §2).
 // A live mandate lets the request through; otherwise a person approves it,
 // whatever the agent's approval categories. The change itself is the one
-// PATCH /v1/account/plan makes, which stays closed to agents.
+// PATCH /v1/account/plan makes, which stays closed to agents. The route
+// replays an Idempotency-Key around the whole handler: a repeat of an accepted
+// upgrade answers what the first one did even after the plan has changed.
 func (s *server) postAgentPlanUpgrade(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	key, ok := s.planBuyingAgent(w, r)
 	if !ok {
@@ -70,12 +73,15 @@ func (s *server) postAgentPlanUpgrade(w http.ResponseWriter, r *http.Request, ac
 	if !covered {
 		r.Header.Set(api.AgentReasonHeader, planUpgradeReason(acct.Plan, req.Plan))
 		if s.authMw.RequireAgentApprovalForPlanUpgrade(w, r, acct, key) {
+			// The answer changes when the person decides, so the same key
+			// must ask again rather than replay it.
+			httpkit.SkipIdempotentReplay(w)
 			return
 		}
 		setJSONBody(r, body)
 	}
 	rec := &statusRecorder{ResponseWriter: w}
-	s.idempotent(s.changePlan)(rec, r, acct)
+	s.changePlan(rec, r.WithContext(withoutBillingPortal(r.Context())), acct)
 	if covered {
 		s.notePlanMandateUse(r.Context(), acct, *key, mandate, req.Plan, rec.status)
 	}
@@ -118,26 +124,60 @@ func (s *server) notePlanMandateUse(ctx context.Context, acct state.Account, key
 		return
 	}
 	subject, body := mail.AgentPlanUpgradeBody(key.Label, string(acct.Plan), string(target), planMonthlyPrice(target), time.Now())
-	s.sendSecurityNotice(ctx, acct, "agent_plan_upgrade", subject, body)
+	s.sendSecurityNotice(ctx, acct, agentPlanUpgradeNoticeKind, subject, body)
+}
+
+type withoutBillingPortalKey struct{}
+
+// withoutBillingPortal marks a plan change an agent asked for. A provider's
+// portal link is a signed-in session that changes the card and cancels the
+// subscription, which only a person may do (GET /v1/billing/portal needs an
+// administrator and a recent step-up), so no answer to an agent carries one.
+func withoutBillingPortal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutBillingPortalKey{}, true)
+}
+
+func billingPortalWithheld(ctx context.Context) bool {
+	withheld, _ := ctx.Value(withoutBillingPortalKey{}).(bool)
+	return withheld
+}
+
+// attachBillingPortal gives a payment problem its portal link, or tells an
+// agent to hand that step to a person.
+func (s *server) attachBillingPortal(ctx context.Context, problem *api.Problem, acct state.Account) {
+	if billingPortalWithheld(ctx) {
+		problem.WithHint("Ask the account's owner to update the payment method in the billing portal (gregale billing portal), then repeat the same request. An agent cannot open the portal.")
+		return
+	}
+	problem.BillingPortalURL = s.billingPortalURLForProvider(ctx, acct)
 }
 
 // clearAgentPlanMandates ends every mandate of a personal account when a
 // person lowers or cancels its plan: the plan was too much, so no agent buys
 // it back without asking. It answers 503 and reports false when it cannot.
 func (s *server) clearAgentPlanMandates(w http.ResponseWriter, r *http.Request, acct state.Account) bool {
-	store, ok := s.store.(state.AgentPlanMandateStore)
-	if !ok || acct.ResourceOrgID != "" {
-		return true
-	}
-	cleared, err := store.ClearAgentPlanMandates(r.Context(), acct.ID)
-	if err != nil {
+	if err := s.endAgentPlanMandates(r.Context(), acct); err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not end your agents' plan mandates, so the plan was not changed; try again"))
 		return false
 	}
-	if cleared > 0 {
-		s.audit.Emit(r.Context(), "agent.plan_mandates_cleared", &acct.ID, map[string]any{"count": cleared})
-	}
 	return true
+}
+
+// endAgentPlanMandates is clearAgentPlanMandates for a caller that answers
+// with a page. An organization's plan has no mandates.
+func (s *server) endAgentPlanMandates(ctx context.Context, acct state.Account) error {
+	store, ok := s.store.(state.AgentPlanMandateStore)
+	if !ok || acct.ResourceOrgID != "" {
+		return nil
+	}
+	cleared, err := store.ClearAgentPlanMandates(ctx, acct.ID)
+	if err != nil {
+		return fmt.Errorf("end agent plan mandates: %w", err)
+	}
+	if cleared > 0 {
+		s.audit.Emit(ctx, "agent.plan_mandates_cleared", &acct.ID, map[string]any{"count": cleared})
+	}
+	return nil
 }
 
 func planUpgradeReason(from, to api.Plan) string {

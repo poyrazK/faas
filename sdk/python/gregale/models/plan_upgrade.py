@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..models.plan_upgrade_currency import PlanUpgradeCurrency, check_plan_upgrade_currency
 from ..models.plan_upgrade_plan import PlanUpgradePlan, check_plan_upgrade_plan
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="PlanUpgrade")
 
@@ -22,6 +23,8 @@ class PlanUpgrade:
     """The plan's monthly list price in cents, before tax."""
     currency: PlanUpgradeCurrency
     """The currency of the price."""
+    organization: str | Unset = UNSET
+    """The slug of the organization whose plan refused the request. Omitted for your personal account's plan."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,6 +33,8 @@ class PlanUpgrade:
         monthly_price_cents = self.monthly_price_cents
 
         currency: str = self.currency
+
+        organization = self.organization
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -40,6 +45,8 @@ class PlanUpgrade:
                 "currency": currency,
             }
         )
+        if organization is not UNSET:
+            field_dict["organization"] = organization
 
         return field_dict
 
@@ -52,10 +59,13 @@ class PlanUpgrade:
 
         currency = check_plan_upgrade_currency(d.pop("currency"))
 
+        organization = d.pop("organization", UNSET)
+
         plan_upgrade = cls(
             plan=plan,
             monthly_price_cents=monthly_price_cents,
             currency=currency,
+            organization=organization,
         )
 
         plan_upgrade.additional_properties = d

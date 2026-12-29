@@ -1708,7 +1708,7 @@ func (s *server) billingPortalURLFor(acct state.Account) string {
 // used by the legacy Stripe path. The short timeout keeps plan-change and
 // billing reads from hanging on a provider outage.
 func (s *server) billingPortalURLForProvider(ctx context.Context, acct state.Account) string {
-	if !s.billingMode.Effective().Enabled() {
+	if billingPortalWithheld(ctx) || !s.billingMode.Effective().Enabled() {
 		return ""
 	}
 	resolved, err := s.accountForActiveBillingProvider(ctx, acct)
@@ -6232,7 +6232,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-connections/{id}/plan-mandate", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.agentPlanPurchaseRoute(agentconnections.PlanMandate(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/plan-mandate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireVerifiedEmail(s.requireStepUp(5*time.Minute)(s.agentPlanPurchaseRoute(agentconnections.SetPlanMandate(agentConnections))))))))
 	mux.HandleFunc("DELETE /v1/agent-connections/{id}/plan-mandate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.agentPlanPurchaseRoute(agentconnections.ClearPlanMandate(agentConnections))))))
-	mux.HandleFunc("POST /v1/agent-connections/self/plan-upgrade", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.requireVerifiedEmail(s.agentPlanPurchaseRoute(s.postAgentPlanUpgrade)))))
+	mux.HandleFunc("POST /v1/agent-connections/self/plan-upgrade", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.requireVerifiedEmail(s.agentPlanPurchaseRoute(s.idempotent(s.postAgentPlanUpgrade))))))
 	// ADR-20261213183141 §5: an agent connection's runaway guardrails.
 	mux.HandleFunc("GET /v1/agent-connections/self/limits", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfLimits(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/limits", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Limits(agentConnections)))))

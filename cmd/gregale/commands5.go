@@ -1276,7 +1276,11 @@ func cmdPlan(args []string) int {
 	if err != nil {
 		return printErr("Could not fetch account", err)
 	}
+	asAgent := agentKeyCredential(acct)
 	if org := client.ProjectOrganization(); org != "" {
+		if asAgent {
+			return printErr("Plan change refused", api.ErrAgentOrganizationPlan(org))
+		}
 		// gregale --org <slug> billing plan: the client sends the change to
 		// the organization, so compare against the organization's plan.
 		current, err := client.GetOrg(context.Background(), org)
@@ -1291,7 +1295,7 @@ func cmdPlan(args []string) int {
 			return code
 		}
 	}
-	updated, response, err := changePlanFor(client, target, agentKeyCredential(acct))
+	updated, response, err := changePlanFor(client, target, asAgent)
 	if err != nil {
 		// 402 with a checkout / portal URL is not a failure: the provider
 		// must confirm the paid upgrade, and the URL is where the customer

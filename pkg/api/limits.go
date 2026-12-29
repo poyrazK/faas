@@ -634,6 +634,10 @@ const (
 	// notices to one account. They have no minimum gap, so each of several
 	// keys minted together gets its own mail (ADR-20261114120000).
 	CredentialNoticeMailsPerHour = 20
+	// AgentPlanUpgradeMailsPerHour caps the notices of upgrades a plan mandate
+	// let an agent make. They have no minimum gap, so each charge gets its own
+	// mail (ADR-20261225143614).
+	AgentPlanUpgradeMailsPerHour = 20
 	// OrgInvitationMailsPerHour caps the invitation mails one inviter sends;
 	// past it the invitation is still created and its link printed
 	// (ADR-20261129120000).

@@ -5434,7 +5434,7 @@ func (m *MemStore) ApplyProjectReconcile(
 				return ProjectReconcileResult{}, err
 			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
-				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
+				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
 		}
 		projectAppIDs := make(map[string]bool, len(liveProjectApps))

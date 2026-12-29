@@ -553,7 +553,8 @@ func quotaProblem(plan api.Plan, l api.Limits, qe *state.QuotaError) *api.Proble
 		if qe.TooFrequent {
 			return api.ErrPlanCronTooFrequent(plan, qe.Limit, qe.Observed)
 		}
-		return api.ErrPlanCronQuota(plan, "account", qe.Limit, qe.Observed)
+		// A project apply reports the count it would reach.
+		return api.ErrPlanCronTotal(plan, string(qe.CronScope()), qe.Limit, qe.Observed)
 	case state.QuotaErrorKindApps:
 		// A project apply reports the count it would reach.
 		return api.ErrPlanLimitApps(l, qe.Observed).WithPlanUpgrade(plan, api.PlanFitsApps(qe.Observed))

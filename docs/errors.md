@@ -28,8 +28,10 @@ An error response looks like this:
 
 A limit error carries the plan's `limit` and the `observed` value. When a
 higher plan lifts the limit, `plan_upgrade` names the lowest one that does and
-its monthly price in cents, before tax. Some codes add fields of their own,
-such as `retry_after_seconds`.
+its monthly price in cents, before tax. When the limit is an organization's,
+`plan_upgrade` also has `organization`, its slug: upgrade that organization, not
+your own account. Some codes add fields of their own, such as
+`retry_after_seconds`.
 
 The [error code reference](error-codes.md) lists every code with the HTTP
 status it is sent with, its title and hint, and the page that explains it.

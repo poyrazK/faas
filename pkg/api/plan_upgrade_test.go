@@ -23,6 +23,12 @@ func TestPlanUpgradeIsLowestAdmittingPlan(t *testing.T) {
 		"crons per account": {func(l Limits) int { return l.CronLimitPerAccount }, func(l Limits, n int) *Problem {
 			return ErrPlanCronQuota(l.Plan, PlanQuotaScopeAccount, l.CronLimitPerAccount, n)
 		}, 1},
+		"cron set per app": {func(l Limits) int { return l.CronLimitPerApp }, func(l Limits, n int) *Problem {
+			return ErrPlanCronTotal(l.Plan, PlanQuotaScopeApp, l.CronLimitPerApp, n)
+		}, 0},
+		"cron set per account": {func(l Limits) int { return l.CronLimitPerAccount }, func(l Limits, n int) *Problem {
+			return ErrPlanCronTotal(l.Plan, PlanQuotaScopeAccount, l.CronLimitPerAccount, n)
+		}, 0},
 	}
 	for name, kind := range kinds {
 		t.Run(name, func(t *testing.T) {
@@ -66,6 +72,22 @@ func checkLowestPlan(t *testing.T, got *PlanUpgrade, current Plan, needed int, l
 func TestPlanUpgradeCronFrequency(t *testing.T) {
 	if got := ErrPlanCronTooFrequent(PlanFree, 1, 60).PlanUpgrade; got == nil || got.Plan != PlanHobby {
 		t.Fatalf("offer = %+v, want hobby", got)
+	}
+	if got := ErrPlanCronTotal(PlanFree, CronQuotaScopeFrequency, 1, 60).PlanUpgrade; got == nil || got.Plan != PlanHobby {
+		t.Fatalf("offer for a cron set = %+v, want hobby", got)
+	}
+}
+
+func TestPlanUpgradeForOrganization(t *testing.T) {
+	body, err := json.Marshal(ErrPlanLimitApps(MustLimitsFor(PlanFree), 1).ForOrganization("acme").PlanUpgrade)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"plan":"hobby","monthly_price_cents":1000,"currency":"usd","organization":"acme"}`; string(body) != want {
+		t.Fatalf("plan_upgrade = %s, want %s", body, want)
+	}
+	if p := ErrPlanLimitApps(MustLimitsFor(PlanScale), 100).ForOrganization("acme"); p.PlanUpgrade != nil {
+		t.Fatalf("a refusal no plan lifts got an offer: %+v", p.PlanUpgrade)
 	}
 }
 

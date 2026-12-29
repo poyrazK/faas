@@ -5143,6 +5143,17 @@ func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
 		WithDocs(docsBase + "/crons")
 }
 
+// ErrPlanCronTotal is ErrPlanCronQuota for a request that sets several crons
+// at once, such as a deployment's or a project's: observed is the count it
+// would reach, so the offered plan has to admit exactly that many, not one more.
+func ErrPlanCronTotal(plan Plan, scope string, limit, observed int) *Problem {
+	problem := ErrPlanCronQuota(plan, scope, limit, observed)
+	if scope == CronQuotaScopeFrequency {
+		return problem
+	}
+	return problem.WithPlanUpgrade(plan, PlanFitsCrons(scope, observed))
+}
+
 // CronQuotaScopeFrequency is the state.CronQuotaError scope for a schedule
 // that fires more often than the plan's CronMaxRunsPerHour.
 const CronQuotaScopeFrequency = "frequency"

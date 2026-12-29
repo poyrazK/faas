@@ -596,17 +596,17 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 				continue
 			}
 			if limits.CronLimitPerApp == 0 {
-				return staged, api.ErrPlanCronsNotAllowed(acct.Plan)
+				return staged, acct.NamePlanOwner(api.ErrPlanCronsNotAllowed(acct.Plan))
 			}
 			if problem := state.CronFrequencyProblem(acct.Plan, limits, declaration.Schedule); problem != nil {
-				return staged, problem
+				return staged, acct.NamePlanOwner(problem)
 			}
 			if problem := api.ValidateCronPath(declaration.Path); problem != nil {
 				return staged, problem
 			}
 			cron, createErr := s.store.CreateCronIfUnderQuota(ctx, app.ID, declaration.Schedule, declaration.Path, declaration.IsEnabled(), limits)
 			if createErr != nil {
-				return staged, sourceRefManifestStoreProblem(createErr, acct.Plan, true)
+				return staged, sourceRefManifestStoreProblem(createErr, acct, true)
 			}
 			staged.cronIDs = append(staged.cronIDs, cron.ID)
 			cronKeys[key] = struct{}{}
@@ -637,7 +637,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 					previous.KeySelector != declaration.WorkKey || previous.FairnessSelector != declaration.WorkFairnessKey {
 					if _, err := bindings.SetTriggerWorkBinding(ctx, app.ID, id, declaration.WorkPolicy,
 						declaration.WorkKey, declaration.WorkFairnessKey); err != nil {
-						return staged, sourceRefManifestStoreProblem(err, acct.Plan, false)
+						return staged, sourceRefManifestStoreProblem(err, acct, false)
 					}
 					staged.triggerWorkChanges = append(staged.triggerWorkChanges,
 						sourceRefTriggerWorkBindingChange{triggerID: id, previous: previous})
@@ -680,7 +680,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		enableAtCreate := declaration.IsEnabled() && declaration.WorkPolicy == "" && realtimeCfg == nil
 		created, createErr := s.store.CreateTriggerIfUnderQuota(ctx, app.ID, string(kind), declaration.Slug, enableAtCreate && delivery == api.TriggerDeliveryRecord, sealed, triggerSourceForConfig(kind, sealed), bsm, bwm, attempts, payload, poison, limits)
 		if createErr != nil {
-			return staged, sourceRefManifestStoreProblem(createErr, acct.Plan, false)
+			return staged, sourceRefManifestStoreProblem(createErr, acct, false)
 		}
 		if delivery != api.TriggerDeliveryRecord {
 			// A failed switch deletes the trigger, so it is not staged.
@@ -705,12 +705,12 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			}
 			if _, err := bindings.SetTriggerWorkBinding(ctx, app.ID, id, declaration.WorkPolicy,
 				declaration.WorkKey, declaration.WorkFairnessKey); err != nil {
-				return staged, sourceRefManifestStoreProblem(err, acct.Plan, false)
+				return staged, sourceRefManifestStoreProblem(err, acct, false)
 			}
 			if declaration.IsEnabled() {
 				enabled := true
 				if _, err := s.store.UpdateTrigger(ctx, id, &enabled, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
-					return staged, sourceRefManifestStoreProblem(err, acct.Plan, false)
+					return staged, sourceRefManifestStoreProblem(err, acct, false)
 				}
 			}
 		}
@@ -1283,25 +1283,20 @@ func scalingTargetsEqual(a, b state.ScalingTarget) bool {
 	return a.Metric == b.Metric && a.Value == b.Value && a.Name == b.Name && maps.Equal(a.Labels, b.Labels)
 }
 
-func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Problem {
+func sourceRefManifestStoreProblem(err error, acct state.Account, cron bool) *api.Problem {
 	if errors.Is(err, state.ErrDeploymentCronConflict) {
 		return api.NewProblem(http.StatusConflict, api.CodeDeploymentCronConflict, "Deployment cron staging changed", "cron configuration changed while preparing this deployment; retry with a new deployment attempt")
 	}
 	if cron {
 		var quota *state.CronQuotaError
 		if errors.As(err, &quota) {
-			// A manifest reports the count it would reach. A frequency refusal
-			// keeps its own offer.
-			problem := api.ErrPlanCronQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
-			if string(quota.Scope) != api.CronQuotaScopeFrequency {
-				problem = problem.WithPlanUpgrade(plan, api.PlanFitsCrons(string(quota.Scope), quota.Observed))
-			}
-			return problem
+			// A manifest reports the count it would reach.
+			return acct.NamePlanOwner(api.ErrPlanCronTotal(acct.Plan, string(quota.Scope), quota.Limit, quota.Observed))
 		}
 	} else {
 		var quota *state.TriggerQuotaError
 		if errors.As(err, &quota) {
-			return api.ErrPlanTriggerQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
+			return api.ErrPlanTriggerQuota(acct.Plan, string(quota.Scope), quota.Limit, quota.Observed)
 		}
 	}
 	if errors.Is(err, state.ErrNotFound) {

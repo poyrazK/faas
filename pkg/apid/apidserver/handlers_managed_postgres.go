@@ -108,21 +108,21 @@ func managedPostgresNotInPlan(plan api.Plan) bool {
 	return !api.ManagedPostgresIncluded(plan)
 }
 
-func managedPostgresPlanDenied(w http.ResponseWriter, plan api.Plan, detail string) {
-	problem := managedPostgresPlanProblem(plan, detail)
-	if managedPostgresNotInPlan(plan) {
-		problem = problem.WithPlanUpgrade(plan, func(next api.Limits) bool { return api.ManagedPostgresIncluded(next.Plan) })
+func managedPostgresPlanDenied(w http.ResponseWriter, owner state.Account, detail string) {
+	problem := managedPostgresPlanProblem(owner.Plan, detail)
+	if managedPostgresNotInPlan(owner.Plan) {
+		problem = problem.WithPlanUpgrade(owner.Plan, func(next api.Limits) bool { return api.ManagedPostgresIncluded(next.Plan) })
 	}
-	api.WriteProblem(w, problem)
+	api.WriteProblem(w, owner.NamePlanOwner(problem))
 }
 
 // managedPostgresSpecDenied refuses a database the plan includes but not at
 // this size, and offers the lowest plan whose allowance fits it.
-func managedPostgresSpecDenied(w http.ResponseWriter, plan api.Plan, detail string, fits func(api.ManagedPostgresPlanLimits) bool) {
-	api.WriteProblem(w, managedPostgresPlanProblem(plan, detail).WithPlanUpgrade(plan, func(next api.Limits) bool {
+func managedPostgresSpecDenied(w http.ResponseWriter, owner state.Account, detail string, fits func(api.ManagedPostgresPlanLimits) bool) {
+	api.WriteProblem(w, owner.NamePlanOwner(managedPostgresPlanProblem(owner.Plan, detail).WithPlanUpgrade(owner.Plan, func(next api.Limits) bool {
 		limits, ok := api.ManagedPostgresLimitsFor(next.Plan)
 		return ok && api.ManagedPostgresIncluded(next.Plan) && fits(limits)
-	}))
+	})))
 }
 
 func managedPostgresPlanProblem(plan api.Plan, detail string) *api.Problem {
@@ -416,7 +416,7 @@ func (s *server) getManagedPostgresUsage(w http.ResponseWriter, r *http.Request,
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok {
-		managedPostgresPlanDenied(w, acct.Plan, "managed PostgreSQL usage is not available for this plan")
+		managedPostgresPlanDenied(w, acct, "managed PostgreSQL usage is not available for this plan")
 		return
 	}
 	subject := acct.ResourceOwnerID()
@@ -526,7 +526,7 @@ func (s *server) createManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 	}
 	limits, _ := api.ManagedPostgresLimitsFor(acct.Plan)
 	if managedPostgresNotInPlan(acct.Plan) {
-		managedPostgresPlanDenied(w, acct.Plan, "upgrade to a paid plan to create a database")
+		managedPostgresPlanDenied(w, acct, "upgrade to a paid plan to create a database")
 		return
 	}
 	req, ok := s.decodeManagedPostgresCreate(w, r)
@@ -536,7 +536,7 @@ func (s *server) createManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 	spec, err := managedPostgresSpecFromRequest(req, limits)
 	if err != nil {
 		if errors.Is(err, managedpostgres.ErrQuotaExceeded) {
-			managedPostgresSpecDenied(w, acct.Plan, "requested storage, restore window, or service class exceeds the plan allowance", func(next api.ManagedPostgresPlanLimits) bool {
+			managedPostgresSpecDenied(w, acct, "requested storage, restore window, or service class exceeds the plan allowance", func(next api.ManagedPostgresPlanLimits) bool {
 				_, nextErr := managedPostgresSpecFromRequest(req, next)
 				return nextErr == nil
 			})
@@ -673,7 +673,7 @@ func (s *server) undeleteManagedPostgresDatabase(w http.ResponseWriter, r *http.
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.DatabasesMax == 0 {
-		managedPostgresPlanDenied(w, acct.Plan, "upgrade to a paid plan to undelete a database")
+		managedPostgresPlanDenied(w, acct, "upgrade to a paid plan to undelete a database")
 		return
 	}
 	scheduled, err := s.managedPostgres.Get(r.Context(), acct.ID, r.PathValue("id"))
@@ -682,7 +682,7 @@ func (s *server) undeleteManagedPostgresDatabase(w http.ResponseWriter, r *http.
 		return
 	}
 	if !managedPostgresSpecWithinPlan(limits, scheduled.Spec) {
-		managedPostgresSpecDenied(w, acct.Plan, "the database exceeds the current plan allowance", managedPostgresSpecFits(scheduled.Spec))
+		managedPostgresSpecDenied(w, acct, "the database exceeds the current plan allowance", managedPostgresSpecFits(scheduled.Spec))
 		return
 	}
 	database, err := s.managedPostgres.Undelete(r.Context(), acct.ID, scheduled.ID)
@@ -701,7 +701,7 @@ func (s *server) restoreManagedPostgresDatabase(w http.ResponseWriter, r *http.R
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.DatabasesMax == 0 {
-		managedPostgresPlanDenied(w, acct.Plan, "upgrade to a paid plan to restore a database")
+		managedPostgresPlanDenied(w, acct, "upgrade to a paid plan to restore a database")
 		return
 	}
 	source, err := s.managedPostgres.Get(r.Context(), acct.ID, r.PathValue("id"))
@@ -710,7 +710,7 @@ func (s *server) restoreManagedPostgresDatabase(w http.ResponseWriter, r *http.R
 		return
 	}
 	if !managedPostgresSpecWithinPlan(limits, source.Spec) {
-		managedPostgresSpecDenied(w, acct.Plan, "the source database exceeds the current plan allowance", managedPostgresSpecFits(source.Spec))
+		managedPostgresSpecDenied(w, acct, "the source database exceeds the current plan allowance", managedPostgresSpecFits(source.Spec))
 		return
 	}
 	var req api.RestoreManagedPostgresDatabaseRequest

@@ -21,6 +21,10 @@ price before tax:
 }
 ```
 
+When the limit is an organization's, `plan_upgrade` also carries
+`organization` with its slug. Upgrading your own account does not lift that
+limit; a person has to change the organization's plan.
+
 The CLI prints the command to run, and MCP tools return the same
 `plan_upgrade` in their error. The agent then runs:
 
@@ -58,7 +62,9 @@ agent cannot change its own.
 ## How the upgrade is paid
 
 - **You already pay for a plan:** your payment method is charged the prorated
-  difference now. If the charge is declined, nothing changes.
+  difference now. If the charge is declined, nothing changes, and the agent is
+  told to ask you to update the payment method. It never gets a billing portal
+  link.
 - **You are on Free:** the agent gets a checkout link for you to open. A
   mandate does not pay the first checkout.
 
@@ -68,13 +74,14 @@ You get an email each time an agent uses its mandate.
 
 - On its end date.
 - When you clear it, or disconnect the agent.
-- When you lower or cancel your plan with Gregale. This ends the mandates of
-  all your agents, so none can buy the plan back without asking.
+- When you lower or cancel your plan with Gregale, in the dashboard, the CLI
+  or the API. This ends the mandates of all your agents, so none can buy the
+  plan back without asking.
 
 ## Agents that cannot upgrade the plan
 
 - Agents that act in an organization. Only a person changes an organization's
-  plan.
+  plan, so an agent's `gregale --org SLUG billing plan` is refused.
 - Agents limited to some projects or bound to one app.
 
 ## Related
