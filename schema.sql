@@ -84247,11 +84247,11 @@ CREATE TABLE public.sandbox_volume_uploads (
     CONSTRAINT sandbox_volume_uploads_check1 CHECK (((state = 'applied'::text) = (version_id IS NOT NULL))),
     CONSTRAINT sandbox_volume_uploads_check2 CHECK (((state = 'failed'::text) = (error <> ''::text))),
     CONSTRAINT sandbox_volume_uploads_mode_check CHECK (((mode >= 0) AND (mode <= 511))),
-    CONSTRAINT sandbox_volume_uploads_operation_check CHECK ((operation = ANY (ARRAY['upload'::text, 'delete'::text, 'move'::text, 'mkdir'::text]))),
+    CONSTRAINT sandbox_volume_uploads_operation_chk CHECK ((operation = ANY (ARRAY['upload'::text, 'delete'::text, 'move'::text, 'mkdir'::text]))),
     CONSTRAINT sandbox_volume_uploads_path_check CHECK (((path ~ '^/'::text) AND ((octet_length(path) >= 2) AND (octet_length(path) <= 1024)))),
     CONSTRAINT sandbox_volume_uploads_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT sandbox_volume_uploads_state_check CHECK ((state = ANY (ARRAY['receiving'::text, 'pending'::text, 'applied'::text, 'failed'::text]))),
-    CONSTRAINT sandbox_volume_uploads_to_path_check CHECK (((to_path = ''::text) OR ((to_path ~ '^/'::text) AND (octet_length(to_path) <= 1024))))
+    CONSTRAINT sandbox_volume_uploads_to_path_chk CHECK (((to_path = ''::text) OR ((to_path ~ '^/'::text) AND (octet_length(to_path) <= 1024))))
 );
 
 
