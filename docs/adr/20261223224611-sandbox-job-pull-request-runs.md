@@ -540,7 +540,7 @@ condition could not work in a pipeline.
   mistake it also set the ref and base branch, for stages with `reuse` too.
 - **A pipeline started any other way has no event,** and the variables are left out.
 
-## Amendment 12 (2026-12-29, proposed): secrets on named branches
+## Amendment 12 (2026-12-29): secrets on named branches
 
 No job that GitHub starts can use a secret (section 4), so a push to `main` can be tested but
 not deployed. Section 4 stands for pull requests: whoever can push any branch can change the
@@ -557,8 +557,8 @@ restrict who changes that branch.
   it would fail there without a clear reason, and one wrong setting would leak them.
 - **Setting such a trigger needs `secrets:read`**, as saving or running a definition with
   secrets already does. That credential's consent covers later runs and later revisions, since
-  only a credential with the same right can save a revision that has secrets. The trigger
-  records who gave it, and removing the trigger takes it back.
+  only a credential with the same right can save a revision that has secrets. The audit
+  log records who gave it. Removing the trigger takes it back for runs that have not started.
 - **Exact branch names only**, as today. A pattern such as `release/*` would let anyone create a
   branch that matches.
 - **Branch protection is the owner's.** `trigger set` warns when GitHub reports a named branch as
@@ -572,11 +572,12 @@ Each time before a job gets its secrets, and again for a re-run:
 
 1. The run is a push or a schedule, never a pull request or a merge result.
 2. The trigger still has `allow_secrets` and still names the branch.
-3. The commit is the head of that branch now. A re-run skips this check today for pushes, so
-   without it an old or removed commit could run with current secrets.
+3. The commit is the head of that branch now. Pushes already work this way, also for a re-run.
+   It is new for schedules, which otherwise test the commit they found when they were due.
 
-If the first or second fails, the Check ends as `action_required` and says why. If the third
-fails, the run is cancelled as replaced by a newer commit. If GitHub cannot be read, the run
+A definition with secrets that fails the first check, or whose trigger does not allow secrets, ends
+its Check as `action_required`. A branch that the trigger no longer names cancels the run, and so
+does a newer commit. If a secret was revoked, the run fails and says so. If GitHub cannot be read, the run
 waits and is tried again. The platform never starts the job without its secrets instead.
 
 Everything else keeps its rule: secrets come from a sandbox job environment that is not
