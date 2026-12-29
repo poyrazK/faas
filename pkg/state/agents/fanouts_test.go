@@ -248,6 +248,104 @@ func TestFanoutFirstCancelsTheRest(t *testing.T) {
 	r.idle()
 }
 
+// Under escalate one candidate runs at a time, on the next preset and with
+// all the first one was given, until one passes.
+func TestFanoutEscalates(t *testing.T) {
+	r := newFanoutRig(t)
+	prompt := "fix it"
+	run := admit(t, r.s, agents.Admission{Prompt: &prompt, Inputs: json.RawMessage(`{"n": 7}`), InputUntrusted: true, AIBudgetMillicents: 4000,
+		Fanout: &api.AgentFanout{Count: 3, Pick: "escalate", Variants: []string{"codex", "claude-code"}, AIBudgetMillicents: 9000,
+			Checks: []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`true`)}}}})
+	first := r.claim()
+	r.idle()
+	if ends := r.advance(); len(ends) != 0 {
+		t.Fatalf("ended while the first one runs: %+v", ends)
+	}
+	r.finish(first, 100, `{"ok":false}`)
+	r.advance()
+	second := r.claim()
+	r.idle()
+	if second.Override.Preset == first.Override.Preset || second.Prompt == nil || *second.Prompt != prompt || string(second.Inputs) != string(first.Inputs) ||
+		second.AIBudgetMillicents != first.AIBudgetMillicents || second.TenantID != first.TenantID || second.AgentVersion != first.AgentVersion {
+		t.Fatalf("the second candidate %+v does not match the first %+v", second, first)
+	}
+	var same bool
+	if err := r.pool.QueryRow(context.Background(), `SELECT a.input_untrusted AND b.input_untrusted AND a.trigger=b.trigger AND a.version_fixed=b.version_fixed
+		AND a.requested_ai_budget_millicents=b.requested_ai_budget_millicents AND b.dedupe_key IS NULL FROM agent_runs a, agent_runs b WHERE a.id=$1 AND b.id=$2`,
+		first.RunID, second.RunID).Scan(&same); err != nil || !same {
+		t.Fatalf("the second candidate's row differs from the first's: %v %v", same, err)
+	}
+	r.finish(second, 200, `{"ok":true}`)
+	if ends := r.advance(); len(ends) != 1 || ends[0].State != agents.StateSucceeded {
+		t.Fatalf("ends %+v", ends)
+	}
+	got := runState(t, r.s, run.ID)
+	if got.Fanout.WinnerRunID != second.RunID || got.Fanout.PickedBy != api.AgentFanoutPickedOnly || len(got.Fanout.Members) != 2 {
+		t.Fatalf("ended %+v", got.Fanout)
+	}
+	r.idle()
+}
+
+// A checkout, its installation and the GitHub target reach the later
+// candidate too.
+func TestEscalationKeepsTheCheckout(t *testing.T) {
+	r := newFanoutRig(t)
+	run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 2, Pick: "escalate"}})
+	r.exec(`UPDATE agent_runs SET checkout_repository='acme/web', checkout_commit=repeat('a', 40), checkout_installation_id=42,
+		github_repository='acme/web', github_number=12, github_installation_id=42 WHERE id=$1`, run.ID)
+	r.finish(r.claim(), 0, "")
+	r.advance()
+	got := runState(t, r.s, r.claim().RunID)
+	if got.Checkout == nil || got.Checkout.Repository != "acme/web" || got.Checkout.InstallationID != 42 || got.GitHub == nil || got.GitHub.Number != 12 {
+		t.Fatalf("checkout %+v target %+v", got.Checkout, got.GitHub)
+	}
+}
+
+func TestEscalationEndsAtTheSpendCap(t *testing.T) {
+	r := newFanoutRig(t)
+	run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 3, Pick: "escalate"}})
+	r.finish(r.claim(), 0, "")
+	r.exec(`UPDATE accounts SET overage_cap_cents=500 WHERE id=$1`, account)
+	r.exec(`INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents)
+		VALUES ($1, date_trunc('month', timezone('UTC', now()))::date, 500, 512)`, account)
+	r.advance()
+	r.idle()
+	got := runState(t, r.s, run.ID)
+	if got.State != agents.StateFailed || got.OutcomeCode != "no_candidate_passed" || !strings.Contains(got.OutcomeMessage, "1 of 3 were started") || !strings.Contains(got.OutcomeMessage, "spend cap") {
+		t.Fatalf("ended %s %s %q", got.State, got.OutcomeCode, got.OutcomeMessage)
+	}
+}
+
+// Under cheapest, a try that already cost more than one that passed is
+// cancelled while the others go on.
+func TestCheapestStopsDearerTries(t *testing.T) {
+	r := newFanoutRig(t)
+	run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 3, Pick: "cheapest"}})
+	cheap, dear, open := r.claim(), r.claim(), r.claim()
+	r.finish(cheap, 100, `{"n":1}`)
+	r.exec(`INSERT INTO agent_run_ai_spend (run_id, account_id, spent_millicents, calls) VALUES ($1, $2, 101, 1)`, dear.RunID, account)
+	if ends := r.advance(); len(ends) != 0 {
+		t.Fatalf("ended while a try can still win: %+v", ends)
+	}
+	if got := runState(t, r.s, dear.RunID); got.CancelRequestedAt == nil {
+		t.Error("the dearer try goes on")
+	}
+	if got := runState(t, r.s, open.RunID); got.CancelRequestedAt != nil {
+		t.Error("the try that can still win was cancelled")
+	}
+	r.finish(open, 0, "")
+	r.advance()
+	got := runState(t, r.s, run.ID)
+	if got.State != agents.StateSucceeded || got.Fanout.WinnerRunID != cheap.RunID || got.Fanout.PickedBy != "cheapest" {
+		t.Fatalf("ended %s %+v", got.State, got.Fanout)
+	}
+	for _, m := range got.Fanout.Members {
+		if m.RunID == dear.RunID && (m.Verdict != "stopped" || !strings.Contains(m.Reason, "already cost more")) {
+			t.Errorf("the dearer try %+v", m)
+		}
+	}
+}
+
 func TestFanoutWithoutAWinner(t *testing.T) {
 	r := newFanoutRig(t)
 	run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 2, Pick: "cheapest",

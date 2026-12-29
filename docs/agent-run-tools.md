@@ -427,6 +427,7 @@ that one's result is delivered.
 
 ```sh
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --pick escalate   # one at a time
 gregale agent run get RUN_ID   # the candidates, their cost and the winner
 ```
 
@@ -444,10 +445,16 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 | `variants` | Presets the tries take turns on. The agent needs a model integration for each, for example `openai` for `codex` and `anthropic` for `claude-code` |
 | `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
 | `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
-| `pick` | `cheapest` (default), `first` or `judge` |
+| `pick` | `cheapest` (default), `first`, `escalate` or `judge` |
 | `judge` | `preset` and `instructions` of the run that compares the tries. It needs a model integration too |
 | `ai_budget_millicents` | Most that all the runs together may spend on models |
 
+- `escalate` makes one try at a time and starts the next only if the one before
+  did not pass, so an easy task costs one run. List `variants` from cheap to
+  strong. It needs a `test` or `checks` to tell a bad result from a good one;
+  without them only a run that fails counts as not passed.
+- `cheapest` stops a try as soon as it has cost more than one that passed. Its
+  verdict is `stopped`.
 - `first` takes the first try that passes and cancels the rest. `judge` starts
   one more run that reads the results and gives a reason. If it gives no usable
   answer, the cheapest try wins.
@@ -468,8 +475,10 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - Continuing the run continues the winner. For `test`, Gregale keeps every try's
   files until the fan-out ends, also when the agent keeps none. Then it keeps
   only the winner's, which count toward your kept workspaces.
-- If your account reaches its spend cap, no test and no judge start: a try
-  without its test does not pass, and the cheapest try that passed wins.
+- If your account reaches its spend cap, no test, no judge and no further try
+  start: a try without its test does not pass, and the cheapest try that passed
+  wins. `escalate` also stops when the shared budget leaves too little for
+  another try.
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.

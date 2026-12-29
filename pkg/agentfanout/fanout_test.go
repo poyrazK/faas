@@ -25,6 +25,8 @@ func TestNormalize(t *testing.T) {
 		{"variants", api.AgentFanout{Variants: []string{"codex", "claude-code"}}, api.PlanHobby, ""},
 		{"one turns it off, on any plan", api.AgentFanout{Count: 1}, api.PlanFree, ""},
 		{"judge", api.AgentFanout{Count: 2, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "codex", Instructions: "small"}}, api.PlanPro, ""},
+		{"escalate", api.AgentFanout{Variants: []string{"codex", "claude-code"}, Pick: "escalate"}, api.PlanPro, ""},
+		{"judge of an escalation", api.AgentFanout{Count: 2, Pick: "escalate", Judge: &api.AgentFanoutJudge{}}, api.PlanPro, "needs pick"},
 		{"empty", api.AgentFanout{}, api.PlanPro, "set count"},
 		{"negative", api.AgentFanout{Count: -1}, api.PlanPro, "set count"},
 		{"one with a test", api.AgentFanout{Count: 1, Test: "true"}, api.PlanPro, "not a fan-out"},
@@ -191,6 +193,84 @@ func TestNormalizeOneRunWithEmptyLists(t *testing.T) {
 	f, err := agentfanout.Normalize(api.AgentFanout{Count: 1, Variants: []string{}, Checks: []api.AgentTestExpect{}}, 8)
 	if err != nil || f.Count != 1 {
 		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+// Under escalate, one candidate runs at a time until one passes, as long as
+// the shared budget leaves room.
+func TestNextEscalates(t *testing.T) {
+	failed := func(ordinal int, spent int64, outcome string) agentfanout.Candidate {
+		return with(done(ordinal, spent, 1), func(c *agentfanout.Candidate) { c.Succeeded, c.Outcome = false, outcome })
+	}
+	for name, tc := range map[string]struct {
+		budget     int64
+		candidates []agentfanout.Candidate
+		start      int
+		winner     int
+		lost       string // part of the reason; "all" when each was started
+	}{
+		"waits":                     {0, []agentfanout.Candidate{{Run: agentfanout.Run{ID: "a"}, Ordinal: 1}}, 0, 0, ""},
+		"the first is enough":       {0, []agentfanout.Candidate{done(1, 5, 1)}, 0, 1, ""},
+		"starts the second":         {0, []agentfanout.Candidate{failed(1, 5, "timed_out")}, 2, 0, ""},
+		"starts the third":          {0, []agentfanout.Candidate{failed(1, 5, ""), failed(2, 5, "")}, 3, 0, ""},
+		"the last one passes":       {0, []agentfanout.Candidate{failed(1, 5, ""), failed(2, 5, ""), done(3, 5, 1)}, 0, 3, ""},
+		"none is left":              {0, []agentfanout.Candidate{failed(1, 5, ""), failed(2, 5, ""), failed(3, 5, "")}, 0, 0, "all"},
+		"budget left":               {20, []agentfanout.Candidate{failed(1, 5, "")}, 2, 0, ""},
+		"budget spent":              {5, []agentfanout.Candidate{failed(1, 5, "")}, 0, 0, "shared budget"},
+		"less than the last needed": {9, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeBudgetExhausted)}, 0, 0, "shared budget"},
+		"its own cap ran out":       {20, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeBudgetExhausted)}, 2, 0, ""},
+	} {
+		step := agentfanout.Next(api.AgentFanout{Count: 3, Pick: "escalate", AIBudgetMillicents: tc.budget}, tc.candidates, nil)
+		winner := 0
+		if step.Winner != nil {
+			winner = step.Winner.Ordinal
+		}
+		reasonOK := step.LostReason == "" && (tc.lost == "" || tc.lost == "all") || tc.lost != "" && strings.Contains(step.LostReason, tc.lost)
+		if step.Start != tc.start || winner != tc.winner || step.Lost != (tc.lost != "") || !reasonOK {
+			t.Errorf("%s: %+v", name, step)
+		}
+	}
+	step := agentfanout.AtSpendCap(api.AgentFanout{Count: 3, Pick: "escalate"}, []agentfanout.Candidate{failed(1, 5, "")})
+	if step.Start != 0 || !step.Lost || !strings.Contains(step.LostReason, "spend cap") {
+		t.Errorf("at the spend cap: %+v", step)
+	}
+}
+
+// Under cheapest, a candidate that already cost more than one that passed is
+// stopped: running, or waiting for its test.
+func TestNextStopsDearer(t *testing.T) {
+	running := func(ordinal int, spent int64) agentfanout.Candidate {
+		return agentfanout.Candidate{Run: agentfanout.Run{ID: fmt.Sprint(ordinal)}, Ordinal: ordinal, SpentMillicents: spent}
+	}
+	passed := with(done(1, 5, 1), func(c *agentfanout.Candidate) { c.Verdict = "passed" })
+	stopped := with(running(2, 6), func(c *agentfanout.Candidate) { c.Verdict = "stopped" })
+	for name, tc := range map[string]struct {
+		pick, test string
+		candidates []agentfanout.Candidate
+		stop       []int
+		winner     string
+	}{
+		"the last one":           {"cheapest", "", []agentfanout.Candidate{done(1, 5, 1), running(2, 6)}, []int{2}, "cheapest"},
+		"one may still win":      {"cheapest", "", []agentfanout.Candidate{done(1, 5, 1), running(2, 6), running(3, 2)}, []int{2}, ""},
+		"as dear is not dearer":  {"cheapest", "", []agentfanout.Candidate{done(1, 5, 1), running(2, 5)}, nil, ""},
+		"none passed yet":        {"cheapest", "true", []agentfanout.Candidate{with(done(1, 5, 1), func(c *agentfanout.Candidate) { c.Test = &agentfanout.Run{} }), running(2, 6)}, nil, ""},
+		"its test does not run":  {"cheapest", "true", []agentfanout.Candidate{passed, done(2, 6, 1)}, []int{2}, "cheapest"},
+		"stopped before":         {"cheapest", "", []agentfanout.Candidate{passed, stopped}, nil, "cheapest"},
+		"a judge compares worth": {"judge", "", []agentfanout.Candidate{done(1, 5, 1), running(2, 6)}, nil, ""},
+	} {
+		step := agentfanout.Next(api.AgentFanout{Count: len(tc.candidates), Pick: tc.pick, Test: tc.test}, tc.candidates, nil)
+		winner := ""
+		if step.Winner != nil {
+			winner = step.Winner.PickedBy
+		}
+		if !reflect.DeepEqual(step.Stop, tc.stop) || winner != tc.winner || len(step.Test) != 0 {
+			t.Errorf("%s: %+v winner %q", name, step, winner)
+		}
+		for _, v := range step.Verdicts {
+			if v.Stopped && (v.Passed || !strings.Contains(v.Reason, "candidate 1")) {
+				t.Errorf("%s: verdict %+v", name, v)
+			}
+		}
 	}
 }
 

@@ -17,6 +17,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/verifycontract"
 )
 
+var picks = []string{api.AgentFanoutPickCheapest, api.AgentFanoutPickFirst, api.AgentFanoutPickEscalate, api.AgentFanoutPickJudge}
+
 // LimitError is a fan-out with more candidates than the plan allows.
 type LimitError struct{ Max, Observed int }
 
@@ -88,8 +90,8 @@ func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 		return f, errors.New("fanout: set count, variants or both")
 	case f.Count < len(f.Variants):
 		return f, fmt.Errorf("fanout.count %d is less than the %d variants", f.Count, len(f.Variants))
-	case f.Pick != api.AgentFanoutPickCheapest && f.Pick != api.AgentFanoutPickFirst && f.Pick != api.AgentFanoutPickJudge:
-		return f, fmt.Errorf("fanout.pick must be %s, %s or %s", api.AgentFanoutPickCheapest, api.AgentFanoutPickFirst, api.AgentFanoutPickJudge)
+	case !slices.Contains(picks, f.Pick):
+		return f, fmt.Errorf("fanout.pick must be one of %s", strings.Join(picks, ", "))
 	case f.Judge != nil && f.Pick != api.AgentFanoutPickJudge:
 		return f, fmt.Errorf("fanout.judge needs pick: %s", api.AgentFanoutPickJudge)
 	case f.AIBudgetMillicents < 0 || f.AIBudgetMillicents > api.MaxOutboundAICostMillicents:

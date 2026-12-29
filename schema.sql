@@ -44300,8 +44300,8 @@ CREATE TABLE public.agent_run_fanout_members (
     CONSTRAINT agent_run_fanout_members_ordinal_check CHECK ((ordinal >= 0)),
     CONSTRAINT agent_run_fanout_members_reason_check CHECK ((char_length(reason) <= 2048)),
     CONSTRAINT agent_run_fanout_members_role_check CHECK ((role = ANY (ARRAY['candidate'::text, 'test'::text, 'judge'::text]))),
-    CONSTRAINT agent_run_fanout_members_verdict_check CHECK ((verdict = ANY (ARRAY['passed'::text, 'failed'::text]))),
-    CONSTRAINT agent_run_fanout_members_verdict_role_check CHECK (((verdict IS NULL) OR (role = 'candidate'::text)))
+    CONSTRAINT agent_run_fanout_members_verdict_role_check CHECK (((verdict IS NULL) OR (role = 'candidate'::text))),
+    CONSTRAINT agent_run_fanout_members_verdict_values_check CHECK ((verdict = ANY (ARRAY['passed'::text, 'failed'::text, 'stopped'::text])))
 );
 
 

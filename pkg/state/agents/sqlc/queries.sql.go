@@ -31051,7 +31051,7 @@ func (q *Queries) LockLiveSandboxSession(ctx context.Context, db DBTX, arg LockL
 }
 
 const lockOpenAgentRunFanout = `-- name: LockOpenAgentRunFanout :one
-SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted,
+SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted, r.version_fixed,
   coalesce(r.tenant_id::text, '')::text AS tenant_id, r.trigger, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   r.requested_ai_budget_millicents AS ai_budget_millicents
  FROM agent_run_fanouts f JOIN agent_runs r ON r.id=f.run_id JOIN accounts a ON a.id=f.account_id
@@ -31067,6 +31067,7 @@ type LockOpenAgentRunFanoutRow struct {
 	Prompt             pgtype.Text
 	Inputs             []byte
 	InputUntrusted     bool
+	VersionFixed       bool
 	TenantID           string
 	Trigger            string
 	CancelRequested    bool
@@ -31084,6 +31085,7 @@ func (q *Queries) LockOpenAgentRunFanout(ctx context.Context, db DBTX, runID str
 		&i.Prompt,
 		&i.Inputs,
 		&i.InputUntrusted,
+		&i.VersionFixed,
 		&i.TenantID,
 		&i.Trigger,
 		&i.CancelRequested,

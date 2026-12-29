@@ -10186,7 +10186,7 @@ SELECT f.run_id::text AS run_id, f.account_id::text AS account_id
  LIMIT sqlc.arg(max_rows)::integer OFFSET sqlc.arg(skip)::integer;
 
 -- name: LockOpenAgentRunFanout :one
-SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted,
+SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted, r.version_fixed,
   coalesce(r.tenant_id::text, '')::text AS tenant_id, r.trigger, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   r.requested_ai_budget_millicents AS ai_budget_millicents
  FROM agent_run_fanouts f JOIN agent_runs r ON r.id=f.run_id JOIN accounts a ON a.id=f.account_id
