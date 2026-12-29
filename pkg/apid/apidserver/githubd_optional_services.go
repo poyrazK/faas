@@ -45,3 +45,7 @@ func (l *liveClient) OpenAgentPullRequest(ctx context.Context, t githubdgrpc.Age
 func (l *liveClient) AgentSourceBlobs(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
 	return l.c.AgentSourceBlobs(ctx, t, paths)
 }
+
+func (l *liveClient) GetPushWorkflowRun(ctx context.Context, target githubdgrpc.PushWorkflowTarget) (githubdgrpc.PushWorkflowRun, error) {
+	return l.c.GetPushWorkflowRun(ctx, target)
+}
