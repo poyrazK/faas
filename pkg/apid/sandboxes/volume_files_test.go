@@ -514,6 +514,21 @@ func TestSlowVolumeDownloads(t *testing.T) {
 	}
 }
 
+// Several ranges would be read by a goroutine that outlives the request.
+func TestDownloadVolumeFileSeveralRanges(t *testing.T) {
+	f, _ := volumeFilesFixture(t)
+	storeVersion(t, f, filesVersion, map[string]string{"a.txt": "hello"})
+	for ranges, want := range map[string]struct {
+		code int
+		body string
+	}{"bytes=0-0,2-3": {http.StatusOK, "hello"}, "bytes=2-3": {http.StatusPartialContent, "ll"}} {
+		w := do(f.h.DownloadVolumeFile, http.MethodGet, "/x?path=/a.txt", nil, http.Header{"Range": {ranges}})
+		if w.Code != want.code || w.Body.String() != want.body {
+			t.Errorf("%s = %d %q", ranges, w.Code, w.Body)
+		}
+	}
+}
+
 // Uploads being received are staged on apid's disk: an account has a few.
 func TestVolumeUploadsAtOnce(t *testing.T) {
 	f, _ := volumeFilesFixture(t)

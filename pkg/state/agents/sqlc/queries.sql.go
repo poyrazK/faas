@@ -31705,7 +31705,6 @@ const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
   coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
-  EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')::boolean AS uploading,
   v.unsaved_writes
  FROM sandbox_named_volumes v
  WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
@@ -31724,7 +31723,6 @@ type LockSandboxNamedVolumeRow struct {
 	WriterSessionID   string
 	LatestVersionID   string
 	CopyFromVersionID string
-	Uploading         bool
 	UnsavedWrites     bool
 }
 
@@ -31738,7 +31736,6 @@ func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockS
 		&i.WriterSessionID,
 		&i.LatestVersionID,
 		&i.CopyFromVersionID,
-		&i.Uploading,
 		&i.UnsavedWrites,
 	)
 	return i, err
@@ -40561,6 +40558,20 @@ func (q *Queries) SandboxJobWaitPositions(ctx context.Context, db DBTX, accountI
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxNamedVolumeUploading = `-- name: SandboxNamedVolumeUploading :one
+SELECT EXISTS (SELECT 1 FROM sandbox_volume_uploads WHERE volume_id=$1::text::uuid AND state='pending')::boolean
+`
+
+// Whether files wait to be written into the volume. Asked once its row is
+// locked, by a statement of its own: the one that waited for the lock still
+// sees the uploads as they were before it.
+func (q *Queries) SandboxNamedVolumeUploading(ctx context.Context, db DBTX, volumeID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxNamedVolumeUploading, volumeID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const sandboxNamedVolumeVersionSource = `-- name: SandboxNamedVolumeVersionSource :one

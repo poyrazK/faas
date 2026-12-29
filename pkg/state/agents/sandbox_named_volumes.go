@@ -343,7 +343,8 @@ func (s *Store) GrowSandboxNamedVolume(ctx context.Context, accountID, ref strin
 // its stored versions (ADR-20261228053000 §1): agentd stores that version
 // again as the newest, and no session attaches the volume until then. Its
 // other versions stay, so rolling back to the one before undoes it. A
-// rollback to the newest version does nothing.
+// rollback to the newest version does nothing, unless a lost session left
+// unsaved writes: stored again, later, it replaces the copy that has them.
 func (s *Store) RollbackSandboxNamedVolume(ctx context.Context, accountID, ref, versionID string) (SandboxNamedVolume, error) {
 	if !isUUID(accountID) {
 		return SandboxNamedVolume{}, ErrNotFound
@@ -355,8 +356,8 @@ func (s *Store) RollbackSandboxNamedVolume(ctx context.Context, accountID, ref, 
 			return err
 		}
 		id = vol.ID
-		if vol.Uploading {
-			return ErrNamedVolumeUploading
+		if err := s.notUploading(ctx, tx, vol.ID); err != nil {
+			return err
 		}
 		if !isUUID(versionID) {
 			return ErrNamedVolumeVersionNotFound
@@ -369,7 +370,7 @@ func (s *Store) RollbackSandboxNamedVolume(ctx context.Context, accountID, ref, 
 		if !ok {
 			return ErrNamedVolumeVersionNotFound
 		}
-		if versionID == vol.LatestVersionID {
+		if versionID == vol.LatestVersionID && !vol.UnsavedWrites {
 			return nil
 		}
 		if err := s.q.RollbackSandboxNamedVolume(ctx, tx, sqlc.RollbackSandboxNamedVolumeParams{VolumeID: vol.ID, VersionID: versionID}); err != nil {
@@ -455,6 +456,18 @@ func (s *Store) lockNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref s
 	return vol, nil
 }
 
+// notUploading fails while files wait to be written into a locked volume.
+func (s *Store) notUploading(ctx context.Context, tx pgx.Tx, volumeID string) error {
+	uploading, err := s.q.SandboxNamedVolumeUploading(ctx, tx, volumeID)
+	if err != nil {
+		return fmt.Errorf("check sandbox volume uploads: %w", err)
+	}
+	if uploading {
+		return ErrNamedVolumeUploading
+	}
+	return nil
+}
+
 // attachNamedVolumes attaches a new session's named volumes within its
 // admission: a writer takes the lease, a reader its version.
 func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, sessionID, kind string, vols []SandboxVolumeAttach) error {
@@ -474,8 +487,8 @@ func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, se
 		version := ""
 		switch att.Mode {
 		case SandboxVolumeRW:
-			if vol.Uploading {
-				return ErrNamedVolumeUploading
+			if err := s.notUploading(ctx, tx, vol.ID); err != nil {
+				return err
 			}
 			if att.Version != "" {
 				return fmt.Errorf("attach sandbox volume: a writer attaches the newest copy, not version %s", att.Version)

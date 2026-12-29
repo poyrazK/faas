@@ -56,6 +56,10 @@ func TestSandboxVolumeRollbackDropped(t *testing.T) {
 	if code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "rollback", "data", "--to", "ver-1"); code == 0 || strings.Contains(out, "ver-9") {
 		t.Fatalf("rollback: code %d out %q", code, out)
 	}
+	f = &fakeCheckpointAPI{latest: "ver-9"}
+	if code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "rollback", "data", "--to", "ver-9"); code == 0 {
+		t.Fatalf("rollback to the newest: code %d out %q", code, out)
+	}
 	f = &fakeCheckpointAPI{latest: "ver-8"}
 	if code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "rollback", "data", "--to", "ver-1"); code != 0 {
 		t.Fatalf("rollback: code %d out %q", code, out)

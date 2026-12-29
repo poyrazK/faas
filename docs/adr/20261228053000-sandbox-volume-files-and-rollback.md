@@ -29,7 +29,8 @@ version's manifest again as the volume's newest version (reason `rollback`).
 The chunks are shared, so it costs one small object whatever the size.
 
 - **Nothing is lost.** The versions in between stay. Rolling back to the one
-  that was newest undoes it. A rollback to the newest version does nothing.
+  that was newest undoes it. A rollback to the newest version does nothing,
+  unless a lost session left unsaved writes (§3): it then gives those up.
 - **Only an idle volume.** It is refused while a session writes the volume,
   while a copy is being made and while uploads wait. No session attaches the
   volume until the rollback is stored.
@@ -66,7 +67,7 @@ and every answer names it.
   MiB of chunks kept in an apid. An account has four listings and downloads at
   once and an apid 64. At most eight read chunks at any moment, two of them of
   one account, and none while it waits for its client. Opening a version and
-  finding a path, whose cost its writer decides, ends after 30 seconds. A download takes byte ranges.
+  finding a path, whose cost its writer decides, ends after 30 seconds. A download takes one byte range.
 
 ### 3. Uploading a file
 

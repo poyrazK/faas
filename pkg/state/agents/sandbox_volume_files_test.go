@@ -595,4 +595,67 @@ func TestSandboxVolumeUploadAfterUnsavedWrites(t *testing.T) {
 	if err := begin(); err != nil {
 		t.Fatalf("after a rollback: %v", err)
 	}
+	// Also one to the newest version, the only one there may be.
+	lose("agents-1")
+	v, err := s.SandboxNamedVolume(ctx, account, "data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err = s.RollbackSandboxNamedVolume(ctx, account, "data", v.LatestVersion.ID); err != nil || v.CopyFromVersionID == "" {
+		t.Fatalf("rollback to the newest = %+v, %v", v, err)
+	}
+	if jobs, err = s.PendingSandboxNamedVolumeCopies(ctx, 10); err != nil || len(jobs) != 1 {
+		t.Fatalf("copies = %+v, %v", jobs, err)
+	}
+	if ok, err := s.FinishSandboxNamedVolumeCopy(ctx, jobs[0], uuid.NewString()); err != nil || !ok {
+		t.Fatalf("rollback to the newest = %v, %v", ok, err)
+	}
+	if err := begin(); err != nil {
+		t.Fatalf("after a rollback to the newest: %v", err)
+	}
+}
+
+// A change that waited for the volume's lock sees the upload received by the
+// transaction it waited for.
+func TestSandboxVolumeUploadReceivedWhileLocked(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	vol, ids := storedVolume(t, pool, s, "data", 2)
+	u, err := s.BeginSandboxVolumeUpload(ctx, account, "data", "/a", 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sandbox_named_volumes WHERE id=$1 FOR UPDATE`, vol.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.RollbackSandboxNamedVolume(ctx, account, "data", ids[0])
+		done <- err
+	}()
+	for waiting := 0; waiting == 0; time.Sleep(10 * time.Millisecond) {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("did not wait for the lock: %v", err)
+		default:
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sandbox_volume_uploads SET state='pending', size_bytes=1, sha256=$2 WHERE id=$1`, u.ID, strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, agents.ErrNamedVolumeUploading) {
+		t.Fatalf("a rollback past an upload: %v", err)
+	}
 }

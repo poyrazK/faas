@@ -6089,12 +6089,17 @@ SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
   coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
-  EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')::boolean AS uploading,
   v.unsaved_writes
  FROM sandbox_named_volumes v
  WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
    AND (v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
  FOR UPDATE;
+
+-- name: SandboxNamedVolumeUploading :one
+-- Whether files wait to be written into the volume. Asked once its row is
+-- locked, by a statement of its own: the one that waited for the lock still
+-- sees the uploads as they were before it.
+SELECT EXISTS (SELECT 1 FROM sandbox_volume_uploads WHERE volume_id=sqlc.arg(volume_id)::text::uuid AND state='pending')::boolean;
 
 -- name: RollbackSandboxNamedVolume :exec
 -- Rolls a volume no session writes back to one of its stored versions

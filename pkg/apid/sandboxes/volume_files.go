@@ -384,6 +384,12 @@ func (h *Handler) DownloadVolumeFile(w http.ResponseWriter, r *http.Request, acc
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("ETag", strconv.Quote(version+"-"+hex.EncodeToString(tag[:8])))
 	hd.Set(api.SandboxVolumeVersionHeader, version)
+	// ServeContent reads several ranges in a goroutine that outlives a client
+	// that leaves: it would read a closed volume, and its panic ends apid.
+	// They are answered with the whole file, as RFC 9110 §14.2 allows.
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		r.Header.Del("Range")
+	}
 	body := &volumeFileReader{ctx: ctx, reads: &h.volumeReads, use: use, f: f}
 	http.ServeContent(w, r, "", time.Time{}, body)
 	if body.err != nil {

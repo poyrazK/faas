@@ -156,7 +156,8 @@ gregale sandbox volume file upload data config.json /models/config.json
 - **After a lost session.** If the last session that wrote the volume ended
   before its last writes were stored, an upload is refused with
   `409 sandbox_volume_version_behind`. Start a session that attaches the volume
-  read-write and close it, then upload. A rollback gives those writes up.
+  read-write and close it, then upload. A rollback, also to the newest version,
+  gives those writes up.
 - **Limits.** An upload is at most 16 MiB, and its path holds letters, digits
   and `. _ @ + - /` only. A download is at most 1 GiB. An account runs four
   listings and downloads and sends four uploads at once. For anything else, and to
@@ -168,7 +169,7 @@ From the API:
 | Request | What it does |
 | --- | --- |
 | `GET /v1/sandbox-volumes/data/files:list?path=/models` | Lists a directory, 1,000 entries at a time (`next_cursor`). |
-| `GET /v1/sandbox-volumes/data/files?path=/models/config.json` | Downloads a file. `Range` requests work. `X-Gregale-Volume-Version` names the version. |
+| `GET /v1/sandbox-volumes/data/files?path=/models/config.json` | Downloads a file. A `Range` request for one range works; one for several gets the whole file. `X-Gregale-Volume-Version` names the version. |
 | `PUT /v1/sandbox-volumes/data/files?path=/models/config.json` | Uploads the request body. Answers `202` with an upload. |
 | `GET /v1/sandbox-volumes/data/uploads/<id>` | Reads an upload: `pending`, `applied` with its `version`, or `failed` with the reason. |
 
