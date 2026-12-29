@@ -2020,6 +2020,10 @@ test-auth-app: ## Application Auth template and @gregale/auth SDK unit tests (AD
 	  cp -R cmd/gregale/templates/auth "$$scratch/template" && (cd "$$scratch/template" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test) && \
 	  cp -R sdk/auth "$$scratch/sdk" && rm -rf "$$scratch/sdk/dist" "$$scratch/sdk/node_modules" && (cd "$$scratch/sdk" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test)
 
+.PHONY: test-analytics-browser
+test-analytics-browser: ## @gregale/analytics-browser (ADR-20261220100138 §8) unit tests; needs Node 22+ and npm
+	@cd sdk/analytics-browser && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
 .PHONY: test-agents-sandbox
 test-agents-sandbox: ## @gregale/agents-sandbox (OpenAI Agents SDK backend, ADR-20261027090013 §8) unit tests; needs Node 22+ and npm
 	@cd sdk/agents-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test

@@ -636,6 +636,70 @@ jobs:
           fi
           npm publish
 
+  # @gregale/analytics-browser (Apache-2.0, ADR-20261220100138 §8) publishes
+  # only while PUBLISH_ANALYTICS_BROWSER is 'true'. A published version must
+  # keep exactly the same bytes. See sdk/README-publishing.md.
+  publish-analytics-browser:
+    name: Publish @gregale/analytics-browser
+    if: vars.PUBLISH_ANALYTICS_BROWSER == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: gregale-npm-publish-analytics-browser
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Build and test the SDK
+        working-directory: sdk/analytics-browser
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+      - name: Verify the package contents
+        working-directory: sdk/analytics-browser
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > "$RUNNER_TEMP/analytics-browser-pack.json"
+          node -e '
+            const files = require(process.argv[1])[0].files.map(f => f.path)
+            for (const f of ["dist/index.js", "dist/index.d.ts", "dist/identity.js", "dist/identity.d.ts", "README.md", "LICENSE"]) if (!files.includes(f)) throw new Error("missing " + f)
+            const extra = files.filter(f => f.startsWith("src/") || f.startsWith("test/"))
+            if (extra.length) throw new Error("unexpected " + extra.join(", "))
+          ' "$RUNNER_TEMP/analytics-browser-pack.json"
+
+      - name: Publish unless this version exists
+        working-directory: sdk/analytics-browser
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish @gregale/analytics-browser."
+            exit 1
+          fi
+          version=$(node -p 'require("./package.json").version')
+          npm pack --json > "$RUNNER_TEMP/analytics-browser-release-pack.json"
+          local_integrity=$(node -p 'require(process.argv[1])[0].integrity' "$RUNNER_TEMP/analytics-browser-release-pack.json")
+          if published_integrity=$(npm view "@gregale/analytics-browser@$version" dist.integrity 2>/dev/null); then
+            if [ "$published_integrity" != "$local_integrity" ]; then
+              echo "::error::Published SDK bytes differ. Bump sdk/analytics-browser/package.json before releasing."
+              exit 1
+            fi
+            echo "@gregale/analytics-browser@$version already contains these exact bytes."
+            exit 0
+          fi
+          npm publish
+
   # The Node and Python SDKs (Apache-2.0) publish only while
   # PUBLISH_SDK_NODE / PUBLISH_SDK_PYTHON is 'true'; unset means off. Each job
   # publishes the artifact that scripts/sdk_install_check.py built from the
