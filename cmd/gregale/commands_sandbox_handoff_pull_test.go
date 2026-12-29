@@ -33,7 +33,11 @@ type handedOff struct {
 
 func newHandedOff(t *testing.T) handedOff {
 	t.Helper()
-	f := newHandoffFixture(t)
+	return handOff(t, newHandoffFixture(t))
+}
+
+func handOff(t *testing.T, f handoffFixture) handedOff {
+	t.Helper()
 	sent := handoffPrompt("first") + handoffAnswer + handoffNote("first") + handoffPrompt("fix  the\nlogin")
 	f.writeConversation(t, f.project(), handoffID, sent, 0)
 	if code := f.run("--send-conversation", "--no-open"); code != 0 {
