@@ -40,19 +40,22 @@ type SandboxJobProgress struct {
 	Memory           *api.SandboxJobMemoryUsage `json:"memory,omitempty"`
 	// Steps holds dispatched commands in order, including any active one.
 	// Output bytes live only in Logs, concatenated in the same order.
-	Steps                    []api.SandboxJobStepResult           `json:"steps,omitempty"`
-	Artifacts                []api.SandboxJobArtifact             `json:"artifacts,omitempty"`
-	Cache                    []SandboxJobCacheProgress            `json:"cache,omitempty"`
-	CacheAttempt             int                                  `json:"cache_attempt,omitempty"` // One-based while saving.
-	Secrets                  []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
-	Timeline                 []api.SandboxJobPhase                `json:"timeline,omitempty"`
-	TimeoutSeconds           int                                  `json:"timeout_seconds,omitempty"`
-	Checkout                 *api.SandboxCheckout                 `json:"checkout,omitempty"`
-	Handle                   string                               `json:"handle,omitempty"`
-	Logs                     api.SandboxJobLogs                   `json:"logs,omitempty"`
-	ExitCode                 *int                                 `json:"exit_code,omitempty"`
-	ExitCodeObserved         bool                                 `json:"exit_code_observed,omitempty"`
-	Signal                   int                                  `json:"signal,omitempty"`
+	Steps            []api.SandboxJobStepResult    `json:"steps,omitempty"`
+	Artifacts        []api.SandboxJobArtifact      `json:"artifacts,omitempty"`
+	Cache            []SandboxJobCacheProgress     `json:"cache,omitempty"`
+	CacheAttempt     int                           `json:"cache_attempt,omitempty"` // One-based while saving.
+	Secrets          []api.SandboxJobSecretBinding `json:"secrets,omitempty"`
+	Timeline         []api.SandboxJobPhase         `json:"timeline,omitempty"`
+	TimeoutSeconds   int                           `json:"timeout_seconds,omitempty"`
+	Checkout         *api.SandboxCheckout          `json:"checkout,omitempty"`
+	Handle           string                        `json:"handle,omitempty"`
+	Logs             api.SandboxJobLogs            `json:"logs,omitempty"`
+	ExitCode         *int                          `json:"exit_code,omitempty"`
+	ExitCodeObserved bool                          `json:"exit_code_observed,omitempty"`
+	Signal           int                           `json:"signal,omitempty"`
+	// TimedOut marks a command the guest stopped at its time limit, so the
+	// failure says so instead of naming the signal that stopped it.
+	TimedOut                 bool                                 `json:"timed_out,omitempty"`
 	Archive                  *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
 	ArchiveAttemptSnapshotID string                               `json:"archive_attempt_snapshot_id,omitempty"`
 	ArchiveAttemptDeadline   *time.Time                           `json:"archive_attempt_deadline,omitempty"`
