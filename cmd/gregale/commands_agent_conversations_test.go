@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -106,6 +107,7 @@ func TestAgentConversationCommands(t *testing.T) {
 		"DELETE /v1/agent-conversations/c1":        {``},
 		"POST /v1/agent-conversations/c1/tokens":   {`{"token":"gcv_x","max_messages":5,"allowed_origins":["https://a.example"]}`},
 		"DELETE /v1/agent-conversations/c1/tokens": {``},
+		"PATCH /v1/agent-conversations/c1":         {`{"id":"c1","agent":"support","agent_version":2,"state":"idle","ai_budget_millicents":250000,"ai_spent_millicents":1234}`},
 	})
 	for _, tc := range []struct {
 		args  []string
@@ -124,6 +126,16 @@ func TestAgentConversationCommands(t *testing.T) {
 		{args: []string{"token-create", "c1", "--origin", "https://a.example", "--ttl", "10m", "--max-messages", "5"}, print: "gcv_x\n",
 			call: `POST /v1/agent-conversations/c1/tokens {"allowed_origins":["https://a.example"],"ttl_seconds":600,"max_messages":5}`},
 		{args: []string{"token-revoke", "c1"}, call: "DELETE /v1/agent-conversations/c1/tokens"},
+		{args: []string{"token-create", "c1", "--origin", "https://a.example", "--files"},
+			call: `POST /v1/agent-conversations/c1/tokens {"allowed_origins":["https://a.example"],"files":true}`},
+		{args: []string{"start", "support", "--budget", "2.5"}, call: `POST /v1/agents/support/conversations {"ai_budget_millicents":250000}`},
+		{args: []string{"budget", "c1", "2.5"}, call: `PATCH /v1/agent-conversations/c1 {"ai_budget_millicents":250000}`, print: "Model calls $0.0123 of $2.5000"},
+		{args: []string{"budget", "c1", "none"}, call: `PATCH /v1/agent-conversations/c1 {"ai_budget_millicents":0}`},
+		{args: []string{"budget", "c1", "0"}, code: 1},
+		{args: []string{"budget", "c1", "x"}, code: 1},
+		{args: []string{"start", "support", "--file", "x"}, code: 1},
+		{args: []string{"send", "c1", "hi", "--file", "/does/not/exist"}, code: 1},
+		{args: []string{"file-get", "c1", "x", "a"}, code: 1},
 		{args: []string{"send", "c1"}, code: 1},
 		{args: []string{"send", "c1", " "}, code: 1},
 		{args: []string{"token-create", "c1"}, code: 1},
@@ -296,5 +308,48 @@ func TestAgentApprovalAnswerForAnotherCall(t *testing.T) {
 		if len(*calls) != want {
 			t.Fatalf("answer %d: calls %v", i+1, *calls)
 		}
+	}
+}
+
+// adr: 20261224213000 — amendment 6: files go up before their message, a new
+// conversation starts without it, and a download never leaves its folder.
+func TestAgentConversationFileCommands(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("a b.txt", []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const reply = `{"seq":2,"role":"assistant","state":"done","content":"ok","reply_to":1,"files":[{"name":"out/r.csv","size":3}]}`
+	out, calls := conversationAPI(t, map[string][]string{
+		"POST /v1/agents/support/conversations":                     {`{"id":"c1","agent":"support"}`},
+		"POST /v1/agent-conversations/c1/files":                     {`{"id":"f1","name":"a b.txt","size":5}`},
+		"POST " + conversationMessages:                              {`{"seq":1,"role":"user","state":"queued"}`},
+		"GET /v1/agent-conversations/c1/stream":                     {sse("message", 2, reply)},
+		"GET /v1/agent-conversations/c1/messages/2/files/out/r.csv": {"1,2"},
+	})
+	if code := cmdAgentConversations([]string{"start", "support", "hi", "--file", "a b.txt"}); code != 0 {
+		t.Fatalf("start: exit %d", code)
+	}
+	want := []string{"POST /v1/agents/support/conversations {}", "POST /v1/agent-conversations/c1/files?name=a+b.txt hello",
+		"POST " + conversationMessages + ` {"content":"hi","files":["f1"]}`}
+	if len(*calls) < 3 || strings.Join((*calls)[:3], "\n") != strings.Join(want, "\n") {
+		t.Errorf("calls:\n%s", strings.Join(*calls, "\n"))
+	}
+	get := []string{"file-get", "c1", "2", "out/r.csv"}
+	if code := cmdAgentConversations(get); code != 0 {
+		t.Fatalf("file get: exit %d", code)
+	}
+	if got, err := os.ReadFile("r.csv"); err != nil || string(got) != "1,2" {
+		t.Errorf("saved %q %v", got, err)
+	}
+	if code := cmdAgentConversations(get); code != 1 {
+		t.Errorf("a file that exists was replaced: exit %d", code)
+	}
+	out.Reset()
+	if code := cmdAgentConversations(append(get, "--output", "-")); code != 0 || out.String() != "1,2" {
+		t.Errorf("exit %d, printed %q", code, out)
+	}
+	if code := cmdAgentConversations([]string{"send", "c1", "hi", "--file", "a b.txt", "--file", "./a b.txt"}); code != 1 {
+		t.Error("two files of one name were sent")
 	}
 }

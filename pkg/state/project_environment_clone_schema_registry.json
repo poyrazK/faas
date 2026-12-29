@@ -27990,6 +27990,7 @@
       "account_id",
       "agent_id",
       "agent_version",
+      "ai_budget_millicents",
       "checkout_commit",
       "checkout_installation_id",
       "checkout_repository",
@@ -28046,9 +28047,25 @@
       "conversation_id",
       "created_at",
       "expires_at",
+      "files",
       "id",
       "messages_left",
       "token_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_files",
+    "columns": [
+      "account_id",
+      "bytes",
+      "conversation_id",
+      "created_at",
+      "id",
+      "message_seq",
+      "name",
+      "object_key",
+      "sha256"
     ],
     "kind": "operational"
   },

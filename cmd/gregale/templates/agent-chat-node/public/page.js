@@ -15,6 +15,7 @@ async function getAccess(renew, path = "/chat/token") {
     const kept = JSON.parse(sessionStorage.getItem(stored) ?? "null");
     if (kept && Date.parse(kept.expires_at) - Date.now() > 60_000) {
       current = kept.chat;
+      $("attach").hidden = !kept.files;
       return kept;
     }
   }
@@ -28,6 +29,7 @@ async function getAccess(renew, path = "/chat/token") {
     throw new Error("This chat has ended, and a new one has started.");
   }
   current = body.chat;
+  $("attach").hidden = !body.files;
   return body;
 }
 
@@ -50,6 +52,7 @@ function render() {
   const unanswered = new Set(chat.unanswered());
   for (const m of chat.messages.values()) {
     if (m.content.trim()) rows.push(bubble(m.role === "user" ? "user" : "agent", m.content));
+    if (m.files) rows.push(fileList(m));
     if (m.question) rows.push(bubble("agent", m.question.text));
     if (m.role === "assistant" && m.state !== "done") rows.push(bubble("problem", m.state === "cancelled" ? ends.cancelled : errors[m.error_code] ?? errors.failed));
     else if (unanswered.has(m) && ends[m.state]) rows.push(bubble("problem", ends[m.state]));
@@ -70,6 +73,34 @@ function doing() {
   return activities[chat.activity] ?? (chat.draft ? "" : "Thinking…");
 }
 
+// fileList has a button for each file of a message, which downloads it.
+function fileList(m) {
+  const row = document.createElement("div");
+  row.className = `files ${m.role === "user" ? "user" : ""}`;
+  for (const { name } of m.files) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = name;
+    button.addEventListener("click", () => download(m.seq, name).catch((err) => { $("status").textContent = err.message; }));
+    row.append(button);
+  }
+  return row;
+}
+
+// The token goes in a header, so a plain link cannot fetch the file.
+async function download(seq, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await chat.file(seq, name));
+  link.download = name.split("/").at(-1);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+const picked = () => [...$("files").files];
+function showPicked() {
+  $("picked").textContent = picked().map((f) => f.name).join(", ");
+}
+
 // answers are buttons that send one of the agent's choices. The visitor may
 // still write something else.
 function answers(choices) {
@@ -86,11 +117,12 @@ function answers(choices) {
 }
 
 // send returns whether the message was sent.
-async function send(text) {
+async function send(text, files) {
   if ($("send").disabled) return false;
   $("send").disabled = true;
   try {
-    await chat.send(text);
+    if (files?.length) $("status").textContent = "Sending your files…";
+    await chat.send(text, files);
     return true;
   } catch (err) {
     $("status").textContent = err.message;
@@ -112,7 +144,10 @@ function open() {
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
-  if (text && await send(text)) $("input").value = ""; // else it stays, to send again
+  if (text && await send(text, picked())) { // else it stays, to send again
+    $("input").value = $("files").value = "";
+    showPicked();
+  }
 });
 $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -120,6 +155,8 @@ $("input").addEventListener("keydown", (e) => {
     $("form").requestSubmit();
   }
 });
+$("attach").addEventListener("click", () => $("files").click());
+$("files").addEventListener("change", showPicked);
 $("stop").addEventListener("click", () => {
   chat.stop().catch((err) => { $("status").textContent = err.message; });
 });

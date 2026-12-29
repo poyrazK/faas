@@ -74,11 +74,17 @@ func conversationRequest(in api.CreateAgentConversationRequest) (agentstore.NewC
 		return agentstore.NewConversation{}, prob
 	}
 	n := agentstore.NewConversation{Version: a.Version, TenantID: a.TenantID, Inputs: a.Inputs, Checkout: a.Checkout, DedupeKey: a.DedupeKey,
-		Untrusted: a.InputUntrusted}
+		Untrusted: a.InputUntrusted, BudgetMillicents: in.AIBudgetMillicents}
+	if prob := budgetProblem(in.AIBudgetMillicents); prob != nil {
+		return n, prob
+	}
 	if in.Message != nil {
 		m, prob := messageRequest(*in.Message)
 		if prob != nil {
 			return n, prob
+		}
+		if len(m.Files) > 0 {
+			return n, filesRefused(http.StatusUnprocessableEntity, "files are uploaded to a conversation: start it without a message, upload them, then send the message")
 		}
 		n.Message = &m
 	}
@@ -95,7 +101,7 @@ func messageRequest(in api.SendAgentMessageRequest) (agentstore.NewMessage, *api
 	if in.DedupeKey != "" && !dedupeKey.MatchString(in.DedupeKey) {
 		return agentstore.NewMessage{}, api.ErrValidation(fmt.Sprintf("dedupe_key must be 1-%d printable ASCII characters without spaces", api.AgentRunDedupeKeyMaxLen))
 	}
-	return agentstore.NewMessage{Content: in.Content, DedupeKey: in.DedupeKey}, nil
+	return agentstore.NewMessage{Content: in.Content, DedupeKey: in.DedupeKey, Files: in.Files}, messageFileIDs(in.Files)
 }
 
 // SendConversationMessage handles POST /v1/agent-conversations/{id}/messages.
@@ -232,6 +238,7 @@ func messageCursor(r *http.Request) (int64, *api.Problem) {
 func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 	out := api.AgentConversation{ID: c.ID, Agent: c.AgentName, AgentID: c.AgentID, AgentVersion: c.AgentVersion, Tenant: c.TenantID,
 		State: api.AgentConversationIdle, RunID: c.RunID, QueuedMessages: c.Queued, MessageCount: c.Messages, CreatedAt: c.CreatedAt,
+		AIBudgetMillicents: c.BudgetMillicents, AISpentMillicents: c.SpentMillicents,
 		ExpiresAt: c.ExpiresAt}
 	if c.RunID != "" || c.Queued > 0 {
 		out.State = api.AgentConversationWorking
@@ -250,7 +257,7 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 
 func messageJSON(m agentstore.Message) api.AgentConversationMessage {
 	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated,
-		ReplyTo: m.ReplyTo, RunID: m.RunID, Question: m.Question, CreatedAt: m.CreatedAt}
+		ReplyTo: m.ReplyTo, RunID: m.RunID, Files: filesJSON(m.Files), Question: m.Question, CreatedAt: m.CreatedAt}
 	switch {
 	case m.ErrorCode != "" && m.ErrorCode != agentstore.StateCancelled:
 		out.Error = &api.AgentRunOutcome{Code: m.ErrorCode, Message: refusedMessages[m.ErrorCode]}
@@ -266,18 +273,19 @@ func messageJSON(m agentstore.Message) api.AgentConversationMessage {
 
 // refusedMessages explain why a waiting message got no turn.
 var refusedMessages = map[string]string{
-	"limit_reached":          "the account reached an agent run limit of its plan before the message's turn came",
-	"spend_cap_reached":      "the account reached its monthly spend cap before the message's turn came",
-	"agent_not_found":        "the agent was deleted before the message's turn came",
-	"offer_unavailable":      "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",
-	"tenant_inactive":        "the tenant was suspended before the message's turn came",
-	"customer_limit_reached": "the tenant reached one of its limits before the message's turn came",
-	"connection_required":    "the tenant has not connected an account the agent works on",
-	"spend_held":             "the tenant reached its spend cap or has an overdue invoice",
-	"payment_required":       "the tenant used its free runs and has no saved card or approval",
-	"starts_paused":          "the tenant's new runs are paused",
-	"files_missing":          "the files the tenant sent are gone",
-	"checkout_unavailable":   "the GitHub installation of the conversation's repository is gone",
+	"limit_reached":               "the account reached an agent run limit of its plan before the message's turn came",
+	"conversation_budget_reached": "the conversation spent its model budget before the message's turn came",
+	"spend_cap_reached":           "the account reached its monthly spend cap before the message's turn came",
+	"agent_not_found":             "the agent was deleted before the message's turn came",
+	"offer_unavailable":           "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",
+	"tenant_inactive":             "the tenant was suspended before the message's turn came",
+	"customer_limit_reached":      "the tenant reached one of its limits before the message's turn came",
+	"connection_required":         "the tenant has not connected an account the agent works on",
+	"spend_held":                  "the tenant reached its spend cap or has an overdue invoice",
+	"payment_required":            "the tenant used its free runs and has no saved card or approval",
+	"starts_paused":               "the tenant's new runs are paused",
+	"files_missing":               "the files the tenant sent are gone",
+	"checkout_unavailable":        "the GitHub installation of the conversation's repository is gone",
 }
 
 // conversationStore is the store, or one that has no conversations.
@@ -322,7 +330,17 @@ func conversationProblem(err error) *api.Problem {
 			fmt.Sprintf("the account has no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
 	case errors.Is(err, agentstore.ErrCustomerConversation):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Customer's conversation",
-			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send one")
+			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send messages and files, and it takes no budget")
+	case errors.Is(err, agentstore.ErrConversationBudget):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationBudgetReached, "Conversation budget spent",
+			"what is left of this conversation's ai_budget_millicents does not fit another model call; raise it, or start another conversation")
+	case errors.Is(err, agentstore.ErrConversationFileNotFound):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentConversationFileNotFound, "File not found",
+			fmt.Sprintf("each file must have been uploaded to this conversation in the last %d minutes and not been sent yet", api.AgentConversationFileUnsentTTLSec/60))
+	case errors.Is(err, agentstore.ErrConversationFilesTooLarge):
+		return filesRefused(http.StatusUnprocessableEntity, fmt.Sprintf("the files of a message may hold at most %d MiB together", api.AgentConversationTurnFileBytesMax>>20))
+	case errors.Is(err, agentstore.ErrConversationFileNames):
+		return filesRefused(http.StatusUnprocessableEntity, "each file of a message needs its own name")
 	case errors.Is(err, agentstore.ErrConversationFull):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
 			fmt.Sprintf("a conversation holds at most %d messages, replies included, or as many as the agent's offer covers with one price; start another", api.AgentConversationMessagesMax))

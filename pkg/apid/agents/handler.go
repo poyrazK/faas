@@ -86,6 +86,10 @@ type Handler struct {
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
 	ConversationsEnabled func(acct state.Account) bool
+	// ConversationFiles records the files users send, while
+	// ConversationFilesEnabled (conversation_files.go).
+	ConversationFiles        ConversationFileStore
+	ConversationFilesEnabled func(acct state.Account) bool
 	// ConversationTokens holds the browser tokens of conversations (chat.go).
 	ConversationTokens ConversationTokenStore
 	// ChatAccount returns the account a browser token acts for, or

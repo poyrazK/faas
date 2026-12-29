@@ -1,4 +1,4 @@
--- filename: 20261229090000100_agent_tool_rules.sql
+-- filename: 20261229101647100_agent_tool_rules.sql
 -- migration-compat: expand
 
 -- +goose Up

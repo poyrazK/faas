@@ -9,15 +9,16 @@ export class Gregale {
 
   // startConversation starts an empty conversation. Its messages come from
   // visitors, so the agent's sensitive tools wait for your approval.
-  async startConversation(agent) {
-    const made = await this.#call("POST", `/v1/agents/${encodeURIComponent(agent)}/conversations`, { input_untrusted: true });
+  // budgetUSD, when set, is all that its model calls may cost.
+  async startConversation(agent, budgetUSD) {
+    const made = await this.#call("POST", `/v1/agents/${encodeURIComponent(agent)}/conversations`, { input_untrusted: true, ...(budgetUSD > 0 && { ai_budget_millicents: Math.round(budgetUSD * 100_000) }) });
     return made.id;
   }
 
   // createToken lets a page talk in this conversation, and do nothing else.
-  createToken(id, { origin, maxMessages, ttlSeconds }) {
+  createToken(id, { origin, maxMessages, ttlSeconds, files }) {
     return this.#call("POST", `/v1/agent-conversations/${encodeURIComponent(id)}/tokens`,
-      { allowed_origins: [origin], max_messages: maxMessages, ttl_seconds: ttlSeconds });
+      { allowed_origins: [origin], max_messages: maxMessages, ttl_seconds: ttlSeconds, ...(files && { files }) });
   }
 
   deleteConversation(id) {
