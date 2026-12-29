@@ -3874,6 +3874,9 @@ func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader)
 	return sandboxExtraCredentials(npm, models, file, stdin)
 }
 
+// SandboxPausedRetentionFlag exposes sandboxPausedRetentionFlag (ADR-20261227171500).
+func SandboxPausedRetentionFlag(raw string) (int64, error) { return sandboxPausedRetentionFlag(raw) }
+
 // SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
 func SandboxNameProblem(name string, getOrCreate bool, count int) string {
 	return sandboxNameProblem(name, getOrCreate, count)
@@ -3963,6 +3966,6 @@ func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffR
 
 // RunningSandboxHandoffTerminal answers whether attach would reconnect.
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
-	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, 0)
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
 }

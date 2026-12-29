@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ const (
 	desktopRunAnswerModel = "claude-e2e-answer"
 	desktopRunSlowModel   = "claude-e2e-slow"
 	desktopRunHelpModel   = "claude-e2e-help"
+	desktopRunFilesModel  = "claude-e2e-files"
 	desktopRunOpenAIModel = "gpt-e2e-desktop"
 	// desktopRunFile is where the scripted model's typed commands write.
 	desktopRunFile = "/tmp/e2e-desktop-run"
@@ -49,6 +51,8 @@ const (
 //     (amendment 3)
 //   - a run without a session opens a desktop of its own, which closes when
 //     the run ends (amendment 7)
+//   - a file such a run saves outlives its desktop: --output-dir and
+//     'runs download' save it (amendment 8)
 //
 // With GREGALE_E2E_DESKTOP_RUN_INTEGRATION, an Anthropic or OpenAI
 // integration of the account with a real key, real_model also has
@@ -79,6 +83,7 @@ func TestSandboxDesktopRuns(t *testing.T) {
 	s.check("openai_run", j.openAIRun)
 	s.check("list", j.list)
 	s.check("one_call_run", j.oneCallRun)
+	s.check("one_call_run_files", j.oneCallRunFiles)
 	s.check("real_model", j.realModel)
 }
 
@@ -485,6 +490,59 @@ func (j *desktopRunsJourney) oneCallRun(t *testing.T) {
 	after := desktopRunFrom(t, j.tg.ok(t, time.Minute, "sandbox", "desktop", "runs", "get", run.SandboxID, run.ID))
 	if after.State != "succeeded" || after.Answer != run.Answer {
 		t.Errorf("after the close the run is %s with %q", after.State, after.Answer)
+	}
+}
+
+// oneCallRunFiles has a run save a file in its output folder and gets it
+// with the answer, and again once the desktop is gone.
+func (j *desktopRunsJourney) oneCallRunFiles(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "with-the-run")
+	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", "--goal", "Play the script for "+j.marker+".",
+		"--integration", j.integration, "--model", desktopRunFilesModel, "--network", "none", "--label", "e2ej="+j.label, "--output-dir", first)
+	if res.exit != 0 && strings.Contains(string(res.stderr), "output-dir") {
+		t.Skip("this release's CLI saves no run files")
+	}
+	var run struct {
+		ID        string `json:"id"`
+		SandboxID string `json:"sandbox_id"`
+		State     string `json:"state"`
+		Answer    string `json:"answer"`
+		Files     []struct {
+			Name string `json:"name"`
+			Size int64  `json:"size"`
+			URL  string `json:"url"`
+		} `json:"files"`
+		FilesError    string `json:"files_error"`
+		FilesExpireAt string `json:"files_expire_at"`
+	}
+	if err := json.Unmarshal(res.stdout, &run); err != nil || run.SandboxID == "" {
+		t.Fatalf("the run printed no session (exit %d, %v): %s", res.exit, err, res.problem())
+	}
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+run.SandboxID, nil, j.key) })
+	if strings.Contains(run.Answer, "files=off") {
+		t.Skip("run files are switched off here")
+	}
+	const name = "q4/leads.csv"
+	want := j.marker + "\n"
+	if res.exit != 0 || run.State != "succeeded" || len(run.Files) != 1 || run.Files[0].Name != name || run.Files[0].Size != int64(len(want)) ||
+		run.FilesExpireAt == "" {
+		t.Fatalf("the run ended %s with %q, files %+v (%s) and exit %d: %s", run.State, run.Answer, run.Files, run.FilesError, res.exit, res.problem())
+	}
+	if got, err := os.ReadFile(filepath.Join(first, filepath.FromSlash(name))); err != nil || string(got) != want {
+		t.Errorf("--output-dir saved %q, %v", got, err)
+	}
+	eventually(t, "the run's desktop closing", 2*time.Minute, time.Second, func() (bool, string) {
+		v := j.view(t, run.SandboxID)
+		return v.State == "closed", v.State
+	})
+	later := filepath.Join(dir, "later")
+	j.tg.ok(t, time.Minute, "sandbox", "desktop", "runs", "download", run.SandboxID, run.ID, "--output-dir", later)
+	if got, err := os.ReadFile(filepath.Join(later, filepath.FromSlash(name))); err != nil || string(got) != want {
+		t.Errorf("runs download saved %q, %v", got, err)
+	}
+	if res := j.tg.apiCall(http.MethodGet, run.Files[0].URL, nil, ""); res.err == nil && res.status == http.StatusOK {
+		t.Error("the file was served without a key")
 	}
 }
 

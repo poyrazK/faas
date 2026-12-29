@@ -141,3 +141,29 @@ func TestPolicyCallerTools(t *testing.T) {
 		t.Error("the declared policy changed")
 	}
 }
+
+// adr: 20261228090000 — nobody decides in a test run, so its calls never
+// wait: rules that refuse stay, those that ask go for a tool the case allows,
+// and the policy is marked so that the gateway refuses the rest.
+func TestPolicyToolRules(t *testing.T) {
+	when := []api.AgentToolCondition{{Argument: "amount", Op: api.AgentToolOpMoreThan, Value: []byte("50")}}
+	declared := &api.AgentCapabilityPolicy{
+		CallerTools: []api.AgentCallerTool{{Name: "refund"}, {Name: "find", ReadOnly: true, Trusted: true}},
+		Rules: []api.AgentToolRule{{Tool: "refund", When: when, Mode: api.AgentCapabilityDeny},
+			{Tool: "refund", When: when, Mode: api.AgentCapabilityApprove}, {Tool: "find", When: when, Mode: api.AgentCapabilityApprove}},
+		Limits: []api.AgentToolLimit{{Tool: "refund", Calls: 1}, {Tool: "find", Calls: 9, Over: api.AgentCapabilityApprove}}}
+	reads := Policy(declared, nil)
+	if len(reads.Rules) != 1 || reads.Rules[0].Tool != "find" || len(reads.Limits) != 1 || reads.Limits[0].Tool != "find" || !reads.Unattended {
+		t.Fatalf("reads only: %+v", reads)
+	}
+	acts := Policy(declared, []string{"refund"})
+	if len(acts.Rules) != 2 || acts.Rules[0].Mode != api.AgentCapabilityDeny || acts.Rules[1].Tool != "find" || len(acts.Limits) != 2 || !acts.Unattended {
+		t.Fatalf("with refund: %+v", acts)
+	}
+	if len(declared.Rules) != 3 || len(declared.Limits) != 2 || declared.Unattended {
+		t.Fatal("the declared policy changed")
+	}
+	if Policy(&api.AgentCapabilityPolicy{CallerTools: declared.CallerTools}, nil).Unattended {
+		t.Fatal("a policy without rules is marked")
+	}
+}

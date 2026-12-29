@@ -641,7 +641,13 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-volumes/{id}/versions":  true,
 	"PATCH /v1/sandbox-volumes/{id}":          true,
 	"DELETE /v1/sandbox-volumes/{id}":         true,
-	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261228053000, dark behind FAAS_SANDBOX_VOLUME_FILES.
+	"POST /v1/sandbox-volumes/{id}/rollback":           true,
+	"GET /v1/sandbox-volumes/{id}/files:list":          true,
+	"GET /v1/sandbox-volumes/{id}/files":               true,
+	"PUT /v1/sandbox-volumes/{id}/files":               true,
+	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,
 	"GET /v1/sandbox-tools":                             true,
@@ -728,6 +734,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -787,6 +794,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"PUT /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
@@ -871,12 +881,35 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-chat":                                                  true,
 	"GET /v1/agent-chat/messages":                                         true,
 	"POST /v1/agent-chat/messages":                                        true,
+	"PATCH /v1/agent-conversations/{id}":                                  true,
+	"POST /v1/agent-conversations/{id}/files":                             true,
+	"GET /v1/agent-conversations/{id}/messages/{seq}/files/{name...}":     true,
+	"POST /v1/agent-chat/files":                                           true,
+	"GET /v1/agent-chat/messages/{seq}/files/{name...}":                   true,
+	"OPTIONS /v1/agent-chat/files":                                        true,
+	"OPTIONS /v1/agent-chat/messages/{seq}/files/{name...}":               true,
 	"GET /v1/agent-chat/stream":                                           true,
 	"POST /v1/agent-chat/stop":                                            true,
 	"OPTIONS /v1/agent-chat":                                              true,
 	"OPTIONS /v1/agent-chat/messages":                                     true,
 	"OPTIONS /v1/agent-chat/stream":                                       true,
 	"OPTIONS /v1/agent-chat/stop":                                         true,
+	"GET /v1/agent-runs/{id}/scores":                                      true,
+	"PUT /v1/agent-runs/{id}/scores/{name}":                               true,
+	"DELETE /v1/agent-runs/{id}/scores/{name}":                            true,
+	"POST /v1/agent-runs/{id}/score-tokens":                               true,
+	"DELETE /v1/agent-runs/{id}/score-tokens":                             true,
+	"GET /v1/agent-score":                                                 true,
+	"PUT /v1/agent-score":                                                 true,
+	"OPTIONS /v1/agent-score":                                             true,
+	"POST /v1/agent-traces/v1/traces":                                     true,
+	"GET /v1/agent-traces":                                                true,
+	"GET /v1/agent-traces/{trace}":                                        true,
+	"GET /v1/agent-traces/{trace}/spans/{span}/content":                   true,
+	"DELETE /v1/agent-traces/{trace}":                                     true,
+	"GET /v1/agent-trace-stats":                                           true,
+	"GET /v1/agent-trace-settings":                                        true,
+	"PATCH /v1/agent-trace-settings":                                      true,
 	"GET /v1/agent-telemetry":                                             true,
 	"POST /v1/agent-telemetry":                                            true,
 	"PATCH /v1/agent-telemetry/{name}":                                    true,

@@ -50,6 +50,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		// template: it only needs the new prompt (ADR-20261223080000).
 		command, prompt, resumed = preset.Continue, *claim.Prompt, true
 	}
+	filesNote := conversationFilesNote(claim)
+	if !presetCommand {
+		prompt, filesNote = withFilesNote(prompt, filesNote), ""
+	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
 	}
@@ -77,6 +81,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	command = wireCommand(claim, env, command, preset, presetCommand)
 	var notes []string
+	if filesNote != "" {
+		notes = append(notes, filesNote)
+	}
 	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
 		notes = append(notes, agentharness.RepositoryNote)
 	}
@@ -200,11 +207,14 @@ func capabilityEnv(env map[string]string, claim agentstore.Claim) {
 
 // aiBudget is the run's model spend cap: the version's, or the plan's
 // default (ADR-20261027090010 Limits). A run for a mission task gets at most
-// what its mission has left (ADR-20261225073835 §5).
+// what its mission has left (ADR-20261225073835 §5), and a turn what its
+// conversation has left (ADR-20261224213000 amendment 6).
 func aiBudget(claim agentstore.Claim) int64 {
 	budget := ownAIBudget(claim)
-	if left := claim.MissionBudgetMillicents; left > 0 && left < budget {
-		return left
+	for _, left := range []int64{claim.MissionBudgetMillicents, claim.ConversationBudgetMillicents} {
+		if left > 0 && left < budget {
+			budget = left
+		}
 	}
 	return budget
 }

@@ -28,6 +28,9 @@ type Span struct {
 	Failed  bool
 	Message string
 	Attrs   []Attr
+	// LinkTraceID and LinkSpanID name a span of another trace that caused
+	// this one.
+	LinkTraceID, LinkSpanID string
 }
 
 // Attr is a span attribute; Value is a string, an int64 or a bool.
@@ -45,6 +48,10 @@ func TraceID(runID string) string {
 	}
 	return hex.EncodeToString(id[:])
 }
+
+// CallSpanID is the span of a call to one of Gregale's tools, by the call's ID
+// on the timeline.
+func CallSpanID(runID, callID string) string { return spanID(runID, "call:"+callID) }
 
 // spanID names a step of a run. The same step always has the same ID, so
 // exporting a run twice gives the same spans.
@@ -70,6 +77,7 @@ type eventData struct {
 	CostMillicents    int64  `json:"cost_millicents"`
 	Cached            bool   `json:"cached"`
 	Thread            string `json:"thread"`
+	Repeats           int64  `json:"repeats"`
 	ToolCalls         []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -95,6 +103,8 @@ type builder struct {
 	// approvals the open approvals, each by its ID.
 	tools, calls, approvals map[string]openStep
 	contents                map[int64]Content
+	// looped counts the run's loop_detected events; the first is on the root.
+	looped int
 }
 
 // Content is what a step read and wrote, as the timeline recorded it: redacted
@@ -153,6 +163,9 @@ func (b *builder) rootSpan(events []api.AgentRunEvent) Span {
 	if !s.Failed {
 		s.Message = ""
 	}
+	if run.Caller != nil {
+		s.LinkTraceID, s.LinkSpanID = run.Caller.TraceID, run.Caller.SpanID
+	}
 	if run.Usage != nil {
 		s.Attrs = append(s.Attrs, Attr{"gregale.ai.cost_millicents", run.Usage.ModelSpendMillicents})
 	}
@@ -174,6 +187,11 @@ func (b *builder) add(e api.AgentRunEvent, d eventData) {
 		}
 	case api.AgentRunEventToolRefused:
 		b.tool("event:"+itoa(e.Seq), d.CallID, openStep{name: d.Tool, parent: b.root, start: e.At}, e.At, true, "refused: "+d.Reason)
+	case api.AgentRunEventLoopDetected:
+		if b.looped == 0 {
+			b.spans[0].Attrs = append(b.spans[0].Attrs, Attr{"gregale.agent_run.loop.tool", d.Tool}, Attr{"gregale.agent_run.loop.repeats", d.Repeats})
+		}
+		b.looped++
 	case api.AgentRunEventApprovalRequested:
 		b.approvals[d.ApprovalID] = openStep{name: d.Tool, parent: b.root, start: e.At}
 	case api.AgentRunEventApprovalClosed:

@@ -36,7 +36,7 @@ func TestAgentScheduleMissed(t *testing.T) {
 			s.ActiveRunTimes = []time.Time{agentClock("10:00").Add(4 * time.Second)}
 		}, 1},
 		{"an unknown version gets the longest timeout", agentClock("12:00"), func(s *state.AgentSchedule) { s.Timeout = 0 },
-			int(5 - time.Duration(api.AgentRunTimeoutMaxSec[len(api.AgentRunTimeoutMaxSec)-1])*time.Second/time.Hour)},
+			max(0, int(5-time.Duration(api.AgentRunTimeoutMaxSec[len(api.AgentRunTimeoutMaxSec)-1])*time.Second/time.Hour))},
 		{"the count stops", agentClock("12:00"), func(s *state.AgentSchedule) {
 			s.Schedule, s.Since = "* * * * *", agentClock("12:00").AddDate(0, 0, -7)
 		}, api.CronMissedRunsMax},

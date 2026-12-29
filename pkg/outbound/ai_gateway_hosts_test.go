@@ -421,7 +421,10 @@ func TestAIGatewayHostLoss(t *testing.T) {
 		if review.OpenCalls != 0 || lostCalls != hostLossStreams || charged != hostLossStreams || review.Rollout.State != "running" {
 			t.Errorf("%d open calls, %d closed as lost with %d charges, canary %s", review.OpenCalls, lostCalls, charged, review.Rollout.State)
 		}
-		// Their spend is only an upper bound, which no promotion may rest on.
+		// Every measured task lost its host, too many to leave out.
+		if review.LostCandidate != hostLossStreams || review.LostControl != 0 {
+			t.Errorf("the review shows %d control and %d candidate tasks as lost", review.LostControl, review.LostCandidate)
+		}
 		if reasons := review.Report.Recommendation.Reasons; slices.Contains(reasons, "unsettled_calls") || !slices.Contains(reasons, "incomplete_spend") {
 			t.Errorf("review reasons %v", reasons)
 		}

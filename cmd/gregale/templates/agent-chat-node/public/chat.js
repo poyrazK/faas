@@ -1,3 +1,7 @@
+// What one message may carry; the API refuses more.
+const MAX_FILES = 5;
+const MAX_BYTES = 10 << 20;
+
 // Chat follows one conversation and sends to it. It knows no page: it calls
 // changed() when there is something new to show, so you can use it with any
 // framework.
@@ -9,6 +13,7 @@ export class Chat {
   waitingFor = ""; // "approval" while a call waits for your team's decision
   online = false;
   #access = null;
+  #uploaded = new WeakMap(); // file ID by File, until a message takes it
   #last = 0; // the newest message seen: a stream goes on after it
   #closed = new AbortController();
 
@@ -48,10 +53,25 @@ export class Chat {
     this.#closed.abort();
   }
 
-  // send resolves once the message is saved. The same dedupe key on a retry
-  // keeps a lost answer from sending it twice.
-  async send(content) {
-    const body = { content, dedupe_key: crypto.randomUUID() };
+  // send uploads the files (File objects) and resolves once the message is
+  // saved. A file that is up already is not uploaded again when the message
+  // is sent again. The same dedupe key on a retry keeps a lost answer from
+  // sending it twice.
+  async send(content, files = []) {
+    checkFiles(files);
+    const ids = [];
+    for (const file of files) {
+      if (this.#uploaded.has(file)) {
+        ids.push(this.#uploaded.get(file));
+        continue;
+      }
+      const res = await this.#call("POST", `/files?name=${encodeURIComponent(file.name)}`, file);
+      if (!res.ok) throw await problem(res);
+      const { id } = await res.json();
+      this.#uploaded.set(file, id);
+      ids.push(id);
+    }
+    const body = { content, dedupe_key: crypto.randomUUID(), ...(ids.length && { files: ids }) };
     let res;
     try {
       res = await this.#call("POST", "/messages", body);
@@ -59,11 +79,24 @@ export class Chat {
       await this.wait(1000);
       res = await this.#call("POST", "/messages", body);
     }
-    if (!res.ok) throw await problem(res);
+    if (!res.ok) {
+      const refused = await problem(res);
+      // They are too old, or went with a message whose answer was lost.
+      if (refused.code === "agent_conversation_file_not_found") for (const file of files) this.#uploaded.delete(file);
+      throw refused;
+    }
+    for (const file of files) this.#uploaded.delete(file); // a message takes a file once
     const sent = await res.json();
     // The stream may have been faster, and know more.
     if (!this.messages.has(sent.seq)) this.#put(sent);
     this.changed();
+  }
+
+  // file resolves to the contents of a message's file, as a Blob.
+  async file(seq, name) {
+    const res = await this.#call("GET", `/messages/${seq}/files/${name.split("/").map(encodeURIComponent).join("/")}`);
+    if (!res.ok) throw await problem(res);
+    return res.blob();
   }
 
   async stop() {
@@ -118,16 +151,26 @@ export class Chat {
     this.messages = new Map([...this.messages].sort(([a], [b]) => a - b));
   }
 
+  // body is a Blob to upload, or a value to send as JSON.
   async #call(method, path, body, signal) {
+    const upload = body instanceof Blob;
     for (let renewed = false; ; renewed = true) {
       this.#access ??= await this.getAccess(renewed);
       const { api_url, token } = this.#access;
-      const res = await this.fetch(`${api_url}/v1/agent-chat${path}`, { method, signal, body: body && JSON.stringify(body),
-        headers: { authorization: `Bearer ${token}`, ...(body && { "content-type": "application/json" }) } });
+      const res = await this.fetch(`${api_url}/v1/agent-chat${path}`, { method, signal, body: upload ? body : body && JSON.stringify(body),
+        headers: { authorization: `Bearer ${token}`, ...(body && { "content-type": upload ? "application/octet-stream" : "application/json" }) } });
       if (res.status !== 401 || renewed) return res;
       if (this.#access?.token === token) this.#access = null;
     }
   }
+}
+
+// checkFiles refuses what the API would, before anything is uploaded.
+function checkFiles(files) {
+  if (files.length > MAX_FILES) throw new Error(`Send at most ${MAX_FILES} files with a message.`);
+  if (files.some((f) => f.size === 0)) throw new Error("One of the files is empty.");
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX_BYTES) throw new Error(`The files of a message may hold at most ${MAX_BYTES >> 20} MB together.`);
+  if (new Set(files.map((f) => f.name)).size < files.length) throw new Error("Two of the files have the same name.");
 }
 
 async function problem(res) {

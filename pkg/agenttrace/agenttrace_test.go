@@ -4,6 +4,7 @@ package agenttrace_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,5 +144,38 @@ func TestBuildWithContent(t *testing.T) {
 		if _, ok := attrs(agenttrace.Build(run, events))[key]; ok {
 			t.Errorf("%s is there without content", key)
 		}
+	}
+}
+
+// adr: 20261222121500 — amendments 5 and 6: the root says which loop the run
+// was in and links the request that started it.
+func TestRootLoopAndCaller(t *testing.T) {
+	run, events := failedRun()
+	run.Caller = &api.AgentRunCaller{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	events = append(events, event(11, 16*time.Second, api.AgentRunEventLoopDetected, `{"tool":"Bash","repeats":6}`),
+		event(12, 17*time.Second, api.AgentRunEventLoopDetected, `{"tool":"Edit","repeats":9}`))
+	spans := agenttrace.Build(run, events)
+	attrs := map[string]any{}
+	for _, a := range spans[0].Attrs {
+		attrs[a.Key] = a.Value
+	}
+	if attrs["gregale.agent_run.loop.tool"] != "Bash" || attrs["gregale.agent_run.loop.repeats"] != int64(6) {
+		t.Errorf("root attributes %v", attrs)
+	}
+	raw, err := agenttrace.OTLP("triage", spans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"links":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7"}]`; strings.Count(string(raw), want) != 1 {
+		t.Errorf("the export must link the caller once:\n%s", raw)
+	}
+	var called agenttrace.Span
+	for _, s := range spans {
+		if s.ID == agenttrace.CallSpanID(run.ID, "c1") {
+			called = s
+		}
+	}
+	if called.Name != "execute_tool web_fetch" {
+		t.Errorf("the span ID a tool call sends is not the one of its step: %+v", called)
 	}
 }

@@ -135,6 +135,13 @@ export type SandboxOpts = ConnectionOpts & {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /**
+   * lifecycle.pausedRetentionMs: how long a persistent session stays paused
+   * before it is deleted, 1 hour to 100 years in whole seconds; null keeps it
+   * until it is killed. Left out, the plan's 7, 30 or 90 days apply
+   * (ADR-20261227171500).
+   */
+  lifecycle?: { pausedRetentionMs?: number | null };
   /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
   resolution?: [number, number];
   /**
@@ -591,6 +598,11 @@ export class Sandbox {
     await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).setTimeout(timeoutMs);
   }
 
+  /** Sets a persistent session's paused retention by ID; see the instance method. */
+  static async setPausedRetention(sandboxId: string, pausedRetentionMs: number | null, opts: ConnectionOpts = {}): Promise<void> {
+    await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).setPausedRetention(pausedRetentionMs);
+  }
+
   /** Waits until the session runs, resuming it first if it is paused. */
   async connect(opts: { acceptOlderVolumeVersions?: boolean } = {}): Promise<this> {
     await resumeIfPaused(this.#conn, undefined, opts.acceptOlderVolumeVersions);
@@ -615,6 +627,16 @@ export class Sandbox {
   /** Changes the idle time before the session freezes. */
   async setTimeout(timeoutMs: number): Promise<void> {
     await this.#conn.control('PATCH', '', { json: { idle_timeout_s: Math.ceil(timeoutMs / 1000) } });
+  }
+
+  /**
+   * Sets how long a persistent session stays paused before it is deleted: 1
+   * hour to 100 years, in milliseconds. null keeps it until it is killed, as
+   * in E2B (100 years here). A paused session's clock starts again from this
+   * call; a running one takes it at its next pause.
+   */
+  async setPausedRetention(pausedRetentionMs: number | null): Promise<void> {
+    await this.#conn.control('PATCH', '', { json: { paused_retention_s: pausedRetentionS(pausedRetentionMs) } });
   }
 
   /**
@@ -1215,6 +1237,18 @@ export type TypedCredential = {
   totp?: boolean;
 };
 
+/** 100 years of 365 days, the longest paused retention: E2B's "until you kill it". */
+const PAUSED_RETENTION_MAX_S = 100 * 365 * 86_400;
+
+/** A paused retention in the API's seconds, null being the longest; the API checks its range. */
+function pausedRetentionS(ms: number | null): number {
+  if (ms === null) return PAUSED_RETENTION_MAX_S;
+  if (!Number.isInteger(ms) || ms % 1000 !== 0 || ms <= 0) {
+    throw new InvalidArgumentError(`pausedRetentionMs must be a positive whole number of seconds in milliseconds; got ${ms}`);
+  }
+  return ms / 1000;
+}
+
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   checkBrowserOpts(opts);
@@ -1257,6 +1291,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     kind: opts.kind,
     volume_gb: opts.volumeGb,
     vcpu: opts.vcpu,
+    paused_retention_s: opts.lifecycle?.pausedRetentionMs === undefined ? undefined : pausedRetentionS(opts.lifecycle.pausedRetentionMs),
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
     docker: opts.docker || undefined,

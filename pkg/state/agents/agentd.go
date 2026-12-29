@@ -92,7 +92,12 @@ type Claim struct {
 	Override RunOverride
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
-	Continue       *Continuation
+	// ConversationBudgetMillicents is what the conversation has left for this
+	// turn, at least 1; 0 when it has no limit. ConversationFiles are the
+	// files the turn gets, its own message's first (amendment 6).
+	ConversationBudgetMillicents int64
+	ConversationFiles            []ConversationFile
+	Continue                     *Continuation
 	// Memory says the version remembers (ADR-20261224201500), and Memories
 	// are its most recent facts for the run's tenant.
 	Memory   bool
@@ -184,6 +189,11 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
 				if claim.Memory {
 					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
+				}
+				if claim.ConversationID != "" {
+					if claim.ConversationFiles, err = s.turnFiles(ctx, tx, runID); err != nil {
 						return err
 					}
 				}
@@ -516,7 +526,7 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 				return err
 			}
 		}
-		if err := s.explainBudgetStop(ctx, tx, runID, &f); err != nil {
+		if err := s.explainGatewayStop(ctx, tx, runID, &f); err != nil {
 			return err
 		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
@@ -780,7 +790,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, ConversationBudgetMillicents: row.ConversationBudgetMillicents, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}

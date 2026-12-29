@@ -21987,6 +21987,7 @@
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
+      "paused_retention_sec",
       "pinned_registry_rootfs_key",
       "pinned_template_ready_cmd",
       "pinned_template_ready_timeout_s",
@@ -22291,6 +22292,7 @@
       "node_id",
       "private_session_id",
       "size_gb",
+      "unsaved_writes",
       "updated_at",
       "version_requested_at",
       "writer_session_id"
@@ -22312,6 +22314,29 @@
       "state",
       "stored_at",
       "uploaded_bytes",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_volume_uploads",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "error",
+      "id",
+      "mode",
+      "path",
+      "retry_at",
+      "seq",
+      "sha256",
+      "size_bytes",
+      "state",
+      "tried_version_ids",
+      "updated_at",
+      "version_id",
       "volume_id"
     ],
     "kind": "operational"
@@ -26446,6 +26471,7 @@
       "harness_preset",
       "harness_run",
       "keep_workspace",
+      "loop_limit",
       "memory",
       "model_integrations",
       "offer",
@@ -27633,8 +27659,14 @@
       "confirm",
       "created_at",
       "data",
+      "ending",
       "error_code",
       "error_detail",
+      "files",
+      "files_deleted_at",
+      "files_error",
+      "files_left_out",
+      "files_mode",
       "finished_at",
       "goal",
       "help_asked_at",
@@ -27688,6 +27720,130 @@
       "schema",
       "session_id",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_accounts",
+    "columns": [
+      "account_id",
+      "content_bytes",
+      "record_content",
+      "refused_spans",
+      "spans",
+      "usage_month"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_traces",
+    "columns": [
+      "account_id",
+      "agent",
+      "conversation",
+      "created_at",
+      "ended_at",
+      "errors",
+      "failed",
+      "input_tokens",
+      "model_calls",
+      "name",
+      "output_tokens",
+      "service",
+      "spans",
+      "started_at",
+      "tool_calls",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_spans",
+    "columns": [
+      "account_id",
+      "agent",
+      "cached_tokens",
+      "ended_at",
+      "error_type",
+      "failed",
+      "input_tokens",
+      "kind",
+      "model",
+      "name",
+      "output_tokens",
+      "parent_id",
+      "provider",
+      "span_id",
+      "started_at",
+      "tool",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_span_contents",
+    "columns": [
+      "account_id",
+      "created_at",
+      "error",
+      "input",
+      "input_truncated",
+      "output",
+      "output_truncated",
+      "span_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_scores",
+    "columns": [
+      "account_id",
+      "comment",
+      "created_at",
+      "name",
+      "rater",
+      "run_id",
+      "source",
+      "updated_at",
+      "value"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_score_tokens",
+    "columns": [
+      "allowed_origins",
+      "created_at",
+      "expires_at",
+      "name",
+      "rater",
+      "run_id",
+      "token_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_callers",
+    "columns": [
+      "account_id",
+      "run_id",
+      "span_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_loops",
+    "columns": [
+      "account_id",
+      "calls",
+      "first_at",
+      "last_at",
+      "repeats",
+      "run_id",
+      "stopped_at",
+      "tool"
     ],
     "kind": "operational"
   },
@@ -27809,12 +27965,24 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_tool_usage",
+    "columns": [
+      "account_id",
+      "amount",
+      "calls",
+      "run_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_approvals",
     "columns": [
       "account_id",
       "arguments_sha256",
       "arguments_summary",
       "created_at",
+      "detail",
       "expires_at",
       "id",
       "reason",
@@ -27971,6 +28139,7 @@
       "account_id",
       "agent_id",
       "agent_version",
+      "ai_budget_millicents",
       "checkout_commit",
       "checkout_installation_id",
       "checkout_repository",
@@ -28027,9 +28196,25 @@
       "conversation_id",
       "created_at",
       "expires_at",
+      "files",
       "id",
       "messages_left",
       "token_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_files",
+    "columns": [
+      "account_id",
+      "bytes",
+      "conversation_id",
+      "created_at",
+      "id",
+      "message_seq",
+      "name",
+      "object_key",
+      "sha256"
     ],
     "kind": "operational"
   },
@@ -32245,6 +32430,25 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_mission_files",
+    "columns": [
+      "account_id",
+      "author",
+      "author_id",
+      "author_kind",
+      "bytes",
+      "created_at",
+      "id",
+      "mission_id",
+      "name",
+      "number",
+      "ready_at",
+      "removed_at",
+      "sha256"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_mission_participants",
     "columns": [
       "account_id",
@@ -32278,6 +32482,7 @@
       "mission_id",
       "needs",
       "number",
+      "output_files",
       "result",
       "result_schema",
       "state",

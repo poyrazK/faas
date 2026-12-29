@@ -426,11 +426,15 @@ type CreateSandboxRequest struct {
 	// tokens for (ADR-20261223213000): 3-40 lowercase letters, digits and
 	// hyphens. It needs the sandboxes:identity scope and an ephemeral
 	// session, as does every later call that enters the session.
-	Identity     string            `json:"identity,omitempty"`
-	Network      *SandboxNetwork   `json:"network,omitempty"`
-	IdleTimeoutS int               `json:"idle_timeout_s,omitempty"`
-	LifetimeS    int               `json:"lifetime_s,omitempty"`
-	Labels       map[string]string `json:"labels,omitempty"`
+	Identity     string          `json:"identity,omitempty"`
+	Network      *SandboxNetwork `json:"network,omitempty"`
+	IdleTimeoutS int             `json:"idle_timeout_s,omitempty"`
+	LifetimeS    int             `json:"lifetime_s,omitempty"`
+	// PausedRetentionS is how long a persistent session stays paused before
+	// it is deleted; left out, the plan's SandboxPausedRetentionDays
+	// (ADR-20261227171500).
+	PausedRetentionS int64             `json:"paused_retention_s,omitempty"`
+	Labels           map[string]string `json:"labels,omitempty"`
 	// SnapshotID starts the session from a persisted workspace.
 	SnapshotID string `json:"snapshot_id,omitempty"`
 	// Ports exposes guest ports from the start, as POST
@@ -1050,7 +1054,8 @@ func SandboxEgressRuleCovered(rule string, allow []string) bool {
 }
 
 // UpdateSandboxRequest changes a live session's idle timeout, or its
-// lifetime counted from its creation, within the plan's limits.
+// lifetime counted from its creation, within the plan's limits, or a
+// persistent session's volume size or paused retention.
 type UpdateSandboxRequest struct {
 	IdleTimeoutS *int `json:"idle_timeout_s,omitempty"`
 	LifetimeS    *int `json:"lifetime_s,omitempty"`
@@ -1058,6 +1063,11 @@ type UpdateSandboxRequest struct {
 	// (ADR-20261122132055 §4); it never shrinks, and the session sees the
 	// new size when it resumes.
 	VolumeGB *int `json:"volume_gb,omitempty"`
+	// PausedRetentionS is how long a persistent session stays paused before
+	// it is deleted, SandboxPausedRetentionMinSec to
+	// SandboxPausedRetentionMaxSec; 0 goes back to the plan's. A paused
+	// session's clock starts again from this call (ADR-20261227171500).
+	PausedRetentionS *int64 `json:"paused_retention_s,omitempty"`
 }
 
 // SandboxStorageHour is one metered hour of an account's paused sessions
@@ -1310,17 +1320,21 @@ type Sandbox struct {
 	Name string `json:"name,omitempty"`
 	// Reused is set when a get_or_create answered with a session that was
 	// already open.
-	Reused       bool              `json:"reused,omitempty"`
-	State        string            `json:"state"`
-	Kind         string            `json:"kind"`
-	Preset       string            `json:"preset"`
-	RAMMB        int               `json:"ram_mb"`
-	Network      SandboxNetwork    `json:"network"`
-	Tenant       string            `json:"tenant,omitempty"`
-	IdleTimeoutS int               `json:"idle_timeout_s"`
-	ExpiresAt    time.Time         `json:"expires_at"`
-	Labels       map[string]string `json:"labels"`
-	Outcome      *SandboxOutcome   `json:"outcome,omitempty"`
+	Reused       bool           `json:"reused,omitempty"`
+	State        string         `json:"state"`
+	Kind         string         `json:"kind"`
+	Preset       string         `json:"preset"`
+	RAMMB        int            `json:"ram_mb"`
+	Network      SandboxNetwork `json:"network"`
+	Tenant       string         `json:"tenant,omitempty"`
+	IdleTimeoutS int            `json:"idle_timeout_s"`
+	ExpiresAt    time.Time      `json:"expires_at"`
+	// PausedRetentionS is a persistent session's own paused retention;
+	// absent, its plan's applies. A paused session's expires_at is when it
+	// is deleted.
+	PausedRetentionS int64             `json:"paused_retention_s,omitempty"`
+	Labels           map[string]string `json:"labels"`
+	Outcome          *SandboxOutcome   `json:"outcome,omitempty"`
 	// EndedInError is whether the session broke, once it has ended
 	// (ADR-20261223210000 §2): false for a close, an expiry or a limit,
 	// whatever the outcome code; absent until it ends.

@@ -20,10 +20,9 @@ The command waits and prints the answer. `--no-wait` prints the queued run and
 returns. `--schema @answer.json` asks for JSON that matches a JSON Schema, and
 `--max-steps` caps the model turns (1 to 100, default 40).
 
-Gregale opens a desktop for the run and closes it when the run ends. Files the
-run leaves there are deleted with it, unless you use `--profile`, which saves
-the desktop's home. To collect files, run on
-[a desktop you already have](#run-on-a-desktop-you-already-have). These flags shape that desktop:
+Gregale opens a desktop for the run and closes it when the run ends. The files
+the model saved for you are [kept](#get-files-from-a-run). These flags shape
+that desktop:
 
 | Flag | What it does |
 |---|---|
@@ -46,6 +45,48 @@ curl -X POST https://api.gregale.dev/v1/desktop-runs \
 
 A retry with the same key returns the same run.
 
+## Get files from a run
+
+A run that opens its own desktop has an output folder, `/workspace/outputs`.
+Ask for the file in the goal, and the model saves it there; pages the browser
+downloads land there too. When the run ends, `--output-dir` saves the files on
+your computer:
+
+```sh
+gregale sandbox desktop run --output-dir ./leads \
+  --goal "Export last month's leads from crm.example.com as CSV" \
+  --integration <integration-id> --model claude-sonnet-5-5
+```
+
+You can also fetch them later:
+
+```sh
+gregale sandbox desktop runs download <sandbox-id> <run-id> --output-dir ./leads
+```
+
+If a download breaks off, run the same command again: files already saved are
+kept, and the rest are fetched. A different file of the same name is never
+replaced.
+
+From the API, the ended run lists its `files`, each with a `name`, `size`,
+`sha256` and the `url` to download it from with your API key. A failed run
+lists the files it had saved by then. `files_left_out` counts files that did
+not fit, and `files_error` says why none could be saved; the answer is there
+either way. A run you cancel, or whose desktop reaches its lifetime, keeps no
+files.
+
+| Limit | Pro | Scale |
+|---|---:|---:|
+| Files per run | 50 | 50 |
+| Size of a run's files together | 100 MB | 250 MB |
+| Days the files are kept | 7 | 7 |
+
+With `--profile`, the browser keeps downloading to the profile's own Downloads
+folder, and the model moves what you asked for into the output folder.
+
+Kept files are being rolled out. Until your runs list `files`, get them by
+running on a desktop you already have.
+
 ## Run on a desktop you already have
 
 To keep the desktop, or give it several goals, create a session with preset
@@ -57,7 +98,8 @@ gregale sandbox desktop run <sandbox-id> --goal "..." \
 ```
 
 From the API that is `POST /v1/sandboxes/<sandbox-id>/runs`. The session stays
-open when the run ends.
+open when the run ends, and so do its files: read them with the
+[files API](sandbox-migration.md#desktops-and-computer-use).
 
 ## Follow a run
 

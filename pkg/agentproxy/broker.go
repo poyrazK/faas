@@ -121,6 +121,16 @@ type Broker struct {
 	// spec is the registration's spec as sent, so a renewal that sends the
 	// same one keeps this broker and its certificates.
 	spec [sha256.Size]byte
+	// sent is the spec itself, for a hand-off's successor (handoff.go).
+	sent BrokerSpec
+}
+
+// source is the spec b was made from; nil without a broker.
+func (b *Broker) source() *BrokerSpec {
+	if b == nil {
+		return nil
+	}
+	return &b.sent
 }
 
 // Same reports whether o was made from the same spec as b.
@@ -205,7 +215,7 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
+	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw), sent: spec}, nil
 }
 
 // checkRequestRules checks c's use, rules and forward URL.

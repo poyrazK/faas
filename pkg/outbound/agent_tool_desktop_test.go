@@ -210,7 +210,7 @@ func TestCapabilityGatewayReturnsAToolsPicture(t *testing.T) {
 			if err != nil || res.IsError || len(res.Content) == 0 {
 				t.Fatalf("call = %+v, %v", res, err)
 			}
-			if text, ok := res.Content[0].(*mcp.TextContent); !ok || text.Text != "ran for run-1" {
+			if text, ok := res.Content[0].(*mcp.TextContent); !ok || text.Text != "ran for "+capabilityTestRun.RunID {
 				t.Fatalf("the text is not first: %+v", res.Content[0])
 			}
 			var got *mcp.ImageContent

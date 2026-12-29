@@ -737,6 +737,21 @@ test('a filesystem pause sends its mode, under E2B\'s old name too', async () =>
   await assert.rejects(sbx.pause({ mode: 'disk' as 'full' }), InvalidArgumentError);
 });
 
+// adr: 20261227171500 — E2B's paused retention, in milliseconds.
+test('a paused retention is set at create and changed later', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, kind: 'persistent', lifecycle: { pausedRetentionMs: 7 * 86_400_000 } });
+  assert.equal(fake.created?.paused_retention_s, 604_800);
+  await sbx.setPausedRetention(3_600_000);
+  assert.deepEqual(fake.patched, { paused_retention_s: 3600 });
+  await Sandbox.setPausedRetention(ID, null, opts);
+  assert.deepEqual(fake.patched, { paused_retention_s: 3_153_600_000 }, 'null keeps it until it is killed');
+  await Sandbox.create({ ...opts, kind: 'persistent', lifecycle: { pausedRetentionMs: null } });
+  assert.equal(fake.created?.paused_retention_s, 3_153_600_000, 'at create too');
+  for (const bad of [0, 1500, -1000, Number.NaN]) await assert.rejects(sbx.setPausedRetention(bad), InvalidArgumentError);
+  await assert.rejects(Sandbox.create({ ...opts, lifecycle: { pausedRetentionMs: 0 } }), InvalidArgumentError);
+});
+
 test('a persistent session pauses, resumes on connect and forks', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create({ ...opts, kind: 'persistent', volumeGb: 10, vcpu: 2 });

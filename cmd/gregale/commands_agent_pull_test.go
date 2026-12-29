@@ -94,7 +94,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	const search = "11111111-1111-4111-8111-111111111111"
 	client, dir := pullFixture(t, func(a *api.Agent) {
 		v := a.Version
-		v.RecordContent, v.KeepWorkspace, v.Deliveries = true, true, nil
+		v.RecordContent, v.KeepWorkspace, v.LoopLimit, v.Deliveries = true, true, 20, nil
 		v.CapabilityPolicy = &api.AgentCapabilityPolicy{TaintMode: api.AgentCapabilityDeny,
 			Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebSearch, Mode: "allow"}},
 			Web:   json.RawMessage(`{"search":{"provider":"tavily","integration_id":"` + search + `","max_results":4,"deny_domains":["example.com"]}}`),
@@ -102,7 +102,11 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 				{Name: "billing", Integration: "int-1", Path: "/mcp", Trusted: true, Tools: []api.AgentConnectionTool{{Name: "lookup", ReadOnly: true}}},
 				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}},
 			CallerTools: []api.AgentCallerTool{{Name: "find_order", Description: "Finds an order", ReadOnly: true, Trusted: true, Mode: "approve", TimeoutSec: 90,
-				InputSchema: json.RawMessage(`{"type":"object","required":["id"]}`)}}}
+				InputSchema: json.RawMessage(`{"type":"object","required":["id"]}`)}},
+			Rules: []api.AgentToolRule{{Tool: "find_order", Mode: "deny", Reason: "test orders", When: []api.AgentToolCondition{
+				{Argument: "id", Op: "in", Value: json.RawMessage(`["a","b"]`)}}}},
+			Limits: []api.AgentToolLimit{{Tool: "find_order", Calls: 3, Sum: &api.AgentToolSum{Argument: "n", Max: "10.50"}, Over: "approve"}}}
+		a.Version.Memory = &api.AgentMemory{Provider: "openai", Model: "gpt-5-mini"}
 	})
 	if _, err := pullAgents(t.Context(), client, dir, "triage", "", false); err != nil {
 		t.Fatal(err)
@@ -113,7 +117,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 		t.Fatalf("%v\n%s", err, body)
 	}
 	a := m.Agents[0]
-	if !a.RecordContent || !a.KeepWorkspace || a.TaintMode != "deny" {
+	if !a.RecordContent || !a.KeepWorkspace || a.LoopLimit != 20 || a.TaintMode != "deny" {
 		t.Errorf("settings are lost:\n%s", body)
 	}
 	if w := a.WebSearch; w == nil || w.Provider != "tavily" || w.Integration != "search-key" || w.MaxResults != 4 || len(w.DenyDomains) != 1 || w.Fallback != nil {
@@ -122,6 +126,13 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	if len(a.Connections) != 2 || a.Connections[0].Integration != "main-openai" || !a.Connections[0].Trusted || !a.Connections[0].Tools[0].ReadOnly ||
 		a.Connections[1].Provider != "linear" || a.Connections[1].Tools[0].Mode != "approve" {
 		t.Errorf("connections are lost:\n%s", body)
+	}
+	if a.Memory == nil || a.Memory.Provider != "openai" || a.Memory.Model != "gpt-5-mini" {
+		t.Errorf("memory is lost:\n%s", body)
+	}
+	if rules, limits, err := a.AgentToolRules(); err != nil || len(rules) != 1 || string(rules[0].When[0].Value) != `["a","b"]` || rules[0].Reason != "test orders" ||
+		len(limits) != 1 || limits[0].Calls != 3 || limits[0].Sum.Max != "10.50" || limits[0].Over != "approve" {
+		t.Errorf("tool rules are lost: %+v %+v %v\n%s", rules, limits, err, body)
 	}
 	if tools, err := a.AgentCallerTools(); err != nil || len(tools) != 1 || !tools[0].ReadOnly || !tools[0].Trusted || tools[0].Mode != "approve" ||
 		tools[0].TimeoutSec != 90 || string(tools[0].InputSchema) != `{"required":["id"],"type":"object"}` {
