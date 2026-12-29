@@ -25808,7 +25808,7 @@ Accept work a team&#39;s check still rejects after its last round
 | `--message <TEXT>` | text for the task&#39;s thread |  |
 | `--json` | Print JSON |  |
 
-The number is the check&#39;s. To send the work back once more instead, answer the check. Only a person can do either.
+The number is the check&#39;s. To send the work back once more instead, answer the check. Only a person can do either, so a profile (--as) is refused.
 
 ##### agent mission task attach
 
