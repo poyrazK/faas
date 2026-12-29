@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -236,6 +237,8 @@ func TestAgentEgressConfigAndHandshakeParsing(t *testing.T) {
 
 // fakeAgentProxy records registration calls; failRegister refuses them.
 type fakeAgentProxy struct {
+	// restarting is how many registrations a restarting proxy refuses.
+	restarting   int
 	mu           sync.Mutex
 	calls        []string
 	failRegister bool
@@ -259,6 +262,10 @@ func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID,
 	p.calls = append(p.calls, call)
 	if p.failRegister {
 		return errors.New("proxy unreachable")
+	}
+	if p.restarting > 0 {
+		p.restarting--
+		return fmt.Errorf("agent proxy PUT: %w", syscall.ECONNREFUSED)
 	}
 	return nil
 }
@@ -378,6 +385,33 @@ func TestAgentEgressRefusesBootTheProxyCannotRegister(t *testing.T) {
 	case <-proxy.unregistered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the refused VM's address was never cleared at the proxy")
+	}
+}
+
+// adr: 20261117185346 amendment 2026-12-29 — a boot during a proxy restart
+// waits for it. One that outlasts the wait is a lost tunnel, which queues the
+// session again, never a node that cannot broker credentials, which fails it.
+func TestAgentEgressBootWaitsOutAProxyRestart(t *testing.T) {
+	broker := &agentproxy.BrokerSpec{Credentials: []agentproxy.BrokerCredential{{}}}
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &fakeAgentProxy{restarting: 2}
+	withAgentProxy(t, m, proxy)
+	req, lease := agentWake("vm-9")
+	req.sandboxBroker = broker
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatalf("a boot during a restart: %v", err)
+	}
+	if got := len(proxy.log()); got != 3 {
+		t.Fatalf("%d registration calls, want 3", got)
+	}
+
+	proxy.restarting = 1 << 20
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	req, lease = agentWake("vm-10")
+	req.sandboxBroker = broker
+	if _, err := m.prepareAgentEgressWake(ctx, req, lease); !errors.Is(err, errAgentEgressUnavailable) || errors.Is(err, ErrCredentialBrokerUnsupported) {
+		t.Fatalf("err = %v, want only errAgentEgressUnavailable", err)
 	}
 }
 

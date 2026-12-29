@@ -3,14 +3,18 @@ package alerts
 // ADR-20261225110748 step 1: agent_run_failures counts the hosted agent runs
 // that failed, and agent_missed_runs fires when an agent's schedule stops
 // succeeding, whatever the cause: failing runs, no live release, maintenance,
-// or times skipped for overlap or quota.
+// or times skipped for overlap or quota. ADR-20261222121500 amendment 5:
+// agent_run_loops counts the runs that kept repeating the same tool calls, and
+// agent_run_spend_usd is what runs spent on models.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/optional"
@@ -23,7 +27,7 @@ type lateAgentSchedule struct {
 	missed   int
 }
 
-// observeAgentAlert evaluates both hosted agent metrics. A store without
+// observeAgentAlert evaluates the hosted agent metrics. A store without
 // hosted agents, a rule outside production or an agent filter that names no
 // watchable agent degrades the rule.
 func (e *Evaluator) observeAgentAlert(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
@@ -43,13 +47,29 @@ func (e *Evaluator) observeAgentAlert(ctx context.Context, rule state.AlertRule)
 		return 0, false, skipDegraded
 	}
 	now := e.now()
-	n, err := store.CountAgentRunFailures(ctx, rule.AccountID, rule.AppID, rule.AgentName, e.windowStart(rule.WindowSpec, now), now)
+	value, err := agentAlertValue(ctx, store, rule, e.windowStart(rule.WindowSpec, now), now)
 	if err != nil {
-		e.log.Warn("alerts: count agent run failures", "rule", rule.ID, "err", err)
+		e.log.Warn("alerts: read agent runs", "rule", rule.ID, "metric", rule.Metric, "err", err)
 		return 0, false, skipDegraded
 	}
-	return float64(n), compareFloat(float64(n), rule.Comparison, rule.Threshold), ""
+	return value, compareFloat(value, rule.Comparison, rule.Threshold), ""
 }
+
+// agentAlertValue reads a windowed agent metric.
+func agentAlertValue(ctx context.Context, store state.AgentAlertStore, rule state.AlertRule, since, now time.Time) (float64, error) {
+	switch rule.Metric {
+	case state.AlertMetricAgentRunLoops:
+		n, err := store.CountAgentRunLoops(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now)
+		return float64(n), err
+	case state.AlertMetricAgentRunSpend:
+		spend, err := store.AgentRunSpend(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now, 1)
+		return float64(spend.Millicents) / millicentsPerDollar, err
+	}
+	n, err := store.CountAgentRunFailures(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now)
+	return float64(n), err
+}
+
+const millicentsPerDollar = 100_000
 
 // agentAlertStore returns the store an agent rule reads, unless the rule
 // cannot be evaluated.
@@ -122,15 +142,52 @@ func (e *Evaluator) agentNotes(ctx context.Context, rule state.AlertRule) []stri
 		return nil
 	}
 	now := e.now()
-	runs, err := store.ListAgentRunFailures(ctx, rule.AccountID, rule.AppID, rule.AgentName, e.windowStart(rule.WindowSpec, now), now, api.AlertFailureNotes)
+	notes, err := agentRunNotes(ctx, store, rule, e.windowStart(rule.WindowSpec, now), now)
 	if err != nil {
-		e.log.Warn("alerts: read agent run failure notes", "rule", rule.ID, "err", err)
+		e.log.Warn("alerts: read agent run notes", "rule", rule.ID, "metric", rule.Metric, "err", err)
 		return nil
 	}
-	for _, r := range runs {
-		notes = append(notes, routeAlertNote(failedAgentRunNote(r)))
+	for i := range notes {
+		notes[i] = routeAlertNote(notes[i])
 	}
 	return notes
+}
+
+// agentRunNotes names the runs a windowed agent metric counted.
+func agentRunNotes(ctx context.Context, store state.AgentAlertStore, rule state.AlertRule, since, now time.Time) (notes []string, err error) {
+	switch rule.Metric {
+	case state.AlertMetricAgentRunLoops:
+		loops, err := store.ListAgentRunLoops(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now, api.AlertFailureNotes)
+		for _, l := range loops {
+			notes = append(notes, loopingAgentRunNote(l))
+		}
+		return notes, err
+	case state.AlertMetricAgentRunSpend:
+		spend, err := store.AgentRunSpend(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now, api.AlertFailureNotes)
+		for _, r := range spend.Runs {
+			notes = append(notes, fmt.Sprintf("Agent %s run %s spent $%s on models (trigger %s)", r.AgentName, r.RunID, agentharness.FormatUSD(r.Millicents), r.Trigger))
+		}
+		return notes, err
+	}
+	runs, err := store.ListAgentRunFailures(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now, api.AlertFailureNotes)
+	for _, r := range runs {
+		notes = append(notes, failedAgentRunNote(r))
+	}
+	return notes, err
+}
+
+// loopingAgentRunNote names one loop: the agent, the run, what it repeated and
+// whether its version stopped it.
+func loopingAgentRunNote(l state.LoopingAgentRun) string {
+	what := "the same call to " + l.Tool
+	if l.Calls > 1 {
+		what = fmt.Sprintf("the same %d tool calls, the last one to %s,", l.Calls, l.Tool)
+	}
+	note := fmt.Sprintf("Agent %s run %s made %s %d times in a row %s", l.AgentName, l.RunID, what, l.Repeats, l.At.Format(failureNoteTime))
+	if l.Stopped {
+		return note + " and was stopped by its loop_limit"
+	}
+	return note
 }
 
 var agentRunFailureVerbs = map[string]string{"timed_out": "timed out", "out_of_memory": "ran out of memory"}

@@ -1,10 +1,12 @@
 package vmmdgrpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,5 +98,63 @@ func TestSandboxGuestAnswerClearsItsMisses(t *testing.T) {
 	st.guestAnswered()
 	if n, since, d := st.guestMissed(t0.Add(10 * dead)); d || n != 1 || !since.Equal(t0.Add(10*dead)) {
 		t.Fatalf("after an answer: %d misses since %v, dead %v", n, since, d)
+	}
+}
+
+// evidenceVMM is a deadGuestVMM whose VM the host can read, until gone.
+type evidenceVMM struct {
+	deadGuestVMM
+	reads, goneAfter int
+	killedAtRead     int
+}
+
+func (v *evidenceVMM) SandboxHostEvidence(string) (fcvm.VMHostEvidence, bool) {
+	if v.goneAfter > 0 && v.reads == v.goneAfter {
+		return fcvm.VMHostEvidence{}, false
+	}
+	v.reads++
+	return fcvm.VMHostEvidence{Threads: []string{"firecracker state=D stack=balance_dirty_pages"}}, true
+}
+
+func (v *evidenceVMM) KillSandboxVM(string) bool {
+	v.killedAtRead = v.reads
+	return true
+}
+
+// vmmd logs the host's view of a silent guest's VM once, before it ends it.
+func TestSandboxSilentGuestLogsHostEvidence(t *testing.T) {
+	old := sandboxEvidenceEvery
+	sandboxEvidenceEvery = time.Millisecond
+	t.Cleanup(func() { sandboxEvidenceEvery = old })
+	run := func(v *evidenceVMM, ended bool) string {
+		var out bytes.Buffer
+		v.err = errors.New("no ack")
+		s := &Server{log: slog.New(slog.NewTextHandler(&out, nil)), sandboxDeadGuestKill: true}
+		act, st := newSandboxActivity("sbx-1", api.PlanPro), newSandboxStats(1, 512, time.Second)
+		if ended {
+			close(act.done)
+			sandboxEvidenceEvery = time.Minute
+			defer func() { sandboxEvidenceEvery = time.Millisecond }()
+		}
+		t0 := time.Unix(1_800_000_000, 0)
+		for i := range api.SandboxGuestProbeMisses + 3 {
+			s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
+				t0.Add(time.Duration(i)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+		}
+		return out.String()
+	}
+	v := &evidenceVMM{}
+	out := run(v, false)
+	if n := strings.Count(out, "silent guest, host view"); n != sandboxEvidenceReadings || !strings.Contains(out, "balance_dirty_pages") {
+		t.Fatalf("logged %d readings, want %d with the stack:\n%s", n, sandboxEvidenceReadings, out)
+	}
+	if v.killedAtRead != sandboxEvidenceReadings {
+		t.Fatalf("ended the VM after %d readings, want %d: the evidence goes with the VM", v.killedAtRead, sandboxEvidenceReadings)
+	}
+	if v := (&evidenceVMM{goneAfter: 1}); strings.Count(run(v, false), "host view") != 1 {
+		t.Fatal("kept reading a VM that was gone")
+	}
+	if v := (&evidenceVMM{}); strings.Count(run(v, true), "host view") != 1 {
+		t.Fatal("waited for more readings of a session that ended")
 	}
 }

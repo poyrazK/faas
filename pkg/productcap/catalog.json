@@ -191,9 +191,13 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-score",
         "/v1/agent-telemetry",
         "/v1/agent-tool-calls",
         "/v1/agent-tools",
+        "/v1/agent-trace-settings",
+        "/v1/agent-trace-stats",
+        "/v1/agent-traces",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
@@ -2221,6 +2225,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"

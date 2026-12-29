@@ -26471,6 +26471,7 @@
       "harness_preset",
       "harness_run",
       "keep_workspace",
+      "loop_limit",
       "memory",
       "model_integrations",
       "offer",
@@ -27719,6 +27720,130 @@
       "schema",
       "session_id",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_accounts",
+    "columns": [
+      "account_id",
+      "content_bytes",
+      "record_content",
+      "refused_spans",
+      "spans",
+      "usage_month"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_traces",
+    "columns": [
+      "account_id",
+      "agent",
+      "conversation",
+      "created_at",
+      "ended_at",
+      "errors",
+      "failed",
+      "input_tokens",
+      "model_calls",
+      "name",
+      "output_tokens",
+      "service",
+      "spans",
+      "started_at",
+      "tool_calls",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_spans",
+    "columns": [
+      "account_id",
+      "agent",
+      "cached_tokens",
+      "ended_at",
+      "error_type",
+      "failed",
+      "input_tokens",
+      "kind",
+      "model",
+      "name",
+      "output_tokens",
+      "parent_id",
+      "provider",
+      "span_id",
+      "started_at",
+      "tool",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_span_contents",
+    "columns": [
+      "account_id",
+      "created_at",
+      "error",
+      "input",
+      "input_truncated",
+      "output",
+      "output_truncated",
+      "span_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_scores",
+    "columns": [
+      "account_id",
+      "comment",
+      "created_at",
+      "name",
+      "rater",
+      "run_id",
+      "source",
+      "updated_at",
+      "value"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_score_tokens",
+    "columns": [
+      "allowed_origins",
+      "created_at",
+      "expires_at",
+      "name",
+      "rater",
+      "run_id",
+      "token_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_callers",
+    "columns": [
+      "account_id",
+      "run_id",
+      "span_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_loops",
+    "columns": [
+      "account_id",
+      "calls",
+      "first_at",
+      "last_at",
+      "repeats",
+      "run_id",
+      "stopped_at",
+      "tool"
     ],
     "kind": "operational"
   },

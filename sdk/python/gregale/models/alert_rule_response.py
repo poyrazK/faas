@@ -114,8 +114,8 @@ class AlertRuleResponse:
     """The cron a cron_missed_runs rule, or a failed_invocations rule with failure_source cron, watches; absent
     when it watches every cron of the app."""
     agent_name: str | Unset = UNSET
-    """The agent an agent_run_failures or agent_missed_runs rule watches; absent when it watches every agent the
-    rule may see."""
+    """The agent an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule watches;
+    absent when it watches every agent the rule may see."""
     slo_id: UUID | Unset = UNSET
     """The customer SLO an slo_budget_burn or slo_budget_remaining_pct rule watches; absent for other metrics."""
     synthetic_check_id: UUID | Unset = UNSET

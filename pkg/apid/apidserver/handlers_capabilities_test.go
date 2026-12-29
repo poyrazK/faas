@@ -43,7 +43,7 @@ func TestGetCapabilitiesExplainsPlanAndRuntimeGates(t *testing.T) {
 			}
 			e := setup(t, tc.plan)
 			setS3Flag(t, e, tc.runtime)
-			s := e.s.WithExecutionAPIEnabled(tc.runtime).
+			s := e.s.WithExecutionAPIEnabled(tc.runtime).WithFreePlanExecutionsEnabled(tc.runtime).
 				WithGitHubDeploysAvailable(func(context.Context) bool { return tc.runtime })
 			if tc.runtime {
 				s.WithObjectStorage(objectRegistry(t, &fakeObjectProvider{}, &fakeObjectProvider{}, "external"))
@@ -60,9 +60,7 @@ func TestGetCapabilitiesExplainsPlanAndRuntimeGates(t *testing.T) {
 			for _, key := range []string{"openapi-contract-preview", "disposable-runs", "object-storage", "github-deploys"} {
 				capability := capabilityByKey(t, response, key)
 				wantReason := ""
-				if tc.plan == api.PlanFree && key == "disposable-runs" {
-					wantReason = api.CapabilityUnavailablePlan
-				} else if !tc.runtime {
+				if !tc.runtime {
 					wantReason = api.CapabilityUnavailableRuntime
 				}
 				if capability.Enabled != (wantReason == "") || capability.UnavailableReason != wantReason {
@@ -179,7 +177,7 @@ func TestGetCapabilitiesRequiresEntitlementAndRuntimeAvailability(t *testing.T) 
 		enabled bool
 	}{
 		{name: "paid and available", plan: api.PlanPro, enabled: true},
-		{name: "free remains unavailable", plan: api.PlanFree, enabled: false},
+		{name: "free unavailable while its switch is off", plan: api.PlanFree, enabled: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()

@@ -107,7 +107,7 @@ func TestCapabilityGatewayHoldsApproveModeCalls(t *testing.T) {
 				return ""
 			}
 			return api.AgentRunApprovalDecisionApprove
-		}, false, "ran for run-1", ApprovalApproved},
+		}, false, "ran for " + capabilityTestRun.RunID, ApprovalApproved},
 		{"denied", false, time.Hour, func(int) string { return api.AgentRunApprovalDecisionDeny }, true, "denied", ApprovalDenied},
 		{"expired", false, -time.Minute, func(int) string { return "" }, true, "no one approved", ApprovalExpired},
 		{"refused", true, time.Hour, func(int) string { return "" }, true, "cannot ask", ApprovalRefused},
