@@ -89,7 +89,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261226074231400_agent_customer_schedules.sql",
 		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
@@ -98,7 +98,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261227160000.
 		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
 		// ADR-20261228090000.
-		"20261228200000100_agent_tool_rules.sql", "20261228200000200_agent_tool_rules_validate.sql"} {
+		"20261229090000100_agent_tool_rules.sql", "20261229090000200_agent_tool_rules_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
