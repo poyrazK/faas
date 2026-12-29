@@ -179,6 +179,9 @@ longer touches compute nodes beyond the public key.
   release entry. It holds a single key and serves a single RPC.
 - `artifact_signatures` also gives an audit trail: which node built which
   artifact, and when.
+- Because a key is signed once, imaged signs a layer last, when nothing can ask
+  for a rebuild any more, and a retry publishes the same bytes again
+  (ADR-20261112170911, amendment 4, 2026-12-29).
 
 ## Rejected alternatives
 
