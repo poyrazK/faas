@@ -10,8 +10,8 @@ package sched
 // longer each time. The app keeps cold-booting meanwhile (ADR-005).
 //
 // The hold ends early when a restore succeeds or the deployment boots with
-// other runtime inputs (a changed variable or secret), and a new deployment
-// starts without one. It is in memory: a schedd restart forgets it.
+// other configuration (a changed variable or secret, inherited ones too), and
+// a new deployment starts without one. A warm capture waits with it. It is in memory: a schedd restart forgets it.
 
 import (
 	"crypto/sha256"
@@ -38,8 +38,14 @@ type restoreHookHolds struct {
 
 type restoreHookHold struct {
 	rejections int
+	// rejectedAt is when the last counted rejection was recorded.
+	rejectedAt time.Time
 	until      time.Time
 	inputs     [sha256.Size]byte
+	// awaiting is set by a rejection that holds the recapture and cleared
+	// when a recapture lands. It outlives until: a held recapture may still
+	// wait for headroom.
+	awaiting bool
 }
 
 // restoreHookHoldFor is how long recaptures wait after n rejections in a row.
@@ -54,15 +60,20 @@ func restoreHookHoldFor(n int) time.Duration {
 	return min(d, api.RestoreHookHoldMax)
 }
 
-// runtimeInputsDigest identifies the configuration a boot ran with. The
+// restoreHookInputs identifies the configuration in boots with. The config
+// fence covers inherited secret values, which the inputs only name; the
+// inputs cover sidecar secrets and stand in where a store has no fence. The
 // boundary is left out: it moves without a value changing.
-func runtimeInputsDigest(inputs *state.RuntimeConfigInputs) [sha256.Size]byte {
-	if inputs == nil {
-		return [sha256.Size]byte{}
+func restoreHookInputs(in *bootInput) [sha256.Size]byte {
+	var inputs state.RuntimeConfigInputs
+	if in.runtimeInputs != nil {
+		inputs = *in.runtimeInputs
+		inputs.Boundary = time.Time{}
 	}
-	in := *inputs
-	in.Boundary = time.Time{}
-	raw, err := json.Marshal(in)
+	raw, err := json.Marshal(struct {
+		Fence  string
+		Inputs state.RuntimeConfigInputs
+	}{in.configFence.Fingerprint, inputs})
 	if err != nil {
 		return [sha256.Size]byte{}
 	}
@@ -70,17 +81,24 @@ func runtimeInputsDigest(inputs *state.RuntimeConfigInputs) [sha256.Size]byte {
 }
 
 // reject records a restore the deployment's hook rejected and returns the
-// rejections in a row and when the next recapture may run.
-func (h *restoreHookHolds) reject(deploymentID string, inputs *state.RuntimeConfigInputs, now time.Time) (int, time.Time) {
-	digest := runtimeInputsDigest(inputs)
+// rejections in a row and when the next recapture may run. A restore that
+// started before the last rejection was recorded belongs to the same attempt
+// (a burst restoring one snapshot, or another node's) and does not count.
+func (h *restoreHookHolds) reject(deploymentID string, inputs [sha256.Size]byte, startedAt, now time.Time) (int, time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	hold, ok := h.deps[deploymentID]
-	if !ok || hold.inputs != digest {
-		hold = restoreHookHold{inputs: digest}
+	if ok && hold.inputs == inputs && startedAt.Before(hold.rejectedAt) {
+		return hold.rejections, hold.until
+	}
+	if !ok || hold.inputs != inputs {
+		hold = restoreHookHold{inputs: inputs}
 	}
 	hold.rejections++
+	// Wall time, as startedAt is; now is the engine's clock.
+	hold.rejectedAt = time.Now()
 	hold.until = now.Add(restoreHookHoldFor(hold.rejections))
+	hold.awaiting = hold.rejections > api.RestoreHookFreeRecaptures
 	if h.deps == nil {
 		h.deps = map[string]restoreHookHold{}
 	}
@@ -111,30 +129,45 @@ func (h *restoreHookHolds) clear(deploymentID string) {
 
 // booted forgets the deployment's rejections when it cold-booted with other
 // inputs than the rejected restores had, and reports whether it did.
-func (h *restoreHookHolds) booted(deploymentID string, inputs *state.RuntimeConfigInputs) bool {
+func (h *restoreHookHolds) booted(deploymentID string, inputs [sha256.Size]byte) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	hold, ok := h.deps[deploymentID]
-	if !ok || hold.inputs == runtimeInputsDigest(inputs) {
+	if !ok || hold.inputs == inputs {
 		return false
 	}
 	delete(h.deps, deploymentID)
 	return true
 }
 
-// heldUntil is when the deployment's next recapture may run; zero when it is
-// not held.
-func (h *restoreHookHolds) heldUntil(deploymentID string, now time.Time) time.Time {
+// held reports whether the deployment's next capture must still wait.
+func (h *restoreHookHolds) held(deploymentID string, now time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if hold, ok := h.deps[deploymentID]; ok && now.Before(hold.until) {
-		return hold.until
+	return now.Before(h.deps[deploymentID].until)
+}
+
+// recaptured notes that a held recapture landed: the deployment has a
+// snapshot to restore again.
+func (h *restoreHookHolds) recaptured(deploymentID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if hold, ok := h.deps[deploymentID]; ok {
+		hold.awaiting = false
+		h.deps[deploymentID] = hold
 	}
-	return time.Time{}
+}
+
+// awaitingRecapture reports whether the deployment has no snapshot because
+// its recapture was held and has not landed yet.
+func (h *restoreHookHolds) awaitingRecapture(deploymentID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.deps[deploymentID].awaiting
 }
 
 // noteRestoreHook updates the deployment's hold from one published wake and
-// reports whether its recapture is held. A branch capture is not the
+// reports whether it still waits for a held recapture. A branch capture is not the
 // deployment's own snapshot, so its restores say nothing about it.
 func (e *Engine) noteRestoreHook(in *bootInput, nodeID string, out *WakeOutcome) bool {
 	if in.depID == "" || in.branchCapture {
@@ -146,15 +179,15 @@ func (e *Engine) noteRestoreHook(in *bootInput, nodeID string, out *WakeOutcome)
 		e.restoreHooks.clear(in.depID)
 		return false
 	case in.haveSnap && out.RestoreFallbackReason == fcvm.WakeReasonAfterRestoreFailed:
-		n, until := e.restoreHooks.reject(in.depID, in.runtimeInputs, now)
+		n, until := e.restoreHooks.reject(in.depID, restoreHookInputs(in), in.startedAt, now)
 		if until.After(now) {
 			e.log.Info("wake: the app's after_restore hook keeps rejecting restores; holding its next snapshot",
 				"app", in.appID, "deployment", in.depID, "rejections", n, "until", until.UTC().Format(time.RFC3339))
 		}
-	case e.restoreHooks.booted(in.depID, in.runtimeInputs):
+	case e.restoreHooks.booted(in.depID, restoreHookInputs(in)):
 		// The app has other configuration now, so its snapshot is made again
 		// at the next park and gets a new grace.
 		e.snapshotGrace.end(in.depID, nodeID)
 	}
-	return !e.restoreHooks.heldUntil(in.depID, now).IsZero()
+	return e.restoreHooks.awaitingRecapture(in.depID)
 }

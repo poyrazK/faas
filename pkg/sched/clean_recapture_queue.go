@@ -42,18 +42,15 @@ func (r *SnapshotRefresher) CleanRecaptureEnabled() bool {
 }
 
 // RequestCleanRecapture implements cleanRecaptureSink. A second request for
-// the same app and node replaces the deployment and the hold and keeps the
-// backoff.
-func (r *SnapshotRefresher) RequestCleanRecapture(appID, deploymentID, nodeID string, heldUntil time.Time) {
+// the same deployment and node keeps the backoff.
+func (r *SnapshotRefresher) RequestCleanRecapture(appID, deploymentID, nodeID string) {
 	r.mu.Lock()
-	key := cleanRecaptureKey(appID, nodeID)
-	if req, ok := r.recaptures[key]; ok {
-		req.deploymentID, req.heldUntil = deploymentID, heldUntil
-	} else {
-		r.recaptures[key] = &cleanRecaptureRequest{appID: appID, deploymentID: deploymentID, nodeID: nodeID, heldUntil: heldUntil}
+	key := cleanRecaptureKey(appID, nodeID, deploymentID)
+	if _, ok := r.recaptures[key]; !ok {
+		r.recaptures[key] = &cleanRecaptureRequest{appID: appID, deploymentID: deploymentID, nodeID: nodeID}
 	}
 	r.mu.Unlock()
-	if !heldUntil.IsZero() {
+	if r.e.restoreHooks.held(deploymentID, r.now()) {
 		// Run's ticker picks it up when the hold ends.
 		r.metrics.recapture(CleanRecaptureHeld)
 		return
@@ -91,31 +88,31 @@ func (r *SnapshotRefresher) dueRecaptures() []cleanRecaptureRequest {
 	defer r.mu.Unlock()
 	due := make([]cleanRecaptureRequest, 0, len(r.recaptures))
 	for _, req := range r.recaptures {
-		if !now.Before(req.notBefore) && !now.Before(req.heldUntil) {
+		// The hold is read here, not at the park, so ending it releases the
+		// deployment's requests on every node.
+		if !now.Before(req.notBefore) && !r.e.restoreHooks.held(req.deploymentID, now) {
 			due = append(due, *req)
 		}
 	}
 	sort.Slice(due, func(i, j int) bool {
-		return cleanRecaptureKey(due[i].appID, due[i].nodeID) < cleanRecaptureKey(due[j].appID, due[j].nodeID)
+		return cleanRecaptureKey(due[i].appID, due[i].nodeID, due[i].deploymentID) <
+			cleanRecaptureKey(due[j].appID, due[j].nodeID, due[j].deploymentID)
 	})
 	return due
 }
 
-// settleRecapture removes a finished request or schedules its retry. A park
-// that requeued it meanwhile with another deployment keeps its new target.
+// settleRecapture removes a finished request or schedules its retry.
 func (r *SnapshotRefresher) settleRecapture(done cleanRecaptureRequest, outcome string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := cleanRecaptureKey(done.appID, done.nodeID)
+	key := cleanRecaptureKey(done.appID, done.nodeID, done.deploymentID)
 	req, ok := r.recaptures[key]
 	if !ok {
 		return
 	}
 	switch outcome {
 	case CleanRecaptureRefreshed, CleanRecaptureDropped:
-		if req.deploymentID == done.deploymentID {
-			delete(r.recaptures, key)
-		}
+		delete(r.recaptures, key)
 	case CleanRecaptureFailed:
 		req.attempts++
 		if req.attempts >= api.SnapshotCleanRecaptureMaxAttempts {

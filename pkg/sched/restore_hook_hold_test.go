@@ -56,9 +56,13 @@ func (v *hookVisits) drain(t *testing.T) {
 	t.Helper()
 	before := v.captures()
 	v.refresher.DrainCleanRecaptures(v.ctx)
-	if v.captures() == before {
-		return
+	if v.captures() != before {
+		v.snapshotRow(t)
 	}
+}
+
+func (v *hookVisits) snapshotRow(t *testing.T) {
+	t.Helper()
 	row, err := v.store.CreateSnapshot(v.ctx, state.Snapshot{
 		DeploymentID: v.dep.ID, Tier: state.SnapshotTierInit, FCVersion: "1.10.0", MemBytes: 256 << 20,
 		StorageKey: state.SnapshotCaptureMemKey(v.dep.ID, state.SnapshotTierInit, uuid.NewString()),
@@ -172,5 +176,105 @@ func TestRestoreHookHold_ChangedVariableEndsIt(t *testing.T) {
 	}
 	if res := v.visit(t); res.Method != vmmdpb.WakeMethod_WAKE_RESTORE {
 		t.Fatalf("method after the recapture = %v, want a restore", res.Method)
+	}
+}
+
+// A burst restores one snapshot into several instances: one failed attempt.
+func TestRestoreHookHold_ABurstCountsOnce(t *testing.T) {
+	v := newHookVisits(t)
+	started := time.Now()
+	if n := v.engine.XRejectRestores(v.dep.ID, started, 8); n != 1 {
+		t.Fatalf("rejections after a burst of 8 = %d, want 1", n)
+	}
+	if n := v.engine.XRejectRestores(v.dep.ID, time.Now().Add(time.Second), 1); n != 2 {
+		t.Fatalf("rejections after a later restore = %d, want 2", n)
+	}
+}
+
+// Inherited secrets are only named in the inputs; the fence covers their
+// values.
+func TestRestoreHookInputs(t *testing.T) {
+	in := state.RuntimeConfigInputs{InheritedSecretKeys: []string{"DATABASE_URL"}, Boundary: time.Unix(1, 0)}
+	moved := in
+	moved.Boundary = time.Unix(2, 0)
+	if sched.RestoreHookInputs("a", in) != sched.RestoreHookInputs("a", moved) {
+		t.Error("a moved boundary alone changed the inputs")
+	}
+	if sched.RestoreHookInputs("a", in) == sched.RestoreHookInputs("b", in) {
+		t.Error("a changed inherited secret value kept the inputs")
+	}
+}
+
+// A held deployment must not displace another one's recapture on its node.
+func TestRestoreHookHold_OtherDeploymentKeepsItsRecapture(t *testing.T) {
+	v := newHookVisits(t)
+	v.rejectUntilHeld(t)
+	v.refresher.RequestCleanRecapture(v.app.ID, "other", v.nodeA.ID)
+	v.refresher.RequestCleanRecapture(v.app.ID, v.dep.ID, v.nodeA.ID)
+	if n := v.refresher.PendingCleanRecaptures(); n != 2 {
+		t.Fatalf("pending recaptures = %d, want both deployments'", n)
+	}
+}
+
+// A request queued on another node is released with the hold.
+func TestRestoreHookHold_EndingItReleasesEveryNode(t *testing.T) {
+	v := newHookVisits(t)
+	v.rejectUntilHeld(t)
+	v.refresher.RequestCleanRecapture(v.app.ID, v.dep.ID, v.nodeB.ID)
+	if err := v.store.UpsertAppEnv(v.ctx, v.app.AccountID, v.app.ID, "DATABASE_HOST", "db.example.com"); err != nil {
+		t.Fatalf("UpsertAppEnv: %v", err)
+	}
+	v.visit(t)
+	if n := v.refresher.PendingCleanRecaptures(); n != 0 {
+		t.Fatalf("pending recaptures = %d, want both nodes' released", n)
+	}
+}
+
+// A hold that ran out leaves the app without a snapshot until the recapture
+// finds headroom; those cold boots are still the hook's doing.
+func TestRestoreHookHold_GraceLastsUntilTheRecapture(t *testing.T) {
+	v := newHookVisits(t)
+	v.rejectUntilHeld(t)
+	sched.XFillLedger(t, v.refresher, v.nodeA.ID, api.SnapshotRefreshMaxResidencyPercent)
+	v.visit(t)
+	v.now = v.now.Add(api.RestoreHookHoldMin)
+	if res := v.visit(t); res.Method != vmmdpb.WakeMethod_WAKE_COLD_BOOT || !res.SnapshotGrace {
+		t.Fatalf("visit after the hold: method %v, snapshot grace %v; want a cold boot outside the platform wake SLO", res.Method, res.SnapshotGrace)
+	}
+}
+
+// The warm tier captures at the same park, so it waits too.
+func TestRestoreHookHold_HoldsWarmCaptures(t *testing.T) {
+	v := newHookVisits(t)
+	v.rejectUntilHeld(t)
+	on, none := true, 0
+	if _, err := v.store.UpdateApp(v.ctx, v.app.ID, state.UpdateAppParams{
+		SetWarmSnapshotEnabled: true, WarmSnapshotEnabled: &on, SetWarmSnapshotMinMs: true, WarmSnapshotMinMs: &none,
+		SetWarmSnapshotMinRequests: true, WarmSnapshotMinRequests: &none,
+	}); err != nil {
+		t.Fatalf("UpdateApp: %v", err)
+	}
+	v.snapshotRow(t)
+	park := func() int {
+		t.Helper()
+		before := v.boots.XWarmSnapshots()
+		ins, err := v.store.CreateInstanceWithMode(v.ctx, v.app.ID, v.dep.ID, string(state.StateRunning), v.app.RAMMB, v.nodeA.ID, uuid.NewString(), string(state.InstanceModeNormal))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.store.SetInstanceFrameworkReadyAt(v.ctx, ins.ID, time.Now().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.engine.Park(v.ctx, ins.ID); err != nil {
+			t.Fatalf("Park: %v", err)
+		}
+		return v.boots.XWarmSnapshots() - before
+	}
+	if n := park(); n != 0 {
+		t.Fatalf("warm captures during the hold = %d, want none", n)
+	}
+	v.now = v.now.Add(api.RestoreHookHoldMin)
+	if n := park(); n != 1 {
+		t.Fatalf("warm captures after the hold = %d, want 1", n)
 	}
 }

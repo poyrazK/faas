@@ -81,7 +81,7 @@ type SnapshotRefresher struct {
 	passed map[string]string
 
 	// Clean init snapshot recapture (ADR-20261115113000): requests queued by
-	// parks, keyed by app and node, and a wake-up for Run.
+	// parks, keyed by app, node and deployment, and a wake-up for Run.
 	cleanMode  string
 	recaptures map[string]*cleanRecaptureRequest
 	recaptureC chan struct{}

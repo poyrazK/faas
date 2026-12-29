@@ -1563,6 +1563,29 @@ func (f *fakeVMM) SetRestoreHookRejects(rejects bool) {
 // RestoreHookHoldFor exposes restoreHookHoldFor.
 var RestoreHookHoldFor = restoreHookHoldFor
 
+// XRejectRestores records n rejected restores of a deployment that all
+// started at startedAt, and returns the rejections counted.
+func (e *Engine) XRejectRestores(deploymentID string, startedAt time.Time, n int) int {
+	counted := 0
+	for range n {
+		counted, _ = e.restoreHooks.reject(deploymentID, [32]byte{}, startedAt, e.clock())
+	}
+	return counted
+}
+
+// RestoreHookInputs identifies a boot's configuration by its fence
+// fingerprint and inputs, as the recapture hold compares it.
+func RestoreHookInputs(fingerprint string, inputs state.RuntimeConfigInputs) [32]byte {
+	return restoreHookInputs(&bootInput{configFence: state.RuntimeAppConfigFence{Fingerprint: fingerprint}, runtimeInputs: &inputs})
+}
+
+// XWarmSnapshots is how many warm captures the fake took.
+func (f *fakeVMM) XWarmSnapshots() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.warmSnapshots
+}
+
 // InvocationCapability exposes invocationCapability (ADR-20261026201726
 // amendment 2026-12-10: a cron run replay is gated by crons).
 var InvocationCapability = invocationCapability
