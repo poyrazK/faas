@@ -51,6 +51,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -378,7 +379,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			return nil
 		}, platformFlagSet)
-	watcher := runtimeconfig.New(pgStore, pool, runtimeKeys, runtimeApply, log)
+	// A product_control value this edge cannot apply leaves the previous one
+	// in the set; the edge then lets the API decide (ADR-20261223083954 am. 1).
+	var productControlStale atomic.Bool
+	applyRuntime := func(ctx context.Context, key string, value json.RawMessage, version int64) error {
+		err := runtimeApply(ctx, key, value, version)
+		if key == platformflags.ConfigKey(platformflags.ProductControl) {
+			productControlStale.Store(err != nil)
+		}
+		return err
+	}
+	watcher := runtimeconfig.New(pgStore, pool, runtimeKeys, applyRuntime, log)
 	watcher.Daemon = "gatewayd-public" // ADR-1700 apply receipts
 	if err := watcher.Reconcile(runtimeCtx); err != nil {
 		log.Warn("gatewayd-public: initial runtime config reconcile failed", "err", err)
@@ -665,7 +676,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// MCP server at the path its catalog names.
 		if cp.productMCP = newProductMCPRoutes(pgStore, log); cp.productMCP != nil {
 			cp.productMCP.enabled = productMCPFlag.Load
-			cp.productMCP.released = productControlReleased(platformFlagSet)
+			cp.productMCP.released = productControlReleased(platformFlagSet, productControlStale.Load)
 		}
 	}
 	// ADR-1343 §2: a compute edge sends requests that need control-plane

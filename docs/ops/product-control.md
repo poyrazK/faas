@@ -2060,6 +2060,8 @@ at a time and logs `product MCP route lookup failed`. Turning the setting off
 also gives the path back to the app at the edge, within seconds. So does
 turning `product_control` off for the app's owner: the edge decides that flag
 for the owner's account on each request, once an operator has written it.
+A call that still presents a customer key to such a path is answered 404 by the
+edge and never reaches the app.
 
 Sign-in to the server (OAuth) needs three things beyond the setting: the
 edge release (it serves `/.well-known/oauth-protected-resource<mcp path>` on

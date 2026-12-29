@@ -207,13 +207,22 @@ func TestControlPlaneProxyLeavesMCPPathOfUnreleasedOwnerWithApp(t *testing.T) {
 	}}
 	flags := platformflags.NewSet(nil)
 	routes := newProductMCPRoutes(reader, slog.Default())
-	routes.released = productControlReleased(flags)
+	stale := false
+	routes.released = productControlReleased(flags, func() bool { return stale })
 	handler.(*controlPlaneProxy).productMCP = routes
+	send := func(host, authorization string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader("{}"))
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
 	call := func(host string) string {
 		t.Helper()
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader("{}")))
-		return strings.TrimSpace(rec.Body.String())
+		return strings.TrimSpace(send(host, "").Body.String())
 	}
 	write := func(version int64, def platformflags.Definition) {
 		t.Helper()
@@ -241,6 +250,27 @@ func TestControlPlaneProxyLeavesMCPPathOfUnreleasedOwnerWithApp(t *testing.T) {
 	if body := call("reports.gregale.dev"); body != "app" {
 		t.Fatalf("an unreleased owner's path = %q; want the app", body)
 	}
+	// A customer's key is a credential for the API: the edge answers 404
+	// itself and the unreleased owner's app never sees it. Any other
+	// request, a token of the owner's own Auth app included, is the app's.
+	for _, key := range []string{"Bearer gpk_0123abcd_secret", "bearer  gpk_0123abcd_secret"} {
+		if rec := send("reports.gregale.dev", key); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), api.CodeNotFound) {
+			t.Fatalf("a customer key to an unreleased owner's path (%q) = %d %q; want the edge's 404", key, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := send("reports.gregale.dev", "Bearer eyJhbGciOi.token"); strings.TrimSpace(rec.Body.String()) != "app" {
+		t.Fatalf("another bearer token to an unreleased owner's path = %d %q; want the app", rec.Code, rec.Body.String())
+	}
+	if rec := send("exports.gregale.dev", "Bearer gpk_0123abcd_secret"); strings.TrimSpace(rec.Body.String()) != "control-plane" {
+		t.Fatalf("a customer key to a released owner's path = %d %q; want the API", rec.Code, rec.Body.String())
+	}
+	// The newest value could not be applied here: the value held is not the
+	// one apid decides by, so the edge serves and the API decides.
+	stale = true
+	if body := call("reports.gregale.dev"); body != "control-plane" {
+		t.Fatalf("with an unapplied flag value = %q; want the API", body)
+	}
+	stale = false
 	// The decision is made on each request, not remembered with the route.
 	lookups := reader.lookups
 	write(2, platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{{ID: "owners", Accounts: []string{released, revoked}, Value: &on}}})
