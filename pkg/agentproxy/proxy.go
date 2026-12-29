@@ -53,13 +53,37 @@ type Proxy struct {
 	now func() time.Time
 
 	limiter *limiter
+	// open counts the connections being carried (Wait).
+	open sync.WaitGroup
 }
 
 // Configure sets the caps; it must run before Serve.
 func (p *Proxy) Configure(caps Caps) { p.limiter = newLimiter(caps) }
 
-// Serve accepts connections from ln until ctx ends or ln fails.
+// Serve accepts connections from ln until ctx ends or ln fails; ctx's end
+// also ends the brokered ones.
 func (p *Proxy) Serve(ctx context.Context, ln net.Listener) error {
+	return p.ServeUntil(ctx, ctx, ln)
+}
+
+// Wait returns once every accepted connection has ended or ctx has. Call it
+// after every Serve has returned.
+func (p *Proxy) Wait(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		p.open.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// ServeUntil accepts connections from ln until ctx ends or ln fails, and
+// carries them under conns: a handed-off generation stops accepting and lets
+// its connections finish.
+func (p *Proxy) ServeUntil(ctx, conns context.Context, ln net.Listener) error {
 	if p.limiter == nil || p.Registry == nil || len(p.Addresses) == 0 || p.OriginalDestination == nil || p.Dial == nil {
 		return errors.New("agentproxy: proxy is not configured")
 	}
@@ -75,7 +99,7 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		go p.handle(ctx, conn)
+		p.open.Go(func() { p.handle(conns, conn) })
 	}
 }
 

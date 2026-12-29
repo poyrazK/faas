@@ -117,7 +117,8 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 			return agentstore.DeployedAgent{}, prob
 		}
 		declared.Spec.Triggers, declared.Spec.Rollout = nil, nil
-		declared.Spec.KeepWorkspace, declared.Spec.Checkpoints = false, false
+		// Nor does it teach the agent anything (ADR-20261224201500).
+		declared.Spec.KeepWorkspace, declared.Spec.Checkpoints, declared.Spec.Memory = false, false, nil
 		if body.Test != nil {
 			if body.Deliver {
 				return agentstore.DeployedAgent{}, api.ErrValidation("a test run makes no deliveries")

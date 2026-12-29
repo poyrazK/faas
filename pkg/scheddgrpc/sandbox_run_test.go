@@ -40,6 +40,17 @@ type fakeSandboxRunner struct {
 
 	mu            sync.Mutex
 	volumeDeletes []string
+	volumeWrite   sched.SandboxVolumeWrite
+	volumeAnswer  *vmmdpb.WriteSandboxVolumeFilesResponse
+}
+
+// WriteSandboxVolumeFiles answers volumeAnswer from agents-1.
+func (f *fakeSandboxRunner) WriteSandboxVolumeFiles(_ context.Context, w sched.SandboxVolumeWrite) (string, *vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	f.volumeWrite = w
+	if f.err != nil {
+		return "", nil, f.err
+	}
+	return "agents-1", f.volumeAnswer, nil
 }
 
 func (f *fakeSandboxRunner) DeleteSandboxVolume(_ context.Context, nodeID, accountID, sandboxID string) (bool, error) {

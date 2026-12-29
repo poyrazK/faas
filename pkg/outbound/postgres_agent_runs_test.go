@@ -75,7 +75,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261225155208100_agent_conversations.sql",
-		"20261228043124100_agent_conversation_questions.sql", "20261225193535100_agent_run_restarts.sql",
+		"20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql",
+		"20261225193535100_agent_run_restarts.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql",
 		"20261227122333100_agent_run_checkpoints.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -96,7 +97,11 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261227200529100_agent_run_issue_fixes.sql",
 		"20261228001103100_agent_run_fanouts.sql", "20261228010000100_agent_public_page.sql",
 		// ADR-20261227160000.
-		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql"} {
+		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
+		// ADR-20261228090000.
+		"20261229101647100_agent_tool_rules.sql", "20261229101647200_agent_tool_rules_validate.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -187,6 +192,30 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		if _, ok, err := a.AuthorizeAgentRun(ctx, i, tc.integration); err != nil || ok {
 			t.Errorf("%s was authorized: %v %v", name, ok, err)
 		}
+	}
+
+	// adr: 20261222121500 amendment 5 — a loop is new once per tool, stops the
+	// run once, and the grant then says so.
+	for _, tc := range []struct {
+		tool    string
+		repeats int
+		stop    bool
+		want    AgentRunLoopNote
+	}{{"Bash", 5, false, AgentRunLoopNote{First: true}}, {"Bash", 6, false, AgentRunLoopNote{}}, {"Edit", 5, false, AgentRunLoopNote{First: true}},
+		{"Bash", 7, true, AgentRunLoopNote{Stopped: true}}, {"Bash", 5, true, AgentRunLoopNote{}}} {
+		if note, err := a.NoteAgentRunLoop(ctx, identity, tc.tool, tc.repeats, 1, tc.stop); err != nil || note != tc.want {
+			t.Fatalf("%+v: note %+v %v", tc, note, err)
+		}
+	}
+	var repeats int
+	if err := pool.QueryRow(ctx, `SELECT repeats FROM agent_run_loops WHERE run_id = $1 AND tool = 'Bash'`, run.ID).Scan(&repeats); err != nil || repeats != 7 {
+		t.Fatalf("longest loop %d %v", repeats, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_versions SET loop_limit = 7 WHERE agent_id = $1`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || !grant.LoopStopped || grant.LoopLimit != 7 {
+		t.Fatalf("stopped grant %+v %v %v", grant, ok, err)
 	}
 
 	// adr: 20261222164500 — suspending the tenant stops its run's next call.
@@ -291,5 +320,45 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	}
 	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || ok {
 		t.Fatalf("a run with a cancel request was authorized: %v %v", ok, err)
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a host is the account's own by a live
+// app's name or a verified custom domain.
+func TestAppHostsOwns(t *testing.T) {
+	pool := agentRunsPool(t)
+	ctx := context.Background()
+	mine, theirs := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS citext;
+		CREATE TABLE custom_domains (domain citext PRIMARY KEY, app_id uuid NOT NULL, verified_at timestamptz)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range []struct{ id, account, slug, status string }{
+		{uuid.NewString(), mine, "shop", "active"}, {uuid.NewString(), mine, "old", "deleted"}, {uuid.NewString(), theirs, "theirs", "active"},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug, status) VALUES ($1, $2, $3, $4)`, app.id, app.account, app.slug, app.status); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO custom_domains VALUES ($1, $2, now()), ($3, $2, NULL)`, app.slug+".example.com", app.id, "new."+app.slug+".example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := NewPostgresAgentRuns(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := &AppHosts{Runs: runs, Domain: "gregale.dev"}
+	for host, want := range map[string]bool{
+		"shop.gregale.dev": true, "SHOP.gregale.dev.": true, "shop.example.com": true, "Shop.Example.com": true,
+		"new.shop.example.com": false, "old.gregale.dev": false, "old.example.com": false, "theirs.gregale.dev": false, "theirs.example.com": false,
+		"shop.gregale.dev.evil.test": false, "shop.evil.test": false, "gregale.dev": false, "shop": false, "": false,
+	} {
+		if got, err := hosts.Owns(ctx, mine, host); err != nil || got != want {
+			t.Errorf("%q: %v %v, want %v", host, got, err, want)
+		}
+	}
+	hosts.Domain = ""
+	if got, err := hosts.Owns(ctx, mine, "shop.gregale.dev"); err != nil || got {
+		t.Errorf("without an apps domain only custom domains are found: %v %v", got, err)
 	}
 }

@@ -1,7 +1,8 @@
 package main
 
 // `gregale sandbox handoff pull` (ADR-20261227143703 slice 2): bring a
-// handed-off task back. The files come with the sandbox's sync. The
+// handed-off task back. The files come with the sandbox's sync, its commits
+// on a branch of their own. The
 // conversation replaces this computer's copy only when nobody went on with
 // it here; otherwise it is saved beside it under a new ID.
 
@@ -51,9 +52,10 @@ type sandboxHandoffReturn struct {
 }
 
 type sandboxHandoffPullReport struct {
-	SandboxID    string                `json:"sandbox_id"`
-	Files        *sandboxSyncReport    `json:"files,omitempty"`
-	Conversation *sandboxHandoffReturn `json:"conversation,omitempty"`
+	SandboxID    string                 `json:"sandbox_id"`
+	Files        *sandboxSyncReport     `json:"files,omitempty"`
+	Commits      *sandboxHandoffCommits `json:"commits,omitempty"`
+	Conversation *sandboxHandoffReturn  `json:"conversation,omitempty"`
 }
 
 func cmdSandboxHandoffPull(args []string) int {
@@ -87,8 +89,8 @@ func cmdSandboxHandoffPull(args []string) int {
 	return pullSandboxHandoff(ctx, client, record)
 }
 
-// pullSandboxHandoff brings the files and then the conversation. Neither
-// waits for the other: a file conflict must not keep the conversation there.
+// pullSandboxHandoff brings the files, the commits and the conversation. None
+// waits for another: a file conflict must not keep the conversation there.
 func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHandoffRecord) int {
 	report := sandboxHandoffPullReport{SandboxID: record.SandboxID}
 	rel, _ := sandboxproto.WorkspacePath("/workspace", record.Workdir)
@@ -102,6 +104,18 @@ func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 		report.Files = &files
 	} else {
 		_, _ = fmt.Fprintf(osStderr, "The files did not come back. To settle that:  gregale sandbox session sync %s %s --to %s\n", record.SandboxID, recoveryArgument(record.Local), recoveryArgument(record.Workdir))
+	}
+	commits := returnSandboxHandoffCommits(ctx, client, record)
+	if ctx.Err() != nil {
+		return max(code, 1)
+	}
+	report.Commits = &commits
+	if commits.Status == sandboxCommitsFailed {
+		code = 1
+		_, _ = fmt.Fprintf(osStderr, "The sandbox's commits did not come back: %s. They are still in the sandbox.\n", commits.Reason)
+	}
+	if !jsonOutput {
+		saySandboxHandoffCommits(record, commits, report.Files != nil)
 	}
 	returned, err := returnSandboxHandoffConversation(ctx, client, record)
 	if err != nil {

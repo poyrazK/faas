@@ -5828,6 +5828,15 @@ const (
 	// snapshot again: a clean recapture usually lands within a minute. A
 	// cold boot after it counts, so a snapshot that never comes back shows.
 	PlatformWakeSnapshotGrace = time.Minute
+	// RestoreHookFreeRecaptures is how many restores in a row an app's
+	// after_restore hook may reject before the clean recapture of its
+	// snapshot is held back; one or two rejections can be a passing fault.
+	RestoreHookFreeRecaptures = 2
+	// RestoreHookHoldMin is the first hold. It doubles with each further
+	// rejection up to RestoreHookHoldMax, so an app whose hook always fails
+	// costs a few useless snapshots a day instead of one per visit.
+	RestoreHookHoldMin = 15 * time.Minute
+	RestoreHookHoldMax = 6 * time.Hour
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off
@@ -14518,6 +14527,48 @@ var (
 	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
+	// A volume's files without a session (ADR-20261228053000). A listing
+	// returns SandboxVolumeListMax entries at most, a download
+	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
+	// larger files go through a session that attaches the volume.
+	// SandboxVolumeReadsMax bounds the reads of chunks one apid makes at
+	// once, and SandboxVolumeReadCacheChunks the 4 MiB chunks it keeps for
+	// them. A listing or download, however slow its client, counts against
+	// SandboxVolumeOpensMax in an apid and SandboxVolumeOpensPerAccount; an
+	// account makes SandboxVolumeReadsPerAccount of the reads at once.
+	// SandboxVolumeReceivesMax and SandboxVolumeReceivesPerAccount bound the
+	// uploads an apid receives at once: each is a file on its disk.
+	SandboxVolumeListMax          = 1000
+	SandboxVolumeDownloadMaxBytes = 1 << 30
+	SandboxVolumeUploadMaxBytes   = 16 << 20
+	SandboxVolumeReadsMax         = 8
+	SandboxVolumeReadsPerAccount  = 2
+	SandboxVolumeOpensMax         = 64
+	SandboxVolumeOpensPerAccount  = 4
+	SandboxVolumeReadCacheChunks  = 16
+
+	SandboxVolumeReceivesMax        = 64
+	SandboxVolumeReceivesPerAccount = 4
+	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
+	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to
+	// SandboxVolumeUploadBatchBytes, from a node that has
+	// SandboxVolumeUploadLeaseSec to write them. After
+	// SandboxVolumeUploadBatchTries tries together each is tried alone, so a
+	// bad one does not fail the others; after SandboxVolumeUploadAttempts, or
+	// a failed one SandboxVolumeUploadGiveUpSec after it began, they fail. An
+	// account has SandboxVolumeUploadWritersPerAccount volumes written at
+	// once. A finished upload is listed for SandboxVolumeUploadKeepHours.
+	SandboxVolumeUploadsPendingMax = 256
+	SandboxVolumeUploadBatchFiles  = 32
+	SandboxVolumeUploadBatchBytes  = 64 << 20
+	SandboxVolumeUploadLeaseSec    = 600
+	SandboxVolumeUploadBatchTries  = 2
+	SandboxVolumeUploadAttempts    = 5
+	SandboxVolumeUploadGiveUpSec   = 1800
+
+	SandboxVolumeUploadWritersPerAccount = 1
+
+	SandboxVolumeUploadKeepHours = 24
 	// SandboxVolumeMountPathMax bounds a named volume's mount path: the
 	// paths ride the guest's kernel command line.
 	SandboxVolumeMountPathMax = 96
@@ -14657,6 +14708,9 @@ var (
 	// it the longest idle one goes on from its transcript.
 	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
 	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+	// AgentConversationFileBytesPerAccount is what an account may store in
+	// files that users sent in conversations (ADR-20261224213000 amendment 6).
+	AgentConversationFileBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
 	// AgentConversationStreamsPerAccount is how many conversations an account
 	// and its users may follow at once on one apid.
 	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
@@ -14671,6 +14725,15 @@ var (
 	// follow live at once on one apid (ADR-20261222121500), by plan.
 	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}
 
+	// Traces of agents that run outside Gregale (ADR-20261228150000).
+	// AgentTraceSpansPerMonth is how many spans an account may send in a UTC
+	// month: past it the spans of new traces are refused, and traces already
+	// begun are finished. AgentTraceContentMonthMaxBytes is how much recorded
+	// text it may add in that month; past it steps are kept without text.
+	// Traces are kept as long as run outputs (AgentOutputRetentionDays) and
+	// text as long as a run's (AgentRunContentRetentionDays).
+	AgentTraceSpansPerMonth        = [4]int64{0, 50_000, 300_000, 1_000_000}
+	AgentTraceContentMonthMaxBytes = [4]int64{0, 100 << 20, 500 << 20, 2 << 30}
 	// AgentRunContentDayMaxBytes is how much recorded content an account's
 	// runs of the last 24 hours may hold before a further run records none
 	// (ADR-20261222121500 amendment 1), by plan.
@@ -14961,6 +15024,41 @@ const (
 	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
 	AgentRunTimelinePruneBatch = 5_000
+	// Scores of a run (ADR-20261222121500 amendment 7): AgentRunScoresMax of
+	// them, each with a comment of AgentRunScoreCommentMaxBytes and a rater
+	// of AgentRunScoreRaterMaxLen characters. AgentStatsScoresMax bounds the
+	// versions and names agent statistics average.
+	AgentRunScoresMax            = 100
+	AgentRunScoreCommentMaxBytes = 2_000
+	AgentRunScoreRaterMaxLen     = 128
+	AgentStatsScoresMax          = 200
+	// A visitor's score token lasts AgentRunScoreTokenTTLSec unless asked
+	// otherwise and at most AgentRunScoreTokenMaxTTLSec, and a run has at most
+	// AgentRunScoreTokensMax live ones. A token's requests share the pace of
+	// conversation tokens.
+	AgentRunScoreTokenTTLSec    = 24 * 3600
+	AgentRunScoreTokenMaxTTLSec = 30 * 24 * 3600
+	AgentRunScoreTokensMax      = 20
+	// One outside trace holds AgentTraceSpansMax spans. An export is at most
+	// AgentTraceExportMaxBytes, compressed or not, with AgentTraceExportSpansMax
+	// spans, and apid reads AgentTraceExportsActive at a time. Expired traces
+	// are deleted AgentTracePruneBatch at a time.
+	AgentTraceSpansMax       = 5_000
+	AgentTraceExportMaxBytes = 4 << 20
+	AgentTraceExportSpansMax = 5_000
+	AgentTraceExportsActive  = 4
+	AgentTracePruneBatch     = 50
+	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
+	AccountTraceAgentRunsMax = 100
+	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
+	// same tool calls, up to AgentRunLoopCallsMax different ones in a row,
+	// AgentRunLoopRepeatsMin times with the same results. A version's
+	// loop_limit is between that and AgentRunLoopLimitMax. The CHECKs on
+	// agent_versions.loop_limit and agent_run_loops.tool hold the same values.
+	AgentRunLoopRepeatsMin  = 5
+	AgentRunLoopLimitMax    = 100
+	AgentRunLoopCallsMax    = 4
+	AgentRunLoopToolNameMax = 128
 	// AgentRunOutputEventSec is how often a run that writes output records
 	// how much it wrote.
 	AgentRunOutputEventSec = 10
@@ -15089,6 +15187,27 @@ const (
 	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
 	// does. A stream lasts AgentRunEventStreamMaxSec.
 	AgentConversationDraftMaxBytes = 32 << 10
+	// A user may send up to AgentConversationMessageFilesMax files with one
+	// message (ADR-20261224213000 amendment 6). A turn gets those and the
+	// newest earlier ones, at most AgentConversationTurnFilesMax files of
+	// AgentConversationTurnFileBytesMax together: they travel in the run's
+	// start frame, beside AgentRunInputFilesMaxBytes. A conversation stores at
+	// most AgentConversationFilesMax files of AgentConversationFileBytesMax
+	// together. A message must take a file within
+	// AgentConversationFileUnsentTTLSec; until then a conversation holds at
+	// most AgentConversationFilesUnsentMax files of
+	// AgentConversationFileUnsentBytesMax, so that a web page cannot fill the
+	// account. Pages upload at most AgentConversationUploadsPerMinute.
+	AgentConversationMessageFilesMax    = 5
+	AgentConversationTurnFilesMax       = 40
+	AgentConversationTurnFileBytesMax   = 10 << 20
+	AgentConversationFilesMax           = 200
+	AgentConversationFileBytesMax       = 200 << 20
+	AgentConversationFileNameMaxBytes   = 200
+	AgentConversationFileUnsentTTLSec   = 3600
+	AgentConversationFilesUnsentMax     = 10
+	AgentConversationFileUnsentBytesMax = 20 << 20
+	AgentConversationUploadsPerMinute   = 20
 	// The agent's question to the user (amendment 5) has at most
 	// AgentConversationQuestionMaxBytes, and offers up to
 	// AgentConversationChoicesMax answers of AgentConversationChoiceMaxBytes.
@@ -15311,6 +15430,17 @@ const (
 	AgentRunApprovalSummaryMaxBytes   = 2048
 	AgentRunApprovalNoteMaxBytes      = 1024
 	AgentRunApprovalPollMillis        = 1000
+	// Tool rules (ADR-20261228090000): the rules and limits of one version,
+	// the conditions of a rule, the values an `in` list may hold, and the
+	// largest sum. AgentToolRuleTextMaxBytes bounds a reason, an argument's
+	// path and a compared text, AgentToolRuleDetailMaxBytes what an approval
+	// or a timeline event says about the rule that decided.
+	AgentPolicyToolRulesMax     = 64
+	AgentToolRuleConditionsMax  = 8
+	AgentToolRuleValuesMax      = 100
+	AgentToolRuleTextMaxBytes   = 256
+	AgentToolRuleDetailMaxBytes = 1024
+	AgentToolSumMax             = 1_000_000_000_000
 	// Caller tools (ADR-20261227160000 §2): tools of a version that the
 	// account's own code runs. A call waits for its answer for the tool's
 	// timeout, and never past the run's deadline less

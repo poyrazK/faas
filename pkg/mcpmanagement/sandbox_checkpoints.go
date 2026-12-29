@@ -67,6 +67,11 @@ var sandboxSubCapability = map[string]string{
 	"gregale_list_sandbox_volume_versions": "sandbox-named-volumes",
 	"gregale_publish_sandbox_volume":       "sandbox-named-volumes",
 	"gregale_delete_sandbox_volume":        "sandbox-named-volumes",
+	"gregale_rollback_sandbox_volume":      "sandbox-named-volumes",
+	"gregale_list_sandbox_volume_files":    "sandbox-named-volumes",
+	"gregale_read_sandbox_volume_file":     "sandbox-named-volumes",
+	"gregale_write_sandbox_volume_file":    "sandbox-named-volumes",
+	"gregale_get_sandbox_volume_upload":    "sandbox-named-volumes",
 }
 
 func registerSandboxCheckpoints(s *mcp.Server, m *management) {
@@ -75,6 +80,7 @@ func registerSandboxCheckpoints(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_sandbox_volumes", "List this account's named sandbox volumes with size, current writer and stored bytes.", m.listSandboxVolumes)
 	register(s, m, "gregale_get_sandbox_volume", "Read one named sandbox volume: size, current writer session, newest stored version and stored bytes.", m.getSandboxVolume)
 	register(s, m, "gregale_list_sandbox_volume_versions", "List a named sandbox volume's stored versions, newest first. Pin one with a read-only attach in gregale_create_sandbox.", m.listSandboxVolumeVersions)
+	registerSandboxVolumeFiles(s, m)
 	registerTool(s, m, "gregale_create_sandbox_checkpoint", "Capture a running sandbox session's memory and disk once as a named checkpoint. It saves in the background: read it with gregale_get_sandbox_checkpoint until ready. It lives until deleted and bills for its stored GB-months.", false, m.createSandboxCheckpoint)
 	registerTool(s, m, "gregale_start_sandbox_checkpoint", "Start sessions from a ready sandbox checkpoint, each from its memory and disk. All or none start; each bills as a session.", false, m.startSandboxCheckpoint)
 	registerTool(s, m, "gregale_delete_sandbox_checkpoint", "Delete a sandbox checkpoint and its stored memory and disk. Sessions started from it keep running.", false, m.deleteSandboxCheckpoint)

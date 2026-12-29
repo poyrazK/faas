@@ -59,6 +59,10 @@ type fakeSandboxSchedd struct {
 	// namedVersions are the named volume versions the fake vmmd stored, as
 	// volume/version, final ones last.
 	namedVersions []string
+	// volumeWrites are the volume file writes asked for, answered by
+	// volumeAnswer; without one no node takes them.
+	volumeWrites []*scheddpb.WriteSandboxVolumeFilesRequest
+	volumeAnswer func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse
 }
 
 // sendNamedVersions reports a version of each named volume the session

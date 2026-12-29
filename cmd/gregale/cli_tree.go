@@ -218,6 +218,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
+	// ADR-20261228053000: a volume's files without a session.
+	{"sandbox volume file list", "sandbox-volumes files"},
+	{"sandbox volume file download", "sandbox-volumes download"},
+	{"sandbox volume file upload", "sandbox-volumes upload"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -614,6 +618,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent conversation get", "agents conversations get"},
 	{"agent conversation message list", "agents conversations messages"},
 	{"agent conversation send", "agents conversations send"},
+	{"agent conversation file get", "agents conversations file-get"},
+	{"agent conversation budget", "agents conversations budget"},
 	{"agent conversation watch", "agents conversations watch"},
 	{"agent conversation stop", "agents conversations stop"},
 	{"agent conversation delete", "agents conversations delete"},
@@ -668,10 +674,18 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
 	{"agent stats", "agents stats"},
+	{"agent score list", "agents score list"},
+	{"agent score set", "agents score set"},
+	{"agent score delete", "agents score delete"},
 	{"agent telemetry list", "agents telemetry list"},
 	{"agent telemetry create", "agents telemetry create"},
 	{"agent telemetry update", "agents telemetry update"},
 	{"agent telemetry delete", "agents telemetry delete"},
+	{"agent trace list", "agents trace list"},
+	{"agent trace get", "agents trace get"},
+	{"agent trace delete", "agents trace delete"},
+	{"agent trace stats", "agents trace stats"},
+	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
@@ -684,6 +698,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent failure fix create", "agents failures-fix"}, // ADR-20261227160000
 	{"agent failure fix list", "agents failures-fixes"},
 	{"agent failure fix apply", "agents failures-fix-apply"},
+	{"agent memory list", "agents memories list"}, // ADR-20261224201500
+	{"agent memory accept", "agents memories accept"},
+	{"agent memory update", "agents memories update"},
+	{"agent memory delete", "agents memories delete"},
+	{"agent memory clear", "agents memories clear"},
+	{"agent rule check", "agents rules-check"}, // ADR-20261228090000
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

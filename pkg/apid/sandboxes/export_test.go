@@ -51,3 +51,6 @@ var AppendRunOutput = appendRunOutput
 func (h *Handler) ToolRunDelay(run *agentstore.SandboxToolRun, slow time.Duration) time.Duration {
 	return h.toolRunDelay(run, slow)
 }
+
+// VolumeReadsHeld is how many of apid's volume reads are held.
+func (h *Handler) VolumeReadsHeld() int { return len(h.volumeReads.slots) }

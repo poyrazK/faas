@@ -22,6 +22,8 @@ type fakeCheckpointAPI struct {
 	polls   int
 	vpolls  int
 	copying bool
+	// latest is the volume's newest version when a rollback starts.
+	latest  string
 	failure *api.SandboxCheckpointError
 }
 
@@ -69,6 +71,18 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 		case "PATCH /v1/sandbox-volumes/data":
 			vol.SizeGB = 20
 			_ = json.NewEncoder(w).Encode(vol)
+		case "POST /v1/sandbox-volumes/data/rollback":
+			f.copying, vol.CopyFromVersion = true, "ver-1"
+			if f.latest != "" {
+				vol.LatestVersion = &api.SandboxVolumeVersion{ID: f.latest, State: "stored"}
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(vol)
+		case "GET /v1/sandbox-volumes/data/files:list":
+			f.volumeFiles(w, r)
+		case "GET /v1/sandbox-volumes/data/files":
+			w.Header().Set(api.SandboxVolumeVersionHeader, "ver-9")
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader("contents of "+r.URL.Query().Get("path")))
 		case "POST /v1/sandbox-volumes/data/versions":
 			at := time.Unix(1_800_000_000, 0).UTC()
 			vol.WriterSandboxID, vol.VersionRequestedAt = "sbx-1", &at

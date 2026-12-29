@@ -218,7 +218,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents conversations budget` | `gregale agent conversation budget` |
 | `gregale agents conversations delete` | `gregale agent conversation delete` |
+| `gregale agents conversations file-get` | `gregale agent conversation file get` |
 | `gregale agents conversations get` | `gregale agent conversation get` |
 | `gregale agents conversations list` | `gregale agent conversation list` |
 | `gregale agents conversations messages` | `gregale agent conversation message list` |
@@ -247,6 +249,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents listings reject` | `gregale agent listing reject` |
 | `gregale agents listings revoke` | `gregale agent listing revoke` |
 | `gregale agents mcp-generate` | `gregale agent mcp generate` |
+| `gregale agents memories accept` | `gregale agent memory accept` |
+| `gregale agents memories clear` | `gregale agent memory clear` |
+| `gregale agents memories delete` | `gregale agent memory delete` |
+| `gregale agents memories list` | `gregale agent memory list` |
+| `gregale agents memories update` | `gregale agent memory update` |
 | `gregale agents missions budget` | `gregale agent mission budget` |
 | `gregale agents missions cancel` | `gregale agent mission cancel` |
 | `gregale agents missions events` | `gregale agent mission events` |
@@ -314,6 +321,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents rollout get` | `gregale agent rollout get` |
 | `gregale agents rollout promote` | `gregale agent rollout promote` |
 | `gregale agents rollout rollback` | `gregale agent rollout rollback` |
+| `gregale agents rules-check` | `gregale agent rule check` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -323,6 +331,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs start` | `gregale agent run start` |
 | `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents runs trace` | `gregale agent run trace` |
+| `gregale agents score delete` | `gregale agent score delete` |
+| `gregale agents score list` | `gregale agent score list` |
+| `gregale agents score set` | `gregale agent score set` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents telemetry create` | `gregale agent telemetry create` |
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
@@ -330,6 +341,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents telemetry update` | `gregale agent telemetry update` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
+| `gregale agents trace delete` | `gregale agent trace delete` |
+| `gregale agents trace get` | `gregale agent trace get` |
+| `gregale agents trace list` | `gregale agent trace list` |
+| `gregale agents trace settings` | `gregale agent trace settings` |
+| `gregale agents trace stats` | `gregale agent trace stats` |
 | `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
@@ -941,6 +957,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-tools price` | `gregale sandbox tool price set` |
 | `gregale sandbox-tools spend-cap-delete` | `gregale sandbox tool spend-cap delete` |
 | `gregale sandbox-tools spend-cap-set` | `gregale sandbox tool spend-cap set` |
+| `gregale sandbox-volumes download` | `gregale sandbox volume file download` |
+| `gregale sandbox-volumes files` | `gregale sandbox volume file list` |
+| `gregale sandbox-volumes upload` | `gregale sandbox volume file upload` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |

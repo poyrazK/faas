@@ -105,8 +105,15 @@ type SandboxStore interface {
 	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) (bool, error)
 	DeletedSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopy, error)
 	ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error
+	CancelSandboxNamedVolumeRollback(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob) error
 	PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopyJob, error)
 	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
+	// Files uploaded to volumes (ADR-20261228053000 §3).
+	ClaimSandboxVolumeUploads(ctx context.Context) (agentstore.SandboxVolumeUploadJob, bool, error)
+	FinishSandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, r agentstore.SandboxVolumeUploadResult) (bool, error)
+	RetrySandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, wait time.Duration, why string) error
+	ExpiredSandboxVolumeUploads(ctx context.Context, limit int) ([]agentstore.SandboxVolumeUploadRef, error)
+	PurgeSandboxVolumeUpload(ctx context.Context, id string) error
 	// Private volumes of forks (ADR-20261227150000 §4).
 	RecordSandboxForkVolumeVersions(ctx context.Context, id, token string, c agentstore.SandboxCapture) error
 	UploadingSandboxNamedVolumeVersions(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeUpload, error)
@@ -142,6 +149,9 @@ type SandboxSchedd interface {
 	// DeleteSandboxVolume removes a session's volume from one node
 	// (ADR-20261122132055 §4).
 	DeleteSandboxVolume(ctx context.Context, in *scheddpb.DeleteSandboxVolumeRequest, opts ...grpc.CallOption) (*scheddpb.DeleteSandboxVolumeResponse, error)
+	// WriteSandboxVolumeFiles has a node write uploaded files into a new
+	// version of a named volume (ADR-20261228053000 §3).
+	WriteSandboxVolumeFiles(ctx context.Context, in *scheddpb.WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*scheddpb.WriteSandboxVolumeFilesResponse, error)
 }
 
 // SandboxConfig tunes a replica's sessions.
@@ -321,6 +331,8 @@ type Sandboxes struct {
 	claimable chan struct{}
 	// copies wakes the loop that fills new named volume copies.
 	copies chan struct{}
+	// uploads wakes the loop that has uploaded files written into volumes.
+	uploads chan struct{}
 	// chunksCollected is when each account's volume chunks were collected
 	// last (sandbox_volume_chunks.go).
 	chunksCollected map[string]time.Time
@@ -334,6 +346,7 @@ type Sandboxes struct {
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
 	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
 		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1), copies: make(chan struct{}, 1),
+		uploads:         make(chan struct{}, 1),
 		chunksCollected: map[string]time.Time{}}
 }
 
@@ -344,6 +357,9 @@ func (s *Sandboxes) Run(ctx context.Context) error {
 	go s.pumpActions(ctx)
 	go s.ListenRequests(ctx)
 	go s.copyVolumes(ctx)
+	for range volumeUploadWriters {
+		go s.writeVolumeUploads(ctx)
+	}
 	slots := make(chan struct{}, s.scfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()

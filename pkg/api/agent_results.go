@@ -98,6 +98,9 @@ const (
 	// AgentOutcomeBudgetExhausted: the run did not succeed, and its latest
 	// model call was refused by its spend cap or its mission's budget.
 	AgentOutcomeBudgetExhausted = "budget_exhausted"
+	// AgentOutcomeLoopStopped: the run did not succeed, and its version's
+	// loop_limit had stopped its model calls (ADR-20261222121500 amendment 5).
+	AgentOutcomeLoopStopped = "loop_stopped"
 	// AgentOutcomeMissionClosed: the same, refused because its mission had
 	// ended (ADR-20261225073835 amendment 4).
 	AgentOutcomeMissionClosed = "mission_closed"

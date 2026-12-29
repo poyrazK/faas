@@ -6877,6 +6877,9 @@ haveApp:
 			"Deployment smoke not authorized", "the smoke challenge is unknown or expired on this gateway"))
 		return
 	}
+	if deploymentSmoke {
+		r = r.WithContext(withDeploymentSmokeCheck(r.Context()))
+	}
 	if !deploymentSmoke && h.metrics != nil {
 		r = r.WithContext(withRequestEnvironment(r.Context(), app))
 	}
@@ -9176,7 +9179,13 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 	// minute) inflated an app's request count tenfold and diluted its error
 	// rate, SLOs and error-rate alerts (ADR-20261110090000). The canary
 	// counts probe results from its own record.
-	if h.metrics != nil && !isRouteProbe(r.Context()) {
+	//
+	// A deployment smoke is left out for the same reason, and because a
+	// candidate that never starts answers each of its smokes with a gateway
+	// 503: one crash-looping deploy marked Networking degraded on the status
+	// page while no customer request failed (2026-12-29, ADR-20261123170000
+	// amendment). The deployment's own result reports that failure.
+	if h.metrics != nil && !isRouteProbe(r.Context()) && !isDeploymentSmoke(r.Context()) {
 		// Use placeholder labels for the unknown-host path so 404s show up on
 		// the dashboard under a sentinel app_id (e.g. "-" or "").
 		if appID == "" {
