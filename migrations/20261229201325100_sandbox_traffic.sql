@@ -1,4 +1,4 @@
--- filename: 20261229165039100_sandbox_traffic.sql
+-- filename: 20261229201325100_sandbox_traffic.sql
 -- migration-compat: expand
 -- ADR-20261228185458: what a sandbox session sent where, by minute, and each
 -- connection or lookup it was refused. agentd writes both and deletes them
