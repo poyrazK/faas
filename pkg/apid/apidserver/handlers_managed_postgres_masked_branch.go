@@ -15,7 +15,7 @@ func (s *server) createManagedPostgresMaskedBranch(w http.ResponseWriter, r *htt
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.DatabasesMax == 0 {
-		managedPostgresPlanDenied(w, acct.Plan, "upgrade to a paid plan to create a masked branch")
+		managedPostgresPlanDenied(w, acct, "upgrade to a paid plan to create a masked branch")
 		return
 	}
 	var req api.CreateManagedPostgresMaskedBranchRequest
@@ -30,7 +30,7 @@ func (s *server) createManagedPostgresMaskedBranch(w http.ResponseWriter, r *htt
 	}
 	spec := managedpostgres.MaskedBranchSpec(source.Spec)
 	if !managedPostgresSpecWithinPlan(limits, spec) {
-		managedPostgresPlanDenied(w, acct.Plan, "the masked branch would exceed the current plan allowance")
+		managedPostgresSpecDenied(w, acct, "the masked branch would exceed the current plan allowance", managedPostgresSpecFits(spec))
 		return
 	}
 	commitBudget, answered := s.chargeAgentBudget(w, r, acct.Plan, 0, postgresStanding(spec))

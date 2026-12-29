@@ -1,6 +1,11 @@
 # ADR-20261122132055. The apid deployment environment gates this production rollout.
 # The agents platform capability and plan limits still control account access.
 faas_sandbox_persistent: true
+# ADR-20261224185300 (filesystem pause) and ADR-20261227171500 (a session's own
+# paused retention), on since 2026-12-29. Turn both off before a rollback below
+# v0.1.18-rc.425; the ADRs' Rollout sections say why.
+faas_sandbox_filesystem_pause: true
+faas_sandbox_paused_retention: true
 
 # Production ran these from hand drop-ins on bhs-1 since 2026-12-06 (owner):
 # 60-sandbox-web.conf and 60-sandbox-browser.conf. apid's environment drop-in
