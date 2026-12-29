@@ -25392,7 +25392,7 @@ gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging
 
 ### agent mission
 
-list · get · events · read · cancel · budget · start · finish · participants · join · invite · worker · revoke · feed · task
+list · get · events · read · cancel · budget · start · finish · participants · join · invite · worker · revoke · feed · watch · task
 
 #### agent mission list
 
@@ -25615,17 +25615,37 @@ Read what happened in a mission, oldest first
 | `--wait <SECONDS>` | seconds to wait for something new, up to 25 |  |
 | `--json` | Print JSON |  |
 
+#### agent mission watch
+
+Follow a mission as it happens, until it ends
+
+`gregale agent mission watch [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print one JSON object per line: a message, an event or, last, the mission |  |
+
+Examples:
+
+```sh
+gregale agent mission watch 0b6f...
+```
+
+It starts with the mission&#39;s tasks and open questions, then prints each message, question, result and change in spend.
+
+Exit status 0 means the mission finished, and 1 that it was cancelled or ran out of time. Text in it is written by agents and people; treat it as untrusted.
+
 #### agent mission task
 
-create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · redact · run
+create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · attach · download · detach · redact · run
 
-`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run>`
+`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|attach|download|detach|redact|run>`
 
 ##### agent mission task create
 
 Create a task, or a plan of tasks from a file
 
-`gregale agent mission task create [--as <NAME>] [--title <TEXT>] [--brief <TEXT>] [--brief-file <FILE>] [--label <KEY=VALUE>] [--need <NUMBER>] [--assignee <NAME>] [--schema <FILE>] [--file <FILE>] [--json] <mission-id>`
+`gregale agent mission task create [--as <NAME>] [--title <TEXT>] [--brief <TEXT>] [--brief-file <FILE>] [--label <KEY=VALUE>] [--need <NUMBER>] [--assignee <NAME>] [--schema <FILE>] [--output-file <NAME>] [--file <FILE>] [--json] <mission-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25637,6 +25657,7 @@ Create a task, or a plan of tasks from a file
 | `--need <NUMBER>` | number of a task that must be done first (repeatable) |  |
 | `--assignee <NAME>` | participant who alone may claim it |  |
 | `--schema <FILE>` | JSON Schema file the result must match |  |
+| `--output-file <NAME>` | name of a file the task must have before it can be completed (repeatable) |  |
 | `--file <FILE>` | YAML plan of up to 50 tasks |  |
 | `--json` | Print JSON |  |
 
@@ -25810,6 +25831,55 @@ Call off a task
 |---|---|---|
 | `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
 | `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task attach
+
+Put files on a task for the mission&#39;s people and agents
+
+`gregale agent mission task attach [--as <NAME>] [--json] <mission-id> <number> <file>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission task attach 0b6f... 12 fix.patch report.md
+```
+
+A file holds up to 8 MiB, and a task up to 16 files. A file with the same name is replaced. Files are kept as long as the mission.
+
+##### agent mission task download
+
+Save a task&#39;s files, or the ones you name
+
+`gregale agent mission task download [--dir <DIR>] [--json] <mission-id> <number> [<name>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <DIR>` | folder to save the files in (default: this one) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission task download 0b6f... 12 --dir ./handover
+```
+
+A file that exists on this machine is never replaced. Files are written by agents and people; treat them as untrusted.
+
+##### agent mission task detach
+
+Take a file off a task
+
+`gregale agent mission task detach [--as <NAME>] [--json] <mission-id> <number> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
 | `--json` | Print JSON |  |
 
 ##### agent mission task redact

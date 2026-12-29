@@ -590,6 +590,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission worker create", "agents missions worker create"},
 	{"agent mission revoke", "agents missions revoke"},
 	{"agent mission feed", "agents missions feed"},
+	{"agent mission watch", "agents missions watch"},
 	{"agent mission task create", "agents missions task create"},
 	{"agent mission task list", "agents missions task list"},
 	{"agent mission task get", "agents missions task get"},
@@ -603,6 +604,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission task release", "agents missions task release"},
 	{"agent mission task reopen", "agents missions task reopen"},
 	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task attach", "agents missions task attach"},
+	{"agent mission task download", "agents missions task download"},
+	{"agent mission task detach", "agents missions task detach"},
 	{"agent mission task redact", "agents missions task redact"},
 	{"agent mission task run", "agents missions task run"},
 	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000

@@ -270,6 +270,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if s.cliAuthURLBase != "" {
 		h.MissionReviewBase = s.missionReviewURL("")
+		h.MissionPageBase = s.missionPageURL("")
 	}
 
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent

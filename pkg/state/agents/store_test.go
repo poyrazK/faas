@@ -271,7 +271,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261226073706: connectors to a customer's network.
 		"20261228030022200_sandbox_connectors.sql",
 		// ADR-20261228185458: the sandbox traffic log.
-		"20261228190507100_sandbox_traffic.sql",
+		"20261229092033100_sandbox_traffic.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
@@ -279,7 +279,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",

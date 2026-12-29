@@ -313,6 +313,8 @@ type OpenTaskRun struct {
 	MissionRefusal string
 	// ClaimEnded is whether the task was taken back while the run was going.
 	ClaimEnded bool
+	// FilesLeft names output files that could not be put on the task.
+	FilesLeft []string
 }
 
 // stoppedByMission reports a run that ended after its own mission refused its
@@ -385,6 +387,12 @@ func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.Ra
 		}
 		if r.State != StateSucceeded {
 			return lost("run " + r.RunID + " ended " + strings.TrimSpace(r.State+". "+r.OutcomeMessage))
+		}
+		if len(r.FilesLeft) > 0 {
+			_, err := t.message(ctx, task.Number, TaskComment, "", clipMessage("not attached: "+strings.Join(r.FilesLeft, ", ")), t.acc.self)
+			if full := (*LimitError)(nil); err != nil && !errors.As(err, &full) {
+				return err
+			}
 		}
 		if question := neededInput(result); question != "" {
 			return t.endClaim(ctx, task, "blocked", taskChange{state: TaskBlocked, kind: TaskQuestion, body: clipMessage(question), by: t.acc.self})
