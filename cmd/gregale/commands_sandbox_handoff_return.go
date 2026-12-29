@@ -71,14 +71,11 @@ func fetchClaudeConversation(ctx context.Context, client *Client, session api.Sa
 	if answer == "missing" {
 		return 0, false, nil
 	}
-	parts := &sandboxHandoffPartReader{}
-	if _, err := fmt.Sscanf(answer, "%d %d", &parts.count, &others); err != nil {
+	var count int
+	if _, err := fmt.Sscanf(answer, "%d %d", &count, &others); err != nil {
 		return 0, false, errors.New("the sandbox gave an unexpected answer")
 	}
-	parts.read = func(n int) (data []byte, err error) {
-		data, _, err = client.ReadSandboxFile(ctx, session.ID, session.Token, path.Join(staging, fmt.Sprintf("part-%05d", n)), int64(sandboxHandoffPartBytes))
-		return data, err
-	}
+	parts := readSandboxHandoffParts(ctx, client, session, staging, count)
 	packed, err := gzip.NewReader(parts)
 	if err != nil {
 		return 0, false, fmt.Errorf("the conversation did not arrive whole: %w", err)
