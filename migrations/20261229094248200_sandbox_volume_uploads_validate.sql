@@ -1,6 +1,6 @@
--- filename: 20261228053015201_sandbox_volume_uploads_validate.sql
+-- filename: 20261229094248200_sandbox_volume_uploads_validate.sql
 -- migration-compat: expand
--- ADR-20261228053000: validates the reasons check of 20261228053007145 and
+-- ADR-20261228053000: validates the reasons check of 20261229094248100 and
 -- drops the one it replaces.
 
 -- +goose Up

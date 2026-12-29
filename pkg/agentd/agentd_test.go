@@ -194,7 +194,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261227150000 §4: private volumes of forks.
 		"20261228004452100_sandbox_fork_volumes.sql", "20261228004452200_sandbox_fork_volumes_index.sql",
 		// ADR-20261228053000: rollback and file uploads.
-		"20261228053007145_sandbox_volume_uploads.sql", "20261228053015201_sandbox_volume_uploads_validate.sql",
+		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -247,7 +247,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",

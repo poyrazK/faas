@@ -32276,6 +32276,25 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_mission_files",
+    "columns": [
+      "account_id",
+      "author",
+      "author_id",
+      "author_kind",
+      "bytes",
+      "created_at",
+      "id",
+      "mission_id",
+      "name",
+      "number",
+      "ready_at",
+      "removed_at",
+      "sha256"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_mission_participants",
     "columns": [
       "account_id",
@@ -32309,6 +32328,7 @@
       "mission_id",
       "needs",
       "number",
+      "output_files",
       "result",
       "result_schema",
       "state",
