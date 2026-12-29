@@ -113,7 +113,7 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a),
-		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, Checkpoints: a.Checkpoints}
+		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, LoopLimit: a.LoopLimit, Checkpoints: a.Checkpoints}
 	if m := a.Memory; m != nil {
 		in.Memory = &api.AgentMemory{Provider: m.Provider, Model: m.Model}
 	}

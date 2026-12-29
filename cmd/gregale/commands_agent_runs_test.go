@@ -42,10 +42,15 @@ func serveAgentRuns(t *testing.T) map[string]int {
 					{Seq: 3, Type: api.AgentRunEventToolFinished, At: at, HasContent: true, Data: json.RawMessage(`{"tool":"web_fetch","status":"ok","duration_ms":12}`)},
 					{Seq: 5, Type: api.AgentRunEventModelCall, At: at.Add(5 * time.Second),
 						Data: json.RawMessage(`{"model":"claude","outcome":"ok","cached":true,"duration_ms":1000,"tool_results":[{"id":"t1"},{"id":"t2","error":true},{"id":"unknown"}]}`)},
+					{Seq: 5, Type: api.AgentRunEventLoopDetected, At: at.Add(5 * time.Second), Data: json.RawMessage(`{"tool":"Bash","calls":2,"repeats":20,"stopped":true}`)},
 					{Seq: 6, Type: api.AgentRunEventState, At: finished, Data: json.RawMessage(`{"state":"failed"}`)}}}
 			}
 		case "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events/2/content":
 			out = api.AgentRunEventContent{Seq: 2, Type: api.AgentRunEventModelCall, Output: &answer, OutputTruncated: true}
+		case "/v1/account/traces/7f9c2ba4000040008000000000000001":
+			out = api.AccountTraceLookupResponse{TraceID: "7f9c2ba4000040008000000000000001", Matches: []api.AccountTraceMatch{{App: "shop",
+				Request: api.DebugTelemetryRequestItem{Method: "GET", Route: "/orders\x1b[31m", Status: 200, LatencyMS: 35}}},
+				AgentRuns: []api.AccountTraceAgentRun{{ID: run.ID, Agent: "triage", AgentVersion: 3, State: "failed", Relation: api.AccountTraceAgentRunOwn, QueuedAt: at}}}
 		default: // event 3's content has expired
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusNotFound)
@@ -86,9 +91,11 @@ func TestAgentRunReads(t *testing.T) {
 		{name: "get", args: []string{"agent", "run", "get", "7f9c2ba4-0000-4000-8000-000000000001"},
 			want: []string{"triage version 3", "harness_failed exit 1", "USD 1.50 of USD 10.00", "agent run trace 7f9c2ba4-0000-4000-8000-000000000001"}, not: []string{"\x1b"}},
 		{name: "trace reads every page", args: []string{"agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001"},
-			want:     []string{"queued", "model claude ok: 10 in, 5 out, USD 1.50 (900 ms)", "harness tool Bash ran (at most 4000 ms)", "harness tool Edit failed", "from the response cache", "tool web_fetch ok (12 ms)", "7 event(s) are missing", "harness_failed"},
-			not:      []string{"I will search", "has not ended"},
+			want:     []string{"queued", "model claude ok: 10 in, 5 out, USD 1.50 (900 ms)", "harness tool Bash ran (at most 4000 ms)", "harness tool Edit failed", "loop: the same 2 tool calls, the last one to Bash, 20 times in a row; loop_limit stopped the run", "from the response cache", "tool web_fetch ok (12 ms)", "7 event(s) are missing", "harness_failed", "Requests to your apps:", "HTTP 200 35 ms", "gregale debug trace 7f9c2ba4000040008000000000000001"},
+			not:      []string{"I will search", "has not ended", "\x1b"},
 			requests: []string{"/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events?limit=100&after=0", "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events?limit=100&after=2"}},
+		{name: "the run's trace names it", args: []string{"debug", "trace", "7f9c2ba4000040008000000000000001"},
+			want: []string{"AGENT RUNS", "triage@3", "this trace is the run's own", "gregale agent run trace 7f9c2ba4-0000-4000-8000-000000000001"}},
 		{name: "trace with content", args: []string{"agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001", "--content"},
 			want: []string{"out | I will search", "then fix it", "(shortened)"}, not: []string{"\x1b", "\x07", "No recorded content"}},
 		{name: "follow stops at the end", args: []string{"agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001", "--follow"}, want: []string{"tool web_fetch"}},
@@ -132,7 +139,7 @@ func TestAgentRunTraceJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &trace); code != 0 || err != nil {
 		t.Fatalf("exit %d, %v:\n%s", code, err, out)
 	}
-	if trace.Run.ID != "7f9c2ba4-0000-4000-8000-000000000001" || len(trace.Events) != 5 || trace.Dropped != 7 || !trace.Finished || len(trace.Contents) != 1 || trace.Contents[2].Output == nil {
+	if trace.Run.ID != "7f9c2ba4-0000-4000-8000-000000000001" || len(trace.Events) != 6 || trace.Dropped != 7 || !trace.Finished || len(trace.Contents) != 1 || trace.Contents[2].Output == nil {
 		t.Fatalf("trace = %+v", trace)
 	}
 }

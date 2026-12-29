@@ -44,6 +44,8 @@ from .account_response_status import AccountResponseStatus
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_agent_run import AccountTraceAgentRun
+from .account_trace_agent_run_relation import AccountTraceAgentRunRelation
 from .account_trace_invocation import AccountTraceInvocation
 from .account_trace_lookup_error import AccountTraceLookupError
 from .account_trace_lookup_response import AccountTraceLookupResponse
@@ -5824,6 +5826,8 @@ __all__ = (
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
+    "AccountTraceAgentRun",
+    "AccountTraceAgentRunRelation",
     "AccountTraceInvocation",
     "AccountTraceLookupError",
     "AccountTraceLookupResponse",
