@@ -36,7 +36,8 @@ func TestMigrationCheckAPI(t *testing.T) {
 	flag := capabilityFlag(t, "migration-check")
 	srv.SeedPlatformFlag(flag, platformflags.Definition{Enabled: true, Default: false})
 	read(http.StatusNotFound)
-	block, bad := api.MigrationCheckPolicyBlock, "refuse"
+	// The seeded app has no max_concurrency, which every update validates.
+	block, bad, two := api.MigrationCheckPolicyBlock, "refuse", 2
 	if rec := guardDo(t, f.e, http.MethodPatch, "/v1/apps/sql-app", api.UpdateAppRequest{MigrationCheck: &block}, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("setting with the preview off = %d %s", rec.Code, rec.Body)
 	}
@@ -52,11 +53,11 @@ func TestMigrationCheckAPI(t *testing.T) {
 	if got := read(http.StatusOK); got.Status != api.MigrationCheckRisky || got.Migrations != 2 || len(got.Risks) != 1 || got.Note != "" || got.CheckedAt == nil || got.DeploymentID != d.ID {
 		t.Fatalf("checked = %+v", got)
 	}
-	if rec := guardDo(t, f.e, http.MethodPatch, "/v1/apps/sql-app", api.UpdateAppRequest{MigrationCheck: &bad}, nil); rec.Code != http.StatusBadRequest {
+	if rec := guardDo(t, f.e, http.MethodPatch, "/v1/apps/sql-app", api.UpdateAppRequest{MigrationCheck: &bad, MaxConcurrency: &two}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid setting = %d %s", rec.Code, rec.Body)
 	}
 	var updated api.AppResponse
-	if rec := guardDo(t, f.e, http.MethodPatch, "/v1/apps/sql-app", api.UpdateAppRequest{MigrationCheck: &block}, &updated); rec.Code != http.StatusOK || updated.MigrationCheck != block {
+	if rec := guardDo(t, f.e, http.MethodPatch, "/v1/apps/sql-app", api.UpdateAppRequest{MigrationCheck: &block, MaxConcurrency: &two}, &updated); rec.Code != http.StatusOK || updated.MigrationCheck != block {
 		t.Fatalf("setting = %d %q: %s", rec.Code, updated.MigrationCheck, rec.Body)
 	}
 }
