@@ -38,6 +38,7 @@ type handoffSandbox struct {
 	persistentLimit *int64
 	parts           int
 	failParts       int
+	failReads       int
 	failPlace       bool
 	requests        int
 }
@@ -75,6 +76,13 @@ func (h *handoffSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{}"))
+	case r.Method == http.MethodGet && r.URL.Path == commandSandbox+"/files" && strings.Contains(r.URL.Query().Get("path"), "handoff-"):
+		if h.failReads > 0 {
+			h.failReads--
+			http.Error(w, `{"status":503,"code":"unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		http.ServeFile(w, r, filepath.Join(h.remote, strings.TrimPrefix(r.URL.Query().Get("path"), "/workspace")))
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/exec":
 		var req struct {
 			Cmd []string `json:"cmd"`

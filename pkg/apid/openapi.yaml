@@ -120840,6 +120840,8 @@ components:
         open_calls: { type: integer }
         control_fallback_percent: { type: number }
         candidate_fallback_percent: { type: number }
+        control_lost_tasks: { type: integer, description: 'Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left out of the report; above that they stay in it and block a promotion with incomplete_spend.' }
+        candidate_lost_tasks: { type: integer, description: 'The same count for the candidate.' }
         targets:
           type: array
           items:
