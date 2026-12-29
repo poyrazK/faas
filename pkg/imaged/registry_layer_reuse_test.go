@@ -3,15 +3,23 @@ package imaged
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
+
+var mermaidRef = "ghcr.io/org/mermaid@sha256:" + strings.Repeat("c", 64)
 
 // countingRunner counts mkfs runs: one per converted layer.
 type countingRunner struct {
@@ -26,15 +34,13 @@ func (r *countingRunner) Run(ctx context.Context, argv []string) error {
 	return r.recordingRunner.Run(ctx, argv)
 }
 
-// Kroki feedback 2026-11-17: a registry image and its companions were
-// converted again on every deployment, even for the same digests.
-func TestRegistryImageAndCompanionsReuseTheirLayers(t *testing.T) {
-	ctx := context.Background()
-	store := state.NewMemStore()
+// krokiImage is an app whose registry image has one companion, mermaid.
+func krokiImage(t *testing.T, store *state.MemStore) (state.App, json.RawMessage, *fakeManifestPuller) {
+	t.Helper()
+	ctx := t.Context()
 	acct, _ := store.CreateAccount(ctx, "reuse@example.com", "pro")
 	app, _ := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "kroki", RAMMB: 512, Runtime: "node22", IdleTimeoutS: 60, MaxConcurrency: 5})
 
-	mermaidRef := "ghcr.io/org/mermaid@sha256:" + strings.Repeat("c", 64)
 	mermaidLayer := "sha256:" + strings.Repeat("m", 64)
 	sidecars, _ := json.Marshal([]map[string]any{{"name": "mermaid", "image": mermaidRef, "type": "sidecar"}})
 
@@ -60,7 +66,15 @@ func TestRegistryImageAndCompanionsReuseTheirLayers(t *testing.T) {
 	mp.putConfig(baseConfigDigest, mp.baseConfig)
 	mp.layerBlobs[layer1] = gzTar(t, map[string]string{"app/index.js": "console.log('hi')\n"})
 	mp.layerBlobs[mermaidLayer] = gzTar(t, map[string]string{"mermaid": "#!/bin/sh\necho mermaid\n"})
+	return app, sidecars, mp
+}
 
+// Kroki feedback 2026-11-17: a registry image and its companions were
+// converted again on every deployment, even for the same digests.
+func TestRegistryImageAndCompanionsReuseTheirLayers(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	app, sidecars, mp := krokiImage(t, store)
 	run := &countingRunner{}
 	tmp := t.TempDir()
 	guestInitPath := filepath.Join(tmp, "guest-init")
@@ -102,6 +116,65 @@ func TestRegistryImageAndCompanionsReuseTheirLayers(t *testing.T) {
 	rows, err := store.ListDeploymentSidecarLayers(ctx, second.ID)
 	if err != nil || len(rows) != 1 || rows[0].SidecarName != "mermaid" || rows[0].ContentDigest != mermaidRef || rows[0].Bytes <= 0 {
 		t.Fatalf("second deployment's companion rows = %+v, %v", rows, err)
+	}
+}
+
+// spec: §4.6
+// adr: 20261112170911 (amendment 4) — an image deployment whose layers were
+// signed waits out a signd or storage outage on its retry, for the app layer
+// and for a companion, and converts neither again.
+func TestSignedImageDeploymentOutlastsAnOutage(t *testing.T) {
+	ctx := t.Context()
+	mem := state.NewMemStore()
+	app, sidecars, mp := krokiImage(t, mem)
+	dep, err := mem.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "ghcr.io/org/kroki:v1", Kind: state.DeploymentKindImage, Sidecars: sidecars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestInit := filepath.Join(t.TempDir(), "guest-init")
+	if err := writeFileImpl(guestInit, []byte("INIT"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	be, mkfs, signer := newFlakyUploads(t, root), &uniqueMkfs{}, &onceSigner{}
+	h := New(statetest.NewMem(&unpublishedStore{MemStore: mem}), &fakeNotifier{}, mp, rootfs.NewBuilder(mkfs).WithSigner(signer), guestInit, root, silentLogger()).
+		WithStorage(be).WithLayerReuse(filepath.Join(t.TempDir(), "layer-reuse"))
+	attempt := func() (state.DeploymentStatus, error) {
+		// A fresh tracker lets the next attempt start at once.
+		h.runtimeBaseRetries, _ = newTestRuntimeBaseRetries()
+		err := h.handleDeployment(ctx, deploymentChangedPayload{AppID: app.ID, To: dep.ID, Kind: "image"})
+		got, loadErr := mem.DeploymentByID(ctx, dep.ID)
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		return got.Status, err
+	}
+	appKey, companionKey := storagekey.AppLayer(app.Slug, dep.ID), storagekey.AppSidecarLayer(app.Slug, dep.ID, "mermaid")
+	if _, err := attempt(); !errors.Is(err, errStopped) || signer.digest(appKey) == "" || signer.digest(companionKey) == "" {
+		t.Fatalf("first attempt = %v, want it to stop after both signatures", err)
+	}
+	built := mkfs.runs
+	down := status.Error(codes.Unavailable, "signd is restarting")
+	for name, outage := range map[string]func(){
+		"app layer upload":    func() { be.failures = 1 },
+		"app layer signature": func() { signer.answers = []error{down} },
+		"companion signature": func() { signer.answers = []error{nil, down} },
+	} {
+		outage()
+		if got, err := attempt(); got != state.DeployImaging || !errors.Is(err, errLayerResume) || !errors.Is(err, errImagePreparationRecovery) {
+			t.Fatalf("%s: status=%s err=%v, want the deployment held for a later attempt", name, got, err)
+		}
+	}
+	if got, err := attempt(); err != nil || got != state.DeploySnapshotting {
+		t.Fatalf("after the outage: status=%s err=%v", got, err)
+	}
+	if mkfs.runs != built {
+		t.Fatalf("converted %d more layers, want the signed ones", mkfs.runs-built)
+	}
+	for _, key := range []string{appKey, companionKey} {
+		if got := storedLayerDigest(t, be, key); got != signer.digest(key) {
+			t.Fatalf("%s: stored %s, signed %s", key, got, signer.digest(key))
+		}
 	}
 }
 

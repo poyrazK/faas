@@ -21,14 +21,16 @@ import (
 
 // A Dockerfile build (or uploaded archive) FROM an indexed node:22-alpine
 // digest keeps only its own layer over the staged upstream base and records
-// that base as its runtime_base. With the flag off it stays a full rootfs.
+// that base as its runtime_base. With the flag off it stays a full rootfs, and
+// so it does when the base cannot be staged: signd signs a key once, so that
+// must be known before the layer over the base is signed.
 func TestBuildLocalOCIAppLayer_UpstreamBaseSplitsTheImage(t *testing.T) {
-	for _, released := range []bool{true, false} {
-		name := "flag_off"
-		if released {
-			name = "flag_on"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		released, stage bool
+	}{{"flag_on", true, true}, {"flag_off", false, true}, {"base_not_stageable", true, false}} {
+		released := tc.released
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			store := state.NewMemStore()
 			acct, _ := store.CreateAccount(ctx, "u@example.com", api.PlanPro)
@@ -80,10 +82,14 @@ func TestBuildLocalOCIAppLayer_UpstreamBaseSplitsTheImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			mkfs := &stagingRecorder{files: map[string][]string{}}
-			h := New(store, &fakeNotifier{}, reg, rootfs.NewBuilder(mkfs), guestInit, t.TempDir(), silentLogger()).
+			signer := &onceSigner{}
+			h := New(store, &fakeNotifier{}, reg, rootfs.NewBuilder(mkfs).WithSigner(signer), guestInit, t.TempDir(), silentLogger()).
 				WithGrypeRun(func(context.Context, string) (*ScanResult, error) { return &ScanResult{}, nil }).
 				WithUpstreamBasesRelease(func(platformflags.Subject) bool { return released })
 			_ = h.RefreshUpstreamBaseIndex(ctx) // only node:22-alpine resolves
+			if !tc.stage {
+				delete(reg.blobs, imagechain.Digest(baseLayer))
+			}
 
 			if err := h.buildLocalOCIAppLayer(ctx, app, &dep, acct, nil); err != nil {
 				t.Fatal(err)
@@ -93,9 +99,17 @@ func TestBuildLocalOCIAppLayer_UpstreamBaseSplitsTheImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			appFiles := strings.Join(mkfs.files["applayer"], ",")
-			if !released {
+			be, err := h.storageFor()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := storagekey.AppLayer(app.Slug, dep.ID)
+			if stored := storedLayerDigest(t, be, key); stored != signer.digest(key) {
+				t.Fatalf("stored %s, signed %s", stored, signer.digest(key))
+			}
+			if !released || !tc.stage {
 				if got.RuntimeBase != "" || !strings.Contains(appFiles, "usr/local/bin/node") {
-					t.Fatalf("flag off: runtime_base=%q app layer %s; want the full rootfs and no base", got.RuntimeBase, appFiles)
+					t.Fatalf("no upstream base: runtime_base=%q app layer %s; want the full rootfs and no base", got.RuntimeBase, appFiles)
 				}
 				return
 			}
