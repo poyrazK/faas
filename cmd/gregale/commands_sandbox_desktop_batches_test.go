@@ -7,13 +7,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -48,7 +48,7 @@ func serveDesktopBatches(t *testing.T) *desktopBatchesAPI {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path == "/v1/sandbox-snapshots/source" {
 			f.uploads = append(f.uploads, tarNames(t, body))
-			_, _ = w.Write([]byte(`{"id":"` + testRunSnapshot + `","bytes":` + jsonNumber(len(body)) + `,"sha256":"` + r.Header.Get(api.SandboxSourceSHA256Header) +
+			_, _ = w.Write([]byte(`{"id":"` + testRunSnapshot + `","bytes":` + strconv.Itoa(len(body)) + `,"sha256":"` + r.Header.Get(api.SandboxSourceSHA256Header) +
 				`","expires_at":"2027-01-28T00:00:00Z"}`))
 			return
 		}
@@ -72,11 +72,6 @@ func serveDesktopBatches(t *testing.T) *desktopBatchesAPI {
 	t.Setenv("FAAS_API", srv.URL)
 	t.Setenv("FAAS_TOKEN", "fp_test_x")
 	return f
-}
-
-func jsonNumber(n int) string {
-	raw, _ := json.Marshal(n)
-	return string(raw)
 }
 
 func tarNames(t *testing.T, archive []byte) (names []string) {
