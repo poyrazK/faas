@@ -521,3 +521,20 @@ value from an earlier step.
 - **A skipped step passes** and says so in its log, as a job's steps have no state for it.
   Comparisons ignore case, as GitHub's do. A condition on the job joins each step's.
 - **A step stops when a value it needs is missing**, for a run by hand and for an older platform.
+
+## Amendment 11 (2026-12-29): the event in pipelines
+
+A deploy stage needs to know whether it runs for a push or a pull request, and an imported
+condition could not work in a pipeline.
+
+- **Every stage of a run that GitHub or a schedule started gets the event** of amendment 10. A
+  later stage has no checkout, so it also gets the repository and commit from the event.
+- **A stage with a source of its own gets none:** another repository, or a fixed commit. The
+  branch would not belong to its code. It keeps the variables of its own checkout.
+- **A stage with `reuse` gets none.** Its result may serve other runs, which can stand for
+  another event. Adding the event to the comparison was rejected: a test stage would then run
+  again for each commit that builds the same files, which is what reuse avoids. The store
+  refuses to reuse a job that has an event.
+- **A stage's link to a pull request no longer sets `GITHUB_REF`.** It names the stage's cache. By
+  mistake it also set the ref and base branch, for stages with `reuse` too.
+- **A pipeline started any other way has no event,** and the variables are left out.

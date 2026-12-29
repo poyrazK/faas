@@ -92,12 +92,21 @@ values that GitHub Actions gives them:
 | `GITHUB_SHA` | `8f3c…` | Always. For a merge result it is the test merge commit |
 | `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER` | `acme/api`, `acme` | Always |
 | `GITHUB_SERVER_URL`, `GITHUB_WORKSPACE` | `https://github.com` | Always |
-| `GITHUB_EVENT_NAME` | `pull_request`, `push`, `schedule` or `workflow_dispatch` | Not in a pipeline |
+| `GITHUB_EVENT_NAME` | `pull_request`, `push`, `schedule` or `workflow_dispatch` | Always, but see pipelines below |
 | `GITHUB_REF`, `GITHUB_REF_NAME` | `refs/heads/main`, `main` | Runs from a trigger, or by hand with a full `--ref` |
 | `GITHUB_BASE_REF` | `main` | Pull requests |
 
 `GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
 matrix variable or a secret of the same name replaces the value.
+
+In a [pipeline](#run-a-pipeline) that GitHub or a schedule starts, every stage has these
+variables, also the later ones that only get files. A deploy stage can therefore check
+for `push` and `main`. Two kinds of stage do not get the event, ref and base branch:
+
+- A stage that checks out another repository or a fixed commit.
+- A stage with `reuse`, because its result can serve runs of other events.
+
+A pipeline that you start yourself has no event either.
 
 ## Run on a schedule
 
