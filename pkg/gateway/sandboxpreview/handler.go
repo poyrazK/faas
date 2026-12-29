@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -148,6 +149,9 @@ type target struct {
 	// already sent again after the session was found elsewhere.
 	token   string
 	retried bool
+	// connected is set once the guest's server has accepted the connection,
+	// so a timeout after it is the server's and one before it is not.
+	connected *atomic.Bool
 }
 
 type targetKey struct{}
@@ -245,7 +249,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if userData != "" {
 		r.Header.Set(sandboxtoken.PreviewUserDataHeader, userData)
 	}
-	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
+	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token, connected: new(atomic.Bool)})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 
@@ -526,6 +530,9 @@ func (h *Handler) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		release()
 		return nil, err
 	}
+	if t.connected != nil {
+		t.connected.Store(true)
+	}
 	return conn, nil
 }
 
@@ -548,10 +555,12 @@ func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)).WithDocs(api.PlansDocsURL))
 	case errors.Is(err, context.Canceled):
 		// The client went away.
-	case isTimeout(err):
+	case answerTimedOut(r, err):
 		// The guest's server took the request and sent no headers in time.
 		// It answered like any failure, "Preview unavailable" with the code
-		// internal_error, which read as the platform's fault.
+		// internal_error, which read as the platform's fault. The public edge
+		// sends this 504 as 503 (gateway.PlatformErrorStatus), so the code is
+		// what a client tells it by.
 		secs := int(h.answerTimeout() / time.Second)
 		api.WriteProblem(w, api.NewProblem(http.StatusGatewayTimeout, api.CodeSandboxPreviewTimeout, "The sandbox's server took too long",
 			fmt.Sprintf("the server behind this port did not start its response within %d seconds; answer sooner, or stream the response (server-sent events, WebSocket), which is not cut once it has started", secs)))
@@ -562,9 +571,17 @@ func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 	}
 }
 
-func isTimeout(err error) bool {
+// answerTimedOut reports the transport's wait for response headers running
+// out on a connection the guest's server had accepted. A timeout before that
+// (reaching the node, opening the port) and a deadline on the request itself
+// are not the server's doing and stay a plain proxy failure.
+func answerTimedOut(r *http.Request, err error) bool {
 	var ne net.Error
-	return errors.As(err, &ne) && ne.Timeout()
+	if !errors.As(err, &ne) || !ne.Timeout() || errors.Is(err, context.DeadlineExceeded) || r.Context().Err() != nil {
+		return false
+	}
+	t, ok := r.Context().Value(targetKey{}).(target)
+	return ok && t.connected != nil && t.connected.Load()
 }
 
 // route returns a session's cached route, reading it once per miss.

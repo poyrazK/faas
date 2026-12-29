@@ -259,13 +259,14 @@ apply to it.
 A session past either running limit waits to start; with nothing running,
 one session always starts, whatever its size.
 
-`gregale sandbox session exec` waits for a command for at most 60 seconds.
-Start anything longer with `--background` and read its output with
-`gregale sandbox session logs`; the "longest command" row is the limit for
-those.
+`gregale sandbox session exec` waits for a command for 30 seconds unless you
+pass `--timeout`, and for at most 60 seconds. Start anything longer with
+`--background` and read its output with `gregale sandbox session logs`; the
+"longest command" row is the limit for those. On a paused session `exec`
+resumes it first and says so; `--no-resume` makes it fail instead.
 
-A preview URL answers 503 when the program behind the port takes longer than
-60 seconds to start its response. Streams (server-sent events, WebSocket) are
+A preview URL answers 503 with the code `sandbox_preview_timeout` when the
+program behind the port takes longer than 60 seconds to start its response. Streams (server-sent events, WebSocket) are
 not cut once they have started.
 
 A session's lifetime counts from when it starts. One that waits to start is

@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	sandboxExecUsage             = "usage: gregale sandbox session exec <id> [--workdir PATH] [--background [--idempotency-key KEY]] [--timeout DURATION] [--max-output-bytes N] [--cpu-millicores N] [--memory-mb N] [--pids N] -- <program> [args...]"
+	sandboxExecUsage             = "usage: gregale sandbox session exec <id> [--workdir PATH] [--background [--idempotency-key KEY]] [--no-resume] [--timeout DURATION] [--max-output-bytes N] [--cpu-millicores N] [--memory-mb N] [--pids N] -- <program> [args...]"
 	sandboxForegroundExecDefault = 30 * time.Second
 	sandboxForegroundExecMax     = time.Minute
 	sandboxExecOutputDefault     = 32 << 10
@@ -38,6 +38,9 @@ type sandboxExecRequest struct {
 	MaxOutputBytes int64                     `json:"max_output_bytes,omitempty"`
 	Limits         *api.SandboxCommandLimits `json:"limits,omitempty"`
 	KeepAwake      *api.SandboxKeepAwake     `json:"keep_awake,omitempty"`
+	// NoResume keeps exec from resuming a paused session; it is the CLI's
+	// own and is not sent.
+	NoResume bool `json:"-"`
 }
 
 type sandboxCommandStarted struct {
@@ -56,7 +59,11 @@ func cmdSandboxSessionExec(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	session, err := openSandboxSessionResuming(ctx, client, id)
+	open := openSandboxSessionResuming
+	if req.NoResume {
+		open = openSandboxCommandSession
+	}
+	session, err := open(ctx, client, id)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -113,6 +120,7 @@ func parseSandboxExec(args []string) (string, sandboxExecRequest, error) {
 	fs.Usage = func() { PrintUsage(os.Stderr, sandboxExecUsage, "sandbox-sessions") }
 	fs.StringVar(&req.Workdir, "workdir", "", "working directory inside /workspace")
 	fs.BoolVar(&req.Background, "background", false, "return the command handle immediately")
+	fs.BoolVar(&req.NoResume, "no-resume", false, "fail on a paused session instead of resuming it")
 	fs.Func("idempotency-key", "reuse this key to retry a background command start", func(key string) error {
 		if req.IdempotencyKey != "" || !api.ValidSandboxCommandKey(key) {
 			return errors.New("supply one key of 1 to 128 visible ASCII characters")
@@ -129,7 +137,7 @@ func parseSandboxExec(args []string) (string, sandboxExecRequest, error) {
 	if end == -1 || end == len(args)-1 {
 		return "", req, errors.New("give a sandbox ID followed by -- and a program to run")
 	}
-	flags, positional := splitArgsForFlags(args[:end], "background", "keep-awake")
+	flags, positional := splitArgsForFlags(args[:end], "background", "keep-awake", "no-resume")
 	if err := fs.Parse(flags); err != nil {
 		return "", req, err
 	}

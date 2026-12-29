@@ -6430,6 +6430,7 @@ var cliCommands = []cliCommand{
 					{Name: "workdir", Short: "working directory inside /workspace", Value: "PATH"},
 					{Name: "background", Short: "return the handle immediately for use with logs", Bool: true},
 					{Name: "idempotency-key", Short: "reuse the original handle when retrying the same background start", Value: "KEY"},
+					{Name: "no-resume", Short: "fail on a paused session instead of resuming it (a resumed session is billed)", Bool: true},
 					{Name: "keep-awake", Short: "keep the sandbox running for this background command while nobody is connected", Bool: true, Capability: "sandbox-handoff"},
 					{Name: "spend-limit", Short: "the most the sandbox may cost while a --keep-awake command runs, in dollars", Value: "USD", Capability: "sandbox-handoff"},
 					{Name: "quiet-after", Short: "let the sandbox pause, and the command stop with it, once a --keep-awake command has printed nothing for this long", Value: "DURATION", Capability: "sandbox-handoff"},

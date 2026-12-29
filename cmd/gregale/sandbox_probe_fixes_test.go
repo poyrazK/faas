@@ -50,6 +50,13 @@ func TestSandboxHelpWithCodeRunsHidden(t *testing.T) {
 		}
 	}
 
+	// A verb of the hidden command stays unknown under the noun.
+	for _, args := range [][]string{{"sandbox", "list", "--help"}, {"help", "sandbox", "list"}} {
+		if code, stdout, stderr := runCLI(t, args...); code == 0 || !strings.Contains(stderr, "unknown command") || strings.Contains(stdout, "List runs") {
+			t.Errorf("gregale %s with code runs hidden = %d %q %q, want unknown command", strings.Join(args, " "), code, stdout, stderr)
+		}
+	}
+
 	// With both hidden the noun is unknown, as before.
 	api.setHidden(runs, sessions)
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
@@ -92,5 +99,14 @@ func TestSandboxSessionExecResumesAPausedSession(t *testing.T) {
 	}
 	if stdout.String() != "hi\n" || !strings.Contains(stderr.String(), "is paused; resuming it") {
 		t.Fatalf("stdout = %q, stderr = %q", stdout, stderr)
+	}
+
+	// --no-resume keeps the refusal, and the session paused.
+	resumed.Store(false)
+	stdout.Reset()
+	stderr.Reset()
+	if code := main.Run([]string{"sandbox", "session", "exec", commandSandboxID, "--no-resume", "--", "echo", "hi"}); code == 0 || resumed.Load() ||
+		!strings.Contains(stderr.String(), "session resume "+commandSandboxID) {
+		t.Fatalf("exec --no-resume on a paused session = %d, resumed %v: %s", code, resumed.Load(), stderr)
 	}
 }

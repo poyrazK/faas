@@ -1006,13 +1006,29 @@ func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 		status = http.StatusTooManyRequests
 	}
 	title := "Agent limit reached"
-	if strings.HasPrefix(limit, "Sandbox") {
+	switch {
+	case strings.HasPrefix(limit, "Sandbox"):
 		title = "Sandbox limit reached"
+	case agentLimitShared[limit]:
+		// These bound sandbox sessions as much as agent runs, and a sandbox
+		// create that met one read "Agent limit reached".
+		title = "Plan limit reached"
 	}
 	return NewProblem(status, CodeAgentLimit, title, agentLimitDetail(plan, limit, max, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(docsBase + "/plans")
 }
+
+// agentLimitShared are the Agent-named limits that sandbox sessions and
+// agent runs share, or that only a sandbox's own image meets.
+var agentLimitShared = map[string]bool{
+	"AgentRunQueuedPerAccount": true, "AgentRunConcurrentPerAccount": true, "AgentRunMemoryMBPerAccount": true,
+	"AgentRunRAMMBMax": true, "AgentImageLayerMaxMB": true, "AgentImagesPerAccount": true,
+}
+
+// agentLimitBytes are the limits counted in bytes, which a customer reads in
+// MiB: the limit rounded down, what the request needs rounded up.
+var agentLimitBytes = map[string]bool{"SandboxSnapshotBytesPerAccount": true}
 
 // agentLimitWords says a limit in a customer's words: what the plan allows
 // (with the limit's value), the feature when the plan has none of it, and,
@@ -1044,7 +1060,7 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 	"SandboxDockerEnabled":           {feature: "Docker in a sandbox"},
 	"SandboxWebDistinctDomains":      {allows: "%d web domains for a sandbox", feature: "the web network mode"},
 	"SandboxBrowserActionsMax":       {allows: "%d browser actions in a sandbox", feature: "the sandbox browser"},
-	"SandboxSnapshotBytesPerAccount": {allows: "%d bytes of saved sandbox snapshots", feature: "sandbox snapshots"},
+	"SandboxSnapshotBytesPerAccount": {allows: "%d MiB of saved sandbox snapshots", feature: "sandbox snapshots"},
 	"AgentImageLayerMaxMB":           {allows: "an image layer of %d MB", feature: "your own images"},
 	"SandboxIdentity":                {feature: "sandbox identities"},
 	"SandboxBrokeredCredentials":     {feature: "brokered credentials"},
@@ -1054,6 +1070,10 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 
 func agentLimitDetail(plan Plan, limit string, max, observed int) string {
 	w, known := agentLimitWords[limit]
+	if known && agentLimitBytes[limit] {
+		const mib = 1 << 20
+		max, observed = max/mib, (observed+mib-1)/mib
+	}
 	switch {
 	case known && max == 0 && w.feature != "":
 		return fmt.Sprintf("The %s plan does not include %s (limit %s).", plan, w.feature, limit)

@@ -2058,6 +2058,13 @@ func cliTreePathHidden(path []string) bool {
 			return hidden(old)
 		}
 	}
+	// A verb of the noun's own command (`sandbox list` runs `runs list`) has
+	// no table entry: it answers for that verb.
+	if own := append([]string{cliTreeNounCommand(path[0])}, path[1:]...); len(own) > 1 {
+		if depth := oldPathDepth(own); depth > 1 {
+			return hidden(strings.Join(own[:depth], " "))
+		}
+	}
 	if !hidden(cliTreeNounCommand(path[0])) {
 		return false
 	}

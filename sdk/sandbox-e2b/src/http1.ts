@@ -12,7 +12,13 @@
 // general one.
 
 type NodeRequest = { on(event: string, listener: (arg: never) => void): void; end(body?: Uint8Array | string): void; destroy(err?: Error): void };
-type NodeResponse = { statusCode?: number; statusMessage?: string; headers: Record<string, string | string[] | undefined>; destroy(err?: Error): void };
+type NodeResponse = {
+  statusCode?: number;
+  statusMessage?: string;
+  headers: Record<string, string | string[] | undefined>;
+  destroy(err?: Error): void;
+  once(event: string, listener: () => void): void;
+};
 type NodeHTTP = {
   Agent: new (options: { keepAlive: boolean }) => unknown;
   request(url: URL, options: { method: string; headers: Record<string, string>; agent: unknown }, onResponse: (res: NodeResponse) => void): NodeRequest;
@@ -24,10 +30,28 @@ export function fetchSerializesPosts(versions: Record<string, string | undefined
   return !!undici && Number.parseInt(undici, 10) >= 8;
 }
 
-/** The fetch the client uses when none is passed: the runtime's, or HTTP/1.1 where the runtime's would serialize calls. */
-export function defaultFetch(): typeof fetch {
-  return fetchSerializesPosts() ? http1Fetch : fetch;
+// The runtime's own fetch, as it was when this module loaded.
+const runtimeFetch = globalThis.fetch;
+
+/**
+ * The fetch the client uses when none is passed: the runtime's, or HTTP/1.1
+ * where the runtime's would serialize calls.
+ *
+ * The choice is made on every call, and HTTP/1.1 is used only while
+ * `globalThis.fetch` is still the runtime's own. A fetch put in its place (a
+ * test stub, a tracing or proxy wrapper) is called as before: going around it
+ * would send a stubbed test to the network and drop the wrapper's work. A
+ * wrapper installed before this module loads cannot be told from the
+ * runtime's; pass it as the client's `fetch` option.
+ */
+export function defaultFetch(versions?: Record<string, string | undefined>): typeof fetch {
+  const serializes = fetchSerializesPosts(versions ?? globalThis.process?.versions);
+  return (input, init) => (serializes && globalThis.fetch === runtimeFetch ? http1Fetch : globalThis.fetch)(input, init);
 }
+
+// How long a call waits for the response to start, as the runtime's fetch
+// does (undici's headersTimeout). A stream is not cut once it has started.
+const HEADERS_TIMEOUT_MS = 300_000;
 
 const agents = new Map<string, unknown>();
 const NO_BODY = new Set([101, 204, 205, 304]);
@@ -37,7 +61,10 @@ function abortReason(signal: AbortSignal): Error {
 }
 
 /** fetch over HTTP/1.1 with keep-alive, for the requests this client makes. */
-export const http1Fetch: typeof fetch = async (input, init = {}) => {
+export const http1Fetch: typeof fetch = (input, init = {}) => http1FetchWithin(HEADERS_TIMEOUT_MS, input, init);
+
+/** http1Fetch with the wait for the response to start given, for tests. */
+export async function http1FetchWithin(headersTimeoutMs: number, input: Parameters<typeof fetch>[0], init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
   const signal = init.signal ?? undefined;
   if (signal?.aborted) throw abortReason(signal);
@@ -61,8 +88,17 @@ export const http1Fetch: typeof fetch = async (input, init = {}) => {
 
   return await new Promise<Response>((resolve, reject) => {
     let response: NodeResponse | undefined;
+    // The signal may outlive this call (one signal for a whole run), so the
+    // listener goes when the call ends: the answer read to its end, an
+    // error, or the abort itself.
+    const done = () => {
+      clearTimeout(waiting);
+      signal?.removeEventListener('abort', onAbort);
+    };
     const req = lib.request(url, { method: init.method ?? 'GET', headers, agent }, (res) => {
       response = res;
+      clearTimeout(waiting);
+      res.once('close', done);
       const out = new Headers();
       for (const [name, value] of Object.entries(res.headers)) {
         for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) out.append(name, v);
@@ -78,10 +114,15 @@ export const http1Fetch: typeof fetch = async (input, init = {}) => {
       if (response) response.destroy(reason);
       req.destroy(reason);
     };
+    const waiting = setTimeout(() => {
+      req.destroy(new Error(`no response headers within ${headersTimeoutMs} ms`));
+    }, headersTimeoutMs);
+    (waiting as unknown as { unref?: () => void }).unref?.();
     signal?.addEventListener('abort', onAbort, { once: true });
     req.on('error', ((err: Error) => {
+      if (!response) done();
       reject(signal?.aborted ? abortReason(signal) : new TypeError('fetch failed', { cause: err }));
     }) as never);
     req.end(body);
   });
-};
+}

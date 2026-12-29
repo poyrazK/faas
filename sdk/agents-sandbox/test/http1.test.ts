@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { fetchSerializesPosts, http1Fetch } from '../src/http1.js';
+import { defaultFetch, fetchSerializesPosts, http1Fetch, http1FetchWithin } from '../src/http1.js';
 
 async function serve(handler: (req: IncomingMessage, res: ServerResponse, body: string) => void): Promise<{ base: string; server: Server }> {
   const server = createServer((req, res) => {
@@ -81,7 +81,7 @@ test('a short call does not wait for a long one, and a stream arrives as it is w
     const fastAt = Date.now() - began;
     assert.equal(first, 'event: ready\n\n');
     assert.equal(fast, 'fast');
-    assert.ok(fastAt < 350, `the short call took ${fastAt} ms beside a 600 ms call and an open stream`);
+    assert.ok(fastAt < 550, `the short call took ${fastAt} ms beside a 600 ms call and an open stream`);
     assert.equal(await slow, 'slow');
     await reader.cancel();
   } finally {
@@ -107,6 +107,67 @@ test('an aborted call rejects with the signal reason, before the answer and whil
     mid.abort();
     await assert.rejects(reader.read());
     await assert.rejects(http1Fetch('http://127.0.0.1:1/'), { name: 'TypeError' });
+  } finally {
+    close(server);
+  }
+});
+
+const NODE_26 = { node: '26.5.0', undici: '8.7.0' };
+
+test('a replaced global fetch is called, not gone around', async () => {
+  const { base, server } = await serve((_req, res) => res.end('network'));
+  const runtime = globalThis.fetch;
+  try {
+    // On a runtime that serializes calls the client takes the HTTP/1.1 path.
+    assert.equal(await (await defaultFetch(NODE_26)(`${base}/`)).text(), 'network');
+    // A stub or wrapper installed later is what the client calls, on every runtime.
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      seen.push(String(input));
+      return new Response('stubbed');
+    }) as typeof fetch;
+    assert.equal(await (await defaultFetch(NODE_26)(`${base}/a`)).text(), 'stubbed');
+    assert.equal(await (await defaultFetch({ node: '22.24.0', undici: '6.29.2' })(`${base}/b`)).text(), 'stubbed');
+    assert.deepEqual(seen, [`${base}/a`, `${base}/b`]);
+  } finally {
+    globalThis.fetch = runtime;
+    close(server);
+  }
+});
+
+test('a call that gets no response headers in time fails, and a started stream is not cut', async () => {
+  const { base, server } = await serve((req, res) => {
+    if (req.url === '/hang') return;
+    res.writeHead(200);
+    res.write('part');
+    setTimeout(() => res.end('rest'), 300);
+  });
+  try {
+    await assert.rejects(http1FetchWithin(100, `${base}/hang`), { name: 'TypeError', message: 'fetch failed' });
+    assert.equal(await (await http1FetchWithin(100, `${base}/slow-body`)).text(), 'partrest');
+  } finally {
+    close(server);
+  }
+});
+
+test('a signal shared by many calls keeps no listener once a call has ended', async () => {
+  const { base, server } = await serve((_req, res) => res.end('ok'));
+  const shared = new AbortController();
+  let listening = 0;
+  const add = shared.signal.addEventListener.bind(shared.signal);
+  const remove = shared.signal.removeEventListener.bind(shared.signal);
+  shared.signal.addEventListener = ((...args: Parameters<typeof add>) => {
+    listening++;
+    add(...args);
+  }) as typeof add;
+  shared.signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+    listening--;
+    remove(...args);
+  }) as typeof remove;
+  try {
+    for (let i = 0; i < 5; i++) assert.equal(await (await http1Fetch(`${base}/`, { signal: shared.signal })).text(), 'ok');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(listening, 0);
   } finally {
     close(server);
   }

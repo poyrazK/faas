@@ -40,8 +40,14 @@ func openSandboxSessionResuming(ctx context.Context, client *api.Client, id stri
 	if err != nil {
 		return nil, err
 	}
+	if sb.State == "pausing" {
+		// A resume is refused until the pause has finished.
+		if sb, err = waitSandboxSession(ctx, client, sb.ID, "paused", 5*time.Minute); err != nil {
+			return nil, fmt.Errorf("wait for the session to pause: %w", err)
+		}
+	}
 	if sb.State == "paused" {
-		PrintProgress(osStderr, "Sandbox session %s is paused; resuming it", sb.ID)
+		PrintProgress(osStderr, "Sandbox session %s is paused; resuming it (pass --no-resume to fail instead)", sb.ID)
 		if _, err := client.ResumeSandbox(ctx, sb.ID); err != nil {
 			return nil, fmt.Errorf("resume the paused session: %w", err)
 		}
@@ -56,8 +62,11 @@ func openSandboxSessionResuming(ctx context.Context, client *api.Client, id stri
 }
 
 func sandboxReadyForCommands(ctx context.Context, client *api.Client, session api.Sandbox) (api.Sandbox, error) {
-	if session.State == "paused" || session.State == "pausing" {
-		return session, fmt.Errorf("sandbox %s is %s; run `gregale sandbox session resume %s` first", session.ID, session.State, session.ID)
+	if session.State == "pausing" {
+		return session, fmt.Errorf("sandbox %s is pausing; once it is paused, run `gregale sandbox session resume %s`", session.ID, session.ID)
+	}
+	if session.State == "paused" {
+		return session, fmt.Errorf("sandbox %s is paused; run `gregale sandbox session resume %s` first", session.ID, session.ID)
 	}
 	if session.Token != "" && (session.State == "ready" || session.State == "frozen") {
 		return session, nil

@@ -63,6 +63,7 @@ type SandboxJobStepAttempt struct {
 	TimeoutMS      int        `json:"timeout_ms"`
 	ExitCode       *int       `json:"exit_code,omitempty"`
 	Signal         int        `json:"signal,omitempty"`
+	TimedOut       bool       `json:"timed_out,omitempty"`
 	RetryReason    string     `json:"retry_reason,omitempty"`
 	RetryAt        *time.Time `json:"retry_at,omitempty"`
 	RetrySkippedAt *time.Time `json:"retry_skipped_at,omitempty"`

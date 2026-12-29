@@ -128,7 +128,7 @@ func (j SandboxJob) View() api.SandboxJob {
 		Definition:    j.Request.Definition, Outputs: p.Outputs, OutputError: p.OutputError,
 		Concurrency: j.Request.Concurrency, Queue: p.Queue, Quality: p.Quality,
 		Phase: j.currentPhase(), Timeline: p.Timeline, Network: network, Steps: j.StepResults(), Artifacts: p.Artifacts,
-		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal,
+		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal, TimedOut: p.TimedOut,
 		Archive: p.Archive, Failure: p.Failure, Problem: p.Problem, LogsTruncated: p.Logs.Truncated, RerunOf: j.Request.RerunOf, TimeoutSeconds: p.TimeoutSeconds, Docker: j.Request.Docker,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, ExpiresAt: j.ExpiresAt}
 	if stage := j.Request.WorkflowStage; stage != nil {
