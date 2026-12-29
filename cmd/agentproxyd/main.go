@@ -169,10 +169,12 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	for {
 		select {
 		case <-ctx.Done():
+			//nolint:contextcheck // shutdown must outlive the canceled daemon context.
 			shutdown(servers)
 			return nil
 		case <-handedOff:
 			endGeneration()
+			//nolint:contextcheck // shutdown must outlive the generation that just ended.
 			shutdown(servers)
 			accepting.Wait()
 			drain, cancel := wire.OldGenerationDrain(ctx, 0, func() {}, log)

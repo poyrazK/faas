@@ -228,6 +228,7 @@ func TakeHandoff(ctx context.Context, path string, reg *Registry, log *slog.Logg
 	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
 		return 0, 0, fmt.Errorf("agent proxy hand-off: read registrations: %w", err)
 	}
+	//nolint:contextcheck // later broker changes outlive the startup ctx; sendBrokerChange sets its own deadline.
 	reg.onBrokerChange = func(addr netip.Addr, spec *BrokerSpec) {
 		err := sendBrokerChange(hc, addr, spec)
 		if err != nil && !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, os.ErrNotExist) {
