@@ -44,12 +44,12 @@ type spillWriter struct {
 
 func (w *spillWriter) Write(p []byte) (int, error) {
 	if w.full != nil {
-		return len(p), nil
+		return len(p), nil //nolint:nilerr // kept in w.full, which the caller reports once the transfer is over
 	}
 	n, err := w.dst.Write(p)
 	if diskFull(err) {
 		w.full = err
-		return len(p), nil //nolint:nilerr // kept in w.full, which the caller reports once the transfer is over
+		return len(p), nil
 	}
 	return n, err
 }
