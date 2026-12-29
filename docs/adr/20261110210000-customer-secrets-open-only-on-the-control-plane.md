@@ -227,7 +227,7 @@ deploy yet; that is slice 3b.
 
 Until slice 3c nothing calls secretd, so turning it on changes no wake.
 
-**Slice 3c-1 (implemented, off until configured): vmmd asks secretd.**
+**Slice 3c-1 (implemented, on per node): vmmd asks secretd.**
 `FAAS_RUNTIME_SECRET_OPENER=secretd` (vmmd_service's
 `faas_vmmd_secretd_open`, one node at a time) routes every app-secret
 open through secretd: the wake's env entries, sidecar app secrets, and live
@@ -236,6 +236,11 @@ partial answer, and needs `FAAS_RUNTIME_SECRET_BINDING_REQUIRED`, since
 secretd refuses unbound envelopes. Its client leaf is the `secret-opener`
 feature leaf whose CN is the node's name, issued once `faas_secretd_target`
 is set.
+
+Rollout note (2026-12-29): the first production node is on, listed in
+`vmmd_secretd_open_nodes`. All 16 test wakes passed; the 10 on that node were
+restores, and their secret step took 4 to 11 ms instead of about 1 ms. A cold
+boot through secretd was not part of that test.
 
 Still opened on the node with its runtime identity, so the node keeps it
 for now: sidecar direct env (`sidecar_env` byte envelopes) and the sealed

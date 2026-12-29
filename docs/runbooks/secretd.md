@@ -116,8 +116,13 @@ grants go on everywhere before any vmmd asks secretd:
    app secrets opened by secretd`, wakes there add `secret_open_audit` rows
    (`via = owner`, `grant` for peer placements), and no wake fails with
    PermissionDenied. Then the next node.
+   Production lists its nodes in `vmmd_secretd_open_nodes`
+   (`deploy/ansible/group_vars/compute_nodes/vmmd_secretd_open.yml`), which
+   sets this switch and the binding settings it needs together. Add a node
+   there only after the bind pass reports 0 re-sealed and 0 failed.
 
-Back out a node by setting `faas_vmmd_secretd_open: false` and converging:
+Back out a node by setting `faas_vmmd_secretd_open: false` (in production,
+taking it out of `vmmd_secretd_open_nodes`) and converging:
 vmmd opens with its own runtime identity again (until step 3 retires it).
 
 ## Take the runtime identity off compute (slice 3e)
