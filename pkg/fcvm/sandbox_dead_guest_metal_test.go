@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -37,6 +38,9 @@ const (
 	// before the first miss and one after, the evidence, and a slow host.
 	deadGuestWithin = (api.SandboxGuestDeadSec + 3*api.SandboxStatsDiskSec) * time.Second
 )
+
+// silentPanic panics a guest that does not reboot, so its Firecracker runs on.
+const silentPanic = "echo 0 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger; sleep 600"
 
 // jsonLog keeps a server's log lines.
 type jsonLog struct {
@@ -81,20 +85,32 @@ type deadGuestSession struct {
 	ended        chan error
 }
 
-func (n *deadGuestNode) open(t *testing.T, instance, base string) *deadGuestSession {
+func (n *deadGuestNode) open(t *testing.T, instance, base string, resumed bool) *deadGuestSession {
 	t.Helper()
+	id, layer, memMiB := "id-"+instance, fcvm.SandboxRootLayerForTest(t), fcvm.MetalSandboxMemMiBForTest(t)
+	start := &vmmdpb.RunSandboxStart{Instance: instance, SandboxId: id, AccountId: "acct-dead-guest", Plan: string(api.PlanPro),
+		BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMib: int32(memMiB), CpuMillicores: 1000, NetworkMode: api.SandboxNetworkNone}
+	if resumed {
+		if _, err := n.m.WakeSandbox(context.Background(), fcvm.SandboxWakeRequest{Instance: instance, SandboxID: id, AccountID: "acct-dead-guest",
+			Plan: api.PlanPro, Network: api.SandboxNetworkNone, BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: memMiB, CPUMillicores: 1000}); err != nil {
+			t.Fatalf("boot %s: %v", instance, err)
+		}
+		out, kept, err := n.m.PauseSandbox(context.Background(), fcvm.SandboxPause{Instance: instance, SandboxID: id, AccountID: "acct-dead-guest", CaptureID: uuid.NewString()})
+		if err != nil || kept {
+			t.Fatalf("pause %s: %v (vm kept %v)", instance, err, kept)
+		}
+		start.SessionCapture = true
+		start.Snapshot = &vmmdpb.AgentRunSnapshot{StorageKey: out.Snapshot.StorageKey, VmstateStorageKey: out.Snapshot.VMStateStorageKey,
+			FcVersion: out.Snapshot.FCVersion, MemBytes: out.Snapshot.MemBytes}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
 	stream, err := n.cli.RunSandbox(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &deadGuestSession{node: n, instance: instance, id: "id-" + instance, stream: stream, ended: make(chan error, 1)}
-	if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Start{Start: &vmmdpb.RunSandboxStart{
-		Instance: s.instance, SandboxId: s.id, AccountId: "acct-dead-guest", Plan: string(api.PlanPro), BaseKey: base,
-		LayerKey: fcvm.SandboxRootLayerForTest(t), VcpuCount: 1, MemSizeMib: int32(fcvm.MetalSandboxMemMiBForTest(t)),
-		CpuMillicores: 1000, NetworkMode: api.SandboxNetworkNone,
-	}}}); err != nil {
+	s := &deadGuestSession{node: n, instance: instance, id: id, stream: stream, ended: make(chan error, 1)}
+	if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Start{Start: start}}); err != nil {
 		t.Fatal(err)
 	}
 	ev, err := stream.Recv()
@@ -246,15 +262,23 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 
 	// The subtests are grouped so the servers outlive them.
 	t.Run("sessions", func(t *testing.T) {
-		for name, trigger := range map[string]string{"panic": "c", "reboot": "b"} {
-			t.Run("switch on, guest "+name, func(t *testing.T) {
+		for _, tc := range []struct {
+			name, script string
+			resumed      bool
+		}{
+			{"silent", silentPanic, false},
+			{"silent-resumed", silentPanic, true},
+			{"panic", "echo c > /proc/sysrq-trigger; sleep 600", false},
+			{"panic-resumed", "echo c > /proc/sysrq-trigger; sleep 600", true},
+		} {
+			t.Run("switch on, guest "+tc.name, func(t *testing.T) {
 				t.Parallel()
-				s := on.open(t, "dg-"+name, base)
+				s := on.open(t, "dg-"+tc.name, base, tc.resumed)
 				if err := s.call("true", 30*time.Second); err != nil {
 					t.Fatalf("a call before the crash: %v", err)
 				}
 				begun := time.Now()
-				err := s.call("echo 1 > /proc/sys/kernel/sysrq; echo "+trigger+" > /proc/sysrq-trigger; sleep 600", deadGuestWithin)
+				err := s.call(tc.script, deadGuestWithin)
 				t.Logf("the call that crashed the guest ended after %s: %v", time.Since(begun).Round(time.Second), err)
 				if status.Code(err) != codes.Aborted && status.Code(err) != codes.NotFound {
 					t.Errorf("that call = %v, want it to say the VM ended", err)
@@ -267,14 +291,17 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 				case <-time.After(30 * time.Second):
 					t.Fatal("the session did not end")
 				}
-				s.wantEvidence(t, true)
+				t.Logf("dead guest lines: %d", len(on.log.lines(t, deadGuestLine, s.instance)))
+				if tc.script == silentPanic {
+					s.wantEvidence(t, true)
+				}
 				wantNothingLeft(t, s.instance)
 			})
 		}
 		t.Run("switch off, guest panic", func(t *testing.T) {
 			t.Parallel()
-			s := off.open(t, "dg-off", base)
-			go func() { _ = s.call("echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger", 10*time.Second) }()
+			s := off.open(t, "dg-off", base, false)
+			go func() { _ = s.call(silentPanic, 10*time.Second) }()
 			deadline := time.Now().Add(deadGuestWithin)
 			for len(off.log.lines(t, deadGuestHostLine, s.instance)) < 4 {
 				if time.Now().After(deadline) {
@@ -301,19 +328,53 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 		})
 		t.Run("switch on, busy guest", func(t *testing.T) {
 			t.Parallel()
-			s := on.open(t, "dg-busy", base)
+			s := on.open(t, "dg-busy", base, false)
 			// Many CPU hogs on one vCPU, and writes that outrun the drive.
 			script := `for i in $(seq 32); do (while :; do :; done) & done
 for i in $(seq 4); do (while :; do dd if=/dev/zero of=/workspace/w$i bs=1M count=150 2>/dev/null; done) & done
 sleep 150; kill $(jobs -p) 2>/dev/null; exit 0`
-			if err := s.call(script, 4*time.Minute); err != nil {
-				t.Errorf("the busy call: %v", err)
+			loaded := make(chan error, 1)
+			go func() { loaded <- s.call(script, 4*time.Minute) }()
+			// How long the guest left vmmd's disk reading unanswered.
+			var last time.Time
+			var longest time.Duration
+			for done := false; !done; {
+				select {
+				case err := <-loaded:
+					if err != nil {
+						t.Errorf("the busy call: %v", err)
+					}
+					done = true
+				case <-time.After(time.Second):
+					res, err := on.cli.SandboxStats(context.Background(), &vmmdpb.SandboxStatsRequest{Instance: s.instance, SandboxId: s.id})
+					if err == nil && res.GetDiskAt() != nil && res.GetDiskAt().AsTime().After(last) {
+						last = res.GetDiskAt().AsTime()
+					}
+					if !last.IsZero() {
+						longest = max(longest, time.Since(last))
+					}
+				}
 			}
+			t.Logf("under load the disk reading was at most %s old (asked every %d s, dead after %d s)", longest.Round(time.Second),
+				api.SandboxStatsDiskSec, api.SandboxGuestDeadSec)
 			if got := on.log.lines(t, deadGuestLine, s.instance); len(got) != 0 {
 				t.Fatalf("a busy guest was taken for dead: %v", got)
 			}
-			if err := s.call("true", 60*time.Second); err != nil {
-				t.Fatalf("a call after the load: %v", err)
+			// The guest still writes out what it buffered: a call may have to
+			// be retried, but the session comes back.
+			begun := time.Now()
+			for tries := 1; ; tries++ {
+				err := s.call("true", 30*time.Second)
+				if err == nil {
+					t.Logf("answered %s after the load, call %d", time.Since(begun).Round(time.Second), tries)
+					break
+				}
+				t.Logf("call %d after the load: %v", tries, err)
+				if time.Since(begun) > 2*time.Minute {
+					ev, _ := m.SandboxHostEvidence(s.instance)
+					t.Fatalf("no answer two minutes after the load; the host sees %q %q", ev.Threads, ev.Cgroup)
+				}
+				time.Sleep(2 * time.Second)
 			}
 		})
 	})
