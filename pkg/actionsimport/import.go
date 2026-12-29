@@ -157,7 +157,7 @@ func Convert(raw []byte, name string) (Result, error) {
 		return Result{}, fmt.Errorf("job %s has %d steps, and a sandbox job holds %d. Join some steps, or split the job, and import it again", name, n, api.SandboxJobStepsMax)
 	}
 	if len(j.Needs) > 0 && slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return namesEvent(s.Command[len(s.Command)-1]) }) {
-		c.note("Steps use the event or the branch. A pipeline does not pass these on, so these steps fail as a stage of one")
+		c.note("Steps use the event or the branch. As a stage of a pipeline they have these only when GitHub or a schedule starts it, and not with reuse")
 	}
 	c.convertTrigger(&w.On, matrix)
 	return c.Result, nil
