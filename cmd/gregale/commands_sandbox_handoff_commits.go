@@ -61,7 +61,7 @@ mkdir -p -- "$staged"
 git bundle create -q "$staged/bundle" HEAD --not "$base"
 size=$(($(wc -c < "$staged/bundle")))
 if [ "$size" -gt "$max" ]; then echo "they are $size bytes as a bundle, over the limit of $max" >&2; exit 3; fi
-split -b "$part" -a 5 -d "$staged/bundle" "$staged/part-"
+split -b "$part" -a 5 "$staged/bundle" "$staged/part-"
 rm -f -- "$staged/bundle"
 echo "$(($(ls "$staged" | wc -l))) $count $others"
 `
@@ -135,9 +135,20 @@ func fetchSandboxHandoffCommits(ctx context.Context, client *Client, record sand
 // readSandboxHandoffParts reads the staged parts as one stream.
 func readSandboxHandoffParts(ctx context.Context, client *Client, session api.Sandbox, staging string, count int) *sandboxHandoffPartReader {
 	return &sandboxHandoffPartReader{count: count, read: func(n int) (data []byte, err error) {
-		data, _, err = client.ReadSandboxFile(ctx, session.ID, session.Token, path.Join(staging, fmt.Sprintf("part-%05d", n)), int64(sandboxHandoffPartBytes))
+		data, _, err = client.ReadSandboxFile(ctx, session.ID, session.Token, path.Join(staging, sandboxHandoffPartName(n)), int64(sandboxHandoffPartBytes))
 		return data, err
 	}}
+}
+
+// sandboxHandoffPartName is the name split gives part n with -a 5: part-aaaaa,
+// part-aaaab and on. The sandbox's BusyBox split has no numeric suffixes.
+func sandboxHandoffPartName(n int) string {
+	suffix := []byte("aaaaa")
+	for i := len(suffix) - 1; i >= 0; i-- {
+		suffix[i] += byte(n % 26)
+		n /= 26
+	}
+	return "part-" + string(suffix)
 }
 
 // takeSandboxCommits puts the bundle's HEAD on a branch named after the
