@@ -19,7 +19,7 @@ name: e2e-general
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,8 @@ jobs:
     # Adding any other label must not rerun it.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (contains(github.event.pull_request.labels.*.name, 'e2e-general') &&
+      (github.event.pull_request.draft != true &&
+       contains(github.event.pull_request.labels.*.name, 'e2e-general') &&
        (github.event.action != 'labeled' || github.event.label.name == 'e2e-general'))
     # Job-level, so a skipped run never cancels a running suite.
     concurrency:

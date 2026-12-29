@@ -113,6 +113,9 @@ type Handler struct {
 	// runtimeBaseRetries defers a preparation whose runtime-base staging
 	// lost to another node's base to the recovery loop; nil defers nothing.
 	runtimeBaseRetries *runtimeBaseRetries
+	// startupBaseRetry bounds how long this start stages a base again after
+	// another node changed it; nil retries nothing.
+	startupBaseRetry *startupBaseRetry
 	// deferredScans runs the deploy scan after the snapshot handoff when
 	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
 	// scans every deploy before the handoff.
@@ -142,6 +145,11 @@ type Handler struct {
 	// upstreamBasesReleased decides the upstream_shared_bases flag for a
 	// deployment's account (ADR-20261205152258); nil releases it to none.
 	upstreamBasesReleased func(platformflags.Subject) bool
+	// sharedImagesReleased decides the shared_sandbox_images flag for an
+	// account (ADR-20261225133000); nil releases it to none.
+	sharedImagesReleased func(platformflags.Subject) bool
+	// sharedImageBuilds serializes this process's work on one shared copy.
+	sharedImageBuilds sharedImageBuilds
 	// upstreamIndex caches the shared index of upstream base digests.
 	upstreamIndex upstreamIndexState
 	// upstreamRegistry is the TestUpstreamBaseRegistryEnv override ("" in
@@ -414,7 +422,7 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 	return &Handler{
 		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
-		runtimeBaseRetries: newRuntimeBaseRetries(),
+		runtimeBaseRetries: newRuntimeBaseRetries(), startupBaseRetry: newStartupBaseRetry(),
 	}
 }
 
@@ -2872,7 +2880,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			var reuseErr error
 			reuseKey, layerReused, reuseErr = h.reuseRegistryAppLayer(ctx, app, dep, acct, prepared, manifest, be, appsKey)
 			if reuseErr != nil {
-				_ = h.markDeployFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
+				h.markLayerFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
 				return reuseErr
 			}
 		}
@@ -3234,7 +3242,12 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 			companionReuseKey = h.companionLayerReuseKey(app, acct, selected, sc.Name, contract)
 			if companionReuseKey != "" {
 				if reuseBE, beErr := h.storageFor(); beErr == nil {
-					if result, ok := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey}); ok {
+					result, ok, err := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey})
+					if err != nil {
+						h.markLayerFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q layer", sc.Name))
+						return findings, fmt.Errorf("imaged: sidecar %q layer: %w", sc.Name, err)
+					}
+					if ok {
 						scFindings, err := h.finishCompanionLayer(scCtx, app, dep, selected, sc, contract, layerKey, result)
 						findings = append(findings, scFindings...)
 						if err != nil {
@@ -3652,7 +3665,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		if pinnedRelease != nil {
 			recordedRef = pinnedRelease.SourceRef
 		}
-		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactForRef(ctx, runtime, dep.RootfsPath, recordedRef)
+		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactWithImage(ctx, runtime, dep.RootfsPath, recordedRef, app.Manifest.FunctionImage)
 		if artifactErr != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, artifactErr, "select function build artifact")
 			return fmt.Errorf("imaged: select function build artifact: %w", artifactErr)
@@ -3671,9 +3684,9 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		buildInput.Layers = builtLayers
 		buildInput.TarballPath = dep.SourcePath
 	}
-	result, err := h.buildAppLayer(ctx, buildInput)
+	result, err := h.buildOrReuseAppLayer(ctx, layerKeys{resume: h.functionLayerResumeKey(app, dep, runtime, buildInput)}, app, dep, buildInput, nil)
 	if err != nil {
-		_ = h.markDeployFailed(ctx, dep.ID, err, "build function layer")
+		h.markLayerFailed(ctx, dep.ID, err, "build function layer")
 		return fmt.Errorf("imaged: build function layer: %w", err)
 	}
 	// A function artifact without the runner digest cannot produce complete
@@ -3701,6 +3714,24 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		return err
 	}
 	return nil
+}
+
+// functionLayerResumeKey is a function layer's layerResumeKey, or "" when its
+// inputs cannot be identified. The layer holds this release's runner and
+// guest-init, which must match the runtime release the deployment is pinned
+// to, so an imaged with others builds the layer again.
+func (h *Handler) functionLayerResumeKey(app state.App, dep state.Deployment, runtime string, in rootfs.BuildInput) string {
+	if h.layerReuse == nil {
+		return ""
+	}
+	guestInit, initErr := h.guestInitDigests.digest(in.GuestInitPath)
+	runner, runnerErr := h.guestInitDigests.digest(in.FunctionRunnerPath)
+	if err := errors.Join(initErr, runnerErr); err != nil {
+		h.log.Warn("imaged: function layer retry key", "app", app.Slug, "err", err)
+		return ""
+	}
+	return h.layerResumeKey(app, layerReuseInputs{kind: "function", accountID: app.AccountID, imageDigest: dep.ID, runtime: runtime,
+		startCommand: runner + " " + dep.Handler, manifest: in.Manifest, guestInitDigest: guestInit, plan: in.Plan}, in.StorageKey)
 }
 
 // runnerPathFor returns the wired static-binary path for the runtime, or ""
@@ -4488,6 +4519,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	}
 	if !checkedRollback {
 		if frozen, err := h.refuseReleaseFrozenSinceDeploy(ctx, dep); err != nil || frozen {
+			return err
+		}
+		if refused, err := h.refuseIngressMismatchSinceDeploy(ctx, app, dep); err != nil || refused {
 			return err
 		}
 	}

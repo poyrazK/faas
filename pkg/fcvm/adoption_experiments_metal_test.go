@@ -279,7 +279,7 @@ func TestMetalAdoptionRestartKillsARefusedGuest(t *testing.T) {
 	for i := 0; i < 100 && exec.Command("systemctl", "is-active", "--quiet", bootUnit).Run() == nil; i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
-	markAdoptionExperimentEgressCircuits(t, dir, instance)
+	markAdoptionExperimentContained(t, dir, instance)
 	_, out := runAdoptionExperimentUnit(t, dir, "adopt", instance, true)
 	t.Logf("successor output:\n%s", out)
 	var result map[string]any
@@ -287,8 +287,8 @@ func TestMetalAdoptionRestartKillsARefusedGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("successor result: %v", result)
-	if result["adopted"] == true || result["refused_reason"] != adoptionRefusedEgressCircuit {
-		t.Fatalf("want the guest refused with %s: %v", adoptionRefusedEgressCircuit, result)
+	if result["adopted"] == true || result["refused_reason"] != adoptionRefusedBranchContained {
+		t.Fatalf("want the guest refused with %s: %v", adoptionRefusedBranchContained, result)
 	}
 	if detail, _ := result["refused_detail"].(string); !strings.Contains(detail, "killed through its pidfd") {
 		t.Fatalf("refusal does not say the guest was killed: %v", result)
@@ -298,12 +298,12 @@ func TestMetalAdoptionRestartKillsARefusedGuest(t *testing.T) {
 	}
 }
 
-// markAdoptionExperimentEgressCircuits rewrites the crashed vmmd's record as
-// if the guest had registered egress circuits, which adoption does not
+// markAdoptionExperimentContained rewrites the crashed vmmd's record as
+// if the guest ran in a contained environment branch, which adoption does not
 // rebuild. The guest still passes the proof, so the successor refuses it only
 // after: the same refusal path a guest whose staged files changed takes, on a
 // host whose layer filesystem cannot reflink and so stages no such file.
-func markAdoptionExperimentEgressCircuits(t *testing.T, dir, instance string) {
+func markAdoptionExperimentContained(t *testing.T, dir, instance string) {
 	t.Helper()
 	path := filepath.Join(dir, "journal", resourceRecordName(instance))
 	b, err := os.ReadFile(path)
@@ -317,7 +317,7 @@ func markAdoptionExperimentEgressCircuits(t *testing.T, dir, instance string) {
 	if r.Adoption == nil || r.Process == nil {
 		t.Fatalf("the record carries no adoption block or process: %s", b)
 	}
-	r.Adoption.Network.EgressCircuits = true
+	r.Adoption.Network.EnvironmentBranchContained = true
 	if b, err = json.Marshal(r); err != nil {
 		t.Fatal(err)
 	}
@@ -828,7 +828,8 @@ func recordAdoptionExperimentGuest(t *testing.T, dir string, m *Manager, journal
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok && r.Adoption != nil {
+		// A vmmd without adoption writes no block.
+		if ok && (r.Adoption != nil || r.Process != nil && strings.HasPrefix(os.Getenv(adoptionKindEnv), "lost-")) {
 			record = r
 			break
 		}

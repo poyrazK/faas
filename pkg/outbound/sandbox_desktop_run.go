@@ -42,6 +42,22 @@ type SandboxDesktopRunJob struct {
 	MaxSteps      int
 	Typed         []desktoprun.TypedCredential
 	Steps         []desktoprun.Step
+	// View and Confirm are a browser run's (ADR-20261223230500 §1).
+	View    string
+	Confirm string
+	// StartURL is a one-call browser run's first page (§6).
+	StartURL string
+	// FilesMode is where a one-call desktop run leaves files
+	// (ADR-20261215080439 amendment 8), empty when it keeps none.
+	FilesMode string
+	// InputFiles are the files its desktop started with (amendment 9).
+	InputFiles []string
+	// Replay is the steps of a recipe the run repeats (ADR-20261226090000);
+	// ReplayStop is where the repeat ended, nil while it goes on. SkipAnswer
+	// ends the run after the last step without a model call.
+	Replay     []desktoprun.RecipeStep
+	ReplayStop *desktoprun.ReplayStop
+	SkipAnswer bool
 	// Claim is the store's own token for the claim; the worker hands it
 	// back unchanged.
 	Claim any
@@ -69,6 +85,9 @@ type SandboxDesktopRunStore interface {
 	ClaimSandboxDesktopRun(ctx context.Context) (SandboxDesktopRunJob, bool, error)
 	RecordSandboxDesktopRunTurn(ctx context.Context, job SandboxDesktopRunJob, turn SandboxDesktopRunTurn) (bool, error)
 	FinishSandboxDesktopRun(ctx context.Context, job SandboxDesktopRunJob, outcome SandboxDesktopRunOutcome) (bool, error)
+	// StopSandboxDesktopRunReplay records where a run's repeat ended; false
+	// when the claim is gone.
+	StopSandboxDesktopRunReplay(ctx context.Context, job SandboxDesktopRunJob, stop desktoprun.ReplayStop) (bool, error)
 	// SweepSandboxDesktopRuns fails the runs of ended sessions and clears
 	// ended runs' screenshots.
 	SweepSandboxDesktopRuns(ctx context.Context) error
@@ -145,8 +164,14 @@ func (w *SandboxDesktopRunWorker) ProcessOne(ctx context.Context) (bool, error) 
 	if err != nil || !ok {
 		return false, err
 	}
-	turn, outcome := w.think(ctx, job)
 	keep := context.WithoutCancel(ctx)
+	turn, outcome, err := w.replay(keep, &job)
+	if err != nil {
+		return true, err
+	}
+	if turn == nil && outcome == nil {
+		turn, outcome = w.think(ctx, job)
+	}
 	if outcome != nil {
 		if _, err := w.Store.FinishSandboxDesktopRun(keep, job, *outcome); err != nil {
 			return true, fmt.Errorf("finish sandbox desktop run %s: %w", job.ID, err)
@@ -157,6 +182,45 @@ func (w *SandboxDesktopRunWorker) ProcessOne(ctx context.Context) (bool, error) 
 		return true, fmt.Errorf("record sandbox desktop run %s's turn: %w", job.ID, err)
 	}
 	return true, nil
+}
+
+// replay is a recipe's next turn, or the run's end when it asked for no
+// answer (ADR-20261226090000 §3). Both are nil when the model goes on: the
+// run repeats nothing, or its repeat ended here or before.
+func (w *SandboxDesktopRunWorker) replay(ctx context.Context, job *SandboxDesktopRunJob) (*SandboxDesktopRunTurn, *SandboxDesktopRunOutcome, error) {
+	if len(job.Replay) == 0 {
+		return nil, nil, nil
+	}
+	if job.ReplayStop == nil {
+		if len(job.Steps) >= job.MaxSteps {
+			return nil, nil, nil // think answers the step limit.
+		}
+		use, stop := desktoprun.NextReplay(job.Replay, job.Steps)
+		if use != nil {
+			integration, p := w.integration(ctx, *job)
+			if p != nil {
+				return nil, p, nil
+			}
+			content, err := desktoprun.TurnContent(integration.AIProvider, *use)
+			if err != nil {
+				return nil, nil, fmt.Errorf("write a recipe's turn: %w", err)
+			}
+			return &SandboxDesktopRunTurn{Content: content, Note: "Repeated from the recipe."}, nil, nil
+		}
+		ok, err := w.Store.StopSandboxDesktopRunReplay(ctx, *job, *stop)
+		if err != nil {
+			return nil, nil, fmt.Errorf("end run %s's repeat: %w", job.ID, err)
+		}
+		if !ok {
+			return nil, nil, fmt.Errorf("run %s changed while its repeat ended", job.ID)
+		}
+		job.ReplayStop = stop
+	}
+	if job.ReplayStop.Done && job.SkipAnswer {
+		answer := api.SandboxBrowserRecipeSkippedAnswer
+		return nil, &SandboxDesktopRunOutcome{Answer: &answer}, nil
+	}
+	return nil, nil, nil
 }
 
 func runFailure(code, detail string, usage api.SandboxDesktopRunUsage) *SandboxDesktopRunOutcome {
@@ -184,7 +248,8 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "schema "+err.Error(), usage)
 		}
 	}
-	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps}
+	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps,
+		View: job.View, Confirm: job.Confirm, StartURL: job.StartURL, FilesMode: job.FilesMode, InputFiles: job.InputFiles, Replay: job.ReplayStop}
 	build, parse, path := desktoprun.Request, desktoprun.ParseResponse, "/v1/messages"
 	if integration.AIProvider == api.OutboundAIProviderOpenAI {
 		// Amendment 3: OpenAI's computer tool through the Responses API.
@@ -260,7 +325,7 @@ func (w *SandboxDesktopRunWorker) integration(ctx context.Context, job SandboxDe
 			"the AI integration "+job.IntegrationID+" is not one of this account's AI gateway integrations", usage)
 	case !desktoprun.Provider(integration.AIProvider):
 		return Integration{}, runFailure(api.CodeSandboxDesktopRunIntegration,
-			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; desktop runs use Anthropic's or OpenAI's computer use", usage)
+			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; runs use Anthropic's or OpenAI's models", usage)
 	}
 	return integration, nil
 }

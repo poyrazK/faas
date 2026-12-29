@@ -1,6 +1,6 @@
 // adr: 20261023115741 — the template catalog offers only starters an account
-// can deploy: event-worker declares event_triggers, which the events preview
-// refuses with capability_not_released until the account is enrolled.
+// can deploy: event-worker declares event_triggers, which are
+// refused with capability_not_released while events are off for the account.
 package apidserver_test
 
 import (
@@ -18,6 +18,7 @@ func TestTemplateCatalogFollowsCapabilities(t *testing.T) {
 	if err := srv.InstallCapabilityGate(); err != nil {
 		t.Fatal(err)
 	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "events"), platformflags.Definition{Enabled: true, Default: false})
 	names := srv.TemplateNames(*e.Acct())
 	if slices.Contains(names, "event-worker") {
 		t.Fatalf("templates with events off = %v, want no event-worker", names)

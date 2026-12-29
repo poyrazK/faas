@@ -41,7 +41,7 @@ func manifestRealtimeTriggers(m *gregalemanifest.Manifest, slug string, endpoint
 	manage := m.Triggers != nil && len(m.Triggers) == 0
 	var out []desiredRealtimeTrigger
 	for _, t := range m.Triggers {
-		if t.Kind != gregalemanifest.TriggerKindRealtime || t.App != slug {
+		if t.Kind != gregalemanifest.TriggerKindRealtime || !t.Targets(slug) {
 			continue
 		}
 		manage = true

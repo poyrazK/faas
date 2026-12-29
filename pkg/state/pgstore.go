@@ -6137,6 +6137,9 @@ func (s *PgStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvir
 	}); err != nil {
 		return ProjectEnvironment{}, err
 	}
+	if err := checkProjectEnvironmentLimitTx(ctx, tx, env.ProjectID); err != nil {
+		return ProjectEnvironment{}, err
+	}
 	data, err := sqlc.New().CreateTrafficProjectEnvironment(ctx, tx, sqlc.CreateTrafficProjectEnvironmentParams{
 		AccountID: uuidToPgtype(env.AccountID), ProjectID: uuidToPgtype(env.ProjectID), Slug: env.Slug, Protected: env.Protected})
 	if err != nil {
@@ -7774,6 +7777,9 @@ func (s *PgStore) RevokeGitHubInstallation(ctx context.Context, installationID i
 		 where github_install_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: clear GitHub bindings: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, nil); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `delete from github_webhook_secrets where installation_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: delete GitHub webhook secret: %w", err)
 	}
@@ -7823,6 +7829,9 @@ func (s *PgStore) RemoveGitHubRepositories(ctx context.Context, installationID i
 		   and github_repo_full_name = any($2::text[])`, installationID, repoFullNames); err != nil {
 		return fmt.Errorf("state: clear removed GitHub repositories: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, repoFullNames); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("state: commit remove GitHub repositories: %w", err)
 	}
@@ -7855,6 +7864,15 @@ func (s *PgStore) RenameGitHubRepository(ctx context.Context, installationID int
 		 where install_id = $1
 		   and repo_full_name = $2`, installationID, oldRepoFullName, newRepoFullName); err != nil {
 		return fmt.Errorf("state: rename GitHub repository project: %w", err)
+	}
+	// A context package that follows a branch is found by the name in the
+	// push too (ADR-20261218233807 amendment 10).
+	if _, err := tx.Exec(ctx, `
+		update agent_context_git_sources
+		   set repository = $3, updated_at = now()
+		 where installation_id = $1
+		   and lower(repository) = lower($2)`, installationID, oldRepoFullName, newRepoFullName); err != nil {
+		return fmt.Errorf("state: rename GitHub repository context sources: %w", err)
 	}
 	// PR preview environments are keyed by repository name. Left on the old
 	// name they never close, and they keep their members from being retired
@@ -7908,6 +7926,13 @@ func (s *PgStore) RenameGitHubAccount(ctx context.Context, installationID int64,
 		 where install_id = $1
 		   and lower(split_part(repo_full_name, '/', 1)) = lower($2)`, installationID, oldLogin, newLogin); err != nil {
 		return fmt.Errorf("state: rename GitHub account projects: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		update agent_context_git_sources
+		   set repository = $3 || '/' || split_part(repository, '/', 2), updated_at = now()
+		 where installation_id = $1
+		   and lower(split_part(repository, '/', 1)) = lower($2)`, installationID, oldLogin, newLogin); err != nil {
+		return fmt.Errorf("state: rename GitHub account context sources: %w", err)
 	}
 	// As for a repository rename: a PR already recorded under the new name
 	// keeps that row and its old-name row is dropped.
@@ -11278,7 +11303,7 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 	if emergencyGrace != nil {
 		rolloutState := NormalizeRolloutState(dep.RolloutState)
 		if IsServiceRollout(dep) || dep.CanaryTotalSteps <= 0 || dep.CanaryStep >= dep.CanaryTotalSteps ||
-			(rolloutState != "pending" && rolloutState != "rolling_out") || dep.TrafficPercent <= 0 {
+			(rolloutState != "pending" && rolloutState != "rolling_out") || !dep.CanaryServes() {
 			return dep, 0, ErrRolloutStateInvalid
 		}
 		// Require the sole serving sibling, as the meterd circuit breaker
@@ -26398,7 +26423,7 @@ func (s *PgStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecret
 		return ErrConflict
 	}
 	if configChanged {
-		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID); err != nil {
+		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID, secret.Scope); err != nil {
 			return err
 		}
 	}
@@ -26440,7 +26465,7 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 	if tag.RowsAffected() == 0 {
 		return mapErr(tx.Commit(ctx))
 	}
-	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID); err != nil {
+	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID, scope); err != nil {
 		return err
 	}
 	return mapErr(tx.Commit(ctx))
@@ -26450,7 +26475,14 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 // invalidates every existing app snapshot inside the same transaction as a
 // managed PostgreSQL secret change. A later wake cannot restore credentials
 // from a snapshot captured before the binding mutation.
-func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID string) error {
+//
+// While nothing is live in a scope of its own, only that scope is touched: a
+// first production release (ADR-20261223170000) makes and removes production
+// credentials that the serving default deployments never read.
+func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID, scope string) error {
+	if done, err := stampIdleScopeBindingChange(ctx, tx, appID, scope); done || err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`insert into app_runtime_config_changes (app_id, changed_at) values ($1, now())
 		 on conflict (app_id) do update set changed_at = excluded.changed_at`,
@@ -26467,6 +26499,23 @@ func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appI
 		return mapErr(err)
 	}
 	return nil
+}
+
+// stampIdleScopeBindingChange handles a binding change in a scope other than
+// default that nothing serves from, and reports whether it did.
+func stampIdleScopeBindingChange(ctx context.Context, tx pgx.Tx, appID, scope string) (bool, error) {
+	if scope == "" || scope == DefaultEnvScope {
+		return false, nil
+	}
+	q, app := sqlc.New(), mustPgUUID(appID)
+	live, err := q.AppScopeHasLiveDeployment(ctx, tx, sqlc.AppScopeHasLiveDeploymentParams{AppID: app, Scope: scope})
+	if err != nil || live {
+		return false, mapErr(err)
+	}
+	if err := q.EnsureAppRuntimeConfigChange(ctx, tx, app); err != nil {
+		return false, mapErr(err)
+	}
+	return true, mapErr(q.InvalidateEnvBatchSnapshots(ctx, tx, sqlc.InvalidateEnvBatchSnapshotsParams{AppID: app, Scope: scope}))
 }
 
 // PutManagedObjectStorageSecret stores a sealed compute-binding value under
@@ -33513,6 +33562,45 @@ func (s *PgStore) InsertDataUpstream(ctx context.Context, arg sqlc.InsertDataUps
 	return uuidFromPgtype(id), nil
 }
 
+// DataUpstreamQuotaError reports a per-app upstream or breaker cap that is
+// already used up.
+type DataUpstreamQuotaError struct{ Limit, Observed int }
+
+func (e *DataUpstreamQuotaError) Error() string {
+	return fmt.Sprintf("state: data upstream limit reached: %d of %d", e.Observed, e.Limit)
+}
+
+// InsertDataUpstreamWithinLimit is InsertDataUpstream under the app's cap.
+// The count and the insert share one lock, and a row that is already there
+// does not count against replacing it. A full app gets *DataUpstreamQuotaError.
+func (s *PgStore) InsertDataUpstreamWithinLimit(ctx context.Context, arg sqlc.InsertDataUpstreamParams, limit int) (uuid.UUID, error) {
+	q := s.dataUpstreamsQueries()
+	var id pgtype.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := q.LockAppForDataUpstreams(ctx, tx, sqlc.LockAppForDataUpstreamsParams{ID: arg.AppID, AccountID: arg.AccountID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		others, err := q.CountOtherDataUpstreams(ctx, tx, sqlc.CountOtherDataUpstreamsParams{
+			AppID: arg.AppID, Scope: arg.Scope, DeploymentScope: arg.DeploymentScope, Kind: arg.Kind, Host: arg.Host, Port: arg.Port,
+		})
+		if err != nil {
+			return err
+		}
+		if int(others) >= limit {
+			return &DataUpstreamQuotaError{Limit: limit, Observed: int(others)}
+		}
+		id, err = q.InsertDataUpstream(ctx, tx, arg)
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("state: insert data upstream: %w", err)
+	}
+	return uuidFromPgtype(id), nil
+}
+
 // ListDataUpstreamsByApp converts sqlc.ListDataUpstreamsByAppRow to
 // the typed DataUpstream at the boundary so handlers don't touch
 // pgtype. Cursor-paginated via (created_at, id); the handler MUST
@@ -33554,6 +33642,11 @@ func (s *PgStore) ListDataUpstreamsByApp(ctx context.Context, arg sqlc.ListDataU
 			LastProbedAt:     probedAt,
 			LastSeenAt:       timeFromPgtype(r.LastSeenAt),
 			CreatedAt:        timeFromPgtype(r.CreatedAt),
+
+			CircuitBreakerEnabled:          r.CircuitBreakerEnabled,
+			CircuitBreakerFailureThreshold: optionalHealthFloat64(r.CircuitBreakerFailureThreshold),
+			CircuitBreakerMinSamples:       int4Ptr(r.CircuitBreakerMinSamples),
+			CircuitBreakerOpenSeconds:      int4Ptr(r.CircuitBreakerOpenSeconds),
 		})
 	}
 	return out, nil
@@ -33596,6 +33689,11 @@ func (s *PgStore) GetDataUpstreamByID(ctx context.Context, id uuid.UUID) (DataUp
 		LastProbedAt:     probedAt,
 		LastSeenAt:       timeFromPgtype(row.LastSeenAt),
 		CreatedAt:        timeFromPgtype(row.CreatedAt),
+
+		CircuitBreakerEnabled:          row.CircuitBreakerEnabled,
+		CircuitBreakerFailureThreshold: optionalHealthFloat64(row.CircuitBreakerFailureThreshold),
+		CircuitBreakerMinSamples:       int4Ptr(row.CircuitBreakerMinSamples),
+		CircuitBreakerOpenSeconds:      int4Ptr(row.CircuitBreakerOpenSeconds),
 	}, nil
 }
 
@@ -33609,10 +33707,18 @@ func (s *PgStore) DeleteDataUpstreamByID(ctx context.Context, id uuid.UUID) erro
 
 // InsertDataUpstreamProbe writes one probe sample. meterd's probe
 // loop calls this every 30s per (host_redacted_hash, region).
-// Partitioning on sampled_at gives the hot-write path; the partition
-// creator (PR-C) drops old partitions wholesale.
+// A successful sample is also stamped on the upstream rows it measured.
 func (s *PgStore) InsertDataUpstreamProbe(ctx context.Context, arg sqlc.InsertDataUpstreamProbeParams) error {
-	return s.dataUpstreamsQueries().InsertDataUpstreamProbe(ctx, s.pool, arg)
+	q := s.dataUpstreamsQueries()
+	if err := q.InsertDataUpstreamProbe(ctx, s.pool, arg); err != nil {
+		return err
+	}
+	if !arg.Ok || !arg.Port.Valid {
+		return nil
+	}
+	return q.StampDataUpstreamProbeSuccess(ctx, s.pool, sqlc.StampDataUpstreamProbeSuccessParams{
+		RttMs: arg.RttMs.Int32, SampledAt: arg.SampledAt, HostRedactedHash: arg.HostRedactedHash, Port: arg.Port.Int32,
+	})
 }
 
 // ListDataUpstreamProbesByHostRegion is schedd's wake-side read path.
@@ -33683,6 +33789,7 @@ func (s *PgStore) ListDataUpstreamProbeHistory(ctx context.Context, accountID, a
 		JOIN data_upstream_probes p
 		  ON p.host_redacted_hash = u.host_redacted_hash
 		 AND p.kind = u.kind
+		 AND p.port = u.port
 		WHERE u.account_id = $1::uuid
 		  AND u.app_id = $2::uuid
 		  AND ($3 = '' OR u.deployment_scope = $3)
@@ -33746,10 +33853,7 @@ func (s *PgStore) ListDataUpstreamProbeHistory(ctx context.Context, accountID, a
 	return out, rows.Err()
 }
 
-// PruneDataUpstreamProbesOlderThan is the retention purge. meterd
-// calls this hourly with cutoff = now() - 30 days. The partition
-// pruning on sampled_at makes the partial-partition tail O(affected
-// partitions); PR-C's partition creator handles whole-partition drops.
+// PruneDataUpstreamProbesOlderThan is the retention purge meterd runs hourly.
 func (s *PgStore) PruneDataUpstreamProbesOlderThan(ctx context.Context, cutoff time.Time) error {
 	return s.dataUpstreamsQueries().PruneDataUpstreamProbesOlderThan(ctx, s.pool, pgtypeFromTime(cutoff))
 }
@@ -34750,10 +34854,10 @@ type AppUpstreamProbeScore struct {
 //	       u.host_redacted_hash, p.region, u.kind, u.port,
 //	       p.rtt_ms, p.ok
 //	FROM data_upstreams u
-//	LEFT JOIN LATERAL (
+//	JOIN LATERAL (
 //	  SELECT region, rtt_ms, ok
 //	  FROM data_upstream_probes
-//	  WHERE host_redacted_hash = u.host_redacted_hash
+//	  WHERE host_redacted_hash = u.host_redacted_hash AND port = u.port
 //	  ORDER BY sampled_at DESC
 //	  LIMIT 1
 //	) p ON true
@@ -34776,10 +34880,10 @@ func (s *PgStore) ListAppUpstreamProbeScores(ctx context.Context, accountID, app
 		       u.host_redacted_hash, p.region, u.kind, u.port,
 		       p.rtt_ms, p.ok
 		FROM data_upstreams u
-		LEFT JOIN LATERAL (
+		JOIN LATERAL (
 			SELECT region, rtt_ms, ok
 			FROM data_upstream_probes
-			WHERE host_redacted_hash = u.host_redacted_hash
+			WHERE host_redacted_hash = u.host_redacted_hash AND port = u.port
 			ORDER BY sampled_at DESC
 			LIMIT 1
 		) p ON true
@@ -34819,7 +34923,9 @@ func (s *PgStore) ListAllAppDataUpstreams(ctx context.Context, accountID, appID 
 	rows, err := s.pool.Query(ctx,
 		`select id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
 		        host_redacted_hash, coalesce(declared_region, ''),
-		        last_rtt_ms, last_probed_at, last_seen_at, created_at
+		        last_rtt_ms, last_probed_at, last_seen_at, created_at,
+		        circuit_breaker_enabled, circuit_breaker_failure_threshold,
+		        circuit_breaker_min_samples, circuit_breaker_open_seconds
 		 from data_upstreams
 		 where account_id = $1 and app_id = $2
 		 order by created_at desc, id desc`,
@@ -34837,10 +34943,14 @@ func (s *PgStore) ListAllAppDataUpstreams(ctx context.Context, accountID, appID 
 			lastRTT                                                                      pgtype.Int4
 			lastProbedAt                                                                 pgtype.Timestamptz
 			lastSeenAt, createdAt                                                        pgtype.Timestamptz
+			breakerEnabled                                                               bool
+			breakerThreshold                                                             pgtype.Float8
+			breakerMinSamples, breakerOpenSeconds                                        pgtype.Int4
 		)
 		if err := rows.Scan(&id, &accountIDpg, &appIDpg, &source, &scope, &deploymentScope, &kind, &host, &port,
 			&hostRedactedHash, &declaredRegion,
-			&lastRTT, &lastProbedAt, &lastSeenAt, &createdAt); err != nil {
+			&lastRTT, &lastProbedAt, &lastSeenAt, &createdAt,
+			&breakerEnabled, &breakerThreshold, &breakerMinSamples, &breakerOpenSeconds); err != nil {
 			return nil, err
 		}
 		var rttPtr *int
@@ -34873,6 +34983,11 @@ func (s *PgStore) ListAllAppDataUpstreams(ctx context.Context, accountID, appID 
 			LastProbedAt:     probedPtr,
 			LastSeenAt:       timeFromPgtype(lastSeenAt),
 			CreatedAt:        timeFromPgtype(createdAt),
+
+			CircuitBreakerEnabled:          breakerEnabled,
+			CircuitBreakerFailureThreshold: optionalHealthFloat64(breakerThreshold),
+			CircuitBreakerMinSamples:       int4Ptr(breakerMinSamples),
+			CircuitBreakerOpenSeconds:      int4Ptr(breakerOpenSeconds),
 		})
 	}
 	return out, rows.Err()

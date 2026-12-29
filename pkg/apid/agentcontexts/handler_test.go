@@ -44,6 +44,17 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-packages/{name}/versions/{version}/index", h.Index)
 	route("GET /v1/agent-context-packages/{name}/versions/{version}/files/{path...}", h.File)
 	route("POST /v1/agent-context-packages/{name}/versions/{version}/search", h.Search)
+	route("PUT /v1/agent-context-packages/{name}/git", h.PutGitSource)
+	route("GET /v1/agent-context-packages/{name}/git", h.GetGitSource)
+	route("DELETE /v1/agent-context-packages/{name}/git", h.DeleteGitSource)
+	route("POST /v1/agent-context-packages/{name}/git/sync", h.SyncGitSource)
+	route("PUT /v1/agent-context-packages/{name}/git/checks", h.PutChecks)
+	route("GET /v1/agent-context-packages/{name}/git/checks", h.GetChecks)
+	route("DELETE /v1/agent-context-packages/{name}/git/checks", h.DeleteChecks)
+	route("GET /v1/agent-context-packages/{name}/git/checks/{id}", h.GetCheck)
+	route("PUT /v1/agent-context-packages/{name}/semantic-search", h.PutSemanticSearch)
+	route("GET /v1/agent-context-packages/{name}/semantic-search", h.GetSemanticSearch)
+	route("DELETE /v1/agent-context-packages/{name}/semantic-search", h.DeleteSemanticSearch)
 	route("GET /v1/agent-context-resolutions/{id}", h.Resolve)
 	route("GET /v1/agent-context-resolutions/{id}/index", h.Index)
 	route("GET /v1/agent-context-resolutions/{id}/files/{path...}", h.File)
@@ -56,6 +67,8 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-bindings", h.ListBindings)
 	route("PUT /v1/agent-context-bindings/{slug}/{integration}", h.PutBinding)
 	route("DELETE /v1/agent-context-bindings/{slug}/{integration}", h.DeleteBinding)
+	route("PUT /v1/agent-context-agent-bindings/{agent}", h.PutAgentBinding)
+	route("DELETE /v1/agent-context-agent-bindings/{agent}", h.DeleteAgentBinding)
 	route("POST /v1/agent-context-runs/{key}/needs", h.RecordNeed)
 	route("GET /v1/agent-context-needs", h.ListNeeds)
 	route("POST /v1/agent-context-needs/answer", h.AnswerNeeds)
@@ -65,6 +78,7 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-packages/{name}/proposals/{id}", h.Proposal)
 	route("POST /v1/agent-context-packages/{name}/proposals/{id}/promote", h.PromoteProposal)
 	route("POST /v1/agent-context-packages/{name}/proposals/{id}/discard", h.DiscardProposal)
+	route("POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request", h.OpenProposalPullRequest)
 	route("POST /v1/agent-context-packages/{name}/evaluations", h.CreateEvaluation)
 	route("GET /v1/agent-context-packages/{name}/evaluations", h.ListEvaluations)
 	route("GET /v1/agent-context-packages/{name}/evaluations/{id}", h.Evaluation)
@@ -104,17 +118,24 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
 			PRIMARY KEY (app_id, integration_id));
-		CREATE TABLE agent_runs (id uuid PRIMARY KEY, state text NOT NULL DEFAULT 'queued');
+		CREATE TABLE agents (id uuid PRIMARY KEY, account_id uuid NOT NULL, name text NOT NULL, state text NOT NULL DEFAULT 'active');
+		CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid, state text NOT NULL DEFAULT 'queued');
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261222214633100_agent_context_packages.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	if _, err := pool.Exec(ctx, up); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224200337100_agent_context_git_sync.sql",
+		"20261224200337200_agent_context_agent_bindings.sql", "20261226010000100_agent_context_checks.sql",
+		"20261226020000100_agent_context_proposal_pull_requests.sql",
+		"20261226020000200_agent_context_proposal_pull_requests_validate.sql",
+		"20261226030000100_agent_context_semantic_search.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
 	}
 	return store.New(pool), pool
 }

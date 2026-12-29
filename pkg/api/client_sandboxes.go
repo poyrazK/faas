@@ -35,6 +35,13 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (Sandbox, error) {
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
 }
 
+// GetSandboxAt is GetSandbox that also answers the server's Date header, to
+// compare the session's times with this computer's clock.
+func (c *Client) GetSandboxAt(ctx context.Context, id string) (out Sandbox, date string, err error) {
+	h, err := c.doBytesWithHeader(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
+	return out, h.Get("Date"), err
+}
+
 // GetSandboxEgress reads the session's effective egress policy and domain history.
 func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress, error) {
 	var out SandboxEgress
@@ -91,11 +98,72 @@ func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPoli
 	return out, c.do(ctx, "PUT", "/v1/sandbox-egress-policy", p, &out)
 }
 
+// ListSandboxesNamed is the account's open session of a name
+// (ADR-20261224200000 §1), or an empty page.
+func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxList, error) {
+	var out SandboxList
+	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
+}
+
+// SandboxPreviewPolicy reads the account's default IP allowlist of sandbox
+// ports (ADR-20261224140700 §2).
+func (c *Client) SandboxPreviewPolicy(ctx context.Context) (SandboxPreviewPolicy, error) {
+	var out SandboxPreviewPolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-preview-policy", nil, &out)
+}
+
+// PutSandboxPreviewPolicy replaces the account's default IP allowlist; an
+// empty list clears it. Live sessions take it within seconds.
+func (c *Client) PutSandboxPreviewPolicy(ctx context.Context, p SandboxPreviewPolicy) (SandboxPreviewPolicy, error) {
+	if p.AllowedIPs == nil {
+		p.AllowedIPs = []string{}
+	}
+	var out SandboxPreviewPolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-preview-policy", p, &out)
+}
+
+// SandboxPreviewDomains lists the account's own domains for sandbox previews
+// (ADR-20261225220552).
+func (c *Client) SandboxPreviewDomains(ctx context.Context) (SandboxPreviewDomainList, error) {
+	var out SandboxPreviewDomainList
+	return out, c.do(ctx, "GET", "/v1/sandbox-preview-domains", nil, &out)
+}
+
+// CreateSandboxPreviewDomain registers a domain; its answer lists the DNS
+// records to publish.
+func (c *Client) CreateSandboxPreviewDomain(ctx context.Context, in CreateSandboxPreviewDomainRequest) (SandboxPreviewDomain, error) {
+	var out SandboxPreviewDomain
+	return out, c.do(ctx, "POST", "/v1/sandbox-preview-domains", in, &out)
+}
+
+// SandboxPreviewDomain reads one domain with its last checked state.
+func (c *Client) SandboxPreviewDomain(ctx context.Context, domain string) (SandboxPreviewDomain, error) {
+	var out SandboxPreviewDomain
+	return out, c.do(ctx, "GET", "/v1/sandbox-preview-domains/"+url.PathEscape(domain), nil, &out)
+}
+
+// VerifySandboxPreviewDomain checks a domain's DNS records now.
+func (c *Client) VerifySandboxPreviewDomain(ctx context.Context, domain string) (SandboxPreviewDomain, error) {
+	var out SandboxPreviewDomain
+	return out, c.do(ctx, "POST", "/v1/sandbox-preview-domains/"+url.PathEscape(domain)+"/verify", nil, &out)
+}
+
+// DeleteSandboxPreviewDomain removes a domain; its preview addresses stop
+// answering within seconds.
+func (c *Client) DeleteSandboxPreviewDomain(ctx context.Context, domain string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-preview-domains/"+url.PathEscape(domain), nil, nil)
+}
+
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
+	return c.PauseSandboxWith(ctx, id, PauseSandboxRequest{})
+}
+
+// PauseSandboxWith is PauseSandbox with a mode (ADR-20261224185300).
+func (c *Client) PauseSandboxWith(ctx context.Context, id string, req PauseSandboxRequest) (Sandbox, error) {
 	var out Sandbox
-	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/pause", struct{}{}, &out)
+	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/pause", req, &out)
 }
 
 // ResumeSandbox asks for a paused persistent session's resume.

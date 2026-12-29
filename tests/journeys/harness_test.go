@@ -625,11 +625,33 @@ func (tg *target) app(t *testing.T, name string) string {
 			return
 		}
 		res := tg.run(t, 2*time.Minute, "app", "delete", slug, "--yes")
+		if res.exit != 0 && tg.deletePreviews(t, slug) {
+			res = tg.run(t, 2*time.Minute, "app", "delete", slug, "--yes")
+		}
 		if res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
 			t.Logf("warning: cleanup could not delete %s (%s); the next run's sweeper removes it", slug, res.problem())
 		}
 	})
 	return slug
+}
+
+// deletePreviews deletes an app's previews, which keep it from being
+// deleted, and reports whether it had any. Every pull request in the fixture
+// repository makes one for each app linked to it, so an app also gets the
+// previews of other journeys' pull requests.
+func (tg *target) deletePreviews(t *testing.T, slug string) bool {
+	t.Helper()
+	res := tg.run(t, time.Minute, "preview", "list", "--app", slug)
+	var previews []struct {
+		Slug string `json:"slug"`
+	}
+	if res.exit != 0 || json.Unmarshal(res.stdout, &previews) != nil {
+		return false
+	}
+	for _, preview := range previews {
+		tg.run(t, 2*time.Minute, "preview", "delete", preview.Slug)
+	}
+	return len(previews) > 0
 }
 
 // requirePreflight sizes the app slots once per run and fails t when the
@@ -951,6 +973,11 @@ func (tg *target) scopedKeyWithID(t, owner *testing.T, name string, scopes ...st
 
 // apiCall sends one request to the public API with a bearer key.
 func (tg *target) apiCall(method, path string, body any, key string) httpResult {
+	return tg.apiCallWithHeaders(method, path, body, key, nil)
+}
+
+// apiCallWithHeaders is apiCall with more request headers.
+func (tg *target) apiCallWithHeaders(method, path string, body any, key string, headers map[string]string) httpResult {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -967,6 +994,9 @@ func (tg *target) apiCall(method, path string, body any, key string) httpResult 
 	req.Header.Set("User-Agent", "gregale-e2e-journeys")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	start := time.Now()
 	resp, err := httpClient.Do(req)
@@ -1277,6 +1307,8 @@ func (tg *target) sweep(hours string) error {
 		}
 	}
 	tg.sweepDatabases(cutoff)
+	tg.sweepJobDefinitions(cutoff)
+	tg.sweepAgentContexts(cutoff)
 	return nil
 }
 
@@ -1319,6 +1351,60 @@ func (tg *target) sweepDatabases(cutoff time.Time) {
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "journeys: swept stale database %s\n", name)
+	}
+}
+
+// sweepJobDefinitions deletes saved sandbox jobs of earlier runs. The trigger
+// goes first: a definition keeps it, and until then every pull request in the
+// fixture repository runs the job. A CLI or plan without the commands has none.
+func (tg *target) sweepJobDefinitions(cutoff time.Time) {
+	docs, err := tg.cliJSON("sandbox", "job", "definition", "list")
+	if err != nil || len(docs) == 0 {
+		return
+	}
+	items, _ := docs[0]["items"].([]any)
+	var saved []map[string]any
+	for _, item := range items {
+		if def, ok := item.(map[string]any); ok {
+			saved = append(saved, map[string]any{"slug": str(def, "name")})
+		}
+	}
+	for _, name := range staleSlugs(saved, cutoff, tg.runID) {
+		for _, kind := range []string{"trigger", "definition"} {
+			rm := exec.Command(tg.cli, "--non-interactive", "sandbox", "job", kind, "delete", name)
+			rm.Env = tg.cliEnv(tg.token)
+			rm.Dir = tg.home
+			// Most definitions have no trigger, so only the second delete
+			// reports a failure.
+			if out, err := rm.CombinedOutput(); err != nil && kind == "definition" {
+				fmt.Fprintf(os.Stderr, "journeys: sweep sandbox job %s: %v: %s\n", name, err, tg.redact(tail(string(out), 300)))
+			} else if err == nil {
+				fmt.Fprintf(os.Stderr, "journeys: swept stale sandbox job %s %s\n", kind, name)
+			}
+		}
+	}
+}
+
+// sweepAgentContexts deletes agent context packages of earlier runs. An
+// account without agent contexts has none.
+func (tg *target) sweepAgentContexts(cutoff time.Time) {
+	docs, err := tg.cliJSON("agent", "package", "list")
+	if err != nil {
+		return
+	}
+	var packages []map[string]any
+	for _, doc := range docs {
+		packages = append(packages, map[string]any{"slug": str(doc, "name")})
+	}
+	for _, name := range staleSlugs(packages, cutoff, tg.runID) {
+		rm := exec.Command(tg.cli, "--non-interactive", "agent", "package", "delete", name)
+		rm.Env = tg.cliEnv(tg.token)
+		rm.Dir = tg.home
+		if out, err := rm.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "journeys: sweep agent context %s: %v: %s\n", name, err, tg.redact(tail(string(out), 300)))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "journeys: swept stale agent context %s\n", name)
 	}
 }
 

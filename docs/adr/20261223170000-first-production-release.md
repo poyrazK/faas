@@ -1,7 +1,8 @@
 # ADR-20261223170000: Start a project's first production release
 
 Date: 2026-12-23
-Status: Accepted (2026-12-23); slice 1 built, dark behind `project_release_start_enabled`
+Status: Accepted (2026-12-23); slice 1 and the
+Postgres, bucket, secret group and secret sync parts of slice 2 built, dark behind `project_release_start_enabled`
 
 ## Context
 
@@ -86,8 +87,49 @@ Option 3, as `gregale environment release-sets start <project>`:
 - Old `default` values stay for the release's retention time and are then
   removed. Until then they count toward the plan's limits, so the plan checks
   that the copies fit.
-- A database, bucket or secret group bound in `default` gets a new binding to
-  the same resource in `production`. Data is never copied.
+- A database or bucket bound in `default` gets a new binding to
+  the same resource in `production`. Data is never copied. For Postgres that
+  is a new login with the same access, made before the copies start and
+  deleted if the start fails, unless another start published meanwhile. If
+  making the logins runs out of time, the ones made stay and the next start
+  continues with them. A `production` binding that already matches is
+  used and kept; one that points elsewhere stops the plan. The old login stays
+  with the old deployment and counts toward the plan's binding limit until
+  slice 3 removes it.
+- A bucket binding, stored-key or keyless, gets a new key with the same
+  permission, variables and key prefix on the same bucket. A failed start
+  revokes it in the transaction that removes the copied values. Both keys count
+  toward the bucket's limit of 10 until slice 3.
+- The switch also moves the apps' `default` buckets to `production`, in the
+  same transaction. Deploys that declare buckets, stage clones and new bindings
+  look for a bucket in the scope they work in; left in `default`, the next
+  atomic deploy would create an empty bucket of the same name. Only the scope
+  column changes: the objects, the provider's bucket and every key stay. A
+  `production` bucket of the same name stops the plan, and so does a clone of
+  production that has not finished: it recorded the buckets with their scope,
+  and would keep its write fence on one that moved. After the switch, a
+  bucket created or declared without an environment belongs to `production`,
+  and a binding request that read the bucket before the switch answers 409.
+  The bucket list names that environment in `default_scope`, for clients that
+  look a bucket up by name. A keyless binding then answers only deployments of
+  its own scope, so revoking the production one ends production's access.
+- A secret group linked to an app already reaches both production scopes, so
+  its link stays as it is.
+- A secret sync's values are copied like other secrets. The switch then moves
+  the sync itself, with the keys it owns, to `production`; the old `default`
+  values stay as ordinary secrets until slice 3. A run in progress could still
+  write `default`, so a start answers 409 before it changes anything when one
+  holds the sync, and the switch waits a few seconds for one that began since.
+  A run ends before its lease does, and new syncs and runs wait until the
+  switch commits. A sync saved for `default` just after
+  the switch is removed again with 409. A sync that already writes
+  `production` stops the plan.
+- The copy and the switch write several apps in one transaction while those
+  apps serve requests. They, and every traffic or app settings change, lock the
+  account and app rows `FOR NO KEY UPDATE`: the gateway's request journal checks
+  its foreign keys on the same rows, and with `FOR UPDATE` each waited for the
+  other until the change gave up. Writers still exclude one another. Deleting
+  one app keeps the full lock on it.
 - It cannot be undone. Deactivating a release set needs an older weighted
   `production` deployment, which the first release does not have. The command
   says so before it starts.
@@ -97,11 +139,12 @@ Option 3, as `gregale environment release-sets start <project>`:
 
 ## Slices
 
-1. Variables and customer secrets (built, switch off). An app with a managed
-   Postgres binding, a bucket credential, a secret group or sync, operations,
-   an MCP readiness policy or an enforced binding policy stops the plan.
-2. Move those bindings.
-3. Remove the old `default` values after the retention time.
+1. Variables and customer secrets (built, switch off).
+2. Bindings. Managed Postgres, buckets, secret groups and secret syncs are
+   built. A Data API or Auth login, a binding with its own timeouts,
+   operations, an MCP readiness policy and an enforced binding policy still
+   stop the plan.
+3. Remove the old `default` values and bindings after the retention time.
 
 ## Consequences
 
@@ -130,9 +173,13 @@ Workers and internal services are not checked. If a step fails before the
 switch, production keeps serving as before and the copies are removed.
 
 Every app needs a [revision pin window](../service-release-graphs.md#keep-client-and-service-revisions-consistent), for example
-`gregale app shop-api --revision-pin-ttl 1h`. An app that uses managed
-Postgres, a bucket credential, a secret group, a secret sync or operations
-cannot start releases yet; the plan names it.
+`gregale app shop-api --revision-pin-ttl 1h`. An app bound to a managed
+Postgres database gets a new login on the same database, and an app bound to a
+bucket gets a new key on the same bucket; no data is copied. The buckets then
+belong to `production` instead of `default`. Linked secret groups keep working,
+and a secret sync writes the production secrets from then on. An app that uses
+the Data API, a database binding with its own timeouts or operations cannot
+start releases yet; the plan names it.
 
 After the start, a variable or secret saved without `--env` goes to
 production. The old copies in `default` stay and count toward the plan's

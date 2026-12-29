@@ -3793,7 +3793,16 @@ type SandboxRunPause struct {
 	// delta_base_key is the mem key of the session's previous capture, the
 	// base its memory may upload as a delta against (ADR-20261122132055
 	// memory delta amendment). Empty uploads the whole image.
-	DeltaBaseKey  string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// cut_calls ends the calls in flight and pauses, where a pause otherwise
+	// is refused while a call runs: agentd sets it for an account that is held
+	// for abuse, suspended or being deleted (ADR-20261224160500). A schedd or vmmd
+	// that predates it refuses as before.
+	CutCalls bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
+	// disk_only: capture the session's disk without its memory (filesystem
+	// pause, ADR-20261224185300). A node from before it, or one whose guest
+	// could not sync, captures the memory too; the answer's disk_only tells.
+	DiskOnly      bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3842,6 +3851,20 @@ func (x *SandboxRunPause) GetDeltaBaseKey() string {
 	return ""
 }
 
+func (x *SandboxRunPause) GetCutCalls() bool {
+	if x != nil {
+		return x.CutCalls
+	}
+	return false
+}
+
+func (x *SandboxRunPause) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
+}
+
 // SandboxRunResume restores a paused session from its capture
 // (ADR-20261122132055 §2). schedd prefers node_id, where the capture was
 // taken, and places it elsewhere when that node has no room.
@@ -3862,7 +3885,8 @@ type SandboxRunResume struct {
 	// fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
 	ForkedFrom string `protobuf:"bytes,8,opt,name=forked_from,json=forkedFrom,proto3" json:"forked_from,omitempty"`
 	// disk_only: boot the capture's disk without its memory
-	// (ADR-20261218142233 §5). Only with fork.
+	// (ADR-20261218142233 §5), also when the capture has none
+	// (ADR-20261224185300).
 	DiskOnly bool `protobuf:"varint,9,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	// warm_node_ids are nodes that recently started sessions from the same
 	// checkpoint, newest first: their node caches likely hold the capture,
@@ -4258,9 +4282,15 @@ type SandboxRunStart struct {
 	// ADR-20261220090000 §3: "shared" or "dedicated" when the session asked for
 	// a static egress address; schedd places it only on the nodes holding that
 	// address. Empty (and an older agentd) places it anywhere.
-	StaticEgress  string `protobuf:"bytes,48,opt,name=static_egress,json=staticEgress,proto3" json:"static_egress,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	StaticEgress string `protobuf:"bytes,48,opt,name=static_egress,json=staticEgress,proto3" json:"static_egress,omitempty"`
+	// ADR-20261223130000 §2: the private names the session's guest resolves
+	// (its apps' and its group's wildcard); empty for no private access. They
+	// grant nothing: gatewayd-internal checks each connection.
+	PrivateDomains []string `protobuf:"bytes,50,rep,name=private_domains,json=privateDomains,proto3" json:"private_domains,omitempty"`
+	// ADR-20261226130000: the browser signs its requests as Gregale; relayed to vmmd.
+	BrowserSignedRequests bool `protobuf:"varint,51,opt,name=browser_signed_requests,json=browserSignedRequests,proto3" json:"browser_signed_requests,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4592,6 +4622,20 @@ func (x *SandboxRunStart) GetStaticEgress() string {
 		return x.StaticEgress
 	}
 	return ""
+}
+
+func (x *SandboxRunStart) GetPrivateDomains() []string {
+	if x != nil {
+		return x.PrivateDomains
+	}
+	return nil
+}
+
+func (x *SandboxRunStart) GetBrowserSignedRequests() bool {
+	if x != nil {
+		return x.BrowserSignedRequests
+	}
+	return false
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -6439,8 +6483,11 @@ type SandboxRunForked struct {
 	// session_env_checked: vmmd found the session's environment empty before
 	// the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
 	SessionEnvChecked bool `protobuf:"varint,9,opt,name=session_env_checked,json=sessionEnvChecked,proto3" json:"session_env_checked,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// named_versions are the versions taken of the named volumes the session
+	// writes, uploading in the background (ADR-20261227150000 §4).
+	NamedVersions []*SandboxRunForkVolumeVersion `protobuf:"bytes,10,rep,name=named_versions,json=namedVersions,proto3" json:"named_versions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunForked) Reset() {
@@ -6536,6 +6583,65 @@ func (x *SandboxRunForked) GetSessionEnvChecked() bool {
 	return false
 }
 
+func (x *SandboxRunForked) GetNamedVersions() []*SandboxRunForkVolumeVersion {
+	if x != nil {
+		return x.NamedVersions
+	}
+	return nil
+}
+
+type SandboxRunForkVolumeVersion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VolumeId      string                 `protobuf:"bytes,1,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
+	VersionId     string                 `protobuf:"bytes,2,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SandboxRunForkVolumeVersion) Reset() {
+	*x = SandboxRunForkVolumeVersion{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SandboxRunForkVolumeVersion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SandboxRunForkVolumeVersion) ProtoMessage() {}
+
+func (x *SandboxRunForkVolumeVersion) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SandboxRunForkVolumeVersion.ProtoReflect.Descriptor instead.
+func (*SandboxRunForkVolumeVersion) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *SandboxRunForkVolumeVersion) GetVolumeId() string {
+	if x != nil {
+		return x.VolumeId
+	}
+	return ""
+}
+
+func (x *SandboxRunForkVolumeVersion) GetVersionId() string {
+	if x != nil {
+		return x.VersionId
+	}
+	return ""
+}
+
 type SandboxRunForkRefused struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
@@ -6545,7 +6651,7 @@ type SandboxRunForkRefused struct {
 
 func (x *SandboxRunForkRefused) Reset() {
 	*x = SandboxRunForkRefused{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[61]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6557,7 +6663,7 @@ func (x *SandboxRunForkRefused) String() string {
 func (*SandboxRunForkRefused) ProtoMessage() {}
 
 func (x *SandboxRunForkRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[61]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6570,7 +6676,7 @@ func (x *SandboxRunForkRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunForkRefused.ProtoReflect.Descriptor instead.
 func (*SandboxRunForkRefused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{61}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *SandboxRunForkRefused) GetReason() string {
@@ -6605,7 +6711,7 @@ type SandboxRunVolumeBackup struct {
 
 func (x *SandboxRunVolumeBackup) Reset() {
 	*x = SandboxRunVolumeBackup{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[62]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6617,7 +6723,7 @@ func (x *SandboxRunVolumeBackup) String() string {
 func (*SandboxRunVolumeBackup) ProtoMessage() {}
 
 func (x *SandboxRunVolumeBackup) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[62]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6630,7 +6736,7 @@ func (x *SandboxRunVolumeBackup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunVolumeBackup.ProtoReflect.Descriptor instead.
 func (*SandboxRunVolumeBackup) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{62}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SandboxRunVolumeBackup) GetBackupId() string {
@@ -6714,7 +6820,7 @@ type DeleteSandboxVolumeRequest struct {
 
 func (x *DeleteSandboxVolumeRequest) Reset() {
 	*x = DeleteSandboxVolumeRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[63]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6726,7 +6832,7 @@ func (x *DeleteSandboxVolumeRequest) String() string {
 func (*DeleteSandboxVolumeRequest) ProtoMessage() {}
 
 func (x *DeleteSandboxVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[63]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6739,7 +6845,7 @@ func (x *DeleteSandboxVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSandboxVolumeRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSandboxVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{63}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *DeleteSandboxVolumeRequest) GetNodeId() string {
@@ -6772,7 +6878,7 @@ type DeleteSandboxVolumeResponse struct {
 
 func (x *DeleteSandboxVolumeResponse) Reset() {
 	*x = DeleteSandboxVolumeResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[64]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6784,7 +6890,7 @@ func (x *DeleteSandboxVolumeResponse) String() string {
 func (*DeleteSandboxVolumeResponse) ProtoMessage() {}
 
 func (x *DeleteSandboxVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[64]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6797,7 +6903,7 @@ func (x *DeleteSandboxVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSandboxVolumeResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSandboxVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{64}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DeleteSandboxVolumeResponse) GetDeleted() bool {
@@ -6805,6 +6911,311 @@ func (x *DeleteSandboxVolumeResponse) GetDeleted() bool {
 		return x.Deleted
 	}
 	return false
+}
+
+type WriteSandboxVolumeFilesRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	PreferredNodeId string                 `protobuf:"bytes,1,opt,name=preferred_node_id,json=preferredNodeId,proto3" json:"preferred_node_id,omitempty"`
+	AccountId       string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	VolumeId        string                 `protobuf:"bytes,3,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
+	BaseVersionId   string                 `protobuf:"bytes,4,opt,name=base_version_id,json=baseVersionId,proto3" json:"base_version_id,omitempty"`
+	VersionId       string                 `protobuf:"bytes,5,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
+	SizeGb          int32                  `protobuf:"varint,6,opt,name=size_gb,json=sizeGb,proto3" json:"size_gb,omitempty"`
+	Files           []*SandboxVolumeFile   `protobuf:"bytes,7,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *WriteSandboxVolumeFilesRequest) Reset() {
+	*x = WriteSandboxVolumeFilesRequest{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteSandboxVolumeFilesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteSandboxVolumeFilesRequest) ProtoMessage() {}
+
+func (x *WriteSandboxVolumeFilesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteSandboxVolumeFilesRequest.ProtoReflect.Descriptor instead.
+func (*WriteSandboxVolumeFilesRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetPreferredNodeId() string {
+	if x != nil {
+		return x.PreferredNodeId
+	}
+	return ""
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetVolumeId() string {
+	if x != nil {
+		return x.VolumeId
+	}
+	return ""
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetBaseVersionId() string {
+	if x != nil {
+		return x.BaseVersionId
+	}
+	return ""
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetVersionId() string {
+	if x != nil {
+		return x.VersionId
+	}
+	return ""
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetSizeGb() int32 {
+	if x != nil {
+		return x.SizeGb
+	}
+	return 0
+}
+
+func (x *WriteSandboxVolumeFilesRequest) GetFiles() []*SandboxVolumeFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+type SandboxVolumeFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UploadId      string                 `protobuf:"bytes,1,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Mode          uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	SizeBytes     int64                  `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	Sha256        string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SandboxVolumeFile) Reset() {
+	*x = SandboxVolumeFile{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SandboxVolumeFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SandboxVolumeFile) ProtoMessage() {}
+
+func (x *SandboxVolumeFile) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SandboxVolumeFile.ProtoReflect.Descriptor instead.
+func (*SandboxVolumeFile) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *SandboxVolumeFile) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+func (x *SandboxVolumeFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *SandboxVolumeFile) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+func (x *SandboxVolumeFile) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *SandboxVolumeFile) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+type WriteSandboxVolumeFilesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// node_id is the node that stored the version.
+	NodeId        string                      `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Stored        bool                        `protobuf:"varint,2,opt,name=stored,proto3" json:"stored,omitempty"`
+	SizeBytes     int64                       `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	DataChunks    int32                       `protobuf:"varint,4,opt,name=data_chunks,json=dataChunks,proto3" json:"data_chunks,omitempty"`
+	UploadedBytes int64                       `protobuf:"varint,5,opt,name=uploaded_bytes,json=uploadedBytes,proto3" json:"uploaded_bytes,omitempty"`
+	Failures      []*SandboxVolumeFileFailure `protobuf:"bytes,6,rep,name=failures,proto3" json:"failures,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteSandboxVolumeFilesResponse) Reset() {
+	*x = WriteSandboxVolumeFilesResponse{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteSandboxVolumeFilesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteSandboxVolumeFilesResponse) ProtoMessage() {}
+
+func (x *WriteSandboxVolumeFilesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteSandboxVolumeFilesResponse.ProtoReflect.Descriptor instead.
+func (*WriteSandboxVolumeFilesResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *WriteSandboxVolumeFilesResponse) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *WriteSandboxVolumeFilesResponse) GetStored() bool {
+	if x != nil {
+		return x.Stored
+	}
+	return false
+}
+
+func (x *WriteSandboxVolumeFilesResponse) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *WriteSandboxVolumeFilesResponse) GetDataChunks() int32 {
+	if x != nil {
+		return x.DataChunks
+	}
+	return 0
+}
+
+func (x *WriteSandboxVolumeFilesResponse) GetUploadedBytes() int64 {
+	if x != nil {
+		return x.UploadedBytes
+	}
+	return 0
+}
+
+func (x *WriteSandboxVolumeFilesResponse) GetFailures() []*SandboxVolumeFileFailure {
+	if x != nil {
+		return x.Failures
+	}
+	return nil
+}
+
+type SandboxVolumeFileFailure struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UploadId      string                 `protobuf:"bytes,1,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SandboxVolumeFileFailure) Reset() {
+	*x = SandboxVolumeFileFailure{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SandboxVolumeFileFailure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SandboxVolumeFileFailure) ProtoMessage() {}
+
+func (x *SandboxVolumeFileFailure) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SandboxVolumeFileFailure.ProtoReflect.Descriptor instead.
+func (*SandboxVolumeFileFailure) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *SandboxVolumeFileFailure) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+func (x *SandboxVolumeFileFailure) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 type SandboxRunPaused struct {
@@ -6820,14 +7231,17 @@ type SandboxRunPaused struct {
 	VolumeBackupId string `protobuf:"bytes,8,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
 	// delta_base_key is the base vmmd handed the capture's memory upload, or
 	// empty when it uploads whole (memory delta amendment).
-	DeltaBaseKey  string `protobuf:"bytes,9,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,9,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// disk_only: the capture holds the disk alone (ADR-20261224185300): its
+	// memory keys name no object and its sizes are zero.
+	DiskOnly      bool `protobuf:"varint,10,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunPaused) Reset() {
 	*x = SandboxRunPaused{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[65]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6839,7 +7253,7 @@ func (x *SandboxRunPaused) String() string {
 func (*SandboxRunPaused) ProtoMessage() {}
 
 func (x *SandboxRunPaused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[65]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6852,7 +7266,7 @@ func (x *SandboxRunPaused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunPaused.ProtoReflect.Descriptor instead.
 func (*SandboxRunPaused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{65}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *SandboxRunPaused) GetStorageKey() string {
@@ -6918,6 +7332,13 @@ func (x *SandboxRunPaused) GetDeltaBaseKey() string {
 	return ""
 }
 
+func (x *SandboxRunPaused) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
+}
+
 type SandboxRunPauseRefused struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
@@ -6927,7 +7348,7 @@ type SandboxRunPauseRefused struct {
 
 func (x *SandboxRunPauseRefused) Reset() {
 	*x = SandboxRunPauseRefused{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[66]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6939,7 +7360,7 @@ func (x *SandboxRunPauseRefused) String() string {
 func (*SandboxRunPauseRefused) ProtoMessage() {}
 
 func (x *SandboxRunPauseRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[66]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6952,7 +7373,7 @@ func (x *SandboxRunPauseRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunPauseRefused.ProtoReflect.Descriptor instead.
 func (*SandboxRunPauseRefused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{66}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SandboxRunPauseRefused) GetReason() string {
@@ -6971,7 +7392,7 @@ type SandboxRunWebDomains struct {
 
 func (x *SandboxRunWebDomains) Reset() {
 	*x = SandboxRunWebDomains{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[67]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6983,7 +7404,7 @@ func (x *SandboxRunWebDomains) String() string {
 func (*SandboxRunWebDomains) ProtoMessage() {}
 
 func (x *SandboxRunWebDomains) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[67]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6996,7 +7417,7 @@ func (x *SandboxRunWebDomains) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunWebDomains.ProtoReflect.Descriptor instead.
 func (*SandboxRunWebDomains) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{67}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *SandboxRunWebDomains) GetDomains() []*SandboxRunWebDomain {
@@ -7020,7 +7441,7 @@ type SandboxRunWebDomain struct {
 
 func (x *SandboxRunWebDomain) Reset() {
 	*x = SandboxRunWebDomain{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[68]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7032,7 +7453,7 @@ func (x *SandboxRunWebDomain) String() string {
 func (*SandboxRunWebDomain) ProtoMessage() {}
 
 func (x *SandboxRunWebDomain) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[68]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7045,7 +7466,7 @@ func (x *SandboxRunWebDomain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunWebDomain.ProtoReflect.Descriptor instead.
 func (*SandboxRunWebDomain) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{68}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *SandboxRunWebDomain) GetDomain() string {
@@ -7080,7 +7501,7 @@ type SandboxRunActivity struct {
 
 func (x *SandboxRunActivity) Reset() {
 	*x = SandboxRunActivity{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[69]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7092,7 +7513,7 @@ func (x *SandboxRunActivity) String() string {
 func (*SandboxRunActivity) ProtoMessage() {}
 
 func (x *SandboxRunActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[69]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7105,7 +7526,7 @@ func (x *SandboxRunActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunActivity.ProtoReflect.Descriptor instead.
 func (*SandboxRunActivity) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{69}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *SandboxRunActivity) GetCallsInFlight() int32 {
@@ -7130,7 +7551,7 @@ type SandboxRunFrozen struct {
 
 func (x *SandboxRunFrozen) Reset() {
 	*x = SandboxRunFrozen{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[70]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7142,7 +7563,7 @@ func (x *SandboxRunFrozen) String() string {
 func (*SandboxRunFrozen) ProtoMessage() {}
 
 func (x *SandboxRunFrozen) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[70]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7155,7 +7576,7 @@ func (x *SandboxRunFrozen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunFrozen.ProtoReflect.Descriptor instead.
 func (*SandboxRunFrozen) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{70}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{75}
 }
 
 type SandboxRunFreezeRefused struct {
@@ -7167,7 +7588,7 @@ type SandboxRunFreezeRefused struct {
 
 func (x *SandboxRunFreezeRefused) Reset() {
 	*x = SandboxRunFreezeRefused{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[71]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7179,7 +7600,7 @@ func (x *SandboxRunFreezeRefused) String() string {
 func (*SandboxRunFreezeRefused) ProtoMessage() {}
 
 func (x *SandboxRunFreezeRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[71]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7192,7 +7613,7 @@ func (x *SandboxRunFreezeRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunFreezeRefused.ProtoReflect.Descriptor instead.
 func (*SandboxRunFreezeRefused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{71}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *SandboxRunFreezeRefused) GetReason() string {
@@ -7210,7 +7631,7 @@ type SandboxRunThawed struct {
 
 func (x *SandboxRunThawed) Reset() {
 	*x = SandboxRunThawed{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[72]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7222,7 +7643,7 @@ func (x *SandboxRunThawed) String() string {
 func (*SandboxRunThawed) ProtoMessage() {}
 
 func (x *SandboxRunThawed) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[72]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7235,7 +7656,7 @@ func (x *SandboxRunThawed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunThawed.ProtoReflect.Descriptor instead.
 func (*SandboxRunThawed) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{72}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{77}
 }
 
 // The workspace persist exchange (ADR-20261027090013 step 7), relayed
@@ -7266,7 +7687,7 @@ type SandboxBrowserProfile struct {
 
 func (x *SandboxBrowserProfile) Reset() {
 	*x = SandboxBrowserProfile{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[73]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7278,7 +7699,7 @@ func (x *SandboxBrowserProfile) String() string {
 func (*SandboxBrowserProfile) ProtoMessage() {}
 
 func (x *SandboxBrowserProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[73]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7291,7 +7712,7 @@ func (x *SandboxBrowserProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxBrowserProfile.ProtoReflect.Descriptor instead.
 func (*SandboxBrowserProfile) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{73}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *SandboxBrowserProfile) GetProfileId() string {
@@ -7355,7 +7776,7 @@ type SandboxBrowserRecording struct {
 
 func (x *SandboxBrowserRecording) Reset() {
 	*x = SandboxBrowserRecording{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[74]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7367,7 +7788,7 @@ func (x *SandboxBrowserRecording) String() string {
 func (*SandboxBrowserRecording) ProtoMessage() {}
 
 func (x *SandboxBrowserRecording) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[74]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7380,7 +7801,7 @@ func (x *SandboxBrowserRecording) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxBrowserRecording.ProtoReflect.Descriptor instead.
 func (*SandboxBrowserRecording) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{74}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *SandboxBrowserRecording) GetMaxBytes() int64 {
@@ -7419,7 +7840,7 @@ type SandboxRunPersistRequested struct {
 
 func (x *SandboxRunPersistRequested) Reset() {
 	*x = SandboxRunPersistRequested{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[75]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7431,7 +7852,7 @@ func (x *SandboxRunPersistRequested) String() string {
 func (*SandboxRunPersistRequested) ProtoMessage() {}
 
 func (x *SandboxRunPersistRequested) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[75]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7444,7 +7865,7 @@ func (x *SandboxRunPersistRequested) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunPersistRequested.ProtoReflect.Descriptor instead.
 func (*SandboxRunPersistRequested) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{75}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *SandboxRunPersistRequested) GetRequestId() string {
@@ -7483,7 +7904,7 @@ type SandboxRecordingSegment struct {
 
 func (x *SandboxRecordingSegment) Reset() {
 	*x = SandboxRecordingSegment{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[76]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7495,7 +7916,7 @@ func (x *SandboxRecordingSegment) String() string {
 func (*SandboxRecordingSegment) ProtoMessage() {}
 
 func (x *SandboxRecordingSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[76]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7508,7 +7929,7 @@ func (x *SandboxRecordingSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRecordingSegment.ProtoReflect.Descriptor instead.
 func (*SandboxRecordingSegment) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{76}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *SandboxRecordingSegment) GetN() int32 {
@@ -7561,14 +7982,17 @@ type SandboxRunPersistGrant struct {
 	MaxBytes        int64                  `protobuf:"varint,4,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	ExpiresAtUnixMs int64                  `protobuf:"varint,5,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
 	// refusal is an RFC 7807 problem as JSON.
-	Refusal       []byte `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	Refusal []byte `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// seal_recipient is the public age key a recording segment is encrypted
+	// to (ADR-20261201081510 amendment 1); empty stores it as it is.
+	SealRecipient string `protobuf:"bytes,7,opt,name=seal_recipient,json=sealRecipient,proto3" json:"seal_recipient,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunPersistGrant) Reset() {
 	*x = SandboxRunPersistGrant{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[77]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7580,7 +8004,7 @@ func (x *SandboxRunPersistGrant) String() string {
 func (*SandboxRunPersistGrant) ProtoMessage() {}
 
 func (x *SandboxRunPersistGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[77]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7593,7 +8017,7 @@ func (x *SandboxRunPersistGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunPersistGrant.ProtoReflect.Descriptor instead.
 func (*SandboxRunPersistGrant) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{77}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *SandboxRunPersistGrant) GetRequestId() string {
@@ -7638,6 +8062,13 @@ func (x *SandboxRunPersistGrant) GetRefusal() []byte {
 	return nil
 }
 
+func (x *SandboxRunPersistGrant) GetSealRecipient() string {
+	if x != nil {
+		return x.SealRecipient
+	}
+	return ""
+}
+
 type SandboxRunPersistDone struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	RequestId  string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -7649,13 +8080,15 @@ type SandboxRunPersistDone struct {
 	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
 	// Present for workspace captures that measured the unpacked size.
 	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
+	// sealed says the segment was encrypted to the grant's seal_recipient.
+	Sealed        bool `protobuf:"varint,8,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunPersistDone) Reset() {
 	*x = SandboxRunPersistDone{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[78]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7667,7 +8100,7 @@ func (x *SandboxRunPersistDone) String() string {
 func (*SandboxRunPersistDone) ProtoMessage() {}
 
 func (x *SandboxRunPersistDone) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[78]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7680,7 +8113,7 @@ func (x *SandboxRunPersistDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunPersistDone.ProtoReflect.Descriptor instead.
 func (*SandboxRunPersistDone) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{78}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *SandboxRunPersistDone) GetRequestId() string {
@@ -7732,6 +8165,13 @@ func (x *SandboxRunPersistDone) GetUnpackedBytes() int64 {
 	return 0
 }
 
+func (x *SandboxRunPersistDone) GetSealed() bool {
+	if x != nil {
+		return x.Sealed
+	}
+	return false
+}
+
 type SandboxRunPersistRecorded struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -7742,7 +8182,7 @@ type SandboxRunPersistRecorded struct {
 
 func (x *SandboxRunPersistRecorded) Reset() {
 	*x = SandboxRunPersistRecorded{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[79]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7754,7 +8194,7 @@ func (x *SandboxRunPersistRecorded) String() string {
 func (*SandboxRunPersistRecorded) ProtoMessage() {}
 
 func (x *SandboxRunPersistRecorded) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[79]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7767,7 +8207,7 @@ func (x *SandboxRunPersistRecorded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxRunPersistRecorded.ProtoReflect.Descriptor instead.
 func (*SandboxRunPersistRecorded) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{79}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SandboxRunPersistRecorded) GetRequestId() string {
@@ -7792,6 +8232,9 @@ type AgentRunRequest struct {
 	//	*AgentRunRequest_Cancel
 	//	*AgentRunRequest_Proceed
 	//	*AgentRunRequest_Extend
+	//	*AgentRunRequest_Detach
+	//	*AgentRunRequest_HandOver
+	//	*AgentRunRequest_Attach
 	Frame         isAgentRunRequest_Frame `protobuf_oneof:"frame"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7799,7 +8242,7 @@ type AgentRunRequest struct {
 
 func (x *AgentRunRequest) Reset() {
 	*x = AgentRunRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[80]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7811,7 +8254,7 @@ func (x *AgentRunRequest) String() string {
 func (*AgentRunRequest) ProtoMessage() {}
 
 func (x *AgentRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[80]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7824,7 +8267,7 @@ func (x *AgentRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunRequest.ProtoReflect.Descriptor instead.
 func (*AgentRunRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{80}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *AgentRunRequest) GetFrame() isAgentRunRequest_Frame {
@@ -7870,6 +8313,33 @@ func (x *AgentRunRequest) GetExtend() *AgentRunExtend {
 	return nil
 }
 
+func (x *AgentRunRequest) GetDetach() *AgentRunDetach {
+	if x != nil {
+		if x, ok := x.Frame.(*AgentRunRequest_Detach); ok {
+			return x.Detach
+		}
+	}
+	return nil
+}
+
+func (x *AgentRunRequest) GetHandOver() *AgentRunHandOver {
+	if x != nil {
+		if x, ok := x.Frame.(*AgentRunRequest_HandOver); ok {
+			return x.HandOver
+		}
+	}
+	return nil
+}
+
+func (x *AgentRunRequest) GetAttach() *AgentRunAttach {
+	if x != nil {
+		if x, ok := x.Frame.(*AgentRunRequest_Attach); ok {
+			return x.Attach
+		}
+	}
+	return nil
+}
+
 type isAgentRunRequest_Frame interface {
 	isAgentRunRequest_Frame()
 }
@@ -7890,6 +8360,18 @@ type AgentRunRequest_Extend struct {
 	Extend *AgentRunExtend `protobuf:"bytes,4,opt,name=extend,proto3,oneof"`
 }
 
+type AgentRunRequest_Detach struct {
+	Detach *AgentRunDetach `protobuf:"bytes,5,opt,name=detach,proto3,oneof"`
+}
+
+type AgentRunRequest_HandOver struct {
+	HandOver *AgentRunHandOver `protobuf:"bytes,6,opt,name=hand_over,json=handOver,proto3,oneof"`
+}
+
+type AgentRunRequest_Attach struct {
+	Attach *AgentRunAttach `protobuf:"bytes,7,opt,name=attach,proto3,oneof"`
+}
+
 func (*AgentRunRequest_Start) isAgentRunRequest_Frame() {}
 
 func (*AgentRunRequest_Cancel) isAgentRunRequest_Frame() {}
@@ -7897,6 +8379,155 @@ func (*AgentRunRequest_Cancel) isAgentRunRequest_Frame() {}
 func (*AgentRunRequest_Proceed) isAgentRunRequest_Frame() {}
 
 func (*AgentRunRequest_Extend) isAgentRunRequest_Frame() {}
+
+func (*AgentRunRequest_Detach) isAgentRunRequest_Frame() {}
+
+func (*AgentRunRequest_HandOver) isAgentRunRequest_Frame() {}
+
+func (*AgentRunRequest_Attach) isAgentRunRequest_Frame() {}
+
+// AgentRunDetach asks schedd to pause a booted run's events, because this
+// agentd is stopping (ADR-20261225190100). schedd answers detached, after
+// every event it already sent. It ignores the frame before proceed and once
+// the run's result or workspace is on its way; so does a schedd that
+// predates it.
+type AgentRunDetach struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentRunDetach) Reset() {
+	*x = AgentRunDetach{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentRunDetach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentRunDetach) ProtoMessage() {}
+
+func (x *AgentRunDetach) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentRunDetach.ProtoReflect.Descriptor instead.
+func (*AgentRunDetach) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{86}
+}
+
+// AgentRunHandOver answers detached: schedd keeps the run and state, which
+// it does not read, and ends the stream without an error. If no agentd
+// attaches in api.AgentRunHandoverSec, schedd stops the run.
+type AgentRunHandOver struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentRunHandOver) Reset() {
+	*x = AgentRunHandOver{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentRunHandOver) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentRunHandOver) ProtoMessage() {}
+
+func (x *AgentRunHandOver) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentRunHandOver.ProtoReflect.Descriptor instead.
+func (*AgentRunHandOver) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *AgentRunHandOver) GetState() []byte {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+// AgentRunAttach is the first frame of a stream that takes over a run handed
+// over to this schedd. lease_token is the run's own; NOT_FOUND means schedd
+// does not hold that run.
+type AgentRunAttach struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	LeaseToken    string                 `protobuf:"bytes,2,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentRunAttach) Reset() {
+	*x = AgentRunAttach{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[88]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentRunAttach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentRunAttach) ProtoMessage() {}
+
+func (x *AgentRunAttach) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[88]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentRunAttach.ProtoReflect.Descriptor instead.
+func (*AgentRunAttach) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{88}
+}
+
+func (x *AgentRunAttach) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *AgentRunAttach) GetLeaseToken() string {
+	if x != nil {
+		return x.LeaseToken
+	}
+	return ""
+}
 
 // AgentRunExtend is the run's total approval-wait credit (ADR-20261027090016
 // amendment 3); schedd forwards it to vmmd. A schedd that predates it
@@ -7910,7 +8541,7 @@ type AgentRunExtend struct {
 
 func (x *AgentRunExtend) Reset() {
 	*x = AgentRunExtend{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[81]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7922,7 +8553,7 @@ func (x *AgentRunExtend) String() string {
 func (*AgentRunExtend) ProtoMessage() {}
 
 func (x *AgentRunExtend) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[81]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7935,7 +8566,7 @@ func (x *AgentRunExtend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunExtend.ProtoReflect.Descriptor instead.
 func (*AgentRunExtend) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{81}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *AgentRunExtend) GetCreditMs() int64 {
@@ -7954,7 +8585,7 @@ type AgentRunProceed struct {
 
 func (x *AgentRunProceed) Reset() {
 	*x = AgentRunProceed{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[82]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7966,7 +8597,7 @@ func (x *AgentRunProceed) String() string {
 func (*AgentRunProceed) ProtoMessage() {}
 
 func (x *AgentRunProceed) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[82]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7979,7 +8610,7 @@ func (x *AgentRunProceed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunProceed.ProtoReflect.Descriptor instead.
 func (*AgentRunProceed) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{82}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{90}
 }
 
 // AgentRunStart is the run's machine, already checked against the account's
@@ -8025,14 +8656,21 @@ type AgentRunStart struct {
 	// image_key is the storage key of the agent's own image, built from its
 	// repository (ADR-20261223120000 §6): the run boots it in place of the
 	// preset layer, and never from a snapshot. Empty: the preset.
-	ImageKey      string `protobuf:"bytes,16,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
+	ImageKey string `protobuf:"bytes,16,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
+	// attempt is the run's attempt, from 1 (ADR-20261224110000). A later one
+	// gets a VM name of its own, so a lost attempt's VM still being torn down
+	// cannot collide with it. 0 (an older agentd): the first.
+	Attempt int32 `protobuf:"varint,17,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// avoid_node_id is the node the last attempt was lost on; schedd uses it
+	// only when no other agent-pool node has room. Empty: none.
+	AvoidNodeId   string `protobuf:"bytes,18,opt,name=avoid_node_id,json=avoidNodeId,proto3" json:"avoid_node_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AgentRunStart) Reset() {
 	*x = AgentRunStart{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[83]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8044,7 +8682,7 @@ func (x *AgentRunStart) String() string {
 func (*AgentRunStart) ProtoMessage() {}
 
 func (x *AgentRunStart) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[83]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8057,7 +8695,7 @@ func (x *AgentRunStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunStart.ProtoReflect.Descriptor instead.
 func (*AgentRunStart) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{83}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *AgentRunStart) GetRunId() string {
@@ -8172,6 +8810,20 @@ func (x *AgentRunStart) GetImageKey() string {
 	return ""
 }
 
+func (x *AgentRunStart) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *AgentRunStart) GetAvoidNodeId() string {
+	if x != nil {
+		return x.AvoidNodeId
+	}
+	return ""
+}
+
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010
 // §7, ADR-20261027090016): agentd's lease token fences it, and the tenant names the
 // end user the AI gateway attributes the run's model calls to. None of it
@@ -8188,7 +8840,7 @@ type AgentRunRelay struct {
 
 func (x *AgentRunRelay) Reset() {
 	*x = AgentRunRelay{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[84]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8200,7 +8852,7 @@ func (x *AgentRunRelay) String() string {
 func (*AgentRunRelay) ProtoMessage() {}
 
 func (x *AgentRunRelay) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[84]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8213,7 +8865,7 @@ func (x *AgentRunRelay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunRelay.ProtoReflect.Descriptor instead.
 func (*AgentRunRelay) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{84}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *AgentRunRelay) GetLeaseToken() string {
@@ -8252,7 +8904,7 @@ type AgentRunCancel struct {
 
 func (x *AgentRunCancel) Reset() {
 	*x = AgentRunCancel{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[85]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8264,7 +8916,7 @@ func (x *AgentRunCancel) String() string {
 func (*AgentRunCancel) ProtoMessage() {}
 
 func (x *AgentRunCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[85]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8277,7 +8929,7 @@ func (x *AgentRunCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunCancel.ProtoReflect.Descriptor instead.
 func (*AgentRunCancel) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{85}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{93}
 }
 
 type AgentRunEvent struct {
@@ -8289,6 +8941,8 @@ type AgentRunEvent struct {
 	//	*AgentRunEvent_Output
 	//	*AgentRunEvent_Result
 	//	*AgentRunEvent_Usage
+	//	*AgentRunEvent_Detached
+	//	*AgentRunEvent_Attached
 	Frame         isAgentRunEvent_Frame `protobuf_oneof:"frame"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8296,7 +8950,7 @@ type AgentRunEvent struct {
 
 func (x *AgentRunEvent) Reset() {
 	*x = AgentRunEvent{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[86]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8308,7 +8962,7 @@ func (x *AgentRunEvent) String() string {
 func (*AgentRunEvent) ProtoMessage() {}
 
 func (x *AgentRunEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[86]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8321,7 +8975,7 @@ func (x *AgentRunEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunEvent.ProtoReflect.Descriptor instead.
 func (*AgentRunEvent) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{86}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *AgentRunEvent) GetFrame() isAgentRunEvent_Frame {
@@ -8376,6 +9030,24 @@ func (x *AgentRunEvent) GetUsage() *AgentRunUsage {
 	return nil
 }
 
+func (x *AgentRunEvent) GetDetached() *AgentRunDetached {
+	if x != nil {
+		if x, ok := x.Frame.(*AgentRunEvent_Detached); ok {
+			return x.Detached
+		}
+	}
+	return nil
+}
+
+func (x *AgentRunEvent) GetAttached() *AgentRunAttached {
+	if x != nil {
+		if x, ok := x.Frame.(*AgentRunEvent_Attached); ok {
+			return x.Attached
+		}
+	}
+	return nil
+}
+
 type isAgentRunEvent_Frame interface {
 	isAgentRunEvent_Frame()
 }
@@ -8400,6 +9072,14 @@ type AgentRunEvent_Usage struct {
 	Usage *AgentRunUsage `protobuf:"bytes,5,opt,name=usage,proto3,oneof"`
 }
 
+type AgentRunEvent_Detached struct {
+	Detached *AgentRunDetached `protobuf:"bytes,6,opt,name=detached,proto3,oneof"`
+}
+
+type AgentRunEvent_Attached struct {
+	Attached *AgentRunAttached `protobuf:"bytes,7,opt,name=attached,proto3,oneof"`
+}
+
 func (*AgentRunEvent_Placed) isAgentRunEvent_Frame() {}
 
 func (*AgentRunEvent_Booted) isAgentRunEvent_Frame() {}
@@ -8409,6 +9089,93 @@ func (*AgentRunEvent_Output) isAgentRunEvent_Frame() {}
 func (*AgentRunEvent_Result) isAgentRunEvent_Frame() {}
 
 func (*AgentRunEvent_Usage) isAgentRunEvent_Frame() {}
+
+func (*AgentRunEvent_Detached) isAgentRunEvent_Frame() {}
+
+func (*AgentRunEvent_Attached) isAgentRunEvent_Frame() {}
+
+// AgentRunDetached is the last event before the run is handed over.
+type AgentRunDetached struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentRunDetached) Reset() {
+	*x = AgentRunDetached{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentRunDetached) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentRunDetached) ProtoMessage() {}
+
+func (x *AgentRunDetached) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentRunDetached.ProtoReflect.Descriptor instead.
+func (*AgentRunDetached) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{95}
+}
+
+// AgentRunAttached answers attach with the state handed over; the run's
+// events continue after it.
+type AgentRunAttached struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentRunAttached) Reset() {
+	*x = AgentRunAttached{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentRunAttached) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentRunAttached) ProtoMessage() {}
+
+func (x *AgentRunAttached) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentRunAttached.ProtoReflect.Descriptor instead.
+func (*AgentRunAttached) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *AgentRunAttached) GetState() []byte {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
 
 type AgentRunPlaced struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -8420,7 +9187,7 @@ type AgentRunPlaced struct {
 
 func (x *AgentRunPlaced) Reset() {
 	*x = AgentRunPlaced{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[87]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8432,7 +9199,7 @@ func (x *AgentRunPlaced) String() string {
 func (*AgentRunPlaced) ProtoMessage() {}
 
 func (x *AgentRunPlaced) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[87]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8445,7 +9212,7 @@ func (x *AgentRunPlaced) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunPlaced.ProtoReflect.Descriptor instead.
 func (*AgentRunPlaced) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{87}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *AgentRunPlaced) GetInstance() string {
@@ -8501,7 +9268,7 @@ type AgentRunBooted struct {
 
 func (x *AgentRunBooted) Reset() {
 	*x = AgentRunBooted{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[88]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8513,7 +9280,7 @@ func (x *AgentRunBooted) String() string {
 func (*AgentRunBooted) ProtoMessage() {}
 
 func (x *AgentRunBooted) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[88]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8526,7 +9293,7 @@ func (x *AgentRunBooted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunBooted.ProtoReflect.Descriptor instead.
 func (*AgentRunBooted) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{88}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *AgentRunBooted) GetMethod() string {
@@ -8617,7 +9384,7 @@ type AgentRunOutput struct {
 
 func (x *AgentRunOutput) Reset() {
 	*x = AgentRunOutput{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[89]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8629,7 +9396,7 @@ func (x *AgentRunOutput) String() string {
 func (*AgentRunOutput) ProtoMessage() {}
 
 func (x *AgentRunOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[89]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8642,7 +9409,7 @@ func (x *AgentRunOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunOutput.ProtoReflect.Descriptor instead.
 func (*AgentRunOutput) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{89}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *AgentRunOutput) GetStream() string {
@@ -8670,7 +9437,7 @@ type AgentRunResult struct {
 
 func (x *AgentRunResult) Reset() {
 	*x = AgentRunResult{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[90]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8682,7 +9449,7 @@ func (x *AgentRunResult) String() string {
 func (*AgentRunResult) ProtoMessage() {}
 
 func (x *AgentRunResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[90]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8695,7 +9462,7 @@ func (x *AgentRunResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunResult.ProtoReflect.Descriptor instead.
 func (*AgentRunResult) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{90}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *AgentRunResult) GetResult() []byte {
@@ -8722,13 +9489,15 @@ type AgentRunUsage struct {
 	ColdBoot            bool                   `protobuf:"varint,10,opt,name=cold_boot,json=coldBoot,proto3" json:"cold_boot,omitempty"`
 	FrozenMs            int64                  `protobuf:"varint,11,opt,name=frozen_ms,json=frozenMs,proto3" json:"frozen_ms,omitempty"`
 	Final               bool                   `protobuf:"varint,12,opt,name=final,proto3" json:"final,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// reading relays vmmd's AgentRunUsage.reading.
+	Reading       *SandboxReading `protobuf:"bytes,13,opt,name=reading,proto3" json:"reading,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AgentRunUsage) Reset() {
 	*x = AgentRunUsage{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[91]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8740,7 +9509,7 @@ func (x *AgentRunUsage) String() string {
 func (*AgentRunUsage) ProtoMessage() {}
 
 func (x *AgentRunUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[91]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8753,7 +9522,7 @@ func (x *AgentRunUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRunUsage.ProtoReflect.Descriptor instead.
 func (*AgentRunUsage) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{91}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *AgentRunUsage) GetMethod() int32 {
@@ -8840,6 +9609,158 @@ func (x *AgentRunUsage) GetFinal() bool {
 	return false
 }
 
+func (x *AgentRunUsage) GetReading() *SandboxReading {
+	if x != nil {
+		return x.Reading
+	}
+	return nil
+}
+
+// SandboxReading is a session VM's live stats over one usage interval
+// (ADR-20261226103000 §2). cpu_percent and cpu_peak_percent are shares of
+// the VM's vCPUs; received_bytes and sent_bytes count since started_at, when
+// this VM's counters began. disk_total_bytes is 0 until the guest answered.
+type SandboxReading struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	At               *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	StartedAt        *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	CpuPercent       float64                `protobuf:"fixed64,3,opt,name=cpu_percent,json=cpuPercent,proto3" json:"cpu_percent,omitempty"`
+	CpuPeakPercent   float64                `protobuf:"fixed64,4,opt,name=cpu_peak_percent,json=cpuPeakPercent,proto3" json:"cpu_peak_percent,omitempty"`
+	Vcpus            int32                  `protobuf:"varint,5,opt,name=vcpus,proto3" json:"vcpus,omitempty"`
+	MemoryBytes      int64                  `protobuf:"varint,6,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	MemoryLimitBytes int64                  `protobuf:"varint,7,opt,name=memory_limit_bytes,json=memoryLimitBytes,proto3" json:"memory_limit_bytes,omitempty"`
+	DiskUsedBytes    int64                  `protobuf:"varint,8,opt,name=disk_used_bytes,json=diskUsedBytes,proto3" json:"disk_used_bytes,omitempty"`
+	DiskTotalBytes   int64                  `protobuf:"varint,9,opt,name=disk_total_bytes,json=diskTotalBytes,proto3" json:"disk_total_bytes,omitempty"`
+	ReceivedBytes    int64                  `protobuf:"varint,10,opt,name=received_bytes,json=receivedBytes,proto3" json:"received_bytes,omitempty"`
+	SentBytes        int64                  `protobuf:"varint,11,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
+	// cpu_missing and memory_missing say the figure could not be read.
+	CpuMissing    bool `protobuf:"varint,12,opt,name=cpu_missing,json=cpuMissing,proto3" json:"cpu_missing,omitempty"`
+	MemoryMissing bool `protobuf:"varint,13,opt,name=memory_missing,json=memoryMissing,proto3" json:"memory_missing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SandboxReading) Reset() {
+	*x = SandboxReading{}
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SandboxReading) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SandboxReading) ProtoMessage() {}
+
+func (x *SandboxReading) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SandboxReading.ProtoReflect.Descriptor instead.
+func (*SandboxReading) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *SandboxReading) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *SandboxReading) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *SandboxReading) GetCpuPercent() float64 {
+	if x != nil {
+		return x.CpuPercent
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetCpuPeakPercent() float64 {
+	if x != nil {
+		return x.CpuPeakPercent
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetVcpus() int32 {
+	if x != nil {
+		return x.Vcpus
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetMemoryLimitBytes() int64 {
+	if x != nil {
+		return x.MemoryLimitBytes
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetDiskUsedBytes() int64 {
+	if x != nil {
+		return x.DiskUsedBytes
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetDiskTotalBytes() int64 {
+	if x != nil {
+		return x.DiskTotalBytes
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetReceivedBytes() int64 {
+	if x != nil {
+		return x.ReceivedBytes
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetSentBytes() int64 {
+	if x != nil {
+		return x.SentBytes
+	}
+	return 0
+}
+
+func (x *SandboxReading) GetCpuMissing() bool {
+	if x != nil {
+		return x.CpuMissing
+	}
+	return false
+}
+
+func (x *SandboxReading) GetMemoryMissing() bool {
+	if x != nil {
+		return x.MemoryMissing
+	}
+	return false
+}
+
 type ReportMemoryPressureRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	InstanceId   string                 `protobuf:"bytes,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
@@ -8858,7 +9779,7 @@ type ReportMemoryPressureRequest struct {
 
 func (x *ReportMemoryPressureRequest) Reset() {
 	*x = ReportMemoryPressureRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[92]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8870,7 +9791,7 @@ func (x *ReportMemoryPressureRequest) String() string {
 func (*ReportMemoryPressureRequest) ProtoMessage() {}
 
 func (x *ReportMemoryPressureRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[92]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8883,7 +9804,7 @@ func (x *ReportMemoryPressureRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportMemoryPressureRequest.ProtoReflect.Descriptor instead.
 func (*ReportMemoryPressureRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{92}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *ReportMemoryPressureRequest) GetInstanceId() string {
@@ -8941,7 +9862,7 @@ type ReportMemoryPressureAck struct {
 
 func (x *ReportMemoryPressureAck) Reset() {
 	*x = ReportMemoryPressureAck{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[93]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8953,7 +9874,7 @@ func (x *ReportMemoryPressureAck) String() string {
 func (*ReportMemoryPressureAck) ProtoMessage() {}
 
 func (x *ReportMemoryPressureAck) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[93]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8966,7 +9887,7 @@ func (x *ReportMemoryPressureAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportMemoryPressureAck.ProtoReflect.Descriptor instead.
 func (*ReportMemoryPressureAck) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{93}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ReportMemoryPressureAck) GetQueued() bool {
@@ -8999,7 +9920,7 @@ type ReportSlowRequestRequest struct {
 
 func (x *ReportSlowRequestRequest) Reset() {
 	*x = ReportSlowRequestRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[94]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9011,7 +9932,7 @@ func (x *ReportSlowRequestRequest) String() string {
 func (*ReportSlowRequestRequest) ProtoMessage() {}
 
 func (x *ReportSlowRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[94]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9024,7 +9945,7 @@ func (x *ReportSlowRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportSlowRequestRequest.ProtoReflect.Descriptor instead.
 func (*ReportSlowRequestRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{94}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *ReportSlowRequestRequest) GetInstanceId() string {
@@ -9075,7 +9996,7 @@ type ReportSlowRequestAck struct {
 
 func (x *ReportSlowRequestAck) Reset() {
 	*x = ReportSlowRequestAck{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[95]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9087,7 +10008,7 @@ func (x *ReportSlowRequestAck) String() string {
 func (*ReportSlowRequestAck) ProtoMessage() {}
 
 func (x *ReportSlowRequestAck) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[95]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9100,7 +10021,7 @@ func (x *ReportSlowRequestAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportSlowRequestAck.ProtoReflect.Descriptor instead.
 func (*ReportSlowRequestAck) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{95}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ReportSlowRequestAck) GetQueued() bool {
@@ -9129,7 +10050,7 @@ type ListDatabaseSessionsRequest struct {
 
 func (x *ListDatabaseSessionsRequest) Reset() {
 	*x = ListDatabaseSessionsRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[96]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9141,7 +10062,7 @@ func (x *ListDatabaseSessionsRequest) String() string {
 func (*ListDatabaseSessionsRequest) ProtoMessage() {}
 
 func (x *ListDatabaseSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[96]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9154,7 +10075,7 @@ func (x *ListDatabaseSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabaseSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListDatabaseSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{96}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ListDatabaseSessionsRequest) GetDatabaseId() string {
@@ -9188,7 +10109,7 @@ type ListDatabaseSessionsResponse struct {
 
 func (x *ListDatabaseSessionsResponse) Reset() {
 	*x = ListDatabaseSessionsResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[97]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9200,7 +10121,7 @@ func (x *ListDatabaseSessionsResponse) String() string {
 func (*ListDatabaseSessionsResponse) ProtoMessage() {}
 
 func (x *ListDatabaseSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[97]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9213,7 +10134,7 @@ func (x *ListDatabaseSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabaseSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListDatabaseSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{97}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *ListDatabaseSessionsResponse) GetState() string {
@@ -9240,7 +10161,7 @@ type CancelDatabaseQueryRequest struct {
 
 func (x *CancelDatabaseQueryRequest) Reset() {
 	*x = CancelDatabaseQueryRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[98]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9252,7 +10173,7 @@ func (x *CancelDatabaseQueryRequest) String() string {
 func (*CancelDatabaseQueryRequest) ProtoMessage() {}
 
 func (x *CancelDatabaseQueryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[98]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9265,7 +10186,7 @@ func (x *CancelDatabaseQueryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelDatabaseQueryRequest.ProtoReflect.Descriptor instead.
 func (*CancelDatabaseQueryRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{98}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *CancelDatabaseQueryRequest) GetDatabaseId() string {
@@ -9291,7 +10212,7 @@ type CancelDatabaseQueryResponse struct {
 
 func (x *CancelDatabaseQueryResponse) Reset() {
 	*x = CancelDatabaseQueryResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[99]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9303,7 +10224,7 @@ func (x *CancelDatabaseQueryResponse) String() string {
 func (*CancelDatabaseQueryResponse) ProtoMessage() {}
 
 func (x *CancelDatabaseQueryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[99]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9316,7 +10237,7 @@ func (x *CancelDatabaseQueryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelDatabaseQueryResponse.ProtoReflect.Descriptor instead.
 func (*CancelDatabaseQueryResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{99}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *CancelDatabaseQueryResponse) GetOutcome() string {
@@ -9340,7 +10261,7 @@ type DatabaseQueryTarget struct {
 
 func (x *DatabaseQueryTarget) Reset() {
 	*x = DatabaseQueryTarget{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[100]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9352,7 +10273,7 @@ func (x *DatabaseQueryTarget) String() string {
 func (*DatabaseQueryTarget) ProtoMessage() {}
 
 func (x *DatabaseQueryTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[100]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9365,7 +10286,7 @@ func (x *DatabaseQueryTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseQueryTarget.ProtoReflect.Descriptor instead.
 func (*DatabaseQueryTarget) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{100}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *DatabaseQueryTarget) GetTargetId() string {
@@ -9420,7 +10341,7 @@ type DatabaseQueryControlResult struct {
 
 func (x *DatabaseQueryControlResult) Reset() {
 	*x = DatabaseQueryControlResult{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[101]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9432,7 +10353,7 @@ func (x *DatabaseQueryControlResult) String() string {
 func (*DatabaseQueryControlResult) ProtoMessage() {}
 
 func (x *DatabaseQueryControlResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[101]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9445,7 +10366,7 @@ func (x *DatabaseQueryControlResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseQueryControlResult.ProtoReflect.Descriptor instead.
 func (*DatabaseQueryControlResult) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{101}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *DatabaseQueryControlResult) GetTargetId() string {
@@ -9473,7 +10394,7 @@ type ExchangeDatabaseQueryControlsRequest struct {
 
 func (x *ExchangeDatabaseQueryControlsRequest) Reset() {
 	*x = ExchangeDatabaseQueryControlsRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[102]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9485,7 +10406,7 @@ func (x *ExchangeDatabaseQueryControlsRequest) String() string {
 func (*ExchangeDatabaseQueryControlsRequest) ProtoMessage() {}
 
 func (x *ExchangeDatabaseQueryControlsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[102]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9498,7 +10419,7 @@ func (x *ExchangeDatabaseQueryControlsRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ExchangeDatabaseQueryControlsRequest.ProtoReflect.Descriptor instead.
 func (*ExchangeDatabaseQueryControlsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{102}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *ExchangeDatabaseQueryControlsRequest) GetOwnerId() string {
@@ -9532,7 +10453,7 @@ type DatabaseQueryCommand struct {
 
 func (x *DatabaseQueryCommand) Reset() {
 	*x = DatabaseQueryCommand{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[103]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9544,7 +10465,7 @@ func (x *DatabaseQueryCommand) String() string {
 func (*DatabaseQueryCommand) ProtoMessage() {}
 
 func (x *DatabaseQueryCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[103]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9557,7 +10478,7 @@ func (x *DatabaseQueryCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseQueryCommand.ProtoReflect.Descriptor instead.
 func (*DatabaseQueryCommand) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{103}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *DatabaseQueryCommand) GetTarget() *DatabaseQueryTarget {
@@ -9583,7 +10504,7 @@ type ExchangeDatabaseQueryControlsResponse struct {
 
 func (x *ExchangeDatabaseQueryControlsResponse) Reset() {
 	*x = ExchangeDatabaseQueryControlsResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[104]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9595,7 +10516,7 @@ func (x *ExchangeDatabaseQueryControlsResponse) String() string {
 func (*ExchangeDatabaseQueryControlsResponse) ProtoMessage() {}
 
 func (x *ExchangeDatabaseQueryControlsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[104]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9608,7 +10529,7 @@ func (x *ExchangeDatabaseQueryControlsResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ExchangeDatabaseQueryControlsResponse.ProtoReflect.Descriptor instead.
 func (*ExchangeDatabaseQueryControlsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{104}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *ExchangeDatabaseQueryControlsResponse) GetCancel() []*DatabaseQueryCommand {
@@ -9633,7 +10554,7 @@ type DatabasePooledError struct {
 
 func (x *DatabasePooledError) Reset() {
 	*x = DatabasePooledError{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[105]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9645,7 +10566,7 @@ func (x *DatabasePooledError) String() string {
 func (*DatabasePooledError) ProtoMessage() {}
 
 func (x *DatabasePooledError) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[105]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9658,7 +10579,7 @@ func (x *DatabasePooledError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabasePooledError.ProtoReflect.Descriptor instead.
 func (*DatabasePooledError) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{105}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *DatabasePooledError) GetId() string {
@@ -9720,7 +10641,7 @@ type DatabaseErrorHistoryPolicy struct {
 
 func (x *DatabaseErrorHistoryPolicy) Reset() {
 	*x = DatabaseErrorHistoryPolicy{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[106]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9732,7 +10653,7 @@ func (x *DatabaseErrorHistoryPolicy) String() string {
 func (*DatabaseErrorHistoryPolicy) ProtoMessage() {}
 
 func (x *DatabaseErrorHistoryPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[106]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9745,7 +10666,7 @@ func (x *DatabaseErrorHistoryPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseErrorHistoryPolicy.ProtoReflect.Descriptor instead.
 func (*DatabaseErrorHistoryPolicy) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{106}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *DatabaseErrorHistoryPolicy) GetRuntimeDatabaseId() string {
@@ -9772,7 +10693,7 @@ type ExchangeDatabaseErrorHistoryRequest struct {
 
 func (x *ExchangeDatabaseErrorHistoryRequest) Reset() {
 	*x = ExchangeDatabaseErrorHistoryRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[107]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9784,7 +10705,7 @@ func (x *ExchangeDatabaseErrorHistoryRequest) String() string {
 func (*ExchangeDatabaseErrorHistoryRequest) ProtoMessage() {}
 
 func (x *ExchangeDatabaseErrorHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[107]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9797,7 +10718,7 @@ func (x *ExchangeDatabaseErrorHistoryRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ExchangeDatabaseErrorHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ExchangeDatabaseErrorHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{107}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *ExchangeDatabaseErrorHistoryRequest) GetRuntimeDatabaseIds() []string {
@@ -9823,7 +10744,7 @@ type ExchangeDatabaseErrorHistoryResponse struct {
 
 func (x *ExchangeDatabaseErrorHistoryResponse) Reset() {
 	*x = ExchangeDatabaseErrorHistoryResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[108]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9835,7 +10756,7 @@ func (x *ExchangeDatabaseErrorHistoryResponse) String() string {
 func (*ExchangeDatabaseErrorHistoryResponse) ProtoMessage() {}
 
 func (x *ExchangeDatabaseErrorHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[108]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9848,7 +10769,7 @@ func (x *ExchangeDatabaseErrorHistoryResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ExchangeDatabaseErrorHistoryResponse.ProtoReflect.Descriptor instead.
 func (*ExchangeDatabaseErrorHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{108}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *ExchangeDatabaseErrorHistoryResponse) GetPolicies() []*DatabaseErrorHistoryPolicy {
@@ -9869,7 +10790,7 @@ type DatabaseDiagnosticsRequest struct {
 
 func (x *DatabaseDiagnosticsRequest) Reset() {
 	*x = DatabaseDiagnosticsRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[109]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9881,7 +10802,7 @@ func (x *DatabaseDiagnosticsRequest) String() string {
 func (*DatabaseDiagnosticsRequest) ProtoMessage() {}
 
 func (x *DatabaseDiagnosticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[109]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9894,7 +10815,7 @@ func (x *DatabaseDiagnosticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseDiagnosticsRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseDiagnosticsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{109}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *DatabaseDiagnosticsRequest) GetDatabaseId() string {
@@ -9929,7 +10850,7 @@ type DatabaseDiagnosticsResponse struct {
 
 func (x *DatabaseDiagnosticsResponse) Reset() {
 	*x = DatabaseDiagnosticsResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[110]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9941,7 +10862,7 @@ func (x *DatabaseDiagnosticsResponse) String() string {
 func (*DatabaseDiagnosticsResponse) ProtoMessage() {}
 
 func (x *DatabaseDiagnosticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[110]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9954,7 +10875,7 @@ func (x *DatabaseDiagnosticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseDiagnosticsResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseDiagnosticsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{110}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *DatabaseDiagnosticsResponse) GetState() string {
@@ -9988,7 +10909,7 @@ type RequestDatabaseRestoreDrillRequest struct {
 
 func (x *RequestDatabaseRestoreDrillRequest) Reset() {
 	*x = RequestDatabaseRestoreDrillRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[111]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10000,7 +10921,7 @@ func (x *RequestDatabaseRestoreDrillRequest) String() string {
 func (*RequestDatabaseRestoreDrillRequest) ProtoMessage() {}
 
 func (x *RequestDatabaseRestoreDrillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[111]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10013,7 +10934,7 @@ func (x *RequestDatabaseRestoreDrillRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RequestDatabaseRestoreDrillRequest.ProtoReflect.Descriptor instead.
 func (*RequestDatabaseRestoreDrillRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{111}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *RequestDatabaseRestoreDrillRequest) GetDatabaseId() string {
@@ -10040,7 +10961,7 @@ type GetDatabaseRestoreDrillRequest struct {
 
 func (x *GetDatabaseRestoreDrillRequest) Reset() {
 	*x = GetDatabaseRestoreDrillRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[112]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10052,7 +10973,7 @@ func (x *GetDatabaseRestoreDrillRequest) String() string {
 func (*GetDatabaseRestoreDrillRequest) ProtoMessage() {}
 
 func (x *GetDatabaseRestoreDrillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[112]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10065,7 +10986,7 @@ func (x *GetDatabaseRestoreDrillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDatabaseRestoreDrillRequest.ProtoReflect.Descriptor instead.
 func (*GetDatabaseRestoreDrillRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{112}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *GetDatabaseRestoreDrillRequest) GetDatabaseId() string {
@@ -10098,7 +11019,7 @@ type DatabaseRestoreDrill struct {
 
 func (x *DatabaseRestoreDrill) Reset() {
 	*x = DatabaseRestoreDrill{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[113]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10110,7 +11031,7 @@ func (x *DatabaseRestoreDrill) String() string {
 func (*DatabaseRestoreDrill) ProtoMessage() {}
 
 func (x *DatabaseRestoreDrill) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[113]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10123,7 +11044,7 @@ func (x *DatabaseRestoreDrill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseRestoreDrill.ProtoReflect.Descriptor instead.
 func (*DatabaseRestoreDrill) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{113}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *DatabaseRestoreDrill) GetDrillId() string {
@@ -10194,7 +11115,7 @@ type RequestDatabaseUpgradeRehearsalRequest struct {
 
 func (x *RequestDatabaseUpgradeRehearsalRequest) Reset() {
 	*x = RequestDatabaseUpgradeRehearsalRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[114]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10206,7 +11127,7 @@ func (x *RequestDatabaseUpgradeRehearsalRequest) String() string {
 func (*RequestDatabaseUpgradeRehearsalRequest) ProtoMessage() {}
 
 func (x *RequestDatabaseUpgradeRehearsalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[114]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10219,7 +11140,7 @@ func (x *RequestDatabaseUpgradeRehearsalRequest) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use RequestDatabaseUpgradeRehearsalRequest.ProtoReflect.Descriptor instead.
 func (*RequestDatabaseUpgradeRehearsalRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{114}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *RequestDatabaseUpgradeRehearsalRequest) GetDatabaseId() string {
@@ -10260,7 +11181,7 @@ type GetDatabaseUpgradeRehearsalRequest struct {
 
 func (x *GetDatabaseUpgradeRehearsalRequest) Reset() {
 	*x = GetDatabaseUpgradeRehearsalRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[115]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10272,7 +11193,7 @@ func (x *GetDatabaseUpgradeRehearsalRequest) String() string {
 func (*GetDatabaseUpgradeRehearsalRequest) ProtoMessage() {}
 
 func (x *GetDatabaseUpgradeRehearsalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[115]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10285,7 +11206,7 @@ func (x *GetDatabaseUpgradeRehearsalRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetDatabaseUpgradeRehearsalRequest.ProtoReflect.Descriptor instead.
 func (*GetDatabaseUpgradeRehearsalRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{115}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *GetDatabaseUpgradeRehearsalRequest) GetDatabaseId() string {
@@ -10315,7 +11236,7 @@ type DatabaseUpgradeRehearsal struct {
 
 func (x *DatabaseUpgradeRehearsal) Reset() {
 	*x = DatabaseUpgradeRehearsal{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[116]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10327,7 +11248,7 @@ func (x *DatabaseUpgradeRehearsal) String() string {
 func (*DatabaseUpgradeRehearsal) ProtoMessage() {}
 
 func (x *DatabaseUpgradeRehearsal) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[116]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10340,7 +11261,7 @@ func (x *DatabaseUpgradeRehearsal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseUpgradeRehearsal.ProtoReflect.Descriptor instead.
 func (*DatabaseUpgradeRehearsal) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{116}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *DatabaseUpgradeRehearsal) GetDrill() *DatabaseRestoreDrill {
@@ -10389,7 +11310,7 @@ type DatabaseAutovacuumRequest struct {
 
 func (x *DatabaseAutovacuumRequest) Reset() {
 	*x = DatabaseAutovacuumRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[117]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10401,7 +11322,7 @@ func (x *DatabaseAutovacuumRequest) String() string {
 func (*DatabaseAutovacuumRequest) ProtoMessage() {}
 
 func (x *DatabaseAutovacuumRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[117]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10414,7 +11335,7 @@ func (x *DatabaseAutovacuumRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAutovacuumRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseAutovacuumRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{117}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *DatabaseAutovacuumRequest) GetDatabaseId() string {
@@ -10443,7 +11364,7 @@ type DatabaseAutovacuumResponse struct {
 
 func (x *DatabaseAutovacuumResponse) Reset() {
 	*x = DatabaseAutovacuumResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[118]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10455,7 +11376,7 @@ func (x *DatabaseAutovacuumResponse) String() string {
 func (*DatabaseAutovacuumResponse) ProtoMessage() {}
 
 func (x *DatabaseAutovacuumResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[118]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10468,7 +11389,7 @@ func (x *DatabaseAutovacuumResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAutovacuumResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseAutovacuumResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{118}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *DatabaseAutovacuumResponse) GetProfile() string {
@@ -10511,7 +11432,7 @@ type DatabaseExtensionsRequest struct {
 
 func (x *DatabaseExtensionsRequest) Reset() {
 	*x = DatabaseExtensionsRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[119]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10523,7 +11444,7 @@ func (x *DatabaseExtensionsRequest) String() string {
 func (*DatabaseExtensionsRequest) ProtoMessage() {}
 
 func (x *DatabaseExtensionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[119]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10536,7 +11457,7 @@ func (x *DatabaseExtensionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseExtensionsRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseExtensionsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{119}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *DatabaseExtensionsRequest) GetDatabaseId() string {
@@ -10577,7 +11498,7 @@ type DatabaseExtensionsResponse struct {
 
 func (x *DatabaseExtensionsResponse) Reset() {
 	*x = DatabaseExtensionsResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[120]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10589,7 +11510,7 @@ func (x *DatabaseExtensionsResponse) String() string {
 func (*DatabaseExtensionsResponse) ProtoMessage() {}
 
 func (x *DatabaseExtensionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[120]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10602,7 +11523,7 @@ func (x *DatabaseExtensionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseExtensionsResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseExtensionsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{120}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *DatabaseExtensionsResponse) GetCatalog() *v1.DatabaseExtensionCatalog {
@@ -10628,7 +11549,7 @@ type DatabaseRef struct {
 
 func (x *DatabaseRef) Reset() {
 	*x = DatabaseRef{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[121]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10640,7 +11561,7 @@ func (x *DatabaseRef) String() string {
 func (*DatabaseRef) ProtoMessage() {}
 
 func (x *DatabaseRef) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[121]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10653,7 +11574,7 @@ func (x *DatabaseRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseRef.ProtoReflect.Descriptor instead.
 func (*DatabaseRef) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{121}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *DatabaseRef) GetDatabaseId() string {
@@ -10683,7 +11604,7 @@ type ProvisionDatabaseRequest struct {
 
 func (x *ProvisionDatabaseRequest) Reset() {
 	*x = ProvisionDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[122]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10695,7 +11616,7 @@ func (x *ProvisionDatabaseRequest) String() string {
 func (*ProvisionDatabaseRequest) ProtoMessage() {}
 
 func (x *ProvisionDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[122]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10708,7 +11629,7 @@ func (x *ProvisionDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvisionDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*ProvisionDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{122}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *ProvisionDatabaseRequest) GetDatabaseId() string {
@@ -10783,7 +11704,7 @@ type RestoreDatabaseRequest struct {
 
 func (x *RestoreDatabaseRequest) Reset() {
 	*x = RestoreDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[123]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10795,7 +11716,7 @@ func (x *RestoreDatabaseRequest) String() string {
 func (*RestoreDatabaseRequest) ProtoMessage() {}
 
 func (x *RestoreDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[123]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10808,7 +11729,7 @@ func (x *RestoreDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*RestoreDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{123}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *RestoreDatabaseRequest) GetDatabase() *ProvisionDatabaseRequest {
@@ -10851,7 +11772,7 @@ type RestoreDatabaseFromRecoveryRequest struct {
 
 func (x *RestoreDatabaseFromRecoveryRequest) Reset() {
 	*x = RestoreDatabaseFromRecoveryRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[124]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10863,7 +11784,7 @@ func (x *RestoreDatabaseFromRecoveryRequest) String() string {
 func (*RestoreDatabaseFromRecoveryRequest) ProtoMessage() {}
 
 func (x *RestoreDatabaseFromRecoveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[124]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10876,7 +11797,7 @@ func (x *RestoreDatabaseFromRecoveryRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RestoreDatabaseFromRecoveryRequest.ProtoReflect.Descriptor instead.
 func (*RestoreDatabaseFromRecoveryRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{124}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *RestoreDatabaseFromRecoveryRequest) GetRestore() *RestoreDatabaseRequest {
@@ -10912,7 +11833,7 @@ type CaptureDatabaseSnapshotRequest struct {
 
 func (x *CaptureDatabaseSnapshotRequest) Reset() {
 	*x = CaptureDatabaseSnapshotRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[125]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10924,7 +11845,7 @@ func (x *CaptureDatabaseSnapshotRequest) String() string {
 func (*CaptureDatabaseSnapshotRequest) ProtoMessage() {}
 
 func (x *CaptureDatabaseSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[125]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10937,7 +11858,7 @@ func (x *CaptureDatabaseSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureDatabaseSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*CaptureDatabaseSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{125}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *CaptureDatabaseSnapshotRequest) GetDatabaseId() string {
@@ -10971,7 +11892,7 @@ type DatabaseSnapshotRef struct {
 
 func (x *DatabaseSnapshotRef) Reset() {
 	*x = DatabaseSnapshotRef{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[126]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10983,7 +11904,7 @@ func (x *DatabaseSnapshotRef) String() string {
 func (*DatabaseSnapshotRef) ProtoMessage() {}
 
 func (x *DatabaseSnapshotRef) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[126]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10996,7 +11917,7 @@ func (x *DatabaseSnapshotRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseSnapshotRef.ProtoReflect.Descriptor instead.
 func (*DatabaseSnapshotRef) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{126}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *DatabaseSnapshotRef) GetDatabaseId() string {
@@ -11025,7 +11946,7 @@ type DatabaseSnapshot struct {
 
 func (x *DatabaseSnapshot) Reset() {
 	*x = DatabaseSnapshot{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[127]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11037,7 +11958,7 @@ func (x *DatabaseSnapshot) String() string {
 func (*DatabaseSnapshot) ProtoMessage() {}
 
 func (x *DatabaseSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[127]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11050,7 +11971,7 @@ func (x *DatabaseSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseSnapshot.ProtoReflect.Descriptor instead.
 func (*DatabaseSnapshot) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{127}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *DatabaseSnapshot) GetDatabaseId() string {
@@ -11089,7 +12010,7 @@ type DeleteDatabaseSnapshotResponse struct {
 
 func (x *DeleteDatabaseSnapshotResponse) Reset() {
 	*x = DeleteDatabaseSnapshotResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[128]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11101,7 +12022,7 @@ func (x *DeleteDatabaseSnapshotResponse) String() string {
 func (*DeleteDatabaseSnapshotResponse) ProtoMessage() {}
 
 func (x *DeleteDatabaseSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[128]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11114,7 +12035,7 @@ func (x *DeleteDatabaseSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDatabaseSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDatabaseSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{128}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{139}
 }
 
 type SetDatabaseAlwaysOnRequest struct {
@@ -11127,7 +12048,7 @@ type SetDatabaseAlwaysOnRequest struct {
 
 func (x *SetDatabaseAlwaysOnRequest) Reset() {
 	*x = SetDatabaseAlwaysOnRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[129]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11139,7 +12060,7 @@ func (x *SetDatabaseAlwaysOnRequest) String() string {
 func (*SetDatabaseAlwaysOnRequest) ProtoMessage() {}
 
 func (x *SetDatabaseAlwaysOnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[129]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11152,7 +12073,7 @@ func (x *SetDatabaseAlwaysOnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDatabaseAlwaysOnRequest.ProtoReflect.Descriptor instead.
 func (*SetDatabaseAlwaysOnRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{129}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *SetDatabaseAlwaysOnRequest) GetDatabaseId() string {
@@ -11179,7 +12100,7 @@ type HoldDatabaseRequest struct {
 
 func (x *HoldDatabaseRequest) Reset() {
 	*x = HoldDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[130]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11191,7 +12112,7 @@ func (x *HoldDatabaseRequest) String() string {
 func (*HoldDatabaseRequest) ProtoMessage() {}
 
 func (x *HoldDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[130]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11204,7 +12125,7 @@ func (x *HoldDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HoldDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*HoldDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{130}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *HoldDatabaseRequest) GetDatabaseId() string {
@@ -11231,7 +12152,7 @@ type SetDatabaseComputeQuotaRequest struct {
 
 func (x *SetDatabaseComputeQuotaRequest) Reset() {
 	*x = SetDatabaseComputeQuotaRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[131]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11243,7 +12164,7 @@ func (x *SetDatabaseComputeQuotaRequest) String() string {
 func (*SetDatabaseComputeQuotaRequest) ProtoMessage() {}
 
 func (x *SetDatabaseComputeQuotaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[131]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11256,7 +12177,7 @@ func (x *SetDatabaseComputeQuotaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDatabaseComputeQuotaRequest.ProtoReflect.Descriptor instead.
 func (*SetDatabaseComputeQuotaRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{131}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *SetDatabaseComputeQuotaRequest) GetDatabaseId() string {
@@ -11286,7 +12207,7 @@ type DatabaseReplicaStatus struct {
 
 func (x *DatabaseReplicaStatus) Reset() {
 	*x = DatabaseReplicaStatus{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[132]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11298,7 +12219,7 @@ func (x *DatabaseReplicaStatus) String() string {
 func (*DatabaseReplicaStatus) ProtoMessage() {}
 
 func (x *DatabaseReplicaStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[132]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11311,7 +12232,7 @@ func (x *DatabaseReplicaStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseReplicaStatus.ProtoReflect.Descriptor instead.
 func (*DatabaseReplicaStatus) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{132}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *DatabaseReplicaStatus) GetAvailable() bool {
@@ -11410,7 +12331,7 @@ type DatabaseRuntime struct {
 
 func (x *DatabaseRuntime) Reset() {
 	*x = DatabaseRuntime{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[133]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11422,7 +12343,7 @@ func (x *DatabaseRuntime) String() string {
 func (*DatabaseRuntime) ProtoMessage() {}
 
 func (x *DatabaseRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[133]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11435,7 +12356,7 @@ func (x *DatabaseRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseRuntime.ProtoReflect.Descriptor instead.
 func (*DatabaseRuntime) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{133}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *DatabaseRuntime) GetDatabaseId() string {
@@ -11637,7 +12558,7 @@ type DatabaseMajorSpan struct {
 
 func (x *DatabaseMajorSpan) Reset() {
 	*x = DatabaseMajorSpan{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[134]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11649,7 +12570,7 @@ func (x *DatabaseMajorSpan) String() string {
 func (*DatabaseMajorSpan) ProtoMessage() {}
 
 func (x *DatabaseMajorSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[134]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11662,7 +12583,7 @@ func (x *DatabaseMajorSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseMajorSpan.ProtoReflect.Descriptor instead.
 func (*DatabaseMajorSpan) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{134}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *DatabaseMajorSpan) GetPostgresMajor() int32 {
@@ -11693,7 +12614,7 @@ type UpgradeDatabaseRequest struct {
 
 func (x *UpgradeDatabaseRequest) Reset() {
 	*x = UpgradeDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[135]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11705,7 +12626,7 @@ func (x *UpgradeDatabaseRequest) String() string {
 func (*UpgradeDatabaseRequest) ProtoMessage() {}
 
 func (x *UpgradeDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[135]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11718,7 +12639,7 @@ func (x *UpgradeDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpgradeDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*UpgradeDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{135}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *UpgradeDatabaseRequest) GetDatabaseId() string {
@@ -11764,7 +12685,7 @@ type DatabaseUpgrade struct {
 
 func (x *DatabaseUpgrade) Reset() {
 	*x = DatabaseUpgrade{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[136]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11776,7 +12697,7 @@ func (x *DatabaseUpgrade) String() string {
 func (*DatabaseUpgrade) ProtoMessage() {}
 
 func (x *DatabaseUpgrade) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[136]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11789,7 +12710,7 @@ func (x *DatabaseUpgrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseUpgrade.ProtoReflect.Descriptor instead.
 func (*DatabaseUpgrade) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{136}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *DatabaseUpgrade) GetOperationId() string {
@@ -11842,7 +12763,7 @@ type ImportDatabaseRequest struct {
 
 func (x *ImportDatabaseRequest) Reset() {
 	*x = ImportDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[137]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11854,7 +12775,7 @@ func (x *ImportDatabaseRequest) String() string {
 func (*ImportDatabaseRequest) ProtoMessage() {}
 
 func (x *ImportDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[137]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11867,7 +12788,7 @@ func (x *ImportDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*ImportDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{137}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *ImportDatabaseRequest) GetDatabaseId() string {
@@ -11951,7 +12872,7 @@ type DatabaseMigrationActivationRequest struct {
 
 func (x *DatabaseMigrationActivationRequest) Reset() {
 	*x = DatabaseMigrationActivationRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[138]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11963,7 +12884,7 @@ func (x *DatabaseMigrationActivationRequest) String() string {
 func (*DatabaseMigrationActivationRequest) ProtoMessage() {}
 
 func (x *DatabaseMigrationActivationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[138]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11976,7 +12897,7 @@ func (x *DatabaseMigrationActivationRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DatabaseMigrationActivationRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationActivationRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{138}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *DatabaseMigrationActivationRequest) GetDatabaseId() string {
@@ -12011,7 +12932,7 @@ type VerifyDatabaseMigrationRequest struct {
 
 func (x *VerifyDatabaseMigrationRequest) Reset() {
 	*x = VerifyDatabaseMigrationRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[139]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12023,7 +12944,7 @@ func (x *VerifyDatabaseMigrationRequest) String() string {
 func (*VerifyDatabaseMigrationRequest) ProtoMessage() {}
 
 func (x *VerifyDatabaseMigrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[139]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12036,7 +12957,7 @@ func (x *VerifyDatabaseMigrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyDatabaseMigrationRequest.ProtoReflect.Descriptor instead.
 func (*VerifyDatabaseMigrationRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{139}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *VerifyDatabaseMigrationRequest) GetSource() *ImportDatabaseRequest {
@@ -12070,7 +12991,7 @@ type CustomerDatabaseImportRequest struct {
 
 func (x *CustomerDatabaseImportRequest) Reset() {
 	*x = CustomerDatabaseImportRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[140]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12082,7 +13003,7 @@ func (x *CustomerDatabaseImportRequest) String() string {
 func (*CustomerDatabaseImportRequest) ProtoMessage() {}
 
 func (x *CustomerDatabaseImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[140]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12095,7 +13016,7 @@ func (x *CustomerDatabaseImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CustomerDatabaseImportRequest.ProtoReflect.Descriptor instead.
 func (*CustomerDatabaseImportRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{140}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *CustomerDatabaseImportRequest) GetSource() *ImportDatabaseRequest {
@@ -12135,7 +13056,7 @@ type DatabaseImportProgress struct {
 
 func (x *DatabaseImportProgress) Reset() {
 	*x = DatabaseImportProgress{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[141]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12147,7 +13068,7 @@ func (x *DatabaseImportProgress) String() string {
 func (*DatabaseImportProgress) ProtoMessage() {}
 
 func (x *DatabaseImportProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[141]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12160,7 +13081,7 @@ func (x *DatabaseImportProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportProgress.ProtoReflect.Descriptor instead.
 func (*DatabaseImportProgress) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{141}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *DatabaseImportProgress) GetState() string {
@@ -12237,7 +13158,7 @@ type AutoGrowDatabaseStorageRequest struct {
 
 func (x *AutoGrowDatabaseStorageRequest) Reset() {
 	*x = AutoGrowDatabaseStorageRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[142]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12249,7 +13170,7 @@ func (x *AutoGrowDatabaseStorageRequest) String() string {
 func (*AutoGrowDatabaseStorageRequest) ProtoMessage() {}
 
 func (x *AutoGrowDatabaseStorageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[142]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12262,7 +13183,7 @@ func (x *AutoGrowDatabaseStorageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoGrowDatabaseStorageRequest.ProtoReflect.Descriptor instead.
 func (*AutoGrowDatabaseStorageRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{142}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *AutoGrowDatabaseStorageRequest) GetDatabaseId() string {
@@ -12301,7 +13222,7 @@ type ResizeDatabaseRequest struct {
 
 func (x *ResizeDatabaseRequest) Reset() {
 	*x = ResizeDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[143]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12313,7 +13234,7 @@ func (x *ResizeDatabaseRequest) String() string {
 func (*ResizeDatabaseRequest) ProtoMessage() {}
 
 func (x *ResizeDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[143]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12326,7 +13247,7 @@ func (x *ResizeDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*ResizeDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{143}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *ResizeDatabaseRequest) GetDatabaseId() string {
@@ -12378,7 +13299,7 @@ type TouchDatabaseRequest struct {
 
 func (x *TouchDatabaseRequest) Reset() {
 	*x = TouchDatabaseRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[144]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12390,7 +13311,7 @@ func (x *TouchDatabaseRequest) String() string {
 func (*TouchDatabaseRequest) ProtoMessage() {}
 
 func (x *TouchDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[144]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12403,7 +13324,7 @@ func (x *TouchDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TouchDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*TouchDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{144}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *TouchDatabaseRequest) GetDatabaseId() string {
@@ -12428,7 +13349,7 @@ type TouchDatabaseResponse struct {
 
 func (x *TouchDatabaseResponse) Reset() {
 	*x = TouchDatabaseResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[145]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12440,7 +13361,7 @@ func (x *TouchDatabaseResponse) String() string {
 func (*TouchDatabaseResponse) ProtoMessage() {}
 
 func (x *TouchDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[145]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12453,7 +13374,7 @@ func (x *TouchDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TouchDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*TouchDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{145}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{156}
 }
 
 type DatabaseUsageRequest struct {
@@ -12467,7 +13388,7 @@ type DatabaseUsageRequest struct {
 
 func (x *DatabaseUsageRequest) Reset() {
 	*x = DatabaseUsageRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[146]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12479,7 +13400,7 @@ func (x *DatabaseUsageRequest) String() string {
 func (*DatabaseUsageRequest) ProtoMessage() {}
 
 func (x *DatabaseUsageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[146]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12492,7 +13413,7 @@ func (x *DatabaseUsageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseUsageRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseUsageRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{146}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *DatabaseUsageRequest) GetDatabaseId() string {
@@ -12529,7 +13450,7 @@ type DatabaseUsageResponse struct {
 
 func (x *DatabaseUsageResponse) Reset() {
 	*x = DatabaseUsageResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[147]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12541,7 +13462,7 @@ func (x *DatabaseUsageResponse) String() string {
 func (*DatabaseUsageResponse) ProtoMessage() {}
 
 func (x *DatabaseUsageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[147]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12554,7 +13475,7 @@ func (x *DatabaseUsageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseUsageResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseUsageResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{147}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *DatabaseUsageResponse) GetActiveSeconds() int64 {
@@ -12602,7 +13523,7 @@ type DatabaseAdminRequest struct {
 
 func (x *DatabaseAdminRequest) Reset() {
 	*x = DatabaseAdminRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[148]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12614,7 +13535,7 @@ func (x *DatabaseAdminRequest) String() string {
 func (*DatabaseAdminRequest) ProtoMessage() {}
 
 func (x *DatabaseAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[148]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12627,7 +13548,7 @@ func (x *DatabaseAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAdminRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseAdminRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{148}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *DatabaseAdminRequest) GetDatabaseId() string {
@@ -12654,7 +13575,7 @@ type DatabaseAdminResponse struct {
 
 func (x *DatabaseAdminResponse) Reset() {
 	*x = DatabaseAdminResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[149]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12666,7 +13587,7 @@ func (x *DatabaseAdminResponse) String() string {
 func (*DatabaseAdminResponse) ProtoMessage() {}
 
 func (x *DatabaseAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[149]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12679,7 +13600,7 @@ func (x *DatabaseAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAdminResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseAdminResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{149}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *DatabaseAdminResponse) GetErrorCode() string {
@@ -12704,7 +13625,7 @@ type DeleteDatabaseResponse struct {
 
 func (x *DeleteDatabaseResponse) Reset() {
 	*x = DeleteDatabaseResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[150]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12716,7 +13637,7 @@ func (x *DeleteDatabaseResponse) String() string {
 func (*DeleteDatabaseResponse) ProtoMessage() {}
 
 func (x *DeleteDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[150]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12729,7 +13650,7 @@ func (x *DeleteDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{150}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{161}
 }
 
 // Identity fence for a freshly observed first-attempt rehearsal lease.
@@ -12752,7 +13673,7 @@ type InterruptHostedTaskWorkerRequest struct {
 
 func (x *InterruptHostedTaskWorkerRequest) Reset() {
 	*x = InterruptHostedTaskWorkerRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[151]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12764,7 +13685,7 @@ func (x *InterruptHostedTaskWorkerRequest) String() string {
 func (*InterruptHostedTaskWorkerRequest) ProtoMessage() {}
 
 func (x *InterruptHostedTaskWorkerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[151]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12777,7 +13698,7 @@ func (x *InterruptHostedTaskWorkerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InterruptHostedTaskWorkerRequest.ProtoReflect.Descriptor instead.
 func (*InterruptHostedTaskWorkerRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{151}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *InterruptHostedTaskWorkerRequest) GetAccountId() string {
@@ -12860,7 +13781,7 @@ type InterruptHostedTaskWorkerResponse struct {
 
 func (x *InterruptHostedTaskWorkerResponse) Reset() {
 	*x = InterruptHostedTaskWorkerResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[152]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12872,7 +13793,7 @@ func (x *InterruptHostedTaskWorkerResponse) String() string {
 func (*InterruptHostedTaskWorkerResponse) ProtoMessage() {}
 
 func (x *InterruptHostedTaskWorkerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[152]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12885,7 +13806,7 @@ func (x *InterruptHostedTaskWorkerResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use InterruptHostedTaskWorkerResponse.ProtoReflect.Descriptor instead.
 func (*InterruptHostedTaskWorkerResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{152}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *InterruptHostedTaskWorkerResponse) GetInstanceId() string {
@@ -12915,7 +13836,7 @@ type CheckDatabaseRestoreRequest struct {
 
 func (x *CheckDatabaseRestoreRequest) Reset() {
 	*x = CheckDatabaseRestoreRequest{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[153]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12927,7 +13848,7 @@ func (x *CheckDatabaseRestoreRequest) String() string {
 func (*CheckDatabaseRestoreRequest) ProtoMessage() {}
 
 func (x *CheckDatabaseRestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[153]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12940,7 +13861,7 @@ func (x *CheckDatabaseRestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDatabaseRestoreRequest.ProtoReflect.Descriptor instead.
 func (*CheckDatabaseRestoreRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{153}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *CheckDatabaseRestoreRequest) GetDatabaseId() string {
@@ -12995,7 +13916,7 @@ type CheckDatabaseRestoreResponse struct {
 
 func (x *CheckDatabaseRestoreResponse) Reset() {
 	*x = CheckDatabaseRestoreResponse{}
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[154]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13007,7 +13928,7 @@ func (x *CheckDatabaseRestoreResponse) String() string {
 func (*CheckDatabaseRestoreResponse) ProtoMessage() {}
 
 func (x *CheckDatabaseRestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[154]
+	mi := &file_onebox_faas_schedd_v1_schedd_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13020,7 +13941,7 @@ func (x *CheckDatabaseRestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDatabaseRestoreResponse.ProtoReflect.Descriptor instead.
 func (*CheckDatabaseRestoreResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{154}
+	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *CheckDatabaseRestoreResponse) GetOutcome() string {
@@ -13365,11 +14286,13 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0eSandboxRunFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"V\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"\x90\x01\n" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
-	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xd1\x02\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\x12\x1b\n" +
+	"\tdisk_only\x18\x04 \x01(\bR\bdiskOnly\"\xd1\x02\n" +
 	"\x10SandboxRunResume\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13400,7 +14323,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xfe\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xdf\x0f\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -13450,7 +14373,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06docker\x18% \x01(\bR\x06docker\x12Q\n" +
 	"\rnamed_volumes\x18& \x03(\v2,.onebox.faas.schedd.v1.SandboxRunNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12#\n" +
-	"\rstatic_egress\x180 \x01(\tR\fstaticEgress\"\xcb\x01\n" +
+	"\rstatic_egress\x180 \x01(\tR\fstaticEgress\x12'\n" +
+	"\x0fprivate_domains\x182 \x03(\tR\x0eprivateDomains\x126\n" +
+	"\x17browser_signed_requests\x183 \x01(\bR\x15browserSignedRequests\"\xcb\x01\n" +
 	"\x15SandboxRunNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +
@@ -13608,7 +14533,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\",\n" +
 	"\x12SandboxRunEvacuate\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xd8\x02\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xb3\x03\n" +
 	"\x10SandboxRunForked\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13621,7 +14546,13 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\vhas_backing\x18\a \x01(\bR\n" +
 	"hasBacking\x12(\n" +
 	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\x12.\n" +
-	"\x13session_env_checked\x18\t \x01(\bR\x11sessionEnvChecked\"/\n" +
+	"\x13session_env_checked\x18\t \x01(\bR\x11sessionEnvChecked\x12Y\n" +
+	"\x0enamed_versions\x18\n" +
+	" \x03(\v22.onebox.faas.schedd.v1.SandboxRunForkVolumeVersionR\rnamedVersions\"Y\n" +
+	"\x1bSandboxRunForkVolumeVersion\x12\x1b\n" +
+	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x1d\n" +
+	"\n" +
+	"version_id\x18\x02 \x01(\tR\tversionId\"/\n" +
 	"\x15SandboxRunForkRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xcd\x02\n" +
 	"\x16SandboxRunVolumeBackup\x12\x1b\n" +
@@ -13645,7 +14576,36 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xd0\x02\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xa8\x02\n" +
+	"\x1eWriteSandboxVolumeFilesRequest\x12*\n" +
+	"\x11preferred_node_id\x18\x01 \x01(\tR\x0fpreferredNodeId\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x02 \x01(\tR\taccountId\x12\x1b\n" +
+	"\tvolume_id\x18\x03 \x01(\tR\bvolumeId\x12&\n" +
+	"\x0fbase_version_id\x18\x04 \x01(\tR\rbaseVersionId\x12\x1d\n" +
+	"\n" +
+	"version_id\x18\x05 \x01(\tR\tversionId\x12\x17\n" +
+	"\asize_gb\x18\x06 \x01(\x05R\x06sizeGb\x12>\n" +
+	"\x05files\x18\a \x03(\v2(.onebox.faas.schedd.v1.SandboxVolumeFileR\x05files\"\x8f\x01\n" +
+	"\x11SandboxVolumeFile\x12\x1b\n" +
+	"\tupload_id\x18\x01 \x01(\tR\buploadId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\rR\x04mode\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x04 \x01(\x03R\tsizeBytes\x12\x16\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\"\x86\x02\n" +
+	"\x1fWriteSandboxVolumeFilesResponse\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x16\n" +
+	"\x06stored\x18\x02 \x01(\bR\x06stored\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x12\x1f\n" +
+	"\vdata_chunks\x18\x04 \x01(\x05R\n" +
+	"dataChunks\x12%\n" +
+	"\x0euploaded_bytes\x18\x05 \x01(\x03R\ruploadedBytes\x12K\n" +
+	"\bfailures\x18\x06 \x03(\v2/.onebox.faas.schedd.v1.SandboxVolumeFileFailureR\bfailures\"Q\n" +
+	"\x18SandboxVolumeFileFailure\x12\x1b\n" +
+	"\tupload_id\x18\x01 \x01(\tR\buploadId\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xed\x02\n" +
 	"\x10SandboxRunPaused\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13658,7 +14618,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\vhas_backing\x18\a \x01(\bR\n" +
 	"hasBacking\x12(\n" +
 	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\x12$\n" +
-	"\x0edelta_base_key\x18\t \x01(\tR\fdeltaBaseKey\"0\n" +
+	"\x0edelta_base_key\x18\t \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tdisk_only\x18\n" +
+	" \x01(\bR\bdiskOnly\"0\n" +
 	"\x16SandboxRunPauseRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\\\n" +
 	"\x14SandboxRunWebDomains\x12D\n" +
@@ -13701,7 +14663,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06end_ms\x18\x03 \x01(\x03R\x05endMs\x12\x16\n" +
 	"\x06frames\x18\x04 \x01(\x05R\x06frames\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\x12\x1c\n" +
-	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\xdd\x01\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\x84\x02\n" +
 	"\x16SandboxRunPersistGrant\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -13711,7 +14673,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\x12%\n" +
+	"\x0eseal_recipient\x18\a \x01(\tR\rsealRecipient\"\x93\x02\n" +
 	"\x15SandboxRunPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -13722,21 +14685,32 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
 	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
-	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01\x12\x16\n" +
+	"\x06sealed\x18\b \x01(\bR\x06sealedB\x11\n" +
 	"\x0f_unpacked_bytes\"V\n" +
 	"\x19SandboxRunPersistRecorded\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1a\n" +
-	"\brecorded\x18\x02 \x01(\bR\brecorded\"\x9e\x02\n" +
+	"\brecorded\x18\x02 \x01(\bR\brecorded\"\xe8\x03\n" +
 	"\x0fAgentRunRequest\x12<\n" +
 	"\x05start\x18\x01 \x01(\v2$.onebox.faas.schedd.v1.AgentRunStartH\x00R\x05start\x12?\n" +
 	"\x06cancel\x18\x02 \x01(\v2%.onebox.faas.schedd.v1.AgentRunCancelH\x00R\x06cancel\x12B\n" +
 	"\aproceed\x18\x03 \x01(\v2&.onebox.faas.schedd.v1.AgentRunProceedH\x00R\aproceed\x12?\n" +
-	"\x06extend\x18\x04 \x01(\v2%.onebox.faas.schedd.v1.AgentRunExtendH\x00R\x06extendB\a\n" +
-	"\x05frame\"-\n" +
+	"\x06extend\x18\x04 \x01(\v2%.onebox.faas.schedd.v1.AgentRunExtendH\x00R\x06extend\x12?\n" +
+	"\x06detach\x18\x05 \x01(\v2%.onebox.faas.schedd.v1.AgentRunDetachH\x00R\x06detach\x12F\n" +
+	"\thand_over\x18\x06 \x01(\v2'.onebox.faas.schedd.v1.AgentRunHandOverH\x00R\bhandOver\x12?\n" +
+	"\x06attach\x18\a \x01(\v2%.onebox.faas.schedd.v1.AgentRunAttachH\x00R\x06attachB\a\n" +
+	"\x05frame\"\x10\n" +
+	"\x0eAgentRunDetach\"(\n" +
+	"\x10AgentRunHandOver\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\fR\x05state\"H\n" +
+	"\x0eAgentRunAttach\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1f\n" +
+	"\vlease_token\x18\x02 \x01(\tR\n" +
+	"leaseToken\"-\n" +
 	"\x0eAgentRunExtend\x12\x1b\n" +
 	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x11\n" +
-	"\x0fAgentRunProceed\"\xc0\x04\n" +
+	"\x0fAgentRunProceed\"\xfe\x04\n" +
 	"\rAgentRunStart\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -13755,21 +14729,28 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0fcontext_src_key\x18\r \x01(\tR\rcontextSrcKey\x12(\n" +
 	"\x10context_deps_key\x18\x0e \x01(\tR\x0econtextDepsKey\x12&\n" +
 	"\x0fcontext_pkg_key\x18\x0f \x01(\tR\rcontextPkgKey\x12\x1b\n" +
-	"\timage_key\x18\x10 \x01(\tR\bimageKey\"\x8d\x01\n" +
+	"\timage_key\x18\x10 \x01(\tR\bimageKey\x12\x18\n" +
+	"\aattempt\x18\x11 \x01(\x05R\aattempt\x12\"\n" +
+	"\ravoid_node_id\x18\x12 \x01(\tR\vavoidNodeId\"\x8d\x01\n" +
 	"\rAgentRunRelay\x12\x1f\n" +
 	"\vlease_token\x18\x01 \x01(\tR\n" +
 	"leaseToken\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x19\n" +
 	"\bagent_id\x18\x03 \x01(\tR\aagentId\x12#\n" +
 	"\ragent_version\x18\x04 \x01(\x05R\fagentVersion\"\x10\n" +
-	"\x0eAgentRunCancel\"\xda\x02\n" +
+	"\x0eAgentRunCancel\"\xe8\x03\n" +
 	"\rAgentRunEvent\x12?\n" +
 	"\x06placed\x18\x01 \x01(\v2%.onebox.faas.schedd.v1.AgentRunPlacedH\x00R\x06placed\x12?\n" +
 	"\x06booted\x18\x02 \x01(\v2%.onebox.faas.schedd.v1.AgentRunBootedH\x00R\x06booted\x12?\n" +
 	"\x06output\x18\x03 \x01(\v2%.onebox.faas.schedd.v1.AgentRunOutputH\x00R\x06output\x12?\n" +
 	"\x06result\x18\x04 \x01(\v2%.onebox.faas.schedd.v1.AgentRunResultH\x00R\x06result\x12<\n" +
-	"\x05usage\x18\x05 \x01(\v2$.onebox.faas.schedd.v1.AgentRunUsageH\x00R\x05usageB\a\n" +
-	"\x05frame\"E\n" +
+	"\x05usage\x18\x05 \x01(\v2$.onebox.faas.schedd.v1.AgentRunUsageH\x00R\x05usage\x12E\n" +
+	"\bdetached\x18\x06 \x01(\v2'.onebox.faas.schedd.v1.AgentRunDetachedH\x00R\bdetached\x12E\n" +
+	"\battached\x18\a \x01(\v2'.onebox.faas.schedd.v1.AgentRunAttachedH\x00R\battachedB\a\n" +
+	"\x05frame\"\x12\n" +
+	"\x10AgentRunDetached\"(\n" +
+	"\x10AgentRunAttached\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\fR\x05state\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xee\x02\n" +
@@ -13791,7 +14772,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +
 	"\x0eAgentRunResult\x12\x16\n" +
-	"\x06result\x18\x01 \x01(\fR\x06result\"\xa1\x03\n" +
+	"\x06result\x18\x01 \x01(\fR\x06result\"\xe2\x03\n" +
 	"\rAgentRunUsage\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\x05R\x06method\x12\x18\n" +
 	"\asamples\x18\x02 \x01(\x05R\asamples\x12)\n" +
@@ -13806,7 +14787,27 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tcold_boot\x18\n" +
 	" \x01(\bR\bcoldBoot\x12\x1b\n" +
 	"\tfrozen_ms\x18\v \x01(\x03R\bfrozenMs\x12\x14\n" +
-	"\x05final\x18\f \x01(\bR\x05final\"\x80\x02\n" +
+	"\x05final\x18\f \x01(\bR\x05final\x12?\n" +
+	"\areading\x18\r \x01(\v2%.onebox.faas.schedd.v1.SandboxReadingR\areading\"\x89\x04\n" +
+	"\x0eSandboxReading\x12*\n" +
+	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x129\n" +
+	"\n" +
+	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12\x1f\n" +
+	"\vcpu_percent\x18\x03 \x01(\x01R\n" +
+	"cpuPercent\x12(\n" +
+	"\x10cpu_peak_percent\x18\x04 \x01(\x01R\x0ecpuPeakPercent\x12\x14\n" +
+	"\x05vcpus\x18\x05 \x01(\x05R\x05vcpus\x12!\n" +
+	"\fmemory_bytes\x18\x06 \x01(\x03R\vmemoryBytes\x12,\n" +
+	"\x12memory_limit_bytes\x18\a \x01(\x03R\x10memoryLimitBytes\x12&\n" +
+	"\x0fdisk_used_bytes\x18\b \x01(\x03R\rdiskUsedBytes\x12(\n" +
+	"\x10disk_total_bytes\x18\t \x01(\x03R\x0ediskTotalBytes\x12%\n" +
+	"\x0ereceived_bytes\x18\n" +
+	" \x01(\x03R\rreceivedBytes\x12\x1d\n" +
+	"\n" +
+	"sent_bytes\x18\v \x01(\x03R\tsentBytes\x12\x1f\n" +
+	"\vcpu_missing\x18\f \x01(\bR\n" +
+	"cpuMissing\x12%\n" +
+	"\x0ememory_missing\x18\r \x01(\bR\rmemoryMissing\"\x80\x02\n" +
 	"\x1bReportMemoryPressureRequest\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12$\n" +
@@ -14186,7 +15187,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\n" +
 	"WakeMethod\x12\x12\n" +
 	"\x0eWAKE_COLD_BOOT\x10\x00\x12\x10\n" +
-	"\fWAKE_RESTORE\x10\x012\xd2:\n" +
+	"\fWAKE_RESTORE\x10\x012\xdd;\n" +
 	"\x06Schedd\x12O\n" +
 	"\x04Wake\x12\".onebox.faas.schedd.v1.WakeRequest\x1a#.onebox.faas.schedd.v1.WakeResponse\x12j\n" +
 	"\rAdmitInstance\x12+.onebox.faas.schedd.v1.AdmitInstanceRequest\x1a,.onebox.faas.schedd.v1.AdmitInstanceResponse\x12m\n" +
@@ -14206,7 +15207,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\bRunAgent\x12&.onebox.faas.schedd.v1.AgentRunRequest\x1a$.onebox.faas.schedd.v1.AgentRunEvent(\x010\x01\x12b\n" +
 	"\n" +
 	"RunSandbox\x12(.onebox.faas.schedd.v1.SandboxRunRequest\x1a&.onebox.faas.schedd.v1.SandboxRunEvent(\x010\x01\x12|\n" +
-	"\x13DeleteSandboxVolume\x121.onebox.faas.schedd.v1.DeleteSandboxVolumeRequest\x1a2.onebox.faas.schedd.v1.DeleteSandboxVolumeResponse\x12z\n" +
+	"\x13DeleteSandboxVolume\x121.onebox.faas.schedd.v1.DeleteSandboxVolumeRequest\x1a2.onebox.faas.schedd.v1.DeleteSandboxVolumeResponse\x12\x88\x01\n" +
+	"\x17WriteSandboxVolumeFiles\x125.onebox.faas.schedd.v1.WriteSandboxVolumeFilesRequest\x1a6.onebox.faas.schedd.v1.WriteSandboxVolumeFilesResponse\x12z\n" +
 	"\x14ReportMemoryPressure\x122.onebox.faas.schedd.v1.ReportMemoryPressureRequest\x1a..onebox.faas.schedd.v1.ReportMemoryPressureAck\x12q\n" +
 	"\x11ReportSlowRequest\x12/.onebox.faas.schedd.v1.ReportSlowRequestRequest\x1a+.onebox.faas.schedd.v1.ReportSlowRequestAck\x12l\n" +
 	"\x11ProvisionDatabase\x12/.onebox.faas.schedd.v1.ProvisionDatabaseRequest\x1a&.onebox.faas.schedd.v1.DatabaseRuntime\x12Z\n" +
@@ -14268,7 +15270,7 @@ func file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_schedd_v1_schedd_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_onebox_faas_schedd_v1_schedd_proto_msgTypes = make([]protoimpl.MessageInfo, 156)
+var file_onebox_faas_schedd_v1_schedd_proto_msgTypes = make([]protoimpl.MessageInfo, 167)
 var file_onebox_faas_schedd_v1_schedd_proto_goTypes = []any{
 	(WakeMethod)(0),                                // 0: onebox.faas.schedd.v1.WakeMethod
 	(*LivenessFailedReport)(nil),                   // 1: onebox.faas.schedd.v1.LivenessFailedReport
@@ -14332,171 +15334,182 @@ var file_onebox_faas_schedd_v1_schedd_proto_goTypes = []any{
 	(*SandboxRunReattach)(nil),                     // 59: onebox.faas.schedd.v1.SandboxRunReattach
 	(*SandboxRunEvacuate)(nil),                     // 60: onebox.faas.schedd.v1.SandboxRunEvacuate
 	(*SandboxRunForked)(nil),                       // 61: onebox.faas.schedd.v1.SandboxRunForked
-	(*SandboxRunForkRefused)(nil),                  // 62: onebox.faas.schedd.v1.SandboxRunForkRefused
-	(*SandboxRunVolumeBackup)(nil),                 // 63: onebox.faas.schedd.v1.SandboxRunVolumeBackup
-	(*DeleteSandboxVolumeRequest)(nil),             // 64: onebox.faas.schedd.v1.DeleteSandboxVolumeRequest
-	(*DeleteSandboxVolumeResponse)(nil),            // 65: onebox.faas.schedd.v1.DeleteSandboxVolumeResponse
-	(*SandboxRunPaused)(nil),                       // 66: onebox.faas.schedd.v1.SandboxRunPaused
-	(*SandboxRunPauseRefused)(nil),                 // 67: onebox.faas.schedd.v1.SandboxRunPauseRefused
-	(*SandboxRunWebDomains)(nil),                   // 68: onebox.faas.schedd.v1.SandboxRunWebDomains
-	(*SandboxRunWebDomain)(nil),                    // 69: onebox.faas.schedd.v1.SandboxRunWebDomain
-	(*SandboxRunActivity)(nil),                     // 70: onebox.faas.schedd.v1.SandboxRunActivity
-	(*SandboxRunFrozen)(nil),                       // 71: onebox.faas.schedd.v1.SandboxRunFrozen
-	(*SandboxRunFreezeRefused)(nil),                // 72: onebox.faas.schedd.v1.SandboxRunFreezeRefused
-	(*SandboxRunThawed)(nil),                       // 73: onebox.faas.schedd.v1.SandboxRunThawed
-	(*SandboxBrowserProfile)(nil),                  // 74: onebox.faas.schedd.v1.SandboxBrowserProfile
-	(*SandboxBrowserRecording)(nil),                // 75: onebox.faas.schedd.v1.SandboxBrowserRecording
-	(*SandboxRunPersistRequested)(nil),             // 76: onebox.faas.schedd.v1.SandboxRunPersistRequested
-	(*SandboxRecordingSegment)(nil),                // 77: onebox.faas.schedd.v1.SandboxRecordingSegment
-	(*SandboxRunPersistGrant)(nil),                 // 78: onebox.faas.schedd.v1.SandboxRunPersistGrant
-	(*SandboxRunPersistDone)(nil),                  // 79: onebox.faas.schedd.v1.SandboxRunPersistDone
-	(*SandboxRunPersistRecorded)(nil),              // 80: onebox.faas.schedd.v1.SandboxRunPersistRecorded
-	(*AgentRunRequest)(nil),                        // 81: onebox.faas.schedd.v1.AgentRunRequest
-	(*AgentRunExtend)(nil),                         // 82: onebox.faas.schedd.v1.AgentRunExtend
-	(*AgentRunProceed)(nil),                        // 83: onebox.faas.schedd.v1.AgentRunProceed
-	(*AgentRunStart)(nil),                          // 84: onebox.faas.schedd.v1.AgentRunStart
-	(*AgentRunRelay)(nil),                          // 85: onebox.faas.schedd.v1.AgentRunRelay
-	(*AgentRunCancel)(nil),                         // 86: onebox.faas.schedd.v1.AgentRunCancel
-	(*AgentRunEvent)(nil),                          // 87: onebox.faas.schedd.v1.AgentRunEvent
-	(*AgentRunPlaced)(nil),                         // 88: onebox.faas.schedd.v1.AgentRunPlaced
-	(*AgentRunBooted)(nil),                         // 89: onebox.faas.schedd.v1.AgentRunBooted
-	(*AgentRunOutput)(nil),                         // 90: onebox.faas.schedd.v1.AgentRunOutput
-	(*AgentRunResult)(nil),                         // 91: onebox.faas.schedd.v1.AgentRunResult
-	(*AgentRunUsage)(nil),                          // 92: onebox.faas.schedd.v1.AgentRunUsage
-	(*ReportMemoryPressureRequest)(nil),            // 93: onebox.faas.schedd.v1.ReportMemoryPressureRequest
-	(*ReportMemoryPressureAck)(nil),                // 94: onebox.faas.schedd.v1.ReportMemoryPressureAck
-	(*ReportSlowRequestRequest)(nil),               // 95: onebox.faas.schedd.v1.ReportSlowRequestRequest
-	(*ReportSlowRequestAck)(nil),                   // 96: onebox.faas.schedd.v1.ReportSlowRequestAck
-	(*ListDatabaseSessionsRequest)(nil),            // 97: onebox.faas.schedd.v1.ListDatabaseSessionsRequest
-	(*ListDatabaseSessionsResponse)(nil),           // 98: onebox.faas.schedd.v1.ListDatabaseSessionsResponse
-	(*CancelDatabaseQueryRequest)(nil),             // 99: onebox.faas.schedd.v1.CancelDatabaseQueryRequest
-	(*CancelDatabaseQueryResponse)(nil),            // 100: onebox.faas.schedd.v1.CancelDatabaseQueryResponse
-	(*DatabaseQueryTarget)(nil),                    // 101: onebox.faas.schedd.v1.DatabaseQueryTarget
-	(*DatabaseQueryControlResult)(nil),             // 102: onebox.faas.schedd.v1.DatabaseQueryControlResult
-	(*ExchangeDatabaseQueryControlsRequest)(nil),   // 103: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest
-	(*DatabaseQueryCommand)(nil),                   // 104: onebox.faas.schedd.v1.DatabaseQueryCommand
-	(*ExchangeDatabaseQueryControlsResponse)(nil),  // 105: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse
-	(*DatabasePooledError)(nil),                    // 106: onebox.faas.schedd.v1.DatabasePooledError
-	(*DatabaseErrorHistoryPolicy)(nil),             // 107: onebox.faas.schedd.v1.DatabaseErrorHistoryPolicy
-	(*ExchangeDatabaseErrorHistoryRequest)(nil),    // 108: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest
-	(*ExchangeDatabaseErrorHistoryResponse)(nil),   // 109: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse
-	(*DatabaseDiagnosticsRequest)(nil),             // 110: onebox.faas.schedd.v1.DatabaseDiagnosticsRequest
-	(*DatabaseDiagnosticsResponse)(nil),            // 111: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse
-	(*RequestDatabaseRestoreDrillRequest)(nil),     // 112: onebox.faas.schedd.v1.RequestDatabaseRestoreDrillRequest
-	(*GetDatabaseRestoreDrillRequest)(nil),         // 113: onebox.faas.schedd.v1.GetDatabaseRestoreDrillRequest
-	(*DatabaseRestoreDrill)(nil),                   // 114: onebox.faas.schedd.v1.DatabaseRestoreDrill
-	(*RequestDatabaseUpgradeRehearsalRequest)(nil), // 115: onebox.faas.schedd.v1.RequestDatabaseUpgradeRehearsalRequest
-	(*GetDatabaseUpgradeRehearsalRequest)(nil),     // 116: onebox.faas.schedd.v1.GetDatabaseUpgradeRehearsalRequest
-	(*DatabaseUpgradeRehearsal)(nil),               // 117: onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
-	(*DatabaseAutovacuumRequest)(nil),              // 118: onebox.faas.schedd.v1.DatabaseAutovacuumRequest
-	(*DatabaseAutovacuumResponse)(nil),             // 119: onebox.faas.schedd.v1.DatabaseAutovacuumResponse
-	(*DatabaseExtensionsRequest)(nil),              // 120: onebox.faas.schedd.v1.DatabaseExtensionsRequest
-	(*DatabaseExtensionsResponse)(nil),             // 121: onebox.faas.schedd.v1.DatabaseExtensionsResponse
-	(*DatabaseRef)(nil),                            // 122: onebox.faas.schedd.v1.DatabaseRef
-	(*ProvisionDatabaseRequest)(nil),               // 123: onebox.faas.schedd.v1.ProvisionDatabaseRequest
-	(*RestoreDatabaseRequest)(nil),                 // 124: onebox.faas.schedd.v1.RestoreDatabaseRequest
-	(*RestoreDatabaseFromRecoveryRequest)(nil),     // 125: onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest
-	(*CaptureDatabaseSnapshotRequest)(nil),         // 126: onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest
-	(*DatabaseSnapshotRef)(nil),                    // 127: onebox.faas.schedd.v1.DatabaseSnapshotRef
-	(*DatabaseSnapshot)(nil),                       // 128: onebox.faas.schedd.v1.DatabaseSnapshot
-	(*DeleteDatabaseSnapshotResponse)(nil),         // 129: onebox.faas.schedd.v1.DeleteDatabaseSnapshotResponse
-	(*SetDatabaseAlwaysOnRequest)(nil),             // 130: onebox.faas.schedd.v1.SetDatabaseAlwaysOnRequest
-	(*HoldDatabaseRequest)(nil),                    // 131: onebox.faas.schedd.v1.HoldDatabaseRequest
-	(*SetDatabaseComputeQuotaRequest)(nil),         // 132: onebox.faas.schedd.v1.SetDatabaseComputeQuotaRequest
-	(*DatabaseReplicaStatus)(nil),                  // 133: onebox.faas.schedd.v1.DatabaseReplicaStatus
-	(*DatabaseRuntime)(nil),                        // 134: onebox.faas.schedd.v1.DatabaseRuntime
-	(*DatabaseMajorSpan)(nil),                      // 135: onebox.faas.schedd.v1.DatabaseMajorSpan
-	(*UpgradeDatabaseRequest)(nil),                 // 136: onebox.faas.schedd.v1.UpgradeDatabaseRequest
-	(*DatabaseUpgrade)(nil),                        // 137: onebox.faas.schedd.v1.DatabaseUpgrade
-	(*ImportDatabaseRequest)(nil),                  // 138: onebox.faas.schedd.v1.ImportDatabaseRequest
-	(*DatabaseMigrationActivationRequest)(nil),     // 139: onebox.faas.schedd.v1.DatabaseMigrationActivationRequest
-	(*VerifyDatabaseMigrationRequest)(nil),         // 140: onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest
-	(*CustomerDatabaseImportRequest)(nil),          // 141: onebox.faas.schedd.v1.CustomerDatabaseImportRequest
-	(*DatabaseImportProgress)(nil),                 // 142: onebox.faas.schedd.v1.DatabaseImportProgress
-	(*AutoGrowDatabaseStorageRequest)(nil),         // 143: onebox.faas.schedd.v1.AutoGrowDatabaseStorageRequest
-	(*ResizeDatabaseRequest)(nil),                  // 144: onebox.faas.schedd.v1.ResizeDatabaseRequest
-	(*TouchDatabaseRequest)(nil),                   // 145: onebox.faas.schedd.v1.TouchDatabaseRequest
-	(*TouchDatabaseResponse)(nil),                  // 146: onebox.faas.schedd.v1.TouchDatabaseResponse
-	(*DatabaseUsageRequest)(nil),                   // 147: onebox.faas.schedd.v1.DatabaseUsageRequest
-	(*DatabaseUsageResponse)(nil),                  // 148: onebox.faas.schedd.v1.DatabaseUsageResponse
-	(*DatabaseAdminRequest)(nil),                   // 149: onebox.faas.schedd.v1.DatabaseAdminRequest
-	(*DatabaseAdminResponse)(nil),                  // 150: onebox.faas.schedd.v1.DatabaseAdminResponse
-	(*DeleteDatabaseResponse)(nil),                 // 151: onebox.faas.schedd.v1.DeleteDatabaseResponse
-	(*InterruptHostedTaskWorkerRequest)(nil),       // 152: onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest
-	(*InterruptHostedTaskWorkerResponse)(nil),      // 153: onebox.faas.schedd.v1.InterruptHostedTaskWorkerResponse
-	(*CheckDatabaseRestoreRequest)(nil),            // 154: onebox.faas.schedd.v1.CheckDatabaseRestoreRequest
-	(*CheckDatabaseRestoreResponse)(nil),           // 155: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse
-	nil,                                            // 156: onebox.faas.schedd.v1.SandboxRunExecAction.EnvEntry
-	(*structpb.Struct)(nil),                        // 157: google.protobuf.Struct
-	(*wrapperspb.Int64Value)(nil),                  // 158: google.protobuf.Int64Value
-	(*timestamppb.Timestamp)(nil),                  // 159: google.protobuf.Timestamp
-	(*wrapperspb.DoubleValue)(nil),                 // 160: google.protobuf.DoubleValue
-	(*v1.DatabaseSessionSample)(nil),               // 161: onebox.faas.vmmd.v1.DatabaseSessionSample
-	(*v1.DatabaseTableHealthOptions)(nil),          // 162: onebox.faas.vmmd.v1.DatabaseTableHealthOptions
-	(*v1.DatabaseActivitySample)(nil),              // 163: onebox.faas.vmmd.v1.DatabaseActivitySample
-	(*v1.DatabaseTableHealthSample)(nil),           // 164: onebox.faas.vmmd.v1.DatabaseTableHealthSample
-	(*v1.DatabaseAutovacuumSettings)(nil),          // 165: onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	(*v1.DatabaseExtensionCatalog)(nil),            // 166: onebox.faas.vmmd.v1.DatabaseExtensionCatalog
-	(*v1.DatabaseExtensionVersion)(nil),            // 167: onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	(*v1.DatabaseMigrationActivation)(nil),         // 168: onebox.faas.vmmd.v1.DatabaseMigrationActivation
-	(*v1.DatabaseExportRequest)(nil),               // 169: onebox.faas.vmmd.v1.DatabaseExportRequest
-	(*v1.DatabaseArchiveImportFrame)(nil),          // 170: onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
-	(*v1.DatabaseExportFrame)(nil),                 // 171: onebox.faas.vmmd.v1.DatabaseExportFrame
-	(*v1.DatabaseArchiveImportProgress)(nil),       // 172: onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
-	(*v1.DatabaseMigrationCheck)(nil),              // 173: onebox.faas.vmmd.v1.DatabaseMigrationCheck
-	(*v1.DatabaseMigrationProgress)(nil),           // 174: onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	(*SandboxRunForkVolumeVersion)(nil),            // 62: onebox.faas.schedd.v1.SandboxRunForkVolumeVersion
+	(*SandboxRunForkRefused)(nil),                  // 63: onebox.faas.schedd.v1.SandboxRunForkRefused
+	(*SandboxRunVolumeBackup)(nil),                 // 64: onebox.faas.schedd.v1.SandboxRunVolumeBackup
+	(*DeleteSandboxVolumeRequest)(nil),             // 65: onebox.faas.schedd.v1.DeleteSandboxVolumeRequest
+	(*DeleteSandboxVolumeResponse)(nil),            // 66: onebox.faas.schedd.v1.DeleteSandboxVolumeResponse
+	(*WriteSandboxVolumeFilesRequest)(nil),         // 67: onebox.faas.schedd.v1.WriteSandboxVolumeFilesRequest
+	(*SandboxVolumeFile)(nil),                      // 68: onebox.faas.schedd.v1.SandboxVolumeFile
+	(*WriteSandboxVolumeFilesResponse)(nil),        // 69: onebox.faas.schedd.v1.WriteSandboxVolumeFilesResponse
+	(*SandboxVolumeFileFailure)(nil),               // 70: onebox.faas.schedd.v1.SandboxVolumeFileFailure
+	(*SandboxRunPaused)(nil),                       // 71: onebox.faas.schedd.v1.SandboxRunPaused
+	(*SandboxRunPauseRefused)(nil),                 // 72: onebox.faas.schedd.v1.SandboxRunPauseRefused
+	(*SandboxRunWebDomains)(nil),                   // 73: onebox.faas.schedd.v1.SandboxRunWebDomains
+	(*SandboxRunWebDomain)(nil),                    // 74: onebox.faas.schedd.v1.SandboxRunWebDomain
+	(*SandboxRunActivity)(nil),                     // 75: onebox.faas.schedd.v1.SandboxRunActivity
+	(*SandboxRunFrozen)(nil),                       // 76: onebox.faas.schedd.v1.SandboxRunFrozen
+	(*SandboxRunFreezeRefused)(nil),                // 77: onebox.faas.schedd.v1.SandboxRunFreezeRefused
+	(*SandboxRunThawed)(nil),                       // 78: onebox.faas.schedd.v1.SandboxRunThawed
+	(*SandboxBrowserProfile)(nil),                  // 79: onebox.faas.schedd.v1.SandboxBrowserProfile
+	(*SandboxBrowserRecording)(nil),                // 80: onebox.faas.schedd.v1.SandboxBrowserRecording
+	(*SandboxRunPersistRequested)(nil),             // 81: onebox.faas.schedd.v1.SandboxRunPersistRequested
+	(*SandboxRecordingSegment)(nil),                // 82: onebox.faas.schedd.v1.SandboxRecordingSegment
+	(*SandboxRunPersistGrant)(nil),                 // 83: onebox.faas.schedd.v1.SandboxRunPersistGrant
+	(*SandboxRunPersistDone)(nil),                  // 84: onebox.faas.schedd.v1.SandboxRunPersistDone
+	(*SandboxRunPersistRecorded)(nil),              // 85: onebox.faas.schedd.v1.SandboxRunPersistRecorded
+	(*AgentRunRequest)(nil),                        // 86: onebox.faas.schedd.v1.AgentRunRequest
+	(*AgentRunDetach)(nil),                         // 87: onebox.faas.schedd.v1.AgentRunDetach
+	(*AgentRunHandOver)(nil),                       // 88: onebox.faas.schedd.v1.AgentRunHandOver
+	(*AgentRunAttach)(nil),                         // 89: onebox.faas.schedd.v1.AgentRunAttach
+	(*AgentRunExtend)(nil),                         // 90: onebox.faas.schedd.v1.AgentRunExtend
+	(*AgentRunProceed)(nil),                        // 91: onebox.faas.schedd.v1.AgentRunProceed
+	(*AgentRunStart)(nil),                          // 92: onebox.faas.schedd.v1.AgentRunStart
+	(*AgentRunRelay)(nil),                          // 93: onebox.faas.schedd.v1.AgentRunRelay
+	(*AgentRunCancel)(nil),                         // 94: onebox.faas.schedd.v1.AgentRunCancel
+	(*AgentRunEvent)(nil),                          // 95: onebox.faas.schedd.v1.AgentRunEvent
+	(*AgentRunDetached)(nil),                       // 96: onebox.faas.schedd.v1.AgentRunDetached
+	(*AgentRunAttached)(nil),                       // 97: onebox.faas.schedd.v1.AgentRunAttached
+	(*AgentRunPlaced)(nil),                         // 98: onebox.faas.schedd.v1.AgentRunPlaced
+	(*AgentRunBooted)(nil),                         // 99: onebox.faas.schedd.v1.AgentRunBooted
+	(*AgentRunOutput)(nil),                         // 100: onebox.faas.schedd.v1.AgentRunOutput
+	(*AgentRunResult)(nil),                         // 101: onebox.faas.schedd.v1.AgentRunResult
+	(*AgentRunUsage)(nil),                          // 102: onebox.faas.schedd.v1.AgentRunUsage
+	(*SandboxReading)(nil),                         // 103: onebox.faas.schedd.v1.SandboxReading
+	(*ReportMemoryPressureRequest)(nil),            // 104: onebox.faas.schedd.v1.ReportMemoryPressureRequest
+	(*ReportMemoryPressureAck)(nil),                // 105: onebox.faas.schedd.v1.ReportMemoryPressureAck
+	(*ReportSlowRequestRequest)(nil),               // 106: onebox.faas.schedd.v1.ReportSlowRequestRequest
+	(*ReportSlowRequestAck)(nil),                   // 107: onebox.faas.schedd.v1.ReportSlowRequestAck
+	(*ListDatabaseSessionsRequest)(nil),            // 108: onebox.faas.schedd.v1.ListDatabaseSessionsRequest
+	(*ListDatabaseSessionsResponse)(nil),           // 109: onebox.faas.schedd.v1.ListDatabaseSessionsResponse
+	(*CancelDatabaseQueryRequest)(nil),             // 110: onebox.faas.schedd.v1.CancelDatabaseQueryRequest
+	(*CancelDatabaseQueryResponse)(nil),            // 111: onebox.faas.schedd.v1.CancelDatabaseQueryResponse
+	(*DatabaseQueryTarget)(nil),                    // 112: onebox.faas.schedd.v1.DatabaseQueryTarget
+	(*DatabaseQueryControlResult)(nil),             // 113: onebox.faas.schedd.v1.DatabaseQueryControlResult
+	(*ExchangeDatabaseQueryControlsRequest)(nil),   // 114: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest
+	(*DatabaseQueryCommand)(nil),                   // 115: onebox.faas.schedd.v1.DatabaseQueryCommand
+	(*ExchangeDatabaseQueryControlsResponse)(nil),  // 116: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse
+	(*DatabasePooledError)(nil),                    // 117: onebox.faas.schedd.v1.DatabasePooledError
+	(*DatabaseErrorHistoryPolicy)(nil),             // 118: onebox.faas.schedd.v1.DatabaseErrorHistoryPolicy
+	(*ExchangeDatabaseErrorHistoryRequest)(nil),    // 119: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest
+	(*ExchangeDatabaseErrorHistoryResponse)(nil),   // 120: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse
+	(*DatabaseDiagnosticsRequest)(nil),             // 121: onebox.faas.schedd.v1.DatabaseDiagnosticsRequest
+	(*DatabaseDiagnosticsResponse)(nil),            // 122: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse
+	(*RequestDatabaseRestoreDrillRequest)(nil),     // 123: onebox.faas.schedd.v1.RequestDatabaseRestoreDrillRequest
+	(*GetDatabaseRestoreDrillRequest)(nil),         // 124: onebox.faas.schedd.v1.GetDatabaseRestoreDrillRequest
+	(*DatabaseRestoreDrill)(nil),                   // 125: onebox.faas.schedd.v1.DatabaseRestoreDrill
+	(*RequestDatabaseUpgradeRehearsalRequest)(nil), // 126: onebox.faas.schedd.v1.RequestDatabaseUpgradeRehearsalRequest
+	(*GetDatabaseUpgradeRehearsalRequest)(nil),     // 127: onebox.faas.schedd.v1.GetDatabaseUpgradeRehearsalRequest
+	(*DatabaseUpgradeRehearsal)(nil),               // 128: onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
+	(*DatabaseAutovacuumRequest)(nil),              // 129: onebox.faas.schedd.v1.DatabaseAutovacuumRequest
+	(*DatabaseAutovacuumResponse)(nil),             // 130: onebox.faas.schedd.v1.DatabaseAutovacuumResponse
+	(*DatabaseExtensionsRequest)(nil),              // 131: onebox.faas.schedd.v1.DatabaseExtensionsRequest
+	(*DatabaseExtensionsResponse)(nil),             // 132: onebox.faas.schedd.v1.DatabaseExtensionsResponse
+	(*DatabaseRef)(nil),                            // 133: onebox.faas.schedd.v1.DatabaseRef
+	(*ProvisionDatabaseRequest)(nil),               // 134: onebox.faas.schedd.v1.ProvisionDatabaseRequest
+	(*RestoreDatabaseRequest)(nil),                 // 135: onebox.faas.schedd.v1.RestoreDatabaseRequest
+	(*RestoreDatabaseFromRecoveryRequest)(nil),     // 136: onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest
+	(*CaptureDatabaseSnapshotRequest)(nil),         // 137: onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest
+	(*DatabaseSnapshotRef)(nil),                    // 138: onebox.faas.schedd.v1.DatabaseSnapshotRef
+	(*DatabaseSnapshot)(nil),                       // 139: onebox.faas.schedd.v1.DatabaseSnapshot
+	(*DeleteDatabaseSnapshotResponse)(nil),         // 140: onebox.faas.schedd.v1.DeleteDatabaseSnapshotResponse
+	(*SetDatabaseAlwaysOnRequest)(nil),             // 141: onebox.faas.schedd.v1.SetDatabaseAlwaysOnRequest
+	(*HoldDatabaseRequest)(nil),                    // 142: onebox.faas.schedd.v1.HoldDatabaseRequest
+	(*SetDatabaseComputeQuotaRequest)(nil),         // 143: onebox.faas.schedd.v1.SetDatabaseComputeQuotaRequest
+	(*DatabaseReplicaStatus)(nil),                  // 144: onebox.faas.schedd.v1.DatabaseReplicaStatus
+	(*DatabaseRuntime)(nil),                        // 145: onebox.faas.schedd.v1.DatabaseRuntime
+	(*DatabaseMajorSpan)(nil),                      // 146: onebox.faas.schedd.v1.DatabaseMajorSpan
+	(*UpgradeDatabaseRequest)(nil),                 // 147: onebox.faas.schedd.v1.UpgradeDatabaseRequest
+	(*DatabaseUpgrade)(nil),                        // 148: onebox.faas.schedd.v1.DatabaseUpgrade
+	(*ImportDatabaseRequest)(nil),                  // 149: onebox.faas.schedd.v1.ImportDatabaseRequest
+	(*DatabaseMigrationActivationRequest)(nil),     // 150: onebox.faas.schedd.v1.DatabaseMigrationActivationRequest
+	(*VerifyDatabaseMigrationRequest)(nil),         // 151: onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest
+	(*CustomerDatabaseImportRequest)(nil),          // 152: onebox.faas.schedd.v1.CustomerDatabaseImportRequest
+	(*DatabaseImportProgress)(nil),                 // 153: onebox.faas.schedd.v1.DatabaseImportProgress
+	(*AutoGrowDatabaseStorageRequest)(nil),         // 154: onebox.faas.schedd.v1.AutoGrowDatabaseStorageRequest
+	(*ResizeDatabaseRequest)(nil),                  // 155: onebox.faas.schedd.v1.ResizeDatabaseRequest
+	(*TouchDatabaseRequest)(nil),                   // 156: onebox.faas.schedd.v1.TouchDatabaseRequest
+	(*TouchDatabaseResponse)(nil),                  // 157: onebox.faas.schedd.v1.TouchDatabaseResponse
+	(*DatabaseUsageRequest)(nil),                   // 158: onebox.faas.schedd.v1.DatabaseUsageRequest
+	(*DatabaseUsageResponse)(nil),                  // 159: onebox.faas.schedd.v1.DatabaseUsageResponse
+	(*DatabaseAdminRequest)(nil),                   // 160: onebox.faas.schedd.v1.DatabaseAdminRequest
+	(*DatabaseAdminResponse)(nil),                  // 161: onebox.faas.schedd.v1.DatabaseAdminResponse
+	(*DeleteDatabaseResponse)(nil),                 // 162: onebox.faas.schedd.v1.DeleteDatabaseResponse
+	(*InterruptHostedTaskWorkerRequest)(nil),       // 163: onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest
+	(*InterruptHostedTaskWorkerResponse)(nil),      // 164: onebox.faas.schedd.v1.InterruptHostedTaskWorkerResponse
+	(*CheckDatabaseRestoreRequest)(nil),            // 165: onebox.faas.schedd.v1.CheckDatabaseRestoreRequest
+	(*CheckDatabaseRestoreResponse)(nil),           // 166: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse
+	nil,                                            // 167: onebox.faas.schedd.v1.SandboxRunExecAction.EnvEntry
+	(*structpb.Struct)(nil),                        // 168: google.protobuf.Struct
+	(*wrapperspb.Int64Value)(nil),                  // 169: google.protobuf.Int64Value
+	(*timestamppb.Timestamp)(nil),                  // 170: google.protobuf.Timestamp
+	(*wrapperspb.DoubleValue)(nil),                 // 171: google.protobuf.DoubleValue
+	(*v1.DatabaseSessionSample)(nil),               // 172: onebox.faas.vmmd.v1.DatabaseSessionSample
+	(*v1.DatabaseTableHealthOptions)(nil),          // 173: onebox.faas.vmmd.v1.DatabaseTableHealthOptions
+	(*v1.DatabaseActivitySample)(nil),              // 174: onebox.faas.vmmd.v1.DatabaseActivitySample
+	(*v1.DatabaseTableHealthSample)(nil),           // 175: onebox.faas.vmmd.v1.DatabaseTableHealthSample
+	(*v1.DatabaseAutovacuumSettings)(nil),          // 176: onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	(*v1.DatabaseExtensionCatalog)(nil),            // 177: onebox.faas.vmmd.v1.DatabaseExtensionCatalog
+	(*v1.DatabaseExtensionVersion)(nil),            // 178: onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	(*v1.DatabaseMigrationActivation)(nil),         // 179: onebox.faas.vmmd.v1.DatabaseMigrationActivation
+	(*v1.DatabaseExportRequest)(nil),               // 180: onebox.faas.vmmd.v1.DatabaseExportRequest
+	(*v1.DatabaseArchiveImportFrame)(nil),          // 181: onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
+	(*v1.DatabaseExportFrame)(nil),                 // 182: onebox.faas.vmmd.v1.DatabaseExportFrame
+	(*v1.DatabaseArchiveImportProgress)(nil),       // 183: onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
+	(*v1.DatabaseMigrationCheck)(nil),              // 184: onebox.faas.vmmd.v1.DatabaseMigrationCheck
+	(*v1.DatabaseMigrationProgress)(nil),           // 185: onebox.faas.vmmd.v1.DatabaseMigrationProgress
 }
 var file_onebox_faas_schedd_v1_schedd_proto_depIdxs = []int32{
 	0,   // 0: onebox.faas.schedd.v1.WakeResponse.method:type_name -> onebox.faas.schedd.v1.WakeMethod
-	157, // 1: onebox.faas.schedd.v1.WakeResponse.problem:type_name -> google.protobuf.Struct
+	168, // 1: onebox.faas.schedd.v1.WakeResponse.problem:type_name -> google.protobuf.Struct
 	6,   // 2: onebox.faas.schedd.v1.WakeResponse.identity:type_name -> onebox.faas.schedd.v1.PlatformIdentity
 	0,   // 3: onebox.faas.schedd.v1.AdmitInstanceResponse.method:type_name -> onebox.faas.schedd.v1.WakeMethod
-	157, // 4: onebox.faas.schedd.v1.AdmitInstanceResponse.problem:type_name -> google.protobuf.Struct
+	168, // 4: onebox.faas.schedd.v1.AdmitInstanceResponse.problem:type_name -> google.protobuf.Struct
 	6,   // 5: onebox.faas.schedd.v1.AdmitInstanceResponse.identity:type_name -> onebox.faas.schedd.v1.PlatformIdentity
 	10,  // 6: onebox.faas.schedd.v1.ReportActivityRequest.touches:type_name -> onebox.faas.schedd.v1.Touch
-	158, // 7: onebox.faas.schedd.v1.InstanceStatsRow.disk_used_bytes:type_name -> google.protobuf.Int64Value
-	158, // 8: onebox.faas.schedd.v1.InstanceStatsRow.disk_capacity_bytes:type_name -> google.protobuf.Int64Value
-	158, // 9: onebox.faas.schedd.v1.InstanceStatsRow.internal_tx_bytes:type_name -> google.protobuf.Int64Value
+	169, // 7: onebox.faas.schedd.v1.InstanceStatsRow.disk_used_bytes:type_name -> google.protobuf.Int64Value
+	169, // 8: onebox.faas.schedd.v1.InstanceStatsRow.disk_capacity_bytes:type_name -> google.protobuf.Int64Value
+	169, // 9: onebox.faas.schedd.v1.InstanceStatsRow.internal_tx_bytes:type_name -> google.protobuf.Int64Value
 	19,  // 10: onebox.faas.schedd.v1.ListInstanceStatsResponse.rows:type_name -> onebox.faas.schedd.v1.InstanceStatsRow
-	159, // 11: onebox.faas.schedd.v1.StreamAppLogsRequest.since_written_at:type_name -> google.protobuf.Timestamp
-	159, // 12: onebox.faas.schedd.v1.StreamAppLogsResponse.written_at:type_name -> google.protobuf.Timestamp
-	159, // 13: onebox.faas.schedd.v1.StreamAppLogsResponse.gap_to_written_at:type_name -> google.protobuf.Timestamp
-	159, // 14: onebox.faas.schedd.v1.StreamWarmHintsResponse.written_at:type_name -> google.protobuf.Timestamp
+	170, // 11: onebox.faas.schedd.v1.StreamAppLogsRequest.since_written_at:type_name -> google.protobuf.Timestamp
+	170, // 12: onebox.faas.schedd.v1.StreamAppLogsResponse.written_at:type_name -> google.protobuf.Timestamp
+	170, // 13: onebox.faas.schedd.v1.StreamAppLogsResponse.gap_to_written_at:type_name -> google.protobuf.Timestamp
+	170, // 14: onebox.faas.schedd.v1.StreamWarmHintsResponse.written_at:type_name -> google.protobuf.Timestamp
 	28,  // 15: onebox.faas.schedd.v1.CapacityReport.instances:type_name -> onebox.faas.schedd.v1.InstanceTelemetry
 	27,  // 16: onebox.faas.schedd.v1.CapacityReport.instance_inventory:type_name -> onebox.faas.schedd.v1.NodeInstanceInventory
-	158, // 17: onebox.faas.schedd.v1.CapacityReport.instance_bridge_resident_bytes:type_name -> google.protobuf.Int64Value
-	160, // 18: onebox.faas.schedd.v1.CapacityReport.tenant_cpu_pressure_some_avg10:type_name -> google.protobuf.DoubleValue
-	160, // 19: onebox.faas.schedd.v1.CapacityReport.host_cpu_busy_percent:type_name -> google.protobuf.DoubleValue
-	158, // 20: onebox.faas.schedd.v1.InstanceTelemetry.resident_bytes:type_name -> google.protobuf.Int64Value
-	160, // 21: onebox.faas.schedd.v1.InstanceTelemetry.cpu_pct:type_name -> google.protobuf.DoubleValue
-	160, // 22: onebox.faas.schedd.v1.InstanceTelemetry.cpu_seconds:type_name -> google.protobuf.DoubleValue
-	160, // 23: onebox.faas.schedd.v1.InstanceTelemetry.cpu_throttled_seconds:type_name -> google.protobuf.DoubleValue
-	159, // 24: onebox.faas.schedd.v1.InstanceTelemetry.last_request_at:type_name -> google.protobuf.Timestamp
-	158, // 25: onebox.faas.schedd.v1.InstanceTelemetry.net_tx_bytes:type_name -> google.protobuf.Int64Value
-	158, // 26: onebox.faas.schedd.v1.InstanceTelemetry.net_rx_bytes:type_name -> google.protobuf.Int64Value
-	158, // 27: onebox.faas.schedd.v1.InstanceTelemetry.request_count_total:type_name -> google.protobuf.Int64Value
-	158, // 28: onebox.faas.schedd.v1.InstanceTelemetry.disk_used_bytes:type_name -> google.protobuf.Int64Value
-	158, // 29: onebox.faas.schedd.v1.InstanceTelemetry.disk_capacity_bytes:type_name -> google.protobuf.Int64Value
+	169, // 17: onebox.faas.schedd.v1.CapacityReport.instance_bridge_resident_bytes:type_name -> google.protobuf.Int64Value
+	171, // 18: onebox.faas.schedd.v1.CapacityReport.tenant_cpu_pressure_some_avg10:type_name -> google.protobuf.DoubleValue
+	171, // 19: onebox.faas.schedd.v1.CapacityReport.host_cpu_busy_percent:type_name -> google.protobuf.DoubleValue
+	169, // 20: onebox.faas.schedd.v1.InstanceTelemetry.resident_bytes:type_name -> google.protobuf.Int64Value
+	171, // 21: onebox.faas.schedd.v1.InstanceTelemetry.cpu_pct:type_name -> google.protobuf.DoubleValue
+	171, // 22: onebox.faas.schedd.v1.InstanceTelemetry.cpu_seconds:type_name -> google.protobuf.DoubleValue
+	171, // 23: onebox.faas.schedd.v1.InstanceTelemetry.cpu_throttled_seconds:type_name -> google.protobuf.DoubleValue
+	170, // 24: onebox.faas.schedd.v1.InstanceTelemetry.last_request_at:type_name -> google.protobuf.Timestamp
+	169, // 25: onebox.faas.schedd.v1.InstanceTelemetry.net_tx_bytes:type_name -> google.protobuf.Int64Value
+	169, // 26: onebox.faas.schedd.v1.InstanceTelemetry.net_rx_bytes:type_name -> google.protobuf.Int64Value
+	169, // 27: onebox.faas.schedd.v1.InstanceTelemetry.request_count_total:type_name -> google.protobuf.Int64Value
+	169, // 28: onebox.faas.schedd.v1.InstanceTelemetry.disk_used_bytes:type_name -> google.protobuf.Int64Value
+	169, // 29: onebox.faas.schedd.v1.InstanceTelemetry.disk_capacity_bytes:type_name -> google.protobuf.Int64Value
 	34,  // 30: onebox.faas.schedd.v1.InstanceTelemetry.flow_summaries:type_name -> onebox.faas.schedd.v1.FlowSummary
-	158, // 31: onebox.faas.schedd.v1.InstanceTelemetry.egress_new_destinations_per_min:type_name -> google.protobuf.Int64Value
-	158, // 32: onebox.faas.schedd.v1.InstanceTelemetry.egress_flood_drops_per_min:type_name -> google.protobuf.Int64Value
-	159, // 33: onebox.faas.schedd.v1.InstanceTelemetry.quiet_paused_since:type_name -> google.protobuf.Timestamp
-	159, // 34: onebox.faas.schedd.v1.InstanceTelemetry.quiet_last_pause_started_at:type_name -> google.protobuf.Timestamp
-	159, // 35: onebox.faas.schedd.v1.InstanceTelemetry.quiet_last_pause_ended_at:type_name -> google.protobuf.Timestamp
-	158, // 36: onebox.faas.schedd.v1.InstanceTelemetry.quiet_paused_ns_total:type_name -> google.protobuf.Int64Value
-	158, // 37: onebox.faas.schedd.v1.InstanceTelemetry.internal_tx_bytes:type_name -> google.protobuf.Int64Value
-	158, // 38: onebox.faas.schedd.v1.InstanceTelemetry.open_inbound_conns:type_name -> google.protobuf.Int64Value
-	158, // 39: onebox.faas.schedd.v1.InstanceTelemetry.charge_bytes:type_name -> google.protobuf.Int64Value
+	169, // 31: onebox.faas.schedd.v1.InstanceTelemetry.egress_new_destinations_per_min:type_name -> google.protobuf.Int64Value
+	169, // 32: onebox.faas.schedd.v1.InstanceTelemetry.egress_flood_drops_per_min:type_name -> google.protobuf.Int64Value
+	170, // 33: onebox.faas.schedd.v1.InstanceTelemetry.quiet_paused_since:type_name -> google.protobuf.Timestamp
+	170, // 34: onebox.faas.schedd.v1.InstanceTelemetry.quiet_last_pause_started_at:type_name -> google.protobuf.Timestamp
+	170, // 35: onebox.faas.schedd.v1.InstanceTelemetry.quiet_last_pause_ended_at:type_name -> google.protobuf.Timestamp
+	169, // 36: onebox.faas.schedd.v1.InstanceTelemetry.quiet_paused_ns_total:type_name -> google.protobuf.Int64Value
+	169, // 37: onebox.faas.schedd.v1.InstanceTelemetry.internal_tx_bytes:type_name -> google.protobuf.Int64Value
+	169, // 38: onebox.faas.schedd.v1.InstanceTelemetry.open_inbound_conns:type_name -> google.protobuf.Int64Value
+	169, // 39: onebox.faas.schedd.v1.InstanceTelemetry.charge_bytes:type_name -> google.protobuf.Int64Value
 	0,   // 40: onebox.faas.schedd.v1.EnsureWakeResponse.method:type_name -> onebox.faas.schedd.v1.WakeMethod
-	157, // 41: onebox.faas.schedd.v1.EnsureWakeResponse.problem:type_name -> google.protobuf.Struct
+	168, // 41: onebox.faas.schedd.v1.EnsureWakeResponse.problem:type_name -> google.protobuf.Struct
 	9,   // 42: onebox.faas.schedd.v1.EnsureWakeResponse.additional_instances:type_name -> onebox.faas.schedd.v1.AdmitInstanceResponse
 	6,   // 43: onebox.faas.schedd.v1.EnsureWakeResponse.identity:type_name -> onebox.faas.schedd.v1.PlatformIdentity
 	44,  // 44: onebox.faas.schedd.v1.SandboxRunRequest.start:type_name -> onebox.faas.schedd.v1.SandboxRunStart
-	83,  // 45: onebox.faas.schedd.v1.SandboxRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
+	91,  // 45: onebox.faas.schedd.v1.SandboxRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
 	56,  // 46: onebox.faas.schedd.v1.SandboxRunRequest.freeze:type_name -> onebox.faas.schedd.v1.SandboxRunFreeze
 	57,  // 47: onebox.faas.schedd.v1.SandboxRunRequest.close:type_name -> onebox.faas.schedd.v1.SandboxRunClose
-	78,  // 48: onebox.faas.schedd.v1.SandboxRunRequest.persist_grant:type_name -> onebox.faas.schedd.v1.SandboxRunPersistGrant
-	80,  // 49: onebox.faas.schedd.v1.SandboxRunRequest.persist_recorded:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRecorded
+	83,  // 48: onebox.faas.schedd.v1.SandboxRunRequest.persist_grant:type_name -> onebox.faas.schedd.v1.SandboxRunPersistGrant
+	85,  // 49: onebox.faas.schedd.v1.SandboxRunRequest.persist_recorded:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRecorded
 	47,  // 50: onebox.faas.schedd.v1.SandboxRunRequest.action:type_name -> onebox.faas.schedd.v1.SandboxRunAction
 	40,  // 51: onebox.faas.schedd.v1.SandboxRunRequest.pause:type_name -> onebox.faas.schedd.v1.SandboxRunPause
 	39,  // 52: onebox.faas.schedd.v1.SandboxRunRequest.fork:type_name -> onebox.faas.schedd.v1.SandboxRunFork
@@ -14505,8 +15518,8 @@ var file_onebox_faas_schedd_v1_schedd_proto_depIdxs = []int32{
 	46,  // 55: onebox.faas.schedd.v1.SandboxRunStart.task:type_name -> onebox.faas.schedd.v1.SandboxRunTask
 	41,  // 56: onebox.faas.schedd.v1.SandboxRunStart.resume:type_name -> onebox.faas.schedd.v1.SandboxRunResume
 	59,  // 57: onebox.faas.schedd.v1.SandboxRunStart.reattach:type_name -> onebox.faas.schedd.v1.SandboxRunReattach
-	74,  // 58: onebox.faas.schedd.v1.SandboxRunStart.browser_profile:type_name -> onebox.faas.schedd.v1.SandboxBrowserProfile
-	75,  // 59: onebox.faas.schedd.v1.SandboxRunStart.browser_recording:type_name -> onebox.faas.schedd.v1.SandboxBrowserRecording
+	79,  // 58: onebox.faas.schedd.v1.SandboxRunStart.browser_profile:type_name -> onebox.faas.schedd.v1.SandboxBrowserProfile
+	80,  // 59: onebox.faas.schedd.v1.SandboxRunStart.browser_recording:type_name -> onebox.faas.schedd.v1.SandboxBrowserRecording
 	42,  // 60: onebox.faas.schedd.v1.SandboxRunStart.locale:type_name -> onebox.faas.schedd.v1.SandboxLocale
 	43,  // 61: onebox.faas.schedd.v1.SandboxRunStart.device:type_name -> onebox.faas.schedd.v1.SandboxDevice
 	45,  // 62: onebox.faas.schedd.v1.SandboxRunStart.named_volumes:type_name -> onebox.faas.schedd.v1.SandboxRunNamedVolume
@@ -14515,220 +15528,233 @@ var file_onebox_faas_schedd_v1_schedd_proto_depIdxs = []int32{
 	49,  // 65: onebox.faas.schedd.v1.SandboxRunAction.dialog:type_name -> onebox.faas.schedd.v1.SandboxRunDialogAnswer
 	48,  // 66: onebox.faas.schedd.v1.SandboxRunAction.storage_state:type_name -> onebox.faas.schedd.v1.SandboxRunStorageState
 	50,  // 67: onebox.faas.schedd.v1.SandboxRunAction.exec:type_name -> onebox.faas.schedd.v1.SandboxRunExecAction
-	156, // 68: onebox.faas.schedd.v1.SandboxRunExecAction.env:type_name -> onebox.faas.schedd.v1.SandboxRunExecAction.EnvEntry
+	167, // 68: onebox.faas.schedd.v1.SandboxRunExecAction.env:type_name -> onebox.faas.schedd.v1.SandboxRunExecAction.EnvEntry
 	53,  // 69: onebox.faas.schedd.v1.SandboxRunDesktopAction.steps:type_name -> onebox.faas.schedd.v1.SandboxRunDesktopStep
 	52,  // 70: onebox.faas.schedd.v1.SandboxRunDesktopStep.desktop:type_name -> onebox.faas.schedd.v1.SandboxRunDesktopAction
-	88,  // 71: onebox.faas.schedd.v1.SandboxRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
-	89,  // 72: onebox.faas.schedd.v1.SandboxRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
-	70,  // 73: onebox.faas.schedd.v1.SandboxRunEvent.activity:type_name -> onebox.faas.schedd.v1.SandboxRunActivity
-	71,  // 74: onebox.faas.schedd.v1.SandboxRunEvent.frozen:type_name -> onebox.faas.schedd.v1.SandboxRunFrozen
-	72,  // 75: onebox.faas.schedd.v1.SandboxRunEvent.freeze_refused:type_name -> onebox.faas.schedd.v1.SandboxRunFreezeRefused
-	73,  // 76: onebox.faas.schedd.v1.SandboxRunEvent.thawed:type_name -> onebox.faas.schedd.v1.SandboxRunThawed
-	76,  // 77: onebox.faas.schedd.v1.SandboxRunEvent.persist_requested:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRequested
-	79,  // 78: onebox.faas.schedd.v1.SandboxRunEvent.persist_done:type_name -> onebox.faas.schedd.v1.SandboxRunPersistDone
-	92,  // 79: onebox.faas.schedd.v1.SandboxRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
+	98,  // 71: onebox.faas.schedd.v1.SandboxRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
+	99,  // 72: onebox.faas.schedd.v1.SandboxRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
+	75,  // 73: onebox.faas.schedd.v1.SandboxRunEvent.activity:type_name -> onebox.faas.schedd.v1.SandboxRunActivity
+	76,  // 74: onebox.faas.schedd.v1.SandboxRunEvent.frozen:type_name -> onebox.faas.schedd.v1.SandboxRunFrozen
+	77,  // 75: onebox.faas.schedd.v1.SandboxRunEvent.freeze_refused:type_name -> onebox.faas.schedd.v1.SandboxRunFreezeRefused
+	78,  // 76: onebox.faas.schedd.v1.SandboxRunEvent.thawed:type_name -> onebox.faas.schedd.v1.SandboxRunThawed
+	81,  // 77: onebox.faas.schedd.v1.SandboxRunEvent.persist_requested:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRequested
+	84,  // 78: onebox.faas.schedd.v1.SandboxRunEvent.persist_done:type_name -> onebox.faas.schedd.v1.SandboxRunPersistDone
+	102, // 79: onebox.faas.schedd.v1.SandboxRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
 	55,  // 80: onebox.faas.schedd.v1.SandboxRunEvent.task_done:type_name -> onebox.faas.schedd.v1.SandboxRunTaskDone
 	54,  // 81: onebox.faas.schedd.v1.SandboxRunEvent.action_done:type_name -> onebox.faas.schedd.v1.SandboxRunActionDone
-	68,  // 82: onebox.faas.schedd.v1.SandboxRunEvent.web_domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomains
-	66,  // 83: onebox.faas.schedd.v1.SandboxRunEvent.paused:type_name -> onebox.faas.schedd.v1.SandboxRunPaused
-	67,  // 84: onebox.faas.schedd.v1.SandboxRunEvent.pause_refused:type_name -> onebox.faas.schedd.v1.SandboxRunPauseRefused
-	63,  // 85: onebox.faas.schedd.v1.SandboxRunEvent.volume_backup:type_name -> onebox.faas.schedd.v1.SandboxRunVolumeBackup
+	73,  // 82: onebox.faas.schedd.v1.SandboxRunEvent.web_domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomains
+	71,  // 83: onebox.faas.schedd.v1.SandboxRunEvent.paused:type_name -> onebox.faas.schedd.v1.SandboxRunPaused
+	72,  // 84: onebox.faas.schedd.v1.SandboxRunEvent.pause_refused:type_name -> onebox.faas.schedd.v1.SandboxRunPauseRefused
+	64,  // 85: onebox.faas.schedd.v1.SandboxRunEvent.volume_backup:type_name -> onebox.faas.schedd.v1.SandboxRunVolumeBackup
 	61,  // 86: onebox.faas.schedd.v1.SandboxRunEvent.forked:type_name -> onebox.faas.schedd.v1.SandboxRunForked
-	62,  // 87: onebox.faas.schedd.v1.SandboxRunEvent.fork_refused:type_name -> onebox.faas.schedd.v1.SandboxRunForkRefused
+	63,  // 87: onebox.faas.schedd.v1.SandboxRunEvent.fork_refused:type_name -> onebox.faas.schedd.v1.SandboxRunForkRefused
 	60,  // 88: onebox.faas.schedd.v1.SandboxRunEvent.evacuate:type_name -> onebox.faas.schedd.v1.SandboxRunEvacuate
 	38,  // 89: onebox.faas.schedd.v1.SandboxRunEvent.network_applied:type_name -> onebox.faas.schedd.v1.SandboxRunNetworkApplied
-	69,  // 90: onebox.faas.schedd.v1.SandboxRunWebDomains.domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomain
-	77,  // 91: onebox.faas.schedd.v1.SandboxRunPersistRequested.segment:type_name -> onebox.faas.schedd.v1.SandboxRecordingSegment
-	84,  // 92: onebox.faas.schedd.v1.AgentRunRequest.start:type_name -> onebox.faas.schedd.v1.AgentRunStart
-	86,  // 93: onebox.faas.schedd.v1.AgentRunRequest.cancel:type_name -> onebox.faas.schedd.v1.AgentRunCancel
-	83,  // 94: onebox.faas.schedd.v1.AgentRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
-	82,  // 95: onebox.faas.schedd.v1.AgentRunRequest.extend:type_name -> onebox.faas.schedd.v1.AgentRunExtend
-	85,  // 96: onebox.faas.schedd.v1.AgentRunStart.relay:type_name -> onebox.faas.schedd.v1.AgentRunRelay
-	88,  // 97: onebox.faas.schedd.v1.AgentRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
-	89,  // 98: onebox.faas.schedd.v1.AgentRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
-	90,  // 99: onebox.faas.schedd.v1.AgentRunEvent.output:type_name -> onebox.faas.schedd.v1.AgentRunOutput
-	91,  // 100: onebox.faas.schedd.v1.AgentRunEvent.result:type_name -> onebox.faas.schedd.v1.AgentRunResult
-	92,  // 101: onebox.faas.schedd.v1.AgentRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
-	161, // 102: onebox.faas.schedd.v1.ListDatabaseSessionsResponse.sample:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample
-	101, // 103: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.active:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
-	102, // 104: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.results:type_name -> onebox.faas.schedd.v1.DatabaseQueryControlResult
-	101, // 105: onebox.faas.schedd.v1.DatabaseQueryCommand.target:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
-	159, // 106: onebox.faas.schedd.v1.DatabaseQueryCommand.expires_at:type_name -> google.protobuf.Timestamp
-	104, // 107: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse.cancel:type_name -> onebox.faas.schedd.v1.DatabaseQueryCommand
-	159, // 108: onebox.faas.schedd.v1.DatabasePooledError.observed_at:type_name -> google.protobuf.Timestamp
-	106, // 109: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest.events:type_name -> onebox.faas.schedd.v1.DatabasePooledError
-	107, // 110: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse.policies:type_name -> onebox.faas.schedd.v1.DatabaseErrorHistoryPolicy
-	162, // 111: onebox.faas.schedd.v1.DatabaseDiagnosticsRequest.table_health_options:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthOptions
-	163, // 112: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.activity:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample
-	164, // 113: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.table_health:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample
-	159, // 114: onebox.faas.schedd.v1.DatabaseRestoreDrill.started_at:type_name -> google.protobuf.Timestamp
-	159, // 115: onebox.faas.schedd.v1.DatabaseRestoreDrill.target_at:type_name -> google.protobuf.Timestamp
-	159, // 116: onebox.faas.schedd.v1.DatabaseRestoreDrill.finished_at:type_name -> google.protobuf.Timestamp
-	159, // 117: onebox.faas.schedd.v1.DatabaseRestoreDrill.recovered_to:type_name -> google.protobuf.Timestamp
-	114, // 118: onebox.faas.schedd.v1.DatabaseUpgradeRehearsal.drill:type_name -> onebox.faas.schedd.v1.DatabaseRestoreDrill
-	165, // 119: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	165, // 120: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.replica_effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	166, // 121: onebox.faas.schedd.v1.DatabaseExtensionsResponse.catalog:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionCatalog
-	167, // 122: onebox.faas.schedd.v1.DatabaseExtensionsResponse.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	123, // 123: onebox.faas.schedd.v1.RestoreDatabaseRequest.database:type_name -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
-	159, // 124: onebox.faas.schedd.v1.RestoreDatabaseRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	124, // 125: onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest.restore:type_name -> onebox.faas.schedd.v1.RestoreDatabaseRequest
-	159, // 126: onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	159, // 127: onebox.faas.schedd.v1.DatabaseSnapshot.point_in_time:type_name -> google.protobuf.Timestamp
-	159, // 128: onebox.faas.schedd.v1.DatabaseSnapshot.created_at:type_name -> google.protobuf.Timestamp
-	159, // 129: onebox.faas.schedd.v1.DatabaseReplicaStatus.observed_at:type_name -> google.protobuf.Timestamp
-	159, // 130: onebox.faas.schedd.v1.DatabaseRuntime.restore_target:type_name -> google.protobuf.Timestamp
-	159, // 131: onebox.faas.schedd.v1.DatabaseRuntime.restore_recovered_to:type_name -> google.protobuf.Timestamp
-	159, // 132: onebox.faas.schedd.v1.DatabaseRuntime.created_at:type_name -> google.protobuf.Timestamp
-	137, // 133: onebox.faas.schedd.v1.DatabaseRuntime.upgrade:type_name -> onebox.faas.schedd.v1.DatabaseUpgrade
-	135, // 134: onebox.faas.schedd.v1.DatabaseRuntime.major_history:type_name -> onebox.faas.schedd.v1.DatabaseMajorSpan
-	159, // 135: onebox.faas.schedd.v1.DatabaseMajorSpan.until:type_name -> google.protobuf.Timestamp
-	168, // 136: onebox.faas.schedd.v1.DatabaseMigrationActivationRequest.activation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationActivation
-	138, // 137: onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	138, // 138: onebox.faas.schedd.v1.CustomerDatabaseImportRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	159, // 139: onebox.faas.schedd.v1.DatabaseImportProgress.started_at:type_name -> google.protobuf.Timestamp
-	159, // 140: onebox.faas.schedd.v1.DatabaseImportProgress.finished_at:type_name -> google.protobuf.Timestamp
-	167, // 141: onebox.faas.schedd.v1.DatabaseImportProgress.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	159, // 142: onebox.faas.schedd.v1.DatabaseUsageRequest.from:type_name -> google.protobuf.Timestamp
-	159, // 143: onebox.faas.schedd.v1.DatabaseUsageRequest.to:type_name -> google.protobuf.Timestamp
-	159, // 144: onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest.observed_at:type_name -> google.protobuf.Timestamp
-	159, // 145: onebox.faas.schedd.v1.CheckDatabaseRestoreRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	159, // 146: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.backup_completed_at:type_name -> google.protobuf.Timestamp
-	159, // 147: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.wal_stop_at:type_name -> google.protobuf.Timestamp
-	159, // 148: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.recovery_point:type_name -> google.protobuf.Timestamp
-	5,   // 149: onebox.faas.schedd.v1.Schedd.Wake:input_type -> onebox.faas.schedd.v1.WakeRequest
-	8,   // 150: onebox.faas.schedd.v1.Schedd.AdmitInstance:input_type -> onebox.faas.schedd.v1.AdmitInstanceRequest
-	11,  // 151: onebox.faas.schedd.v1.Schedd.ReportActivity:input_type -> onebox.faas.schedd.v1.ReportActivityRequest
-	32,  // 152: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:input_type -> onebox.faas.schedd.v1.FrameworkReadyReport
-	13,  // 153: onebox.faas.schedd.v1.Schedd.ParkInstance:input_type -> onebox.faas.schedd.v1.ParkInstanceRequest
-	15,  // 154: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:input_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeRequest
-	17,  // 155: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:input_type -> onebox.faas.schedd.v1.ForceRestartInstanceRequest
-	20,  // 156: onebox.faas.schedd.v1.Schedd.ListInstanceStats:input_type -> onebox.faas.schedd.v1.ListInstanceStatsRequest
-	22,  // 157: onebox.faas.schedd.v1.Schedd.StreamAppLogs:input_type -> onebox.faas.schedd.v1.StreamAppLogsRequest
-	24,  // 158: onebox.faas.schedd.v1.Schedd.StreamWarmHints:input_type -> onebox.faas.schedd.v1.StreamWarmHintsRequest
-	26,  // 159: onebox.faas.schedd.v1.Schedd.ReportCapacity:input_type -> onebox.faas.schedd.v1.CapacityReport
-	1,   // 160: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:input_type -> onebox.faas.schedd.v1.LivenessFailedReport
-	30,  // 161: onebox.faas.schedd.v1.Schedd.EnsureWake:input_type -> onebox.faas.schedd.v1.EnsureWakeRequest
-	3,   // 162: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:input_type -> onebox.faas.schedd.v1.ReportWorkloadOOMRequest
-	81,  // 163: onebox.faas.schedd.v1.Schedd.RunAgent:input_type -> onebox.faas.schedd.v1.AgentRunRequest
-	35,  // 164: onebox.faas.schedd.v1.Schedd.RunSandbox:input_type -> onebox.faas.schedd.v1.SandboxRunRequest
-	64,  // 165: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:input_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeRequest
-	93,  // 166: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:input_type -> onebox.faas.schedd.v1.ReportMemoryPressureRequest
-	95,  // 167: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:input_type -> onebox.faas.schedd.v1.ReportSlowRequestRequest
-	123, // 168: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:input_type -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
-	122, // 169: onebox.faas.schedd.v1.Schedd.WakeDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	122, // 170: onebox.faas.schedd.v1.Schedd.ParkDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	145, // 171: onebox.faas.schedd.v1.Schedd.TouchDatabase:input_type -> onebox.faas.schedd.v1.TouchDatabaseRequest
-	149, // 172: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:input_type -> onebox.faas.schedd.v1.DatabaseAdminRequest
-	122, // 173: onebox.faas.schedd.v1.Schedd.DeleteDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	122, // 174: onebox.faas.schedd.v1.Schedd.GetDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	122, // 175: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	110, // 176: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:input_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsRequest
-	120, // 177: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:input_type -> onebox.faas.schedd.v1.DatabaseExtensionsRequest
-	118, // 178: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:input_type -> onebox.faas.schedd.v1.DatabaseAutovacuumRequest
-	112, // 179: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.RequestDatabaseRestoreDrillRequest
-	113, // 180: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.GetDatabaseRestoreDrillRequest
-	115, // 181: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.RequestDatabaseUpgradeRehearsalRequest
-	116, // 182: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.GetDatabaseUpgradeRehearsalRequest
-	97,  // 183: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:input_type -> onebox.faas.schedd.v1.ListDatabaseSessionsRequest
-	99,  // 184: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:input_type -> onebox.faas.schedd.v1.CancelDatabaseQueryRequest
-	103, // 185: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest
-	108, // 186: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest
-	169, // 187: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:input_type -> onebox.faas.vmmd.v1.DatabaseExportRequest
-	170, // 188: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
-	154, // 189: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:input_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreRequest
-	130, // 190: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:input_type -> onebox.faas.schedd.v1.SetDatabaseAlwaysOnRequest
-	124, // 191: onebox.faas.schedd.v1.Schedd.RestoreDatabase:input_type -> onebox.faas.schedd.v1.RestoreDatabaseRequest
-	125, // 192: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:input_type -> onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest
-	147, // 193: onebox.faas.schedd.v1.Schedd.DatabaseUsage:input_type -> onebox.faas.schedd.v1.DatabaseUsageRequest
-	144, // 194: onebox.faas.schedd.v1.Schedd.ResizeDatabase:input_type -> onebox.faas.schedd.v1.ResizeDatabaseRequest
-	143, // 195: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:input_type -> onebox.faas.schedd.v1.AutoGrowDatabaseStorageRequest
-	136, // 196: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:input_type -> onebox.faas.schedd.v1.UpgradeDatabaseRequest
-	138, // 197: onebox.faas.schedd.v1.Schedd.ImportDatabase:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	141, // 198: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:input_type -> onebox.faas.schedd.v1.CustomerDatabaseImportRequest
-	138, // 199: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	138, // 200: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	139, // 201: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:input_type -> onebox.faas.schedd.v1.DatabaseMigrationActivationRequest
-	140, // 202: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:input_type -> onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest
-	138, // 203: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	138, // 204: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	122, // 205: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	122, // 206: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	126, // 207: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest
-	127, // 208: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
-	127, // 209: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
-	131, // 210: onebox.faas.schedd.v1.Schedd.HoldDatabase:input_type -> onebox.faas.schedd.v1.HoldDatabaseRequest
-	132, // 211: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:input_type -> onebox.faas.schedd.v1.SetDatabaseComputeQuotaRequest
-	152, // 212: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:input_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest
-	7,   // 213: onebox.faas.schedd.v1.Schedd.Wake:output_type -> onebox.faas.schedd.v1.WakeResponse
-	9,   // 214: onebox.faas.schedd.v1.Schedd.AdmitInstance:output_type -> onebox.faas.schedd.v1.AdmitInstanceResponse
-	12,  // 215: onebox.faas.schedd.v1.Schedd.ReportActivity:output_type -> onebox.faas.schedd.v1.ReportActivityResponse
-	33,  // 216: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:output_type -> onebox.faas.schedd.v1.FrameworkReadyAck
-	14,  // 217: onebox.faas.schedd.v1.Schedd.ParkInstance:output_type -> onebox.faas.schedd.v1.ParkInstanceResponse
-	16,  // 218: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:output_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeResponse
-	18,  // 219: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:output_type -> onebox.faas.schedd.v1.ForceRestartInstanceResponse
-	21,  // 220: onebox.faas.schedd.v1.Schedd.ListInstanceStats:output_type -> onebox.faas.schedd.v1.ListInstanceStatsResponse
-	23,  // 221: onebox.faas.schedd.v1.Schedd.StreamAppLogs:output_type -> onebox.faas.schedd.v1.StreamAppLogsResponse
-	25,  // 222: onebox.faas.schedd.v1.Schedd.StreamWarmHints:output_type -> onebox.faas.schedd.v1.StreamWarmHintsResponse
-	29,  // 223: onebox.faas.schedd.v1.Schedd.ReportCapacity:output_type -> onebox.faas.schedd.v1.ReportCapacityAck
-	2,   // 224: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:output_type -> onebox.faas.schedd.v1.LivenessFailedAck
-	31,  // 225: onebox.faas.schedd.v1.Schedd.EnsureWake:output_type -> onebox.faas.schedd.v1.EnsureWakeResponse
-	4,   // 226: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:output_type -> onebox.faas.schedd.v1.ReportWorkloadOOMAck
-	87,  // 227: onebox.faas.schedd.v1.Schedd.RunAgent:output_type -> onebox.faas.schedd.v1.AgentRunEvent
-	58,  // 228: onebox.faas.schedd.v1.Schedd.RunSandbox:output_type -> onebox.faas.schedd.v1.SandboxRunEvent
-	65,  // 229: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:output_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeResponse
-	94,  // 230: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:output_type -> onebox.faas.schedd.v1.ReportMemoryPressureAck
-	96,  // 231: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:output_type -> onebox.faas.schedd.v1.ReportSlowRequestAck
-	134, // 232: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 233: onebox.faas.schedd.v1.Schedd.WakeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 234: onebox.faas.schedd.v1.Schedd.ParkDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	146, // 235: onebox.faas.schedd.v1.Schedd.TouchDatabase:output_type -> onebox.faas.schedd.v1.TouchDatabaseResponse
-	150, // 236: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:output_type -> onebox.faas.schedd.v1.DatabaseAdminResponse
-	151, // 237: onebox.faas.schedd.v1.Schedd.DeleteDatabase:output_type -> onebox.faas.schedd.v1.DeleteDatabaseResponse
-	134, // 238: onebox.faas.schedd.v1.Schedd.GetDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	133, // 239: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:output_type -> onebox.faas.schedd.v1.DatabaseReplicaStatus
-	111, // 240: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:output_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsResponse
-	121, // 241: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:output_type -> onebox.faas.schedd.v1.DatabaseExtensionsResponse
-	119, // 242: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:output_type -> onebox.faas.schedd.v1.DatabaseAutovacuumResponse
-	114, // 243: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
-	114, // 244: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
-	117, // 245: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
-	117, // 246: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
-	98,  // 247: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:output_type -> onebox.faas.schedd.v1.ListDatabaseSessionsResponse
-	100, // 248: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:output_type -> onebox.faas.schedd.v1.CancelDatabaseQueryResponse
-	105, // 249: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse
-	109, // 250: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse
-	171, // 251: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:output_type -> onebox.faas.vmmd.v1.DatabaseExportFrame
-	172, // 252: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
-	155, // 253: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:output_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreResponse
-	134, // 254: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 255: onebox.faas.schedd.v1.Schedd.RestoreDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 256: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	148, // 257: onebox.faas.schedd.v1.Schedd.DatabaseUsage:output_type -> onebox.faas.schedd.v1.DatabaseUsageResponse
-	134, // 258: onebox.faas.schedd.v1.Schedd.ResizeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 259: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 260: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	142, // 261: onebox.faas.schedd.v1.Schedd.ImportDatabase:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
-	142, // 262: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
-	173, // 263: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationCheck
-	174, // 264: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	122, // 265: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:output_type -> onebox.faas.schedd.v1.DatabaseRef
-	174, // 266: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	174, // 267: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	174, // 268: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	174, // 269: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	142, // 270: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
-	128, // 271: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
-	128, // 272: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
-	129, // 273: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DeleteDatabaseSnapshotResponse
-	134, // 274: onebox.faas.schedd.v1.Schedd.HoldDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	134, // 275: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	153, // 276: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:output_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerResponse
-	213, // [213:277] is the sub-list for method output_type
-	149, // [149:213] is the sub-list for method input_type
-	149, // [149:149] is the sub-list for extension type_name
-	149, // [149:149] is the sub-list for extension extendee
-	0,   // [0:149] is the sub-list for field type_name
+	62,  // 90: onebox.faas.schedd.v1.SandboxRunForked.named_versions:type_name -> onebox.faas.schedd.v1.SandboxRunForkVolumeVersion
+	68,  // 91: onebox.faas.schedd.v1.WriteSandboxVolumeFilesRequest.files:type_name -> onebox.faas.schedd.v1.SandboxVolumeFile
+	70,  // 92: onebox.faas.schedd.v1.WriteSandboxVolumeFilesResponse.failures:type_name -> onebox.faas.schedd.v1.SandboxVolumeFileFailure
+	74,  // 93: onebox.faas.schedd.v1.SandboxRunWebDomains.domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomain
+	82,  // 94: onebox.faas.schedd.v1.SandboxRunPersistRequested.segment:type_name -> onebox.faas.schedd.v1.SandboxRecordingSegment
+	92,  // 95: onebox.faas.schedd.v1.AgentRunRequest.start:type_name -> onebox.faas.schedd.v1.AgentRunStart
+	94,  // 96: onebox.faas.schedd.v1.AgentRunRequest.cancel:type_name -> onebox.faas.schedd.v1.AgentRunCancel
+	91,  // 97: onebox.faas.schedd.v1.AgentRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
+	90,  // 98: onebox.faas.schedd.v1.AgentRunRequest.extend:type_name -> onebox.faas.schedd.v1.AgentRunExtend
+	87,  // 99: onebox.faas.schedd.v1.AgentRunRequest.detach:type_name -> onebox.faas.schedd.v1.AgentRunDetach
+	88,  // 100: onebox.faas.schedd.v1.AgentRunRequest.hand_over:type_name -> onebox.faas.schedd.v1.AgentRunHandOver
+	89,  // 101: onebox.faas.schedd.v1.AgentRunRequest.attach:type_name -> onebox.faas.schedd.v1.AgentRunAttach
+	93,  // 102: onebox.faas.schedd.v1.AgentRunStart.relay:type_name -> onebox.faas.schedd.v1.AgentRunRelay
+	98,  // 103: onebox.faas.schedd.v1.AgentRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
+	99,  // 104: onebox.faas.schedd.v1.AgentRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
+	100, // 105: onebox.faas.schedd.v1.AgentRunEvent.output:type_name -> onebox.faas.schedd.v1.AgentRunOutput
+	101, // 106: onebox.faas.schedd.v1.AgentRunEvent.result:type_name -> onebox.faas.schedd.v1.AgentRunResult
+	102, // 107: onebox.faas.schedd.v1.AgentRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
+	96,  // 108: onebox.faas.schedd.v1.AgentRunEvent.detached:type_name -> onebox.faas.schedd.v1.AgentRunDetached
+	97,  // 109: onebox.faas.schedd.v1.AgentRunEvent.attached:type_name -> onebox.faas.schedd.v1.AgentRunAttached
+	103, // 110: onebox.faas.schedd.v1.AgentRunUsage.reading:type_name -> onebox.faas.schedd.v1.SandboxReading
+	170, // 111: onebox.faas.schedd.v1.SandboxReading.at:type_name -> google.protobuf.Timestamp
+	170, // 112: onebox.faas.schedd.v1.SandboxReading.started_at:type_name -> google.protobuf.Timestamp
+	172, // 113: onebox.faas.schedd.v1.ListDatabaseSessionsResponse.sample:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample
+	112, // 114: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.active:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
+	113, // 115: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.results:type_name -> onebox.faas.schedd.v1.DatabaseQueryControlResult
+	112, // 116: onebox.faas.schedd.v1.DatabaseQueryCommand.target:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
+	170, // 117: onebox.faas.schedd.v1.DatabaseQueryCommand.expires_at:type_name -> google.protobuf.Timestamp
+	115, // 118: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse.cancel:type_name -> onebox.faas.schedd.v1.DatabaseQueryCommand
+	170, // 119: onebox.faas.schedd.v1.DatabasePooledError.observed_at:type_name -> google.protobuf.Timestamp
+	117, // 120: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest.events:type_name -> onebox.faas.schedd.v1.DatabasePooledError
+	118, // 121: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse.policies:type_name -> onebox.faas.schedd.v1.DatabaseErrorHistoryPolicy
+	173, // 122: onebox.faas.schedd.v1.DatabaseDiagnosticsRequest.table_health_options:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthOptions
+	174, // 123: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.activity:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample
+	175, // 124: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.table_health:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample
+	170, // 125: onebox.faas.schedd.v1.DatabaseRestoreDrill.started_at:type_name -> google.protobuf.Timestamp
+	170, // 126: onebox.faas.schedd.v1.DatabaseRestoreDrill.target_at:type_name -> google.protobuf.Timestamp
+	170, // 127: onebox.faas.schedd.v1.DatabaseRestoreDrill.finished_at:type_name -> google.protobuf.Timestamp
+	170, // 128: onebox.faas.schedd.v1.DatabaseRestoreDrill.recovered_to:type_name -> google.protobuf.Timestamp
+	125, // 129: onebox.faas.schedd.v1.DatabaseUpgradeRehearsal.drill:type_name -> onebox.faas.schedd.v1.DatabaseRestoreDrill
+	176, // 130: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	176, // 131: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.replica_effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	177, // 132: onebox.faas.schedd.v1.DatabaseExtensionsResponse.catalog:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionCatalog
+	178, // 133: onebox.faas.schedd.v1.DatabaseExtensionsResponse.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	134, // 134: onebox.faas.schedd.v1.RestoreDatabaseRequest.database:type_name -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
+	170, // 135: onebox.faas.schedd.v1.RestoreDatabaseRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	135, // 136: onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest.restore:type_name -> onebox.faas.schedd.v1.RestoreDatabaseRequest
+	170, // 137: onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	170, // 138: onebox.faas.schedd.v1.DatabaseSnapshot.point_in_time:type_name -> google.protobuf.Timestamp
+	170, // 139: onebox.faas.schedd.v1.DatabaseSnapshot.created_at:type_name -> google.protobuf.Timestamp
+	170, // 140: onebox.faas.schedd.v1.DatabaseReplicaStatus.observed_at:type_name -> google.protobuf.Timestamp
+	170, // 141: onebox.faas.schedd.v1.DatabaseRuntime.restore_target:type_name -> google.protobuf.Timestamp
+	170, // 142: onebox.faas.schedd.v1.DatabaseRuntime.restore_recovered_to:type_name -> google.protobuf.Timestamp
+	170, // 143: onebox.faas.schedd.v1.DatabaseRuntime.created_at:type_name -> google.protobuf.Timestamp
+	148, // 144: onebox.faas.schedd.v1.DatabaseRuntime.upgrade:type_name -> onebox.faas.schedd.v1.DatabaseUpgrade
+	146, // 145: onebox.faas.schedd.v1.DatabaseRuntime.major_history:type_name -> onebox.faas.schedd.v1.DatabaseMajorSpan
+	170, // 146: onebox.faas.schedd.v1.DatabaseMajorSpan.until:type_name -> google.protobuf.Timestamp
+	179, // 147: onebox.faas.schedd.v1.DatabaseMigrationActivationRequest.activation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationActivation
+	149, // 148: onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	149, // 149: onebox.faas.schedd.v1.CustomerDatabaseImportRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	170, // 150: onebox.faas.schedd.v1.DatabaseImportProgress.started_at:type_name -> google.protobuf.Timestamp
+	170, // 151: onebox.faas.schedd.v1.DatabaseImportProgress.finished_at:type_name -> google.protobuf.Timestamp
+	178, // 152: onebox.faas.schedd.v1.DatabaseImportProgress.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	170, // 153: onebox.faas.schedd.v1.DatabaseUsageRequest.from:type_name -> google.protobuf.Timestamp
+	170, // 154: onebox.faas.schedd.v1.DatabaseUsageRequest.to:type_name -> google.protobuf.Timestamp
+	170, // 155: onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest.observed_at:type_name -> google.protobuf.Timestamp
+	170, // 156: onebox.faas.schedd.v1.CheckDatabaseRestoreRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	170, // 157: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.backup_completed_at:type_name -> google.protobuf.Timestamp
+	170, // 158: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.wal_stop_at:type_name -> google.protobuf.Timestamp
+	170, // 159: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.recovery_point:type_name -> google.protobuf.Timestamp
+	5,   // 160: onebox.faas.schedd.v1.Schedd.Wake:input_type -> onebox.faas.schedd.v1.WakeRequest
+	8,   // 161: onebox.faas.schedd.v1.Schedd.AdmitInstance:input_type -> onebox.faas.schedd.v1.AdmitInstanceRequest
+	11,  // 162: onebox.faas.schedd.v1.Schedd.ReportActivity:input_type -> onebox.faas.schedd.v1.ReportActivityRequest
+	32,  // 163: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:input_type -> onebox.faas.schedd.v1.FrameworkReadyReport
+	13,  // 164: onebox.faas.schedd.v1.Schedd.ParkInstance:input_type -> onebox.faas.schedd.v1.ParkInstanceRequest
+	15,  // 165: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:input_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeRequest
+	17,  // 166: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:input_type -> onebox.faas.schedd.v1.ForceRestartInstanceRequest
+	20,  // 167: onebox.faas.schedd.v1.Schedd.ListInstanceStats:input_type -> onebox.faas.schedd.v1.ListInstanceStatsRequest
+	22,  // 168: onebox.faas.schedd.v1.Schedd.StreamAppLogs:input_type -> onebox.faas.schedd.v1.StreamAppLogsRequest
+	24,  // 169: onebox.faas.schedd.v1.Schedd.StreamWarmHints:input_type -> onebox.faas.schedd.v1.StreamWarmHintsRequest
+	26,  // 170: onebox.faas.schedd.v1.Schedd.ReportCapacity:input_type -> onebox.faas.schedd.v1.CapacityReport
+	1,   // 171: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:input_type -> onebox.faas.schedd.v1.LivenessFailedReport
+	30,  // 172: onebox.faas.schedd.v1.Schedd.EnsureWake:input_type -> onebox.faas.schedd.v1.EnsureWakeRequest
+	3,   // 173: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:input_type -> onebox.faas.schedd.v1.ReportWorkloadOOMRequest
+	86,  // 174: onebox.faas.schedd.v1.Schedd.RunAgent:input_type -> onebox.faas.schedd.v1.AgentRunRequest
+	35,  // 175: onebox.faas.schedd.v1.Schedd.RunSandbox:input_type -> onebox.faas.schedd.v1.SandboxRunRequest
+	65,  // 176: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:input_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeRequest
+	67,  // 177: onebox.faas.schedd.v1.Schedd.WriteSandboxVolumeFiles:input_type -> onebox.faas.schedd.v1.WriteSandboxVolumeFilesRequest
+	104, // 178: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:input_type -> onebox.faas.schedd.v1.ReportMemoryPressureRequest
+	106, // 179: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:input_type -> onebox.faas.schedd.v1.ReportSlowRequestRequest
+	134, // 180: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:input_type -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
+	133, // 181: onebox.faas.schedd.v1.Schedd.WakeDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	133, // 182: onebox.faas.schedd.v1.Schedd.ParkDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	156, // 183: onebox.faas.schedd.v1.Schedd.TouchDatabase:input_type -> onebox.faas.schedd.v1.TouchDatabaseRequest
+	160, // 184: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:input_type -> onebox.faas.schedd.v1.DatabaseAdminRequest
+	133, // 185: onebox.faas.schedd.v1.Schedd.DeleteDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	133, // 186: onebox.faas.schedd.v1.Schedd.GetDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	133, // 187: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	121, // 188: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:input_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsRequest
+	131, // 189: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:input_type -> onebox.faas.schedd.v1.DatabaseExtensionsRequest
+	129, // 190: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:input_type -> onebox.faas.schedd.v1.DatabaseAutovacuumRequest
+	123, // 191: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.RequestDatabaseRestoreDrillRequest
+	124, // 192: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.GetDatabaseRestoreDrillRequest
+	126, // 193: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.RequestDatabaseUpgradeRehearsalRequest
+	127, // 194: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.GetDatabaseUpgradeRehearsalRequest
+	108, // 195: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:input_type -> onebox.faas.schedd.v1.ListDatabaseSessionsRequest
+	110, // 196: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:input_type -> onebox.faas.schedd.v1.CancelDatabaseQueryRequest
+	114, // 197: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest
+	119, // 198: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest
+	180, // 199: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:input_type -> onebox.faas.vmmd.v1.DatabaseExportRequest
+	181, // 200: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
+	165, // 201: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:input_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreRequest
+	141, // 202: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:input_type -> onebox.faas.schedd.v1.SetDatabaseAlwaysOnRequest
+	135, // 203: onebox.faas.schedd.v1.Schedd.RestoreDatabase:input_type -> onebox.faas.schedd.v1.RestoreDatabaseRequest
+	136, // 204: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:input_type -> onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest
+	158, // 205: onebox.faas.schedd.v1.Schedd.DatabaseUsage:input_type -> onebox.faas.schedd.v1.DatabaseUsageRequest
+	155, // 206: onebox.faas.schedd.v1.Schedd.ResizeDatabase:input_type -> onebox.faas.schedd.v1.ResizeDatabaseRequest
+	154, // 207: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:input_type -> onebox.faas.schedd.v1.AutoGrowDatabaseStorageRequest
+	147, // 208: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:input_type -> onebox.faas.schedd.v1.UpgradeDatabaseRequest
+	149, // 209: onebox.faas.schedd.v1.Schedd.ImportDatabase:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	152, // 210: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:input_type -> onebox.faas.schedd.v1.CustomerDatabaseImportRequest
+	149, // 211: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	149, // 212: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	150, // 213: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:input_type -> onebox.faas.schedd.v1.DatabaseMigrationActivationRequest
+	151, // 214: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:input_type -> onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest
+	149, // 215: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	149, // 216: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	133, // 217: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	133, // 218: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	137, // 219: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest
+	138, // 220: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
+	138, // 221: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
+	142, // 222: onebox.faas.schedd.v1.Schedd.HoldDatabase:input_type -> onebox.faas.schedd.v1.HoldDatabaseRequest
+	143, // 223: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:input_type -> onebox.faas.schedd.v1.SetDatabaseComputeQuotaRequest
+	163, // 224: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:input_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest
+	7,   // 225: onebox.faas.schedd.v1.Schedd.Wake:output_type -> onebox.faas.schedd.v1.WakeResponse
+	9,   // 226: onebox.faas.schedd.v1.Schedd.AdmitInstance:output_type -> onebox.faas.schedd.v1.AdmitInstanceResponse
+	12,  // 227: onebox.faas.schedd.v1.Schedd.ReportActivity:output_type -> onebox.faas.schedd.v1.ReportActivityResponse
+	33,  // 228: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:output_type -> onebox.faas.schedd.v1.FrameworkReadyAck
+	14,  // 229: onebox.faas.schedd.v1.Schedd.ParkInstance:output_type -> onebox.faas.schedd.v1.ParkInstanceResponse
+	16,  // 230: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:output_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeResponse
+	18,  // 231: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:output_type -> onebox.faas.schedd.v1.ForceRestartInstanceResponse
+	21,  // 232: onebox.faas.schedd.v1.Schedd.ListInstanceStats:output_type -> onebox.faas.schedd.v1.ListInstanceStatsResponse
+	23,  // 233: onebox.faas.schedd.v1.Schedd.StreamAppLogs:output_type -> onebox.faas.schedd.v1.StreamAppLogsResponse
+	25,  // 234: onebox.faas.schedd.v1.Schedd.StreamWarmHints:output_type -> onebox.faas.schedd.v1.StreamWarmHintsResponse
+	29,  // 235: onebox.faas.schedd.v1.Schedd.ReportCapacity:output_type -> onebox.faas.schedd.v1.ReportCapacityAck
+	2,   // 236: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:output_type -> onebox.faas.schedd.v1.LivenessFailedAck
+	31,  // 237: onebox.faas.schedd.v1.Schedd.EnsureWake:output_type -> onebox.faas.schedd.v1.EnsureWakeResponse
+	4,   // 238: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:output_type -> onebox.faas.schedd.v1.ReportWorkloadOOMAck
+	95,  // 239: onebox.faas.schedd.v1.Schedd.RunAgent:output_type -> onebox.faas.schedd.v1.AgentRunEvent
+	58,  // 240: onebox.faas.schedd.v1.Schedd.RunSandbox:output_type -> onebox.faas.schedd.v1.SandboxRunEvent
+	66,  // 241: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:output_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeResponse
+	69,  // 242: onebox.faas.schedd.v1.Schedd.WriteSandboxVolumeFiles:output_type -> onebox.faas.schedd.v1.WriteSandboxVolumeFilesResponse
+	105, // 243: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:output_type -> onebox.faas.schedd.v1.ReportMemoryPressureAck
+	107, // 244: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:output_type -> onebox.faas.schedd.v1.ReportSlowRequestAck
+	145, // 245: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 246: onebox.faas.schedd.v1.Schedd.WakeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 247: onebox.faas.schedd.v1.Schedd.ParkDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	157, // 248: onebox.faas.schedd.v1.Schedd.TouchDatabase:output_type -> onebox.faas.schedd.v1.TouchDatabaseResponse
+	161, // 249: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:output_type -> onebox.faas.schedd.v1.DatabaseAdminResponse
+	162, // 250: onebox.faas.schedd.v1.Schedd.DeleteDatabase:output_type -> onebox.faas.schedd.v1.DeleteDatabaseResponse
+	145, // 251: onebox.faas.schedd.v1.Schedd.GetDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	144, // 252: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:output_type -> onebox.faas.schedd.v1.DatabaseReplicaStatus
+	122, // 253: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:output_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsResponse
+	132, // 254: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:output_type -> onebox.faas.schedd.v1.DatabaseExtensionsResponse
+	130, // 255: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:output_type -> onebox.faas.schedd.v1.DatabaseAutovacuumResponse
+	125, // 256: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
+	125, // 257: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
+	128, // 258: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
+	128, // 259: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
+	109, // 260: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:output_type -> onebox.faas.schedd.v1.ListDatabaseSessionsResponse
+	111, // 261: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:output_type -> onebox.faas.schedd.v1.CancelDatabaseQueryResponse
+	116, // 262: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse
+	120, // 263: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse
+	182, // 264: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:output_type -> onebox.faas.vmmd.v1.DatabaseExportFrame
+	183, // 265: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
+	166, // 266: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:output_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreResponse
+	145, // 267: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 268: onebox.faas.schedd.v1.Schedd.RestoreDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 269: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	159, // 270: onebox.faas.schedd.v1.Schedd.DatabaseUsage:output_type -> onebox.faas.schedd.v1.DatabaseUsageResponse
+	145, // 271: onebox.faas.schedd.v1.Schedd.ResizeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 272: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 273: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	153, // 274: onebox.faas.schedd.v1.Schedd.ImportDatabase:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
+	153, // 275: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
+	184, // 276: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationCheck
+	185, // 277: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	133, // 278: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:output_type -> onebox.faas.schedd.v1.DatabaseRef
+	185, // 279: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	185, // 280: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	185, // 281: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	185, // 282: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	153, // 283: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
+	139, // 284: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
+	139, // 285: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
+	140, // 286: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DeleteDatabaseSnapshotResponse
+	145, // 287: onebox.faas.schedd.v1.Schedd.HoldDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	145, // 288: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	164, // 289: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:output_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerResponse
+	225, // [225:290] is the sub-list for method output_type
+	160, // [160:225] is the sub-list for method input_type
+	160, // [160:160] is the sub-list for extension type_name
+	160, // [160:160] is the sub-list for extension extendee
+	0,   // [0:160] is the sub-list for field type_name
 }
 
 func init() { file_onebox_faas_schedd_v1_schedd_proto_init() }
@@ -14772,30 +15798,35 @@ func file_onebox_faas_schedd_v1_schedd_proto_init() {
 		(*SandboxRunEvent_Evacuate)(nil),
 		(*SandboxRunEvent_NetworkApplied)(nil),
 	}
-	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[78].OneofWrappers = []any{}
-	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[80].OneofWrappers = []any{
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[83].OneofWrappers = []any{}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[85].OneofWrappers = []any{
 		(*AgentRunRequest_Start)(nil),
 		(*AgentRunRequest_Cancel)(nil),
 		(*AgentRunRequest_Proceed)(nil),
 		(*AgentRunRequest_Extend)(nil),
+		(*AgentRunRequest_Detach)(nil),
+		(*AgentRunRequest_HandOver)(nil),
+		(*AgentRunRequest_Attach)(nil),
 	}
-	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[86].OneofWrappers = []any{
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[94].OneofWrappers = []any{
 		(*AgentRunEvent_Placed)(nil),
 		(*AgentRunEvent_Booted)(nil),
 		(*AgentRunEvent_Output)(nil),
 		(*AgentRunEvent_Result)(nil),
 		(*AgentRunEvent_Usage)(nil),
+		(*AgentRunEvent_Detached)(nil),
+		(*AgentRunEvent_Attached)(nil),
 	}
-	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[92].OneofWrappers = []any{}
-	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[132].OneofWrappers = []any{}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[103].OneofWrappers = []any{}
 	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[143].OneofWrappers = []any{}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[154].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_schedd_v1_schedd_proto_rawDesc), len(file_onebox_faas_schedd_v1_schedd_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   156,
+			NumMessages:   167,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -141,18 +141,10 @@
 # is only acceptable while apid still seals to the fleet key too.
 - name: seal_domains — check the storage recipient against the published probe
   ansible.builtin.command:
-    argv:
-      - /usr/local/bin/gregalectl
-      - seal-domain
-      - verify
-      - --domain
-      - storage
-      - --recipient-only
-      - --writes
-      - "{{ faas_seal_domain_storage_writes }}"
-      - --db-env
-      - "{{ faas_seal_domain_db_env }}"
-      - --json
+    argv: >-
+      {{ ['/usr/local/bin/gregalectl', 'seal-domain', 'verify', '--domain', 'storage', '--recipient-only',
+          '--db-env', faas_seal_domain_db_env, '--json']
+         + (['--writes', faas_seal_domain_storage_writes] if faas_seal_domain_verify_takes_writes else []) }}
   register: faas_seal_domain_storage_recipient_check
   changed_when: false
   failed_when: >-

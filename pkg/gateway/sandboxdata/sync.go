@@ -36,7 +36,7 @@ func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {
 		body.Path = "."
 	}
 	req := sandboxproto.Request{Op: sandboxproto.OpFileManifest, Path: body.Path, Ignore: body.Ignore,
-		MaxEntries: api.SandboxArchiveEntriesMax}
+		MaxEntries: api.SandboxArchiveEntriesMax, Dirs: body.Dirs}
 	flusher, _ := w.(http.Flusher)
 	started := false
 	start := func() {
@@ -47,11 +47,18 @@ func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {
 			started = true
 		}
 	}
-	raw, prob := h.call(r.Context(), c, req, nil, func(_ uint32, chunk []byte) error {
+	relay := func(_ uint32, chunk []byte) error {
 		start()
 		_, err := w.Write(chunk)
 		return err
-	})
+	}
+	raw, prob := h.call(r.Context(), c, req, nil, relay)
+	if prob != nil && req.Dirs && !started && refusedField(prob) {
+		// An image or node from before directory lists: answer without
+		// them, which the end line says.
+		req.Dirs = false
+		raw, prob = h.call(r.Context(), c, req, nil, relay)
+	}
 	if prob != nil {
 		if started {
 			// The client sees a manifest without its end line.
@@ -70,7 +77,7 @@ func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Sync.listed(end.Bytes)
 	start()
-	line, _ := json.Marshal(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: end.Entries, Bytes: end.Bytes}})
+	line, _ := json.Marshal(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: end.Entries, Bytes: end.Bytes, Dirs: end.Dirs}})
 	_, _ = w.Write(append(line, '\n'))
 	if flusher != nil {
 		flusher.Flush()
@@ -192,6 +199,12 @@ func (h *Handler) streamGzip(w http.ResponseWriter, r *http.Request, c sandboxto
 	}
 }
 
+// refusedField reports a request refused for a field the image or node does
+// not know: they decode strictly.
+func refusedField(p *api.Problem) bool {
+	return p.Code == api.CodeValidation && (strings.Contains(p.Detail, "not valid JSON") || strings.Contains(p.Detail, "unknown field"))
+}
+
 // syncProblem names a session image or vmmd from before workspace sync as
 // unsupported instead of a validation error. One from before a field the
 // request carries (file_manifest's ignore, file_fetch's chunked) decodes
@@ -203,7 +216,7 @@ func syncProblem(req sandboxproto.Request, p *api.Problem) *api.Problem {
 	if strings.Contains(p.Detail, "unknown op") {
 		return api.ErrSandboxUnsupported("workspace sync", "this session runs an image older than workspace sync; start a new session")
 	}
-	if (len(req.Ignore) > 0 || req.Chunked) && (strings.Contains(p.Detail, "not valid JSON") || strings.Contains(p.Detail, "unknown field")) {
+	if (len(req.Ignore) > 0 || req.Chunked) && refusedField(p) {
 		return api.ErrSandboxUnsupported("workspace sync", "this session's image or node is older than this sync; start a new session")
 	}
 	return p

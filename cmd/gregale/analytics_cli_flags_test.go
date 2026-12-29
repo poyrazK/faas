@@ -70,7 +70,8 @@ func TestAnalyticsStatusFilter(t *testing.T) {
 		query = r.URL.RawQuery
 		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
 			Slug: "shop", Since: "24h", GroupBy: "route", Status: "5xx", Requests: 13,
-			Omitted: []string{"sampled_measures", "dependencies", "compute_cost", "deployment_costs", "route_deployments"},
+			TelemetryGaps: []string{"telemetry_coverage_unknown"},
+			Omitted:       []string{"sampled_measures", "dependencies", "compute_cost", "deployment_costs", "route_deployments"},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -87,6 +88,10 @@ func TestAnalyticsStatusFilter(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Status:     5xx only") || strings.Contains(out.String(), "Unavailable:") {
 		t.Fatalf("filtered output:\n%s", out.String())
+	}
+	// The reasons belong to the Telemetry line, not to the filter.
+	if !strings.Contains(out.String(), "completeness unknown\n  - telemetry_coverage_unknown\nStatus:") {
+		t.Fatalf("telemetry reasons are not under the Telemetry line:\n%s", out.String())
 	}
 }
 
@@ -125,6 +130,55 @@ func TestAnalyticsCompareWithPrevious(t *testing.T) {
 	for _, want := range []string{"Previous:   100 requests (+50.0%)", "vs previous: +50.0% requests", "vs previous: unknown"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// --series asks the timeseries endpoint for 5-minute buckets and prints one
+// line per bucket; an empty bucket has no latency.
+func TestAnalyticsSeries(t *testing.T) {
+	main.ResetJSONOut(t)
+	var query string
+	complete := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/shop/analytics/timeseries" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsTimeseriesResponse{
+			Slug: "shop", Since: "3h", From: "2026-12-23T09:00:00Z", Until: "2026-12-23T12:00:00Z", Bucket: "1h", Status: "5xx", TelemetryComplete: &complete,
+			Points: []api.RequestAnalyticsTimeseriesPoint{
+				{Start: "2026-12-23T09:00:00Z", Requests: 1000, ErrorRequests: 10, ErrorRatePct: 1, P50MS: 12, P95MS: 40, P99MS: 90},
+				{Start: "2026-12-23T10:00:00Z"},
+				{Start: "2026-12-23T11:00:00Z", Requests: 1, P50MS: 5, P95MS: 5, P99MS: 5},
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"analytics", "shop", "--series", "--since", "3h", "--status", "5xx"})
+	restore()
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	for _, want := range []string{"bucket=5m", "since=3h", "status=5xx"} {
+		if !strings.Contains(query, want) {
+			t.Fatalf("query = %q, want %s", query, want)
+		}
+	}
+	for _, want := range []string{"Bucket:     1h (UTC)", "Status:     5xx only", "Requests:   1001 ", "Errors:     10 ", "Trend:      █▁▂",
+		"2026-12-23 09:00\t1000\t10 (1.00%)\t12ms\t40ms\t90ms", "2026-12-23 10:00\t0\t0\t-\t-\t-"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, args := range [][]string{{"--by", "status"}, {"--compare"}} {
+		query = ""
+		if code := main.Run(append([]string{"analytics", "shop", "--series"}, args...)); code != 1 || query != "" {
+			t.Fatalf("--series with %v: exit %d, query %q; want a usage error and no request", args, code, query)
 		}
 	}
 }

@@ -4,6 +4,7 @@ package state_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -143,6 +144,10 @@ func TestPgStoreSandboxRunningBilling(t *testing.T) {
 		t.Fatalf("another account sees the session: %v, %v", other, err)
 	}
 
+	// ADR-20261223210000 §3: the same rows by label value, with totals that
+	// cover the groups a limit cuts, and only inside the window and account.
+	checkSandboxUseByLabel(t, sb, pool, ctx, account.ID, sessionID)
+
 	// The notice goes once per account and live date to accounts with
 	// recent use.
 	live := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
@@ -181,4 +186,56 @@ func sandboxUsageRows(t *testing.T, pool *pgxpool.Pool, ctx context.Context, ses
 		t.Fatal(err)
 	}
 	return n
+}
+
+// checkSandboxUseByLabel adds three sessions' use in a month nothing else
+// writes and reads it back by label.
+func checkSandboxUseByLabel(t *testing.T, sb *agents.Store, pool *pgxpool.Pool, ctx context.Context, accountID, unlabelledID string) {
+	t.Helper()
+	at := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	bill := func(id string, minute time.Time, mbSeconds int64) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO usage_minutes (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+			VALUES ($1::uuid, $2::uuid, $3, $4, 'sandbox', $2::uuid)`, accountID, id, minute, mbSeconds); err != nil {
+			t.Fatalf("bill: %v", err)
+		}
+	}
+	for _, s := range []struct {
+		labels string
+		use    int64
+	}{{`{"team":"search"}`, 100}, {`{"team":"search","env":"ci"}`, 50}, {`{"team":"ads"}`, 120}} {
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions (account_id, preset, ram_mb, idle_timeout_sec, expires_at, labels)
+			VALUES ($1::uuid, 'codex', 1024, 600, now() + interval '1 hour', $2::jsonb) RETURNING id::text`, accountID, s.labels).Scan(&id); err != nil {
+			t.Fatalf("insert labelled session: %v", err)
+		}
+		bill(id, at, s.use)
+		bill(id, at.Add(time.Minute), s.use)
+		bill(id, at.Add(24*time.Hour), 1_000_000) // outside the window
+	}
+	bill(unlabelledID, at, 10)
+
+	read := func(account, key string, limit int) agents.SandboxLabelUses {
+		t.Helper()
+		got, err := sb.SandboxRunningUseByLabel(ctx, account, key, at, at.Add(24*time.Hour), limit)
+		if err != nil {
+			t.Fatalf("use by %s: %v", key, err)
+		}
+		return got
+	}
+	want := agents.SandboxLabelUses{MBSeconds: 550, Sessions: 4, GroupCount: 3, Groups: []agents.SandboxLabelUse{
+		{Value: "search", Labelled: true, MBSeconds: 300, Sessions: 2}, {Value: "ads", Labelled: true, MBSeconds: 240, Sessions: 1}, {MBSeconds: 10, Sessions: 1}}}
+	if got := read(accountID, "team", 10); !reflect.DeepEqual(got, want) {
+		t.Fatalf("use by team = %+v, want %+v", got, want)
+	}
+	want.Groups = want.Groups[:1]
+	if got := read(accountID, "team", 1); !reflect.DeepEqual(got, want) {
+		t.Fatalf("cut use by team = %+v, want %+v", got, want)
+	}
+	if got := read(accountID, "", 10); got.MBSeconds != 550 || got.Sessions != 4 || got.GroupCount != 1 {
+		t.Fatalf("use without a label = %+v", got)
+	}
+	if got := read("00000000-0000-4000-8000-00000000ffff", "team", 10); got.Sessions != 0 || len(got.Groups) != 0 {
+		t.Fatalf("another account's use = %+v", got)
+	}
 }

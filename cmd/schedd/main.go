@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
@@ -985,11 +986,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		).WithAppLister(store.ListAppEgressCircuitAppIDs).WithAppAllowed(engine.EgressCircuitAllowed)
 		// One pass before the first tick so a schedd restart re-derives
 		// breaker state from the probe history instead of starting blind
-		// with every circuit closed.
-		if err := egressLoop.Tick(ctx); err != nil {
-			log.Warn("schedd: initial egress circuit reconcile failed", "err", err)
-		}
-		go egressLoop.Run(ctx)
+		// with every circuit closed. It looks names up, so it must not hold
+		// up the daemon's start.
+		go func() {
+			if err := egressLoop.Tick(ctx); err != nil {
+				log.Warn("schedd: initial egress circuit reconcile failed", "err", err)
+			}
+			egressLoop.Run(ctx)
+		}()
 		log.Info("schedd: egress circuit breaker enabled", "interval", egressLoop.Interval())
 	}
 
@@ -1350,6 +1354,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		wire.ServerCredsOrEmpty(serverTLS),
 		wire.TraceServerOptions()...),
 		streamDrain.ServerOption(),
+		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
 	// scheddgrpc.New(gsrv) is called after the instancestats.Reader
 	// is constructed below, so the server can serve
@@ -1968,6 +1973,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}).
 		WithEgressAbuseHandler(func(ctx context.Context, row instancestats.InstanceStat, reason sched.EgressAbuseReason, observed, limit int64) error {
 			return engine.RecycleForEgressAbuse(ctx, row.InstanceID, reason, observed, limit)
+		}).
+		WithSandboxEgressAbuseHandler(func(ctx context.Context, row instancestats.InstanceStat, reason sched.EgressAbuseReason, observed, limit int64) error {
+			return engine.StopSandboxForEgressAbuse(ctx, agentstore.New(pool), row.InstanceID, reason, observed, limit)
+		}).
+		// ADR-20261214155209 amendment 5: a sandbox VM's transmitted bytes
+		// count as its account's egress; apid meters what is recorded here.
+		WithSandboxEgressUsageHandler(func(ctx context.Context, u instancestats.SandboxEgressUsage) error {
+			_, err := agentstore.New(pool).RecordSandboxEgress(ctx, agentstore.SandboxEgressReading{SandboxID: u.SandboxID, NodeID: u.NodeID,
+				TxBytes: u.TxBytes, InternalTxBytes: u.InternalTxBytes, ObservedAt: u.ObservedAt})
+			return err
 		})
 	// ADR-20261112120603: config load already validated the mode.
 	if mode, _ := sched.ParseCPUAbuseMode(cfg.CPUAbuseMode); mode != sched.CPUAbuseOff && mode != "" {
@@ -2739,7 +2754,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					// ADR-20261027090010 §9: automation agent steps admit agent runs
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
-						orchestrator.WithAgents(agentstore.New(pool))
+						orchestrator.WithAgents(agentstore.New(pool).WithRunFanout(runFanoutSwitch(capabilityFlags)))
 						log.Info("schedd workflow agent steps enabled — FAAS_SCHEDD_AGENT_STEPS=1")
 					}
 					loop.WithWorkflowsDispatched(true).
@@ -2758,7 +2773,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// run per record; agentd runs them. Without the switch those triggers
 	// are not polled.
 	if os.Getenv("FAAS_SCHEDD_AGENT_TRIGGERS") == "1" {
-		loop.WithTriggerAgents(agentstore.New(pool))
+		loop.WithTriggerAgents(agentstore.New(pool).WithRunFanout(runFanoutSwitch(capabilityFlags)))
 		log.Info("schedd agent trigger targets enabled — FAAS_SCHEDD_AGENT_TRIGGERS=1")
 	}
 
@@ -2833,17 +2848,19 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		artifactCatalog.withNodeBases(vmmRouter, executionNodeID)
 		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
-		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
+		// The template loop's full checks spare each claim from hashing the
+		// template again (ADR-171 amendment 13).
+		templateChecks := sched.NewRuntimeSnapshotVerificationCache(templateReader)
+		if err := startExecutionTemplates(ctx, log, store, templateReader, templateChecks, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
 		}
-		catalogVerifier := sched.NewStorageRuntimeSnapshotVerifier(templateReader)
-		catalog := sched.NewRuntimeSnapshotCatalog(sched.NewStateRuntimeSnapshotIndex(store), catalogVerifier)
+		catalog := sched.NewRuntimeSnapshotCatalog(sched.NewStateRuntimeSnapshotIndex(store), templateChecks)
 		resolver := sched.NewExecutionClaimResolver(
 			store,
 			catalog,
 			executionArtifacts,
 			executionNodeID,
-		)
+		).WithStartupCPUBoost(strings.TrimSpace(os.Getenv(executionStartupCPUBoostEnv)) == "1")
 		decoder, ok := deps.executionPayloadDecoder.(sched.ExecutionPayloadDecoderV2)
 		if !ok || decoder == nil {
 			return errors.New("schedd: execution payload decoder is not bundle-capable")

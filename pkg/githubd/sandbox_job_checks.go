@@ -22,6 +22,7 @@ import (
 // on pull requests (ADR-20261223224611 §7). apid owns the runs and jobs.
 type SandboxJobCheckStore interface {
 	ClaimSandboxJobPullRequestCheck(ctx context.Context, start bool) (agentstore.SandboxJobPullRequestCheck, error)
+	SandboxPipelineProgress(ctx context.Context, account, runID string) (agentstore.SandboxPipelineProgress, error)
 	RenewSandboxJobPullRequestCheck(context.Context, agentstore.SandboxJobPullRequestCheck) (agentstore.SandboxJobPullRequestCheck, error)
 	SaveSandboxJobPullRequestCheck(context.Context, agentstore.SandboxJobPullRequestCheck) error
 	DelaySandboxJobPullRequestCheck(context.Context, agentstore.SandboxJobPullRequestCheck, time.Duration) error
@@ -82,17 +83,27 @@ func DeliverSandboxJobCheck(ctx context.Context, store SandboxJobCheckStore, che
 			job = &found
 		}
 	}
-	payload, report := sandboxJobCheckPayload(check, job)
+	var pipeline *agentstore.SandboxPipelineProgress
+	if check.WorkflowRunID != "" {
+		found, err := store.SandboxPipelineProgress(ctx, check.AccountID, check.WorkflowRunID)
+		if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			pipeline = &found
+		}
+	}
+	payload, report := sandboxJobCheckPayload(check, job, pipeline)
 	if !report {
 		return store.SaveSandboxJobPullRequestCheck(ctx, check)
 	}
 	completed := payload.Status == checkCompleted
-	if check.Completed && !completed {
+	if check.Completed && (!completed || check.Restarted) {
 		if check, err = store.RenewSandboxJobPullRequestCheck(ctx, check); err != nil {
 			return err
 		}
 	}
-	payload.ExternalID = "gregale-sandbox-job:" + check.RunID + ":" + strconv.Itoa(check.Number)
+	payload.ExternalID = sandboxJobCheckExternalID(check.RunID, check.Number)
 	digest, err := sandboxJobCheckDigest(payload)
 	if err != nil {
 		return err
@@ -136,9 +147,22 @@ func retrySandboxJobCheck(ctx context.Context, store SandboxJobCheckStore, check
 	return store.DelaySandboxJobPullRequestCheck(ctx, check, min(5*time.Second<<min(check.Attempts, 8), 15*time.Minute))
 }
 
-// writeSandboxJobCheck creates or updates the Check and returns its ID. The
-// external ID finds a Check whose create was answered but never recorded.
 func (c *ChecksAPI) writeSandboxJobCheck(ctx context.Context, check agentstore.SandboxJobPullRequestCheck, payload checkRunRequest) (int64, error) {
+	return c.putCheck(ctx, checkRunTarget{InstallationID: check.InstallationID, Repository: check.Repository, HeadSHA: check.HeadSHA, ID: check.ID}, payload)
+}
+
+// checkRunTarget is the commit a Check belongs to, and the Check's ID once
+// GitHub gave it one.
+type checkRunTarget struct {
+	InstallationID int64
+	Repository     string
+	HeadSHA        string
+	ID             int64
+}
+
+// putCheck creates or updates the Check and returns its ID. The
+// external ID finds a Check whose create was answered but never recorded.
+func (c *ChecksAPI) putCheck(ctx context.Context, check checkRunTarget, payload checkRunRequest) (int64, error) {
 	token, err := c.Tokens.Token(ctx, check.InstallationID)
 	if err != nil {
 		return 0, fmt.Errorf("%w: installation token: %w", ci.ErrGitHubUnavailable, err)
@@ -156,11 +180,11 @@ func (c *ChecksAPI) writeSandboxJobCheck(ctx context.Context, check agentstore.S
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return 0, fmt.Errorf("encode sandbox job Check: %w", err)
+		return 0, fmt.Errorf("encode Check: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return 0, fmt.Errorf("build sandbox job Check request: %w", err)
+		return 0, fmt.Errorf("build Check request: %w", err)
 	}
 	setGitHubHeaders(req, token)
 	req.Header.Set("Content-Type", "application/json")

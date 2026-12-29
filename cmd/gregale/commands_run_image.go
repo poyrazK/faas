@@ -57,7 +57,7 @@ var disposableRunFlags = map[string]bool{
 	"execution-class": true, "environment": true, "runtime": true, "profile": true, "workflow-id": true, "step-label": true, "source": true,
 	"input-schema": true, "result-schema": true, "input-file": true, "input-file-id": true, "artifact-storage": true, "max-artifact-bytes": true,
 	"file": true, "dir": true, "output-file": true, "artifact-input": true, "output-dir": true,
-	"input": true, "timeout-ms": true, "memory-mb": true, "cpu-millicores": true,
+	"allow-host": true, "input": true, "timeout-ms": true, "memory-mb": true, "cpu-millicores": true,
 	"ephemeral-disk-mb": true, "max-output-bytes": true, "wait": true, "watch": true,
 	"poll-interval": true, "wait-timeout": true, "idempotency-key": true,
 }

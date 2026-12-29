@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestEdgeAnswerFaviconDoesNotWake(t *testing.T) {
@@ -286,5 +288,30 @@ func TestHealthPathWakesFallsThroughToOrigin(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(h.Metrics().healthEdgeAnswered.WithLabelValues("app-1", "healthy")); got != 0 {
 		t.Fatalf("waking health edge metric = %v, want 0", got)
+	}
+}
+
+// adr: 748 — a synthetic check judges the app: the gateway must not answer its
+// probe from the health path or a parked HEAD /, which passed checks on apps
+// that had not run for weeks.
+func TestSyntheticProbeReachesTheApp(t *testing.T) {
+	for _, tt := range []struct{ method, path string }{
+		{http.MethodGet, "/healthz"}, {http.MethodHead, "/healthz"}, {http.MethodHead, "/"},
+	} {
+		t.Run(tt.method+tt.path, func(t *testing.T) {
+			h, b, _ := newTestHandler(t)
+			h.proxyFor = func(string, int64) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusTeapot)
+				})
+			}
+			req := httptest.NewRequest(tt.method, "http://jane-api.apps.dom"+tt.path, nil)
+			req.AddCookie(&http.Cookie{Name: api.SyntheticProbeCookieName, Value: "1"})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusTeapot || atomic.LoadInt32(b.Admits()) != 1 {
+				t.Fatalf("probe = %d with %d admits, want the app's 418 after one wake", rec.Code, atomic.LoadInt32(b.Admits()))
+			}
+		})
 	}
 }

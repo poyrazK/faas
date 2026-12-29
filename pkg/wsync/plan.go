@@ -9,6 +9,10 @@ import (
 const (
 	OpPut    = "put"
 	OpDelete = "delete"
+	// OpMakeDir and OpRemoveDir make and remove an empty directory. They
+	// follow a stream's other ops and expect no version (DirPlan).
+	OpMakeDir   = "mkdir"
+	OpRemoveDir = "rmdir"
 )
 
 // Op is one change a sync makes on one side.

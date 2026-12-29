@@ -47,7 +47,8 @@ func AppOutsideKeyProjects(key *state.APIKey, app state.App) bool {
 // projectLimitedOpenRoutes are the routes a project-limited key reaches
 // besides /v1/apps/{slug} and /v1/projects/{slug}: lists the handlers narrow
 // to the key's projects, routes whose handlers authorize the app they name in
-// the body or a stored session, and the key's own identity. Every other route
+// the body or a stored session, the key's own identity, and docs reports,
+// which name no app or project. Every other route
 // is closed to it until someone adds it here deliberately.
 var projectLimitedOpenRoutes = map[string]bool{
 	"POST /v1/delegated-tool-invocations/{id}/execute": true,
@@ -67,6 +68,7 @@ var projectLimitedOpenRoutes = map[string]bool{
 	"PUT /v1/delegated-tool-invocations/{id}":                           true,
 	"POST /v1/delegated-tool-invocations/{id}/{action}":                 true,
 	"PUT /v1/agent-connections/self":                                    true,
+	"POST /v1/docs/feedback":                                            true,
 	"DELETE /v1/agent-connections/self":                                 true,
 	"GET /v1/orgs/{organization}/projects":                              true,
 	"GET /v1/orgs/{organization}/projects/environments/backup-alerts":   true,

@@ -63,20 +63,19 @@ func (s *PgStore) CreateOutboundAIEvaluation(ctx context.Context, evaluation Out
 	if evaluation.Position < 2 || evaluation.Position > targets {
 		return OutboundAIEvaluation{}, ErrInvalidArgument
 	}
-	var judge bool
-	var today int
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM outbound_integrations integration
-		                WHERE integration.account_id = $1 AND integration.id = $3 AND integration.enabled
-		                  AND integration.ai_provider IS NOT NULL AND integration.owner_kind = 'customer'),
-		       (SELECT count(*) FROM outbound_ai_evaluations
-		         WHERE route_id = $2 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
-		mustPgUUID(evaluation.AccountID), mustPgUUID(evaluation.RouteID), mustPgUUID(evaluation.JudgeIntegrationID)).
-		Scan(&judge, &today); err != nil {
-		return OutboundAIEvaluation{}, mapErr(err)
+	judge, err := outboundAIJudgeUsable(ctx, tx, evaluation.AccountID, evaluation.JudgeIntegrationID)
+	if err != nil {
+		return OutboundAIEvaluation{}, err
 	}
 	if !judge {
 		return OutboundAIEvaluation{}, ErrInvalidArgument
+	}
+	var today int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM outbound_ai_evaluations
+		 WHERE route_id = $1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+		mustPgUUID(evaluation.RouteID)).Scan(&today); err != nil {
+		return OutboundAIEvaluation{}, mapErr(err)
 	}
 	if today >= api.OutboundAIEvaluationsPerDay {
 		return OutboundAIEvaluation{}, ErrOutboundAIEvaluationLimit

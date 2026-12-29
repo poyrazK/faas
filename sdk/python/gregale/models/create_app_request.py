@@ -95,6 +95,15 @@ class CreateAppRequest:
     allowed_service_callers: list[str] | Unset = UNSET
     """Standalone target-side service allowlist. Omit for same-account access; [] denies all. Names are normalized
     to lowercase, sorted, and deduplicated."""
+    sandbox_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from sandbox sessions that name this app, such as
+    production or staging. Omit or [] to accept none."""
+    tenant_sandbox_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this
+    app. Omit or [] to accept none."""
+    sandbox_target_environments: list[str] | Unset = UNSET
+    """Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or
+    [] to allow none."""
     allowed_service_call_scopes: ServiceCallerScopes | Unset = UNSET
     """Target-owned service authorization map from logical caller app name to allowed HTTP methods and path
     prefixes. When present, callers missing from the map are denied."""
@@ -284,6 +293,18 @@ class CreateAppRequest:
         allowed_service_callers: list[str] | Unset = UNSET
         if not isinstance(self.allowed_service_callers, Unset):
             allowed_service_callers = self.allowed_service_callers
+
+        sandbox_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.sandbox_caller_environments, Unset):
+            sandbox_caller_environments = self.sandbox_caller_environments
+
+        tenant_sandbox_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.tenant_sandbox_caller_environments, Unset):
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        sandbox_target_environments: list[str] | Unset = UNSET
+        if not isinstance(self.sandbox_target_environments, Unset):
+            sandbox_target_environments = self.sandbox_target_environments
 
         allowed_service_call_scopes: dict[str, Any] | Unset = UNSET
         if not isinstance(self.allowed_service_call_scopes, Unset):
@@ -477,6 +498,12 @@ class CreateAppRequest:
             field_dict["visibility"] = visibility
         if allowed_service_callers is not UNSET:
             field_dict["allowed_service_callers"] = allowed_service_callers
+        if sandbox_caller_environments is not UNSET:
+            field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if tenant_sandbox_caller_environments is not UNSET:
+            field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
+        if sandbox_target_environments is not UNSET:
+            field_dict["sandbox_target_environments"] = sandbox_target_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if service_binding_targets is not UNSET:
@@ -651,6 +678,12 @@ class CreateAppRequest:
             visibility = check_create_app_request_visibility(_visibility)
 
         allowed_service_callers = cast(list[str], d.pop("allowed_service_callers", UNSET))
+
+        sandbox_caller_environments = cast(list[str], d.pop("sandbox_caller_environments", UNSET))
+
+        tenant_sandbox_caller_environments = cast(list[str], d.pop("tenant_sandbox_caller_environments", UNSET))
+
+        sandbox_target_environments = cast(list[str], d.pop("sandbox_target_environments", UNSET))
 
         _allowed_service_call_scopes = d.pop("allowed_service_call_scopes", UNSET)
         allowed_service_call_scopes: ServiceCallerScopes | Unset
@@ -902,6 +935,9 @@ class CreateAppRequest:
             managed_kind=managed_kind,
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
+            sandbox_caller_environments=sandbox_caller_environments,
+            tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
+            sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             service_binding_targets=service_binding_targets,
             service_reliability=service_reliability,

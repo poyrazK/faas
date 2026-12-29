@@ -2,6 +2,7 @@
 package secretsync_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -172,5 +173,64 @@ func TestCreateOnePasswordSync(t *testing.T) {
 	}
 	if c := f.serve(t, svc.RotateWebhook, "POST", "/webhook-secret", resp.Sync.ID, ""); c.status != 400 || c.body["code"] != api.CodeSecretSyncWebhookUnsupported {
 		t.Fatalf("webhook on a 1Password sync = %d %s", c.status, c.raw)
+	}
+}
+
+// adr: 20261223170000 — a sync saved for default just after the project's first
+// production release started would write secrets no deployment reads.
+func TestCreateDuringAReleaseStart(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	f.host.source = pairs("A", "1")
+	f.host.onRead = func() { f.host.scope = "production" }
+	c := f.serve(t, f.service().Create, "POST", "/v1/secret-syncs", "", createBody("dp.st.good", ""))
+	if c.status != http.StatusConflict || c.body["code"] != api.CodeConflict {
+		t.Fatalf("create during a start = %d %s", c.status, c.raw)
+	}
+	if list, err := f.host.mem.ListSecretSyncs(t.Context(), f.account.ID); err != nil || len(list) != 0 || len(f.host.secrets) != 0 {
+		t.Fatalf("left syncs %+v (%v), secrets %v", list, err, f.host.secrets)
+	}
+	if c := f.serve(t, f.service().Create, "POST", "/v1/secret-syncs", "", createBody("dp.st.good", "")); c.status != http.StatusCreated {
+		t.Fatalf("create after the start = %d %s", c.status, c.raw)
+	}
+}
+
+// A sync whose environment cannot be confirmed is removed, so a retry makes
+// one sync, and a caller that hung up leaves none behind.
+func TestCreateRemovesAnUnconfirmedSync(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		hangUp bool
+		status int
+	}{{"lookup failed", false, http.StatusServiceUnavailable}, {"caller hung up", true, http.StatusConflict}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, api.PlanPro)
+			f.host.source = pairs("A", "1")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			lookups := 0
+			f.host.scopeErr = func(ctx context.Context) *api.Problem {
+				if lookups++; lookups == 1 {
+					return nil
+				}
+				if !tc.hangUp {
+					return api.ErrCapacity("lookup failed")
+				}
+				cancel()
+				f.host.scope = "production"
+				if ctx.Err() != nil {
+					return api.ErrCapacity("canceled")
+				}
+				return nil
+			}
+			req := httptest.NewRequest("POST", "/v1/secret-syncs", strings.NewReader(createBody("dp.st.good", ""))).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			f.service().Create(rec, req, f.account)
+			if rec.Code != tc.status {
+				t.Fatalf("create = %d %s, want %d", rec.Code, rec.Body, tc.status)
+			}
+			if list, err := f.host.mem.ListSecretSyncs(t.Context(), f.account.ID); err != nil || len(list) != 0 {
+				t.Fatalf("left syncs %+v (%v)", list, err)
+			}
+		})
 	}
 }

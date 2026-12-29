@@ -2,6 +2,8 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-17
+- **Amended by ADR-20261224110000** (proposed), §4 and §5: a lost `running` run that has not acted outside its VM starts again as its next attempt.
+- **Amended by ADR-20261224143815** (proposed), §7: a call too large for the run's spend cap gets a lower output ceiling instead of a refusal.
 - **Amended by ADR-20261027090019** (proposed), §3: a run that names a context gets its repository and dependencies from read-only context drives, not a per-run checkout.
 - **Amended by ADR-20261027090016** (proposed), §7: model calls join one per-run capability policy, budget and audit with tools, web and data.
 - **Amended by ADR-20261027090015** (proposed), §1 (preset snapshots are captured after a warm-up run, and their shared pages count once per node).
@@ -171,7 +173,7 @@ Gregale therefore publishes a third preset, `claude-code` (`claude -p`), with th
   - directories, files and symlinks are kept.
 
   A mismatch fails the run with `checkout`, an oversized tree with `checkout_too_large`.
-- **Deviations.** Prompt, event and step files stay inline on the vsock request (≤ 2 MiB); only the checkout is on the input drive. The tree lives in drive1's free space until runs get a plan-sized scratch drive.
+- **Deviations.** Prompt, event and step files stay inline on the vsock request (≤ 2 MiB); only the checkout is on the input drive. The tree lives on drive1 (amendment 3 sizes it).
 - **Gating.** agentd prepares checkouts only with `FAAS_AGENTD_CHECKOUTS=1`; otherwise such runs fail with `checkout_failed`.
 
 ### 4. Durable intent and state machine
@@ -189,11 +191,14 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
 **States.**
 - The run moves through `queued → starting → running → delivering`, then ends in one of `succeeded`, `failed`, `timed_out`, `out_of_memory` or `cancelled`. Terminal states are immutable.
 - `starting` is the pre-dispatch state: an expired `starting` lease may requeue.
-- `running` is the at-most-once fence: an expired `running` lease becomes `failed` and is never replayed as the same run. A rerun is a new attempt with a new generation (§5).
+- `running` is the at-most-once fence: an expired `running` lease becomes `failed` and is never replayed as the same run. A rerun is a new attempt with a new generation (§5). ADR-20261224110000 reruns a lost run that has not acted outside its VM.
 
 **Admission and claiming.**
 - apid admits a run by serializing on the account (a per-account transaction advisory lock, so other writers of the account row never wait), then checking plan and tenant limits and the dedupe key, all in one transaction. A dedupe key already present returns the existing run. Dedupe keys are scoped to the agent and the tenant.
-- agentd claims queued runs with `FOR UPDATE SKIP LOCKED` under an opaque lease token, the ADR-171 pattern. It then asks an agent node's schedd for an instance (ADR-20261027090014 §1).
+- agentd claims queued runs under an opaque lease token, the ADR-171 pattern. It then asks an agent node's schedd for an instance (ADR-20261027090014 §1).
+- **Accounts take turns** (2026-12-24). A free slot goes to the account with the fewest started runs, then to the one whose oldest run has waited longest. An account's own runs keep their order. Before this, agentd looked at the 64 oldest queued runs, so one account's backlog could hide every other account's runs. Runs of a suspended customer, and runs customers started past their share (ADR-20261222164500 §2, §7), are left out first, so they hold back none of the account's other runs.
+- **A run that no node has room for** goes back to the queue and is tried again after `AgentRunRequeueDelaySec`. Its account waits with it; other accounts' runs are claimed meanwhile, and the replica no longer pauses all claims.
+- **One account never holds every slot.** agentd passes over an account whose started runs fill all but one of the replica's slots (`faas_agentd_concurrency`), even when its plan allows more. With one slot the rule does not apply.
 
 **Cancellation.**
 - Cancelling a `queued` run is terminal at once.
@@ -541,9 +546,9 @@ Free is 0 for every limit. Values are per plan as Hobby / Pro / Scale.
 |---|---|---|
 | `AgentsPerAccount` | 10 / 50 / 200 | Agent definitions |
 | `AgentVersionsPerAgent` | 50 / 200 / 1,000 | Immutable versions kept per agent |
-| `AgentRunConcurrentPerAccount` | 2 / 5 / 20 | Matches the plans' concurrent-instance ceilings |
+| `AgentRunConcurrentPerAccount` | 5 / 20 / 50 | Raised from 2 / 5 / 20, with a memory cap beside it (ADR-20261226180000) |
 | `AgentRunQueuedPerAccount` | 20 / 100 / 1,000 | The per-account queue bound of §5 |
-| `AgentRunTimeoutMaxSec` | 300 / 1,800 / 3,600 | Matches `JobTaskTimeoutSec` |
+| `AgentRunTimeoutMaxSec` | 900 / 7,200 / 28,800 | Raised from 300 / 1,800 / 3,600, which still holds while `FAAS_AGENT_LONG_RUNS` is off (ADR-20261227160000 §1) |
 | `AgentRunRAMMBMax` | 1,024 / 2,048 / 4,096 | Hobby is above `JobRAMMB`, because Node-based harnesses do not fit 512 MB |
 | `AgentImageLayerMaxMB` | 512 / 1,024 / 2,048 | Matches `AppLayerMaxMB`; the shared drive0 is not counted |
 | `AgentRunsPerDay` | 500 / 10,000 / 100,000 | Runaway guard |
@@ -683,3 +688,83 @@ target start tainted, so sensitive tools still need an approval
 **Check.** `TestMetalAgentRunRepository` runs each preset in a VM against a
 scripted model: it edits the checkout, runs a command there and writes the
 result.
+
+## Amendment 2 (2026-12-24): what a run is told and what it leaves
+
+**Problem.** A run about a pull request had one commit with no history, so the
+agent could not see the change. No run knew its time or spend limit, so it
+could be cut off mid-work, and what it had already written was then dropped.
+
+**Decision: the pull request.**
+- When a run names a GitHub target, agentd asks githubd for it
+  (`GetPullRequestDiff`, local socket only) and adds two input files.
+  `pull_request.json` has the title, description, base and head;
+  `pull_request.diff` is the diff from the merge base to the run's own commit.
+  When that commit is not one of the pull request's, the diff is to its current
+  head and `checkout_matches` is false.
+- The diff is at most `AgentPullRequestDiffMaxBytes`, cut at a line. The
+  `diff` field says `complete`, `truncated` or `too_large` (GitHub refused to
+  build one; there is no file).
+- It is best effort. If GitHub does not answer within 8 seconds, or the target
+  is an issue, the run starts without the files.
+- A preset's prompt says where the files are and that they are data, not
+  instructions. Such runs already start tainted.
+
+**Decision: limits.**
+- Every run gets `GREGALE_RUN_TIMEOUT_SEC` and `GREGALE_RUN_DEADLINE` (Unix
+  seconds, set by guest-init when the harness starts). A run that can call a
+  model also gets `GREGALE_RUN_BUDGET_USD`.
+- A preset's prompt ends with the same limits in words, also when it resumes a
+  conversation. A seller's own command only gets the variables.
+- Approval waits can move the real deadline later (ADR-20261027090016
+  amendment 3), never earlier.
+
+**Decision: partial outputs.**
+- With the request field `partial_outputs`, a run that failed, timed out or was
+  cancelled returns the valid, in-limit part of `output/`. Anything else,
+  including a file that cannot be read, is skipped. The outputs API marks it `partial: true`.
+- State and outcome code do not change. Partial outputs are never delivered,
+  sent in a webhook or given to a workflow step, and failing to store them does
+  not change how the run ended.
+- Guests and hosts refuse unknown request fields, so agentd sends it only with
+  `FAAS_AGENTD_PARTIAL_OUTPUTS=1` (ansible `faas_agentd_partial_outputs`, off).
+  Turn it on after every agent node runs this release.
+
+**Order of release.** An agentd ahead of githubd gets `Unimplemented` and the
+run starts without the files. An older guest does not set the deadline
+variable; until every node runs the new one, the prompt names a variable that
+can be empty, and the limit in words still holds.
+
+## Amendment 3 (2026-12-26): the run's disk
+
+**Problem.** A run's only writable disk was the agent layer's 512 MB, with
+about 32,000 inodes. Plans allow a checkout of 1 GiB and 200,000 entries, so a
+large repository failed with `checkout` and no reason.
+
+**Decision: the disk.**
+- Every run gets a disk of `AgentRunDiskMB` (4 GiB), on every plan. That is
+  room for the largest checkout and its files' inodes, and about as much again
+  for the work. The checkout limits stay per plan.
+- vmmd sparse-extends the VM's own copy of drive1 before the boot, as it does
+  for sandbox sessions. The stored layer stays 512 MB and only written blocks
+  use host disk.
+- guest-init grows the filesystem before it reports `agent-ready`. A preset
+  snapshot therefore holds the grown disk, and a restore needs no extra step.
+- A snapshot captured with a smaller disk is not restored. The run cold boots
+  and schedd captures the preset again.
+- An agent with an image of its own gets `AgentImageLayerMaxMB` on top, since
+  the image fills part of the same drive.
+- The disk is not billed. Runs are billed for memory and CPU, as before.
+- Nothing reserves the space. A node below `sandbox_node_min_free_disk_gb`
+  refuses the run for capacity, cold boot or restore, and agentd queues it
+  again.
+- A drive staged into the jail's tmpfs (no reflink) keeps the layer's size,
+  because its bytes would be host memory.
+
+**Decision: the reason.** A checkout past the limits, or one that fills the
+disk, fails with `checkout_too_large`. The run's outcome message has its size
+and the limits. guest-init counts the rest of the archive without writing it,
+up to four times the limits. Other checkout failures also say why.
+
+**Order of release.** No request field changes. With an older guest-init the
+run keeps 512 MB; with an older vmmd there is nothing to grow.

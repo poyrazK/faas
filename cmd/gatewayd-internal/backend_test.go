@@ -1343,3 +1343,19 @@ func TestPgRouter_EnvironmentBranchSlotHostSurvivesReset(t *testing.T) {
 		t.Fatalf("slot route after reset = %+v ok=%v err=%v; want %s", resolved, ok, err, second.ID)
 	}
 }
+
+// adr: 20261224150000 — a customer stage serves its customers at 0%, so its
+// primary ingress counts like a serving release's.
+func TestGatewayCompanionRoutesCountCustomerStage(t *testing.T) {
+	serving := state.Deployment{ID: "live", Status: state.DeployLive, TrafficPercent: 100}
+	candidate := state.Deployment{ID: "candidate", Status: state.DeployLive, RolloutState: "rolling_out", CanaryPreset: "custom", CanaryTotalSteps: 3,
+		CanaryStages: json.RawMessage(`[{"percent":0,"duration":"1h","audience":{"customers":["acme"]}},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]`),
+		Sidecars:     json.RawMessage(`[{"name":"proxy","type":"sidecar","port":8081,"primary_ingress":true}]`)}
+	if _, _, err := gatewayCompanionRoutes([]state.Deployment{serving, candidate}); err == nil {
+		t.Fatal("the customer stage's auth proxy would be bypassed")
+	}
+	candidate.RolloutState = "aborted"
+	if _, ingress, err := gatewayCompanionRoutes([]state.Deployment{serving, candidate}); err != nil || ingress != 0 {
+		t.Fatalf("aborted stage: ingress %d, err %v", ingress, err)
+	}
+}

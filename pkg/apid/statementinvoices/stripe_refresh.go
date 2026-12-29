@@ -99,6 +99,15 @@ func (s *Service) refreshStripePayment(ctx context.Context, exports state.Statem
 	if err := s.recordInvoicePayment(ctx, payments, current, payment, s.now()); err != nil {
 		return current, api.ErrInternal("could not save the Stripe payment status")
 	}
+	if payment.Status == state.InvoicePaymentPaid {
+		// The balance is saved. A key that cannot read charges, or a failed
+		// read, leaves the refund as it was.
+		if refunded, err := s.stripeRefunded(ctx, client, conn.key, invoice); err == nil {
+			if err := s.recordRefund(ctx, current, refunded, s.now()); err != nil {
+				return current, api.ErrInternal("could not save the Stripe refund")
+			}
+		}
+	}
 	refreshed, err := exports.GetStatementInvoiceExport(ctx, current.AccountID, current.SourceKind, current.StatementID)
 	if err != nil {
 		return current, api.ErrInternal("could not reload the Stripe payment status")

@@ -389,6 +389,15 @@ func (w *wakePhases) mark(name string) {
 	w.last = now
 }
 
+// overlapped records a step that ran beside the phases above, so its time is
+// not part of their sum.
+func (w *wakePhases) overlapped(name string, d time.Duration) {
+	if w == nil {
+		return
+	}
+	w.phases = append(w.phases, wakePhase{name: name, ms: d.Milliseconds()})
+}
+
 // prepareTimings projects the phases that run before bringUp into the typed
 // shape the restore breakdown event carries (ADR-192). Unknown or later
 // phases (bring_up) are ignored; a repeated mark accumulates.
@@ -482,6 +491,11 @@ type Instance struct {
 	// it serves sandbox calls, and only for that session. WakeSandbox sets
 	// it.
 	SandboxID string
+	// vmEnded closes when the VM's process exits unexpectedly; exited says
+	// it did. SandboxVMEnded makes the channel on demand. Both are guarded by
+	// Manager.mu (sandbox_exit.go).
+	vmEnded chan struct{}
+	exited  bool
 	// sandboxSession is the session owner's state while the session may be
 	// adopted across a vmmd restart, nil otherwise (sandbox_adoption.go).
 	// Guarded by Manager.mu.
@@ -898,6 +912,9 @@ type LiveEgressInstance struct {
 	// leave from (ADR-20261128090000); zero is the node's shared egress
 	// address. It follows the same rule as the host SNAT render.
 	StaticEgressIP netip.Addr
+	// UDP: a sandbox session whose policy lists UDP addresses
+	// (ADR-20261226104500).
+	UDP bool
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
@@ -919,7 +936,8 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns,
+			UDP: netns.SandboxRulesOpenUDP(live.Net.SandboxRuleRanges)}
 		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
 			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
 			entry.StaticEgressIP = ip
@@ -1034,6 +1052,11 @@ type Manager struct {
 	paths              Paths
 	fcVersion          string // the running Firecracker version; snapshots load only on a match
 	log                *slog.Logger
+	// sandboxIdentitySigner is set once at startup, after the vsock
+	// receivers are registered.
+	sandboxIdentitySigner atomic.Pointer[SandboxIdentitySigner]
+	// sandboxRequestSigner is set the same way (ADR-20261226130000).
+	sandboxRequestSigner atomic.Pointer[SandboxRequestSigner]
 
 	mu   sync.Mutex
 	live map[string]*Instance
@@ -2297,6 +2320,9 @@ func (m *Manager) processExited(instance string, exitCode int, generation *uint6
 	m.cancelReadinessLoop(instance)
 	m.cancelFrameworkReadyLoop(instance)
 
+	if m.sandboxExited(inst, instance, exitCode) && relay != nil {
+		return
+	}
 	if lifecycle == nil {
 		lifecycle = context.Background()
 	}
@@ -4264,7 +4290,8 @@ type WakeRequest struct {
 	// WakeSandbox sets it for a session capture without a workspace volume.
 	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
-	// plan's workspace (WakeSandbox sets it).
+	// plan's workspace (WakeSandbox sets it), or an agent run's disk
+	// (WakeAgentRun sets it).
 	sandboxLayerBytes int64
 	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
 	// its own capture or a warm one; its restore tracks dirty pages for
@@ -4315,7 +4342,9 @@ type WakeRequest struct {
 	sandboxDockerBoot string
 	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
 	sandboxEgressTrustBoot string
-	RehearsalRunID         string // exact durable containment run; ordinary legacy callers may omit it
+	// sandboxPrivateBoot is Lease.SandboxPrivateBoot.
+	sandboxPrivateBoot string
+	RehearsalRunID     string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
 	// deployment's policy either way, and refuses a mismatch.
@@ -4333,6 +4362,9 @@ type WakeRequest struct {
 	ArtifactSources              []runtimeadmission.ArtifactSource         `json:"artifact_sources,omitempty"`
 	SnapshotRestore              *runtimeadmission.SnapshotRestoreEvidence `json:"snapshot_restore,omitempty"`
 	functionMigrationDestination *runtimeadmission.FunctionMigrationDestinationGrant
+	// executionCPUBoost is set only by WakeExecution; it becomes
+	// Lease.executionCPUBoost.
+	executionCPUBoost bool
 	// ExecutionOnly is an internal vmmd/schedd fence for the disposable
 	// one-shot path. Ordinary app wakes leave it false and can never be used by
 	// ExecuteExecution. It is not accepted from the public app wake proto.
@@ -4632,12 +4664,18 @@ type ExecutionWakeRequest struct {
 	// metadata. They are never serialized into the guest request or manifest.
 	LeaseToken             string   `json:"-"`
 	OutboundIntegrationIDs []string `json:"-"`
+	// EgressAllow holds the domain names an allowlist Run may reach
+	// (ADR-20261224160000). Empty boots the guest without a network.
+	EgressAllow []string
+	// StartupCPUBoost gives a Run below one CPU one full CPU while it starts
+	// and shortly after (ADR-171 amendment 14).
+	StartupCPUBoost bool
 }
 
-// WakeExecution restores or cold-boots one dedicated networkless execution
-// guest. It shares the allocator, cgroup, vsock, and teardown machinery with
+// WakeExecution restores or cold-boots one dedicated execution guest,
+// networkless unless the request names hosts it may reach. It shares the allocator, cgroup, vsock, and teardown machinery with
 // ordinary wakes, but cannot reuse an app wake because ExecutionOnly is set at
-// this boundary and the network setup phase is skipped entirely.
+// this boundary; without names the network setup phase is skipped entirely.
 func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (*Instance, error) {
 	if m == nil || m.vmm == nil {
 		return nil, errors.New("fcvm: execution wake is not configured")
@@ -4649,16 +4687,31 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		req.VcpuCount <= 0 || req.MemSizeMiB <= 0 || req.CPUMillicores <= 0 {
 		return nil, errors.New("fcvm: incomplete execution wake machine shape")
 	}
-	if req.Snapshot != nil && !req.Snapshot.Networkless {
-		return nil, errors.New("fcvm: execution restore requires a networkless snapshot")
+	// Firecracker cannot add or drop a network device on restore, and a Run
+	// without names must never get a guest that has one.
+	if req.Snapshot != nil && req.Snapshot.Networkless == (len(req.EgressAllow) > 0) {
+		return nil, errors.New("fcvm: the execution snapshot's network device does not match the execution's network")
 	}
-	return m.Wake(ctx, WakeRequest{
+	network := ""
+	if len(req.EgressAllow) > 0 {
+		if err := checkExecutionEgress(req); err != nil {
+			return nil, err
+		}
+		network = api.SandboxNetworkWeb
+	}
+	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, AccountID: req.AccountID,
+		sandboxNetwork: network, sandboxEgressAllow: req.EgressAllow,
 		ExecutionLeaseToken: req.LeaseToken, ExecutionOutboundIntegrationIDs: req.OutboundIntegrationIDs,
 		BaseKey: req.BaseKey, LayerKey: req.LayerKey, VcpuCount: req.VcpuCount,
 		MemSizeMiB: req.MemSizeMiB, CPUMillicores: req.CPUMillicores,
 		Snapshot: req.Snapshot, Plan: req.Plan, Runtime: req.Runtime,
+		executionCPUBoost: req.StartupCPUBoost,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return m.confirmExecutionNetwork(ctx, req, inst)
 }
 
 // AppTaskWakeRequest carries the ordinary app wake envelope resolved for the
@@ -5459,6 +5512,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.AgentRunManifest = req.agentRunManifest
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
+	lease.SandboxPrivateBoot = req.sandboxPrivateBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()
@@ -5482,6 +5536,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.MemoryMaxMiB = wakeGuestMemoryMiB(req)
 	lease.CPUMillicores = req.CPUMillicores
 	lease.DisableStartupCPUBoost = req.DisableStartupCPUBoost
+	lease.executionCPUBoost = req.executionCPUBoost
 	lease.CPUWeight, lease.CPUUncapped = wakeLeaseCPU(req, lease.IsBuilder)
 	lease.AppPort = req.Port
 	m.mu.Lock()
@@ -5720,15 +5775,33 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if err := m.prepareStaticEgressWake(ctx, req, qualificationOnly); err != nil {
 		return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 	}
-	undoAgentEgress, agentErr := m.prepareAgentEgressWake(ctx, req, lease)
-	if agentErr != nil {
-		return nil, fmt.Errorf("wake %s: %w", req.Instance, agentErr)
+	// Native recovery serializes host helpers and image staging under one
+	// owner. Starting network helpers alongside jail provisioning can leave a
+	// helper in flight when image staging checks the owner's retired effects.
+	// Complete the network before provisioning on native-owned VMs.
+	_, overlapNetwork := m.vmm.(wakeNetworkJoiner)
+	overlapNetwork = overlapNetwork && !req.networkless() && m.nativeVMM() == nil
+	// The agent tunnel's checks, registration and host rules are part of the
+	// VM's network: an overlapped wake runs them beside the namespace build
+	// (wake_network.go), and the VMM joins both before it starts.
+	undoAgentEgress := func() {}
+	prepareAgentEgress := func() error {
+		undo, err := m.prepareAgentEgressWake(ctx, req, lease)
+		if err == nil {
+			undoAgentEgress = undo
+		}
+		return err
 	}
 	defer func() {
 		if err != nil {
 			undoAgentEgress()
 		}
 	}()
+	if !overlapNetwork {
+		if err := prepareAgentEgress(); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
+		}
+	}
 	// Issue #679 / PR-A: cache the per-app slice BEFORE the
 	// operator-bundle merge so SetEgressOperatorBundle can read
 	// the authoritative per-app set on a subsequent bundle
@@ -5810,29 +5883,32 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if nc.IPv6 && req.Snapshot == nil {
 		m.watchGuestIPv6Boot(ctx, req.Instance, nc.Netns)
 	}
-	// Native recovery serializes host helpers and image staging under one
-	// owner. Starting network helpers alongside jail provisioning can leave a
-	// helper in flight when image staging checks the owner's retired effects.
-	// Complete the network before provisioning on native-owned VMs.
-	if _, joins := m.vmm.(wakeNetworkJoiner); joins && !req.networkless() && m.nativeVMM() == nil {
+	if overlapNetwork {
 		// See wake_network.go: build the namespace while bringUp stages the
 		// jail; the VMM joins it before startJailer.
 		network := m.startWakeNetwork(ctx, nc, preparedNetwork, func() error {
 			// Circuit policy must be installed before the guest can boot.
 			return m.registerEgressCircuitNetwork(ctx, req.AppID, nc)
-		}, func() {
+		}, prepareAgentEgress, func() {
 			m.registerBootingEgressOwner(lease, nc, req, qualificationOnly)
 			if networkReady != nil {
 				networkReady(WakeNetworkReady{Instance: req.Instance, Netns: nc.Netns, JailUID: lease.UID})
 			}
 		})
-		// Registered after the cleanup defer, so it runs first: cleanup
-		// never races a namespace that is still being built.
+		// Registered after the cleanup and agent egress defers, so it runs
+		// first: neither races a network that is still being built.
 		defer func() { _ = network.join() }()
 		phases.mark("setup_network")
 		timings.prepare = phases.prepareTimings()
 		method, err = m.bringUp(withWakeNetwork(ctx, network), lease, nc, req, &timings)
-		if netErr := network.join(); netErr != nil {
+		netErr := network.join()
+		if agentEgressVM(req) && m.agentEgressOn() {
+			phases.overlapped("agent_egress", network.agentDuration)
+		}
+		if network.agentErr != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, network.agentErr)
+		}
+		if netErr != nil {
 			if m.wakeFailureMetrics != nil {
 				m.wakeFailureMetrics.WakeFailure("", req.AppID, WakeReasonNetnsFail).Inc()
 			}
@@ -7036,7 +7112,7 @@ func (m *Manager) parkCapture(ctx context.Context, instance string, spec Snapsho
 	if err := errors.Join(snapshotErr, cleanupErr); err != nil {
 		return SnapshotInfo{}, cleanupErr == nil, fmt.Errorf("park %s: %w", instance, err)
 	}
-	if spec.nativeRuntime == nil {
+	if spec.nativeRuntime == nil && !spec.diskOnly {
 		// The native producer already published the backing object exclusively.
 		// A sealed park (slice 3d-3) publishes its backing through the sealing
 		// store too, as WarmSnapshot does.

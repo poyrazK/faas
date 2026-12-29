@@ -87,7 +87,7 @@ func WorkflowSandboxTimeout(spec WorkflowStepSpec) time.Duration {
 	if spec.Timeout != 0 {
 		return spec.Timeout
 	}
-	return WorkflowAgentStepDefaultTimeout
+	return WorkflowSandboxStepDefaultTimeout
 }
 
 // Sandbox workflows use a single dependency chain. The previous stage has

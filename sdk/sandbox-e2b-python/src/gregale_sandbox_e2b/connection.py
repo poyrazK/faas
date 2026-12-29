@@ -40,12 +40,12 @@ def _header(headers: Optional[Mapping[str, str]], name: str) -> Optional[str]:
             return value
     return None
 
-_FRACTION = re.compile(r"(\.\d{6})\d+")
+_FRACTION = re.compile(r"\.(\d+)")
 
 
 def parse_time(value: str) -> datetime:
     """An RFC 3339 time as the API writes it (nanoseconds and a Z suffix)."""
-    return datetime.fromisoformat(_FRACTION.sub(r"\1", value).replace("Z", "+00:00"))
+    return datetime.fromisoformat(_FRACTION.sub(lambda m: f".{m[1][:6]:0<6}", value).replace("Z", "+00:00"))
 
 
 class Connection:

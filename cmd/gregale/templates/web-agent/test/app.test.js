@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,8 +9,12 @@ import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createApp, frameAncestors, gatewayHeaders } from "../app.js";
 import { loadAgent } from "../config.js";
-import { limits, VisitorLimiter } from "../limits.js";
+import { createSearch, parsePage, searchTool, sitePrompt } from "../search.js";
+import { openAIFormatClient, toRequest } from "../openai-format.js";
+import { limits, setLimits, VisitorLimiter } from "../limits.js";
+import { pageResults, readPageTools } from "../page-tools.js";
 import { networkOf, newConversation, openState, sealState, visitorID } from "../state.js";
+import { readUser } from "../user.js";
 
 const secret = "s".repeat(32);
 const quiet = { error() {} };
@@ -212,4 +217,253 @@ test("an agent without a knowledge folder loads", (t) => {
   t.after(() => rmSync(root, { recursive: true }));
   for (const name of ["agent.json", "agent.md"]) cpSync(new URL(`../${name}`, import.meta.url), join(root, name));
   assert.doesNotMatch(loadAgent(pathToFileURL(`${root}/`)).system, /<knowledge>/);
+});
+
+const userSecret = "u".repeat(32);
+const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
+function jwt(claims, { key = userSecret, alg = "HS256" } = {}) {
+  const body = [{ alg, typ: "JWT" }, claims].map((v) => Buffer.from(JSON.stringify(v)).toString("base64url")).join(".");
+  return `${body}.${createHmac("sha256", key).update(body).digest("base64url")}`;
+}
+const cartTool = { name: "add_to_cart", description: "Add a product", input_schema: { type: "object", properties: { sku: { type: "string" } } } };
+const use = (id, name, input = {}) => ({ type: "tool_use", id, name, input });
+
+test("a page tool pauses the answer and its result continues it", async (t) => {
+  const asked = [{ type: "thinking", thinking: "", signature: "hidden-thought" }, { type: "text", text: "Sure." }, use("p", "add_to_cart", { sku: "A1" }), use("s", "stock")];
+  const client = fakeClient({ stop_reason: "tool_use", content: asked }, text("Added."), text("Bye"));
+  const stock = { name: "stock", description: "d", input_schema: { type: "object" }, run: async () => "hidden-stock" };
+  const { chat } = await serve(t, client, { tools: [stock], gateway: true });
+  const first = await chat({ message: "Add A1", tools: [cartTool] });
+  assert.equal(first.last.name, "page_tools");
+  assert.deepEqual(first.last.data.calls, [{ id: "p", name: "add_to_cart", input: { sku: "A1" } }]);
+  assert.deepEqual(client.calls[0].params.tools.map((tool) => tool.name), ["stock", "add_to_cart"]);
+  const readable = Buffer.from(first.last.data.state.split(".")[0], "base64url").toString();
+  assert.doesNotMatch(readable, /hidden/);
+
+  const second = await chat({ state: first.last.data.state, results: [{ id: "p", content: "1 in cart" }] });
+  assert.deepEqual(second.events.map((e) => e.name), ["state", "text", "done"]);
+  assert.deepEqual(client.calls[1].params.messages, [{ role: "user", content: "Add A1" }, { role: "assistant", content: asked }, { role: "user", content: [
+    { type: "tool_result", tool_use_id: "p", content: "1 in cart" }, { type: "tool_result", tool_use_id: "s", content: "hidden-stock" }] }]);
+  assert.deepEqual(client.calls[1].params.tools, client.calls[0].params.tools);
+  assert.equal(client.calls[0].options.headers["X-Gregale-AI-Trace"], client.calls[1].options.headers["X-Gregale-AI-Trace"]);
+
+  await chat({ message: "Thanks", state: second.last.data.state });
+  assert.deepEqual(client.calls[2].params.messages, [{ role: "user", content: "Add A1" }, { role: "assistant", content: "Sure.\n\nAdded." }, { role: "user", content: "Thanks" }]);
+});
+
+test("a new message after an interrupted page tool tells the model what was asked", async (t) => {
+  const client = fakeClient({ stop_reason: "tool_use", content: [use("p", "add_to_cart", { sku: "A1" })] }, text("It may be there already."));
+  const { chat } = await serve(t, client);
+  const { state } = (await chat({ message: "Add A1", tools: [cartTool] })).last.data;
+  assert.equal((await chat({ message: "Did it work?", state })).last.name, "done");
+  const { messages } = client.calls[1].params;
+  assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user"]);
+  assert.match(messages[1].content, /interrupted.*add_to_cart \{"sku":"A1"\}/);
+});
+
+test("page tools share the model-call limit of their message", async (t) => {
+  const step = { stop_reason: "tool_use", content: [use("p", "add_to_cart")] };
+  const client = fakeClient(...Array(limits.modelCallsPerMessage + 1).fill(step));
+  const { chat } = await serve(t, client);
+  let out = await chat({ message: "go", tools: [cartTool] });
+  while (out.last.name === "page_tools") out = await chat({ state: out.last.data.state, results: [] });
+  assert.equal(out.last.data.code, "too_many_steps");
+  assert.equal(client.calls.length, limits.modelCallsPerMessage);
+});
+
+test("results need a waiting answer, the same prompt and a free slot", async (t) => {
+  const step = { stop_reason: "tool_use", content: [use("p", "add_to_cart")] };
+  const client = fakeClient(step);
+  const { chat } = await serve(t, client);
+  const { state } = (await chat({ message: "go", tools: [cartTool] })).last.data;
+  assert.equal((await chat({ results: [] })).problem.code, "conversation_expired");
+  assert.equal((await chat({ results: [], state: sealState(secret, newConversation()) })).problem.code, "conversation_expired");
+  const updated = await serve(t, client, { system: "a new prompt" });
+  assert.equal((await updated.chat({ results: [], state })).problem.code, "agent_updated");
+  const limited = await serve(t, client, { limiter: new VisitorLimiter({ stepsPerMinute: 0 }) });
+  assert.equal((await limited.chat({ results: [], state })).status, 429);
+  assert.equal(client.calls.length, 1);
+});
+
+test("page tools are checked before the model sees them", async (t) => {
+  const client = fakeClient();
+  const { chat } = await serve(t, client);
+  assert.equal((await chat({ message: "hi", tools: [{ ...cartTool, name: "a b" }] })).problem.code, "invalid_tools");
+  const many = Array.from({ length: limits.pageTools + 1 }, (_, i) => ({ ...cartTool, name: `t${i}` }));
+  for (const bad of ["x", [null], many, [cartTool, cartTool], [{ ...cartTool, description: " " }], [{ ...cartTool, input_schema: { type: "string" } }], [{ ...cartTool, description: "x".repeat(limits.pageToolChars) }]]) {
+    assert.throws(() => readPageTools(bad, []), { name: "Error" }, JSON.stringify(bad).slice(0, 80));
+  }
+  assert.throws(() => readPageTools([cartTool], [{ name: "add_to_cart" }]), /Two tools/);
+  assert.deepEqual(readPageTools([{ ...cartTool, name: "b", cache_control: {} }, { ...cartTool, name: "a" }], []).map((tool) => Object.keys(tool).length + tool.name), ["3a", "3b"]);
+  const [cut, failed, missing] = pageResults([{ id: "1" }, { id: "2" }, { id: "3" }], [{ id: "2", content: "no", is_error: true }, { id: "1", content: "x".repeat(limits.pageResultChars + 1) }]);
+  assert.ok(cut.content.endsWith("[cut]") && !cut.is_error);
+  assert.deepEqual([failed.is_error, missing.is_error], [true, true]);
+});
+
+test("a signed-in user reaches the tools, and the model gets only their name", async (t) => {
+  let seen;
+  const tools = [{ name: "my_orders", description: "d", input_schema: { type: "object" }, signedIn: true, run: async (_, { user }) => { seen = user; return "none"; } }];
+  const client = fakeClient(text("hi"), { stop_reason: "tool_use", content: [use("a", "my_orders")] }, text("No orders"));
+  const { chat } = await serve(t, client, { tools, userSecret, gateway: true });
+  await chat({ message: "My orders?" });
+  assert.deepEqual(client.calls[0].params.tools, []);
+  assert.equal(client.calls[0].params.system, "sys");
+  await chat({ message: "My orders?", user_token: jwt({ sub: "user-42", name: 'Ada "x"', plan: "pro", exp: inAnHour() }) });
+  assert.equal(seen.id, "user-42");
+  assert.equal(seen.claims.plan, "pro");
+  const call = client.calls[1];
+  assert.match(call.params.system[1].text, /"Ada \\"x\\""/);
+  assert.match(call.options.headers["X-Gregale-AI-User"], /^u-[0-9a-f]{32}$/);
+  assert.doesNotMatch(JSON.stringify(call), /user-42/);
+});
+
+test("signing in keeps a chat, and nobody else can continue it", async (t) => {
+  const client = fakeClient(text("1"), text("2"));
+  const { chat } = await serve(t, client, { userSecret });
+  const token = (sub) => jwt({ sub, exp: inAnHour() });
+  const anonymous = (await chat({ message: "a" })).last.data.state;
+  const { state } = (await chat({ message: "b", state: anonymous, user_token: token("ada") })).last.data;
+  assert.equal((await chat({ message: "c", state })).problem.code, "user_changed");
+  assert.equal((await chat({ message: "c", state, user_token: token("bob") })).problem.code, "user_changed");
+  assert.equal((await chat({ message: "c", state, user_token: "x" })).problem.code, "sign_in_expired");
+  assert.equal(client.calls.length, 2);
+});
+
+test("only a fresh HS256 token from the site names a user", () => {
+  const exp = inAnHour();
+  assert.equal(readUser(userSecret, jwt({ sub: "ada", exp })).id, "ada");
+  const none = `${jwt({ sub: "ada", exp }, { alg: "none" }).split(".").slice(0, 2).join(".")}.`;
+  const bad = [[none, /not signed/], [jwt({ sub: "ada", exp }, { alg: "none" }), /HS256/], [jwt({ sub: "ada", exp }, { key: "other" }), /not signed/],
+    [jwt({ sub: "ada" }), /needs exp/], [jwt({ sub: "ada", exp: exp - 7200 }), /has expired/], [jwt({ sub: "ada", exp: exp + 48 * 3600 }), /within a day/],
+    [jwt({ sub: 7, exp }), /needs sub/], [jwt(null), /needs sub/], ["a.b", /not a JWT/], [7, /not a JWT/]];
+  for (const [token, why] of bad) assert.throws(() => readUser(userSecret, token), why);
+  assert.throws(() => readUser("", jwt({ sub: "ada", exp })), /AGENT_USER_SECRET is not set/);
+});
+
+test("agent.json changes a limit, and a wrong one is refused", (t) => {
+  const before = { ...limits };
+  t.after(() => Object.assign(limits, before));
+  setLimits({ messagesPerMinute: 20 });
+  assert.equal(limits.messagesPerMinute, 20);
+  assert.equal(new VisitorLimiter().perMinute, 20);
+  assert.throws(() => setLimits({ perMinute: 5 }), /use one of messageChars/);
+  for (const bad of [0, 1.5, "20", null]) assert.throws(() => setLimits({ turns: bad }), /limits\.turns must be/);
+  assert.equal(limits.turns, before.turns);
+});
+
+const page = (name, title, body) => parsePage(name, `# ${title}\n\nURL: https://acme.example/${name}\n\n${body}\n`);
+
+test("the search finds the passage that answers", () => {
+  const search = createSearch([
+    page("shipping", "Shipping", "## Europe\n\nParcels arrive within three days.\n\n## Overseas\n\nParcels take two weeks."),
+    page("pricing", "Pricing", "Pro costs $20 a month.\nEvery plan includes support."),
+    page("cafe", "Café", "Öffnungszeiten: täglich ab neun"),
+    page("long", "Long", `${"filler words here ".repeat(400)}\nThe unicorn is on this page.`),
+  ]);
+  const top = (query) => search(query)[0];
+  assert.deepEqual(top("how long do you ship overseas"), { title: "Shipping", url: "https://acme.example/shipping", heading: "Overseas", text: "Parcels take two weeks." });
+  assert.equal(top("PRO price?").title, "Pricing");
+  assert.equal(top("offnungszeiten cafe").title, "Café");
+  assert.match(top("unicorn").text, /unicorn/);
+  assert.ok(search("filler unicorn").every(({ text }) => text.length <= 1_201));
+  assert.ok(search("filler").length <= 5);
+  assert.deepEqual(search("zebra"), []);
+  assert.deepEqual(createSearch([])("anything"), []);
+});
+
+test("a page file may lack its title or address", () => {
+  assert.deepEqual(parsePage("a.md", "# A\r\n\r\nURL: https://x.example\r\n\r\nText\r\nmore"), { title: "A", url: "https://x.example", text: "Text\nmore" });
+  assert.deepEqual(parsePage("notes.txt", "Just text"), { title: "notes", url: "", text: "Just text" });
+});
+
+test("the page list in the prompt stays small", () => {
+  const pages = Array.from({ length: 1000 }, (_, i) => page(`p${i}`, `Page ${i}`, "text"));
+  const prompt = sitePrompt(pages);
+  assert.ok(Buffer.byteLength(prompt) < 9_000);
+  const listed = prompt.match(/^- Page /gm).length;
+  assert.match(prompt, new RegExp(`- and ${1000 - listed} more`));
+});
+
+test("pages in knowledge/site are searched, not sent", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "web-agent-"));
+  t.after(() => rmSync(root, { recursive: true }));
+  for (const name of ["agent.json", "agent.md"]) cpSync(new URL(`../${name}`, import.meta.url), join(root, name));
+  mkdirSync(join(root, "knowledge/site"), { recursive: true });
+  writeFileSync(join(root, "knowledge/site/pricing.md"), "# Pricing\n\nURL: https://acme.example/pricing\n\nPro costs $20.\n");
+  writeFileSync(join(root, "knowledge/site/pages.json"), "{}");
+  const { system, tools, pageOrigins } = loadAgent(pathToFileURL(`${root}/`));
+  assert.deepEqual(pageOrigins, ["https://acme.example"]);
+  assert.match(system, /- Pricing \(https:\/\/acme\.example\/pricing\)/);
+  assert.doesNotMatch(system, /costs \$20|<knowledge>/);
+
+  const client = fakeClient({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "s", name: "search_site", input: { query: "price of pro" } }] }, text("$20"));
+  const { base, chat } = await serve(t, client, { tools, pageOrigins });
+  assert.deepEqual((await (await fetch(`${base}/config.json`)).json()).links, ["https://acme.com", ...pageOrigins]);
+  assert.equal((await chat({ message: "What does Pro cost?" })).last.name, "done");
+  const [result] = client.calls[1].params.messages.at(-1).content;
+  assert.equal(JSON.parse(result.content).results[0].text, "Pro costs $20.");
+  await assert.rejects(() => searchTool([]).run({ query: " " }), /query must be text/);
+});
+
+// openAIHost answers each call with the next script: a status, or stream chunks.
+function openAIHost(...script) {
+  const calls = [];
+  const client = openAIFormatClient({ baseURL: "https://relay.example/i/1/v1/", apiKey: "k", fetch: async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    const next = script.shift();
+    if (next instanceof Error) throw next;
+    if (next.status) return new Response(JSON.stringify({ code: next.code }), next);
+    const lines = next.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n";
+    // Split inside a line, as a network does.
+    const bytes = new TextEncoder().encode(lines);
+    return new Response(new ReadableStream({ start(c) { c.enqueue(bytes.slice(0, 25)); c.enqueue(bytes.slice(25)); c.close(); } }));
+  } });
+  return { client, calls };
+}
+const delta = (delta, finish_reason = null) => ({ choices: [{ index: 0, delta, finish_reason }] });
+
+test("a model in the OpenAI format runs tools here and in the page", async (t) => {
+  const { client, calls } = openAIHost(
+    [delta({ role: "assistant", content: "Süre" }), delta({ content: "." }),
+      delta({ tool_calls: [{ index: 0, id: "s", function: { name: "stock", arguments: "" } }, { index: 1, id: "p", function: { name: "add_to_cart", arguments: '{"sku":' } }] }),
+      delta({ tool_calls: [{ index: 1, function: { arguments: '"A1"}' } }] }), delta({}, "tool_calls"), { choices: [], usage: {} }],
+    [delta({ content: "Added." }), delta({}, "stop")],
+  );
+  const stock = { name: "stock", description: "d", input_schema: { type: "object" }, run: async () => { throw new Error("sold out"); } };
+  const { chat } = await serve(t, client, { tools: [stock], gateway: true });
+  const first = await chat({ message: "Add A1", tools: [cartTool] });
+  assert.deepEqual(first.last.data.calls, [{ id: "p", name: "add_to_cart", input: { sku: "A1" } }]);
+  const second = await chat({ state: first.last.data.state, results: [{ id: "p", content: "1 in cart" }] });
+  assert.equal(second.last.name, "done");
+  assert.equal(calls[0].url, "https://relay.example/i/1/v1/chat/completions");
+  assert.ok(calls[0].headers["X-Gregale-AI-User"] && calls[0].headers.authorization === "Bearer k");
+  assert.deepEqual(Object.keys(calls[0].body).sort(), ["max_completion_tokens", "messages", "model", "stream", "tools"]);
+  assert.deepEqual(calls[1].body.messages.slice(1), [
+    { role: "user", content: "Add A1" },
+    { role: "assistant", content: "Süre.", tool_calls: [
+      { id: "s", type: "function", function: { name: "stock", arguments: "{}" } },
+      { id: "p", type: "function", function: { name: "add_to_cart", arguments: '{"sku":"A1"}' } }] },
+    { role: "tool", tool_call_id: "s", content: "Error: sold out" },
+    { role: "tool", tool_call_id: "p", content: "1 in cart" },
+  ]);
+  assert.equal("tools" in toRequest({ model: "m", max_tokens: 1, system: "s", tools: [], messages: [] }), false);
+});
+
+test("problems of a model in the OpenAI format reach the visitor as plain errors", async (t) => {
+  const cases = [
+    [[{ status: 402, code: "gregale_model_credit_exhausted" }], "limit_reached", 1],
+    [[{ status: 429 }], "limit_reached", 1],
+    [[{ status: 429, headers: { "retry-after": "3600" } }], "limit_reached", 1],
+    [[{ status: 400 }], "unavailable", 1],
+    [[[delta({ content: "Hal" })]], "unavailable", 1],
+    [[[delta({ tool_calls: [{ index: 0, id: "s", function: { name: "x", arguments: "{" } }] }, "tool_calls")]], "unavailable", 1],
+    [[[delta({}, "content_filter")]], "refused", 1],
+    [[new Error("reset"), { status: 503, headers: { "retry-after": "0.001" } }, [delta({ content: "Hi" }, "stop")]], undefined, 3],
+  ];
+  for (const [script, code, want] of cases) {
+    const { client, calls } = openAIHost(...script);
+    const { chat } = await serve(t, client);
+    assert.equal((await chat({ message: "Hi" })).last.data.code, code, JSON.stringify(script));
+    assert.equal(calls.length, want);
+  }
 });

@@ -57,6 +57,13 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodPut, "/v1/sandbox-templates/tools", nil, nil),
 			e.do(t, http.MethodGet, sandbox+"/ports", nil, nil),
 			e.do(t, http.MethodPost, "/v1/sandbox-jobs", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agents/triage/stats", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-telemetry", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-traces", nil, nil),
+			e.do(t, http.MethodPost, "/v1/agent-traces/v1/traces", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-trace-settings", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/scores", nil, nil),
+			e.do(t, http.MethodDelete, "/v1/agent-telemetry/honeycomb", nil, nil),
 			e.do(t, http.MethodGet, sandboxJob, nil, nil),
 			e.do(t, http.MethodPut, sandboxSecret, nil, nil),
 		}
@@ -100,9 +107,28 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 	assertUnregisteredRoute(t, dev())
 	assertUnregisteredRoute(t, e.do(t, http.MethodPost, "/v1/agents/triage/adoption", nil, nil))
 	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-tests/00000000-0000-4000-8000-0000000000aa", nil, nil))
+	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-runs/00000000-0000-4000-8000-0000000000aa/inputs", nil, nil))
+	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agents/triage/rollout", nil, nil))
 	e.s.SeedPlatformFlag(capabilityFlag(t, "agents-as-code"), platformflags.Definition{Enabled: true, Default: true})
 	if res := dev(); res.Code == http.StatusNotFound {
 		t.Fatalf("released agents as code = %d %s", res.Code, res.Body.String())
+	}
+
+	// adr: 20261224213000 — so are conversations.
+	conversations := func() []*httptest.ResponseRecorder {
+		return []*httptest.ResponseRecorder{
+			e.do(t, http.MethodPost, "/v1/agents/triage/conversations", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-conversations", nil, nil),
+		}
+	}
+	for _, res := range conversations() {
+		assertUnregisteredRoute(t, res)
+	}
+	e.s.SeedPlatformFlag(capabilityFlag(t, "agent-conversations"), platformflags.Definition{Enabled: true, Default: true})
+	for _, res := range conversations() {
+		if res.Code == http.StatusNotFound {
+			t.Fatalf("released conversations = %d %s", res.Code, res.Body.String())
+		}
 	}
 
 	// The kill switch hides the routes before authentication, from

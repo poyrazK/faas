@@ -644,3 +644,80 @@ func TestExecutionAPIGateEnv(t *testing.T) {
 		t.Fatal("non-canonical execution API value enabled execution API")
 	}
 }
+
+// adr: 20261224120000 — the switch opens plain Runs to Free and nothing else.
+func TestFreePlanExecutionsBehindTheirSwitch(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	enableExecutionAPIForTest(t, &e)
+	e.s.WithExecutionV2Enabled(true)
+	entitled := func() bool {
+		t.Helper()
+		rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil)
+		var out api.ExecutionCapabilitiesResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.ExtendedAdmissions || out.FileLimits != nil || len(out.ExecutionClasses) > 1 {
+			t.Fatalf("Free is offered run extensions: %s", rec.Body.String())
+		}
+		return out.PlanEntitled && out.AdmissionAvailable && out.Limits != nil && out.Limits.MaxConcurrentRuns == 1
+	}
+	if entitled() {
+		t.Fatal("Free is entitled with the switch off")
+	}
+	e.s.WithFreePlanExecutionsEnabled(true)
+	if !entitled() {
+		t.Fatal("Free is not entitled with the switch on")
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("first Free run = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), api.CodePlanLimitConcur) {
+		t.Fatalf("second Free run = %d %s, want the concurrency limit", rec.Code, rec.Body.String())
+	}
+	stored := executionRequest()
+	stored.ArtifactStorage = api.ExecutionArtifactStored
+	if rec := e.do(t, http.MethodPost, "/v2/executions", stored, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeExecutionsNotAllowed) {
+		t.Fatalf("Free stored output = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+}
+
+// adr: 20261224160000 — naming hosts is refused until its switch is on, then
+// admitted, stored and reported back; a run without it stays networkless.
+func TestExecutionNetworkAllowlistBehindItsSwitch(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	enableExecutionAPIForTest(t, &e)
+	modes := func() []api.ExecutionNetworkMode {
+		t.Helper()
+		var out api.ExecutionCapabilitiesResponse
+		rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.NetworkModes
+	}
+	request := executionRequest()
+	request.Network = &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkAllowlist, Allow: []string{"pypi.org", "api.example.com"}}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", request, nil); rec.Code != http.StatusNotImplemented || len(modes()) != 1 {
+		t.Fatalf("switch off: %d %s, modes %v; want 501 and only none", rec.Code, rec.Body.String(), modes())
+	}
+	e.s.WithExecutionNetworkAllowlistEnabled(true)
+	if got := modes(); len(got) != 2 || got[1] != api.ExecutionNetworkAllowlist {
+		t.Fatalf("switch on: modes %v", got)
+	}
+	rec := e.do(t, http.MethodPost, "/v1/executions", request, nil)
+	var created api.ExecutionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || rec.Code != http.StatusAccepted {
+		t.Fatalf("switch on: %d %s", rec.Code, rec.Body.String())
+	}
+	if created.Network == nil || created.Network.Mode != api.ExecutionNetworkAllowlist || strings.Join(created.Network.Allow, ",") != "api.example.com,pypi.org" {
+		t.Fatalf("network = %+v, want the canonical names", created.Network)
+	}
+	row, err := e.store.ExecutionByID(context.Background(), e.acct.ID, created.ID)
+	if err != nil || row.NetworkMode != api.ExecutionNetworkAllowlist || len(row.NetworkAllow) != 2 {
+		t.Fatalf("stored network = %q %v, %v", row.NetworkMode, row.NetworkAllow, err)
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), `"network"`) {
+		t.Fatalf("plain run: %d %s, want no network field", rec.Code, rec.Body.String())
+	}
+}

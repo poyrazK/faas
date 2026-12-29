@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
@@ -39,15 +41,17 @@ func TestAgentLocalRunCommand(t *testing.T) {
 	if err := r.wire("Triage it", lookupIn(map[string]string{"OPENAI_API_KEY": "sk-secret"})); err != nil {
 		t.Fatal(err)
 	}
+	limits := "\n\n" + agentharness.LimitsNote(api.AgentRunTimeoutDefaultSec, 0)
 	args := r.args("run-1")
 	line := strings.Join(args, " ")
 	for _, want := range []string{`model_providers.gregale.base_url="https://api.openai.com/v1"`, "--entrypoint sh img -c ", "--env OPENAI_API_KEY ",
+		"--env GREGALE_RUN_TIMEOUT_SEC=" + strconv.Itoa(api.AgentRunTimeoutDefaultSec),
 		"--cap-drop ALL", "--memory 1024m", "/tmp/run/work:/work"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("command lacks %q:\n%s", want, line)
 		}
 	}
-	if strings.Contains(line, "sk-secret") || args[len(args)-1] != "Triage it\n\n"+agentharness.RepositoryNote {
+	if strings.Contains(line, "sk-secret") || args[len(args)-1] != "Triage it\n\n"+agentharness.RepositoryNote+limits {
 		t.Errorf("command %q", args)
 	}
 
@@ -56,7 +60,7 @@ func TestAgentLocalRunCommand(t *testing.T) {
 	if err := r.wire("Triage it", lookupIn(map[string]string{"OPENAI_API_KEY": "sk-secret"})); err != nil {
 		t.Fatal(err)
 	}
-	if args := r.args("run-1"); !strings.Contains(strings.Join(args, " "), "--entrypoint codex img") || args[len(args)-1] != "Triage it" {
+	if args := r.args("run-1"); !strings.Contains(strings.Join(args, " "), "--entrypoint codex img") || args[len(args)-1] != "Triage it"+limits {
 		t.Errorf("without files: %q", args)
 	}
 

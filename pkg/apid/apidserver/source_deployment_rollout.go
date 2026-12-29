@@ -51,6 +51,9 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	if problem != nil {
 		return state.Deployment{}, nil, problem
 	}
+	if problem := s.prepareCanaryAudience(r.Context(), acct, app, req); problem != nil {
+		return state.Deployment{}, nil, problem
+	}
 	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, req)
 	if problem := s.releaseApprovalCanaryProblem(r.Context(), app, req); problem != nil {
 		return state.Deployment{}, nil, problem
@@ -71,6 +74,9 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	} else if changed {
 		overrides = applied
 	} else if problem := s.validateAndPlanSidecars(req, acct, limits); problem != nil {
+		return state.Deployment{}, nil, problem
+	}
+	if problem := s.deployIngressProblem(r.Context(), app, req); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
 	sched.park(req)

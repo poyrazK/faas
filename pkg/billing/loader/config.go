@@ -316,6 +316,9 @@ func ApplyBillingEnvOverlay(cfg *RootBillingConfig, env func(string) string) *Ro
 	if v := env("FAAS_POLAR_SANDBOX_STORAGE_METER_ID"); v != "" {
 		cfg.Polar.SandboxStorageMeterID = v
 	}
+	if v := env("FAAS_POLAR_AI_CREDIT_PACKS"); v != "" {
+		cfg.Polar.AICreditPacks = v
+	}
 	if v := env("FAAS_POLAR_SUCCESS_URL"); v != "" {
 		cfg.Polar.SuccessURL = v
 	}

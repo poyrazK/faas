@@ -43,7 +43,7 @@ export type RequestAnalyticsResponse = {
   p50_ms: number;
   p95_ms: number;
   p99_ms: number;
-  group_by: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id';
+  group_by: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'status_class' | 'consumer_id';
   /**
    * The `status` filter of the request (a code or a class); absent when every status is counted.
    */

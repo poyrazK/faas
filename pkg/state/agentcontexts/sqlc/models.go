@@ -9,8 +9,16 @@ import (
 )
 
 type Account struct {
-	ID   pgtype.UUID
-	Plan string
+	ID     pgtype.UUID
+	Plan   string
+	Status string
+}
+
+type Agent struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	State     string
 }
 
 type AgentContext struct {
@@ -24,6 +32,15 @@ type AgentContext struct {
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	DeletedAt   pgtype.Timestamptz
+}
+
+type AgentContextAgentBinding struct {
+	AgentID   pgtype.UUID
+	AccountID pgtype.UUID
+	Package   string
+	Version   int32
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type AgentContextBinding struct {
@@ -79,10 +96,56 @@ type AgentContextCanary struct {
 	DecidedAt                pgtype.Timestamptz
 }
 
+type AgentContextCheck struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Package           string
+	InstallationID    int64
+	Repository        string
+	PrNumber          int32
+	CommitSha         string
+	InputsDigest      string
+	ScratchPackageID  pgtype.UUID
+	SuiteID           pgtype.UUID
+	State             string
+	Conclusion        string
+	Title             string
+	Summary           string
+	Result            []byte
+	MaxCostMillicents int64
+	CostMillicents    int64
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	Seq               int64
+	DeliveredSeq      int64
+	CheckRunID        int64
+	DeliveryAttempts  int32
+	DeliverAfter      pgtype.Timestamptz
+}
+
 type AgentContextDigestKey struct {
 	AccountID pgtype.UUID
 	Key       []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentContextEmbedding struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	Sha256        string
+	AccountID     pgtype.UUID
+	Query         string
+	State         string
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ErrorCode     string
+	Dimensions    int32
+	Lines         []int32
+	Vectors       []byte
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
 }
 
 type AgentContextEvaluation struct {
@@ -118,6 +181,41 @@ type AgentContextEvaluationItem struct {
 	CandidateStatus         int32
 	BaseCostMillicents      int64
 	CandidateCostMillicents int64
+}
+
+type AgentContextGitSource struct {
+	AccountID      pgtype.UUID
+	Name           string
+	InstallationID int64
+	Repository     string
+	Branch         string
+	Path           string
+	Live           bool
+	SyncedCommit   string
+	SyncedKind     string
+	SyncedReads    []string
+	SyncedVersion  pgtype.Int4
+	SyncedAt       pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	Checks         []byte
+}
+
+type AgentContextGitSync struct {
+	AccountID  pgtype.UUID
+	Name       string
+	PrNumber   int32
+	CommitSha  string
+	Seq        int64
+	State      string
+	Attempts   int32
+	Owner      string
+	LeaseUntil pgtype.Timestamptz
+	RunAfter   pgtype.Timestamptz
+	Commented  bool
+	ErrorCode  string
+	Error      string
+	FinishedAt pgtype.Timestamptz
 }
 
 type AgentContextImage struct {
@@ -158,6 +256,7 @@ type AgentContextPackage struct {
 	NextVersion         int32
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	CheckOf             pgtype.Text
 }
 
 type AgentContextPackageVersion struct {
@@ -175,22 +274,24 @@ type AgentContextPackageVersion struct {
 }
 
 type AgentContextProposal struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	PackageID    pgtype.UUID
-	BaseVersion  int32
-	Version      pgtype.Int4
-	Status       string
-	RunKey       string
-	Correction   string
-	Path         string
-	DraftWith    pgtype.UUID
-	Model        string
-	DraftDiff    string
-	ErrorCode    string
-	ClaimedUntil pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	PackageID         pgtype.UUID
+	BaseVersion       int32
+	Version           pgtype.Int4
+	Status            string
+	RunKey            string
+	Correction        string
+	Path              string
+	DraftWith         pgtype.UUID
+	Model             string
+	DraftDiff         string
+	ErrorCode         string
+	ClaimedUntil      pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	PullRequestNumber int64
+	PullRequestUrl    string
 }
 
 type AgentContextResolution struct {
@@ -237,6 +338,15 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextSemanticSearch struct {
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type AgentContextSuite struct {

@@ -419,7 +419,7 @@ for the full table.
 
 Availability is defined by the [capability matrix](capabilities.md), not by this
 compatibility table. In particular, container deployment is generally
-available while companions and worker pools are preview.
+available while worker pools are beta and companions are preview.
 
 ## Image preflight
 

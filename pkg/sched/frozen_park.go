@@ -157,7 +157,7 @@ func (e *Engine) freezeRefusal(ctx context.Context, ins state.Instance, early bo
 // functions never froze (Hunt 12 H12-52).
 func (e *Engine) warmCapturePending(ctx context.Context, app state.App, ins state.Instance, dep state.Deployment) bool {
 	app = withBuiltLifecycle(app, dep)
-	if !app.WarmSnapshotEnabled || !warmCaptureInstanceGatesOpen(app, ins, time.Now()) {
+	if !app.WarmSnapshotEnabled || !warmCaptureInstanceGatesOpen(app, ins, time.Now()) || e.restoreHooks.held(dep.ID, e.clock()) {
 		return false
 	}
 	acct, err := state.AppResourceAccount(ctx, e.store, app)

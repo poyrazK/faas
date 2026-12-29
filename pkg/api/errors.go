@@ -1205,6 +1205,16 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
+	// with no earlier release, or whose commits could not be read.
+	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
+	// CodeReleaseNotesModel means no usable AI model was named for a summary.
+	CodeReleaseNotesModel = "release_notes_model_required"
+	// CodeReleaseNotesSummaryLimit means the account's daily summaries are used.
+	CodeReleaseNotesSummaryLimit = "release_notes_summary_limit"
+	// CodeReleaseIngressMismatch means a canary or traffic split would serve
+	// two releases whose public traffic enters through different workloads.
+	CodeReleaseIngressMismatch = "release_ingress_mismatch"
 	// CodeReleaseApprovalSelf means the deployer tried to approve their own
 	// release while the policy does not allow self-approval.
 	CodeReleaseApprovalSelf = "release_approval_self"
@@ -3465,6 +3475,21 @@ func ErrAdmissionRefused(observedCents, capCents int64) *Problem {
 		WithDocs(docsBase + "/billing#spend-cap")
 }
 
+// ErrSandboxSpendCapReached refuses a new or resumed sandbox session, or a
+// new agent run, for an account whose month reached its spend cap
+// (ADR-20261214155209 amendment 4). It carries ErrAdmissionRefused's code,
+// status and limit fields, so a client handles both alike.
+func ErrSandboxSpendCapReached(observedCents, capCents int64) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodeAdmissionRefused,
+		"Spend cap reached",
+		fmt.Sprintf(
+			"Current-month overage is %d cents; configured cap is %d cents. "+
+				"Raise the cap (`gregale billing spend-cap`) to start sandboxes and agent runs again, or wait for next month.",
+			observedCents, capCents)).
+		WithLimit(capCents, observedCents).
+		WithDocs(docsBase + "/billing#spend-cap")
+}
+
 // ErrAccountSuspended is the shared execution-boundary response for an
 // account whose lifecycle forbids new or existing workload capacity. Past-due
 // accounts remain active during their grace period; callers use Account.Active
@@ -5146,7 +5171,7 @@ func ErrPlanEventSubscriptionQuota(plan Plan, scope string, limit, observed int)
 		fmt.Sprintf("%s plan caps enabled event subscriptions at %d for %s; this deploy would leave %d. Remove event_triggers from gregale.yaml to add others.",
 			plan, limit, scopeName, observed)).
 		WithLimit(int64(limit), int64(observed)).
-		WithDocs(docsBase + "/events#subscription-limits")
+		WithDocs(docsBase + "/events#subscription-limits-and-removal")
 }
 
 // ErrEventSubscriptionFilterTooLarge is the 422 for an event_triggers filter

@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -116,8 +117,11 @@ type agentOutputs struct {
 // collectAgentOutputs reads dir after the harness has exited: result.json
 // becomes the inline result and every other regular file a bounded output
 // file. Symlinks and special files are skipped, never followed; os.Root keeps
-// every read inside dir.
-func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, error) {
+// every read inside dir. partial is for a run that did not succeed: it takes
+// what is valid and fits and leaves the rest, so it never has a failure code.
+// restored is what a kept workspace had put in dir; what the run left as it
+// was belongs to the earlier run, so it is neither returned nor counted.
+func collectAgentOutputs(dir string, req agentrunproto.Request, restored map[string]fs.FileInfo, partial bool) (agentOutputs, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return agentOutputs{}, nil
@@ -130,6 +134,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 	total := 0
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if partial {
+				return nil // removed by a process still exiting, or unreadable
+			}
 			return walkErr
 		}
 		if name == "." || entry.IsDir() || !entry.Type().IsRegular() {
@@ -138,24 +145,42 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 		if name == agentResultName {
 			data, tooBig, err := readBounded(root, name, req.MaxResultBytes)
 			if err != nil {
+				if partial {
+					return nil
+				}
 				return err
 			}
 			if tooBig || !agentrunproto.IsJSONObject(data) {
+				if partial {
+					return nil
+				}
 				out.failureCode = agentrunproto.FailureInvalidResult
 				return fs.SkipAll
 			}
 			out.result = data
 			return nil
 		}
+		if unchangedOutput(entry, restored[name]) {
+			return nil
+		}
 		if agentrunproto.ValidRelativePath(name) != nil || len(out.files) == req.MaxOutputFiles {
+			if partial {
+				return nil
+			}
 			out.failureCode = agentrunproto.FailureOutputLimit
 			return fs.SkipAll
 		}
 		data, tooBig, err := readBounded(root, name, req.MaxOutputBytes-total)
 		if err != nil {
+			if partial {
+				return nil
+			}
 			return err
 		}
 		if tooBig {
+			if partial {
+				return nil
+			}
 			out.failureCode = agentrunproto.FailureOutputLimit
 			return fs.SkipAll
 		}
@@ -170,6 +195,32 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 		return agentOutputs{failureCode: out.failureCode}, nil
 	}
 	return out, nil
+}
+
+// restoredOutputs lists the regular files a restored workspace put in dir, by
+// their paths in it, before the harness starts.
+func restoredOutputs(dir string) (map[string]fs.FileInfo, error) {
+	files := map[string]fs.FileInfo{}
+	err := fs.WalkDir(os.DirFS(dir), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		files[name], err = entry.Info()
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list restored outputs: %w", err)
+	}
+	return files, nil
+}
+
+// unchangedOutput reports whether entry is still the restored file before.
+func unchangedOutput(entry fs.DirEntry, before fs.FileInfo) bool {
+	if before == nil {
+		return false
+	}
+	now, err := entry.Info()
+	return err == nil && os.SameFile(now, before) && now.Size() == before.Size() && now.ModTime().Equal(before.ModTime())
 }
 
 // readBounded reads at most limit bytes of name, reporting whether the file
@@ -248,6 +299,18 @@ func agentRunEnv(home string, image, requested map[string]string) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// agentRunDeadline adds the time the run is stopped at, in Unix seconds, when
+// the host said how long the run may take: the host cannot know when the
+// harness starts. Time a person takes to approve a tool call only moves the
+// real deadline later.
+func agentRunDeadline(env []string, requested map[string]string, now time.Time) []string {
+	seconds, err := strconv.Atoi(requested[api.AgentRunTimeoutEnv])
+	if err != nil || seconds < 1 {
+		return env
+	}
+	return append(env, api.AgentRunDeadlineEnv+"="+strconv.FormatInt(now.Add(time.Duration(seconds)*time.Second).Unix(), 10))
 }
 
 // agentContextLower is the overlay's lowerdir: source first, so it wins

@@ -490,10 +490,13 @@ func TestPostgresBindingStoreOwnsSecretTargetAndFencesLifecycle(t *testing.T) {
 		AppID:       app.ID,
 		Kind:        state.DeploymentKindImage,
 		ImageDigest: "sha256:managed-postgres-binding-freshness",
-		Status:      state.DeployLive,
+		Scope:       "production", // testBinding's scope: this deployment reads the credential
 	})
 	if err != nil {
 		t.Fatalf("create deployment: %v", err)
+	}
+	if err := stateStore.MarkDeploymentLive(ctx, deployment.ID); err != nil {
+		t.Fatalf("mark deployment live: %v", err)
 	}
 	createSnapshots := func(label string) {
 		t.Helper()

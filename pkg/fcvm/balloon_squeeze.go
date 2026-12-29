@@ -90,7 +90,7 @@ echo 1 > /proc/sys/vm/drop_caches`
 // DropGuestCaches syncs (bounded) and drops a sandbox session guest's clean
 // page cache, as root inside the guest.
 func (v *JailerVMM) DropGuestCaches(ctx context.Context, l Lease) error {
-	if !isSandboxSessionInstance(l.Instance) {
+	if !IsSandboxSessionInstance(l.Instance) {
 		return fmt.Errorf("drop caches %s: not a sandbox session: %w", l.Instance, ErrDropCachesUnavailable)
 	}
 	ctx, cancel := context.WithTimeout(ctx, dropGuestCachesBudget)
@@ -155,10 +155,16 @@ func (v *JailerVMM) WithSandboxBalloonSqueeze(enabled bool) *JailerVMM {
 	return v
 }
 
-// isSandboxSessionInstance reports a sandbox session VM by its instance name
+// IsSandboxSessionInstance reports a sandbox session VM by its instance name
 // (sched.SandboxInstanceID).
-func isSandboxSessionInstance(instance string) bool {
+func IsSandboxSessionInstance(instance string) bool {
 	return strings.HasPrefix(instance, "sandbox-")
+}
+
+// IsAgentRunInstance reports a hosted agent run's VM by its instance name
+// (sched.AgentRunInstanceID).
+func IsAgentRunInstance(instance string) bool {
+	return strings.HasPrefix(instance, "agent-")
 }
 
 // withSandboxBalloonStats returns cfg with balloon statistics on for a
@@ -167,7 +173,7 @@ func isSandboxSessionInstance(instance string) bool {
 // one, so the interval is set at boot.
 func (v *JailerVMM) withSandboxBalloonStats(l Lease, cfg VMConfig) VMConfig {
 	if !v.sandboxBalloonSqueeze || cfg.Balloon == nil || cfg.Balloon.StatsPollingIntervalS != 0 ||
-		!isSandboxSessionInstance(l.Instance) {
+		!IsSandboxSessionInstance(l.Instance) {
 		return cfg
 	}
 	b := *cfg.Balloon

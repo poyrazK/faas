@@ -71,13 +71,15 @@ func (j *aiGatewayJourney) deployCaller(t *testing.T) {
 	}
 }
 
+// addAI names the integration after the app: add ai reuses one of the same
+// name, and other AI journeys run at the same time.
 func (j *aiGatewayJourney) addAI(t *testing.T) {
 	key := "sk-e2e-" + randomHex(t, 24)
 	j.tg.addSensitive(key)
 	sum := sha256.Sum256([]byte("Bearer " + key))
 	j.keySHA = hex.EncodeToString(sum[:])
 	doc := object(t, j.tg.runWithEnvOK(t, []string{"OPENAI_API_KEY=" + key}, 2*time.Minute,
-		"add", "ai", "--app", j.caller, "--provider", "openai", "--name", j.tg.slug("ai"), "--origin", j.provider).stdout)
+		"add", "ai", "--app", j.caller, "--provider", "openai", "--name", j.caller, "--origin", j.provider).stdout)
 	j.integration = str(doc, "integration_id")
 	if j.integration == "" || str(doc, "key_stored") != "true" || str(doc, "env.OPENAI_BASE_URL") == "" {
 		t.Fatalf("add ai should create an integration, store the key and set OPENAI_BASE_URL: %s", compact(doc))

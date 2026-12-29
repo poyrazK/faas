@@ -107,6 +107,9 @@ type sandboxNetworkPlan struct {
 	ranges    []netns.SandboxEgressRuleRange
 	deny      []netip.Prefix
 	cutRanges []rangeCut
+	// udp: the old or the new policy lists UDP addresses
+	// (ADR-20261226104500), so their set is replaced too.
+	udp bool
 }
 
 // planSandboxNetwork swaps the instance's domain policy and names the
@@ -213,9 +216,10 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 		if cutWhole[p.Addr] {
 			continue
 		}
-		plan.cutRanges = append(plan.cutRanges, rangeCut{netip.PrefixFrom(p.Addr, p.Addr.BitLen()), p.Port})
+		plan.cutRanges = append(plan.cutRanges, rangeCut{prefix: netip.PrefixFrom(p.Addr, p.Addr.BitLen()), port: p.Port})
 	}
 	plan.cutRanges = append(plan.cutRanges, sandboxRangeCuts(inst.Net.SandboxRuleRanges, ranges, inst.Net.SandboxRuleDeny, denied)...)
+	plan.udp = netns.SandboxRulesOpenUDP(inst.Net.SandboxRuleRanges) || netns.SandboxRulesOpenUDP(ranges)
 	slices.SortFunc(plan.revoke, func(a, b netip.Addr) int { return a.Compare(b) })
 	slices.SortFunc(plan.cut, func(a, b netip.Addr) int { return a.Compare(b) })
 	slices.SortFunc(plan.dropPairs, func(a, b netns.SandboxRulePair) int {
@@ -238,6 +242,9 @@ func maxTime(a, b time.Time) time.Time {
 // and the new range sets, applied together.
 func (p sandboxNetworkPlan) commands(nc netns.Config) [][]string {
 	var cmds [][]string
+	if p.udp {
+		cmds = append(cmds, nc.SandboxUDPRulesReplaceCommands(p.ranges)...)
+	}
 	cmds = append(cmds, nc.ResolvedEgressDeleteCommands(p.revoke)...)
 	for a, until := range p.addResolved {
 		cmds = append(cmds, nc.ResolvedEgressAddCommands([]netip.Addr{a}, time.Until(until))...)

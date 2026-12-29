@@ -17,7 +17,7 @@ import (
 // log is account-scoped and replayable by Last-Event-ID, so an agent can
 // reconnect without a guest workspace or a long-lived VM.
 func (s *server) streamExecutionEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !requireExecutionEntitlement(w, acct) {
+	if !s.requireExecutionEntitlement(w, acct) {
 		return
 	}
 	if !s.requireExecutionAPI(w) {

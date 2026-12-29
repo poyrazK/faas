@@ -53,6 +53,8 @@ type sandboxDevOptions struct {
 	ports   []int
 	keep    bool
 	command []string
+	// defaultPreset is set when nobody named what to start from.
+	defaultPreset bool
 }
 
 func cmdSandboxDev(args []string) int {
@@ -144,7 +146,7 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 		return o, errors.New("--to must be a directory inside /workspace")
 	}
 	if o.create.Preset == "" && o.create.Template == "" {
-		o.create.Preset = api.SandboxPresetUbuntu
+		o.create.Preset, o.defaultPreset = api.SandboxPresetUbuntu, true
 	}
 	if *network != "" {
 		o.create.Network = &api.SandboxNetwork{Mode: *network}
@@ -233,6 +235,14 @@ func (d *sandboxDev) run(ctx context.Context) int {
 		// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
 		// was told.
 		s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+		if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
+			// A platform may not offer the Ubuntu image: nobody asked for it
+			// by name, so sandbox create's default does. apid has none of
+			// its own and refuses an empty preset.
+			_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
+			d.o.create.Preset = api.AgentPresetCodex
+			s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+		}
 		if err != nil {
 			return printErr("Could not start a sandbox", err)
 		}
@@ -351,12 +361,12 @@ func (d *sandboxDev) runCommand(ctx context.Context) int {
 func followSandboxDevCommand(ctx context.Context, session *sandboxSessionConnection, handle string, opts *sandboxLogOptions) (int, error) {
 	failed := 0
 	for {
-		at := *opts
+		stdout, stderr := opts.stdoutOffset, opts.stderrOffset
 		code, err := readSandboxLogs(ctx, session, handle, opts)
 		if err == nil || ctx.Err() != nil {
 			return code, err
 		}
-		if at != *opts {
+		if stdout != opts.stdoutOffset || stderr != opts.stderrOffset {
 			failed = 0
 		}
 		var apiErr *api.APIError

@@ -81,6 +81,9 @@ type Options struct {
 	// BrowserHelp lists gregale_browser's request_help
 	// (ADR-20261202083459 amendment 1).
 	BrowserHelp bool
+	// BrowserTypeSecret lists its type_secret, and open's credentials
+	// (ADR-20261202083459 amendment 2).
+	BrowserTypeSecret bool
 	// Desktop are gregale_desktop's optional actions.
 	Desktop DesktopOptions
 }
@@ -89,6 +92,6 @@ type Options struct {
 // Whether a door lists a tool is the door's decision: the catalog includes
 // tools a control plane has switched off.
 func Catalog(o Options) []Tool {
-	return []Tool{Sleep(), Run(), GitHubSubscribe(), Browse(), Browser(o.BrowserExtract, o.BrowserFormActions, o.BrowserHelp), Desktop(o.Desktop),
+	return []Tool{Sleep(), Run(), GitHubSubscribe(), Browse(), Browser(o.browser()), Desktop(o.Desktop),
 		Sandbox(), Pipeline(), Task()}
 }

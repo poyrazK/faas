@@ -80,6 +80,17 @@ type ExecutionClaimResolver struct {
 	catalog   *RuntimeSnapshotCatalog
 	artifacts ExecutionRuntimeArtifactsResolver
 	nodeID    string
+	// startupCPUBoost gives Runs below one CPU a start-up boost.
+	startupCPUBoost bool
+}
+
+// WithStartupCPUBoost turns the start-up CPU boost of small Runs on or off
+// (ADR-171 amendment 14). Off is the default.
+func (r *ExecutionClaimResolver) WithStartupCPUBoost(on bool) *ExecutionClaimResolver {
+	if r != nil {
+		r.startupCPUBoost = on
+	}
+	return r
 }
 
 func NewExecutionClaimResolver(accounts interface {
@@ -116,6 +127,7 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 
 	shape := api.ExecutionSnapshotShape{
 		Profile: claim.Profile.Normalized(), Runtime: claim.Runtime, MemoryMB: claim.Limits.MemoryMB, EphemeralDiskMB: claim.Limits.EphemeralDiskMB,
+		Networked: claim.NetworkMode == api.ExecutionNetworkAllowlist,
 	}
 	artifacts, err := r.artifacts.ResolveExecutionArtifacts(ctx, claim.Runtime, shape)
 	if err != nil {
@@ -158,7 +170,7 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 	snapshotRequest := RuntimeSnapshotRequest{
 		FCVersion: artifacts.FCVersion, Shape: shape, Architecture: artifacts.Architecture,
 		KernelDigest: artifacts.KernelDigest, GuestExecutorDigest: artifacts.GuestExecutorDigest,
-		BaseImageDigest: artifacts.BaseImageDigest, FormatVersion: CurrentRuntimeSnapshotFormatVersion,
+		BaseImageDigest: artifacts.BaseImageDigest, FormatVersion: RuntimeSnapshotFormat(shape),
 	}
 	// Templates are node-local (ADR-171 amendment 2): this node's own capture
 	// first, then a fleet-wide row from a single local-backend node. A
@@ -186,12 +198,13 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 		EnvironmentID: claim.EnvironmentID,
 		Profile:       shape.Profile,
 		ID:            claim.ID, AccountID: claim.AccountID, NodeID: r.nodeID,
-		Plan: account.Plan, Runtime: claim.Runtime, NetworkMode: claim.NetworkMode,
+		Plan: account.Plan, Runtime: claim.Runtime, NetworkMode: claim.NetworkMode, NetworkAllow: claim.NetworkAllow,
 		Limits: claim.Limits, DeadlineAt: claim.DeadlineAt,
 		OutboundIntegrationIDs: outboundIntegrationIDs,
 		KernelKey:              artifacts.KernelKey, BaseKey: artifacts.BaseKey, LayerKey: artifacts.LayerKey,
 		VcpuCount: api.SizeVCPUs(claim.Limits.MemoryMB), MemSizeMiB: claim.Limits.MemoryMB,
-		CPUMillicores: claim.Limits.CPUMillicores,
+		CPUMillicores:   claim.Limits.CPUMillicores,
+		StartupCPUBoost: r.startupCPUBoost && claim.Limits.CPUMillicores < api.DefaultAppCPUMillicores,
 	}
 	if len(outboundIntegrationIDs) > 0 && claim.LeaseToken != nil {
 		request.LeaseToken = *claim.LeaseToken
@@ -203,7 +216,7 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 			FCVersion:         plan.Snapshot.Identity.FCVersion,
 			StorageKey:        plan.Snapshot.StorageKey,
 			VMStateStorageKey: runtimeSnapshotVMStateStorageKey(plan.Snapshot.StorageKey),
-			Networkless:       true,
+			Networkless:       !plan.Snapshot.Identity.Networked(),
 		}
 	}
 	return request, nil
@@ -213,8 +226,8 @@ func validateExecutionClaimEnvelope(claim state.ExecutionClaim) error {
 	if strings.TrimSpace(claim.ID) == "" || strings.TrimSpace(claim.AccountID) == "" || !claim.Runtime.Valid() {
 		return fmt.Errorf("%w: identity or runtime is invalid", ErrExecutionClaimInvalid)
 	}
-	if claim.NetworkMode != api.ExecutionNetworkNone {
-		return fmt.Errorf("%w: network mode %q is not allowed", ErrExecutionClaimInvalid, claim.NetworkMode)
+	if err := (api.ExecutionNetworkPolicy{Mode: claim.NetworkMode, Allow: claim.NetworkAllow}).Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrExecutionClaimInvalid, err)
 	}
 	if claim.DeadlineAt.IsZero() {
 		return fmt.Errorf("%w: deadline is required", ErrExecutionClaimInvalid)
@@ -268,7 +281,7 @@ func (a ExecutionRuntimeArtifacts) validate(runtime api.ExecutionRuntime, shape 
 		FCVersion: a.FCVersion,
 		Shape:     shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest,
 		GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest,
-		FormatVersion: CurrentRuntimeSnapshotFormatVersion,
+		FormatVersion: RuntimeSnapshotFormat(shape),
 	}.Identity()
 	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("%w: artifact identity: %w", ErrExecutionClaimInvalid, err)

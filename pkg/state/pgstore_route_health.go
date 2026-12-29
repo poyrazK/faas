@@ -82,7 +82,8 @@ func pgRouteHealthDeployment(ctx context.Context, db sqlc.DBTX, appID, deploymen
 	if err != nil {
 		return Deployment{}, routePolicyReadError(err)
 	}
-	d := Deployment{ID: r.ID, AppID: r.AppID, CommitSHA: r.CommitSha.String, Status: DeploymentStatus(r.Status), TrafficPercent: int(r.TrafficPercent), CanaryStep: int(r.CanaryStep), CanaryTotalSteps: int(r.CanaryTotalSteps), Scope: r.Scope}
+	d := Deployment{ID: r.ID, AppID: r.AppID, CommitSHA: r.CommitSha.String, Status: DeploymentStatus(r.Status), TrafficPercent: int(r.TrafficPercent), CanaryStep: int(r.CanaryStep), CanaryTotalSteps: int(r.CanaryTotalSteps), Scope: r.Scope,
+		CanaryPreset: r.CanaryPreset, CanaryStages: r.CanaryStages, RolloutState: r.RolloutState}
 	if r.CanaryStepStartedAt.Valid {
 		d.CanaryStepStartedAt = &r.CanaryStepStartedAt.Time
 	}
@@ -98,7 +99,7 @@ func pgRouteHealthReport(ctx context.Context, db sqlc.DBTX, snapshot RoutePolicy
 	if !snapshot.Account.Plan.DebugTelemetryEnabled() || g.Mode == "enforce" && !snapshot.Account.Plan.TrafficSplitAllowed() {
 		unavailable = "telemetry_not_entitled"
 	}
-	if d.Status != DeployLive || d.TrafficPercent <= 0 || d.CanaryTotalSteps <= 0 || d.CanaryStep >= d.CanaryTotalSteps {
+	if d.Status != DeployLive || !d.CanaryServes() || d.CanaryTotalSteps <= 0 || d.CanaryStep >= d.CanaryTotalSteps {
 		unavailable = "candidate_not_in_flight"
 	}
 	if len(g.Routes) > 0 && unavailable == "" {

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -253,11 +255,51 @@ func (s *Service) authCallAuthorization(ctx context.Context, realm customerRealm
 			return err
 		}
 	}
+	// Both attempts share one deadline, so a retry never doubles the wait.
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.ProductControlAuthTimeoutSeconds)*time.Second)
 	defer cancel()
+	again, err := s.authAttempt(ctx, realm, method, path, authorization, encoded, out)
+	// A read changes nothing in the Auth app, so one that failed in transit
+	// or at a gateway is asked once more before the customer sees 503.
+	if !again || method != http.MethodGet {
+		return err
+	}
+	// A short, uneven pause keeps the second call off the heels of the
+	// first for an Auth app that is struggling.
+	pause := time.NewTimer(authRetryPause + rand.N(authRetryPause))
+	defer pause.Stop()
+	select {
+	case <-ctx.Done():
+		return err
+	case <-pause.C:
+	}
+	_, err = s.authAttempt(ctx, realm, method, path, authorization, encoded, out)
+	return err
+}
+
+// authRetryPause is the least a retried read waits; the wait is up to twice
+// this.
+const authRetryPause = 150 * time.Millisecond
+
+// authAttempt makes one call to the product's Auth app. again reports a
+// failure that another attempt may not meet: no answer at all, or a 502,
+// 503 or 504 that names no time to come back (Retry-After). A failure of
+// the Auth app or of the way to it is logged with what was answered, never
+// with a credential or a body; an answer a caller can cause, such as a 404
+// or a 409, is logged for debugging only.
+func (s *Service) authAttempt(ctx context.Context, realm customerRealm, method, path, authorization string, encoded []byte, out any) (again bool, err error) {
+	unavailable := func(reason string, status int, cause error) error {
+		level := slog.LevelWarn
+		if status >= 400 && status < 500 {
+			level = slog.LevelDebug
+		}
+		slog.Log(ctx, level, "product auth app call failed", "auth_app", realm.authApp.Slug, "method", method, "path", path,
+			"reason", reason, "upstream_status", status, "error", cause)
+		return customerAuthFailure{http.StatusServiceUnavailable}
+	}
 	req, err := http.NewRequestWithContext(ctx, method, realm.origin+path, bytes.NewReader(encoded))
 	if err != nil {
-		return customerAuthFailure{http.StatusServiceUnavailable}
+		return false, unavailable("request", 0, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if authorization != "" {
@@ -270,29 +312,32 @@ func (s *Service) authCallAuthorization(ctx context.Context, realm customerRealm
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(req)
 	if err != nil {
-		return customerAuthFailure{http.StatusServiceUnavailable}
+		return true, unavailable("transport", 0, err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		if response.StatusCode == http.StatusTooManyRequests {
-			return customerRateLimited{retryAfter: upstreamRetryAfter(response.Header.Get("Retry-After"))}
-		}
-		if response.StatusCode == 400 || response.StatusCode == 401 {
-			return customerAuthFailure{http.StatusUnauthorized}
-		}
-		if response.StatusCode == 403 {
-			return customerAuthFailure{http.StatusForbidden}
-		}
-		return customerAuthFailure{http.StatusServiceUnavailable}
+	switch status := response.StatusCode; {
+	case status >= 200 && status < 300:
+	case status == http.StatusTooManyRequests:
+		return false, customerRateLimited{retryAfter: upstreamRetryAfter(response.Header.Get("Retry-After"))}
+	case status == 400 || status == 401:
+		return false, customerAuthFailure{http.StatusUnauthorized}
+	case status == 403:
+		return false, customerAuthFailure{http.StatusForbidden}
+	default:
+		gateway := status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+		return gateway && response.Header.Get("Retry-After") == "", unavailable("status", status, nil)
 	}
 	if out == nil {
-		return nil
+		return false, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, api.ProductControlAuthResponseBytes+1))
-	if err != nil || len(data) > api.ProductControlAuthResponseBytes || json.Unmarshal(data, out) != nil {
-		return customerAuthFailure{http.StatusServiceUnavailable}
+	if err != nil {
+		return true, unavailable("body", response.StatusCode, err)
 	}
-	return nil
+	if len(data) > api.ProductControlAuthResponseBytes || json.Unmarshal(data, out) != nil {
+		return false, unavailable("answer", response.StatusCode, nil)
+	}
+	return false, nil
 }
 
 type customerOrganization struct {

@@ -26,11 +26,12 @@ class AnalyticsExportEvent:
     id: int
     name: str
     at: datetime.datetime
-    customer_id: UUID
     value: int
     properties: AnalyticsExportEventProperties
     flags: AnalyticsExportEventFlags
     source: AnalyticsExportEventSource
+    customer_id: UUID | Unset = UNSET
+    """Absent on an anonymous visitor's event."""
     subject_hash: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -41,8 +42,6 @@ class AnalyticsExportEvent:
 
         at = self.at.isoformat()
 
-        customer_id = str(self.customer_id)
-
         value = self.value
 
         properties = self.properties.to_dict()
@@ -50,6 +49,10 @@ class AnalyticsExportEvent:
         flags = self.flags.to_dict()
 
         source: str = self.source
+
+        customer_id: str | Unset = UNSET
+        if not isinstance(self.customer_id, Unset):
+            customer_id = str(self.customer_id)
 
         subject_hash = self.subject_hash
 
@@ -60,13 +63,14 @@ class AnalyticsExportEvent:
                 "id": id,
                 "name": name,
                 "at": at,
-                "customer_id": customer_id,
                 "value": value,
                 "properties": properties,
                 "flags": flags,
                 "source": source,
             }
         )
+        if customer_id is not UNSET:
+            field_dict["customer_id"] = customer_id
         if subject_hash is not UNSET:
             field_dict["subject_hash"] = subject_hash
 
@@ -84,8 +88,6 @@ class AnalyticsExportEvent:
 
         at = datetime.datetime.fromisoformat(d.pop("at"))
 
-        customer_id = UUID(d.pop("customer_id"))
-
         value = d.pop("value")
 
         properties = AnalyticsExportEventProperties.from_dict(d.pop("properties"))
@@ -94,17 +96,24 @@ class AnalyticsExportEvent:
 
         source = check_analytics_export_event_source(d.pop("source"))
 
+        _customer_id = d.pop("customer_id", UNSET)
+        customer_id: UUID | Unset
+        if isinstance(_customer_id, Unset):
+            customer_id = UNSET
+        else:
+            customer_id = UUID(_customer_id)
+
         subject_hash = d.pop("subject_hash", UNSET)
 
         analytics_export_event = cls(
             id=id,
             name=name,
             at=at,
-            customer_id=customer_id,
             value=value,
             properties=properties,
             flags=flags,
             source=source,
+            customer_id=customer_id,
             subject_hash=subject_hash,
         )
 

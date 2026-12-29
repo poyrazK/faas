@@ -333,6 +333,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerEnvironments(s, m)
 	registerFlagExperiments(s, m)
 	registerFlagChanges(s, m)
+	registerAIEvaluations(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
 	registerDataAPI(s, m)
@@ -371,9 +372,15 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerCodeRuns(s, m)
 	registerSandboxSync(s, m)
 	registerAgentContexts(s, m)
+	registerAgentRuns(s, m)
+	registerAgentImprovements(s, m)
+	registerMissions(s, m)
 	registerSandboxSessionTools(s, m)
 	registerSandboxDesktop(s, m)
 	registerSandboxDesktopRuns(s, m)
+	registerSandboxBrowserRuns(s, m)
+	registerSandboxBrowserBatches(s, m)
+	registerSandboxDesktopBatches(s, m)
 	registerSandboxBrowser(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
@@ -395,7 +402,7 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly && name != trackPreviewFixTool
+	destructive := !readOnly && name != trackPreviewFixTool && name != reportDocsProblemTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
 	if name == previewInspectionTool || name == verifyGitHubPushReleaseTool {

@@ -254,6 +254,37 @@ func validatePerInstanceConcurrency(requested int, acct state.Account, app state
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
 }
 
+// validateSpareInstances bounds scaling_policy.spare_instances
+// (ADR-20261225153000). Keeping the stored value always works, so editing
+// another policy field never fails after a downgrade; the scheduler caps what
+// a stored value does.
+func validateSpareInstances(sp *api.ScalingPolicy, plan api.Plan, app state.App, req *api.UpdateAppRequest) *api.Problem {
+	if app.ScalingPolicy != nil && sp.SpareInstances == app.ScalingPolicy.SpareInstances {
+		return nil
+	}
+	mode := app.Manifest.ExecutionMode
+	if req.ExecutionMode != nil {
+		mode = *req.ExecutionMode
+	}
+	if sp.SpareInstances > 0 && (app.WorkloadClass == state.WorkloadClassWorker || app.WorkloadClass == state.WorkloadClassJob ||
+		(mode != "" && mode != api.ExecutionModeRequest)) {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+			"Invalid scaling policy",
+			"spare_instances is for apps and functions that answer requests; use replicas or worker scaling for this app.")
+	}
+	maxInstances := api.MustLimitsFor(plan).MaxConcurrency
+	configured := app.MaxConcurrency
+	if req.MaxConcurrency != nil {
+		configured = *req.MaxConcurrency
+	}
+	for _, bound := range []int{configured, sp.MaxInstances} {
+		if bound > 0 {
+			maxInstances = min(maxInstances, bound)
+		}
+	}
+	return api.ValidateSpareInstances(plan, sp.SpareInstances, maxInstances)
+}
+
 // dataAPIPerInstanceAllowed reports whether a Data API app may declare
 // requested without the per-instance concurrency gate.
 func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
@@ -312,6 +343,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 	}
 	if req.RequestRateLimitBurst != nil && (*req.RequestRateLimitBurst < 0 || *req.RequestRateLimitBurst > limits.RateLimitBurst) {
 		return api.ErrValidation(fmt.Sprintf("request_rate_limit_burst must be 0..%d (0 restores the plan default); got %d", limits.RateLimitBurst, *req.RequestRateLimitBurst))
+	}
+	if prob := oldTabProtectionProblem(app, req); prob != nil {
+		return prob
 	}
 	if manifest, changed := mergedLifecycleManifest(app, req); changed {
 		maxConcurrency := app.MaxConcurrency
@@ -948,6 +982,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
 			return problem
 		}
+		if problem := validateSpareInstances(sp, acct.Plan, app, req); problem != nil {
+			return problem
+		}
 		// Worker-class carve-out (PR-D): live here in the validator
 		// (rather than at the call site in updateApp) so an
 		// unknown-field error surfaces before the workload-class
@@ -1194,6 +1231,12 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, callerProblem)
 		return
 	}
+	sandboxLists := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}
+	setSandboxEnvironments, sandboxProblem := sandboxLists.normalized(environment.Slug)
+	if sandboxProblem != nil {
+		api.WriteProblem(w, sandboxProblem)
+		return
+	}
 	allowedCallScopes, callScopesSet, callScopesProblem := serviceCallScopesForPatch(req.AllowedServiceCallScopes)
 	if callScopesProblem != nil {
 		api.WriteProblem(w, callScopesProblem)
@@ -1220,6 +1263,16 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 		if err := api.ValidateFunctionCallables(*req.FunctionCallables, app.Slug); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
+	if req.FunctionImage != nil {
+		if app.Type != state.AppTypeFunction {
+			api.WriteProblem(w, api.ErrValidation("function_image applies to function apps"))
+			return
+		}
+		if err := req.FunctionImage.Validate(app.Runtime); err != nil {
 			api.WriteProblem(w, api.ErrValidation(err.Error()))
 			return
 		}
@@ -1481,6 +1534,13 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		}
 		lifecycleManifest.AllowedServiceCallers = allowedCallers
 	}
+	if sandboxLists.set() {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		setSandboxEnvironments(lifecycleManifest)
+	}
 	if callScopesSet {
 		if lifecycleManifest == nil {
 			copyOfManifest := app.Manifest
@@ -1495,6 +1555,14 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			lifecycleManifest = &copyOfManifest
 		}
 		lifecycleManifest.FunctionCallables = nonEmptyCallables(*req.FunctionCallables)
+		lifecycleChanged = true
+	}
+	if req.FunctionImage != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.FunctionImage = nonEmptyFunctionImage(req.FunctionImage)
 		lifecycleChanged = true
 	}
 	if req.FunctionInputSchema != nil {
@@ -1989,6 +2057,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		oldApp["allowed_service_callers"] = app.Manifest.AllowedServiceCallers
 		newApp["allowed_service_callers"] = updated.Manifest.AllowedServiceCallers
 	}
+	sandboxLists.changes(app.Manifest, updated.Manifest, func(field string, before, after any) { oldApp[field], newApp[field] = before, after })
 	if callScopesSet {
 		oldApp["allowed_service_call_scopes"] = app.Manifest.AllowedServiceCallScopes
 		newApp["allowed_service_call_scopes"] = updated.Manifest.AllowedServiceCallScopes
@@ -2596,6 +2665,11 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	// Hobby's "near-Free with a floor" value-prop.
 	if !acct.Plan.TrafficSplitAllowed() {
 		api.WriteProblem(w, api.ErrPlanTrafficSplitNotAllowed(acct.Plan))
+		return
+	}
+	//nolint:contextcheck // r carries guardCtx, which derives from the request's own context.
+	if p := s.trafficIngressProblem(r.Context(), app, d, percent); p != nil {
+		api.WriteProblem(w, p)
 		return
 	}
 
@@ -7262,6 +7336,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		CanaryStep:          d.CanaryStep,
 		CanaryTotalSteps:    d.CanaryTotalSteps,
 		CanaryStepStartedAt: d.CanaryStepStartedAt,
+		CanaryAudience:      release.AudienceView(d),
 		// Issue #976 / ADR-122 / SAFE-RELEASES-F: rollout state machine echo.
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,
@@ -9112,6 +9187,7 @@ func policyPtrFromReq(req *api.UpdateAppRequest) *state.ScalingPolicy {
 		WakeMaxQueueDepth:       sp.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: sp.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  sp.PerInstanceConcurrency,
+		SpareInstances:          sp.SpareInstances,
 	}
 	if sp.Target != nil {
 		out.Target = &state.ScalingTarget{

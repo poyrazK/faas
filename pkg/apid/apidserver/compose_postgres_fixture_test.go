@@ -51,6 +51,11 @@ func attachTestManagedPostgres(t *testing.T, srv *server, maxDatabases int) *man
 
 func attachManagedPostgresProvider(t *testing.T, srv *server, maxDatabases int, driver string, provider managedpostgres.Provider, options managedpostgres.ServiceOptions) *managedpostgres.MemoryStore {
 	t.Helper()
+	return attachManagedPostgresSink(t, srv, maxDatabases, driver, provider, options, &sourceRefManagedPostgresSink{puts: map[string]string{}})
+}
+
+func attachManagedPostgresSink(t *testing.T, srv *server, maxDatabases int, driver string, provider managedpostgres.Provider, options managedpostgres.ServiceOptions, sink managedpostgres.CredentialSink) *managedpostgres.MemoryStore {
+	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion: "eu", Defaults: map[string]string{"eu": "test"},
 		MaxDatabasesPerAccount: maxDatabases, ProvisioningEnabled: true,
@@ -70,7 +75,7 @@ func attachManagedPostgresProvider(t *testing.T, srv *server, maxDatabases int, 
 	if err != nil {
 		t.Fatalf("managed postgres service: %v", err)
 	}
-	bindings, err := managedpostgres.NewBindingService(registry, store, store, &sourceRefManagedPostgresSink{puts: map[string]string{}},
+	bindings, err := managedpostgres.NewBindingService(registry, store, store, sink,
 		managedpostgres.BindingServiceOptions{ProvisioningEnabled: func() bool { return true }})
 	if err != nil {
 		t.Fatalf("managed postgres binding service: %v", err)

@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/releasestart"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -83,6 +85,8 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 		dark := state.Deployment{AppID: app.ID, Scope: "production", Status: state.DeployLive, TrafficPercentExplicit: true}
 		return approval.ParkedNeedsCanary(&policy, app, dark), nil
 	}
+	steps.Bind, steps.Unbind = s.bindReleaseStartPostgres, s.unbindReleaseStartPostgres
+	steps.BindBucket, steps.BucketKeyRevoked = s.bindReleaseStartBucket, s.object.ReleaseStartKeyRevoked
 	steps.Copy = func(ctx context.Context, source state.Deployment) (state.Deployment, error) {
 		ctx = s.durable.PromotionContext(ctx) // the copy gets the source's validator bundle
 		created, err := copyProjectEnvironmentDeployment(ctx, s.store, source, "production", reason, true)
@@ -98,6 +102,16 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 			return deployments[i], err
 		}
 		return state.Deployment{}, err
+	}
+	steps.Retired = func(ctx context.Context, member state.ProjectReleaseMember) {
+		payload, err := json.Marshal(map[string]string{"kind": "release_start", "status": string(state.DeploySuperseded),
+			"app_id": member.AppID, "deployment_id": member.DeploymentID, "to": member.DeploymentID})
+		if err == nil {
+			err = s.notif.Notify(ctx, db.NotifyDeploymentChanged, string(payload))
+		}
+		if err != nil {
+			s.log.WarnContext(ctx, "apid: notify retired release copy; the reaper drains it", "deployment_id", member.DeploymentID, "err", err)
+		}
 	}
 	steps.Guard = func(ctx context.Context, members []state.ProjectReleaseMember) *api.Problem {
 		if problem := s.releaseSetMembersGuardProblem(ctx, "production", false, members); problem != nil {
@@ -117,6 +131,74 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 		steps.Probe = s.routeProbes.Probe
 	}
 	return steps
+}
+
+// bindReleaseStartPostgres gives app its own production login on the database
+// its default binding sourceID uses. Data is not copied.
+func (s *server) bindReleaseStartPostgres(ctx context.Context, app state.App, sourceID string) (string, *api.Problem) {
+	if s.managedPostgresBindings == nil {
+		return "", api.ErrCapacity("managed PostgreSQL is unavailable")
+	}
+	source, err := s.managedPostgresBindings.Get(ctx, app.AccountID, sourceID)
+	if err != nil {
+		return "", postgresBindingProblem(err)
+	}
+	binding, created, err := s.managedPostgresBindings.CreateWithResult(ctx, managedpostgres.CreateBindingRequest{
+		AccountID: app.AccountID, DatabaseAccountID: source.DatabaseAccountID, DatabaseID: source.DatabaseID,
+		AppID: app.ID, Scope: "production", EnvironmentKey: source.EnvironmentKey, Access: source.Access,
+	})
+	id := ""
+	if created {
+		id = binding.ID
+		s.audit.Emit(ctx, "managed_postgres.binding.created", &app.AccountID, map[string]any{
+			"binding_id": binding.ID, "database_id": binding.DatabaseID, "app_id": binding.AppID,
+			"scope": binding.Scope, "access": binding.Access, "release_start_of": sourceID,
+		})
+	}
+	if err != nil {
+		return id, postgresBindingProblem(err)
+	}
+	if binding.State != managedpostgres.BindingStateReady {
+		return id, api.ErrCapacity("the database did not give " + app.Slug + " a production login in time; production still serves as before, retry")
+	}
+	return id, nil
+}
+
+// bindReleaseStartBucket gives app its own production key on the bucket its
+// default binding sourceID uses. Objects are not copied.
+func (s *server) bindReleaseStartBucket(ctx context.Context, app state.App, sourceID string) (state.ProjectReleaseStartBucketKey, *api.Problem) {
+	none := state.ProjectReleaseStartBucketKey{}
+	account, err := s.store.AccountByID(ctx, app.AccountID)
+	if err != nil {
+		return none, api.ErrCapacity("could not read the account of " + app.Slug)
+	}
+	held, err := s.object.HeldComputeBindings(ctx, app)
+	if err != nil {
+		return none, api.ErrCapacity("could not read the bucket bindings of " + app.Slug)
+	}
+	i := slices.IndexFunc(held, func(b state.HeldObjectS3ComputeBinding) bool { return b.Credential.ID == sourceID })
+	if i < 0 {
+		return none, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production changed", "a bucket binding of "+app.Slug+" was deleted after the plan; plan again")
+	}
+	credential, problem := s.object.CopyComputeBindingToProduction(ctx, account, app, held[i])
+	if problem != nil {
+		return none, problem
+	}
+	return state.ProjectReleaseStartBucketKey{BucketID: credential.BucketID, ID: credential.ID}, nil
+}
+
+func (s *server) unbindReleaseStartPostgres(ctx context.Context, app state.App, bindingID string) error {
+	binding, err := s.managedPostgresBindings.Delete(ctx, app.AccountID, bindingID)
+	if errors.Is(err, managedpostgres.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.audit.Emit(ctx, "managed_postgres.binding.deleted", &app.AccountID, map[string]any{
+		"binding_id": binding.ID, "database_id": binding.DatabaseID, "app_id": binding.AppID,
+	})
+	return nil
 }
 
 func (s *server) previewProjectReleaseStart(w http.ResponseWriter, r *http.Request, acct state.Account, project state.Project, service releasestart.Service, replace bool) (releasestart.Preview, bool) {

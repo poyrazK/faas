@@ -318,9 +318,14 @@ type Server struct {
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
 	sandboxVolumes *fcvm.SandboxVolumes
+	// namedBackupEvery is WithSandboxVolumeBackupEvery's.
+	namedBackupEvery time.Duration
 	// namedVolumeReads counts the VMs reading each materialised named
 	// volume version (ADR-20261209094558 §2.4).
-	namedVolumeReads     materialised
+	namedVolumeReads materialised
+	// volumeWrite holds a token while uploaded files are written into a
+	// volume: one at a time on a node.
+	volumeWrite          chan struct{}
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
@@ -361,6 +366,9 @@ type Server struct {
 	// in cmd/vmmd; nil-safe so unit tests that don't care about
 	// CPU can pass nil to NewWithCPU.
 	cpuCache *cpustats.Cache
+	// sandboxDeadGuestKill ends the VM process of a session whose guest
+	// stopped answering (sandboxGuestMissed); off, vmmd only logs it.
+	sandboxDeadGuestKill bool
 	// sandboxStatsEvery is the session stats sampling interval;
 	// api.SandboxStatsSampleSec when zero. Tests shorten it.
 	sandboxStatsEvery time.Duration
@@ -1086,7 +1094,8 @@ func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecut
 	return executionResponseFromResult(wireReq.ExecutionID, result), nil
 }
 
-// RestoreExecution creates one fresh networkless execution VM. The request is
+// RestoreExecution creates one fresh execution VM, networkless unless the
+// request names hosts it may reach (ADR-20261224160000). The request is
 // payload-free; source and input are delivered only by ExecuteExecution after
 // this handler returns successfully.
 func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecutionRequest) (*vmmdpb.RestoreExecutionResponse, error) {
@@ -1122,6 +1131,7 @@ func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecut
 		LeaseUid:        int32(inst.Lease.UID),
 		Method:          wakeMethodFrom(inst.Method),
 		RequestedMethod: wakeMethodFrom(fcvm.PlanWake(wakeReq.Snapshot, s.fcVer)),
+		EgressApplied:   len(wakeReq.EgressAllow) > 0 && inst.Net.SandboxWeb,
 	}, nil
 }
 
@@ -2718,6 +2728,9 @@ func toProblem(err error) *api.Problem {
 	}
 	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
 		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
+	if pe := (*fcvm.SandboxPrivateError)(nil); errors.As(err, &pe) {
+		return api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", pe.Detail)
 	}
 	if errors.Is(err, fcvm.ErrDedicatedEgressUnavailable) {
 		return api.NewProblem(503, api.CodeCapacity,

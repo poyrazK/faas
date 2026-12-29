@@ -6,7 +6,7 @@ umask 077
 die() { echo "Run lifecycle acceptance: $*" >&2; exit 1; }
 cohort=${FAAS_RUN_LIFECYCLE_COHORT:-baseline}
 case "$cohort" in
-  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
+  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|network|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
   *) die 'unknown qualification cohort' ;;
 esac
 [[ $EUID == 0 && $(uname -sm) == 'Linux x86_64' ]] || die 'root on Linux x86_64 is required'
@@ -105,7 +105,7 @@ fc_version=$(firecracker --version 2>/dev/null)
 jailer_version=$(jailer --version 2>/dev/null)
 [[ ${fc_version%%$'\n'*} == "Firecracker v$FAAS_TEST_FC_VERSION" ]] || die 'Firecracker version does not match the selected fixture'
 [[ ${jailer_version%%$'\n'*} == "Jailer v$FAAS_TEST_FC_VERSION" ]] || die 'jailer version does not match the selected fixture'
-if [[ $cohort == extended-environments || $cohort == system-environments || $cohort == report-agent-hosted || $cohort == report-agent-setup || $cohort == report-agent-recovery ]]; then
+if [[ $cohort == network || $cohort == extended-environments || $cohort == system-environments || $cohort == report-agent-hosted || $cohort == report-agent-setup || $cohort == report-agent-recovery ]]; then
   FAAS_PUBLIC_IFACE=$(ip -json route show default | python3 -c 'import json,sys; values={r["dev"] for r in json.load(sys.stdin) if r.get("dst")=="default" and r.get("dev")}; assert len(values)==1, "one outward interface is required"; print(next(iter(values)))')
   [[ $FAAS_PUBLIC_IFACE =~ ^[A-Za-z0-9_.:-]+$ ]] || die 'invalid outward interface'
   ip link show dev "$FAAS_PUBLIC_IFACE" >/dev/null || die 'outward interface unavailable'
@@ -341,6 +341,16 @@ if [[ $cohort == extended-environments || $cohort == system-environments ]]; the
   warm_oom_rc=$?
   set -e
   ((warm_oom_rc == 0)) || die 'extended/environment journey failed; inspect retained logs'
+  exit 0
+fi
+if [[ $cohort == network ]]; then
+  sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  echo 'Run acceptance: a Run reaches the hosts it names and nothing else'
+  set +e
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourceNetworkAllowlistMetal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
+  warm_oom_rc=$?
+  set -e
+  ((warm_oom_rc == 0)) || die 'network allowlist journey failed; inspect retained logs'
   exit 0
 fi
 if [[ $cohort == python-data ]]; then

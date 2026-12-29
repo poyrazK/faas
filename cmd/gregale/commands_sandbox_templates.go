@@ -166,6 +166,39 @@ func sandboxTemplateDockerfilePath(dir, named string) (string, error) {
 	return "", fmt.Errorf("no %s or Dockerfile in %s (--dockerfile)", sandboxTemplateDockerfile, dir)
 }
 
+// warnSandboxTemplateLeftOut names the directories the packer drops unasked.
+// The builder recreates them for an app, but a template's Dockerfile may copy
+// them, and docker build would.
+func warnSandboxTemplateLeftOut(dir string) {
+	rules := loadPackRules(dir, true)
+	var left []string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		rel, relErr := filepath.Rel(dir, p)
+		if err != nil || relErr != nil || !d.IsDir() || rel == "." {
+			return nil //nolint:nilerr // the packer reports what it cannot read
+		}
+		rel = filepath.ToSlash(rel)
+		choice := rules.selection(rel, true)
+		if !choice.excluded {
+			return nil
+		}
+		cache := d.Name() == "__pycache__" || strings.HasSuffix(d.Name(), "_cache")
+		if !cache && (choice.reason == packReasonBuildArtifact || choice.reason == packReasonPythonVenv) {
+			left = append(left, rel)
+		}
+		return fs.SkipDir
+	})
+	if len(left) == 0 {
+		return
+	}
+	shown, more := left[:min(len(left), 5)], ""
+	if n := len(left) - len(shown); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	PrintWarn(osStderr, "Left out of the build: %s%s. To send one, add a line such as !%s/ to .gregaleignore",
+		terminalSafe(strings.Join(shown, ", ")), more, terminalSafe(left[0]))
+}
+
 // packSandboxTemplate archives dir for the build app with the template's
 // Dockerfile at the archive root as Dockerfile, the name the builder reads.
 func packSandboxTemplate(dir, dockerfile string) (string, int, error) {
@@ -174,6 +207,7 @@ func packSandboxTemplate(dir, dockerfile string) (string, int, error) {
 		return "", 0, err
 	}
 	renderSecretScanWarnings(findings, osStderr)
+	warnSandboxTemplateLeftOut(dir)
 	var buildOnly map[string][]byte
 	var excludes []string
 	if dockerfile != "Dockerfile" {

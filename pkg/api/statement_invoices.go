@@ -88,18 +88,21 @@ type StatementInvoiceExportResponse struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
 	// Payment fields follow the provider invoice (ADR-1504).
-	SourceKind           string     `json:"source_kind,omitempty"`
-	PaymentStatus        string     `json:"payment_status,omitempty"`
-	AmountPaidMinor      *int64     `json:"amount_paid_minor,omitempty"`
-	AmountRemainingMinor *int64     `json:"amount_remaining_minor,omitempty"`
-	DueAt                *time.Time `json:"due_at,omitempty"`
-	PaidAt               *time.Time `json:"paid_at,omitempty"`
-	HostedInvoiceURL     string     `json:"hosted_invoice_url,omitempty"`
-	Overdue              bool       `json:"overdue"`
-	StatusSyncedAt       *time.Time `json:"status_synced_at,omitempty"`
-	StripeSendPending    bool       `json:"stripe_send_pending,omitempty"`
-	StripeIssuedAt       *time.Time `json:"stripe_issued_at,omitempty"`
-	StripeSentAt         *time.Time `json:"stripe_sent_at,omitempty"`
+	SourceKind           string `json:"source_kind,omitempty"`
+	PaymentStatus        string `json:"payment_status,omitempty"`
+	AmountPaidMinor      *int64 `json:"amount_paid_minor,omitempty"`
+	AmountRemainingMinor *int64 `json:"amount_remaining_minor,omitempty"`
+	// AmountRefundedMinor is what Stripe refunded of a paid invoice. Absent
+	// until Gregale has read it; the status stays paid.
+	AmountRefundedMinor *int64     `json:"amount_refunded_minor,omitempty"`
+	DueAt               *time.Time `json:"due_at,omitempty"`
+	PaidAt              *time.Time `json:"paid_at,omitempty"`
+	HostedInvoiceURL    string     `json:"hosted_invoice_url,omitempty"`
+	Overdue             bool       `json:"overdue"`
+	StatusSyncedAt      *time.Time `json:"status_synced_at,omitempty"`
+	StripeSendPending   bool       `json:"stripe_send_pending,omitempty"`
+	StripeIssuedAt      *time.Time `json:"stripe_issued_at,omitempty"`
+	StripeSentAt        *time.Time `json:"stripe_sent_at,omitempty"`
 }
 
 // StripeInvoiceSendReview binds the recipient and terms seen by the owner.

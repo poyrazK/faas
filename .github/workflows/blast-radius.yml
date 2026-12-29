@@ -18,7 +18,7 @@ name: blast-radius
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
 
 permissions:
   contents: read
@@ -34,6 +34,7 @@ jobs:
     name: release binary blast radius
     # Adding any other label must not rerun it.
     if: >-
+      github.event.pull_request.draft != true &&
       contains(github.event.pull_request.labels.*.name, 'blast-radius') &&
       (github.event.action != 'labeled' || github.event.label.name == 'blast-radius')
     # Job-level, so a skipped run never cancels a running report.

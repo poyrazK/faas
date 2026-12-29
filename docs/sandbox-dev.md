@@ -102,12 +102,50 @@ gregale sandbox session undo .                 # list
 gregale sandbox session undo . --from latest   # bring back
 ```
 
+## Sync a session once
+
+These work on any session you have, without `sandbox dev`:
+
+```sh
+# Send your edits, run the tests, bring back the files they wrote
+gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
+
+# See what the sandbox would change here, then take only some of it
+gregale sandbox session sync $SANDBOX_ID . --diff
+gregale sandbox session sync $SANDBOX_ID . --only src
+```
+
+The first command exits with the program's exit code, and runs nothing when
+the first sync stops on a conflict. `--diff` changes nothing. After `--only`,
+the other changes wait for a later sync.
+
+## Try ideas in forks
+
+Fork a session, let each fork work, then bring the best one back:
+
+```sh
+gregale sandbox session fork $SANDBOX_ID --count 3
+gregale sandbox session compare $SANDBOX_ID -- npm test
+gregale sandbox session transfer $FORK_ID $SANDBOX_ID --dry-run
+gregale sandbox session transfer $FORK_ID $SANDBOX_ID
+```
+
+`compare` lists what each running fork changed, names the files more than one
+changed, and says how the program ended in each. It changes no files itself.
+
+A transfer writes or deletes only files the fork changed. A small text file edited
+in both sessions is merged when the edits are on different lines. Any other
+file both changed stops the transfer, and nothing changes until you pick a
+side with `--on-conflict from` or `--on-conflict to`. Files that merge are still
+merged then, unless you add `--merge=false`. The files pass through
+your computer and are not kept on it.
+
 ## Options
 
 | Option | What it does |
 |---|---|
 | `--port N` | Forwards the same port on your computer to the sandbox. Repeat it for more ports. If the local port is taken, a free one is used and printed. |
-| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python. |
+| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python, or the standard agent image where Ubuntu is not offered (as in the beta). |
 | `--ram-mb N` | The session's memory, within your plan. |
 | `--network MODE` | `registries` (default) reaches package registries and GitHub, `web` reaches the internet, `none` reaches nothing. |
 | `--docker` | Starts Docker Engine in the session. See [Run Docker in a sandbox](sandbox-docker.md). |

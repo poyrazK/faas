@@ -117,7 +117,8 @@ func TestDataAPIChangeEventsFollowTheEventsFlag(t *testing.T) {
 	publish := func(first int) *httptest.ResponseRecorder {
 		return e.Do(t, http.MethodPost, "/v1/runtime/data-api/events", changeEvents(first, 1), bearer(workloadidentity.DataAPIEventsAudience))
 	}
-	// events is preview: off for an account without an allow rule.
+	// Off by default: only accounts with an allow rule have events.
+	srv.SeedPlatformFlag(capabilityFlag(t, "events"), platformflags.Definition{Enabled: true, Default: false})
 	eventsPaused(t, publish(1), "for this account")
 
 	key := capabilityFlag(t, "events")

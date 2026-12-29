@@ -29,6 +29,7 @@ type taintArguments struct {
 	Action  string          `json:"action"`
 	Network string          `json:"network"`
 	Dialog  json.RawMessage `json:"dialog"`
+	Dialogs string          `json:"dialogs"`
 }
 
 func parseTaintArguments(raw json.RawMessage) (taintArguments, bool) {
@@ -44,11 +45,18 @@ func connectionWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
 	return ok && !t.ReadOnly
 }
 
+// callerWrites is connectionWrites for a tool the account's own code runs
+// (ADR-20261227160000 §2).
+func callerWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
+	t, ok := policy.CallerTool(tool)
+	return ok && !t.ReadOnly
+}
+
 // Sensitive reports whether taint governs the tool: the catalog marks it,
-// the policy names it, or it is a connection's tool that writes.
+// the policy names it, or it is a connection's or a caller tool that writes.
 func Sensitive(policy *api.AgentCapabilityPolicy, tool string) bool {
 	_, sensitive := taintReads[tool]
-	return sensitive || connectionWrites(policy, tool) || policy != nil && slices.Contains(policy.Sensitive, tool)
+	return sensitive || connectionWrites(policy, tool) || callerWrites(policy, tool) || policy != nil && slices.Contains(policy.Sensitive, tool)
 }
 
 // acts reports whether the call can do more than read, for a run whose
@@ -58,7 +66,7 @@ func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) b
 	if !Sensitive(policy, tool) {
 		return false
 	}
-	if connectionWrites(policy, tool) {
+	if connectionWrites(policy, tool) || callerWrites(policy, tool) {
 		return true
 	}
 	reads, sensitive := taintReads[tool]
@@ -73,31 +81,87 @@ func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) b
 		// Any page action may answer a JavaScript dialog, which confirms
 		// whatever the page asked.
 		return true
+	case a.Dialogs == "accept":
+		// So may every page of a session opened to answer OK to all of them.
+		return true
 	}
 	return !slices.Contains(reads, a.Action)
 }
 
-// CallMode is the mode one call runs under: the policy's for the tool, or
-// for a tainted run's acting call the stricter of that and taint_mode.
-// tainted reports that taint, not the tool's own mode, decided it.
-func CallMode(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage, runTainted bool) (mode string, tainted bool) {
-	mode = policy.Mode(tool)
-	if !runTainted || mode == api.AgentCapabilityDeny || !acts(policy, tool, raw) {
-		return mode, false
+// Closes reports a call that ends a session the run opened. No rule or limit
+// stops one.
+func Closes(tool string, raw json.RawMessage) bool {
+	_, session := taintReads[tool]
+	a, ok := parseTaintArguments(raw)
+	return session && ok && a.Action == "close"
+}
+
+// ReadsOnly reports that the call cannot act outside the run and the
+// sessions it opened, so a run that made only such calls can start again
+// from the beginning (ADR-20261224110000). A tool this package does not know
+// acts, and so does one the policy names sensitive.
+func ReadsOnly(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
+	if _, _, ok := policy.ConnectionTool(tool); ok {
+		return !Sensitive(policy, tool)
+	}
+	if _, ok := policy.CallerTool(tool); ok {
+		return !Sensitive(policy, tool)
+	}
+	switch tool {
+	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse, NameBrowser, NameDesktop, NameSandbox:
+		return !acts(policy, tool, raw)
+	}
+	return false
+}
+
+// CallDecision is what the policy says about one call.
+type CallDecision struct {
+	Mode string
+	// Reason is what decided it: an api.AgentRunApprovalReason* value.
+	Reason string
+	// Detail is what the rule that decided it says, else empty.
+	Detail string
+}
+
+// DecideCall is the mode one call runs under: that of the policy's rules for
+// its arguments, or the tool's own when none matches
+// (ADR-20261228090000), and for a tainted run's acting call the stricter of
+// that and taint_mode. The tool's limit is not in it: only the capability
+// gateway counts.
+func DecideCall(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage, runTainted bool) CallDecision {
+	d := CallDecision{Mode: policy.Mode(tool), Reason: api.AgentRunApprovalReasonPolicy}
+	if d.Mode == api.AgentCapabilityDeny {
+		return d
+	}
+	if rule := decideRules(policy, tool, raw); rule.matched && !Closes(tool, raw) {
+		d = CallDecision{Mode: rule.mode, Reason: api.AgentRunApprovalReasonRule, Detail: rule.detail}
+		if d.Mode == api.AgentCapabilityApprove && policy.Unattended {
+			d.Mode = api.AgentCapabilityDeny
+		}
+	}
+	if !runTainted || d.Mode == api.AgentCapabilityDeny || !acts(policy, tool, raw) {
+		return d
 	}
 	if policy.TaintMode == api.AgentCapabilityDeny {
-		return api.AgentCapabilityDeny, true
+		return CallDecision{Mode: api.AgentCapabilityDeny, Reason: api.AgentRunApprovalReasonTaint}
 	}
-	return api.AgentCapabilityApprove, mode == api.AgentCapabilityAllow
+	if d.Mode == api.AgentCapabilityAllow {
+		return CallDecision{Mode: api.AgentCapabilityApprove, Reason: api.AgentRunApprovalReasonTaint}
+	}
+	return d
 }
 
 // Taints reports whether the call's result may carry content an outsider
 // wrote: a web result, a browser's or a desktop's screen, or a sandbox on
 // the open web, whose later output may hold anything it fetched. A
-// connection's results taint unless the seller marked it trusted.
+// connection's results, and a caller tool's, taint unless the seller marked
+// them trusted.
 func Taints(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
 	if connection, _, ok := policy.ConnectionTool(tool); ok {
 		return !connection.Trusted
+	}
+	if t, ok := policy.CallerTool(tool); ok {
+		return !t.Trusted
 	}
 	a, ok := parseTaintArguments(raw)
 	switch tool {
@@ -120,12 +184,13 @@ func MayHoldForTaint(policy *api.AgentCapabilityPolicy, tool string) bool {
 }
 
 // HoldsApprovals reports whether any call under the policy can wait for the
-// seller: a tool in approve mode, or one that taint can hold.
+// seller: a tool in approve mode, or one that taint, a rule or a limit can
+// hold.
 func HoldsApprovals(policy *api.AgentCapabilityPolicy) bool {
 	if policy == nil {
 		return false
 	}
 	return slices.ContainsFunc(policy.ListedTools(), func(tool string) bool {
-		return policy.Mode(tool) == api.AgentCapabilityApprove || MayHoldForTaint(policy, tool)
+		return policy.Mode(tool) == api.AgentCapabilityApprove || MayHoldForTaint(policy, tool) || ruleMayHold(policy, tool)
 	})
 }

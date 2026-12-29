@@ -2,10 +2,56 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AppEventPublicationVerification } from '../models/AppEventPublicationVerification.js';
+import type { AppEventPublishStatusResponse } from '../models/AppEventPublishStatusResponse.js';
+import type { AppPublishEventRequest } from '../models/AppPublishEventRequest.js';
+import type { AppPublishEventResponse } from '../models/AppPublishEventResponse.js';
 import type { ControlWorkflowRecoveryPolicyRequest } from '../models/ControlWorkflowRecoveryPolicyRequest.js';
+import type { EventBacklogResponse } from '../models/EventBacklogResponse.js';
+import type { EventConsumerDeliveryHealth } from '../models/EventConsumerDeliveryHealth.js';
+import type { EventConsumerExecutionHealth } from '../models/EventConsumerExecutionHealth.js';
+import type { EventConsumerHealth } from '../models/EventConsumerHealth.js';
+import type { EventDeliveryListResponse } from '../models/EventDeliveryListResponse.js';
+import type { EventFanoutAttemptHistoryResponse } from '../models/EventFanoutAttemptHistoryResponse.js';
+import type { EventReceiptAttemptHistoryResponse } from '../models/EventReceiptAttemptHistoryResponse.js';
+import type { EventReceiptReplayHistoryResponse } from '../models/EventReceiptReplayHistoryResponse.js';
+import type { EventReceiptResponse } from '../models/EventReceiptResponse.js';
+import type { EventRecipientBlockerBatchRequest } from '../models/EventRecipientBlockerBatchRequest.js';
+import type { EventRecipientBlockerBatchResponse } from '../models/EventRecipientBlockerBatchResponse.js';
+import type { EventRecipientBlockerResponse } from '../models/EventRecipientBlockerResponse.js';
+import type { EventReplayBackfillItemsResponse } from '../models/EventReplayBackfillItemsResponse.js';
+import type { EventReplayBackfillJobResponse } from '../models/EventReplayBackfillJobResponse.js';
+import type { EventReplayBackfillRequest } from '../models/EventReplayBackfillRequest.js';
+import type { EventReplayBackfillRetryRequest } from '../models/EventReplayBackfillRetryRequest.js';
+import type { EventReplayBackfillRetryResponse } from '../models/EventReplayBackfillRetryResponse.js';
+import type { EventReplayPreviewResponse } from '../models/EventReplayPreviewResponse.js';
+import type { EventRetentionHealth } from '../models/EventRetentionHealth.js';
+import type { EventRoutingImpactRequest } from '../models/EventRoutingImpactRequest.js';
+import type { EventRoutingImpactResponse } from '../models/EventRoutingImpactResponse.js';
+import type { EventSchema } from '../models/EventSchema.js';
+import type { EventSchemaRolloutRequest } from '../models/EventSchemaRolloutRequest.js';
+import type { EventSchemaRolloutResponse } from '../models/EventSchemaRolloutResponse.js';
+import type { EventStorageUsageResponse } from '../models/EventStorageUsageResponse.js';
+import type { EventSubscriptionListResponse } from '../models/EventSubscriptionListResponse.js';
+import type { EventSubscriptionSchemaVersionsRequest } from '../models/EventSubscriptionSchemaVersionsRequest.js';
+import type { EventSubscriptionSchemaVersionsResponse } from '../models/EventSubscriptionSchemaVersionsResponse.js';
+import type { PreviewEventRequest } from '../models/PreviewEventRequest.js';
+import type { PreviewEventResponse } from '../models/PreviewEventResponse.js';
 import type { Problem } from '../models/Problem.js';
+import type { PublishEventBatchRequest } from '../models/PublishEventBatchRequest.js';
+import type { PublishEventBatchResponse } from '../models/PublishEventBatchResponse.js';
+import type { PublishEventRequest } from '../models/PublishEventRequest.js';
+import type { PublishEventResponse } from '../models/PublishEventResponse.js';
+import type { RegisterEventSchemaRequest } from '../models/RegisterEventSchemaRequest.js';
+import type { RegisterEventSchemaResponse } from '../models/RegisterEventSchemaResponse.js';
+import type { ReplayEventFanoutFailureRequest } from '../models/ReplayEventFanoutFailureRequest.js';
+import type { ReplayEventFanoutFailureResponse } from '../models/ReplayEventFanoutFailureResponse.js';
+import type { ReplayRetryableEventFanoutFailuresRequest } from '../models/ReplayRetryableEventFanoutFailuresRequest.js';
+import type { ReplayRetryableEventFanoutFailuresResponse } from '../models/ReplayRetryableEventFanoutFailuresResponse.js';
 import type { SetWorkflowRecoveryPolicyRequest } from '../models/SetWorkflowRecoveryPolicyRequest.js';
 import type { SuppressWorkflowRecoveryAutomaticActionRequest } from '../models/SuppressWorkflowRecoveryAutomaticActionRequest.js';
+import type { WorkflowEventReplayBackfillRequest } from '../models/WorkflowEventReplayBackfillRequest.js';
+import type { WorkflowEventReplayPreviewResponse } from '../models/WorkflowEventReplayPreviewResponse.js';
 import type { WorkflowInitialEvidenceDiagnosis } from '../models/WorkflowInitialEvidenceDiagnosis.js';
 import type { WorkflowInitialEvidenceRepairRequest } from '../models/WorkflowInitialEvidenceRepairRequest.js';
 import type { WorkflowInitialFailures } from '../models/WorkflowInitialFailures.js';
@@ -33,6 +79,1589 @@ import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
 export class EventsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * Preview event routing without publishing.
+   * Evaluates an event against the authenticated account's enabled
+   * subscriptions using the same matcher as asynchronous fanout. The
+   * preview is read-only: it does not persist the event or enqueue work.
+   * Counts cover every source/type candidate; response lists are bounded
+   * samples and `truncated` is true when either sample omits candidates.
+   *
+   * @returns PreviewEventResponse Routing preview completed without publishing the event.
+   * @throws ApiError
+   */
+  public static previewEvent({
+    requestBody,
+  }: {
+    requestBody: PreviewEventRequest,
+  }): CancelablePromise<PreviewEventResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/events:preview',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `The router could not read the current subscription set.`,
+      },
+    });
+  }
+  /**
+   * Compare intended publication content with retained acceptance.
+   * Read-only despite POST: requires an owned app, apps:read/admin, MFA and rate limits.
+   * Accepts the original app publish body within its existing 1 MiB limit and
+   * derives the same stable app/key identity. Compares normalized type, schema
+   * version and semantic JSON data using the ordinary publication identity rules.
+   * Occurrence time and trace metadata are excluded. Current schema admission
+   * rules do not invalidate verification of previously accepted content.
+   * Returns match, conflict or unavailable with HTTP 200. Match and conflict
+   * include the retained original receipt from the same comparison snapshot.
+   * Conflict is an observation, not a publish rejection. Unavailable cannot
+   * distinguish never accepted, pruning or concurrent acceptance not yet visible.
+   * No append, fanout, lease, replay, retention refresh or idempotency response
+   * cache occurs. Neither match nor conflict establishes consumer execution.
+   * Request and stored payloads and raw producer keys are not returned.
+   * Read errors remain errors rather than being reported as unavailable.
+   * An optional expected_accepted_at returns acceptance=same_acceptance,
+   * replacement_acceptance or unavailable independently of content status.
+   * Returned receipts describe the currently observed acceptance even on mismatch.
+   * Only expected_accepted_at is accepted as a query parameter; use the status read for consumer evidence.
+   * An optional expected_app_id in the body returns 409 before comparison if
+   * the resolved application UUID differs.
+   *
+   * @returns AppEventPublicationVerification Content comparison observation with retained acceptance when available.
+   * @throws ApiError
+   */
+  public static verifyAppEventPublication({
+    slug,
+    requestBody,
+    expectedAcceptedAt,
+  }: {
+    /**
+     * Owned application for the exact producer-key content comparison.
+     */
+    slug: string,
+    /**
+     * Original application producer-key publication intent.
+     */
+    requestBody: AppPublishEventRequest,
+    /**
+     * Exact saved acceptance instant, with original fractional precision; offsets compare by UTC instant.
+     */
+    expectedAcceptedAt?: string,
+  }): CancelablePromise<AppEventPublicationVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/events/verify-publication',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'expected_accepted_at': expectedAcceptedAt,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Reconcile an app producer key without publishing another event.
+   * Requires an owned app, apps:read/admin scopes, MFA and existing rate limits.
+   * Derives exactly the same source and event ID as app key publication.
+   * Read-only five-second receipt snapshot; no append, claim, replay or retention refresh.
+   * Returns processing while retained routing is unsettled, accepted after routing
+   * settles, or unavailable when no retained receipt is visible. Both processing
+   * and accepted prove durable acceptance. Accepted does not prove delivery or
+   * handler success; consult independent recipient execution and workflow evidence.
+   * Unavailable cannot distinguish never accepted, concurrent acceptance not yet
+   * visible, or pruning. It must not automatically trigger a replacement publish.
+   * Evidence includes full routing summaries and a bounded recipient page.
+   * Follow evidence.next_after using after; pages are live snapshots and cursors
+   * bind account, source, event ID and acceptance identity. Stale cursors fail 400.
+   * With expected_accepted_at, acceptance is same_acceptance, replacement_acceptance
+   * or unavailable separately from routing status. Evidence describes the currently
+   * observed acceptance, which can be a replacement. Never treat its outcomes as
+   * proof for the expected acceptance. Raw keys and event payloads are not returned. App renames preserve
+   * identity; replacement apps have a different UUID namespace. Matching legacy
+   * account/source/ID publication addresses the same identity.
+   *
+   * @returns AppEventPublishStatusResponse Retained acceptance evidence or explicitly unavailable observation.
+   * @throws ApiError
+   */
+  public static getAppEventPublishStatus({
+    slug,
+    key,
+    after,
+    limit = 100,
+    expectedAcceptedAt,
+  }: {
+    /**
+     * Owned application whose producer-key namespace is inspected.
+     */
+    slug: string,
+    /**
+     * Exact original printable ASCII producer key, without spaces.
+     */
+    key: string,
+    /**
+     * Bound receipt recipient continuation cursor from evidence.next_after.
+     */
+    after?: string,
+    /**
+     * Number of consumer evidence rows in this page.
+     */
+    limit?: number,
+    /**
+     * Saved acceptance timestamp for routing and consumer evidence; preserve its exact precision.
+     */
+    expectedAcceptedAt?: string,
+  }): CancelablePromise<AppEventPublishStatusResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/events/publish-status',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'key': key,
+        'after': after,
+        'limit': limit,
+        'expected_accepted_at': expectedAcceptedAt,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Publish with an application-scoped stable producer key.
+   * Requires an owned app, MFA and events:publish, deploy:write or admin.
+   * Source is app.<canonical-app-UUID>; event ID is key.<SHA-256 hex of key>.
+   * The key is exact, case-sensitive printable ASCII without spaces, 1..256 bytes.
+   * Identical type, schema version and JSON data return the original retained
+   * acceptance with duplicate=true, without extra fanout or storage charge.
+   * Changed content for the same app/key returns 409, including concurrent
+   * requests. Retained duplicate lookup precedes current schema admission.
+   * Occurrence time and trace context are first-publication metadata and do
+   * not change duplicate identity. Fanout uses normal account subscriptions
+   * matching the generated source; the publishing app is not the only consumer.
+   * Deduplication lasts while the normal receipt is retained: settled receipts
+   * become eligible for pruning after the plan's settled-receipt window (Free
+   * 1 day, Hobby 3, Pro 7, Scale 14); holds can extend this window.
+   * After pruning the same key may be accepted again. App renames preserve
+   * identity; replacement apps have a new UUID and a new key namespace.
+   * Optional expected_app_id must match the resolved canonical app UUID;
+   * mismatches return 409 before accepting any publication.
+   * No request-wide Idempotency-Key middleware is used. Retry uncertain outcomes
+   * with the same app, key and content. Acceptance does not mean delivery success.
+   *
+   * @returns AppPublishEventResponse Original or new durable event acceptance.
+   * @throws ApiError
+   */
+  public static publishAppEvent({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Owned producer application slug.
+     */
+    slug: string,
+    requestBody: AppPublishEventRequest,
+  }): CancelablePromise<AppPublishEventResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/events:publish',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Publish one tenant-scoped internal event.
+   * Persists a canonical CloudEvents-shaped envelope for later content
+   * matching and delivery. The authenticated account owns the event;
+   * accountid is server-stamped and a supplied value must match it.
+   * Event identity is unique per account and source; reusing an id with
+   * different type, schema version, or data returns 409. Older snake_case input attribute
+   * names remain accepted during migration. API keys require
+   * `events:publish`, `deploy:write`, or `admin`.
+   * Matching and delivery are asynchronous follow-up work. The Location header
+   * and receipt_url point to GET /v1/events/receipt for delivery evidence.
+   * Identical identity retries return the original accepted_at timestamp,
+   * including when retained customer event storage is full. New identities
+   * exceeding the account count or byte budget return 429 with code
+   * event_storage_capacity_exhausted, limit/observed and Retry-After. No ledger
+   * or receipt is committed on rejection. Storage is released by receipt
+   * retention pruning, not by delivery completion. GET /v1/events/storage
+   * reports current usage and plan limits.
+   *
+   * @returns PublishEventResponse Event accepted for durable processing.
+   * @throws ApiError
+   */
+  public static publishEvent({
+    requestBody,
+    idempotencyKey,
+  }: {
+    requestBody: PublishEventRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<PublishEventResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/events:publish',
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Inspect receipt pruning eligibility, retention holds and account storage.
+   * Read-only account snapshot under apps:read/admin scopes and MFA.
+   * Receipt retention is the plan's settled-receipt window after routing
+   * settles (Free 1 day, Hobby 3, Pro 7, Scale 14); unsettled receipts
+   * have no pruning deadline. Reports current eligible, upcoming expiring
+   * and held receipts using the pruning worker's shared hold predicate.
+   * Running backfills pin their acceptance ranges; retained completed
+   * backfills pin retryable failed items. Opted-in active recovery jobs hold
+   * pending items until admission or job expiry. Backfill reasons take
+   * precedence over recovery_pending in primary hold counts. Eligible
+   * means the nominal deadline has passed without a current hold, not
+   * that pruning will occur immediately.
+   * Source/app filters affect receipt counts and samples only. Storage
+   * usage and utilization always cover the entire account; utilization
+   * is the maximum of count and byte percentages and can exceed 100 after
+   * a plan downgrade. Samples are bounded and ordered by nominal deadline,
+   * source and id. No payloads, work keys, mutations or reservations.
+   *
+   * @returns EventRetentionHealth Current retention and account storage health.
+   * @throws ApiError
+   */
+  public static getEventRetentionHealth({
+    source,
+    app,
+    window = '24h',
+    limit = 100,
+  }: {
+    /**
+     * Exact event source filter.
+     */
+    source?: string,
+    /**
+     * Owned application slug; matches captured or backfilled recipients.
+     */
+    app?: string,
+    /**
+     * Expiry lookahead as a Go duration, in whole seconds from 1s to 720h.
+     */
+    window?: string,
+    /**
+     * Maximum sampled receipts; aggregate counts include every match.
+     */
+    limit?: number,
+  }): CancelablePromise<EventRetentionHealth> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/retention',
+      query: {
+        'source': source,
+        'app': app,
+        'window': window,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Snapshot exceeded its bounded read budget. Sent as 503 by the public edge.`,
+        504: `Snapshot exceeded its bounded read budget.`,
+      },
+    });
+  }
+  /**
+   * Publish up to 100 independent events in input order.
+   * Accepts a nonempty batch of at most 100 events in a body of at most
+   * 1 MiB. Authentication, MFA and events:publish/deploy:write/admin scopes
+   * match single-event publication. Invalid outer JSON, size or count
+   * rejects the entire request before acceptance. Each item otherwise has
+   * its own transaction, schema validation, identity and storage charge.
+   * Results use zero-based input indexes in input order. accepted and
+   * duplicate include a receipt with the original acceptance timestamp.
+   * rejected includes a problem; unknown means acceptance could not be
+   * confirmed, including an interrupted commit. Retry retryable items or
+   * an unanswered request with exactly the original source/id/content.
+   * Stable per-event identities provide deduplication; there is no batch
+   * transaction or request-wide Idempotency-Key replay. Processing is
+   * sequential with a 30-second budget; unattempted items are rejected
+   * with retryable=true and code event_publish_not_attempted.
+   * Newly accepted items preserve their input acceptance order. Duplicates
+   * retain their original position; rejections create none. Concurrent
+   * requests may interleave. Execution ordering remains opt-in per keyed
+   * lane, and delivery remains at least once.
+   *
+   * @returns PublishEventBatchResponse Per-event results, including partial or complete rejection.
+   * @throws ApiError
+   */
+  public static publishEventBatch({
+    requestBody,
+  }: {
+    requestBody: PublishEventBatchRequest,
+  }): CancelablePromise<PublishEventBatchResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/events:publish-batch',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        413: `Batch request exceeds 1 MiB; no events accepted.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Read an ordered batch of exact recipient routing diagnostics.
+   * Read-only. One independent snapshot per item, up to 50 items and 65536 body bytes. Duplicate queries are processed independently. All guards validate before reads. Results preserve request order and echo each query. Per-item read failures contain no evidence. A shared five second deadline bounds work; remaining items return read_timeout. No atomic batch snapshot or handler completion guarantee.
+   * @returns EventRecipientBlockerBatchResponse Independent ordered results and errors, with Cache-Control no-store.
+   * @throws ApiError
+   */
+  public static getEventRecipientBlockers({
+    requestBody,
+  }: {
+    requestBody: EventRecipientBlockerBatchRequest,
+  }): CancelablePromise<EventRecipientBlockerBatchResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/events/recipient-blockers',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect routing blockers for one exact retained recipient.
+   * Requires apps:read or admin. Reads only the authenticated account, in
+   * one repeatable read snapshot. Matches source, ID, precise acceptance and
+   * recipient before inspecting current routing controls. No backlog pagination
+   * or consumer aggregation. Returns available for current routing evidence,
+   * not_waiting only when the retained recipient has left pending/processing,
+   * unavailable for missing or inconsistent retained evidence, or
+   * acceptance_replaced when the retained identity has a different timestamp.
+   * Not_waiting never implies handler completion or replay attribution.
+   * Foreign and missing receipts both return unavailable with receipt_unavailable.
+   * Read-only; never follows links, claims work or submits recovery.
+   *
+   * @returns EventRecipientBlockerResponse Exact recipient routing observation, including unavailable evidence.
+   * @throws ApiError
+   */
+  public static getEventRecipientBlocker({
+    source,
+    id,
+    subscriptionId,
+    expectedAcceptedAt,
+  }: {
+    /**
+     * Original event source for the exact recipient lookup.
+     */
+    source: string,
+    /**
+     * Original event identifier within the source.
+     */
+    id: string,
+    /**
+     * Consumer subscription captured by the original event acceptance.
+     */
+    subscriptionId: string,
+    /**
+     * Exact original acceptance instant, preserving fractional precision.
+     */
+    expectedAcceptedAt: string,
+  }): CancelablePromise<EventRecipientBlockerResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/recipient-blocker',
+      query: {
+        'source': source,
+        'id': id,
+        'subscription_id': subscriptionId,
+        'expected_accepted_at': expectedAcceptedAt,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Read timeout or storage unavailable.`,
+      },
+    });
+  }
+  /**
+   * Discover waiting event consumers and recipient counts.
+   * Requires apps:read or admin. Reads only the authenticated account's
+   * captured application and workflow recipients plus added backfill
+   * recipients in pending or processing routing state, in both whole-event
+   * and independent-recipient routing modes. Includes capacity waits before
+   * an invocation exists; excludes settled routing and handler execution
+   * queues. Returns consumer kind, origin, wait metadata and receipt/history links,
+   * never envelope data. Consumers count all matching recipients, independently
+   * of either bounded page. Age is measured from durable event acceptance.
+   * Recipient pages are oldest accepted first, then receipt and subscription
+   * identity; consumer pages use app, subscription and consumer kind. Pass each
+   * continuation cursor with the same filters; page sizes may change. Cursors
+   * anchor window_at and its age cutoff, while membership and counts remain
+   * live on every request. Recovered rows disappear, including cursor rows.
+   * Replay behind a cursor requires restarting discovery. This inspection
+   * ordering does not guarantee delivery FIFO. A repeatable read keeps each
+   * response consistent. Aggregation has a five-second deadline; narrow
+   * filters if event_backlog_read_timeout is returned. Responses use
+   * Cache-Control no-store. unattributed_receipts counts pending legacy
+   * receipts without captured recipients across the account; only the
+   * acceptance/age window applies to that count, including with other filters.
+   *
+   * @returns EventBacklogResponse Matching live backlog metadata and independently paginated consumer counts.
+   * @throws ApiError
+   */
+  public static getEventBacklog({
+    app,
+    subscriptionId,
+    consumerKind,
+    origin,
+    state,
+    waitingReason,
+    capacityScope,
+    minAgeSeconds,
+    after,
+    consumersAfter,
+    limit = 100,
+    consumerLimit = 100,
+  }: {
+    /**
+     * Owned app slug; an unknown or foreign app returns 404.
+     */
+    app?: string,
+    /**
+     * Captured or backfilled recipient identifier.
+     */
+    subscriptionId?: string,
+    /**
+     * Restrict to application subscriptions or workflow starts.
+     */
+    consumerKind?: 'application' | 'workflow',
+    /**
+     * Restrict to recipients captured at acceptance or added by historical backfill.
+     */
+    origin?: 'acceptance' | 'backfill',
+    /**
+     * Restrict current routing state.
+     */
+    state?: 'pending' | 'processing',
+    /**
+     * Restrict to the currently observed waiting reason before pagination and aggregation.
+     */
+    waitingReason?: 'circuit_open' | 'circuit_probe_wait' | 'circuit_recovery_rate_limited' | 'subscription_paused' | 'subscription_rate_limited' | 'ordering_blocked' | 'capacity_consumer' | 'capacity_app' | 'capacity_account' | 'routing_in_progress' | 'receipt_processing' | 'retry_backoff' | 'workflow_routing' | 'ready',
+    /**
+     * Restrict currently pending waits by the last recorded capacity scope.
+     */
+    capacityScope?: 'consumer' | 'app' | 'account',
+    /**
+     * Minimum whole seconds since acceptance, relative to window_at.
+     */
+    minAgeSeconds?: number,
+    /**
+     * Opaque next_after recipient cursor, bound to account and filters.
+     */
+    after?: string,
+    /**
+     * Opaque next_consumers_after cursor, bound to account and filters. Both cursors must share window_at.
+     */
+    consumersAfter?: string,
+    /**
+     * Maximum waiting recipients in this page.
+     */
+    limit?: number,
+    /**
+     * Maximum consumer summaries in this page.
+     */
+    consumerLimit?: number,
+  }): CancelablePromise<EventBacklogResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/backlog',
+      query: {
+        'app': app,
+        'subscription_id': subscriptionId,
+        'consumer_kind': consumerKind,
+        'origin': origin,
+        'state': state,
+        'waiting_reason': waitingReason,
+        'capacity_scope': capacityScope,
+        'min_age_seconds': minAgeSeconds,
+        'after': after,
+        'consumers_after': consumersAfter,
+        'limit': limit,
+        'consumer_limit': consumerLimit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Inspect retained customer event storage and account limits.
+   * Requires apps:read or admin. Returns usage only for the authenticated
+   * account. Logical UTF-8 JSON bytes include envelope, duplicated event data,
+   * and immutable recipient snapshots. Pending and settled receipts remain
+   * charged until retention pruning. Reserved gregale.* platform events are
+   * exempt. Indexes, TOAST compression, ledger and attempt history are outside
+   * this budget. A null oldest_pending_at means no customer routing is pending.
+   * Responses use Cache-Control no-store.
+   *
+   * @returns EventStorageUsageResponse Current retained storage and plan limits.
+   * @throws ApiError
+   */
+  public static getEventStorageUsage(): CancelablePromise<EventStorageUsageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/storage',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Inspect acceptance, routing, and execution for one event.
+   * Requires apps:read or admin. Reads the retained account/source/id receipt
+   * and a bounded page of captured and backfilled recipients. recipient_count
+   * and routing_summary cover the immutable acceptance snapshot; separate
+   * backfill counts cover added consumers, including those without invocations.
+   * Enqueued routing does not imply handler success: keyed cancellation can
+   * produce a cancellation receipt instead. The original deterministic
+   * invocation is shown when retained; trusted generic replay lineage adds
+   * the latest replay and a paginated history URL without replacing the
+   * original failure. Recovery actions target the latest retained replay
+   * when present. Recovery actions require their existing
+   * write scopes and are revalidated when called. Legacy receipts without
+   * snapshots report snapshot_captured=false and cannot reconstruct recipients.
+   * Pages follow acceptance order then append-only backfill positions, which
+   * survive job pruning. Inspection order does not imply delivery order;
+   * outcomes may change between requests.
+   *
+   * @returns EventReceiptResponse Current receipt evidence and recipient page.
+   * @throws ApiError
+   */
+  public static getEventReceipt({
+    source,
+    id,
+    expectedAcceptedAt,
+    after,
+    limit = 100,
+  }: {
+    /**
+     * Published event source paired with the required ID for this receipt lookup.
+     */
+    source: string,
+    /**
+     * Published event ID paired with the required source for this receipt lookup.
+     */
+    id: string,
+    /**
+     * Optional original acceptance time. Returns 409 if the retained event belongs to a replacement acceptance.
+     */
+    expectedAcceptedAt?: string,
+    /**
+     * Opaque next_after cursor bound to account, source, ID, and retained receipt. Mismatched or stale cursors return 400.
+     */
+    after?: string,
+    /**
+     * Maximum recipients in this page.
+     */
+    limit?: number,
+  }): CancelablePromise<EventReceiptResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/receipt',
+      query: {
+        'expected_accepted_at': expectedAcceptedAt,
+        'source': source,
+        'id': id,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Inspect retained handler replay history for one captured or backfilled recipient.
+   * Requires apps:read or admin. Returns generic invocation replays linked by
+   * ledger-owned parent/root identity, newest first by created_at and ID.
+   * Original and intermediate execution records may expire independently;
+   * surviving descendants remain visible. Legacy replays without trusted
+   * lineage cannot be reconstructed from guest headers. Unknown or foreign
+   * receipts, recipients and current app owners return 404. Cursors bind the
+   * account, source, event ID, subscription and retained receipt identity;
+   * mismatched or stale cursors return 400. Cursor anchors remain usable after
+   * their execution record expires. Outcomes may change between requests.
+   *
+   * @returns EventReceiptReplayHistoryResponse Retained replay execution evidence and pagination cursor.
+   * @throws ApiError
+   */
+  public static getEventReceiptReplays({
+    source,
+    id,
+    subscriptionId,
+    after,
+    limit = 100,
+  }: {
+    /**
+     * Published event source.
+     */
+    source: string,
+    /**
+     * Published event ID.
+     */
+    id: string,
+    /**
+     * Captured consumer identifier whose retained handler replay history is requested.
+     */
+    subscriptionId: string,
+    /**
+     * Opaque next_after cursor for this replay history.
+     */
+    after?: string,
+    /**
+     * Maximum retained replays in this page.
+     */
+    limit?: number,
+  }): CancelablePromise<EventReceiptReplayHistoryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/receipt/replays',
+      query: {
+        'source': source,
+        'id': id,
+        'subscription_id': subscriptionId,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Inspect retained handler delivery attempts for one captured or backfilled recipient.
+   * Requires apps:read or admin. Includes the original async invocation and
+   * trusted child replays, ordered by descending attempt history ID. Each
+   * claim records its attempt and replay generation atomically with dispatch.
+   * A claim does not prove handler execution. Recovered expired leases have
+   * outcome unknown; external side effects still require idempotency.
+   * Only attempts recorded after rollout and still retained are available.
+   * Closed attempts expire after at most 30 days, earlier when result retention
+   * expires or their invocation is deleted. Running attempts are not pruned.
+   * Missing history does not establish that no delivery occurred. Unknown or
+   * foreign receipts, recipients and current app owners return 404.
+   * Cursors bind account, source, event ID, recipient and retained receipt;
+   * stale or mismatched cursors return 400. New claims do not reorder older
+   * pages; a running outcome may settle between reads.
+   *
+   * @returns EventReceiptAttemptHistoryResponse Retained dispatch evidence and pagination cursor.
+   * @throws ApiError
+   */
+  public static getEventReceiptAttempts({
+    source,
+    id,
+    subscriptionId,
+    after,
+    limit = 100,
+  }: {
+    /**
+     * Source of the published event whose dispatch attempts are requested.
+     */
+    source: string,
+    /**
+     * Identity within the published source for this dispatch-attempt history.
+     */
+    id: string,
+    /**
+     * Captured consumer identifier.
+     */
+    subscriptionId: string,
+    /**
+     * Opaque next_after cursor for this attempt history.
+     */
+    after?: string,
+    /**
+     * Maximum retained attempts per page.
+     */
+    limit?: number,
+  }): CancelablePromise<EventReceiptAttemptHistoryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/events/receipt/attempts',
+      query: {
+        'source': source,
+        'id': id,
+        'subscription_id': subscriptionId,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Preview schema version consumer coverage and payload validation.
+   * Read-only. Requires apps:read or admin. Supply a proposed Draft 2020-12 schema, or omit schema to check a registered version. Reports enabled application consumers whose source/type patterns match; version acceptance does not evaluate content filters or guarantee delivery. Optional retained checks scan the newest 1000 account receipts within the acceptance-time range, validate at most 100 matching payloads and at most 4 MiB, and never certify schema compatibility or complete history. No schema is registered and no events or deliveries are created.
+   * @returns EventSchemaRolloutResponse Observed consumer coverage and bounded payload validation results.
+   * @throws ApiError
+   */
+  public static previewEventSchemaRollout({
+    requestBody,
+  }: {
+    requestBody: EventSchemaRolloutRequest,
+  }): CancelablePromise<EventSchemaRolloutResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/event-schemas:preview-rollout',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `Invalid schema, oversized request, or invalid sample or range.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `Version is not registered and no proposed schema was supplied.`,
+        503: `Bounded rollout observation timed out. Sent as 503 by the public edge.`,
+        504: `Bounded rollout observation timed out.`,
+      },
+    });
+  }
+  /**
+   * Register an immutable event JSON Schema version.
+   * Requires deploy:write or admin. The first schema registered for a
+   * source/type pair makes schemaversion mandatory on future publishes.
+   * Repeating an identical version is safe; changing a version returns 409.
+   *
+   * @returns RegisterEventSchemaResponse Identical schema version already registered.
+   * @throws ApiError
+   */
+  public static registerEventSchema({
+    requestBody,
+    idempotencyKey,
+  }: {
+    requestBody: RegisterEventSchemaRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<RegisterEventSchemaResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/event-schemas',
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * List registered versions for one event source and type.
+   * Requires apps:read or admin.
+   * @returns EventSchema Immutable schema versions ordered by version.
+   * @throws ApiError
+   */
+  public static listEventSchemas({
+    source,
+    type,
+  }: {
+    /**
+     * Event producer source.
+     */
+    source: string,
+    /**
+     * Event type within the source.
+     */
+    type: string,
+  }): CancelablePromise<Array<EventSchema>> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/event-schemas',
+      query: {
+        'source': source,
+        'type': type,
+      },
+    });
+  }
+  /**
+   * List event subscriptions reconciled for an app.
+   * Returns the event subscriptions currently installed from the app's
+   * deployment manifest. The response is read-only and account-scoped;
+   * use it to verify the router will receive matching published events.
+   *
+   * @returns EventSubscriptionListResponse Reconciled event subscriptions, in creation order.
+   * @throws ApiError
+   */
+  public static listEventSubscriptions({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<EventSubscriptionListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-subscriptions',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview historical retained events for one subscription.
+   * Read-only, account-scoped preview using the current enabled ordinary
+   * application subscription and the routing matcher. Work-bound subscriptions
+   * are unsupported. Select a half-open platform acceptance-time range; producer
+   * event time is not the range key. A fixed cutoff excludes later acceptances.
+   * Each page examines at most limit envelopes, so a page can contain no matches
+   * and still have next_after. Counts describe this page only. Pass the cursor
+   * unchanged with the same target and range; a changed declaration returns 409.
+   * Matches contain metadata and original captured-membership status, never
+   * payloads. Captured membership does not imply successful delivery or define
+   * replay eligibility. No deliveries, replay jobs or retention pins are created.
+   * Retention can remove rows between pages. This is a live retained view, not a
+   * frozen export or a complete archive; late commits can change visible rows.
+   * Settled receipts are kept for the plan's settled-receipt window from routing
+   * settlement (Free 1 day, Hobby 3, Pro 7, Scale 14); pending receipts may
+   * survive longer. Earliest retained acceptance is account-wide and does not
+   * establish coverage of a requested range. Responses use Cache-Control: no-store
+   * and require the existing read scopes and MFA rules.
+   *
+   * @returns EventReplayPreviewResponse Matching retained-event metadata and page-local counts.
+   * @throws ApiError
+   */
+  public static previewEventReplay({
+    slug,
+    subscriptionId,
+    from,
+    until,
+    after,
+    limit = 50,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Current subscription owned by this app and account.
+     */
+    subscriptionId: string,
+    /**
+     * Inclusive acceptance-time lower bound, preceding the cutoff.
+     */
+    from: string,
+    /**
+     * Exclusive acceptance-time upper bound; future values are capped at the first page observation.
+     */
+    until: string,
+    /**
+     * Opaque next_after continuation bound to account, target, revision, range and fixed cutoff.
+     */
+    after?: string,
+    /**
+     * Maximum envelopes examined per page, including nonmatches.
+     */
+    limit?: number,
+  }): CancelablePromise<EventReplayPreviewResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      query: {
+        'from': from,
+        'until': until,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Subscription changed, disabled or work-bound (event_replay_preview_changed, event_replay_preview_disabled, event_replay_preview_unsupported).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Retained-event read failed or exceeded the five-second deadline (event_replay_preview_read_timeout).`,
+      },
+    });
+  }
+  /**
+   * Compare active and proposed subscription routing over retained events.
+   * Evaluate the active and proposed subscription matchers on a bounded sample
+   * of retained events within the app's current producer reach. The window uses
+   * platform acceptance time and is capped at observation time. Counts sum
+   * subscription matches. Gains and losses count events with more or fewer
+   * matches in any source and type group. Examples carry receipt links and
+   * match reasons. Evaluation is read-only and payloads stay on the server.
+   * Retention and the scan limit determine coverage. Requires app read access.
+   *
+   * @returns EventRoutingImpactResponse Advisory match counts, reason counts and changed receipt examples.
+   * @throws ApiError
+   */
+  public static previewEventRoutingImpact({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: EventRoutingImpactRequest,
+  }): CancelablePromise<EventRoutingImpactResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/event-subscriptions/impact-preview',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Retained-event read failed or exceeded the five-second deadline.`,
+      },
+    });
+  }
+  /**
+   * Preview retained events for one captured workflow recipient.
+   * Read-only, bounded inspection of retained envelopes and their immutable
+   * workflow recipient snapshots. The preview evaluates the captured
+   * workflow trigger filter, reports its routing checkpoint and durable
+   * workflow admission receipt, and never creates a workflow run. It does
+   * not inspect events where the workflow was not captured, current workflow
+   * definitions, or current workflow quota/target eligibility. Potential
+   * admissions are estimates for a future replay policy, not a guarantee.
+   * Event payloads and captured definitions are never returned.
+   *
+   * @returns WorkflowEventReplayPreviewResponse Matching retained workflow-recipient metadata and page-local counts.
+   * @throws ApiError
+   */
+  public static previewWorkflowEventReplay({
+    slug,
+    workflowName,
+    from,
+    until,
+    after,
+    limit = 50,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Workflow name in the immutable recipient snapshot.
+     */
+    workflowName: string,
+    /**
+     * Inclusive platform acceptance-time lower bound, preceding the cutoff.
+     */
+    from: string,
+    /**
+     * Exclusive acceptance-time upper bound; future values are capped at first-page observation.
+     */
+    until: string,
+    /**
+     * Opaque next_after cursor bound to account, app, workflow name, range and fixed cutoff.
+     */
+    after?: string,
+    /**
+     * Maximum retained envelopes examined per page, including events without this captured workflow.
+     */
+    limit?: number,
+  }): CancelablePromise<WorkflowEventReplayPreviewResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflow-event-replay-preview',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'workflow_name': workflowName,
+        'from': from,
+        'until': until,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Retained-event read failed or exceeded the five-second deadline (workflow_event_replay_preview_read_timeout).`,
+      },
+    });
+  }
+  /**
+   * Create a resumable historical event backfill.
+   * Creates a durable job for one current enabled ordinary subscription.
+   * The target declaration is snapshotted at creation, the half-open range
+   * uses platform acceptance time, and a fixed cutoff excludes later
+   * events. Only surviving retained envelopes are considered; this does
+   * not create a complete archive. The required duplicate policy is
+   * skip_existing: events originally captured for the target, legacy events
+   * with unknown membership, prior target rows, and unsettled receipts are
+   * skipped. Only settled receipts with captured snapshots and definitively
+   * absent target membership can create deliveries. The scheduler scans at
+   * most 100 envelopes per page and holds at most 100 target deliveries
+   * pending or processing per job. At most three jobs may run per account,
+   * with one active job per subscription. Active jobs protect their
+   * requested range from normal settled-receipt pruning. Routing uses the
+   * existing recipient lease, capacity, retry, and handler lifecycle.
+   * Work-bound subscriptions are unsupported. `enqueued` means the handler
+   * invocation was admitted, not completed. Responses use no-store.
+   *
+   * @returns EventReplayBackfillJobResponse Durable replay job accepted.
+   * @throws ApiError
+   */
+  public static createEventReplayBackfill({
+    slug,
+    subscriptionId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Current ordinary subscription owned by this app and account.
+     */
+    subscriptionId: string,
+    requestBody: EventReplayBackfillRequest,
+  }): CancelablePromise<EventReplayBackfillJobResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Target subscription is disabled or work-bound (event_replay_backfill_disabled, event_replay_backfill_unsupported).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Durable job creation timed out.`,
+      },
+    });
+  }
+  /**
+   * Create a durable historical workflow-start backfill.
+   * Creates a durable job for one currently eligible event-triggered workflow
+   * in the app's preferred live default deployment. The selected workflow
+   * definition and trigger are snapshotted at creation. The half-open range
+   * uses platform acceptance time with a fixed exclusive cutoff and spans
+   * at most the plan's settled-receipt window. Only retained events with a known immutable
+   * recipient snapshot, a settled delivered receipt, and no captured
+   * membership for this app workflow are considered. Legacy events with an
+   * unknown snapshot, events that already captured this workflow, unsettled
+   * receipts, filtered events, and any event with a durable workflow
+   * admission receipt are skipped. A durable `(outbox_id, workflow
+   * recipient_id)` receipt deduplicates run admission across backfill jobs,
+   * including after the linked run is pruned. Admission uses the definition
+   * pinned to the job and current account/app eligibility and run quotas.
+   * Quota and temporary target failures can be retried with the standard
+   * backfill retry operation. The scan handles at most 100 envelopes per
+   * page; at most three jobs may run per account, with one active job per
+   * workflow. Active jobs protect their range from normal settled-receipt
+   * pruning. `enqueued` means a workflow run was admitted; run completion is
+   * separate. Retained event history is not a complete archive.
+   *
+   * @returns EventReplayBackfillJobResponse Durable workflow replay job accepted.
+   * @throws ApiError
+   */
+  public static createWorkflowEventReplayBackfill({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: WorkflowEventReplayBackfillRequest,
+  }): CancelablePromise<EventReplayBackfillJobResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflow-event-replays',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Job target conflict, unsupported workflow, or workflow is not currently eligible (event_replay_backfill_conflict, event_replay_backfill_unsupported).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Workflow replay request exceeded its processing deadline.`,
+      },
+    });
+  }
+  /**
+   * Inspect subscription delivery health across routing and retained execution evidence.
+   * Requires `apps:read` or `admin`. Combines independent reads under one bounded deadline, not a single database snapshot. Routing counts cover the live backlog. Current execution counts include bounded retained handler replays. Attempt rates and completion latency use durable per-subscription window evidence, with explicit completeness and retention boundaries. Pending sample blocker counts cover at most 50 oldest pending application recipients and are sampled when truncated. Capacity-wait and waiting-reason counts cover all retained pending application recipients independently of that sample. Component observed_at timestamps describe each read; top-level observed_at marks assembly completion. Configured rate and pause/circuit state are controls, not proof that every recipient is blocked. Latest successful completion is the latest in bounded retained execution coverage, not an all-time watermark.
+   * @returns EventConsumerDeliveryHealth Independent routing, execution, and oldest pending sample reads.
+   * @throws ApiError
+   */
+  public static getEventConsumerDeliveryHealth({
+    slug,
+    subscriptionId,
+    window = '5m',
+  }: {
+    /**
+     * Application slug for this operation: inspect combined routing, execution and pending delivery health.
+     */
+    slug: string,
+    /**
+     * Application event subscription identifier for this operation: inspect combined routing, execution and pending delivery health.
+     */
+    subscriptionId: string,
+    /**
+     * Retained observation window for this operation: inspect combined routing, execution and pending delivery health.
+     */
+    window?: '5m' | '15m' | '1h' | '6h' | '24h',
+  }): CancelablePromise<EventConsumerDeliveryHealth> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-health',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      query: {
+        'window': window,
+      },
+      errors: {
+        400: `Invalid subscription identifier or combined delivery observation window.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `The combined delivery health request exceeded its bounded deadline. Sent as 503 by the public edge.`,
+        504: `The combined delivery health request exceeded its bounded deadline.`,
+      },
+    });
+  }
+  /**
+   * Inspect consumer execution health over a retained history window.
+   * Requires `apps:read` or `admin`. Reports current retained execution states and windowed attempt outcomes for admitted deliveries and handler replays. Current state coverage is bounded by retained roots. Windowed outcomes use an immutable per-subscription ledger with 30-day retention and independent completeness diagnostics; source cleanup does not erase retained ledger outcomes. Legacy ledger baselines remain unknown until requested forward-only reconciliation establishes a new boundary. Counts are not unique event totals. Completion latency starts at original event acceptance.
+   * @returns EventConsumerExecutionHealth Retained execution states and windowed handler outcomes.
+   * @throws ApiError
+   */
+  public static getEventConsumerExecutionHealth({
+    slug,
+    subscriptionId,
+    window = '5m',
+  }: {
+    /**
+     * Application slug for this operation: inspect consumer execution health over a retained history window.
+     */
+    slug: string,
+    /**
+     * Application event subscription identifier for this operation: inspect consumer execution health over a retained history window.
+     */
+    subscriptionId: string,
+    /**
+     * Retained observation window for this operation: inspect consumer execution health over a retained history window.
+     */
+    window?: '5m' | '15m' | '1h' | '6h' | '24h',
+  }): CancelablePromise<EventConsumerExecutionHealth> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/execution-health',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      query: {
+        'window': window,
+      },
+      errors: {
+        400: `Invalid subscription identifier or observation window.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Subscription control request timed out. Sent as 503 by the public edge.`,
+        504: `Subscription control request timed out.`,
+      },
+    });
+  }
+  /**
+   * Inspect consumer routing health over a retained history window.
+   * Requires `apps:read` or `admin`. Current backlog is live. Rates and routing latency use bounded recorded outcomes; history_compacted marks incomplete windows. Routing success measures admission before invocation execution.
+   * @returns EventConsumerHealth Consumer backlog and windowed recorded routing outcomes.
+   * @throws ApiError
+   */
+  public static getEventConsumerHealth({
+    slug,
+    subscriptionId,
+    window = '5m',
+  }: {
+    /**
+     * Application slug for this operation: inspect consumer routing health over a retained history window.
+     */
+    slug: string,
+    /**
+     * Application event subscription identifier for this operation: inspect consumer routing health over a retained history window.
+     */
+    subscriptionId: string,
+    /**
+     * Retained observation window for this operation: inspect consumer routing health over a retained history window.
+     */
+    window?: '5m' | '15m' | '1h' | '6h' | '24h',
+  }): CancelablePromise<EventConsumerHealth> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/health',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      query: {
+        'window': window,
+      },
+      errors: {
+        400: `Inspect consumer routing health over a retained history window: invalid subscription identifier or observation window.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Inspect consumer routing health over a retained history window: subscription control request timed out. Sent as 503 by the public edge.`,
+        504: `Inspect consumer routing health over a retained history window: subscription control request timed out.`,
+      },
+    });
+  }
+  /**
+   * Inspect schema version selection for future events.
+   * Requires `apps:read` or `admin`. Captured events retain their acceptance-time selection. An empty selection accepts all versions, including unversioned envelopes. Only current app subscriptions can be configured.
+   * @returns EventSubscriptionSchemaVersionsResponse Selected schema versions; an empty array accepts all versions.
+   * @throws ApiError
+   */
+  public static getEventSubscriptionSchemaVersions({
+    slug,
+    subscriptionId,
+  }: {
+    /**
+     * Application slug for this operation: inspect schema version selection for future events.
+     */
+    slug: string,
+    /**
+     * Application event subscription identifier for this operation: inspect schema version selection for future events.
+     */
+    subscriptionId: string,
+  }): CancelablePromise<EventSubscriptionSchemaVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/schema-versions',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      errors: {
+        400: `Invalid subscription identifier or schema version selection.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Inspect schema version selection for future events: subscription control request timed out. Sent as 503 by the public edge.`,
+        504: `Inspect schema version selection for future events: subscription control request timed out.`,
+      },
+    });
+  }
+  /**
+   * Replace schema version selection for future events.
+   * Requires `deploy:write` or `admin`. Captured events retain their acceptance-time selection. An empty selection accepts all versions, including unversioned envelopes. Only current app subscriptions can be configured.
+   * @returns EventSubscriptionSchemaVersionsResponse Replace schema version selection for future events: selected schema versions; an empty array accepts all versions.
+   * @throws ApiError
+   */
+  public static setEventSubscriptionSchemaVersions({
+    slug,
+    subscriptionId,
+    requestBody,
+  }: {
+    /**
+     * Application slug for this operation: replace schema version selection for future events.
+     */
+    slug: string,
+    /**
+     * Application event subscription identifier for this operation: replace schema version selection for future events.
+     */
+    subscriptionId: string,
+    requestBody: EventSubscriptionSchemaVersionsRequest,
+  }): CancelablePromise<EventSubscriptionSchemaVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/schema-versions',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `Replace schema version selection for future events: invalid subscription identifier or schema version selection.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Replace schema version selection for future events: subscription control request timed out. Sent as 503 by the public edge.`,
+        504: `Replace schema version selection for future events: subscription control request timed out.`,
+      },
+    });
+  }
+  /**
+   * Accept all schema versions for future events.
+   * Accept all schema versions for future events. Requires `deploy:write` or `admin`. Captured events retain their acceptance-time selection. An empty selection accepts all versions, including unversioned envelopes. Only current app subscriptions can be configured.
+   * @returns EventSubscriptionSchemaVersionsResponse Accept all schema versions for future events: selected schema versions; an empty array accepts all versions.
+   * @throws ApiError
+   */
+  public static resetEventSubscriptionSchemaVersions({
+    slug,
+    subscriptionId,
+  }: {
+    /**
+     * Application slug for this operation: accept all schema versions for future events.
+     */
+    slug: string,
+    /**
+     * Application event subscription identifier for this operation: accept all schema versions for future events.
+     */
+    subscriptionId: string,
+  }): CancelablePromise<EventSubscriptionSchemaVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/event-subscriptions/{subscriptionID}/schema-versions',
+      path: {
+        'slug': slug,
+        'subscriptionID': subscriptionId,
+      },
+      errors: {
+        400: `Accept all schema versions for future events: invalid subscription identifier or schema version selection.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Accept all schema versions for future events: subscription control request timed out. Sent as 503 by the public edge.`,
+        504: `Accept all schema versions for future events: subscription control request timed out.`,
+      },
+    });
+  }
   /**
    * Inspect the recovery policy
    * Returns the current app policy and scheduler evaluation status. An unconfigured app has a disabled version-zero policy.
@@ -1034,6 +2663,426 @@ export class EventsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read durable event backfill progress.
+   * Returns account-scoped scan and per-envelope routing counts without exposing payloads.
+   * @returns EventReplayBackfillJobResponse Current replay job progress.
+   * @throws ApiError
+   */
+  public static getEventReplayBackfill({
+    jobId,
+  }: {
+    /**
+     * Durable backfill job identifier returned at creation.
+     */
+    jobId: string,
+  }): CancelablePromise<EventReplayBackfillJobResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/event-replays/{jobID}',
+      path: {
+        'jobID': jobId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Job status read timed out.`,
+      },
+    });
+  }
+  /**
+   * List per-envelope outcomes for a durable backfill.
+   * Returns stable, acceptance-ordered metadata pages. Event identity and routing outcomes remain readable after the source envelope is pruned; event payloads are never returned.
+   * @returns EventReplayBackfillItemsResponse One metadata-only page of backfill outcomes.
+   * @throws ApiError
+   */
+  public static listEventReplayBackfillItems({
+    jobId,
+    state,
+    after,
+    acceptanceId,
+    limit = 50,
+  }: {
+    /**
+     * Durable backfill job identifier.
+     */
+    jobId: string,
+    /**
+     * Filter items to one durable routing outcome.
+     */
+    state?: 'pending' | 'processing' | 'enqueued' | 'filtered' | 'failed' | 'skipped_captured' | 'skipped_unknown' | 'skipped_existing' | 'skipped_unsettled' | 'cancelled',
+    /**
+     * Opaque continuation cursor. Keep the job and state filter unchanged.
+     */
+    after?: string,
+    /**
+     * Return only the item for this platform receipt acceptance ID. Cannot be combined with after.
+     */
+    acceptanceId?: number,
+    /**
+     * Maximum items returned in this page.
+     */
+    limit?: number,
+  }): CancelablePromise<EventReplayBackfillItemsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/event-replays/{jobID}/items',
+      path: {
+        'jobID': jobId,
+      },
+      query: {
+        'state': state,
+        'after': after,
+        'acceptance_id': acceptanceId,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Item read timed out.`,
+      },
+    });
+  }
+  /**
+   * Retry a bounded batch of failed backfill deliveries.
+   * Resets up to 100 failed routing recipients in this job with a fresh routing generation; handler retries and dead letters remain independent.
+   * @returns EventReplayBackfillRetryResponse Failed routing deliveries requeued.
+   * @throws ApiError
+   */
+  public static retryFailedEventReplayBackfill({
+    jobId,
+    requestBody,
+  }: {
+    /**
+     * Backfill job whose eligible failed routing deliveries are being retried.
+     */
+    jobId: string,
+    requestBody: EventReplayBackfillRetryRequest,
+  }): CancelablePromise<EventReplayBackfillRetryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/event-replays/{jobID}/retry-failed',
+      path: {
+        'jobID': jobId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Job has not completed with failures (event_replay_backfill_state).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Retry request timed out.`,
+      },
+    });
+  }
+  /**
+   * Cancel a running backfill.
+   * Ends a running backfill as cancelled. Deliveries already admitted finish; undelivered ones are dropped and their receipts released. Cancelling an ended job returns it unchanged.
+   * @returns EventReplayBackfillJobResponse The job after cancellation.
+   * @throws ApiError
+   */
+  public static cancelEventReplayBackfill({
+    jobId,
+  }: {
+    /**
+     * Backfill job to cancel.
+     */
+    jobId: string,
+  }): CancelablePromise<EventReplayBackfillJobResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/event-replays/{jobID}/cancel',
+      path: {
+        'jobID': jobId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Cancel request timed out.`,
+      },
+    });
+  }
+  /**
+   * Inspect event delivery lifecycle for an app.
+   * Returns original event-triggered invocation metadata, operator replay
+   * invocations carrying event identity headers, and terminal fanout
+   * recipient failures, each newest first. The projections include the
+   * published event identity, subscription, lifecycle state, attempts,
+   * and last error without returning payloads. The two histories have
+   * independent pagination cursors. event_id alone searches across event
+   * sources; provide event_source with event_id to select one event identity.
+   *
+   * @returns EventDeliveryListResponse App-scoped event deliveries and terminal fanout failures, newest first.
+   * @throws ApiError
+   */
+  public static listEventDeliveries({
+    slug,
+    eventSource,
+    eventId,
+    state,
+    before,
+    limit = 20,
+    fanoutBefore,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Optional exact published event source; requires event_id.
+     */
+    eventSource?: string,
+    /**
+     * Published event ID; without event_source, matching IDs from all sources are included.
+     */
+    eventId?: string,
+    /**
+     * Exact delivery state to include; failed also includes pre-invocation recipient routing failures.
+     */
+    state?: 'pending' | 'dispatching' | 'completed' | 'failed' | 'dead_letter',
+    /**
+     * Opaque cursor from next_before, bound to this app and the event identity and state filters.
+     */
+    before?: string,
+    /**
+     * Maximum number of rows to return; capped at 200.
+     */
+    limit?: number,
+    /**
+     * Opaque cursor from next_fanout_before for this app and event source and ID filters.
+     */
+    fanoutBefore?: string,
+  }): CancelablePromise<EventDeliveryListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-deliveries',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'event_source': eventSource,
+        'event_id': eventId,
+        'state': state,
+        'before': before,
+        'limit': limit,
+        'fanout_before': fanoutBefore,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect one event recipient's fanout attempt history.
+   * Returns the routing outcomes and explicit operator replay requests
+   * retained for one app-scoped event identity. This immutable history is
+   * separate from the current recipient checkpoint and survives replay.
+   * Event source and ID are required so reused IDs cannot mix histories.
+   *
+   * @returns EventFanoutAttemptHistoryResponse Recipient routing attempt history, newest first.
+   * @throws ApiError
+   */
+  public static listEventFanoutAttemptHistory({
+    slug,
+    eventSource,
+    eventId,
+    subscriptionId,
+    before,
+    limit = 20,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Exact published event source.
+     */
+    eventSource: string,
+    /**
+     * Exact published event ID.
+     */
+    eventId: string,
+    /**
+     * Optional filter for one captured recipient.
+     */
+    subscriptionId?: string,
+    /**
+     * Opaque cursor from next_before, bound to this app, event identity, and recipient filter.
+     */
+    before?: string,
+    /**
+     * Maximum number of rows to return; capped at 200.
+     */
+    limit?: number,
+  }): CancelablePromise<EventFanoutAttemptHistoryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/event-deliveries/attempts',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'event_source': eventSource,
+        'event_id': eventId,
+        'subscription_id': subscriptionId,
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Retry one terminal event recipient routing failure.
+   * Requeues only the named failed recipient captured at acceptance or
+   * added by a retained historical backfill. Backfill failures must be
+   * retryable and have a running or completed-with-failures job; reopening
+   * a completed job observes active-job limits. Other recipients and
+   * their outcomes are left untouched. With independent recipient routing,
+   * a terminal recipient can be replayed while siblings are active and gets
+   * a fresh routing retry budget. Legacy receipts must settle first.
+   *
+   * @returns ReplayEventFanoutFailureResponse One recipient accepted for replay.
+   * @throws ApiError
+   */
+  public static replayEventFanoutFailure({
+    slug,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: ReplayEventFanoutFailureRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<ReplayEventFanoutFailureResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/event-deliveries:replay-fanout-failure',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replay a bounded batch of retryable event recipient failures.
+   * Requeues up to 100 terminal recipients for the app whose stable failure
+   * classification marks them retryable. Optional event_source and event_id
+   * narrow the action to one published event and must be supplied together.
+   * Non-retryable recipients are left alone. Independent recipient routing
+   * permits replay while siblings are active and renews each selected
+   * recipient's routing retry budget. Legacy receipts with active whole-event
+   * claims are skipped; repeat after they settle if has_more remains true.
+   *
+   * @returns ReplayRetryableEventFanoutFailuresResponse Bounded replay accepted.
+   * @throws ApiError
+   */
+  public static replayRetryableEventFanoutFailures({
+    slug,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: ReplayRetryableEventFanoutFailuresRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<ReplayRetryableEventFanoutFailuresResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/event-deliveries:replay-retryable-fanout-failures',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
       },
     });
   }

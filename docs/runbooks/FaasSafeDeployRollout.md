@@ -313,6 +313,10 @@ known-good revision and the deployment audit records the automatic action.
 Tune `FAAS_SAFEDEPLOY_STUCK_AFTER` only after staging has established the
 expected rollout duration.
 
+A customer stage (`canary_audience`, ADR-20261224150000) is step 0 at 0% traffic.
+It is stuck only after its set time plus 24 hours, so a release that stays at 0%
+for hours is normal while its chosen customers send fewer than 20 requests.
+
 APID independently checks active canaries every 15 seconds. If meterd's
 database lease has been expired for two minutes, APID atomically aborts each
 canary that is still serving traffic and restores its exact same-scope

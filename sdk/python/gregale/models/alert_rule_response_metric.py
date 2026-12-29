@@ -2,6 +2,10 @@ from typing import Literal
 
 AlertRuleResponseMetric = Literal[
     "account_spend_eur",
+    "agent_missed_runs",
+    "agent_run_failures",
+    "agent_run_loops",
+    "agent_run_spend_usd",
     "ai_budget_alerts",
     "api_up",
     "boot_failures",
@@ -101,6 +105,10 @@ AlertRuleResponseMetric = Literal[
 
 ALERT_RULE_RESPONSE_METRIC_VALUES: set[AlertRuleResponseMetric] = {
     "account_spend_eur",
+    "agent_missed_runs",
+    "agent_run_failures",
+    "agent_run_loops",
+    "agent_run_spend_usd",
     "ai_budget_alerts",
     "api_up",
     "boot_failures",

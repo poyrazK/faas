@@ -472,3 +472,76 @@ Unit (`cmd/vmmd`, `TestTraceBroker`): four stalled streams from one VM refuse
 that VM's fifth while another VM's frame is forwarded; a full node refuses a
 complete frame as `limited` without forwarding it; the app lookup is reused
 until its entry expires and a failed lookup is retried.
+
+## Amendment (2026-12-24): functions and apps with their own root filesystem
+
+### Context
+
+Two production functions with tracing on had 445 stored requests and no span.
+§3 left two gaps:
+
+- **Functions.** The runner hands each request to the Node or Python worker
+  over stdin, so no HTTP instrumentation sees an inbound request. The handler's
+  dependency spans each started a trace of their own and matched no
+  `request_telemetry` row.
+- **Apps with their own root filesystem.** Only runner images carry
+  `/opt/gregale/tracing`. A Dockerfile build, an image or an upstream base has
+  none, and guest-init skipped the preload without a word.
+
+### Decision
+
+- The bootstraps register a per-request hook:
+  `globalThis[Symbol.for("gregale.tracing.functionRequest.v1")]` in Node and
+  the module `_gregale_function_tracing` in Python. `pkg/fnadapter` serves every
+  request, workflow call and streamed body inside it. The hook opens a server
+  span under the request's `traceparent`. Without the hook, the adapters behave
+  as before, so an adapter and a base image of different releases work together.
+- guest-init embeds the Node bootstrap as one bundled file, about 0.6 MB
+  compressed and 2.4 MB written to `/run`. It is written only when tracing is on
+  and the image has no bootstrap of its own. `make tracing-bundle` builds it
+  from the runner images' lockfile. A loader catches any failure to load it: a
+  Node older than 18 cannot parse the bundle and runs untraced.
+- Python on such apps is not covered. Its set is about 18 MB unpacked, with
+  native wheels tied to one interpreter and libc; the docs say how to install
+  OpenTelemetry in the app instead.
+
+### Rejected
+
+- **Add the bundle to each app layer from imaged.** The installed Node packages
+  are 111 MB, close to the 130 MB fleet snapshot target.
+
+### Validation
+
+Unit: `pkg/fnadapter` serves requests inside the hook (Node; Python sync and
+async; one and several requests per worker); `guest/init` starts the bundle with
+no packages on disk and survives one that does not parse. Local end-to-end with
+the pinned packages, outside a VM: function dependency and server spans carry
+the request's trace ID and the failed request's span has error status; an
+Express and `pg` app, as CommonJS and as an ES module, gets the same spans from
+the bundle as from the installed packages.
+
+Pending: both paths inside a microVM on the native KVM host, and on production
+after a release.
+
+## Amendment 2026-12-26: spans leave before the idle pause
+
+The first production run of `TestAutomaticTracing` recorded no span for any of
+its three apps. There were two causes:
+
+- **Old runner images.** v0.1.18-rc.423 shipped the function adapters and
+  guest-init of the amendment above with runner images from before it.
+  `release.yml` finds the images by the newest commit that touched their inputs,
+  and its list omitted `guest/tracing`. The list now has it, and
+  `scripts/ci/release_runtime_inputs_test.py` fails when a runner Dockerfile
+  copies a file the list omits.
+- **The idle pause.** The idle ladder (ADR-20261107122928) stops a VM's vCPUs 1 s
+  after its last request. OTel SDKs send spans every 5 s, so the newest requests
+  had no spans until another request resumed the VM. guest-init now sets
+  `OTEL_BSP_SCHEDULE_DELAY` and `OTEL_BLRP_SCHEDULE_DELAY` to
+  `api.TraceFlushDelayMillis` (half the pause delay, 500 ms), unless the app sets
+  them. With the bundled bootstrap, one request's spans left 485 ms after its
+  response instead of 4,989 ms.
+
+A busy instance sends at most 120 trace exports a minute, against 1,000 a minute
+per account on Hobby. Metric exports keep the SDKs' 60 s interval: the SDK keeps
+the values and sends them once the VM runs again.

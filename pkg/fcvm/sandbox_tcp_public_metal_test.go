@@ -177,6 +177,12 @@ func TestMetalSandboxTCPPublicPort(t *testing.T) {
 // so a session can pause.
 func tcpPublicManager(t *testing.T, kernel, base string) *fcvm.Manager {
 	t.Helper()
+	m, _ := pausableManager(t, kernel, base)
+	return m
+}
+
+func pausableManager(t *testing.T, kernel, base string) (*fcvm.Manager, *fcvm.JailerVMM) {
+	t.Helper()
 	snapRoot := t.TempDir()
 	if err := os.Mkdir(filepath.Join(snapRoot, "snap"), 0o2770); err != nil {
 		t.Fatal(err)
@@ -196,7 +202,7 @@ func tcpPublicManager(t *testing.T, kernel, base string) *fcvm.Manager {
 	vmm := fcvm.NewMetalVMMForTest(t, 120*time.Second).WithStorage(cache)
 	m := fcvm.NewManager(wire.ExecRunner{}, vmm, fcvm.Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	m.WithStorage(cache)
-	return m
+	return m, vmm
 }
 
 // startGuestEcho runs a threaded echo server on the guest's loopback that

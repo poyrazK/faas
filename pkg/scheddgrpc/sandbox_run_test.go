@@ -4,14 +4,18 @@ package scheddgrpc_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/scheddgrpc"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -35,6 +39,17 @@ type fakeSandboxRunner struct {
 
 	mu            sync.Mutex
 	volumeDeletes []string
+	volumeWrite   sched.SandboxVolumeWrite
+	volumeAnswer  *vmmdpb.WriteSandboxVolumeFilesResponse
+}
+
+// WriteSandboxVolumeFiles answers volumeAnswer from agents-1.
+func (f *fakeSandboxRunner) WriteSandboxVolumeFiles(_ context.Context, w sched.SandboxVolumeWrite) (string, *vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	f.volumeWrite = w
+	if f.err != nil {
+		return "", nil, f.err
+	}
+	return "agents-1", f.volumeAnswer, nil
 }
 
 func (f *fakeSandboxRunner) DeleteSandboxVolume(_ context.Context, nodeID, accountID, sandboxID string) (bool, error) {
@@ -191,6 +206,11 @@ func TestRunSandboxStatusCodes(t *testing.T) {
 		// ADR-20261202083459 §3: agentd ends the session on the Problem's code;
 		// an older agentd reads FailedPrecondition and ends it too.
 		{"egress proxy unavailable", &fakeSandboxRunner{err: api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "x", "no gateway")}, codes.FailedPrecondition},
+		// ADR-20261208174206 §6: Unavailable would requeue the session forever.
+		{"credential broker unsupported", &fakeSandboxRunner{err: fmt.Errorf("on node n1: %w",
+			api.NewProblem(409, api.CodeSandboxCredentialBrokerUnsupported, "x", "no gateway"))}, codes.FailedPrecondition},
+		// Not Unavailable, which agentd leaves for a reattach.
+		{"VM ended", &fakeSandboxRunner{err: fmt.Errorf("on node n1: %w", sched.ErrSandboxVMEnded)}, codes.NotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream, err := sandboxScheddClient(t, tc.runner).RunSandbox(context.Background())
@@ -202,8 +222,13 @@ func TestRunSandboxStatusCodes(t *testing.T) {
 			if err := stream.Send(sandboxRunStart()); err != nil && !errors.Is(err, io.EOF) {
 				t.Fatal(err)
 			}
-			if _, err := stream.Recv(); status.Code(err) != tc.want {
+			_, err = stream.Recv()
+			if status.Code(err) != tc.want {
 				t.Fatalf("err = %v, want %s", err, tc.want)
+			}
+			if p, ok := grpcerr.FromStatus(err); tc.want == codes.FailedPrecondition && tc.name != "outside the plan" &&
+				(!ok || p == nil || !strings.Contains(tc.runner.(*fakeSandboxRunner).err.Error(), p.Code)) {
+				t.Fatalf("the problem did not travel: %v", err)
 			}
 		})
 	}

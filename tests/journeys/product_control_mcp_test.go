@@ -75,6 +75,7 @@ func TestProductControlMCP(t *testing.T) {
 	s.check("run_is_listed", m.runIsListed)
 	s.check("charged_once", m.chargedOnce)
 	s.check("app_domain_serves_mcp", m.appDomainServes)
+	s.check("custom_path_serves_mcp", m.customPathServes)
 }
 
 type productMCPRun struct {
@@ -153,7 +154,8 @@ func (m *productMCPRun) toolNames(t *testing.T, address string) (map[string]map[
 	t.Helper()
 	r := m.rpc(address, m.secret, "tools/list", nil)
 	names := map[string]map[string]any{}
-	if r.status != http.StatusOK {
+	// An address the server does not take yet is the app's own page.
+	if r.status != http.StatusOK || !strings.Contains(r.header.Get("Content-Type"), "json") {
 		return names, r
 	}
 	tools, _ := field(jsonBody(t, r), "result.tools").([]any)
@@ -311,5 +313,18 @@ func (m *productMCPRun) appDomainServes(t *testing.T) {
 	eventually(t, "the product app's domain serves the MCP server", 2*time.Minute, 5*time.Second, func() (bool, string) {
 		names, r := m.toolNames(t, address)
 		return names["start_export"] != nil && names["get_run"] != nil, m.tg.redact(r.String())
+	})
+}
+
+// customPathServes republishes the catalog with mcp.path and reads the
+// tools at that path on the product app's domain. The edge learns a
+// catalog's path within its cache time, so this waits for it.
+func (m *productMCPRun) customPathServes(t *testing.T) {
+	const path = "/agents/mcp"
+	m.editCatalog = func(spec map[string]any) { spec["mcp"] = map[string]any{"path": path} }
+	m.publishCatalog(t)
+	eventually(t, "the product app's domain serves the MCP server at "+path, 3*time.Minute, 5*time.Second, func() (bool, string) {
+		names, r := m.toolNames(t, m.tg.appURL(m.slug)+path)
+		return names["get_product"] != nil, m.tg.redact(r.String())
 	})
 }

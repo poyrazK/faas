@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/outboundai"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
@@ -61,6 +62,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
@@ -74,6 +76,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/environmentgitops"
 	"github.com/onebox-faas/faas/pkg/environmentsync"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
@@ -1124,6 +1127,16 @@ func (r *fakeObjectProvider) Objects() *map[string][]byte { return &r.objects }
 // Members of googleJWKSVerifier
 func (r *googleJWKSVerifier) JwksURL() *string { return &r.jwksURL }
 
+// StartMarketJob queues an agent's paid marketplace call.
+func (r *server) StartMarketJob(ctx context.Context, job market.Job) (string, error) {
+	return r.startMarketJob(ctx, job)
+}
+
+// MarketBuyer is who an app's hosted agents call services for.
+func (r *server) MarketBuyer(ctx context.Context, acct state.Account, appID string) (market.Buyer, error) {
+	return r.marketBuyer(ctx, acct, appID)
+}
+
 // Members of invocationCompletionWaiter
 func (r *invocationCompletionWaiter) Mu() *sync.Mutex { return &r.mu }
 func (r *invocationCompletionWaiter) Waiters() *map[string]map[*completionWait]struct{} {
@@ -1397,6 +1410,12 @@ func (r *server) ResumeEnvironmentAutomation(p0 http.ResponseWriter, p1 *http.Re
 func (r *server) CreateImageRun(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createImageRun(p0, p1, p2)
 }
+func (r *server) GetProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.getProjectEnvironment(p0, p1, p2)
+}
+func (r *server) UpdateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.updateProjectEnvironment(p0, p1, p2)
+}
 func (r *server) CreateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createProjectEnvironment(p0, p1, p2)
 }
@@ -1535,9 +1554,10 @@ func (r *server) GitOpsPreviewArchiveForTest(t *testing.T, definition, resolvedS
 	r.githubd = &environmentGitOpsClient{repositories: []Repo{{ID: 123, FullName: "example/shop"}},
 		archive: environmentGitOpsArchiveDefinition(t, definition), resolvedSHA: resolvedSHA}
 }
-func (r *server) Idempotent(p0 accountHandler) accountHandler       { return r.idempotent(p0) }
-func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler { return r.idempotentDeploy(p0) }
-func (r *server) IdempotentIntent(p0 accountHandler) accountHandler { return r.idempotentIntent(p0) }
+func (r *server) SetAIRolloutsForTest(store outboundai.RolloutStore) { r.outboundAI.Rollouts = store }
+func (r *server) Idempotent(p0 accountHandler) accountHandler        { return r.idempotent(p0) }
+func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler  { return r.idempotentDeploy(p0) }
+func (r *server) IdempotentIntent(p0 accountHandler) accountHandler  { return r.idempotentIntent(p0) }
 func (r *server) ImagedMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.imagedMetricsDiscovery(p0, p1)
 }
@@ -3199,6 +3219,15 @@ func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
 	return recorder
 }
 
+// CapabilitiesWithBrowserRuns answers GET /v1/capabilities for a Pro
+// account with apid's FAAS_SANDBOX_BROWSER_RUNS switch as given.
+func CapabilitiesWithBrowserRuns(on bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{BrowserRuns: on}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
 const (
 	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
@@ -3208,6 +3237,11 @@ const (
 // ValidateSandboxRunningBillingLiveDateForTest checks a live date value.
 func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
 	return validateSandboxRunningBillingLiveDate(value)
+}
+
+// SandboxSpendCapReachedForTest runs the sandbox spend cap gate.
+func (s *server) SandboxSpendCapReachedForTest(ctx context.Context, acct state.Account) *api.Problem {
+	return s.sandboxSpendCapReached(ctx, acct)
 }
 
 // SetSandboxBillingForTest swaps the sandbox billing store.
@@ -3255,4 +3289,30 @@ func (s *server) TenantConnectionRoutesForTest() (use, end http.HandlerFunc) {
 func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.Store, on bool) {
 	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
+}
+
+// RestartSecretSyncTargetForTest restarts what reads a shared sync target.
+func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
+	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
+}
+
+// ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
+var ValidateSpareInstancesForTest = validateSpareInstances
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget
+
+// BrowserRunCaller is ctx for a stored key's browser run
+// (ADR-20261226110000 §3).
+func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
+	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}
+
+// NewPromptRepositoryForTest opens prompt-fix pull requests on fakes
+// (ADR-20261227160000 §3).
+func NewPromptRepositoryForTest(bindings interface {
+	GitHubBindingForApp(ctx context.Context, appID string) (state.GitHubBinding, error)
+}, head func(context.Context, string, int64, string, string) (string, bool, error),
+	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
+	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
 }

@@ -2340,6 +2340,16 @@ type AppManifest struct {
 	// Nil preserves legacy same-account reachability; an explicit empty list
 	// denies all internal callers. Values are logical app names.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the deployment scopes that accept calls
+	// from sandbox sessions naming this app (ADR-20261223130000 §1). A project
+	// apply keeps them: they are set on the app, not in its source.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments are the ones that accept calls from
+	// platform tenants' sessions, and SandboxTargetEnvironments the ones whose
+	// code may connect to sessions that let this app in (ADR-20261225075804).
+	// A project apply keeps both.
+	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
+	SandboxTargetEnvironments       []string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2395,6 +2405,9 @@ type AppManifest struct {
 	VersionAffinityCookie        string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie,omitempty"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded, for the pin window (ADR-20261225160000).
+	OldTabProtection bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy (ADR-1446): "" / "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy,omitempty"`
 	// ReleaseProbePaths (ADR-1449): GET paths the default rollout probe checks
@@ -2403,6 +2416,9 @@ type AppManifest struct {
 	// FunctionConcurrency is how many requests one function worker serves
 	// at once (ADR-1342); zero keeps one.
 	FunctionConcurrency int `json:"function_concurrency,omitempty"`
+	// FunctionImage is what a function adds to its runtime's base image
+	// (ADR-20261225170000); builderd builds it.
+	FunctionImage *api.FunctionImage `json:"function_image,omitempty"`
 	// FunctionCallables maps each name a function's typed client may call to
 	// its app slug (ADR-20261111150000); imaged stamps it as
 	// GREGALE_FUNCTIONS.
@@ -2447,7 +2463,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && len(m.TenantSandboxCallerEnvironments) == 0 && len(m.SandboxTargetEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.IssueCapture == "" && m.Profiling == nil && m.Tracing == nil &&
@@ -2455,11 +2471,11 @@ func (m AppManifest) IsZero() bool {
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
-		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 &&
+		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection &&
 		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
 		// A function app whose only settings are its callables or input
 		// schema must not be stored as {} (ADR-20261111150000).
-		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0
+		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0 && m.FunctionImage.IsZero()
 }
 
 func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
@@ -2602,6 +2618,10 @@ type ScalingPolicy struct {
 	// readers resolve it through api.Limits.PerInstanceConcurrency, which
 	// also clamps a value a plan downgrade left above the bound.
 	PerInstanceConcurrency int
+	// SpareInstances is how many ready instances the app keeps above current
+	// demand while it is serving (ADR-20261225153000). Readers cap it at the
+	// plan's SpareInstancesMax, so a downgrade does not leave it running.
+	SpareInstances int
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-198). Empty means UTC. One zone per app rather than one per
 	// schedule: a business has a working day, not a working day per rule.
@@ -2739,6 +2759,7 @@ func (p ScalingPolicy) MarshalJSON() ([]byte, error) {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
@@ -2767,6 +2788,7 @@ func (p *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
@@ -4204,6 +4226,19 @@ const (
 	// stopped running or stopped succeeding. An app rule without a cron
 	// filter reports its latest enabled cron.
 	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// AlertMetricAgentRunFailures counts hosted agent runs that failed, timed
+	// out or ran out of memory within the window, whatever started them
+	// (ADR-20261225110748). Dev and test runs do not count.
+	AlertMetricAgentRunFailures AlertMetric = "agent_run_failures"
+	// AlertMetricAgentMissedRuns counts an agent's scheduled times since its
+	// last successful run (ADR-20261225110748): a schedule that stopped
+	// firing, is always skipped or whose runs fail.
+	AlertMetricAgentMissedRuns AlertMetric = "agent_missed_runs"
+	// AlertMetricAgentRunLoops counts hosted agent runs that kept repeating
+	// the same tool calls, and AlertMetricAgentRunSpend is what agents' runs
+	// spent on models, in dollars (ADR-20261222121500 amendment 5).
+	AlertMetricAgentRunLoops AlertMetric = "agent_run_loops"
+	AlertMetricAgentRunSpend AlertMetric = "agent_run_spend_usd"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
@@ -4415,6 +4450,9 @@ type UpdateAlertRuleParams struct {
 	// JobName and CronID change a failure rule's filter (ADR-045 amendment
 	// 1); nil leaves it, "" clears it.
 	JobName, CronID *string
+	// AgentName changes a hosted agent rule's filter (ADR-20261225110748);
+	// nil leaves it, "" clears it.
+	AgentName *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -4464,7 +4502,10 @@ type AlertRule struct {
 	// name; CronID narrows a failed_invocations rule with failure source
 	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
 	// counts every job or cron.
-	JobName, CronID     string
+	JobName, CronID string
+	// AgentName narrows an agent metric's rule (api.IsAgentAlertMetric) to
+	// one hosted agent (ADR-20261225110748). Empty watches every agent.
+	AgentName           string
 	SLOID               string      // set only for the ADR-747 SLO metrics
 	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
 	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B

@@ -20,6 +20,18 @@ export type ProjectReleaseStartApp = {
    */
   secrets: Array<string>;
   /**
+   * Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
+   */
+  postgres_bindings?: Array<string>;
+  /**
+   * Variable prefixes of the bucket bindings that get their own production key on the same bucket. Objects are not copied.
+   */
+  bucket_bindings?: Array<string>;
+  /**
+   * Sources of the secret syncs that write the production secrets after the start.
+   */
+  secret_syncs?: Array<string>;
+  /**
    * Names of the unused production variables the start replaces or removes.
    */
   replaced_variables?: Array<string>;

@@ -47,6 +47,9 @@ type StorageGrantStore interface {
 	// NodeRunsJob checks the job's task placement. A nonempty sandboxBootKey
 	// also permits a read if the node has placement for that sandbox image.
 	NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey string) (bool, error)
+	// NodeBuildsSharedImage reports whether nodeName reserved the shared
+	// image and has not published it (ADR-20261225133000).
+	NodeBuildsSharedImage(ctx context.Context, layerID, nodeName string) (bool, error)
 	// RecordStorageGrant appends one audit row.
 	RecordStorageGrant(ctx context.Context, r StorageGrantRecord) error
 }
@@ -159,12 +162,18 @@ func (s *Server) GrantStorageObjects(ctx context.Context, req *secretdpb.GrantSt
 		}
 		// Platform reads are only counted; platform writes are recorded
 		// like tenant grants, under the nil subject (amendment 1).
-		if sub.subject.Class != storagegrant.ClassPlatform || sub.access == accessWrite {
-			subjectID := sub.subject.ID
+		// Shared images follow the same rule and are recorded as platform
+		// objects under their own ID (ADR-20261225133000).
+		open := sub.subject.Class == storagegrant.ClassPlatform || sub.subject.Class == storagegrant.ClassSharedImage
+		if !open || sub.access == accessWrite {
+			class, subjectID := sub.subject.Class, sub.subject.ID
+			if class == storagegrant.ClassSharedImage {
+				class = storagegrant.ClassPlatform
+			}
 			if sub.subject.Class == storagegrant.ClassPlatform {
 				subjectID = platformSubjectID
 			}
-			records = append(records, StorageGrantRecord{NodeID: nodeID, Class: string(sub.subject.Class),
+			records = append(records, StorageGrantRecord{NodeID: nodeID, Class: string(class),
 				SubjectID: subjectID, AppID: appID, Access: sub.access, Objects: counts[sub]})
 		}
 	}
@@ -218,6 +227,20 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 	case storagegrant.ClassPlatform:
 		// Any node may write a platform object: create, or replace the
 		// object it read. Readers verify bases and kernels against signd.
+		return "", nil
+	case storagegrant.ClassSharedImage:
+		// The bytes are a public image's, so any node may boot one. Every
+		// account can boot what is written, so only its builder writes it.
+		if sub.access == accessRead {
+			return "", nil
+		}
+		ok, err := s.storage.store.NodeBuildsSharedImage(ctx, sub.subject.ID, name)
+		if err != nil {
+			return lookupFailed("shared image", err)
+		}
+		if !ok {
+			return refuse("the caller is not building the shared image")
+		}
 		return "", nil
 	case storagegrant.ClassBuildOutput:
 		run, err := s.store.BuildRunner(ctx, sub.subject.ID)
@@ -360,9 +383,9 @@ func (s *Server) jobPlaced(ctx context.Context, name, nodeID, jobID, sandboxBoot
 }
 
 // createOnlyClass: nodes may create these objects but never replace them
-// (build outputs; platform objects allow conditioned replaces).
+// (build outputs and shared images; platform objects allow conditioned replaces).
 func createOnlyClass(c storagegrant.Class) bool {
-	return c == storagegrant.ClassBuildOutput
+	return c == storagegrant.ClassBuildOutput || c == storagegrant.ClassSharedImage
 }
 
 // replaces reports whether r overwrites an existing object: a replace, or

@@ -5,6 +5,7 @@
 import type { ProjectEnvironmentBranchResponse } from './ProjectEnvironmentBranchResponse.js';
 import type { ProjectEnvironmentCloneOperationResponse } from './ProjectEnvironmentCloneOperationResponse.js';
 import type { ProjectEnvironmentCloneResponse } from './ProjectEnvironmentCloneResponse.js';
+import type { ProjectEnvironmentDeletionPlan } from './ProjectEnvironmentDeletionPlan.js';
 import type { ProjectPromotionBackupPolicy } from './ProjectPromotionBackupPolicy.js';
 /**
  * Durable named environment target for a project.
@@ -33,5 +34,6 @@ export type ProjectEnvironmentResponse = {
   clone?: ProjectEnvironmentCloneResponse;
   clone_operation?: ProjectEnvironmentCloneOperationResponse;
   branch?: ProjectEnvironmentBranchResponse;
+  deletion?: ProjectEnvironmentDeletionPlan;
 };
 

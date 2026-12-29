@@ -106,6 +106,7 @@ jobs:
           GREGALE_INSPECTION_CLI_BIN: ${{ runner.temp }}/gregale-inspection
         run: go test -p 1 ./pkg/apid/apidserver -run '^(TestDataAPIInspectionDisposableCLIIntegration|TestDataAPIInspectionEvidenceFailsClosed|TestDataAPIInspectionRoutesRequireScopesAndStore|TestGenericAppTaskResponseHidesInspectionOutput)$' -count=1 -timeout=10m
   packaging:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:

@@ -79,8 +79,10 @@ const (
 // AIUsageRecord is one settled AI call. Caller is the verified app ID, or
 // AIUsageCallerRuns for a stateless Run.
 type AIUsageRecord struct {
-	rollout       *rolloutCharge
-	task          *taskCall
+	rollout *rolloutCharge
+	task    *taskCall
+	// lost marks a call settled from its lease because its host died.
+	lost          bool
 	IntegrationID string
 	Caller        string
 	Outcome       AIUsageOutcome
@@ -104,6 +106,11 @@ type AIUsageRecord struct {
 	// PlatformTenantID is the platform tenant the call's
 	// X-Gregale-AI-Customer resolved to, or empty (ADR-20261212122309).
 	PlatformTenantID string
+	// AgentRun marks a hosted agent run's call. It counts toward its
+	// tenant's daily limits but not toward the per-minute rows that tenant
+	// statements bill: the run's own ledger holds its cost
+	// (ADR-20261222164500 §2).
+	AgentRun bool
 	// Tags are the call's usage tags, sorted by key (ADR-1436).
 	Tags []string
 	// TraceID is the call's AI trace, set when its integration records
@@ -146,6 +153,9 @@ type AIUsageRecord struct {
 	Cached                     bool
 	CacheSavedMillicents       int64
 	PromptCacheSavedMillicents int64
+	// SupplierID is set for a Gregale-supplied model: settlement charges the
+	// account's allowance and credit and adds to the supplier's day.
+	SupplierID string
 }
 
 // AIRouteAttemptRecord is one settled attempt of a route with a canary.
@@ -299,12 +309,16 @@ const AIUsageCallerSemanticCache = "semantic_cache"
 // model calls (ADR-20261210083758 §3).
 const AIUsageCallerSandboxExtract = "sandbox_extract"
 
+// AIUsageCallerAgentMemory aggregates the calls that read finished agent
+// runs for facts to remember (ADR-20261224201500).
+const AIUsageCallerAgentMemory = "agent_memory"
+
 // appCaller reports whether a settled caller is an app ID, which has app
 // budgets, minute counters and alert webhooks.
 func appCaller(caller string) bool {
 	switch caller {
 	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
-		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, aiBatchReader:
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerContextSearch, aiBatchReader:
 		return false
 	}
 	return true
@@ -959,6 +973,11 @@ type aiUsageObserver struct {
 	// runCapture keeps an agent run's call for its timeline, when its
 	// version records content.
 	runCapture *runModelCapture
+	// runRequest is an agent run's request body, which names the tool
+	// results it sends back.
+	runRequest []byte
+	// draft shows a conversation's turn as it is written.
+	draft *conversationDraft
 	// media is the endpoint's media kind. A JSON response larger than the
 	// parse limit is read from its tail for usage, and its images are
 	// counted by marker (ADR-997).

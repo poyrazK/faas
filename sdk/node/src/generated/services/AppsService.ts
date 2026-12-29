@@ -3877,11 +3877,11 @@ export class AppsService {
      */
     until?: string,
     /**
-     * Bounded top-N grouping dimension. Defaults to route.
+     * Bounded top-N grouping dimension. Defaults to route. `status_class` groups by the class of the HTTP status (`2xx`, `4xx`, `5xx`).
      */
-    groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'status_class' | 'consumer_id',
     /**
-     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected.
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default), status or status_class. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected.
      */
     status?: string,
     /**
@@ -4632,8 +4632,8 @@ export class AppsService {
    * timestamp. `until` is an optional RFC3339 exclusive upper bound and
    * defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
    * by `DebugTelemetryEnabled`.
-   * Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-   * receive zero-filled series for the top 50 groups plus `__other__`.
+   * Set `group_by` to country, referrer_host, ua_family, status, status_class
+   * (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
    *
    * @returns RequestAnalyticsTimeseriesResponse Zero-filled hourly request analytics buckets.
    * @throws ApiError
@@ -4675,9 +4675,9 @@ export class AppsService {
     /**
      * Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission.
      */
-    groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'status_class' | 'consumer_id',
     /**
-     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
      */
     status?: string,
   }): CancelablePromise<RequestAnalyticsTimeseriesResponse> {

@@ -216,7 +216,7 @@ const checkoutReferralState = `-- name: CheckoutReferralState :one
 SELECT a.plan,a.status,COALESCE(a.stripe_subscription_item,'')::text AS subscription,
  (r.account_id IS NOT NULL)::boolean AS attributed,COALESCE(l.share_code,'')::text AS code,
  COALESCE(l.kind,'')::text AS kind,
- EXISTS (SELECT 1 FROM invoices i WHERE i.account_id=a.id
+ EXISTS (SELECT 1 FROM invoices i WHERE i.account_id=a.id AND NOT i.details ? 'ai_credit_pack'
   AND (i.amount_paid_cents>0 OR i.amount_refunded_cents>0 OR i.amount_refund_pending_cents>0))::boolean AS paid
 FROM accounts a LEFT JOIN referral_attributions r ON r.account_id=a.id
  LEFT JOIN referral_links l ON l.code=r.code
@@ -1839,7 +1839,7 @@ SELECT o.plan,o.status,COALESCE(o.stripe_subscription_item,'')::text AS subscrip
  (o.personal_org OR o.deleted_pending)::boolean AS excluded,
  (r.account_id IS NOT NULL)::boolean AS attributed,COALESCE(l.share_code,'')::text AS code,
  COALESCE(l.kind,'')::text AS kind,
- EXISTS (SELECT 1 FROM invoices i WHERE i.account_id=o.id
+ EXISTS (SELECT 1 FROM invoices i WHERE i.account_id=o.id AND NOT i.details ? 'ai_credit_pack'
   AND (i.amount_paid_cents>0 OR i.amount_refunded_cents>0 OR i.amount_refund_pending_cents>0))::boolean AS paid
 FROM orgs o LEFT JOIN referral_attributions r ON r.account_id=o.id
  LEFT JOIN referral_links l ON l.code=r.code
@@ -2162,11 +2162,11 @@ UPDATE referral_attributions r
 SET first_paid_invoice_id=i.id,first_paid_at=now()
 FROM invoices i
 WHERE i.id=$1::uuid AND i.account_id=r.account_id
- AND i.status='paid' AND i.amount_paid_cents>0 AND r.first_paid_at IS NULL
+ AND i.status='paid' AND i.amount_paid_cents>0 AND r.first_paid_at IS NULL AND NOT i.details ? 'ai_credit_pack'
  AND now()<=r.created_at+make_interval(days=>r.conversion_days)
  AND (r.attribution_source='signup' OR
   (i.created_at>=r.created_at AND NOT EXISTS (
-   SELECT 1 FROM invoices previous WHERE previous.account_id=r.account_id AND previous.id<>i.id
+   SELECT 1 FROM invoices previous WHERE previous.account_id=r.account_id AND previous.id<>i.id AND NOT previous.details ? 'ai_credit_pack'
     AND (previous.amount_paid_cents>0 OR previous.amount_refunded_cents>0 OR previous.amount_refund_pending_cents>0))))
 `
 

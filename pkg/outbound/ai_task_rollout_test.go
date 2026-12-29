@@ -25,7 +25,7 @@ import (
 
 func TestRolloutDark(t *testing.T) {
 	on := platformflags.Definition{Enabled: true, Default: true}
-	h := &Handler{AIGatewayFlags: platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: on})}
+	h := &Handler{AIGatewayFlags: platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: on, platformflags.AIGatewayTaskCanaries: {}})}
 	if h.AIGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGatewayTaskCanaries) {
 		t.Fatal("rollout visible")
 	}
@@ -148,7 +148,7 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	task := uuid.NewString()
 	flags := h.AIGatewayFlags
-	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskOutcomes: on})
+	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskOutcomes: on, platformflags.AIGatewayTaskCanaries: {}})
 	send("PUT", task, "", "", 404)
 	h.AIGatewayFlags = flags
 	who.InstanceID = uuid.NewString()
@@ -193,6 +193,26 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	if review.QualityCost != nil || review.FallbackAnalysis != nil {
 		t.Fatal("comparison calculated without opt-in")
+	}
+	// Gateways that died during a few calls: up to 2% of an arm is left out,
+	// and still charged; any other unknown spend blocks the promotion.
+	const some = ` WHERE id IN (SELECT c.id FROM outbound_ai_rollout_calls c JOIN outbound_ai_rollout_tasks t USING(rollout_id,task_id)
+ WHERE c.rollout_id=$1 AND t.arm='control' ORDER BY c.id LIMIT $2)`
+	for _, tc := range []struct {
+		status, calls, lost, compared int
+		blocked                       bool
+	}{{-1, 2, 2, 98, false}, {-1, 3, 3, 100, true}, {599, 1, 0, 100, true}} {
+		exec(`UPDATE outbound_ai_rollout_calls SET status=$3`+some, r.ID, tc.calls, tc.status)
+		v, err := store.Review(ctx, k)
+		if err != nil || v.LostControl != tc.lost || v.LostCandidate != 0 || v.Report.Control.Tasks != tc.compared ||
+			slices.Contains(v.Report.Recommendation.Reasons, "incomplete_spend") != tc.blocked ||
+			(v.Report.Recommendation.Action == "suggest_candidate") == tc.blocked {
+			t.Errorf("%d calls closed as %d: lost %d, compared %d, %+v, %v", tc.calls, tc.status, v.LostControl, v.Report.Control.Tasks, v.Report.Recommendation, err)
+		}
+		if i := slices.IndexFunc(v.Targets, func(s aitasks.Served) bool { return s.Arm == "control" }); i < 0 || v.Targets[i].Calls != 100 {
+			t.Errorf("a lost call left the targets: %+v", v.Targets)
+		}
+		exec(`UPDATE outbound_ai_rollout_calls SET status=200`+some, r.ID, tc.calls)
 	}
 	k.FallbackAnalysis = true
 	inspected, err := store.Review(ctx, k)

@@ -13,11 +13,25 @@ type AgentTest struct {
 	Name   string            `json:"name"`
 	Inputs json.RawMessage   `json:"inputs,omitempty"`
 	Expect []AgentTestExpect `json:"expect,omitempty"`
+	// Checkout is the commit the case's run starts from.
+	Checkout *AgentCheckout `json:"checkout,omitempty"`
+	// PullRequest is the pull request of the checkout's repository the case's
+	// run is about; 0 when it is about none.
+	PullRequest int64 `json:"pull_request,omitempty"`
 	// AllowTools are the agent's tools that act, or that wait for an
 	// approval, which this case may use. Every other one is refused.
 	AllowTools []string `json:"allow_tools,omitempty"`
 	// Advisory reports a failure without blocking the release.
 	Advisory bool `json:"advisory,omitempty"`
+}
+
+// GitHubTarget is the pull request the case's run is about; nil when it is
+// about none.
+func (t AgentTest) GitHubTarget() *AgentGitHubTarget {
+	if t.PullRequest == 0 || t.Checkout == nil {
+		return nil
+	}
+	return &AgentGitHubTarget{Repository: t.Checkout.Repository, Number: t.PullRequest}
 }
 
 // AgentTestExpect is one check of the run's result.json. Exactly one of

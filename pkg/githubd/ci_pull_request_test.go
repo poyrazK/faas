@@ -124,13 +124,39 @@ func TestCIPullRequestServiceOwnershipAndRecoveryDecorator(t *testing.T) {
 	if _, err := wrapped.GetCIPullRequest(t.Context(), "owner", 42, "octo/api", 42); err == nil || strings.Contains(err.Error(), "private-") {
 		t.Fatal("service leaked provider failure")
 	}
-	for _, repo := range []string{"", "../api", "octo/..", "octo/a/b", "octo/api?token=secret"} {
+	for _, repo := range []string{"octo/.github", "octo/_site", "octo/-x"} {
+		if !validCIPullRequestInput(repo, 42) {
+			t.Errorf("%s is refused", repo)
+		}
+	}
+	for _, repo := range []string{"", "../api", "octo/.", "octo/..", "octo/a/b", "octo/api?token=secret"} {
 		if _, err := wrapped.GetCIPullRequest(t.Context(), "owner", 42, repo, 42); err == nil {
 			t.Fatal("unsafe repository reached provider")
 		}
 	}
 	if _, err := NewRecoveryService(githubdgrpc.UnimplementedService{}, nil, nil).GetCIPullRequest(t.Context(), "owner", 42, "octo/api", 42); status.Code(err) != codes.Unimplemented {
 		t.Fatal("older service did not fail closed")
+	}
+}
+
+func TestCIPullRequestTrialMerge(t *testing.T) {
+	merge := strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		name, state, mergeable, want string
+		conflict                     bool
+	}{
+		{"merges", "open", "true", merge, false},
+		{"conflicts", "open", "false", "", true},
+		{"GitHub is still trying", "open", "null", "", false},
+		{"closed", "closed", "true", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(ciPullRequestJSON(), `"state":"open",`, `"state":"`+tc.state+`","mergeable":`+tc.mergeable+`,"merge_commit_sha":"`+merge+`",`, 1)
+			pr, err := decodeCIPullRequest([]byte(raw), 42)
+			if err != nil || pr.TestMergeSHA != tc.want || pr.Conflict != tc.conflict || pr.MergeCommitSHA != "" {
+				t.Fatalf("pull request = %+v (%v), want trial merge %q", pr, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -36,7 +36,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
 	"sort"
 	"time"
 
@@ -122,7 +121,7 @@ func (s *server) requestedAppScope(ctx context.Context, app state.App, requested
 	if requested != "" {
 		return s.appValueScope(ctx, app, requested)
 	}
-	released, err := s.appInProductionRelease(ctx, app)
+	released, err := state.AppInProductionRelease(ctx, s.store, app)
 	if err != nil {
 		return "", api.ErrCapacity("could not resolve the production environment's scope")
 	}
@@ -130,25 +129,6 @@ func (s *server) requestedAppScope(ctx context.Context, app state.App, requested
 		return "production", nil
 	}
 	return defaultEnvScope, nil
-}
-
-// appInProductionRelease reports whether the app serves from its project's
-// active production release. Its deployments read the production scope only, so
-// a value saved without a scope belongs there (ADR-20261223170000); in default
-// it would never be delivered.
-func (s *server) appInProductionRelease(ctx context.Context, app state.App) (bool, error) {
-	reader, ok := s.store.(state.ProjectReleaseSetReader)
-	if !ok || app.ProjectID == "" {
-		return false, nil
-	}
-	release, err := reader.ActiveProjectReleaseSet(ctx, app.AccountID, app.ProjectID, "production")
-	if errors.Is(err, state.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(release.Members, func(m state.ProjectReleaseMember) bool { return m.AppID == app.ID }), nil
 }
 
 // appValueScope resolves a value scope named by a request (query or body)
@@ -445,7 +425,7 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 	// asserts the row exists immediately after the env PUT).
 	// The classifier is cheap (one env row + one dedupe-merge
 	// INSERT) so the latency hit is sub-ms.
-	if s.runtimeBool(runtimeConfigDataPlacement, s.dataPlacementEnabled) {
+	if s.capturesUpstreams(acct, app) {
 		if err := s.runEnvClassifier(r.Context(), acct, app, scope, key, req.Value); err != nil {
 			// The env row is already persisted — a classifier
 			// failure (e.g. secretbox salt missing) is a
@@ -779,6 +759,16 @@ var (
 	errClassifierInternal       = &errEnvClassifier{Kind: "classifier_internal"}
 )
 
+// capturesUpstreams reports whether an env change of app is recorded as a data
+// upstream, which meterd then probes: the node-wide data-placement switch is
+// on and the data-upstreams capability is released to the account, as on the
+// upstream routes. An account without the capability cannot see or delete a
+// recorded host.
+func (s *server) capturesUpstreams(acct state.Account, app state.App) bool {
+	return s.runtimeBool(runtimeConfigDataPlacement, s.dataPlacementEnabled) &&
+		s.capabilityEnabledFor("data-upstreams", acct, app)
+}
+
 // runEnvClassifier (ADR-098 PR-B / C4 + amendment issue #954) ingests
 // one env mutation through the env-classifier and upserts the resulting
 // rows into data_upstreams. The classifier (pkg/data/infer.go) walks
@@ -863,29 +853,9 @@ func (s *server) runEnvClassifier(ctx context.Context, acct state.Account, app s
 			// persisted — the customer still gets 200.
 			return errClassifierHostHashFailed
 		}
-		// Per-plan quota check (DataPlacementHintsPerApp).
-		// The classifier returns ALL rows that match the
-		// current env mutation; the total count against
-		// the per-app cap is what matters. Mirror the
-		// createUpstream path's per-plan check.
 		limits := api.MustLimitsFor(acct.Plan)
-		current, err := s.store.CountDataUpstreamsByApp(ctx, acct.ID, app.ID)
-		if err != nil {
-			return &errEnvClassifier{Kind: errClassifierInternal.Kind, Err: err}
-		}
-		if limits.DataPlacementHintsPerApp > 0 && current >= limits.DataPlacementHintsPerApp {
-			// Quota reached — log + skip. The Free-plan
-			// short-circuit (0/3/10/50) is handled here:
-			// Free apps have DataPlacementHintsPerApp=0
-			// so the classifier never inserts.
-			s.log.Warn("env-classifier quota reached",
-				"app", app.Slug,
-				"account", acct.ID,
-				"kind", row.Kind,
-				"current", current,
-				"limit", limits.DataPlacementHintsPerApp,
-			)
-			continue
+		if limits.DataPlacementHintsPerApp == 0 {
+			return nil // The plan has no upstreams (Free).
 		}
 		hash := row.HostHash
 		// Inferred rows carry the plaintext host in
@@ -907,7 +877,7 @@ func (s *server) runEnvClassifier(ctx context.Context, acct state.Account, app s
 		}
 		// codeql[go/incorrect-integer-conversion]
 		port32 = int32(row.Port)
-		_, err = s.store.InsertDataUpstream(ctx, sqlc.InsertDataUpstreamParams{
+		_, err = s.store.InsertDataUpstreamWithinLimit(ctx, sqlc.InsertDataUpstreamParams{
 			ID:        state.NewPgtypeUUID(uuid.New()),
 			AccountID: state.NewPgtypeUUID(acctUUID),
 			AppID:     state.NewPgtypeUUID(appUUID),
@@ -926,7 +896,17 @@ func (s *server) runEnvClassifier(ctx context.Context, acct state.Account, app s
 			DeclaredRegion:   state.Text{},
 			LastRttMs:        state.Int4{},
 			LastProbedAt:     state.Timestamptz{},
-		})
+		}, limits.DataPlacementHintsPerApp)
+		if full := (*state.DataUpstreamQuotaError)(nil); errors.As(err, &full) {
+			s.log.Warn("env-classifier quota reached",
+				"app", app.Slug,
+				"account", acct.ID,
+				"kind", row.Kind,
+				"current", full.Observed,
+				"limit", full.Limit,
+			)
+			continue
+		}
 		if err != nil {
 			return &errEnvClassifier{Kind: errClassifierInsert.Kind, Err: err}
 		}

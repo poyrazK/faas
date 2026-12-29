@@ -2,7 +2,7 @@
 // starter needs no database and any instance can continue any chat. The
 // signature stops a visitor from forging what the agent said earlier; it does
 // not hide the text, which holds only what the visitor already saw.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const maxAgeMS = 24 * 60 * 60 * 1000;
 
@@ -30,6 +30,30 @@ export function openState(secret, token, now = Date.now()) {
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   const state = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
   return state.v === 1 && now - state.at < maxAgeMS ? state : null;
+}
+
+// sealPending encrypts an answer that waits for the visitor's page. It holds
+// tool results and the model's thinking, which the visitor must not read.
+export function sealPending(secret, conversation, pending) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", mac(secret, "pending", ""), iv).setAAD(Buffer.from(conversation));
+  const body = Buffer.concat([cipher.update(JSON.stringify(pending), "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
+}
+
+// openPending reads what sealPending wrote. The state around it is signed, so
+// it fails only if this app wrote something else.
+export function openPending(secret, conversation, token) {
+  const bytes = Buffer.from(token, "base64url");
+  const decipher = createDecipheriv("aes-256-gcm", mac(secret, "pending", ""), bytes.subarray(0, 12), { authTagLength: 16 });
+  decipher.setAAD(Buffer.from(conversation)).setAuthTag(bytes.subarray(12, 28));
+  return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
+}
+
+// userID names a signed-in user the same way. Their limits follow them from
+// one network to another, and they do not share them with an office.
+export function userID(secret, id) {
+  return `u-${mac(secret, "user", id).toString("hex").slice(0, 32)}`;
 }
 
 // visitorID names a visitor by network address without storing the address.

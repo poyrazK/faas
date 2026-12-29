@@ -94,6 +94,20 @@ func TestDisposableCodeRuns(t *testing.T) {
 		})
 	}
 
+	s.check("typescript_file", func(t *testing.T) {
+		src := "export default (input: { n: number }): void => { console.log('" + marker + "-ts', input.n + 1) }\n"
+		file := filepath.Join(t.TempDir(), "job.ts")
+		if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, rt := range []string{"node22", "node24"} {
+			doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", rt, "--file", file, "--input", `{"n":41}`, "--wait").stdout)
+			if str(doc, "status") != "succeeded" || !strings.Contains(str(doc, "stdout"), marker+"-ts 42") {
+				t.Fatalf("%s TypeScript run = %s", rt, compact(doc))
+			}
+		}
+	})
+
 	s.check("default_runs_start_from_templates", func(t *testing.T) {
 		// ADR-171 amendments 5 and 6: nodes capture a template for the default
 		// shape of every runtime, and a receipt's start_path says whether the
@@ -457,12 +471,12 @@ func TestImageRunsPrivateRegistry(t *testing.T) {
 	})
 }
 
-// TestRunsFreePlanRefused is a Free customer trying `gregale run`: Free does
-// not include runs, so an image run is refused with 402 jobs_not_allowed and
-// an upgrade link before anything is created, and `runs capabilities` says
-// the plan is not entitled. It runs only on a Free account (the
-// free-plan-journeys workflow's fixture) and skips on any other plan.
-func TestRunsFreePlanRefused(t *testing.T) {
+// TestRunsFreePlan is a Free customer trying `gregale run`: an image run is
+// refused with 402 jobs_not_allowed and an upgrade link before anything is
+// created, a plain code run works, and a run that names hosts is refused
+// (ADR-20261224120000). It runs only on a Free account (the free-plan-journeys
+// workflow's fixture) and skips on any other plan.
+func TestRunsFreePlan(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	if plan := str(object(t, tg.ok(t, time.Minute, "whoami").stdout), "plan"); plan != "free" {
 		t.Skipf("the account is on %s; this journey needs a Free account", plan)
@@ -482,10 +496,29 @@ func TestRunsFreePlanRefused(t *testing.T) {
 		}
 	})
 
-	s.check("code_runs_not_entitled", func(t *testing.T) {
+	source := "export default () => 6 * 7"
+	s.step("plain_code_run", func(t *testing.T) {
 		doc := object(t, tg.ok(t, time.Minute, "runs", "capabilities").stdout)
-		if str(doc, "plan_entitled") != "false" {
-			t.Fatalf("runs capabilities on Free: plan_entitled=%s, want false: %s", str(doc, "plan_entitled"), compact(doc))
+		if str(doc, "plan_entitled") != "true" {
+			t.Skip("code runs are not open to Free on this target yet (faas_code_runs_free)")
+		}
+		if str(doc, "extended_admissions") == "true" {
+			t.Errorf("Free is offered run extensions: %s", compact(doc))
+		}
+		run := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", "node24", "--source", source, "--wait").stdout)
+		if str(run, "status") != "succeeded" || str(run, "result") != "42" {
+			t.Fatalf("a plain run on Free = %s", compact(run))
+		}
+	})
+
+	s.check("named_hosts_refused", func(t *testing.T) {
+		if str(object(t, tg.ok(t, time.Minute, "runs", "capabilities").stdout), "plan_entitled") != "true" {
+			t.Skip("code runs are not open to Free on this target yet (faas_code_runs_free)")
+		}
+		res := tg.run(t, 3*time.Minute, "run", "--runtime", "node24", "--source", source, "--allow-host", "example.com", "--wait")
+		// 501 while the network switch is off, 403 for the plan once it is on.
+		if code := res.problemCode(); res.exit == 0 || code != "executions_not_allowed" && code != "not_implemented" {
+			t.Fatalf("a Free run that names a host = exit %d %s, want a refusal", res.exit, tg.redact(res.problem()))
 		}
 	})
 }

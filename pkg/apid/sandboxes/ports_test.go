@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ import (
 
 const previewDomain = "preview.example.test"
 
-func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (agentstore.SandboxPort, error) {
+func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool, opts ...agentstore.PortOption) (agentstore.SandboxPort, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i, err := f.find(accountID, sandboxID)
@@ -36,22 +37,40 @@ func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID st
 		f.ports = map[string][]agentstore.SandboxPort{}
 	}
 	others, heldTCP := f.ports[sandboxID][:0:0], 0
+	var list []string
+	hostname := ""
 	for _, p := range f.ports[sandboxID] {
 		if p.Port != port {
 			others = append(others, p)
-		} else if !releaseTCP {
+			continue
+		}
+		list, hostname = p.AllowedIPs, p.Hostname
+		if !releaseTCP {
 			heldTCP = p.TCPPublicPort
 		}
 	}
 	if len(others) >= max {
 		return agentstore.SandboxPort{}, &agentstore.LimitError{Limit: "SandboxExposedPortsMax", Max: max, Observed: len(others)}
 	}
-	p := agentstore.SandboxPort{Port: port, Visibility: visibility, CreatedAt: f.now(), TCPPublicPort: heldTCP}
+	if allowedIPs != nil {
+		list = *allowedIPs
+	}
+	if name := agentstore.PortHostname(opts...); name != nil {
+		for id, ports := range f.ports {
+			for _, p := range ports {
+				if *name != "" && p.Hostname == *name && (id != sandboxID || p.Port != port) {
+					return agentstore.SandboxPort{}, &agentstore.PreviewNameTakenError{Hostname: *name, SandboxID: id, Port: p.Port}
+				}
+			}
+		}
+		hostname = *name
+	}
+	p := agentstore.SandboxPort{Port: port, Visibility: visibility, CreatedAt: f.now(), TCPPublicPort: heldTCP, AllowedIPs: list, Hostname: hostname}
 	f.ports[sandboxID] = append(others, p)
 	return p, nil
 }
 
-func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error) {
+func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int, opts ...agentstore.PortOption) (agentstore.SandboxPort, error) {
 	f.mu.Lock()
 	held, kept := 0, 0
 	for id, ports := range f.ports {
@@ -68,7 +87,7 @@ func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandbox
 	if kept == 0 && held >= tcpMax {
 		return agentstore.SandboxPort{}, &agentstore.LimitError{Limit: "SandboxTCPPublicPortsMax", Max: tcpMax, Observed: held}
 	}
-	p, err := f.ExposeSandboxPort(ctx, accountID, sandboxID, port, visibility, max, false)
+	p, err := f.ExposeSandboxPort(ctx, accountID, sandboxID, port, visibility, allowedIPs, max, false, opts...)
 	if err != nil {
 		return p, err
 	}
@@ -240,8 +259,8 @@ func TestCreateExposesPorts(t *testing.T) {
 		t.Fatalf("create = %d", code)
 	}
 	got := f.store.admitted.Ports
-	if len(got) != 2 || got[0] != (agentstore.SandboxPort{Port: 3000, Visibility: api.SandboxPortPrivate}) ||
-		got[1] != (agentstore.SandboxPort{Port: 8080, Visibility: api.SandboxPortPublic}) {
+	if want := []agentstore.SandboxPort{{Port: 3000, Visibility: api.SandboxPortPrivate},
+		{Port: 8080, Visibility: api.SandboxPortPublic}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("admitted ports %+v", got)
 	}
 	var list api.SandboxPortList

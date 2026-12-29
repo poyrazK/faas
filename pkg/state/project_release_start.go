@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -48,18 +49,92 @@ type ProjectReleaseStartApp struct {
 	// ProductionOnlyVariables and ProductionOnlySecrets count the changed
 	// keys default does not have; replacing removes them.
 	ProductionOnlyVariables, ProductionOnlySecrets int
-	// Connections are resources bound to the default lane that cannot be
-	// copied as plain values (postgres, object_storage, ...).
+	// Postgres are the managed Postgres bindings of either lane. Each default
+	// one gets a production binding to the same database before the switch.
+	Postgres []ProjectReleaseStartPostgres
+	// PostgresBindingCount is the app's bindings across every scope with the
+	// ones the start adds, as the plan limit counts them.
+	PostgresBindingCount int
+	// Buckets are the bucket bindings of either lane. Each default one gets a
+	// production key on the same bucket before the switch.
+	Buckets []ProjectReleaseStartBucket
+	// BucketClashes names the app's default buckets that cannot move to
+	// production, because production has another bucket of that name.
+	BucketClashes []string
+	// BucketsCloning: an environment clone still reads the app's default
+	// buckets, so they cannot move to production.
+	BucketsCloning bool
+	// Syncs are the secret syncs that write either lane. The start copies
+	// their values as secrets and moves the default ones to production.
+	Syncs []ProjectReleaseStartSync
+	// Connections are other resources bound to the default lane that cannot
+	// be moved yet (operations, mcp_readiness, ...).
 	Connections []string
 	// VariableCount and SecretCount are the app's totals after the copy,
 	// across every scope, as plan limits count them.
 	VariableCount, SecretCount int
 }
 
-// ProjectReleaseStartCopy lists the values a start inserted, so a failed start
-// removes those and nothing else.
+// Why a Postgres binding stops a release start.
+const (
+	// ReleaseStartBindingAccess is a login the platform itself uses (the
+	// Data API's, application Auth's).
+	ReleaseStartBindingAccess   = "access"
+	ReleaseStartBindingTimeouts = "timeouts"
+	// ReleaseStartBindingNotReady is one being made, rotated, switched or deleted.
+	ReleaseStartBindingNotReady = "not_ready"
+	// ReleaseStartBindingDiffers is a production binding that no default
+	// binding matches. Production does not use it today.
+	ReleaseStartBindingDiffers = "production_differs"
+)
+
+type ProjectReleaseStartPostgres struct {
+	// SourceID is the default binding; empty when only production has one.
+	SourceID       string
+	DatabaseID     string
+	EnvironmentKey string
+	Access         string
+	// ProductionID is the production binding under the same key, if any.
+	ProductionID string
+	// Blocked is why the binding stops the start, or empty.
+	Blocked string
+}
+
+type ProjectReleaseStartBucket struct {
+	// SourceID is the default binding; empty when only production has one.
+	SourceID   string
+	BucketID   string
+	BucketName string
+	// Prefix starts the names of the binding's variables.
+	Prefix string
+	// ProductionID is the production binding under the same prefix, if any.
+	ProductionID string
+	// Blocked is ReleaseStartBindingNotReady, ReleaseStartBindingDiffers or empty.
+	Blocked string
+	// BucketKeys counts the bucket's active keys, whoever holds them.
+	BucketKeys int
+}
+
+type ProjectReleaseStartSync struct {
+	ID, Source string
+	// Production: the sync already writes the production scope, which no
+	// deployment reads today.
+	Production bool
+	// Running: a run holds the sync's lease and could write the old scope.
+	Running bool
+}
+
+// ProjectReleaseStartBucketKey is a bucket binding a start created.
+type ProjectReleaseStartBucketKey struct{ BucketID, ID string }
+
+// ProjectReleaseStartCopy lists what a start added, so a failed start removes
+// that and nothing else.
 type ProjectReleaseStartCopy struct {
 	Variables, Secrets []ProjectReleaseStartKey
+	// Bindings are the managed Postgres bindings it created.
+	Bindings []string
+	// BucketKeys are the bucket bindings it created.
+	BucketKeys []ProjectReleaseStartBucketKey
 }
 
 type ProjectReleaseStartKey struct{ AppID, Key string }
@@ -73,11 +148,14 @@ type ProjectReleaseStartStore interface {
 	// when a production value differs and replace is false.
 	CopyProjectReleaseStartValues(ctx context.Context, accountID, projectID string, planned ProjectReleaseStart, replace bool) (ProjectReleaseStartCopy, error)
 	// PublishFirstProjectRelease publishes members in one transaction, if the
-	// default lane still matches hash and production has the same values. It
-	// retires the default deployments the members replace, as any production
-	// cutover does.
+	// default lane still matches hash and production has the same values and
+	// bindings. It retires the default deployments the members replace, as any
+	// production cutover does, and moves the apps' default buckets and secret
+	// syncs to the production scope.
 	PublishFirstProjectRelease(ctx context.Context, accountID, projectID, hash string, ttlSeconds int, members []ProjectReleaseMember) (ProjectReleaseSet, error)
-	// DiscardProjectReleaseStartValues removes copied values. It is
+	// DiscardProjectReleaseStartValues removes copied values, revokes the
+	// created bucket bindings and marks the created Postgres bindings for
+	// deletion (PgStore; MemStore holds no Postgres bindings). It is
 	// ErrConflict once the project has an active production release.
 	DiscardProjectReleaseStartValues(ctx context.Context, accountID, projectID string, copied ProjectReleaseStartCopy) error
 }
@@ -89,10 +167,42 @@ type releaseStartDeployment struct {
 }
 
 type releaseStartValue struct {
-	Scope   string `json:"scope"`
-	Key     string `json:"key"`
-	Digest  string `json:"digest"`
-	Managed bool   `json:"managed,omitempty"`
+	Scope  string `json:"scope"`
+	Key    string `json:"key"`
+	Digest string `json:"digest"`
+	// Managed names the kind of binding that owns the value.
+	Managed string `json:"managed,omitempty"`
+}
+
+type releaseStartBinding struct {
+	ID       string `json:"id"`
+	Scope    string `json:"scope"`
+	Key      string `json:"key"`
+	Database string `json:"database"`
+	Access   string `json:"access"`
+	Blocked  string `json:"blocked,omitempty"`
+}
+
+type releaseStartBucket struct {
+	ID         string `json:"id"`
+	Scope      string `json:"scope"`
+	Key        string `json:"key"`
+	Bucket     string `json:"bucket"`
+	Name       string `json:"name"`
+	Permission string `json:"permission"`
+	KeyPrefix  string `json:"key_prefix"`
+	Keyless    bool   `json:"keyless"`
+	// Ready and BucketKeys change on their own; a hash leaves them out.
+	Ready      bool `json:"ready"`
+	BucketKeys int  `json:"bucket_keys"`
+}
+
+type releaseStartSync struct {
+	ID     string `json:"id"`
+	Scope  string `json:"scope"`
+	Source string `json:"source"`
+	// Running changes on its own; a hash leaves it out.
+	Running bool `json:"running"`
 }
 
 type releaseStartRow struct {
@@ -101,6 +211,12 @@ type releaseStartRow struct {
 	deployments                []releaseStartDeployment
 	variables, secrets         []releaseStartValue
 	variableCount, secretCount int
+	postgres                   []releaseStartBinding
+	postgresCount              int
+	buckets                    []releaseStartBucket
+	bucketClashes              []string
+	bucketsCloning             bool
+	syncs                      []releaseStartSync
 	connections                []string
 }
 
@@ -110,7 +226,7 @@ func compareReleaseStartValues(values []releaseStartValue) (keys, changed []stri
 	source, production := map[string]string{}, map[string]string{}
 	for _, v := range values {
 		switch {
-		case v.Managed: // reported as a connection
+		case v.Managed != "": // moved or reported as a connection
 		case v.Scope == "production":
 			production[v.Key] = v.Digest
 		default:
@@ -136,19 +252,128 @@ func compareReleaseStartValues(values []releaseStartValue) (keys, changed []stri
 	return keys, changed, added, extra
 }
 
+// compareReleaseStartBindings pairs each default binding with the production
+// one under its key and returns how many production ones are still missing.
+func compareReleaseStartBindings(bindings []releaseStartBinding) (out []ProjectReleaseStartPostgres, missing int) {
+	production := map[string]releaseStartBinding{}
+	for _, b := range bindings {
+		if b.Scope == "production" {
+			production[b.Key] = b
+		}
+	}
+	for _, b := range bindings {
+		if b.Scope == "production" {
+			continue
+		}
+		item := ProjectReleaseStartPostgres{SourceID: b.ID, DatabaseID: b.Database, EnvironmentKey: b.Key, Access: b.Access, Blocked: b.Blocked}
+		have, ok := production[b.Key]
+		delete(production, b.Key)
+		switch {
+		case !ok:
+			missing++
+		case have.Database != b.Database || have.Access != b.Access:
+			item.ProductionID, item.Blocked = have.ID, ReleaseStartBindingDiffers
+		default:
+			item.ProductionID = have.ID
+			if item.Blocked == "" {
+				item.Blocked = have.Blocked
+			}
+		}
+		out = append(out, item)
+	}
+	for _, b := range production {
+		out = append(out, ProjectReleaseStartPostgres{ProductionID: b.ID, DatabaseID: b.Database, EnvironmentKey: b.Key, Access: b.Access, Blocked: ReleaseStartBindingDiffers})
+	}
+	slices.SortFunc(out, func(a, b ProjectReleaseStartPostgres) int { return strings.Compare(a.EnvironmentKey, b.EnvironmentKey) })
+	return out, missing
+}
+
+func releaseStartBindingLane(bindings []releaseStartBinding, production bool) []releaseStartBinding {
+	out := slices.DeleteFunc(slices.Clone(bindings), func(b releaseStartBinding) bool { return (b.Scope == "production") != production })
+	for i := range out {
+		out[i].Blocked = "" // passes on its own; not part of what was planned
+	}
+	slices.SortFunc(out, func(a, b releaseStartBinding) int { return strings.Compare(a.Key, b.Key) })
+	return out
+}
+
+// compareReleaseStartBuckets pairs the bucket bindings of the two lanes.
+func compareReleaseStartBuckets(bindings []releaseStartBucket) []ProjectReleaseStartBucket {
+	var out []ProjectReleaseStartBucket
+	production := map[string]releaseStartBucket{}
+	for _, b := range bindings {
+		if b.Scope == "production" {
+			production[b.Key] = b
+		}
+	}
+	for _, b := range bindings {
+		if b.Scope == "production" {
+			continue
+		}
+		item := ProjectReleaseStartBucket{SourceID: b.ID, BucketID: b.Bucket, BucketName: b.Name, Prefix: b.Key, BucketKeys: b.BucketKeys}
+		if !b.Ready {
+			item.Blocked = ReleaseStartBindingNotReady
+		}
+		if have, ok := production[b.Key]; ok {
+			delete(production, b.Key)
+			item.ProductionID = have.ID
+			if have.Bucket != b.Bucket || have.Permission != b.Permission || have.KeyPrefix != b.KeyPrefix || have.Keyless != b.Keyless {
+				item.Blocked = ReleaseStartBindingDiffers
+			}
+		}
+		out = append(out, item)
+	}
+	for _, b := range production {
+		out = append(out, ProjectReleaseStartBucket{ProductionID: b.ID, BucketID: b.Bucket, BucketName: b.Name, Prefix: b.Key, BucketKeys: b.BucketKeys, Blocked: ReleaseStartBindingDiffers})
+	}
+	slices.SortFunc(out, func(a, b ProjectReleaseStartBucket) int { return strings.Compare(a.Prefix, b.Prefix) })
+	return out
+}
+
+func releaseStartBucketLane(bindings []releaseStartBucket, production bool) []releaseStartBucket {
+	out := slices.DeleteFunc(slices.Clone(bindings), func(b releaseStartBucket) bool { return (b.Scope == "production") != production })
+	for i := range out {
+		out[i].Ready, out[i].BucketKeys = false, 0
+	}
+	slices.SortFunc(out, func(a, b releaseStartBucket) int { return strings.Compare(a.Key, b.Key) })
+	return out
+}
+
+func releaseStartSyncs(syncs []releaseStartSync) []ProjectReleaseStartSync {
+	var out []ProjectReleaseStartSync
+	for _, y := range syncs {
+		out = append(out, ProjectReleaseStartSync{ID: y.ID, Source: y.Source, Production: y.Scope == "production", Running: y.Running})
+	}
+	slices.SortFunc(out, func(a, b ProjectReleaseStartSync) int { return strings.Compare(a.Source+a.ID, b.Source+b.ID) })
+	return out
+}
+
+func releaseStartSyncLane(syncs []releaseStartSync, production bool) []releaseStartSync {
+	out := slices.DeleteFunc(slices.Clone(syncs), func(y releaseStartSync) bool { return (y.Scope == "production") != production })
+	for i := range out {
+		out[i].Running = false
+	}
+	slices.SortFunc(out, func(a, b releaseStartSync) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
 func buildProjectReleaseStart(activeID string, rows []releaseStartRow) (ProjectReleaseStart, error) {
 	out := ProjectReleaseStart{ActiveReleaseID: activeID, Apps: make([]ProjectReleaseStartApp, 0, len(rows))}
 	type identity struct {
 		App, Source        string
 		Retention          int
 		Variables, Secrets []releaseStartValue
+		Postgres           []releaseStartBinding
+		Buckets            []releaseStartBucket
+		Syncs              []releaseStartSync
 		Connections        []string
 	}
 	identities := make([]identity, 0, len(rows))
-	production := make([][]releaseStartValue, 0, 2*len(rows))
+	production := make([]any, 0, 5*len(rows))
 	slices.SortFunc(rows, func(a, b releaseStartRow) int { return strings.Compare(a.slug, b.slug) })
 	for _, row := range rows {
-		app := ProjectReleaseStartApp{AppID: row.appID, Slug: row.slug, RetentionSeconds: row.retention, Connections: row.connections}
+		app := ProjectReleaseStartApp{AppID: row.appID, Slug: row.slug, RetentionSeconds: row.retention, Connections: row.connections,
+			Buckets: compareReleaseStartBuckets(row.buckets), BucketClashes: row.bucketClashes, BucketsCloning: row.bucketsCloning, Syncs: releaseStartSyncs(row.syncs)}
 		for _, d := range row.deployments {
 			if d.Scope == "production" {
 				app.ProductionServing = true
@@ -165,15 +390,21 @@ func buildProjectReleaseStart(activeID string, rows []releaseStartRow) (ProjectR
 		var variables, secrets int
 		app.Variables, app.ChangedVariables, variables, app.ProductionOnlyVariables = compareReleaseStartValues(row.variables)
 		app.Secrets, app.ChangedSecrets, secrets, app.ProductionOnlySecrets = compareReleaseStartValues(row.secrets)
-		if slices.ContainsFunc(row.secrets, func(v releaseStartValue) bool { return v.Managed }) && len(app.Connections) == 0 {
+		app.Postgres, app.PostgresBindingCount = compareReleaseStartBindings(row.postgres)
+		app.PostgresBindingCount += row.postgresCount
+		if len(app.Connections) == 0 && slices.ContainsFunc(row.secrets, func(v releaseStartValue) bool {
+			return v.Managed == "object_storage" && len(app.Buckets) == 0 || v.Managed == "postgres" && len(app.Postgres) == 0
+		}) {
 			app.Connections = []string{"managed_secret"}
 		}
 		app.MissingValues = variables + secrets
 		app.VariableCount, app.SecretCount = row.variableCount+variables, row.secretCount+secrets
 		out.Apps = append(out.Apps, app)
 		identities = append(identities, identity{App: app.AppID, Source: app.SourceDeploymentID, Retention: app.RetentionSeconds,
-			Variables: releaseStartLane(row.variables, false), Secrets: releaseStartLane(row.secrets, false), Connections: app.Connections})
-		production = append(production, releaseStartLane(row.variables, true), releaseStartLane(row.secrets, true))
+			Variables: releaseStartLane(row.variables, false), Secrets: releaseStartLane(row.secrets, false),
+			Postgres: releaseStartBindingLane(row.postgres, false), Buckets: releaseStartBucketLane(row.buckets, false), Syncs: releaseStartSyncLane(row.syncs, false), Connections: app.Connections})
+		production = append(production, releaseStartLane(row.variables, true), releaseStartLane(row.secrets, true),
+			releaseStartBindingLane(row.postgres, true), releaseStartBucketLane(row.buckets, true), releaseStartSyncLane(row.syncs, true))
 	}
 	var err error
 	if out.Hash, err = releaseStartHash(identities); err != nil {
@@ -214,7 +445,10 @@ func (p ProjectReleaseStart) copyable(planned ProjectReleaseStart, replace bool)
 // is the one the caller planned, and production has exactly its values.
 func (p ProjectReleaseStart) publishable(hash string) bool {
 	return p.Hash == hash && p.ActiveReleaseID == "" && !p.valuesChanged() && !slices.ContainsFunc(p.Apps, func(a ProjectReleaseStartApp) bool {
-		return a.SourceDeploymentID == "" || a.ProductionServing || a.MissingValues > 0 || len(a.Connections) > 0
+		return a.SourceDeploymentID == "" || a.ProductionServing || a.MissingValues > 0 || a.BucketsCloning || len(a.Connections)+len(a.BucketClashes) > 0 ||
+			slices.ContainsFunc(a.Syncs, func(y ProjectReleaseStartSync) bool { return y.Production || y.Running }) ||
+			slices.ContainsFunc(a.Buckets, func(b ProjectReleaseStartBucket) bool { return b.ProductionID == "" || b.Blocked != "" }) ||
+			slices.ContainsFunc(a.Postgres, func(b ProjectReleaseStartPostgres) bool { return b.ProductionID == "" || b.Blocked != "" })
 	})
 }
 
@@ -241,8 +475,9 @@ func projectReleaseStartTx(ctx context.Context, tx pgx.Tx, accountID, projectID 
 	rows := make([]releaseStartRow, 0, len(read))
 	for _, r := range read {
 		row := releaseStartRow{appID: r.AppID, slug: r.Slug, retention: int(r.RetentionSeconds), connections: r.Connections,
-			variableCount: int(r.VariableCount), secretCount: int(r.SecretCount)}
-		for raw, into := range map[*[]byte]any{&r.Deployments: &row.deployments, &r.Variables: &row.variables, &r.Secrets: &row.secrets} {
+			variableCount: int(r.VariableCount), secretCount: int(r.SecretCount), postgresCount: int(r.PostgresBindingCount), bucketClashes: r.BucketClashes, bucketsCloning: r.BucketsCloning}
+		for raw, into := range map[*[]byte]any{&r.Deployments: &row.deployments, &r.Variables: &row.variables, &r.Secrets: &row.secrets,
+			&r.PostgresBindings: &row.postgres, &r.BucketBindings: &row.buckets, &r.SecretSyncs: &row.syncs} {
 			if err := json.Unmarshal(*raw, into); err != nil {
 				return ProjectReleaseStart{}, nil, fmt.Errorf("state: decode project release start: %w", err)
 			}
@@ -318,17 +553,30 @@ func (s *PgStore) PublishFirstProjectRelease(ctx context.Context, accountID, pro
 	var release ProjectReleaseSet
 	expectedActive := ""
 	err := s.releaseStartTx(ctx, func(tx pgx.Tx) (err error) {
+		if err := lockReleaseStartSyncs(ctx, tx, accountID, projectID); err != nil {
+			return err
+		}
+		owner := sqlc.LockProjectReleaseStartBucketsParams{AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID)}
+		if err := sqlc.New().LockProjectReleaseStartBuckets(ctx, tx, owner); err != nil {
+			return fmt.Errorf("state: lock release start buckets: %w", mapErr(err))
+		}
 		if err := lockReleaseStartValues(ctx, tx, members); err != nil {
 			return err
 		}
 		release, err = publishProjectReleaseSetTx(ctx, tx, accountID, projectID, "production", &expectedActive, nil, ttlSeconds, members, false,
 			func(ctx context.Context, tx pgx.Tx) error {
-				plan, _, err := projectReleaseStartTx(ctx, tx, accountID, projectID)
+				plan, apps, err := projectReleaseStartTx(ctx, tx, accountID, projectID)
 				if err != nil {
 					return err
 				}
 				if !plan.publishable(hash) {
 					return ErrConflict
+				}
+				if err := sqlc.New().MoveProjectReleaseStartBuckets(ctx, tx, apps); err != nil {
+					return fmt.Errorf("state: move release start buckets: %w", mapErr(err))
+				}
+				if err := sqlc.New().MoveProjectReleaseStartSyncs(ctx, tx, apps); err != nil {
+					return fmt.Errorf("state: move release start secret syncs: %w", mapErr(err))
 				}
 				return nil
 			})
@@ -346,6 +594,19 @@ func (s *PgStore) PublishFirstProjectRelease(ctx context.Context, accountID, pro
 		return ProjectReleaseSet{}, err
 	}
 	return release, nil
+}
+
+// lockReleaseStartSyncs holds new secret syncs and new runs until the release
+// commits, so each one is either seen by the final check or starts after it.
+func lockReleaseStartSyncs(ctx context.Context, tx pgx.Tx, accountID, projectID string) error {
+	account := mustPgUUID(accountID)
+	if err := sqlc.New().LockSecretSyncOwner(ctx, tx, account); err != nil {
+		return fmt.Errorf("state: hold new secret syncs: %w", mapErr(err))
+	}
+	if err := sqlc.New().LockProjectReleaseStartSyncs(ctx, tx, sqlc.LockProjectReleaseStartSyncsParams{AccountID: account, ProjectID: mustPgUUID(projectID)}); err != nil {
+		return fmt.Errorf("state: lock release start secret syncs: %w", mapErr(err))
+	}
+	return nil
 }
 
 // lockReleaseStartValues holds every value write of the members' production
@@ -397,10 +658,24 @@ func (s *PgStore) DiscardProjectReleaseStartValues(ctx context.Context, accountI
 		if plan.ActiveReleaseID != "" {
 			return ErrConflict
 		}
+		for _, key := range copied.BucketKeys {
+			if _, err := revokeObjectS3ComputeBindingTx(ctx, tx, accountID, key.BucketID, key.ID); err != nil && !errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("state: revoke release start bucket key: %w", err)
+			}
+		}
 		q := sqlc.New()
 		apps, keys := splitReleaseStartKeys(copied.Variables)
 		if err := q.DeleteCopiedProjectReleaseStartVariables(ctx, tx, sqlc.DeleteCopiedProjectReleaseStartVariablesParams{AppIds: apps, Keys: keys}); err != nil {
 			return mapErr(err)
+		}
+		if len(copied.Bindings) > 0 {
+			ids := make([]pgtype.UUID, len(copied.Bindings))
+			for i, id := range copied.Bindings {
+				ids[i] = mustPgUUID(id)
+			}
+			if err := q.MarkProjectReleaseStartBindingsDeleting(ctx, tx, sqlc.MarkProjectReleaseStartBindingsDeletingParams{Ids: ids, AccountID: mustPgUUID(accountID)}); err != nil {
+				return mapErr(err)
+			}
 		}
 		apps, keys = splitReleaseStartKeys(copied.Secrets)
 		return mapErr(q.DeleteCopiedProjectReleaseStartSecrets(ctx, tx, sqlc.DeleteCopiedProjectReleaseStartSecretsParams{AppIds: apps, Keys: keys}))

@@ -72,40 +72,9 @@ func (s *server) beginHostedCheckout(ctx context.Context, acct state.Account, pl
 		// retain the legacy Account-field contract.
 		return "", "", errNoHostedCheckout
 	}
-	if acct.ProviderCustomerID == "" {
-		// Clear another provider's compatibility-cache handles before asking
-		// this backend to resolve/create by Gregale external account ID.
-		custID, cerr := s.createProviderCustomer(ctx, acct)
-		if cerr != nil {
-			s.log.Error("create_customer",
-				"account", acct.ID,
-				"target_plan", logsanitize.Field(string(plan)),
-				"err", logsanitize.FieldAny(cerr))
-			return "", "", fmt.Errorf("create provider customer: %w", cerr)
-		}
-		if qualified {
-			identity := state.BillingIdentity{AccountID: acct.ID, Provider: provider, CustomerID: custID}
-			if err := s.store.UpsertBillingIdentity(ctx, identity); err != nil {
-				return "", "", fmt.Errorf("stamp provider-qualified customer id: %w", err)
-			}
-		}
-		if err := s.store.UpdateAccountProviderCustomerID(ctx, acct.ID, custID); err != nil {
-			// The provider-side customer exists but the local binding
-			// failed. Polar and Paddle both resolve the customer by
-			// external ID on the next attempt, so the retry reuses it;
-			// the structured field lets an operator find any orphan
-			// on the provider dashboard.
-			s.log.Error("stamp_customer_id",
-				"account", acct.ID,
-				"customer_id", custID,
-				"orphan_paddle_customer", true,
-				"err", err)
-			return "", "", fmt.Errorf("stamp provider customer id: %w", err)
-		}
-		if err := s.store.UpdateAccountStripeSubscriptionItem(ctx, acct.ID, ""); err != nil {
-			return "", "", fmt.Errorf("clear stale provider subscription id: %w", err)
-		}
-		acct.ProviderCustomerID = custID
+	acct, err = s.bindProviderCustomer(ctx, acct, provider, qualified)
+	if err != nil {
+		return "", "", err
 	}
 	txID, checkoutURL, err = s.billingProvider.CreateUpgradeTransaction(ctx, acct, plan)
 	if err != nil {
@@ -119,4 +88,44 @@ func (s *server) beginHostedCheckout(ctx context.Context, acct state.Account, pl
 		return "", "", errNoHostedCheckout
 	}
 	return txID, checkoutURL, nil
+}
+
+// bindProviderCustomer returns acct with the provider's customer ID, creating
+// the customer and storing the binding when the account has none.
+func (s *server) bindProviderCustomer(ctx context.Context, acct state.Account, provider string, qualified bool) (state.Account, error) {
+	if acct.ProviderCustomerID == "" {
+		// Clear another provider's compatibility-cache handles before asking
+		// this backend to resolve/create by Gregale external account ID.
+		custID, cerr := s.createProviderCustomer(ctx, acct)
+		if cerr != nil {
+			s.log.Error("create_customer",
+				"account", acct.ID,
+				"err", logsanitize.FieldAny(cerr))
+			return acct, fmt.Errorf("create provider customer: %w", cerr)
+		}
+		if qualified {
+			identity := state.BillingIdentity{AccountID: acct.ID, Provider: provider, CustomerID: custID}
+			if err := s.store.UpsertBillingIdentity(ctx, identity); err != nil {
+				return acct, fmt.Errorf("stamp provider-qualified customer id: %w", err)
+			}
+		}
+		if err := s.store.UpdateAccountProviderCustomerID(ctx, acct.ID, custID); err != nil {
+			// The provider-side customer exists but the local binding
+			// failed. Polar and Paddle both resolve the customer by
+			// external ID on the next attempt, so the retry reuses it;
+			// the structured field lets an operator find any orphan
+			// on the provider dashboard.
+			s.log.Error("stamp_customer_id",
+				"account", acct.ID,
+				"customer_id", custID,
+				"orphan_paddle_customer", true,
+				"err", err)
+			return acct, fmt.Errorf("stamp provider customer id: %w", err)
+		}
+		if err := s.store.UpdateAccountStripeSubscriptionItem(ctx, acct.ID, ""); err != nil {
+			return acct, fmt.Errorf("clear stale provider subscription id: %w", err)
+		}
+		acct.ProviderCustomerID = custID
+	}
+	return acct, nil
 }

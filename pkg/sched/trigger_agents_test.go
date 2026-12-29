@@ -156,3 +156,16 @@ func TestAgentTriggerRecordOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261224190100 — no retry gives a trigger's or a step's run the target
+// or checkout its agent's deliveries need.
+func TestMissingDeliveryTargetsAreNotRetried(t *testing.T) {
+	for _, err := range []error{agentstore.ErrDeliveryTargetMissing, agentstore.ErrDeliveryCheckoutMissing} {
+		if status, _, message := sched.AgentTriggerOutcome(err); status != "dead_letter" || message == "" {
+			t.Errorf("trigger, %v: %s %q", err, status, message)
+		}
+		if sched.AgentAdmissionFailure(err) == "" {
+			t.Errorf("workflow step, %v: retried", err)
+		}
+	}
+}

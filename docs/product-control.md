@@ -176,7 +176,10 @@ same server also answers at
 `https://api.gregale.dev/v1/product-control/customer/<app>/mcp`.
 
 A customer connects an MCP client to it in one of two ways (below): with a
-customer API key as the bearer token, or by signing in. The agent sees:
+customer API key as the bearer token, or by signing in.
+[Connect an AI agent to a product](product-control-customer-mcp.md) is the
+page to hand your customers: client setup, the tools and what each refusal
+means. The agent sees:
 
 - `start_<feature>` for each feature of the workspace's plan the key may
   start. Its `input` is the Operation's input, and its description shows the

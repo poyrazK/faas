@@ -16,12 +16,13 @@ import (
 func TestStripHopByHopKeepsPlatformIdentityNamedInConnection(t *testing.T) {
 	h := http.Header{}
 	api.PlatformIdentity{RequestID: "req-1", AppID: "app-1", TenantID: "acct-caller", InstanceID: "i-1", NodeID: "n-1"}.ApplyGuestHeaders(h)
-	h.Set("Connection", "X-Faas-Tenant-Id, x-faas-instance, X-Faas-Request-Id,X-Faas-App-Id, X-Custom-Hop")
+	h.Set(api.SandboxCallerHeader, "sbx-1")
+	h.Set("Connection", "X-Faas-Caller-Sandbox, X-Faas-Tenant-Id, x-faas-instance, X-Faas-Request-Id,X-Faas-App-Id, X-Custom-Hop")
 	h.Set("X-Custom-Hop", "drop me")
 
 	got := stripHopByHop(h)
 
-	for _, name := range []string{api.TenantIDHeader, api.RequestIDHeader, api.AppIDHeader, api.InstanceIDHeader, "X-Faas-Instance"} {
+	for _, name := range []string{api.TenantIDHeader, api.RequestIDHeader, api.AppIDHeader, api.InstanceIDHeader, "X-Faas-Instance", api.SandboxCallerHeader} {
 		if got.Get(name) == "" {
 			t.Fatalf("%s was stripped via Connection; headers=%v", name, got)
 		}

@@ -58,7 +58,7 @@ func (s *server) prepareExecutionFile(w http.ResponseWriter, r *http.Request, ac
 	writeJSON(w, http.StatusOK, out)
 }
 func (s *server) uploadExecutionFile(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.executionV2Enabled || !requireExecutionEntitlement(w, acct) {
+	if !s.executionV2Enabled || !requireExecutionExtensions(w, acct) {
 		if !s.executionV2Enabled {
 			api.WriteProblem(w, api.ErrCapacity("new Run file uploads are disabled"))
 		}

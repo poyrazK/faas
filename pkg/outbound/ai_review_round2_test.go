@@ -68,7 +68,7 @@ func TestBillableAICallIsNotSentAgainAfterTheProviderGotIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		setReplayableBody(req, []byte(`{"model":"gpt-5","messages":[]}`))
-		resp, attempts, err := h.doWithRetries(context.Background(), upstream.Client(), req, "integration-1", "integration-1", 1, 2, 0, nil, tc.billable)
+		resp, attempts, err := h.doWithRetries(context.Background(), upstream.Client(), req, "integration-1", "integration-1", 1, 2, 0, nil, tc.billable, true)
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
