@@ -19,6 +19,9 @@
 //                       password field, then answers what the page shows
 //   claude-e2e-browser-look    loads the page and answers its title
 //   claude-e2e-browser-slow    loads the page and waits, for ever
+//   claude-e2e-browser-price   (TestSandboxBrowserRecipes) types the goal's
+//                       quantity, presses the page's price button and answers
+//                       the total; it goes on from any page a recipe stopped at
 //   gpt-e2e-desktop     OpenAI: looks, types in a terminal, clicks off the
 //                       screen, then answers as claude-e2e-desktop does
 // A history whose tool results do not match the calls is refused with 400,
@@ -101,6 +104,16 @@ function browserAnswer(body, marker) {
       return say(`${marker} title=${/^Title: (.*)$/m.exec(page)?.[1]}`);
     case "claude-e2e-browser-slow":
       return call("wait", { seconds: 3 });
+    case "claude-e2e-browser-price": {
+      const total = /Total for [a-z ]+: \d+/.exec(page)?.[0];
+      if (total) return say(`${marker} ${total}`);
+      const refOf = (name) => Number(/"ref":\s*(\d+)/.exec(page.split("\n").find((line) => name.test(line)) ?? "")?.[1]);
+      const typed = body.messages.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && b.name === "type"));
+      const quantity = /what (\d+) of/.exec(body.messages[0].content[0].text)?.[1];
+      const ref = refOf(typed ? /"(Show|Get) price"/ : /"Quantity"/);
+      if (!ref || !quantity) return { problem: `no quantity (${quantity}) or control on the page (typed: ${typed})` };
+      return typed ? call("click", { ref }) : call("type", { ref, text: quantity });
+    }
     case "claude-e2e-browser-signin": {
       if (seen.turns > 1) return say(`${marker} ${/signed-in:\d+:\d+/.exec(page)?.[0] ?? "not signed in"}`);
       const name = body.tools.find((t) => t.name === "type_secret")?.input_schema.properties.name.enum[0];

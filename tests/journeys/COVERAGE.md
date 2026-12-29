@@ -687,6 +687,17 @@ browser run` on a public page, and `cancel_closes_the_session` a cancel. It
 skips where browser runs are not offered. It does not cover the screenshots
 view, a person's help or a real model, which `TestMetalBrowserRun` does.
 
+`TestSandboxBrowserRecipes` (full tier, ADR-20261226090000 and
+ADR-20261226110000) saves a run on a mocked price page as a recipe and repeats
+it with other inputs: every step runs and the model is called once, for the
+answer. When the page's button has another name, the model takes over at that
+step, and its run is saved over the recipe. A batch answers for three inputs, a
+second batch is cancelled, and a schedule due in two minutes runs the recipe
+with no model call. The model is the shared probe's stand-in. It skips where
+recipes, batches or schedules are not offered. It does not cover a recipe that
+signs in, signed requests or a real model; `TestMetalBrowserRecipes` checks a
+signature inside a VM.
+
 `TestSandboxBrowserRunSites` (full tier) measures how often a real model
 finishes ten known errands on public practice sites (search, tables, forms,
 dialogs, sign-in, a checkout up to the order) and logs the steps and tokens of
