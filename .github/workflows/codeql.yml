@@ -62,6 +62,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # The Go extractor loads the whole program. On a standard 16 GB hosted
+      # runner it ran out of memory during Autobuild and the runner lost
+      # contact mid-step: no Go result was uploaded after 2026-11-19, so the
+      # Go alerts stayed frozen at that commit. A swapfile on the larger /mnt
+      # disk gives it room to finish (cve-check.yml does the same for
+      # govulncheck).
+      - name: Add swap for the Go extractor
+        if: matrix.language == 'go'
+        run: |
+          set -euo pipefail
+          free -h
+          sudo fallocate -l 24G /mnt/codeql.swap
+          sudo chmod 600 /mnt/codeql.swap
+          sudo mkswap /mnt/codeql.swap
+          sudo swapon /mnt/codeql.swap
+          free -h
+
       # Initializes the CodeQL CLI, runs autobuild, and uploads SARIF.
       # Pin the major version (v3) — CodeQL ships breaking changes between
       # major bumps; v3 has been stable for the duration of this milestone.
@@ -82,6 +99,10 @@ jobs:
       # For 'actions' (workflow yaml): no build step needed.
       - name: Autobuild
         uses: github/codeql-action/autobuild@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        env:
+          # The extractor's default of 32 files at once is what filled the
+          # runner's memory; 8 keeps the 4 cores busy.
+          CODEQL_EXTRACTOR_GO_MAX_GOROUTINES: "8"
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4

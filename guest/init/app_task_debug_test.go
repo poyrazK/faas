@@ -37,6 +37,10 @@ func TestAppTaskDebugHelperArgsRoundTrip(t *testing.T) {
 		{"root", "1000", "", "--", "sh"},
 		{"1000", "1000", "a", "--", "sh"},
 		{"1000", "1000", "", "--", " "},
+		// IDs that do not fit a 32-bit int.
+		{"2147483648", "1000", "", "--", "sh"},
+		{"1000", "2147483648", "", "--", "sh"},
+		{"1000", "1000", "2147483648", "--", "sh"},
 	} {
 		if _, _, err := decodeAppTaskDebugHelperArgs(bad); err == nil {
 			t.Errorf("decode %v accepted", bad)
