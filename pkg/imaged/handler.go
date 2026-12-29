@@ -3679,7 +3679,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		buildInput.Layers = builtLayers
 		buildInput.TarballPath = dep.SourcePath
 	}
-	result, err := h.buildAppLayer(ctx, buildInput)
+	result, err := h.buildOrReuseAppLayer(ctx, layerKeys{resume: h.functionLayerResumeKey(app, dep, runtime, buildInput)}, app, dep, buildInput, nil)
 	if err != nil {
 		_ = h.markDeployFailed(ctx, dep.ID, err, "build function layer")
 		return fmt.Errorf("imaged: build function layer: %w", err)
@@ -3709,6 +3709,24 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		return err
 	}
 	return nil
+}
+
+// functionLayerResumeKey is a function layer's layerResumeKey, or "" when its
+// inputs cannot be identified. The layer holds this release's runner and
+// guest-init, which must match the runtime release the deployment is pinned
+// to, so an imaged with others builds the layer again.
+func (h *Handler) functionLayerResumeKey(app state.App, dep state.Deployment, runtime string, in rootfs.BuildInput) string {
+	if h.layerReuse == nil {
+		return ""
+	}
+	guestInit, initErr := h.guestInitDigests.digest(in.GuestInitPath)
+	runner, runnerErr := h.guestInitDigests.digest(in.FunctionRunnerPath)
+	if err := errors.Join(initErr, runnerErr); err != nil {
+		h.log.Warn("imaged: function layer retry key", "app", app.Slug, "err", err)
+		return ""
+	}
+	return h.layerResumeKey(app, layerReuseInputs{kind: "function", accountID: app.AccountID, imageDigest: dep.ID, runtime: runtime,
+		startCommand: runner + " " + dep.Handler, manifest: in.Manifest, guestInitDigest: guestInit, plan: in.Plan}, in.StorageKey)
 }
 
 // runnerPathFor returns the wired static-binary path for the runtime, or ""

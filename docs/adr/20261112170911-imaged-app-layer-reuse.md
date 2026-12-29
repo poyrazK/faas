@@ -198,11 +198,15 @@ imaged's "image preparation timing" log):
 **Decision.**
 
 1. **The base settles before the signature.** `rootfs.BuildInput.BeforeSign` runs after the layer is published and before it is signed. The source-build path joins its base staging there. A stale runner base, or an upstream base that cannot be staged, now leaves the key unsigned, so the retry or the full-rootfs fallback signs it as a first build. A reused or patched layer waits the same way.
-2. **A retry resumes its own layer.** When the record belongs to the same deployment and the same storage key, imaged republishes those bytes. signd accepts a repeated request with the same digest. If the manifest changed in between, imaged does not patch: patched bytes would be a second signature for the key.
+2. **A retry resumes its own layer.** Each layer is also recorded under a key of its own deployment: its storage key and the same inputs, without the imaged build and the guest-init. A retry looks there first and republishes those bytes, also from a newer imaged. signd accepts a repeated request with the same digest. If the manifest changed in between, imaged does not patch: patched bytes would be a second signature for the key.
+   - Signed source builds get this key too. They still never reuse another deployment's layer.
+   - Function layers get it with the guest-init and runner in the key, because the layer must match the runtime release it is pinned to.
 3. **The record outlives an interrupted attempt.** A layer held before its signature, or a cancelled attempt, says nothing about the recorded bytes, so the record stays.
 
 **Integrity.** signd's rule is unchanged. A resumed layer is checked against its record like any other reuse, and the signature covers the digest storage received.
 
 **Metric.** `imaged_app_layer_reuse_total{outcome="resumed"}`.
 
-**Not covered.** The key includes the imaged build, so a restart into a new release between the signature and the checkpoint (seconds) still builds again and is refused. Function builds, signed source builds and sandbox templates have no record to resume.
+**Index size.** A source build now writes two records, so the index's 4,096 layer records hold about half as many deployments.
+
+**Not covered.** An imaged stopped during the signature call itself, before it could record the layer. A function retried by a new release. Registry images and companions retried by a new release: they resume through their reuse key, which includes the imaged build. Sandbox templates and full-rootfs images, which have no record.

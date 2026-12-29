@@ -176,16 +176,17 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 			h.log.Warn("imaged: guest-init size for the app layer estimate", "err", err)
 		}
 	}
-	reuseKey := ""
+	keyRuntime, keyBase := runtime, baseDiffIDs
+	if upstream != nil {
+		// A layer over an upstream base is its own reuse entry: keyed by the
+		// base it was split over, so it never stands in for the full rootfs
+		// or a layer over another base.
+		keyRuntime, keyBase = upstream.Runtime, upstream.Entry.DiffIDs
+	}
+	inputs := appLayerInputs(app, acct, dep.ImageDigest, keyRuntime, keyBase, manifest, release)
+	keys := layerKeys{resume: h.layerResumeKey(app, inputs, in.StorageKey)}
 	if source == nil {
-		keyRuntime, keyBase := runtime, baseDiffIDs
-		if upstream != nil {
-			// A layer over an upstream base is its own reuse entry: keyed by
-			// the base it was split over, so it never stands in for the full
-			// rootfs or a layer over another base.
-			keyRuntime, keyBase = upstream.Runtime, upstream.Entry.DiffIDs
-		}
-		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, keyRuntime, keyBase, manifest, release)
+		keys.reuse = h.layerReuseKeyFor(app, inputs)
 	}
 	in.Manifest = manifest
 	var prepareErr error
@@ -227,7 +228,7 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		build.Layers = shared.layers
 		return func() { shared.cleanup(); cleanup() }, nil
 	}
-	result, err := h.buildOrReuseAppLayer(ctx, reuseKey, app, dep, in, prepare)
+	result, err := h.buildOrReuseAppLayer(ctx, keys, app, dep, in, prepare)
 	switch {
 	case err == nil:
 		return result, nil

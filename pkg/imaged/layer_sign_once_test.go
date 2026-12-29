@@ -19,6 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
@@ -119,7 +120,7 @@ func newSignOnceFixture(t *testing.T) signOnceFixture {
 }
 
 func (f signOnceFixture) attempt(ctx context.Context, dep string, port int, beforeSign func(context.Context) error) (rootfs.BuildResult, error) {
-	return f.h.buildOrReuseAppLayer(ctx, f.key, f.app, state.Deployment{ID: dep}, rootfs.BuildInput{
+	return f.h.buildOrReuseAppLayer(ctx, layerKeys{reuse: f.key}, f.app, state.Deployment{ID: dep}, rootfs.BuildInput{
 		Manifest: api.AppManifest{Entrypoint: []string{"/app/serve"}, Port: port}, GuestInitPath: f.h.guestInitPath,
 		Plan: api.PlanFree, Storage: f.be, StorageKey: "apps/a/" + dep + ".ext4", BeforeSign: beforeSign}, nil)
 }
@@ -160,6 +161,40 @@ func TestRetryPublishesTheLayerItAlreadySigned(t *testing.T) {
 	// a retry never changes the bytes it signed.
 	if _, err := f.attempt(ctx, "dep-1", 9090, nil); !errors.Is(err, errAlreadySigned) {
 		t.Fatalf("retry with other settings = %v, want signd's refusal", err)
+	}
+}
+
+// A function layer has no key it shares with other deployments, but its own
+// retry still publishes the bytes it signed. The layer must match the release
+// it is pinned to, so another runner is not resumed.
+func TestFunctionRetryPublishesTheLayerItAlreadySigned(t *testing.T) {
+	f := newSignOnceFixture(t)
+	runner := filepath.Join(t.TempDir(), "faas-runner")
+	if err := os.WriteFile(runner, []byte("runner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(dep string) (rootfs.BuildResult, error) {
+		d := state.Deployment{ID: dep, Handler: "handler"}
+		in := rootfs.BuildInput{Manifest: api.AppManifest{Entrypoint: []string{"/usr/local/bin/faas-runner"}}, GuestInitPath: f.h.guestInitPath,
+			FunctionRunnerPath: runner, Plan: api.PlanFree, Storage: f.be, StorageKey: "apps/a/" + dep + ".ext4"}
+		return f.h.buildOrReuseAppLayer(t.Context(), layerKeys{resume: f.h.functionLayerResumeKey(f.app, d, RuntimeNode24, in)}, f.app, d, in, nil)
+	}
+	first, err := attempt("dep-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := attempt("dep-1")
+	if err != nil || f.mkfs.runs != 1 || again.ArtifactDigest != first.ArtifactDigest || again.RunnerDigest != first.RunnerDigest || first.RunnerDigest == "" {
+		t.Fatalf("retry: builds=%d first=%+v again=%+v err=%v", f.mkfs.runs, first, again, err)
+	}
+	if other, err := attempt("dep-2"); err != nil || f.mkfs.runs != 2 || other.ArtifactDigest == first.ArtifactDigest {
+		t.Fatalf("another deployment took the layer: builds=%d %+v err=%v", f.mkfs.runs, other, err)
+	}
+	if err := os.WriteFile(runner, []byte("runner of the next release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attempt("dep-1"); !errors.Is(err, errAlreadySigned) || f.mkfs.runs != 3 {
+		t.Fatalf("another runner: builds=%d err=%v, want a build", f.mkfs.runs, err)
 	}
 }
 
@@ -211,6 +246,23 @@ func (p *staleBasePuller) PullManifest(ctx context.Context, ref string) (oci.Man
 	return p.refManifestPuller.PullManifest(ctx, ref)
 }
 
+// stoppedStore fails the first write after the signature, as an imaged that
+// stops there leaves the deployment.
+type stoppedStore struct {
+	MemStore *state.MemStore
+	stopped  bool
+}
+
+var errStopped = errors.New("imaged stopped")
+
+func (s *stoppedStore) SetDeploymentRuntimeBase(ctx context.Context, dep, runtime string) error {
+	if !s.stopped {
+		s.stopped = true
+		return errStopped
+	}
+	return s.MemStore.SetDeploymentRuntimeBase(ctx, dep, runtime)
+}
+
 // spec: §4.6
 // The source-build path itself joins its runner base before the signature.
 func TestSourceBuildSurvivesABaseChangedOnAnotherNode(t *testing.T) {
@@ -245,7 +297,7 @@ func TestSourceBuildSurvivesABaseChangedOnAnotherNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	signer := &onceSigner{}
-	h := New(f.store, &fakeNotifier{}, &staleBasePuller{refManifestPuller: f.puller, recorded: f.oldRef},
+	h := New(statetest.NewMem(&stoppedStore{MemStore: f.store}), &fakeNotifier{}, &staleBasePuller{refManifestPuller: f.puller, recorded: f.oldRef},
 		rootfs.NewBuilder(&uniqueMkfs{}).WithSigner(signer), guestInit, root, silentLogger()).
 		WithStorage(be).WithLayerReuse(filepath.Join(t.TempDir(), "layer-reuse"))
 	key := storagekey.AppLayer(f.app.Slug, dep.ID)
@@ -258,11 +310,21 @@ func TestSourceBuildSurvivesABaseChangedOnAnotherNode(t *testing.T) {
 	if got := signer.digest(key); got != "" {
 		t.Fatalf("signed %s before the base was staged", got)
 	}
-	// The nodes agree again: the base is there and stays.
+	// The nodes agree again: the base is there and stays. This attempt signs
+	// the layer and stops before it records it on the deployment.
 	h.runtimeBaseStagingEnabled = false
 	second := dep
-	if err := h.buildLocalOCIAppLayer(ctx, f.app, &second, f.acct, nil); err != nil {
-		t.Fatalf("retry once the nodes agree: %v", err)
+	if err := h.buildLocalOCIAppLayer(ctx, f.app, &second, f.acct, nil); !errors.Is(err, errStopped) || signer.digest(key) == "" {
+		t.Fatalf("second attempt = %v, signed %q; want it to stop after the signature", err, signer.digest(key))
+	}
+	// The node moved to a new release, with another guest-init, before the
+	// next attempt.
+	if err := os.WriteFile(guestInit, []byte("INIT of the next release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	third := dep
+	if err := h.buildLocalOCIAppLayer(ctx, f.app, &third, f.acct, nil); err != nil {
+		t.Fatalf("retry on the next release: %v", err)
 	}
 	if got := storedLayerDigest(t, be, key); got != signer.digest(key) {
 		t.Fatalf("stored %s, signed %s", got, signer.digest(key))

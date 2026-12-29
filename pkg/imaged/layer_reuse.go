@@ -388,14 +388,21 @@ func (h *Handler) observeLayerReuse(outcome string) {
 	}
 }
 
-// appLayerReuseKey returns the layer input key of an eligible deployment, or
-// "" when reuse is off or the inputs cannot be identified. manifest is the
-// app manifest before any shared runner split; baseDiffIDs are the runner
-// base's layers when runtime names one.
-func (h *Handler) appLayerReuseKey(app state.App, acct state.Account, imageDigest, runtime string, baseDiffIDs []string, manifest api.AppManifest, release sharedRuntimeSplit) string {
-	return h.layerReuseKeyFor(app, layerReuseInputs{accountID: app.AccountID, imageDigest: imageDigest, runtime: runtime,
+// appLayerInputs are a source build's layer inputs. manifest is the app
+// manifest before any shared runner split; baseDiffIDs are the runner base's
+// layers when runtime names one.
+func appLayerInputs(app state.App, acct state.Account, imageDigest, runtime string, baseDiffIDs []string, manifest api.AppManifest, release sharedRuntimeSplit) layerReuseInputs {
+	return layerReuseInputs{accountID: app.AccountID, imageDigest: imageDigest, runtime: runtime,
 		runtimeBaseDiffIDs: baseDiffIDs, startCommand: app.StartCommand, releaseKeepsToolchain: release.keepsToolchain,
-		releaseKeepsApp: release.keepsApp, releaseCommand: release.releaseCommand, manifest: manifest, plan: acct.Plan})
+		releaseKeepsApp: release.keepsApp, releaseCommand: release.releaseCommand, manifest: manifest, plan: acct.Plan}
+}
+
+// layerKeys name an app layer in the reuse index. Either may be "".
+type layerKeys struct {
+	// reuse is shared by every deployment with the same inputs.
+	reuse string
+	// resume belongs to one deployment's own layer (layerResumeKey).
+	resume string
 }
 
 // layerReuseKeyFor completes in with this imaged's guest-init digest and
@@ -411,6 +418,25 @@ func (h *Handler) layerReuseKeyFor(app state.App, in layerReuseInputs) string {
 		return ""
 	}
 	in.guestInitDigest, in.imagedVersion = guestInit, wire.Version
+	return h.layerKey(app, in)
+}
+
+// layerResumeKey names the layer this deployment itself publishes under
+// storageKey. signd signs that key once, so a retry must publish the same
+// bytes again, also from a newer imaged: unless in sets them, the guest-init
+// and the imaged build that made the layer are not part of the key.
+func (h *Handler) layerResumeKey(app state.App, in layerReuseInputs, storageKey string) string {
+	if h.layerReuse == nil {
+		return ""
+	}
+	in.kind, in.imagedVersion = "resume:"+in.kind+":"+storageKey, "any"
+	if in.guestInitDigest == "" {
+		in.guestInitDigest = "any"
+	}
+	return h.layerKey(app, in)
+}
+
+func (h *Handler) layerKey(app state.App, in layerReuseInputs) string {
 	key, err := layerReuseKey(in)
 	if err != nil {
 		h.log.Warn("imaged: layer reuse key", "app", app.Slug, "err", err)
@@ -419,22 +445,27 @@ func (h *Handler) layerReuseKeyFor(app state.App, in layerReuseInputs) string {
 	return key
 }
 
-// buildOrReuseAppLayer republishes the layer recorded for key when it can.
+// buildOrReuseAppLayer republishes the layer recorded for keys when it can:
+// this deployment's own from an earlier attempt, or else another's.
 // Otherwise it calls prepare, when set, to supply the build's layers and
-// final manifest, builds the layer and records it for key. Reading and
+// final manifest, builds the layer and records it for keys. Reading and
 // splitting the image's layers is most of a conversion, so a reuse never
 // does it.
-func (h *Handler) buildOrReuseAppLayer(ctx context.Context, key string, app state.App, dep state.Deployment, in rootfs.BuildInput, prepare func(*rootfs.BuildInput) (func(), error)) (rootfs.BuildResult, error) {
-	if key != "" {
-		var held error
-		reuse := in
-		if before := in.BeforeSign; before != nil {
-			reuse.BeforeSign = func(ctx context.Context) error {
-				held = before(ctx)
-				return held
-			}
+func (h *Handler) buildOrReuseAppLayer(ctx context.Context, keys layerKeys, app state.App, dep state.Deployment, in rootfs.BuildInput, prepare func(*rootfs.BuildInput) (func(), error)) (rootfs.BuildResult, error) {
+	var held error
+	reuse := in
+	if before := in.BeforeSign; before != nil {
+		reuse.BeforeSign = func(ctx context.Context) error {
+			held = before(ctx)
+			return held
+		}
+	}
+	for _, key := range []string{keys.resume, keys.reuse} {
+		if _, recorded := h.layerReuse.get(key); key == "" || key == keys.resume && !recorded {
+			continue
 		}
 		if result, ok := h.reuseAppLayer(ctx, key, app, dep, reuse); ok {
+			h.recordResume(keys, app, dep)
 			markLayerPhase(ctx, "reuse")
 			return result, nil
 		}
@@ -454,14 +485,31 @@ func (h *Handler) buildOrReuseAppLayer(ctx context.Context, key string, app stat
 		defer cleanup()
 	}
 	result, err := h.buildAppLayer(ctx, in)
-	if err == nil && key != "" {
-		var manifests *layerManifests
-		if inputOK {
-			manifests = &layerManifests{input: input, final: in.Manifest}
-		}
-		h.recordAppLayer(key, app, dep, result, manifests, true)
+	if err != nil {
+		return result, err
 	}
-	return result, err
+	var manifests *layerManifests
+	if inputOK {
+		manifests = &layerManifests{input: input, final: in.Manifest}
+	}
+	if keys.reuse != "" {
+		h.recordAppLayer(keys.reuse, app, dep, result, manifests, true)
+	}
+	if keys.resume != "" {
+		h.recordAppLayer(keys.resume, app, dep, result, manifests, false)
+	}
+	return result, nil
+}
+
+// recordResume records the layer dep just republished for its own retry.
+func (h *Handler) recordResume(keys layerKeys, app state.App, dep state.Deployment) {
+	rec, ok := h.layerReuse.get(keys.reuse)
+	if keys.resume == "" || !ok || rec.DeploymentID != dep.ID {
+		return
+	}
+	if err := h.layerReuse.put(keys.resume, rec, false); err != nil {
+		h.log.Warn("imaged: record app layer for a retry", "app", app.Slug, "deployment", dep.ID, "err", err)
+	}
 }
 
 // layerManifests are the manifests a recorded layer was made for.
