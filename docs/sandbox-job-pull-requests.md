@@ -96,9 +96,6 @@ values that GitHub Actions gives them:
 | `GITHUB_REF`, `GITHUB_REF_NAME` | `refs/heads/main`, `main` | Runs from a trigger, or by hand with a full `--ref` |
 | `GITHUB_BASE_REF` | `main` | Pull requests |
 
-`GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
-matrix variable or a secret of the same name replaces the value.
-
 In a [pipeline](#run-a-pipeline) that GitHub or a schedule starts, every stage that works
 on the commit has these variables, also a later one that only gets its files. A deploy
 stage can therefore check for `push` and `main`. These stages do not know the event:
@@ -110,6 +107,9 @@ stage can therefore check for `push` and `main`. These stages do not know the ev
 
 Such a stage still has `GITHUB_SHA` and the repository when it checks out a commit
 itself. When it only gets files from the stage before, it has none of the variables.
+
+`GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
+matrix variable or a secret of the same name replaces the value.
 
 ## Run on a schedule
 
