@@ -6787,7 +6787,7 @@ func (s *PgStore) applyProjectReconcileOnce(
 				return ProjectReconcileResult{}, err
 			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
-				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
+				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
 		}
 		projectIDs := make([]string, 0, len(existing))

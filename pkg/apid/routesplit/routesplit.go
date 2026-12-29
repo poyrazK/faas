@@ -171,7 +171,7 @@ func (s *Service) Apply(ctx context.Context, acct state.Account, app state.App, 
 	}
 	if suggestion.RouteRAMOverPlan {
 		limits, _ := api.LimitsFor(acct.Plan)
-		return state.RouteSplit{}, api.ErrPlanLimitRAM(limits, suggestion.RouteRAMMB)
+		return state.RouteSplit{}, acct.NamePlanOwner(api.ErrPlanLimitRAM(limits, suggestion.RouteRAMMB))
 	}
 	target, err := s.targetSlug(ctx, app.Slug, suggestion.PathGlob)
 	if err != nil {

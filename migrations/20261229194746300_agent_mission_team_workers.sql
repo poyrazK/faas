@@ -1,4 +1,4 @@
--- filename: 20261229110000300_agent_mission_team_workers.sql
+-- filename: 20261229194746300_agent_mission_team_workers.sql
 -- migration-compat: expand
 -- ADR-20261229103500 §4: agent_version keeps the version a team started its
 -- worker with (0 runs the released one), and assigned_only takes only tasks

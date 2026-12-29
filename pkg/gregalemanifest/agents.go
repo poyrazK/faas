@@ -61,6 +61,9 @@ type AgentConfig struct {
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
 	// one (ADR-20261223080000).
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls this many times in
+	// a row (ADR-20261222121500 amendment 5).
+	LoopLimit int `yaml:"loop_limit,omitempty"`
 	// Checkpoints also keeps the run as it was before each model call, so a
 	// new run can start from any of them (ADR-20261224211500).
 	Checkpoints bool `yaml:"checkpoints,omitempty"`

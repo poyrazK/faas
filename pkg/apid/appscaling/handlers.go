@@ -147,5 +147,5 @@ func validateSettings(account state.Account, app state.App, req api.UpdateAppReq
 			return p
 		}
 	}
-	return api.ValidateAppConfig(limits, ram, concurrency)
+	return account.NamePlanOwner(api.ValidateAppConfig(limits, ram, concurrency))
 }

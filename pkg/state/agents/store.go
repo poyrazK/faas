@@ -190,6 +190,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// LoopLimit is after how many repeats a looping run is stopped; 0 never
+	// (ADR-20261222121500 amendment 5).
+	LoopLimit int `json:",omitempty"`
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *api.AgentFanout `json:",omitempty"`
@@ -245,6 +248,8 @@ type Run struct {
 	// continues from the end (ADR-20261224211500).
 	ContinuedFromStep *int
 	Workspace         *Workspace
+	// Caller is the trace that started it through the API, if it had one.
+	Caller *TraceContext
 	// NoResult: it succeeded without a result.json or an output file.
 	NoResult bool
 	GitHub   *GitHubTarget
@@ -347,6 +352,8 @@ type Admission struct {
 	// MissionTask links a run to the mission task claim it works on
 	// (ADR-20261225073835 §5).
 	MissionTask *MissionTaskLink
+	// Caller is the trace context the request that starts the run carried.
+	Caller *TraceContext
 	// Failure links a run to the failure group it explains
 	// (ADR-20261224201600).
 	Failure *FailureLink
@@ -361,6 +368,9 @@ type Admission struct {
 	paidConversation string
 	conversationPaid bool
 }
+
+// TraceContext is a W3C trace context's IDs, in lowercase hex.
+type TraceContext struct{ TraceID, SpanID string }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
 // it finishes. IssuedAt is the issue time of the callback URL the call
@@ -390,8 +400,11 @@ type RunFilter struct {
 	Agent            string
 	State            string
 	TenantID         string
-	Before           *Run
-	Limit            int
+	// ScoreBelow keeps runs with a score under it, of ScoreName when set.
+	ScoreBelow *float64
+	ScoreName  string
+	Before     *Run
+	Limit      int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -587,7 +600,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		Checkpoints: spec.Checkpoints, Memory: memory,
+		Checkpoints: spec.Checkpoints, Memory: memory, LoopLimit: optInt(spec.LoopLimit),
 		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout,
 	})
 	if err != nil {
@@ -1029,6 +1042,11 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
 	}
+	if c := a.Caller; c != nil {
+		if err := s.q.InsertAgentRunCaller(ctx, tx, sqlc.InsertAgentRunCallerParams{RunID: id, AccountID: a.AccountID, TraceID: c.TraceID, SpanID: c.SpanID}); err != nil {
+			return "", fmt.Errorf("link agent run to its caller: %w", err)
+		}
+	}
 	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
 		return "", fmt.Errorf("announce queued run: %w", err)
 	}
@@ -1137,6 +1155,9 @@ func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run,
 	}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Run{}, nil
+	}
+	if f.ScoreBelow != nil {
+		params.ScoreBelow, params.ScoreName = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}, optText(f.ScoreName)
 	}
 	if f.Before != nil {
 		params.BeforeQueuedAt = pgtype.Timestamptz{Time: f.Before.QueuedAt, Valid: true}
@@ -1281,7 +1302,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1330,6 +1351,9 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 	if row.ExitCode.Valid {
 		exit := int(row.ExitCode.Int32)
 		run.ExitCode = &exit
+	}
+	if row.CallerTraceID != "" {
+		run.Caller = &TraceContext{TraceID: row.CallerTraceID, SpanID: row.CallerSpanID}
 	}
 	return run
 }

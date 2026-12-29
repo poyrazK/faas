@@ -634,6 +634,10 @@ const (
 	// notices to one account. They have no minimum gap, so each of several
 	// keys minted together gets its own mail (ADR-20261114120000).
 	CredentialNoticeMailsPerHour = 20
+	// AgentPlanUpgradeMailsPerHour caps the notices of upgrades a plan mandate
+	// let an agent make. They have no minimum gap, so each charge gets its own
+	// mail (ADR-20261225143614).
+	AgentPlanUpgradeMailsPerHour = 20
 	// OrgInvitationMailsPerHour caps the invitation mails one inviter sends;
 	// past it the invitation is still created and its link printed
 	// (ADR-20261129120000).
@@ -5828,6 +5832,15 @@ const (
 	// snapshot again: a clean recapture usually lands within a minute. A
 	// cold boot after it counts, so a snapshot that never comes back shows.
 	PlatformWakeSnapshotGrace = time.Minute
+	// RestoreHookFreeRecaptures is how many restores in a row an app's
+	// after_restore hook may reject before the clean recapture of its
+	// snapshot is held back; one or two rejections can be a passing fault.
+	RestoreHookFreeRecaptures = 2
+	// RestoreHookHoldMin is the first hold. It doubles with each further
+	// rejection up to RestoreHookHoldMax, so an app whose hook always fails
+	// costs a few useless snapshots a day instead of one per visit.
+	RestoreHookHoldMin = 15 * time.Minute
+	RestoreHookHoldMax = 6 * time.Hour
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off
@@ -13988,7 +14001,9 @@ var (
 	// ADR-20261226110000 §5: an account keeps at most
 	// SandboxBrowserRunSchedulesMax schedules of browser runs, and at most
 	// SandboxBrowserRunItemsWaitingMax runs of batches waiting for a place
-	// among its active runs. That also bounds one batch.
+	// among its active runs. That also bounds one batch. Desktop runs'
+	// schedules and batches count toward both (ADR-20261215080439 amendment
+	// 10).
 	SandboxBrowserRunSchedulesMax    = [4]int{0, 2, 20, 100}
 	SandboxBrowserRunItemsWaitingMax = [4]int{0, 50, 500, 2000}
 	// ADR-20261201081510 §4: a browser session started with record: true
@@ -14056,6 +14071,11 @@ var (
 	SandboxDesktopRunFileNameMaxBytes   = 512
 	SandboxDesktopRunFilesRetentionDays = 7
 	SandboxDesktopRunFilesTimeoutSec    = 120
+	// Amendment 9: a run's model is told of at most
+	// SandboxDesktopRunInputFilesMax of the files its desktop starts with. An
+	// MCP call carries at most SandboxDesktopRunInlineFilesMaxBytes of them.
+	SandboxDesktopRunInputFilesMax       = 50
+	SandboxDesktopRunInlineFilesMaxBytes = 1 << 20
 	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
 	SandboxBrowserRecipeInputsMax     = 20
 	SandboxBrowserRecipeInputMaxChars = 2_000
@@ -14426,7 +14446,8 @@ var (
 	// SandboxToolExamplesMax bounds a version's examples, each run at
 	// publish. SandboxToolSchemaMaxBytes bounds an input or output schema,
 	// SandboxToolInputMaxBytes one input and SandboxToolOutputMaxBytes one
-	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
+	// result, at most SandboxExecOutputMaxBytes of every plan with tools.
+	// SandboxToolExampleLogMaxBytes is the stderr a failed example
 	// keeps. A version without a timeout_sec runs for
 	// SandboxToolTimeoutDefaultSec, and one not ready within
 	// SandboxToolPublishSec fails. Its examples must fit in that window:
@@ -14706,6 +14727,15 @@ var (
 	// follow live at once on one apid (ADR-20261222121500), by plan.
 	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}
 
+	// Traces of agents that run outside Gregale (ADR-20261228150000).
+	// AgentTraceSpansPerMonth is how many spans an account may send in a UTC
+	// month: past it the spans of new traces are refused, and traces already
+	// begun are finished. AgentTraceContentMonthMaxBytes is how much recorded
+	// text it may add in that month; past it steps are kept without text.
+	// Traces are kept as long as run outputs (AgentOutputRetentionDays) and
+	// text as long as a run's (AgentRunContentRetentionDays).
+	AgentTraceSpansPerMonth        = [4]int64{0, 50_000, 300_000, 1_000_000}
+	AgentTraceContentMonthMaxBytes = [4]int64{0, 100 << 20, 500 << 20, 2 << 30}
 	// AgentRunContentDayMaxBytes is how much recorded content an account's
 	// runs of the last 24 hours may hold before a further run records none
 	// (ADR-20261222121500 amendment 1), by plan.
@@ -14996,6 +15026,41 @@ const (
 	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
 	AgentRunTimelinePruneBatch = 5_000
+	// Scores of a run (ADR-20261222121500 amendment 7): AgentRunScoresMax of
+	// them, each with a comment of AgentRunScoreCommentMaxBytes and a rater
+	// of AgentRunScoreRaterMaxLen characters. AgentStatsScoresMax bounds the
+	// versions and names agent statistics average.
+	AgentRunScoresMax            = 100
+	AgentRunScoreCommentMaxBytes = 2_000
+	AgentRunScoreRaterMaxLen     = 128
+	AgentStatsScoresMax          = 200
+	// A visitor's score token lasts AgentRunScoreTokenTTLSec unless asked
+	// otherwise and at most AgentRunScoreTokenMaxTTLSec, and a run has at most
+	// AgentRunScoreTokensMax live ones. A token's requests share the pace of
+	// conversation tokens.
+	AgentRunScoreTokenTTLSec    = 24 * 3600
+	AgentRunScoreTokenMaxTTLSec = 30 * 24 * 3600
+	AgentRunScoreTokensMax      = 20
+	// One outside trace holds AgentTraceSpansMax spans. An export is at most
+	// AgentTraceExportMaxBytes, compressed or not, with AgentTraceExportSpansMax
+	// spans, and apid reads AgentTraceExportsActive at a time. Expired traces
+	// are deleted AgentTracePruneBatch at a time.
+	AgentTraceSpansMax       = 5_000
+	AgentTraceExportMaxBytes = 4 << 20
+	AgentTraceExportSpansMax = 5_000
+	AgentTraceExportsActive  = 4
+	AgentTracePruneBatch     = 50
+	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
+	AccountTraceAgentRunsMax = 100
+	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
+	// same tool calls, up to AgentRunLoopCallsMax different ones in a row,
+	// AgentRunLoopRepeatsMin times with the same results. A version's
+	// loop_limit is between that and AgentRunLoopLimitMax. The CHECKs on
+	// agent_versions.loop_limit and agent_run_loops.tool hold the same values.
+	AgentRunLoopRepeatsMin  = 5
+	AgentRunLoopLimitMax    = 100
+	AgentRunLoopCallsMax    = 4
+	AgentRunLoopToolNameMax = 128
 	// AgentRunOutputEventSec is how often a run that writes output records
 	// how much it wrote.
 	AgentRunOutputEventSec = 10
@@ -16636,6 +16701,14 @@ func (p Plan) AgentBudgetDefaultCents() int64 {
 // MaxAgentBudgetCents bounds a budget a key or an organization sets
 // (ADR-20261111114059): $1,000,000 a month, the column CHECK.
 const MaxAgentBudgetCents int64 = 100_000_000
+
+// A plan mandate lets one agent upgrade the plan without asking, for
+// AgentPlanMandateDefaultDays unless the person chooses another lifetime up
+// to AgentPlanMandateMaxDays (ADR-20261225143614 §2).
+const (
+	AgentPlanMandateDefaultDays = 90
+	AgentPlanMandateMaxDays     = 365
+)
 
 // AgentBudgetHoursPerMonth prices committed cost over an average month
 // (8,760 h / 12).

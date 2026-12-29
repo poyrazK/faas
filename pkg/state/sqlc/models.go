@@ -1886,6 +1886,14 @@ type AgentPauseNotification struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentPlanMandate struct {
+	KeyID     pgtype.UUID
+	MaxPlan   string
+	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	CreatedBy pgtype.UUID
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -2238,6 +2246,14 @@ type AgentRunCallback struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+// ADR-20261222121500 amendment 6: the W3C trace context a run was started with. IDs only.
+type AgentRunCaller struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TraceID   string
+	SpanID    string
+}
+
 // ADR-20261227160000 §2: the answer to a waiting call, written once by apid and removed when outboundd takes it.
 type AgentRunCallerAnswer struct {
 	CallID     pgtype.UUID
@@ -2433,6 +2449,18 @@ type AgentRunIssue struct {
 	PullRequestUrl    pgtype.Text
 }
 
+// ADR-20261222121500 amendment 5: tool calls a run kept repeating with the same result, written by outboundd. Names and counts only.
+type AgentRunLoop struct {
+	RunID     pgtype.UUID
+	Tool      string
+	AccountID pgtype.UUID
+	Repeats   int32
+	Calls     int32
+	FirstAt   pgtype.Timestamptz
+	LastAt    pgtype.Timestamptz
+	StoppedAt pgtype.Timestamptz
+}
+
 // ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
 type AgentRunMemory struct {
 	ID          pgtype.UUID
@@ -2507,6 +2535,29 @@ type AgentRunSandboxTaskCall struct {
 	CallID    string
 	Tool      string
 	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261222121500 amendment 7: scores of a run from 0 to 1. Comments are redacted and cleared after the plan's output retention.
+type AgentRunScore struct {
+	RunID     pgtype.UUID
+	Name      string
+	Source    string
+	Rater     string
+	AccountID pgtype.UUID
+	Value     float64
+	Comment   string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type AgentRunScoreToken struct {
+	TokenHash      []byte
+	RunID          pgtype.UUID
+	Name           string
+	Rater          string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
 }
 
 type AgentRunTimeline struct {
@@ -2649,6 +2700,35 @@ type AgentTeamVersion struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+// ADR-20261228150000: one trace of an agent that runs outside Gregale, with the sums of its spans. Kept for the plan's output retention.
+type AgentTrace struct {
+	AccountID    pgtype.UUID
+	TraceID      pgtype.UUID
+	Agent        string
+	Service      string
+	Name         string
+	Conversation string
+	Failed       bool
+	StartedAt    pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	Spans        int32
+	ModelCalls   int32
+	ToolCalls    int32
+	Errors       int32
+	InputTokens  int64
+	OutputTokens int64
+	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentTraceAccount struct {
+	AccountID     pgtype.UUID
+	RecordContent bool
+	UsageMonth    pgtype.Date
+	Spans         int64
+	RefusedSpans  int64
+	ContentBytes  int64
+}
+
 type AgentTraceDestination struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -2678,6 +2758,39 @@ type AgentTraceExport struct {
 	RunID         pgtype.UUID
 	ReadyAt       pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+}
+
+type AgentTraceSpan struct {
+	AccountID    pgtype.UUID
+	TraceID      pgtype.UUID
+	SpanID       string
+	ParentID     string
+	Name         string
+	Kind         string
+	Agent        string
+	Provider     string
+	Model        string
+	Tool         string
+	Failed       bool
+	ErrorType    string
+	StartedAt    pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	InputTokens  int64
+	OutputTokens int64
+	CachedTokens int64
+}
+
+// ADR-20261228150000: what a span read and wrote, redacted, only while the account records content. Kept 7 days.
+type AgentTraceSpanContent struct {
+	AccountID       pgtype.UUID
+	TraceID         pgtype.UUID
+	SpanID          string
+	Input           string
+	InputTruncated  bool
+	Output          string
+	OutputTruncated bool
+	Error           string
+	CreatedAt       pgtype.Timestamptz
 }
 
 type AgentUndoRecord struct {
@@ -2728,6 +2841,8 @@ type AgentVersion struct {
 	Checkpoints      bool
 	Offer            []byte
 	Fanout           []byte
+	// ADR-20261222121500 amendment 5: repeats after which a looping run's model calls are refused; null never stops one.
+	LoopLimit pgtype.Int4
 }
 
 type AgentWebhookReceipt struct {
@@ -23038,6 +23153,7 @@ type SandboxBrowserRunBatch struct {
 	NextAt       pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	CancelledAt  pgtype.Timestamptz
+	Kind         string
 }
 
 // ADR-20261226110000 one browser run of a batch; its result is on the run.
@@ -23067,6 +23183,7 @@ type SandboxBrowserRunSchedule struct {
 	LastError    string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Kind         string
 }
 
 type SandboxCachePolicy struct {
@@ -23211,6 +23328,7 @@ type SandboxDesktopRun struct {
 	FilesLeftOut     int32
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
+	InputFiles       []byte
 }
 
 type SandboxDesktopRunStep struct {

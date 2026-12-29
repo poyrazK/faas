@@ -64,3 +64,46 @@ func TestAgentRunTools(t *testing.T) {
 		t.Errorf("a refused call sent a request: %q", seen[len(want):])
 	}
 }
+
+// Outside traces are read like runs, and a score is written only when writes
+// are on.
+func TestAgentTraceAndScoreTools(t *testing.T) {
+	var seen []string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v1/agent-") {
+			http.NotFound(w, r)
+			return
+		}
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"id":"t1","name":"accuracy"}`))
+	}))
+	t.Cleanup(backend.Close)
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true}, "2026-07-28")
+	callTool(t, ctx, cs, listAgentTracesTool, map[string]any{"agent": "bot", "failed": true}, false)
+	callTool(t, ctx, cs, listAgentTracesTool, map[string]any{"stats": true, "days": 30}, false)
+	callTool(t, ctx, cs, getAgentTraceTool, map[string]any{"trace": "t1"}, false)
+	callTool(t, ctx, cs, getAgentTraceTool, map[string]any{"trace": "t1", "content_span": "s1"}, false)
+	callTool(t, ctx, cs, scoreAgentRunTool, map[string]any{"run": "run-1", "value": 0.5, "name": "accuracy"}, false)
+	want := []string{"GET /v1/agent-traces?agent=bot&failed=true", "GET /v1/agent-trace-stats?days=30", "GET /v1/agent-traces/t1", "GET /v1/agent-traces/t1/spans/s1/content", "PUT /v1/agent-runs/run-1/scores/accuracy"}
+	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests = %q, want %q", seen, want)
+	}
+	callTool(t, ctx, cs, scoreAgentRunTool, map[string]any{"run": "run-1", "value": 1.5}, true)
+	callTool(t, ctx, cs, getAgentTraceTool, map[string]any{"trace": "../apps"}, true)
+	callTool(t, ctx, cs, listAgentTracesTool, map[string]any{"days": 91}, true)
+	if len(seen) != len(want) {
+		t.Errorf("a refused call sent a request: %q", seen[len(want):])
+	}
+
+	readOnly, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken}, "2026-07-28")
+	tools, err := readOnly.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == scoreAgentRunTool {
+			t.Error("a read-only server offers to score runs")
+		}
+	}
+}

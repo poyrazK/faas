@@ -46771,6 +46771,50 @@ func (q *Queries) LatchStoredWorkflowFailurePause(ctx context.Context, db DBTX, 
 	return err
 }
 
+const latestBaseImageProducer = `-- name: LatestBaseImageProducer :one
+SELECT id, storage_key, parent_producer_id, input_snapshot, input_hash, published_at FROM base_image_producers
+WHERE storage_key=$1 AND input_snapshot->>'source_reference'=$2::text
+ AND input_snapshot->>'guest_init_digest'=$3::text
+ORDER BY published_at DESC,id DESC LIMIT 1
+`
+
+type LatestBaseImageProducerParams struct {
+	StorageKey      string
+	SourceReference string
+	GuestInitDigest string
+}
+
+func (q *Queries) LatestBaseImageProducer(ctx context.Context, db DBTX, arg LatestBaseImageProducerParams) (BaseImageProducer, error) {
+	row := db.QueryRow(ctx, latestBaseImageProducer, arg.StorageKey, arg.SourceReference, arg.GuestInitDigest)
+	var i BaseImageProducer
+	err := row.Scan(
+		&i.ID,
+		&i.StorageKey,
+		&i.ParentProducerID,
+		&i.InputSnapshot,
+		&i.InputHash,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
+const latestBaseImageScanID = `-- name: LatestBaseImageScanID :one
+SELECT id FROM base_image_scans WHERE base_producer_id=$1::uuid AND storage_key=$2::text
+ORDER BY scanned_at DESC,id DESC LIMIT 1
+`
+
+type LatestBaseImageScanIDParams struct {
+	BaseProducerID pgtype.UUID
+	StorageKey     string
+}
+
+func (q *Queries) LatestBaseImageScanID(ctx context.Context, db DBTX, arg LatestBaseImageScanIDParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, latestBaseImageScanID, arg.BaseProducerID, arg.StorageKey)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const latestDefaultDeploymentPromotionAttempt = `-- name: LatestDefaultDeploymentPromotionAttempt :one
 SELECT attempt_id FROM deployment_promotion_receipts
 WHERE deployment_id = $1::text::uuid

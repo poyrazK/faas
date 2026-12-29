@@ -190,3 +190,24 @@ imaged's "image preparation timing" log):
 - **Kind separates layers.** The same digest makes a different layer as a source build, a registry app image or a companion, so the kinds never share records.
 
 **Integrity.** As before: the republished bytes are checked against the record, published and signed like a build; the secret scan and the deploy scan run on the published layer.
+
+## Amendment 4 (2026-12-29): a retry publishes the layer it already signed
+
+**Context.** signd signs a storage key once (ADR-20261109170000). An image preparation can be retried after its layer was signed: on 2026-12-24 (bhs-3) and 2026-12-29 (bhs-2), another node had changed the runner base while the layer was being built. The base staging was only joined after the signature, so the retry found this deployment's own record, treated it as a mismatch and built the layer again. `mkfs.ext4` never writes the same bytes twice, signd refused the new digest, and the deployment failed for good.
+
+**Decision.**
+
+1. **The base settles before the signature.** `rootfs.BuildInput.BeforeSign` runs after the layer is published and before it is signed. The source-build path joins its base staging there. A stale runner base, or an upstream base that cannot be staged, now leaves the key unsigned, so the retry or the full-rootfs fallback signs it as a first build. A reused or patched layer waits the same way.
+2. **A retry resumes its own layer.** Each layer is also recorded under a key of its own deployment: its storage key and the same inputs, without the imaged build and the guest-init. A retry looks there first and republishes those bytes, also from a newer imaged. signd accepts a repeated request with the same digest. If the manifest changed in between, imaged does not patch: patched bytes would be a second signature for the key.
+   - Signed source builds get this key too. They still never reuse another deployment's layer.
+   - Function layers get it with the guest-init and runner in the key, because the layer must match the runtime release it is pinned to.
+3. **The record outlives an interrupted attempt.** A layer held before its signature, or a cancelled attempt, says nothing about the recorded bytes, so the record stays.
+4. **An outage during a resume waits; it does not build.** When storage or signd fails while a deployment's own layer is published again, a build could only be refused. The preparation is left for the recovery loop instead, on the same terms as a stale runtime base: every 30 seconds, for at most 30 minutes, then the deployment fails. Two answers are final. If signd refuses the layer (`PermissionDenied`), the deployment fails at once with that reason. If the local copy no longer holds the recorded bytes, the layer is built. This applies to source builds, functions, registry images and companions.
+
+**Integrity.** signd's rule is unchanged. A resumed layer is checked against its record like any other reuse, and the signature covers the digest storage received.
+
+**Metric.** `imaged_app_layer_reuse_total{outcome="resumed"}`.
+
+**Index size.** A source build now writes two records, so the index's 4,096 layer records hold about half as many deployments.
+
+**Not covered.** An imaged stopped during the signature call itself, before it could record the layer. A function retried by a new release. Registry images and companions retried by a new release: they resume through their reuse key, which includes the imaged build. Sandbox templates and full-rootfs images, which have no record.

@@ -7,7 +7,11 @@ import type { HostedAgentRunFanoutCandidate } from './HostedAgentRunFanoutCandid
  * The candidates of a run that tries its task several times, and which one won.
  */
 export type HostedAgentRunFanout = {
-  pick: 'cheapest' | 'first' | 'judge';
+  pick: 'cheapest' | 'first' | 'escalate' | 'judge';
+  /**
+   * How many candidates it may run. Under `escalate`, `candidates` lists only those that were started.
+   */
+  count?: number;
   /**
    * Model spend cap for all the runs together.
    */

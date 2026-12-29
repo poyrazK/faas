@@ -526,7 +526,7 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 				return err
 			}
 		}
-		if err := s.explainBudgetStop(ctx, tx, runID, &f); err != nil {
+		if err := s.explainGatewayStop(ctx, tx, runID, &f); err != nil {
 			return err
 		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),

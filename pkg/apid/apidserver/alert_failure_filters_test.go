@@ -62,6 +62,18 @@ func (f failureFilterLookups) ListAgentRunFailures(context.Context, string, stri
 	return nil, errors.ErrUnsupported
 }
 
+func (f failureFilterLookups) CountAgentRunLoops(context.Context, string, string, string, time.Time, time.Time) (int64, error) {
+	return 0, errors.ErrUnsupported
+}
+
+func (f failureFilterLookups) ListAgentRunLoops(context.Context, string, string, string, time.Time, time.Time, int) ([]state.LoopingAgentRun, error) {
+	return nil, errors.ErrUnsupported
+}
+
+func (f failureFilterLookups) AgentRunSpend(context.Context, string, string, string, time.Time, time.Time, int) (state.AgentRunSpend, error) {
+	return state.AgentRunSpend{}, errors.ErrUnsupported
+}
+
 func (f failureFilterLookups) ListAgentSchedules(context.Context, state.AgentScheduleFilter) ([]state.AgentSchedule, error) {
 	return nil, errors.ErrUnsupported
 }
@@ -116,6 +128,8 @@ func TestValidateAlertFailureFilter(t *testing.T) {
 		{"missed runs of another app's cron", func() state.AlertRule { r := missedRule; r.AppID, r.CronID = "app-2", cron; return r }, 400, false},
 		{"missed runs without an app", func() state.AlertRule { r := missedRule; r.AppID, r.CronID = "", cron; return r }, 400, false},
 		{"failures of the app's agent", agentRule(state.AlertMetricAgentRunFailures, "triage"), 0, false},
+		{"loops of the app's agent", agentRule(state.AlertMetricAgentRunLoops, "triage"), 0, false},
+		{"spend of an agent no app declares", agentRule(state.AlertMetricAgentRunSpend, "from-api"), 0, false},
 		{"failures of an agent no app declares", agentRule(state.AlertMetricAgentRunFailures, "from-api"), 0, false},
 		{"missed runs of the app's agent", agentRule(state.AlertMetricAgentMissedRuns, "triage"), 0, false},
 		{"missed runs of an agent no app declares", agentRule(state.AlertMetricAgentMissedRuns, "from-api"), 400, false},

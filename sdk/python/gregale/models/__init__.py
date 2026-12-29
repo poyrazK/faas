@@ -44,6 +44,8 @@ from .account_response_status import AccountResponseStatus
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_agent_run import AccountTraceAgentRun
+from .account_trace_agent_run_relation import AccountTraceAgentRunRelation
 from .account_trace_invocation import AccountTraceInvocation
 from .account_trace_lookup_error import AccountTraceLookupError
 from .account_trace_lookup_response import AccountTraceLookupResponse
@@ -109,6 +111,12 @@ from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
+from .agent_plan_mandate_request import AgentPlanMandateRequest
+from .agent_plan_mandate_request_max_plan import AgentPlanMandateRequestMaxPlan
+from .agent_plan_mandate_response import AgentPlanMandateResponse
+from .agent_plan_mandate_response_max_plan import AgentPlanMandateResponseMaxPlan
+from .agent_plan_upgrade_request import AgentPlanUpgradeRequest
+from .agent_plan_upgrade_request_plan import AgentPlanUpgradeRequestPlan
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -3642,6 +3650,9 @@ from .plan_managed_provision import PlanManagedProvision
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
+from .plan_upgrade import PlanUpgrade
+from .plan_upgrade_currency import PlanUpgradeCurrency
+from .plan_upgrade_plan import PlanUpgradePlan
 from .plan_workload import PlanWorkload
 from .plan_workload_access import PlanWorkloadAccess
 from .plan_workload_action import PlanWorkloadAction
@@ -5815,6 +5826,8 @@ __all__ = (
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
+    "AccountTraceAgentRun",
+    "AccountTraceAgentRunRelation",
     "AccountTraceInvocation",
     "AccountTraceLookupError",
     "AccountTraceLookupResponse",
@@ -5880,6 +5893,12 @@ __all__ = (
     "AgentHumanInputState",
     "AgentLimitValue",
     "AgentMCPOAuthBinding",
+    "AgentPlanMandateRequest",
+    "AgentPlanMandateRequestMaxPlan",
+    "AgentPlanMandateResponse",
+    "AgentPlanMandateResponseMaxPlan",
+    "AgentPlanUpgradeRequest",
+    "AgentPlanUpgradeRequestPlan",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -9223,6 +9242,9 @@ __all__ = (
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
+    "PlanUpgrade",
+    "PlanUpgradeCurrency",
+    "PlanUpgradePlan",
     "PlanWorkload",
     "PlanWorkloadAccess",
     "PlanWorkloadAction",

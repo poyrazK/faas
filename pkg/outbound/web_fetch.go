@@ -30,6 +30,9 @@ import (
 type WebFetch struct {
 	// On is FAAS_OUTBOUND_AGENT_WEB_FETCH. Off, the tool is never listed.
 	On bool
+	// OwnHost reports whether a host is one of the account's own apps, whose
+	// requests join the run's trace. Nil, none is.
+	OwnHost func(ctx context.Context, accountID, host string) (bool, error)
 	// Dial overrides the guarded public dialer, for tests only.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
@@ -74,7 +77,7 @@ func (w *WebFetch) InputSchema() map[string]any {
 
 // Call fetches the URL. Everything that is about the page or its address is
 // a result the agent reads (isError), never a gateway fault.
-func (w *WebFetch) Call(ctx context.Context, _ AgentRunIdentity, raw json.RawMessage) (string, bool, error) {
+func (w *WebFetch) Call(ctx context.Context, run AgentRunIdentity, raw json.RawMessage) (string, bool, error) {
 	var args struct {
 		URL string `json:"url"`
 	}
@@ -89,7 +92,9 @@ func (w *WebFetch) Call(ctx context.Context, _ AgentRunIdentity, raw json.RawMes
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.AgentWebFetchTimeoutSec*time.Second)
 	defer cancel()
-	resp, err := w.client().Do(webFetchRequest(ctx, target))
+	req := webFetchRequest(ctx, target)
+	w.trace(req, run)
+	resp, err := w.client(run).Do(req)
 	if err != nil {
 		return "web_fetch: " + webFetchFailure(err), true, nil
 	}
@@ -104,7 +109,21 @@ func webFetchRequest(ctx context.Context, target *url.URL) *http.Request {
 	return req
 }
 
-func (w *WebFetch) client() *http.Client {
+// trace puts a request to the account's own app in the run's trace. Every
+// other request leaves without it, redirects included.
+func (w *WebFetch) trace(req *http.Request, run AgentRunIdentity) {
+	req.Header.Del(traceparentHeader)
+	if w.OwnHost == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), runEventTimeout)
+	defer cancel()
+	if own, err := w.OwnHost(ctx, run.AccountID, req.URL.Hostname()); err == nil && own {
+		setRunTrace(req.Context(), req.Header, run)
+	}
+}
+
+func (w *WebFetch) client(run AgentRunIdentity) *http.Client {
 	dial := w.Dial
 	if dial == nil {
 		dial = webFetchDialer()
@@ -120,6 +139,7 @@ func (w *WebFetch) client() *http.Client {
 			if _, why := webFetchURL(req.URL.String()); why != "" {
 				return errors.New("a redirect " + why)
 			}
+			w.trace(req, run)
 			return nil
 		},
 	}

@@ -279,7 +279,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261229110000200_agent_mission_teams.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261229194746200_agent_mission_teams.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
@@ -309,6 +309,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
 		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
 		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
+		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -362,6 +365,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
 	"20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+	"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
 	// ADR-20261227160000.
 	"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
 	// ADR-20261228090000.
@@ -723,6 +727,46 @@ func TestRunStateConstraints(t *testing.T) {
 	} {
 		if _, err := pool.Exec(ctx, sql, run.ID); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a trace leads to the run it belongs to
+// and to the runs its requests started, in its own account only.
+func TestRunsOfTrace(t *testing.T) {
+	s := agents.New(open(t))
+	ctx := context.Background()
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	caller := &agents.TraceContext{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	started, plain := admit(t, s, agents.Admission{Caller: caller}), admit(t, s, agents.Admission{})
+	if started.Caller == nil || *started.Caller != *caller || plain.Caller != nil {
+		t.Fatalf("callers %+v and %+v", started.Caller, plain.Caller)
+	}
+	for _, tc := range []struct {
+		name, account, trace string
+		want                 string
+		started              bool
+	}{
+		{"the caller's trace", account, caller.TraceID, started.ID, true},
+		{"the run's own trace", account, strings.ReplaceAll(plain.ID, "-", ""), plain.ID, false},
+		{"another account, caller", other, caller.TraceID, "", false},
+		{"another account, own", other, strings.ReplaceAll(plain.ID, "-", ""), "", false},
+		{"an unknown trace", account, "0af7651916cd43dd8448eb211c80319c", "", false},
+	} {
+		runs, err := s.RunsOfTrace(ctx, tc.account, tc.trace, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.want == "" {
+			if len(runs) != 0 {
+				t.Errorf("%s: found %+v", tc.name, runs)
+			}
+			continue
+		}
+		if len(runs) != 1 || runs[0].ID != tc.want || runs[0].Started != tc.started || runs[0].Agent != "triage" || runs[0].State != agents.StateQueued {
+			t.Errorf("%s: %+v", tc.name, runs)
 		}
 	}
 }

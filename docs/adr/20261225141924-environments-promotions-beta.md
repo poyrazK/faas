@@ -1,7 +1,9 @@
 # ADR-20261225141924: Environments and promotions join beta
 
-- **Status:** proposed (owner decision 2026-12-25 on the scope; accepted once
-  `TestEnvironmentPromotion` passes on production)
+- **Status:** accepted 2026-12-29 (owner decision 2026-12-25 on the scope;
+  `TestEnvironmentPromotion` passed on production on the owner's account with a
+  database on rc.423 and on the Hobby fixture on rc.425; `environment_promotions`
+  is on for Hobby, Pro and Scale since 2026-12-29)
 - **Date:** 2026-12-25
 - **Amends:** the tier of `environments` and `environment-promotions`
   (ADR-20261023115741)
@@ -49,8 +51,8 @@ journeys run, has every capability on and hides such gaps.
 6. **An operator turns promotions on.** Production stores a flag row for
    `environment_promotions` with `default: false` and one allowed account, and a
    stored row wins over the tier. After the release and the journey, an
-   operator sets `default` to true. `environments` is already on for Hobby, Pro
-   and Scale.
+   operator adds the rule `environments` already has: on for Hobby, Pro and
+   Scale.
 
 ## Consequences
 

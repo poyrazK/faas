@@ -17,7 +17,7 @@ func TestSandboxRequestRules(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &sandboxJourney{tg: tg, label: tg.slug("sbxrr")}
-	j.key = tg.scopedKey(t, "sandbox-request-rules", "sandboxes:write")
+	j.key = tg.scopedKey(t, "sbx-request-rules", "sandboxes:write")
 	s := newStory(t)
 	s.check("rules_hold_for_every_program_and_change_live", j.requestRules)
 }
