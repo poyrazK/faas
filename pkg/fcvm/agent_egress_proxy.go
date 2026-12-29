@@ -29,6 +29,10 @@ type AgentEgressProxy interface {
 // it, so it is short; the proxy is one tunnel hop away.
 const agentEgressProxyTimeout = 5 * time.Second
 
+// agentEgressProxyRetryEvery is how often a registration is tried again
+// while the proxy restarts, within agentEgressProxyTimeout.
+const agentEgressProxyRetryEvery = 200 * time.Millisecond
+
 // agentEgressRegistration is what the proxy holds for one address.
 type agentEgressRegistration struct {
 	instance  string
@@ -58,18 +62,36 @@ func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, inst
 		}
 		return nil
 	}
+	reg := agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream, broker: broker, egress: egress}
+	// A release restarts the proxy, or hands it to its next generation:
+	// a boot in that moment waits for it instead of failing.
+	ctx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
+	defer cancel()
+	for {
+		err := m.registerAgentEgressOnce(ctx, addr, reg)
+		if err == nil || !agentproxy.Restarting(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(agentEgressProxyRetryEvery):
+		}
+	}
+}
+
+// registerAgentEgressOnce makes one registration call and keeps reg for
+// renewals once the proxy holds it.
+func (m *Manager) registerAgentEgressOnce(ctx context.Context, addr netip.Addr, reg agentEgressRegistration) error {
+	s := &m.agentEgress
 	s.regMu.Lock()
 	defer s.regMu.Unlock()
-	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream, broker, egress)
-	cancel()
-	if err != nil {
+	if err := s.cfg.Proxy.Register(ctx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker, reg.egress); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	if s.addrs[addr] == instance {
-		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream,
-			broker: broker, egress: egress}
+	if s.addrs[addr] == reg.instance {
+		s.registered[addr] = reg
 	}
 	m.mu.Unlock()
 	return nil
