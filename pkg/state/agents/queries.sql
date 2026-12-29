@@ -6127,6 +6127,21 @@ INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.arg(path)::text, sqlc.arg(mode)::integer)
 RETURNING id::text AS id;
 
+-- name: InsertSandboxVolumeEdit :one
+-- A change without bytes, agentd's at once. sha256 is that of no bytes: a
+-- pending row names one.
+INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode, operation, to_path, recursive, state, sha256)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.arg(path)::text, sqlc.arg(mode)::integer,
+  sqlc.arg(operation)::text, sqlc.arg(to_path)::text, sqlc.arg(recursive)::boolean, 'pending', encode(sha256(''::bytea), 'hex'))
+RETURNING id::text AS id;
+
+-- name: PlaceSandboxVolumeUploads :execrows
+-- The nodes that may write the claim (ADR-20261117190000 amendment 3), while
+-- it is still version_id's.
+UPDATE sandbox_volume_uploads u SET writer_node_ids=sqlc.arg(node_ids)::text[], updated_at=now()
+ WHERE u.id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND u.state='pending' AND u.claimed_until > now()
+   AND u.tried_version_ids[cardinality(u.tried_version_ids)]=sqlc.arg(version_id)::text::uuid;
+
 -- name: ReceivedSandboxVolumeUpload :execrows
 -- apid stored the upload's bytes.
 UPDATE sandbox_volume_uploads SET state='pending', size_bytes=sqlc.arg(size_bytes)::bigint, sha256=sqlc.arg(sha256)::text, updated_at=now()
@@ -6147,7 +6162,7 @@ SELECT (NOT EXISTS (SELECT 1 FROM ended))::boolean AS received
 DELETE FROM sandbox_volume_uploads WHERE id=sqlc.arg(id)::text::uuid AND state <> 'pending';
 
 -- name: GetSandboxVolumeUpload :one
-SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.path, u.mode, u.size_bytes, u.sha256, u.state,
+SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.state,
   coalesce(u.version_id::text, '')::text AS version_id, u.error, u.created_at, u.updated_at
  FROM sandbox_volume_uploads u
  WHERE u.id=sqlc.arg(id)::text::uuid AND u.volume_id=sqlc.arg(volume_id)::text::uuid AND u.account_id=sqlc.arg(account_id)::text::uuid;
@@ -6182,9 +6197,9 @@ WITH next AS (
      FROM sandbox_volume_uploads o WHERE o.volume_id=sqlc.arg(volume_id)::text::uuid AND o.state='pending' ORDER BY o.seq LIMIT 1)
 )
 UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision), retry_at=NULL,
-  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, sqlc.arg(version_id)::text::uuid), updated_at=now()
+  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, sqlc.arg(version_id)::text::uuid), writer_node_ids='{}', updated_at=now()
  FROM next WHERE u.id=next.id AND next.bytes <= sqlc.arg(max_bytes)::bigint
-RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq;
+RETURNING u.id::text AS id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq;
 
 -- name: RecordSandboxVolumeUploadVersion :execrows
 -- The version the uploads were written into, taken from base, is the

@@ -145,6 +145,13 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/uploads/00000000-0000-4000-8000-0000000000fe", true},
 		{reader, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/rollback", false},
 		{reader, http.MethodPut, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", false},
+		{writer, http.MethodDelete, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", true},
+		{writer, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:move", true},
+		{writer, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:mkdir", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:diff", true},
+		{reader, http.MethodDelete, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", false},
+		{reader, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:move", false},
+		{reader, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:mkdir", false},
 	} {
 		r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + tc.key})
 		refused := r.Code == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body.String()), "scope")

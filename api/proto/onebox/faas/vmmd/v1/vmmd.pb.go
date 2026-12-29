@@ -19135,14 +19135,21 @@ func (x *WriteSandboxVolumeFilesRequest) GetFiles() []*SandboxVolumeFile {
 }
 
 // SandboxVolumeFile is an uploaded file, whose bytes the shared store holds
-// under its upload ID.
+// under its upload ID, or another change to the volume's files.
 type SandboxVolumeFile struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UploadId      string                 `protobuf:"bytes,1,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Mode          uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
-	SizeBytes     int64                  `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	Sha256        string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	UploadId  string                 `protobuf:"bytes,1,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Mode      uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	SizeBytes int64                  `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	Sha256    string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// operation is upload (also when empty), delete, move or mkdir. Only an
+	// upload has bytes.
+	Operation string `protobuf:"bytes,6,opt,name=operation,proto3" json:"operation,omitempty"`
+	// to_path is where a move takes path.
+	ToPath string `protobuf:"bytes,7,opt,name=to_path,json=toPath,proto3" json:"to_path,omitempty"`
+	// recursive lets a delete take a directory with what is in it.
+	Recursive     bool `protobuf:"varint,8,opt,name=recursive,proto3" json:"recursive,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19210,6 +19217,27 @@ func (x *SandboxVolumeFile) GetSha256() string {
 		return x.Sha256
 	}
 	return ""
+}
+
+func (x *SandboxVolumeFile) GetOperation() string {
+	if x != nil {
+		return x.Operation
+	}
+	return ""
+}
+
+func (x *SandboxVolumeFile) GetToPath() string {
+	if x != nil {
+		return x.ToPath
+	}
+	return ""
+}
+
+func (x *SandboxVolumeFile) GetRecursive() bool {
+	if x != nil {
+		return x.Recursive
+	}
+	return false
 }
 
 type WriteSandboxVolumeFilesResponse struct {
@@ -30754,14 +30782,17 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"version_id\x18\x04 \x01(\tR\tversionId\x12\x17\n" +
 	"\asize_gb\x18\x05 \x01(\x05R\x06sizeGb\x12<\n" +
-	"\x05files\x18\x06 \x03(\v2&.onebox.faas.vmmd.v1.SandboxVolumeFileR\x05files\"\x8f\x01\n" +
+	"\x05files\x18\x06 \x03(\v2&.onebox.faas.vmmd.v1.SandboxVolumeFileR\x05files\"\xe4\x01\n" +
 	"\x11SandboxVolumeFile\x12\x1b\n" +
 	"\tupload_id\x18\x01 \x01(\tR\buploadId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
 	"\x04mode\x18\x03 \x01(\rR\x04mode\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x04 \x01(\x03R\tsizeBytes\x12\x16\n" +
-	"\x06sha256\x18\x05 \x01(\tR\x06sha256\"\xeb\x01\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1c\n" +
+	"\toperation\x18\x06 \x01(\tR\toperation\x12\x17\n" +
+	"\ato_path\x18\a \x01(\tR\x06toPath\x12\x1c\n" +
+	"\trecursive\x18\b \x01(\bR\trecursive\"\xeb\x01\n" +
 	"\x1fWriteSandboxVolumeFilesResponse\x12\x16\n" +
 	"\x06stored\x18\x01 \x01(\bR\x06stored\x12\x1d\n" +
 	"\n" +

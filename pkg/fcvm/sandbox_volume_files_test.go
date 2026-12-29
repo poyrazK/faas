@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ext4read"
 	"github.com/onebox-faas/faas/pkg/guestdisk"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -313,5 +316,67 @@ func TestWriteFilesToAnUnreadablePath(t *testing.T) {
 		if err := v.Remove(w.AccountID, scratch); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// adr: 20261228053000 amendment 1 — uploads, moves, deletes and directories of
+// one version happen in order; one that cannot be made fails alone and says
+// why.
+func TestChangeVolumeFiles(t *testing.T) {
+	ctx := context.Background()
+	v := fileVolumes(t)
+	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, refused, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/a", []byte("a")), upload("x", "/dir/sub/x", []byte("x")),
+		upload("y", "/old/y", []byte("y")), upload("s", "/same", []byte("1")))); err != nil || len(refused) != 0 {
+		t.Fatal(refused, err)
+	}
+	remove := func(id, p string, recursive bool) SandboxVolumeFile {
+		return SandboxVolumeFile{UploadID: id, Operation: api.SandboxVolumeDeleteFile, Path: p, Recursive: recursive}
+	}
+	move := func(id, from, to string) SandboxVolumeFile {
+		return SandboxVolumeFile{UploadID: id, Operation: api.SandboxVolumeMoveFile, Path: from, ToPath: to}
+	}
+	mkdir := func(id, p string) SandboxVolumeFile {
+		return SandboxVolumeFile{UploadID: id, Operation: api.SandboxVolumeMakeDirectory, Path: p}
+	}
+	_, refused, err := v.WriteFiles(ctx, store, volumeWrite("v1", "v2",
+		move("1", "/a", "/new/b"), upload("2", "/a", []byte("a2")), // the name is free again
+		remove("3", "/old", false), remove("4", "/old", true), mkdir("5", "/old"),
+		move("6", "/dir/sub", "/dir/renamed"), move("7", "/dir/renamed", "/top"), move("8", "/none", "/n"), move("9", "/a", "/new/b"),
+		remove("10", "/none", true), mkdir("11", "/a/b"), upload("12", "/same", []byte("2"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"3": volumeFileNotEmpty, "7": volumeFileMoveDir, "8": volumeFileMissing, "9": volumeFileExists, "10": volumeFileMissing, "11": volumeFileParent}
+	if !maps.Equal(refused, want) {
+		t.Fatalf("refused = %v, want %v", refused, want)
+	}
+	noEditLeft(t, v)
+	fs := readVersion(t, store, "v2")
+	for p, data := range map[string]string{"/new/b": "a", "/a": "a2", "/dir/renamed/x": "x"} {
+		if got := versionFile(t, fs, p); string(got) != data {
+			t.Errorf("%s = %q, want %q", p, got, data)
+		}
+	}
+	if left, _, err := fs.Entries(ctx, "/old", "", 10); err != nil || len(left) != 0 {
+		t.Errorf("/old = %v, %v", left, err)
+	}
+	// What a comparison of the two says, one byte rewritten in place among it.
+	var changes []string
+	whole, err := ext4read.Diff(ctx, readVersion(t, store, "v1"), fs, "/", 1000, time.Now().Add(time.Minute), func(c ext4read.Change) bool {
+		changes = append(changes, c.Path)
+		return true
+	})
+	if want := []string{"/a", "/dir/renamed", "/dir/sub", "/new", "/old/y", "/same"}; err != nil || !whole || !slices.Equal(changes, want) {
+		t.Errorf("changes = %v, %v, %v; want %v", changes, whole, err, want)
+	}
+
+	// All refused: no version.
+	b, refused, err := v.WriteFiles(ctx, store, volumeWrite("v2", "v3", remove("1", "/none", false)))
+	if err != nil || len(refused) != 1 || b.Manifest.ID != "" {
+		t.Fatalf("nothing to change = %+v, %v, %v", b, refused, err)
 	}
 }

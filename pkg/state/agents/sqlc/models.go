@@ -3097,6 +3097,10 @@ type SandboxVolumeUpload struct {
 	RetryAt         pgtype.Timestamptz
 	VersionID       pgtype.UUID
 	TriedVersionIds []pgtype.UUID
+	Operation       string
+	ToPath          string
+	Recursive       bool
+	WriterNodeIds   []string
 	Error           string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz

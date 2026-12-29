@@ -63,6 +63,8 @@ type fakeSandboxSchedd struct {
 	// volumeAnswer; without one no node takes them.
 	volumeWrites []*scheddpb.WriteSandboxVolumeFilesRequest
 	volumeAnswer func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse
+	// volumePlaceless is a schedd without PlaceSandboxVolumeWrite.
+	volumePlaceless bool
 }
 
 // sendNamedVersions reports a version of each named volume the session
