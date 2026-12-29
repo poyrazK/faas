@@ -2808,7 +2808,8 @@ CREATE TABLE agent_conversations (
  version_fixed boolean NOT NULL DEFAULT false,
  customer_started boolean NOT NULL DEFAULT false,
  customer_files_id uuid,
- offer_revision integer
+ offer_revision integer,
+ ai_budget_millicents bigint
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2817,7 +2818,19 @@ CREATE TABLE agent_conversation_tokens (
  allowed_origins text[] NOT NULL,
  messages_left integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ files boolean NOT NULL DEFAULT false
+);
+CREATE TABLE agent_conversation_files (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ conversation_id uuid NOT NULL,
+ message_seq bigint,
+ name text NOT NULL,
+ bytes bigint NOT NULL,
+ sha256 text,
+ object_key text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_run_fanouts (
  run_id uuid PRIMARY KEY,

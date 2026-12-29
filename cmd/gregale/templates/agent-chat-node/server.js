@@ -8,7 +8,8 @@
 // The page then talks to Gregale itself: this server sees no message.
 //
 // Settings: CHAT_API_KEY, DEMO_PASSWORD, AGENT (default "support"),
-// PUBLIC_URL when the page's address is not the one requests arrive with.
+// CHAT_FILES=1 to let visitors send files, CONVERSATION_BUDGET_USD to limit
+// what the model calls of one conversation cost, PUBLIC_URL when the page's address is not the one requests arrive with.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -21,7 +22,7 @@ const cookieSeconds = 30 * 24 * 3600; // a conversation lives 30 days after its 
 const cookieName = "agent_chat";
 
 const file = (name, type) => ({ type, body: readFileSync(new URL(`./public/${name}`, import.meta.url)) });
-const files = {
+const pages = {
   "/": file("index.html", "text/html; charset=utf-8"),
   "/chat.css": file("chat.css", "text/css; charset=utf-8"),
   "/page.js": file("page.js", "text/javascript; charset=utf-8"),
@@ -45,7 +46,7 @@ export function visitorOf(req, { password }) {
   return cut > 0 && same(text.slice(cut + 1), password) ? text.slice(0, cut) : null;
 }
 
-export function createApp({ gregale, password, agent = "support", publicURL = "", log = console }) {
+export function createApp({ gregale, password, agent = "support", publicURL = "", files = false, budgetUSD = 0, log = console }) {
   const publicOrigin = publicURL && new URL(publicURL).origin;
 
   // The cookie holds the conversation's ID, signed for this visitor, so
@@ -75,7 +76,7 @@ export function createApp({ gregale, password, agent = "support", publicURL = ""
   const json = (res, status, body, headers) => send(res, status, "application/json", JSON.stringify(body), headers);
 
   async function access(req, visitor, origin) {
-    const token = (id) => gregale.createToken(id, { origin, maxMessages: tokenMessages, ttlSeconds: tokenSeconds });
+    const token = (id) => gregale.createToken(id, { origin, maxMessages: tokenMessages, ttlSeconds: tokenSeconds, files });
     let id = conversationOf(req, visitor);
     if (id && req.url === "/chat/new") {
       // A conversation that is gone already is what the visitor wants.
@@ -89,7 +90,7 @@ export function createApp({ gregale, password, agent = "support", publicURL = ""
         if (err.status !== 404) throw err; // expired or deleted: start another
       }
     }
-    id = await gregale.startConversation(agent);
+    id = await gregale.startConversation(agent, budgetUSD);
     return { id, token: await token(id) };
   }
 
@@ -97,7 +98,7 @@ export function createApp({ gregale, password, agent = "support", publicURL = ""
     if (req.method === "GET" && req.url === "/healthz") return send(res, 200, "text/plain", "ok");
     const visitor = visitorOf(req, { password });
     if (!visitor) return send(res, 401, "text/plain", "Sign in", { "www-authenticate": 'Basic realm="chat", charset="UTF-8"' });
-    const page = req.method === "GET" && Object.hasOwn(files, req.url) && files[req.url];
+    const page = req.method === "GET" && Object.hasOwn(pages, req.url) && pages[req.url];
     if (page) return send(res, 200, page.type, page.body);
     if (req.method !== "POST" || !["/chat/token", "/chat/new"].includes(req.url)) return send(res, 404, "text/plain", "Not found");
     const origin = originOf(req);
@@ -105,7 +106,7 @@ export function createApp({ gregale, password, agent = "support", publicURL = ""
     if (req.headers.origin !== origin) return json(res, 403, { error: "This page is not allowed to start a chat." });
     try {
       const { id, token } = await access(req, visitor, origin);
-      return json(res, 200, { api_url: gregale.apiURL, chat: id, token: token.token, expires_at: token.expires_at },
+      return json(res, 200, { api_url: gregale.apiURL, chat: id, token: token.token, expires_at: token.expires_at, ...(files && { files }) },
         { "set-cookie": cookieFor(visitor, id, origin.startsWith("https:")) });
     } catch (err) {
       log.error(err.message); // the message never holds the key or a token
@@ -114,9 +115,18 @@ export function createApp({ gregale, password, agent = "support", publicURL = ""
   };
 }
 
+// budgetOf reads CONVERSATION_BUDGET_USD. A value that is no amount stops the
+// server: without it, chats would run with no limit.
+export function budgetOf(value) {
+  if (!value?.trim()) return 0;
+  const usd = Number(value);
+  if (!(usd >= 0.01 && usd <= 1_000_000)) throw new Error(`CONVERSATION_BUDGET_USD must be an amount in US dollars from 0.01, such as 2 or 0.50, not ${JSON.stringify(value)}`);
+  return usd;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const handle = createApp({ gregale: new Gregale(), password: process.env.DEMO_PASSWORD, agent: process.env.AGENT || undefined,
-    publicURL: process.env.PUBLIC_URL });
+    publicURL: process.env.PUBLIC_URL, files: process.env.CHAT_FILES === "1", budgetUSD: budgetOf(process.env.CONVERSATION_BUDGET_USD) });
   createServer((req, res) => {
     handle(req, res).catch((err) => { console.error(err); res.destroy(); });
   }).listen(process.env.PORT || 8080);

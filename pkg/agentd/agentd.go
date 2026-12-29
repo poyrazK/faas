@@ -491,7 +491,21 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		claim.Memory, claim.Memories = false, nil
 	}
 	claim = overridden(claim)
+	var sent []agentrunproto.File
+	if len(claim.ConversationFiles) > 0 {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+			claim.ConversationFiles, sent, err = a.readConversationFiles(ctx, claim)
+			return err
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	machine, req, err := prepare(claim)
+	if err == nil && len(sent) > 0 {
+		req.Files = append(req.Files, sent...)
+		err = req.Validate()
+	}
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 		return

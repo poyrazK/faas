@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Conversations with hosted agents (ADR-20261224213000).
@@ -83,6 +85,38 @@ func (c *Client) CreateAgentConversationToken(ctx context.Context, id string, re
 // RevokeAgentConversationTokens ends every browser token of a conversation.
 func (c *Client) RevokeAgentConversationTokens(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, agentConversationPath(id, "/tokens"), nil, nil)
+}
+
+// UpdateAgentConversation sets the conversation's model budget; 0 removes it.
+func (c *Client) UpdateAgentConversation(ctx context.Context, id string, budgetMillicents int64) (AgentConversation, error) {
+	var out AgentConversation
+	return out, c.do(ctx, http.MethodPatch, agentConversationPath(id, ""), UpdateAgentConversationRequest{AIBudgetMillicents: &budgetMillicents}, &out)
+}
+
+// UploadAgentConversationFile uploads size bytes of body as a file to send
+// with a message.
+func (c *Client) UploadAgentConversationFile(ctx context.Context, id, name string, body io.Reader, size int64) (AgentConversationUpload, error) {
+	var out AgentConversationUpload
+	path := agentConversationPath(id, "/files?"+url.Values{"name": {name}}.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, body)
+	if err != nil {
+		return out, fmt.Errorf("upload a conversation file: %w", err)
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	return out, c.doReq(c.uploadHTTP(), req, &out)
+}
+
+// OpenAgentConversationFile reads a file of a message. The caller closes it.
+func (c *Client) OpenAgentConversationFile(ctx context.Context, id string, seq int64, name string) (io.ReadCloser, error) {
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return c.stream(ctx, agentConversationPath(id, "/messages/"+strconv.FormatInt(seq, 10)+"/files/"+strings.Join(parts, "/")))
 }
 
 func agentConversationPath(id, rest string) string {
