@@ -10,16 +10,22 @@ user the plan and wait for their confirmation before applying it.
 
 ## 1. Choose the release
 
-Call `gregale_list_app_deployments` for the app. Pick the deployment to
-restore: usually the last one that served traffic before the broken one.
-When it is not obvious, show the user the candidates with their times and
-ask.
+To go back to the previous release, don't pick one from the deployment list.
+The next-lower revision is not always the one that served before: an earlier
+rollback may have moved traffic off it. Leave out `target_deployment_id` in
+step 2, and Gregale chooses the release that served before the current one.
+
+Only when the user wants a different release, call
+`gregale_list_app_deployments`, show the candidates with their times, and ask
+which one to restore.
 
 ## 2. Review the plan
 
-Call `gregale_plan_rollback` with the app, the `target_deployment_id` and a
-short `reason`. Tell the user which release serves now and which will serve
-after the rollback, and ask them to confirm.
+Call `gregale_plan_rollback` with the app and a short `reason`. Add
+`target_deployment_id` only for a release the user chose. Tell the user which
+release serves now and which will serve after the rollback. If
+`traffic_effect` has a warning about the target, tell them that too. Then ask
+them to confirm.
 
 ## 3. Apply and follow it
 
@@ -29,7 +35,8 @@ after the rollback, and ask them to confirm.
    approve it in Gregale, call `gregale_wait_for_approval` with the
    `approval_id`, and follow its recovery.
 3. Follow progress with `gregale_get_rollback` until it finishes or reports
-   a blocker, then check the app with `gregale_get_health`.
+   a blocker, then check the app with `gregale_get_health`. When the user
+   said what the restored app should return, check that as well.
 
 If the rollback is blocked because the serving release changed since the
 plan, review a new plan; do not force it.
