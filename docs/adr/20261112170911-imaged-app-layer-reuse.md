@@ -202,6 +202,7 @@ imaged's "image preparation timing" log):
    - Signed source builds get this key too. They still never reuse another deployment's layer.
    - Function layers get it with the guest-init and runner in the key, because the layer must match the runtime release it is pinned to.
 3. **The record outlives an interrupted attempt.** A layer held before its signature, or a cancelled attempt, says nothing about the recorded bytes, so the record stays.
+4. **An outage during a resume waits; it does not build.** When storage or signd fails while a deployment's own layer is published again, a build could only be refused. The preparation is left for the recovery loop instead, on the same terms as a stale runtime base: every 30 seconds, for at most 30 minutes, then the deployment fails. Two answers are final. If signd refuses the layer (`PermissionDenied`), the deployment fails at once with that reason. If the local copy no longer holds the recorded bytes, the layer is built. This applies to source builds, functions, registry images and companions.
 
 **Integrity.** signd's rule is unchanged. A resumed layer is checked against its record like any other reuse, and the signature covers the digest storage received.
 

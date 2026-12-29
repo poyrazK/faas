@@ -9,11 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
@@ -41,10 +46,12 @@ func (m *uniqueMkfs) Run(_ context.Context, argv []string) error {
 	return os.WriteFile(argv[len(argv)-2], []byte(fmt.Sprintf("ext4 image %d", m.runs)), 0o600)
 }
 
-// onceSigner is signd's rule: a key keeps its first digest.
+// onceSigner is signd's rule: a key keeps its first digest. It first answers
+// the next app layers with the errors in answers.
 type onceSigner struct {
-	mu     sync.Mutex
-	signed map[string]string
+	mu      sync.Mutex
+	signed  map[string]string
+	answers []error
 }
 
 var errAlreadySigned = errors.New("signer refused the artifact: the storage key is already signed")
@@ -59,6 +66,11 @@ func (s *onceSigner) SignDigest(_ context.Context, key, _, digest string, _ int6
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.answers) > 0 {
+		err := s.answers[0]
+		s.answers = s.answers[1:]
+		return err
+	}
 	if prior, ok := s.signed[key]; ok && prior != digest {
 		return errAlreadySigned
 	}
@@ -78,6 +90,31 @@ func (s *onceSigner) digest(key string) string {
 	return "sha256:" + s.signed[key]
 }
 
+// flakyUploads refuses the next failures uploads of app layers.
+type flakyUploads struct {
+	*storage.LocalStorageBackend
+	failures int
+}
+
+var errUpload = errors.New("upload timed out")
+
+func (s *flakyUploads) Put(ctx context.Context, key string, r io.Reader) error {
+	if s.failures > 0 && strings.HasPrefix(key, "apps/") {
+		s.failures--
+		return errUpload
+	}
+	return s.LocalStorageBackend.Put(ctx, key, r)
+}
+
+func newFlakyUploads(t *testing.T, root string) *flakyUploads {
+	t.Helper()
+	be, err := storage.NewLocalStorageBackend(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &flakyUploads{LocalStorageBackend: be}
+}
+
 func storedLayerDigest(t *testing.T, be storage.StorageBackend, key string) string {
 	t.Helper()
 	rc, err := be.Get(t.Context(), key)
@@ -94,7 +131,7 @@ func storedLayerDigest(t *testing.T, be storage.StorageBackend, key string) stri
 
 type signOnceFixture struct {
 	h      *Handler
-	be     storage.StorageBackend
+	be     *flakyUploads
 	mkfs   *uniqueMkfs
 	signer *onceSigner
 	app    state.App
@@ -104,10 +141,7 @@ type signOnceFixture struct {
 func newSignOnceFixture(t *testing.T) signOnceFixture {
 	t.Helper()
 	root := t.TempDir()
-	be, err := storage.NewLocalStorageBackend(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	be := newFlakyUploads(t, root)
 	guestInit := filepath.Join(t.TempDir(), "guest-init")
 	if err := os.WriteFile(guestInit, []byte("INIT"), 0o755); err != nil {
 		t.Fatal(err)
@@ -147,20 +181,155 @@ func TestRetryPublishesTheLayerItAlreadySigned(t *testing.T) {
 		t.Fatalf("stored %s, signed %s", got, f.signer.digest(first.ImageKey))
 	}
 
-	// A shutdown in the middle of a retry keeps the record for the next one.
+	// A shutdown, a failed upload or a signd that does not answer keeps the
+	// record for the next retry, and builds nothing.
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := f.attempt(stopped, "dep-1", 8080, nil); err == nil {
-		t.Fatal("a cancelled attempt succeeded")
-	}
-	if _, err := f.attempt(ctx, "dep-1", 8080, nil); err != nil || f.mkfs.runs > 2 {
-		t.Fatalf("retry after a shutdown: builds=%d err=%v, want the signed layer", f.mkfs.runs, err)
+	for name, broken := range map[string]func() error{
+		"shutdown": func() error { _, err := f.attempt(stopped, "dep-1", 8080, nil); return err },
+		"upload": func() error {
+			f.be.failures = 1
+			_, err := f.attempt(ctx, "dep-1", 8080, nil)
+			return err
+		},
+		"signd": func() error {
+			f.signer.answers = []error{status.Error(codes.Unavailable, "signd is restarting")}
+			_, err := f.attempt(ctx, "dep-1", 8080, nil)
+			return err
+		},
+	} {
+		if err := broken(); !errors.Is(err, errLayerResume) {
+			t.Fatalf("%s: %v, want errLayerResume", name, err)
+		}
+		again, err := f.attempt(ctx, "dep-1", 8080, nil)
+		if err != nil || f.mkfs.runs != 1 || again.ArtifactDigest != first.ArtifactDigest {
+			t.Fatalf("retry after %s: builds=%d err=%v, want the signed layer", name, f.mkfs.runs, err)
+		}
 	}
 
 	// Another deployment with new runtime settings still patches a copy, but
 	// a retry never changes the bytes it signed.
 	if _, err := f.attempt(ctx, "dep-1", 9090, nil); !errors.Is(err, errAlreadySigned) {
 		t.Fatalf("retry with other settings = %v, want signd's refusal", err)
+	}
+
+	// A local copy that is not the recorded layer cannot be published at any
+	// later time either, so the layer is built.
+	changed, err := f.attempt(ctx, "dep-3", 7070, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, ok := localStoragePath(f.be, changed.ImageKey)
+	if !ok {
+		t.Fatal("no local copy of the layer")
+	}
+	if err := os.WriteFile(path, []byte("other bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runs := f.mkfs.runs
+	if _, err := f.attempt(ctx, "dep-3", 7070, nil); !errors.Is(err, errAlreadySigned) || f.mkfs.runs != runs+1 {
+		t.Fatalf("changed local copy: builds=%d (was %d) err=%v, want a build", f.mkfs.runs, runs, err)
+	}
+}
+
+// unpublishedStore fails the first checkpoint after the layers were signed, as
+// an imaged that stops there leaves the preparation.
+type unpublishedStore struct {
+	MemStore *state.MemStore
+	stopped  bool
+}
+
+func (s *unpublishedStore) PublishImagePreparationLayer(ctx context.Context, id, token, path, key string, bytes int64) error {
+	if !s.stopped {
+		s.stopped = true
+		return errStopped
+	}
+	return s.MemStore.PublishImagePreparationLayer(ctx, id, token, path, key, bytes)
+}
+
+// spec: §4.6
+// A whole function deployment: imaged stops after it signed the layer, and
+// the retry meets an outage. The deployment waits for the next attempt
+// instead of failing, and fails at once only when signd refuses it.
+func TestSignedFunctionDeploymentOutlastsAnOutage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outage  func(*flakyUploads, *onceSigner)
+		refused bool
+	}{
+		{name: "upload", outage: func(be *flakyUploads, _ *onceSigner) { be.failures = 1 }},
+		{name: "signd", outage: func(_ *flakyUploads, s *onceSigner) {
+			s.answers = []error{status.Error(codes.Unavailable, "signd is restarting")}
+		}},
+		{name: "refusal", refused: true, outage: func(_ *flakyUploads, s *onceSigner) {
+			s.answers = []error{status.Error(codes.PermissionDenied, "the deployment is not building")}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mem := state.NewMemStore()
+			acct, err := mem.CreateAccount(ctx, "resume@example.com", api.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app, err := mem.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "resume-fn", Type: state.AppTypeFunction,
+				Runtime: RuntimeNode22, RAMMB: 256, IdleTimeoutS: 30, MaxConcurrency: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := t.TempDir()
+			source, guestInit, runner := filepath.Join(files, "source.tgz"), filepath.Join(files, "guest-init"), filepath.Join(files, "faas-runner")
+			for path, body := range map[string][]byte{source: gzTar(t, map[string]string{"node22.js": "exports.handler = () => 'ok'"}), guestInit: []byte("INIT"), runner: []byte("runner")} {
+				if err := os.WriteFile(path, body, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dep, err := mem.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: source})
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := storagekey.AppLayer(app.Slug, dep.ID)
+			if err := mem.SetDeploymentRootfs(ctx, dep.ID, filepath.Join(files, "oci.tar"), key, 1); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			be, mkfs, signer := newFlakyUploads(t, root), &uniqueMkfs{}, &onceSigner{}
+			h := New(statetest.NewMem(&unpublishedStore{MemStore: mem}), &fakeNotifier{}, fakePuller{}, rootfs.NewBuilder(mkfs).WithSigner(signer), guestInit, root, silentLogger()).
+				WithStorage(be).WithLayerReuse(filepath.Join(t.TempDir(), "layer-reuse"))
+			h.WithFunctionRunnerNode22(runner)
+			retries, clock := newTestRuntimeBaseRetries()
+			h.runtimeBaseRetries = retries
+			boot := func() (state.DeploymentStatus, error) {
+				err := h.handleSnapshotBoot(ctx, snapshotBootPayload{AppID: app.ID, DeploymentID: dep.ID})
+				got, loadErr := mem.DeploymentByID(ctx, dep.ID)
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				return got.Status, err
+			}
+
+			if _, err := boot(); !errors.Is(err, errStopped) || signer.digest(key) == "" {
+				t.Fatalf("first attempt = %v, signed %q; want it to stop after the signature", err, signer.digest(key))
+			}
+			tc.outage(be, signer)
+			got, err := boot()
+			if tc.refused {
+				if got != state.DeployFailed || status.Code(err) != codes.PermissionDenied {
+					t.Fatalf("refused layer: status=%s err=%v, want the deployment failed with signd's reason", got, err)
+				}
+			} else {
+				if got != state.DeployImaging || !errors.Is(err, errImagePreparationRecovery) || retries.due(dep.ID) {
+					t.Fatalf("outage: status=%s err=%v due=%v, want the deployment held for a later attempt", got, err, retries.due(dep.ID))
+				}
+				clock.t = clock.t.Add(runtimeBaseRetryEvery + time.Second)
+				if got, err := boot(); err != nil || got != state.DeploySnapshotting || !retries.due(dep.ID) || len(retries.pending) != 0 {
+					t.Fatalf("after the outage: status=%s err=%v", got, err)
+				}
+			}
+			if stored := storedLayerDigest(t, be, key); mkfs.runs != 1 || stored != signer.digest(key) {
+				t.Fatalf("builds=%d stored %s, signed %s; want the signed layer, built once", mkfs.runs, stored, signer.digest(key))
+			}
+		})
 	}
 }
 

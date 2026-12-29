@@ -2880,7 +2880,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			var reuseErr error
 			reuseKey, layerReused, reuseErr = h.reuseRegistryAppLayer(ctx, app, dep, acct, prepared, manifest, be, appsKey)
 			if reuseErr != nil {
-				_ = h.markDeployFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
+				h.markLayerFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
 				return reuseErr
 			}
 		}
@@ -3242,7 +3242,12 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 			companionReuseKey = h.companionLayerReuseKey(app, acct, selected, sc.Name, contract)
 			if companionReuseKey != "" {
 				if reuseBE, beErr := h.storageFor(); beErr == nil {
-					if result, ok := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey}); ok {
+					result, ok, err := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey})
+					if err != nil {
+						h.markLayerFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q layer", sc.Name))
+						return findings, fmt.Errorf("imaged: sidecar %q layer: %w", sc.Name, err)
+					}
+					if ok {
 						scFindings, err := h.finishCompanionLayer(scCtx, app, dep, selected, sc, contract, layerKey, result)
 						findings = append(findings, scFindings...)
 						if err != nil {
@@ -3681,7 +3686,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 	}
 	result, err := h.buildOrReuseAppLayer(ctx, layerKeys{resume: h.functionLayerResumeKey(app, dep, runtime, buildInput)}, app, dep, buildInput, nil)
 	if err != nil {
-		_ = h.markDeployFailed(ctx, dep.ID, err, "build function layer")
+		h.markLayerFailed(ctx, dep.ID, err, "build function layer")
 		return fmt.Errorf("imaged: build function layer: %w", err)
 	}
 	// A function artifact without the runner digest cannot produce complete
