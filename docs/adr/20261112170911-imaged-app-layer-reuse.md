@@ -190,3 +190,19 @@ imaged's "image preparation timing" log):
 - **Kind separates layers.** The same digest makes a different layer as a source build, a registry app image or a companion, so the kinds never share records.
 
 **Integrity.** As before: the republished bytes are checked against the record, published and signed like a build; the secret scan and the deploy scan run on the published layer.
+
+## Amendment 4 (2026-12-29): a retry publishes the layer it already signed
+
+**Context.** signd signs a storage key once (ADR-20261109170000). An image preparation can be retried after its layer was signed: on 2026-12-24 (bhs-3) and 2026-12-29 (bhs-2), another node had changed the runner base while the layer was being built. The base staging was only joined after the signature, so the retry found this deployment's own record, treated it as a mismatch and built the layer again. `mkfs.ext4` never writes the same bytes twice, signd refused the new digest, and the deployment failed for good.
+
+**Decision.**
+
+1. **The base settles before the signature.** `rootfs.BuildInput.BeforeSign` runs after the layer is published and before it is signed. The source-build path joins its base staging there. A stale runner base, or an upstream base that cannot be staged, now leaves the key unsigned, so the retry or the full-rootfs fallback signs it as a first build. A reused or patched layer waits the same way.
+2. **A retry resumes its own layer.** When the record belongs to the same deployment and the same storage key, imaged republishes those bytes. signd accepts a repeated request with the same digest. If the manifest changed in between, imaged does not patch: patched bytes would be a second signature for the key.
+3. **The record outlives an interrupted attempt.** A layer held before its signature, or a cancelled attempt, says nothing about the recorded bytes, so the record stays.
+
+**Integrity.** signd's rule is unchanged. A resumed layer is checked against its record like any other reuse, and the signature covers the digest storage received.
+
+**Metric.** `imaged_app_layer_reuse_total{outcome="resumed"}`.
+
+**Not covered.** The key includes the imaged build, so a restart into a new release between the signature and the checkpoint (seconds) still builds again and is refused. Function builds, signed source builds and sandbox templates have no record to resume.

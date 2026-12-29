@@ -17,6 +17,8 @@ type PublishedLayer struct {
 	Path   string
 	Digest string
 	Bytes  int64
+	// BeforeSign is BuildInput.BeforeSign for the republished key.
+	BeforeSign func(ctx context.Context) error
 }
 
 // Republish publishes the bytes of src under key the way a fresh build
@@ -42,6 +44,9 @@ func (b *Builder) Republish(ctx context.Context, be storage.StorageBackend, key 
 		_ = be.Delete(ctx, key)
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: republish %q: source is %s (%d bytes), recorded %s (%d bytes)",
 			key, identity.Digest, identity.Bytes, src.Digest, src.Bytes)
+	}
+	if err := runBeforeSign(ctx, src.BeforeSign, key); err != nil {
+		return ArtifactIdentity{}, err
 	}
 	if err := b.signPublished(ctx, key, identity); err != nil {
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: sign %q: %w", key, err)

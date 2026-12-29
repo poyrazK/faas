@@ -1089,7 +1089,7 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	// schedd boots the runner base as drive0, so it must be staged before the
 	// deployment is recorded against it. Staging depends only on the runtime,
 	// not on the app layer, so it runs while the layer is built and is
-	// joined before the stamp below (0.5–18 s of each deploy on prod,
+	// joined before the layer is signed (0.5–18 s of each deploy on prod,
 	// 2026-11-29, which used to follow the layer build).
 	var stagedBase BaseStageResult
 	waitRuntimeBase := stageRuntimeBaseAsync(ctx, runtime, func(ctx context.Context) error {
@@ -1121,17 +1121,37 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		SBOMRun:        h.syftRun,
 		SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
 	}
+	// A base that cannot be staged asks for this layer again: a base another
+	// node changed retries the whole preparation, and an unavailable upstream
+	// base falls back to the full rootfs. signd signs the key once, so the
+	// staging is joined before the signature, not after it.
+	buildInput.BeforeSign = func(context.Context) error {
+		if upstream != nil {
+			if err := waitUpstream(); err != nil {
+				return fmt.Errorf("%w: %w", errUpstreamBase, err)
+			}
+			return nil
+		}
+		if err := waitRuntimeBase(); err != nil {
+			return err
+		}
+		if runtime != "" {
+			// Only the wait left after the layer was published.
+			markLayerPhase(ctx, "runtime_base")
+		}
+		return nil
+	}
 	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, upstream, manifest, buildInput)
 	if upstream != nil {
 		// As on the registry path, only the base itself (staging) or the
-		// split falls back to the full rootfs; a failed build fails the
-		// deploy. The recorded base is cleared first so the full layer never
-		// boots over it.
+		// split falls back to the full rootfs, both before the layer is
+		// signed; a failed build fails the deploy. The recorded base is
+		// cleared first so the full layer never boots over it.
 		var fallback error
 		switch {
 		case err == nil:
 			fallback = waitUpstream()
-		case errors.Is(err, errUpstreamSplit) && ctx.Err() == nil:
+		case (errors.Is(err, errUpstreamSplit) || errors.Is(err, errUpstreamBase)) && ctx.Err() == nil:
 			fallback = err
 		}
 		if fallback != nil {
@@ -1149,15 +1169,13 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// runtime_base_ms is only the wait left after the layer build. An
-		// image preparation attempt's scan step reloads the deployment,
-		// sees this stamp, and skips staging the same base again
-		// (runtimeBaseStagedThisAttempt).
+		// Already joined before the signature. An image preparation
+		// attempt's scan step reloads the deployment, sees this stamp, and
+		// skips staging the same base again (runtimeBaseStagedThisAttempt).
 		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
 		h.noteStagedRuntimeBase(ctx, runtime, stagedBase)
-		markLayerPhase(ctx, "runtime_base")
 	}
 	if source == nil && runtime != "" {
 		// A signed build stamps the runner base with its source rootfs
@@ -1215,6 +1233,10 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 // errUpstreamSplit marks a local OCI image whose layers no longer split over
 // the upstream base it matched; the caller builds the full rootfs instead.
 var errUpstreamSplit = errors.New("imaged: upstream base split")
+
+// errUpstreamBase marks a layer left unsigned because the upstream base it
+// was split over could not be staged.
+var errUpstreamBase = errors.New("imaged: upstream base unavailable")
 
 // localUpstreamBase picks and records the upstream base a local OCI image
 // (uploaded, or an unsigned builderd export) is split over, or nil for the
