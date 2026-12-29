@@ -288,8 +288,9 @@ least 7 days after the last run.
 
 ## What runs, and what does not
 
-- **The latest commit.** The job tests the commit itself, not a merge with the
-  base branch. A new push cancels the older run.
+- **The latest commit.** The job tests the commit itself, or with
+  `--merge-result` the [merge into the base branch](#test-the-merge-result). A new
+  push cancels the older run.
 - **The saved plan.** Steps, memory, network and gates come from the saved
   definition. A pull request can change the scripts that the steps call, but
   not the steps. Saving the definition again applies to the next run.
