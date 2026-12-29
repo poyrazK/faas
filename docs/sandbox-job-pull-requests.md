@@ -196,9 +196,16 @@ variable:
 gregale sandbox job trigger set ci --repo acme/api --base main --matrix SHARD=1,2,3,4
 ```
 
-Or test several versions, for example with `--matrix PYTHON=3.12,3.13` and a step
-that runs `uv run --python $PYTHON pytest`. Repeat `--matrix` with another name to
-run every combination.
+Or test several versions of Python with `--matrix PYTHON=3.12,3.13`:
+
+```json
+{"version": 1, "steps": [
+  {"name": "install", "command": ["sudo", "apk", "add", "uv"]},
+  {"name": "test", "command": ["sh", "-c", "uv run --python $PYTHON --with pytest pytest"]}
+]}
+```
+
+Repeat `--matrix` with another name to run every combination.
 
 - Each job has its own Check, such as `Gregale / ci (SHARD=1)`. To block merges, add
   each one as a required status check.
@@ -212,21 +219,71 @@ run every combination.
 
 ## Run a pipeline
 
-A trigger can run a pipeline of saved definitions instead of one job: for example
-unit tests, then a build, then tests of the built files. The pipeline is a stored
-workflow whose steps are all `sandbox` stages. Deploy the workflow's app first: a
-workflow can be published only when its app has a live deployment. Give the
-definition a `workflow` binding with that app and this repository, then name the
-workflow:
+A trigger can run a pipeline of saved definitions instead of one job, for example a
+build and then tests of the built files. The pipeline is a
+[stored workflow](stored-workflow-authoring.md) whose steps are all `sandbox` stages. It
+belongs to an app that has a live deployment.
 
-```sh
-gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflow ci
-```
+1. Get the app's ID, the `id` in the output:
+
+   ```sh
+   gregale app get billing --json
+   ```
+
+2. Write one job file per stage. `workflow` names the app and where the stage's files
+   come from. The first stage checks out the repository and saves a directory:
+
+   ```json
+   {
+     "version": 1,
+     "workflow": {"app_id": "APP_ID", "repository": "acme/api", "ref": "main"},
+     "steps": [
+       {"name": "install", "command": ["npm", "ci"]},
+       {"name": "build", "command": ["npm", "run", "build"]}
+     ],
+     "artifacts": ["dist"]
+   }
+   ```
+
+   The second one starts with the files of that directory, and nothing else:
+
+   ```json
+   {
+     "version": 1,
+     "workflow": {"app_id": "APP_ID", "artifact": "dist"},
+     "command": ["node", "--test"]
+   }
+   ```
+
+3. Write the workflow as `ci.json`:
+
+   ```json
+   {
+     "name": "ci",
+     "steps": [
+       {"name": "build", "sandbox": {"definition": "build"}},
+       {"name": "test", "depends_on": ["build"], "sandbox": {"definition": "built-tests"}}
+     ]
+   }
+   ```
+
+4. Save both definitions, publish the workflow, and set the trigger on the first
+   definition. `VERSION` is the `version` that `apply` prints:
+
+   ```sh
+   gregale sandbox job definition set build --file build.json
+   gregale sandbox job definition set built-tests --file built-tests.json
+   gregale workflow stored apply --app billing --file ci.json --expected-version 0
+   gregale workflow stored publish --app billing --name ci --expected-version VERSION
+   gregale sandbox job trigger set build --repo acme/api --base main --workflow ci
+   ```
+
+How it runs:
 
 - Every stage that checks out a branch of this repository tests the commit
   instead. A stage of another repository, or one that names a commit, keeps its
   own source. At least one stage must test the commit.
-- The run gets one Check, `Gregale / unit-tests (pipeline ci)`, with a table of
+- The run gets one Check, `Gregale / build (pipeline ci)`, with a table of
   its stages. The names of the workflow and its stages are public if the
   repository is.
 - On a pull request, a stage's `changes` filter looks at the files that the pull
