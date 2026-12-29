@@ -38,6 +38,13 @@ type BaseImageProducerStore interface {
 	PublishBaseImageProducer(context.Context, BaseImageProducerInput) (BaseImageProducer, error)
 	GetCurrentBaseImageProducer(context.Context, string) (BaseImageProducer, error)
 	GetBaseImageProducerByID(context.Context, string) (BaseImageProducer, error)
+	// LatestBaseImageProducer returns the newest producer of a key, current
+	// or not, made from sourceReference with this guest-init.
+	LatestBaseImageProducer(ctx context.Context, key, sourceReference, guestInitDigest string) (BaseImageProducer, error)
+	// SelectBaseImageProducer makes a published producer the current one of
+	// its key again, with its newest scan. The caller has checked that the
+	// key's stored bytes are the producer's.
+	SelectBaseImageProducer(ctx context.Context, id string) (BaseImageProducer, error)
 }
 
 func cloneBaseImageProducer(value BaseImageProducer) BaseImageProducer {

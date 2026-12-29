@@ -22,6 +22,10 @@ func TestPgBaseScanLifecycle(t *testing.T) {
 	s, _ := state.RegistryVerificationPGStore(t)
 	baseScanLifecycle(t, s)
 }
+func TestPgBaseReselect(t *testing.T) {
+	s, _ := state.RegistryVerificationPGStore(t)
+	baseReselect(t, s)
+}
 func TestPgBaseScanRefusals(t *testing.T) {
 	s, _ := state.RegistryVerificationPGStore(t)
 	baseScanRefusals(t, s)
