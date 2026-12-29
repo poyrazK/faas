@@ -108,6 +108,7 @@ test("Claude is asked for the schema, and its stops are told apart", async (t) =
   assert.deepEqual(await ok.json(), { pages: 1, data: { total: 0 }, missing: ["total"] });
   assert.equal(sent.url, "http://outbound/i/ai/v1/messages");
   assert.equal(sent.headers["x-api-key"], undefined);
+  assert.equal(sent.headers["x-gregale-ai-tags"], "market-service=doc-extract");
   assert.deepEqual(sent.body.output_config.format.schema.properties.data, { ...schema, additionalProperties: false });
   assert.equal(sent.body.messages[0].content[0].source.media_type, "application/pdf");
   t.mock.method(console, "error", () => {});

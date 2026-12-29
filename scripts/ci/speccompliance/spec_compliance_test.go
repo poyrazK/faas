@@ -812,6 +812,7 @@ var routeExclude = map[string]bool{
 	"PUT /v1/market/listings/{name}":                                      true, // ADR-20261224104108, internal capability service-marketplace
 	"DELETE /v1/market/listings/{name}":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/earnings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/profit":                                               true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/market/calls/{id}/refund":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services/{publisher}/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services":                                             true, // ADR-20261224104108, internal capability service-marketplace

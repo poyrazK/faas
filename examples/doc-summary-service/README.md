@@ -37,6 +37,10 @@ gregale market publish doc-summary --file service.json
 Publishing makes one real call with `example_input`. From then on `/summarize`
 answers marketplace calls only.
 
+See what it earns after compute and AI with `gregale market profit`. The app
+tags its model calls with the service's name; if you publish it under another
+name, set `MARKET_SERVICE` to that name.
+
 ## Buy it, from another account
 
 ```sh

@@ -45,6 +45,10 @@ gregale market publish doc-extract --file service.json
 The listed price is $0.01 a page. Before raising `EXTRACT_MODEL` to a larger
 model, check that the price still covers it.
 
+See what it earns after compute and AI with `gregale market profit`. The app
+tags its model calls with the service's name; if you publish it under another
+name, set `MARKET_SERVICE` to that name.
+
 ## Buy it, from another account
 
 ```sh
