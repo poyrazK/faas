@@ -36,7 +36,27 @@ func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabil
 		out.Tools = append(out.Tools, tool)
 	}
 	out.CallerTools = callerTools(policy, allow)
+	toolRules(&out, allow)
 	return &out
+}
+
+// toolRules keeps the rules and limits of the tools a case may use. Nobody
+// decides in a test, so a call that would wait is refused. For a tool the
+// case allows, a rule that asks and a limit that asks do not apply.
+func toolRules(out *api.AgentCapabilityPolicy, allow []string) {
+	rules, limits := out.Rules, out.Limits
+	out.Rules, out.Limits = nil, nil
+	for _, r := range rules {
+		if out.Lists(r.Tool) && (r.Mode != api.AgentCapabilityApprove || !slices.Contains(allow, r.Tool)) {
+			out.Rules = append(out.Rules, r)
+		}
+	}
+	for _, l := range limits {
+		if out.Lists(l.Tool) && (l.EffectiveOver() != api.AgentCapabilityApprove || !slices.Contains(allow, l.Tool)) {
+			out.Limits = append(out.Limits, l)
+		}
+	}
+	out.Unattended = len(out.Rules)+len(out.Limits) > 0
 }
 
 // usable reports whether a case may use a tool outside the gateway's own: one

@@ -417,6 +417,14 @@ type AgentCapabilityPolicy struct {
 	// CallerTools are the tools the account's own code runs
 	// (ADR-20261227160000 §2).
 	CallerTools []AgentCallerTool `json:"caller_tools,omitempty"`
+	// Rules decide a call from its arguments, and Limits bound a tool's use
+	// in one run (ADR-20261228090000).
+	Rules  []AgentToolRule  `json:"rules,omitempty"`
+	Limits []AgentToolLimit `json:"limits,omitempty"`
+	// Unattended: nobody can decide, as in a test run, so a call that a rule
+	// or a limit would hold is refused. The platform sets it; a version that
+	// carries it is refused.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -555,6 +563,10 @@ const (
 	// run is tainted and the call acts.
 	AgentRunApprovalReasonPolicy = "policy"
 	AgentRunApprovalReasonTaint  = "taint"
+	// A rule on the call's arguments, or the tool's limit for one run
+	// (ADR-20261228090000).
+	AgentRunApprovalReasonRule  = "rule"
+	AgentRunApprovalReasonLimit = "limit"
 )
 
 // What taints a run before any tool does (amendment 5): input the seller
@@ -574,8 +586,10 @@ type AgentRunApproval struct {
 	ArgumentsSummary string `json:"arguments_summary"`
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
-	// Reason is why the call waits: policy or taint.
+	// Reason is why the call waits: policy, taint, rule or limit. Detail is
+	// what the rule or the limit says.
 	Reason    string     `json:"reason,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
 	State     string     `json:"state"`
 	Note      string     `json:"note,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -607,6 +621,7 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
 	Reason              string `json:"reason,omitempty"`
+	Detail              string `json:"detail,omitempty"`
 	// Approver is customer when the run's tenant may decide the call too.
 	Approver  string    `json:"approver,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -839,6 +854,10 @@ type AgentRun struct {
 	// its usage is its members' and its outputs are the winner's.
 	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
 	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// InputUntrusted: the run started with text an outsider may have written,
+	// or on a pull request or issue, so it was tainted before its first call;
+	// only reading one run sets it.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).

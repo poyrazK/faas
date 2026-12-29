@@ -76,6 +76,9 @@ type Handler struct {
 	// CallerToolsEnabled accepts capability_policy.caller_tools
 	// (FAAS_OUTBOUND_AGENT_CALLER_TOOLS).
 	CallerToolsEnabled bool
+	// ToolRulesEnabled accepts capability_policy.rules and limits
+	// (FAAS_AGENT_TOOL_RULES).
+	ToolRulesEnabled bool
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
@@ -568,6 +571,12 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if out.ToolCallsAfterStep, err = h.toolCallsAfterStep(r.Context(), acct.ID, run); err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
+	}
+	if store, ok := h.Store.(DevRunStore); ok {
+		if out.InputUntrusted, err = store.RunInputUntrusted(r.Context(), acct.ID, run.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+			return
+		}
 	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
 	httpkit.WriteJSON(w, http.StatusOK, out)
