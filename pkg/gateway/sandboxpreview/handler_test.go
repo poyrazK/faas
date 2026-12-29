@@ -164,7 +164,12 @@ func newFixture(t *testing.T) fixture {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(r.Context())
 		if r.URL.Path == "/never-answers" {
-			<-r.Context().Done()
+			// Far longer than the test's answer timeout, and bounded: the
+			// tunnel to the fake node does not pass the gateway's close on.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
 			return
 		}
 		w.Header().Set("X-App", "yes")
