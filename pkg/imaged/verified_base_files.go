@@ -125,6 +125,10 @@ func (h *Handler) checkCachedBaseArtifact(ctx context.Context, be storage.Storag
 	return nil
 }
 
+// errBaseBytesDiffer reports a base read to its end whose bytes are not the
+// producer's. A read that failed says nothing about the bytes.
+var errBaseBytesDiffer = errors.New("imaged: stored base differs from produced artifact")
+
 // verifyBaseArtifactBytes hashes rc, closes it, and compares the result with
 // the producer's artifact.
 func verifyBaseArtifactBytes(ctx context.Context, rc io.ReadCloser, expected imagechain.BaseArtifact) error {
@@ -134,7 +138,7 @@ func verifyBaseArtifactBytes(ctx context.Context, rc io.ReadCloser, expected ima
 		return err
 	}
 	if identity.Digest != expected.Digest || identity.Bytes != expected.Bytes {
-		return fmt.Errorf("imaged: stored base differs from produced artifact")
+		return errBaseBytesDiffer
 	}
 	return nil
 }

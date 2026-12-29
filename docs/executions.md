@@ -1,8 +1,8 @@
 # Disposable isolated runs
 
 Gregale Runs executes caller-supplied Node.js or Python source in a fresh
-Firecracker microVM. Code runs are in beta on every plan;
-Free includes plain runs only (see [Limits](#limits)). The runtimes are `node22`, `node24`, `python312` and
+Firecracker microVM. Code runs are in beta on the Hobby, Pro and Scale plans
+(Free is not included). The runtimes are `node22`, `node24`, `python312` and
 `python313`. The VM receives loopback-only networking, bounded CPU,
 memory, scratch space, and output limits, then is destroyed before the result
 becomes terminal. Runs never expose a customer-mounted disk or preserve guest
@@ -25,7 +25,7 @@ ongoing work.
 | Many independent snippets at once, each isolated from the others | Runs |
 | Packages, a shell, files or variables that survive between calls | A sandbox |
 | A network, a browser, or a server it can open | A sandbox |
-| The Free plan | Either: Free includes one of each at a time |
+| The Free plan | A sandbox |
 
 A run has nothing to create, close or clean up. An agent can have both tools:
 say in each description when to pick it.
@@ -454,18 +454,12 @@ and are never returned by reads.
 
 ### Limits
 
-| Plan | Unfinished runs (queued or running) | Runs in any 24 hours | Longest run | Most memory | Output kept |
-| --- | --- | --- | --- | --- | --- |
-| Free | 1 | 200 | 10 s | 256 MB | 1 day |
-| Hobby | 1 | no daily limit | 10 s | 512 MB | 7 days |
-| Pro | 5 | no daily limit | 30 s | 1,024 MB | 30 days |
-| Scale | 20 | no daily limit | 30 s | 1,024 MB | 90 days |
-
-**Free.** A Free account needs a verified email to run code. Its runs have no
-network, wait behind paid runs when Gregale is busy, and share the plan's 20
-GB-hours a month with your apps: using those up stops both. Run number 201 in 24
-hours gets `429 plan_limit_runs_per_day`. Named hosts, stored files, dependency
-environments and workflows need Hobby or above.
+| Plan | Unfinished runs (queued or running) | Output kept |
+| --- | --- | --- |
+| Free | not included | — |
+| Hobby | 1 | 7 days |
+| Pro | 5 | 30 days |
+| Scale | 20 | 90 days |
 
 **Billing.** A run is billed like an app instance or a job task: its memory
 plus 8 MB for every second it runs, `(memory_mb + 8) × ceil(wall_time_ms / 1000)`
