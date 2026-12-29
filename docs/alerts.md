@@ -600,7 +600,7 @@ The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.
 
-## Hosted agent failures, loops, spend and missed schedules
+## Hosted agent failures, loops, spend, scores and missed schedules
 
 `agent_run_failures` counts the runs of your
 [hosted agents](agents-as-code.md) that failed, timed out or ran out of memory
@@ -649,11 +649,25 @@ gregale alert create --app shop --name "Agents cost too much" \
   --channel OPS_SLACK_ID
 ```
 
+`agent_run_score_avg` is the average [score](agent-run-tools.md#score-runs), from 0
+to 1, of the runs that were scored within the window, by you, your end users or a
+model. It fires when the average is low, so it uses `lt` or `lte`. A run with
+several scores counts once, with their average. Add `--score <name>`
+(`agent_score_name` in the API) to average one score only. The rule stays quiet
+until 5 runs in the window have a score.
+
+```bash
+gregale alert create --app shop --name "Answers got worse" \
+  --metric agent_run_score_avg --agent support --score accuracy \
+  --comparison lt --threshold 0.7 --window-spec 24h --channel OPS_SLACK_ID
+```
+
 The window does not apply to `agent_missed_runs`, whose threshold is a whole
-number of scheduled times. All four rules use `gt` or `gte`, support the webhook
+number of scheduled times. The other rules but the score use `gt` or `gte`. All five support the webhook
 action only and watch production, so they cannot be created with
 `--environment`. The notification names the newest failed runs, the late
-schedules, the newest loops or the most expensive runs, up to 5. When the agent a rule names no longer exists, the rule shows
+schedules, the newest loops, the most expensive runs or the
+lowest scores, up to 5. When the agent a rule names no longer exists, the rule shows
 `degraded`. The metrics need hosted agents enabled for the account.
 
 You also get an email without any rule when a scheduled agent stops working:

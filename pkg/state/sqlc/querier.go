@@ -226,6 +226,12 @@ type Querier interface {
 	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
 	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
+	// The agent_run_score_avg alert metric (ADR-20261222121500 amendment 8): the
+	// runs scored in a window, the lowest first, with how many there are and their
+	// average on each row. A run with several scores counts once, with their
+	// average. It reads the agents agent_run_failures reads, and no dev or test
+	// runs.
+	AgentRunScoreAverage(ctx context.Context, db DBTX, arg AgentRunScoreAverageParams) ([]AgentRunScoreAverageRow, error)
 	// The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
 	// model spend of the runs whose spend last changed in a window, the dearest
 	// runs first, with the total of all of them on each row. Every run counts,

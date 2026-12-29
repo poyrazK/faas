@@ -181,6 +181,8 @@ func callerName(caller string, apps map[string]string) string {
 		return "Desktop runs"
 	case "agent_memory":
 		return "Agent memory"
+	case "agent_scoring":
+		return "Agent scoring"
 	}
 	return caller
 }

@@ -74,6 +74,10 @@ func (f failureFilterLookups) AgentRunSpend(context.Context, string, string, str
 	return state.AgentRunSpend{}, errors.ErrUnsupported
 }
 
+func (f failureFilterLookups) AgentRunScoreAverage(context.Context, string, string, string, string, time.Time, time.Time, int) (state.AgentRunScores, error) {
+	return state.AgentRunScores{}, errors.ErrUnsupported
+}
+
 func (f failureFilterLookups) ListAgentSchedules(context.Context, state.AgentScheduleFilter) ([]state.AgentSchedule, error) {
 	return nil, errors.ErrUnsupported
 }
@@ -129,6 +133,21 @@ func TestValidateAlertFailureFilter(t *testing.T) {
 		{"missed runs without an app", func() state.AlertRule { r := missedRule; r.AppID, r.CronID = "", cron; return r }, 400, false},
 		{"failures of the app's agent", agentRule(state.AlertMetricAgentRunFailures, "triage"), 0, false},
 		{"loops of the app's agent", agentRule(state.AlertMetricAgentRunLoops, "triage"), 0, false},
+		{"one score of the app's agent", func() state.AlertRule {
+			r := agentRule(state.AlertMetricAgentRunScore, "triage")()
+			r.AgentScoreName = "accuracy"
+			return r
+		}, 0, false},
+		{"a bad score name", func() state.AlertRule {
+			r := agentRule(state.AlertMetricAgentRunScore, "")()
+			r.AgentScoreName = "Not a name"
+			return r
+		}, 400, false},
+		{"a score name on another metric", func() state.AlertRule {
+			r := agentRule(state.AlertMetricAgentRunFailures, "")()
+			r.AgentScoreName = "accuracy"
+			return r
+		}, 400, false},
 		{"spend of an agent no app declares", agentRule(state.AlertMetricAgentRunSpend, "from-api"), 0, false},
 		{"failures of an agent no app declares", agentRule(state.AlertMetricAgentRunFailures, "from-api"), 0, false},
 		{"missed runs of the app's agent", agentRule(state.AlertMetricAgentMissedRuns, "triage"), 0, false},

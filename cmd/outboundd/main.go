@@ -389,6 +389,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err := startAgentMemoryWorker(ctx, ops, backend, handler, log); err != nil {
 		return err
 	}
+	// ADR-20261222121500 amendment 8: a model grades a sample of them.
+	if err := startAgentScoringWorker(ctx, ops, backend, handler, log); err != nil {
+		return err
+	}
 	if sandboxDesktopRunEnabled(os.Getenv) {
 		startSandboxDesktopRunWorker(ctx, pool, handler, log)
 	}

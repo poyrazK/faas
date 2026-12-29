@@ -21,6 +21,8 @@ type agentAlertStore struct {
 	failures    []state.FailedAgentRun
 	loops       []state.LoopingAgentRun
 	spend       state.AgentRunSpend
+	scores      state.AgentRunScores
+	score       string
 	schedules   []state.AgentSchedule
 	declared    bool
 	targetErr   error
@@ -48,6 +50,11 @@ func (s *agentAlertStore) ListAgentRunLoops(context.Context, string, string, str
 
 func (s *agentAlertStore) AgentRunSpend(context.Context, string, string, string, time.Time, time.Time, int) (state.AgentRunSpend, error) {
 	return s.spend, nil
+}
+
+func (s *agentAlertStore) AgentRunScoreAverage(_ context.Context, _, _, agent, score string, _, _ time.Time, _ int) (state.AgentRunScores, error) {
+	s.agent, s.score = agent, score
+	return s.scores, nil
 }
 
 func (s *agentAlertStore) AlertAgentTarget(context.Context, string, string, string) (bool, error) {
@@ -154,6 +161,37 @@ func TestEvaluatorAgentLoopsAndSpend(t *testing.T) {
 				t.Fatalf("stats %+v sent %d", stats, len(channels.sent))
 			}
 			if len(tc.want) > 0 && !slices.Equal(channels.sent[0].msg.Notes, tc.want) {
+				t.Fatalf("notes %q", channels.sent[0].msg.Notes)
+			}
+		})
+	}
+}
+
+// adr: 20261222121500 amendment 8 — a low average alerts, once enough runs have
+// a score.
+func TestEvaluatorAgentScoreAverage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		runs    int
+		average float64
+		want    int
+	}{
+		{"low", 5, 0.69, 1},
+		{"at the threshold", 5, 0.7, 0},
+		{"too few runs", 4, 0.1, 0},
+		{"no runs", 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := agentAlertStore{MemStore: state.NewMemStore(), scores: state.AgentRunScores{Runs: tc.runs, Average: tc.average,
+				Lowest: []state.ScoredAgentRun{{RunID: "run-1", AgentName: "triage", Value: 0.25}}}}
+			_, ident := seedFailureRule(t, store.MemStore, state.AlertMetricAgentRunScore, func(r *state.AlertRule) {
+				r.AgentName, r.AgentScoreName, r.Comparison, r.Threshold = "triage", "accuracy", state.AlertLt, 0.7
+			})
+			stats, channels := runFailureCountEvaluator(t, statetest.NewMem(&store), ident, at("12:00"))
+			if stats.Fired != tc.want || len(channels.sent) != tc.want || store.agent != "triage" || store.score != "accuracy" {
+				t.Fatalf("stats %+v sent %d, asked for %q %q", stats, len(channels.sent), store.agent, store.score)
+			}
+			if tc.want > 0 && !slices.Equal(channels.sent[0].msg.Notes, []string{"Agent triage run run-1 scored 0.25"}) {
 				t.Fatalf("notes %q", channels.sent[0].msg.Notes)
 			}
 		})

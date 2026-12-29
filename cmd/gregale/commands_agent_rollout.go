@@ -61,6 +61,23 @@ func printAgentRollout(r api.AgentRollout) {
 		_, _ = fmt.Fprintf(tw, "%d\t%d\t%d\t%s\n", side.Version, side.Finished, side.Failed, financialMoney(each))
 	}
 	_ = tw.Flush()
+	printRolloutScores(r)
+}
+
+// printRolloutScores compares the grades of both versions, by criterion.
+func printRolloutScores(r api.AgentRollout) {
+	if len(r.New.Scores)+len(r.Old.Scores) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout)
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "VERSION\tSCORE\tAVERAGE\tGRADED RUNS")
+	for _, side := range []api.AgentRolloutSide{r.New, r.Old} {
+		for _, score := range side.Scores {
+			_, _ = fmt.Fprintf(tw, "%d\t%s\t%.2f\t%d\n", side.Version, terminalSafe(score.Name), score.Average, score.Runs)
+		}
+	}
+	_ = tw.Flush()
 }
 
 func agentRolloutSummary(r api.AgentRollout) string {
@@ -77,6 +94,9 @@ func agentRolloutSummary(r api.AgentRollout) string {
 			why = "more of its runs failed"
 		case api.AgentRolloutReasonSpend:
 			why = fmt.Sprintf("its runs spent over %d%% more", r.Settings.MaxSpendIncrease)
+		case api.AgentRolloutReasonScore:
+			name, before, after, _ := api.WorstAgentRolloutDrop(r)
+			why = fmt.Sprintf("its runs scored lower on %s (average %.2f, was %.2f)", terminalSafe(name), after, before)
 		}
 		return fmt.Sprintf("%s went back to version %d from version %d: %s", name, r.Old.Version, r.New.Version, why)
 	}

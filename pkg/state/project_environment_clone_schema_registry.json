@@ -1369,6 +1369,7 @@
       "account_id",
       "action",
       "agent_name",
+      "agent_score_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -26481,6 +26482,7 @@
       "record_content",
       "result_schema",
       "rollout",
+      "scoring",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -27468,6 +27470,7 @@
       "finished_at",
       "from_version",
       "id",
+      "max_score_drop",
       "max_spend_increase",
       "next_check_at",
       "notice_at",
@@ -27792,6 +27795,33 @@
       "output_truncated",
       "span_id",
       "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_gradings",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "finished_at",
+      "reason",
+      "rubric_version",
+      "run_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_scoring_days",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "day",
+      "graded",
+      "spent_millicents"
     ],
     "kind": "operational"
   },

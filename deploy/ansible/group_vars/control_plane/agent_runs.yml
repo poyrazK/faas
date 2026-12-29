@@ -64,6 +64,11 @@ faas_agent_preset_default_tools: "gregale_browse"
 # and agentd tells later runs. The agent_memory platform flag decides which
 # accounts may ask for it. Turning this off deletes nothing.
 faas_agent_memory: false
+# Automatic scoring (ADR-20261222121500 amendment 8): outboundd has a model of
+# the account's own grade a sample of succeeded runs. The agent_auto_scoring
+# platform flag decides which accounts may ask for it. While this is off, runs
+# wait up to a day and are then not graded.
+faas_agent_scoring: false
 
 # Longer agent runs (ADR-20261227160000 §1): 15 minutes on Hobby, 2 hours on
 # Pro and 8 hours on Scale. Turn on only after a long run has passed on the

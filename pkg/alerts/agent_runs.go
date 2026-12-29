@@ -5,7 +5,8 @@ package alerts
 // succeeding, whatever the cause: failing runs, no live release, maintenance,
 // or times skipped for overlap or quota. ADR-20261222121500 amendment 5:
 // agent_run_loops counts the runs that kept repeating the same tool calls, and
-// agent_run_spend_usd is what runs spent on models.
+// agent_run_spend_usd is what runs spent on models. Amendment 8:
+// agent_run_score_avg is the average score of the scored runs.
 
 import (
 	"context"
@@ -48,12 +49,18 @@ func (e *Evaluator) observeAgentAlert(ctx context.Context, rule state.AlertRule)
 	}
 	now := e.now()
 	value, err := agentAlertValue(ctx, store, rule, e.windowStart(rule.WindowSpec, now), now)
+	if errors.Is(err, errFewScoredRuns) {
+		return value, false, skipInsufficient
+	}
 	if err != nil {
 		e.log.Warn("alerts: read agent runs", "rule", rule.ID, "metric", rule.Metric, "err", err)
 		return 0, false, skipDegraded
 	}
 	return value, compareFloat(value, rule.Comparison, rule.Threshold), ""
 }
+
+// errFewScoredRuns is an average of too few runs to say anything.
+var errFewScoredRuns = errors.New("too few scored agent runs")
 
 // agentAlertValue reads a windowed agent metric.
 func agentAlertValue(ctx context.Context, store state.AgentAlertStore, rule state.AlertRule, since, now time.Time) (float64, error) {
@@ -64,6 +71,12 @@ func agentAlertValue(ctx context.Context, store state.AgentAlertStore, rule stat
 	case state.AlertMetricAgentRunSpend:
 		spend, err := store.AgentRunSpend(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now, 1)
 		return float64(spend.Millicents) / millicentsPerDollar, err
+	case state.AlertMetricAgentRunScore:
+		scores, err := store.AgentRunScoreAverage(ctx, rule.AccountID, rule.AppID, rule.AgentName, rule.AgentScoreName, since, now, 1)
+		if err == nil && scores.Runs < api.AgentRunScoreAlertRunsMin {
+			err = errFewScoredRuns
+		}
+		return scores.Average, err
 	}
 	n, err := store.CountAgentRunFailures(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now)
 	return float64(n), err
@@ -166,6 +179,12 @@ func agentRunNotes(ctx context.Context, store state.AgentAlertStore, rule state.
 		spend, err := store.AgentRunSpend(ctx, rule.AccountID, rule.AppID, rule.AgentName, since, now, api.AlertFailureNotes)
 		for _, r := range spend.Runs {
 			notes = append(notes, fmt.Sprintf("Agent %s run %s spent $%s on models (trigger %s)", r.AgentName, r.RunID, agentharness.FormatUSD(r.Millicents), r.Trigger))
+		}
+		return notes, err
+	case state.AlertMetricAgentRunScore:
+		scores, err := store.AgentRunScoreAverage(ctx, rule.AccountID, rule.AppID, rule.AgentName, rule.AgentScoreName, since, now, api.AlertFailureNotes)
+		for _, r := range scores.Lowest {
+			notes = append(notes, fmt.Sprintf("Agent %s run %s scored %.2f", r.AgentName, r.RunID, r.Value))
 		}
 		return notes, err
 	}

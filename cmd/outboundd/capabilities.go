@@ -152,3 +152,9 @@ func agentCallerToolsEnabled() bool {
 func agentMemoryEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_MEMORY")) == "1"
 }
+
+// agentScoringEnabled grades a sample of finished agent runs
+// (ADR-20261222121500 amendment 8).
+func agentScoringEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_SCORING")) == "1"
+}

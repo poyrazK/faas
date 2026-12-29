@@ -27,7 +27,7 @@ type alertFailureFilterEnvironments interface {
 // (a rename, disabling the rule) must still work after the job, cron or
 // agent it names is gone; the evaluator degrades such a rule instead.
 func alertFailureFilterChanged(req api.UpdateAlertRuleRequest) bool {
-	return req.JobName != nil || req.CronID != nil || req.AgentName != nil || req.Metric != nil
+	return req.JobName != nil || req.CronID != nil || req.AgentName != nil || req.AgentScoreName != nil || req.Metric != nil
 }
 
 // validateAlertFailureFilter checks a failure rule's job or cron filter
@@ -113,10 +113,18 @@ func alertFailureFilterShape(rule state.AlertRule) *api.Problem {
 	}
 	if rule.AgentName != "" {
 		if !api.IsAgentAlertMetric(string(rule.Metric)) {
-			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures, agent_missed_runs, agent_run_loops and agent_run_spend_usd rules")
+			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd and agent_run_score_avg rules")
 		}
 		if !api.ValidAgentName(rule.AgentName) {
 			return api.ErrAlertRuleInvalid("agent_name must be an agent's name: lowercase letters, digits and dashes, starting with a letter, at most 63")
+		}
+	}
+	if rule.AgentScoreName != "" {
+		if rule.Metric != state.AlertMetricAgentRunScore {
+			return api.ErrAlertRuleInvalid("agent_score_name applies only to agent_run_score_avg rules")
+		}
+		if !api.ValidAgentRunScoreName(rule.AgentScoreName) {
+			return api.ErrAlertRuleInvalid("agent_score_name must be the name of a score: 1 to 64 characters of a-z, 0-9, '_' and '-', starting with a letter or digit")
 		}
 	}
 	if rule.CronID == "" {

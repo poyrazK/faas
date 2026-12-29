@@ -1,7 +1,7 @@
 package agentapprovalnotify
 
-// ADR-20261223120000 §11: a new version of an agent that failed more, or cost
-// more, than the one before gives its runs back. RolloutNotifier emails the
+// ADR-20261223120000 §11: a new version of an agent that failed more, cost
+// more or scored lower than the one before gives its runs back. RolloutNotifier emails the
 // account, which then has a release whose agent runs an older version.
 import (
 	"context"
@@ -97,15 +97,23 @@ func (n *RolloutNotifier) deliver(ctx context.Context, item agentstore.RolloutNo
 func rolloutMessage(item agentstore.RolloutNotice) (subject, body string) {
 	subject = fmt.Sprintf("Agent %s went back to version %d", item.Agent, item.Old.Version)
 	var b strings.Builder
-	if item.Reason == api.AgentRolloutReasonSpend {
+	switch item.Reason {
+	case api.AgentRolloutReasonSpend:
 		fmt.Fprintf(&b, "Version %d of the agent %s spent over %d%% more on models per run than version %d", item.New.Version, item.Agent,
 			item.Settings.MaxSpendIncrease, item.Old.Version)
-	} else {
+	case api.AgentRolloutReasonScore:
+		name, before, after, _ := api.WorstAgentRolloutDrop(item.AgentRollout)
+		fmt.Fprintf(&b, "Version %d of the agent %s scored lower on %s than version %d (average %.2f, was %.2f)", item.New.Version, item.Agent,
+			name, item.Old.Version, after, before)
+	default:
 		fmt.Fprintf(&b, "Version %d of the agent %s failed more often than version %d", item.New.Version, item.Agent, item.Old.Version)
 	}
 	fmt.Fprintf(&b, ", so new runs use version %d again.\n\n", item.Old.Version)
 	for _, side := range []api.AgentRolloutSide{item.New, item.Old} {
 		fmt.Fprintf(&b, "Version %d: %d of %d finished runs failed, %s model spend\n", side.Version, side.Failed, side.Finished, usd(side.ModelSpendMillicents))
+		for _, score := range side.Scores {
+			fmt.Fprintf(&b, "  %s: average %.2f of %d graded runs\n", score.Name, score.Average, score.Runs)
+		}
 	}
 	if item.App != "" {
 		fmt.Fprintf(&b, "\nThe release of the app %s stays live; only the agent went back.", item.App)

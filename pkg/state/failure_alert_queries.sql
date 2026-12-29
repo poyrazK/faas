@@ -229,6 +229,30 @@ SELECT r.id, g.name AS agent_name, r.trigger, s.spent_millicents, (sum(s.spent_m
  ORDER BY s.spent_millicents DESC, r.id
  LIMIT sqlc.arg(row_limit)::integer;
 
+-- name: AgentRunScoreAverage :many
+-- The agent_run_score_avg alert metric (ADR-20261222121500 amendment 8): the
+-- runs scored in a window, the lowest first, with how many there are and their
+-- average on each row. A run with several scores counts once, with their
+-- average. It reads the agents agent_run_failures reads, and no dev or test
+-- runs.
+WITH scored AS (
+  SELECT r.id, g.name AS agent_name, avg(s.value)::double precision AS value
+    FROM agent_run_scores s
+    JOIN agent_runs r ON r.id = s.run_id
+    JOIN agents g ON g.id = r.agent_id
+   WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+     AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+     AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+     AND s.account_id = sqlc.arg(account_id)::uuid AND r.trigger NOT IN ('dev', 'test')
+     AND (sqlc.narg(score_name)::text IS NULL OR s.name = sqlc.narg(score_name)::text)
+     AND s.updated_at >= sqlc.arg(since)::timestamptz AND s.updated_at <= sqlc.arg(until)::timestamptz
+   GROUP BY r.id, g.name)
+SELECT id, agent_name, value, (count(*) OVER ())::bigint AS runs, (avg(value) OVER ())::double precision AS average
+  FROM scored
+ ORDER BY value, id
+ LIMIT sqlc.arg(row_limit)::integer;
+
 -- name: AlertAgentTarget :one
 -- Whether a rule's agent filter names an active agent the rule can watch, and
 -- whether that agent is the app's own: only those have schedules.
