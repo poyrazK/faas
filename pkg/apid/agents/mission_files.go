@@ -394,8 +394,11 @@ func contentDisposition(name string) string {
 // sweepMissionFiles removes the bytes of files no task has any more.
 func (h *Handler) sweepMissionFiles(ctx context.Context) error {
 	store, err := h.missionFileStore()
-	if err != nil {
+	if errors.Is(err, errMissionFilesOff) {
 		return nil // no object store on this host
+	}
+	if err != nil {
+		return err
 	}
 	_, err = store.SweepMissionFiles(ctx, api.AgentMissionFileSweepBatch, h.now(), func(ctx context.Context, account, id string) error {
 		if err := h.Files.Delete(ctx, agentartifacts.Key(account, id)); err != nil && !storage.IsNotFound(err) {
