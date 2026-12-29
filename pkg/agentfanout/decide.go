@@ -30,9 +30,13 @@ type Candidate struct {
 	Ordinal         int
 	Verdict, Reason string
 	SpentMillicents int64
-	Took            time.Duration
-	FinishedAt      time.Time
-	Test            *Run
+	// HeldMillicents is reserved by model calls that have not settled yet.
+	HeldMillicents int64
+	// BudgetMillicents is the run's own spend cap; 0: none.
+	BudgetMillicents int64
+	Took             time.Duration
+	FinishedAt       time.Time
+	Test             *Run
 	// NoFiles is why there are no files to run the test on; empty when there
 	// are.
 	NoFiles string
@@ -77,6 +81,10 @@ type Step struct {
 // it again with the step applied goes on from there, so an interrupted
 // worker repeats nothing.
 func Next(spec api.AgentFanout, candidates []Candidate, judge *Run) Step {
+	return next(spec, candidates, judge, spec.Pick == api.AgentFanoutPickCheapest)
+}
+
+func next(spec api.AgentFanout, candidates []Candidate, judge *Run, stopsDearer bool) Step {
 	var step Step
 	scored := slices.Clone(candidates)
 	for i := range scored {
@@ -96,7 +104,7 @@ func Next(spec api.AgentFanout, candidates []Candidate, judge *Run) Step {
 			step.Verdicts = append(step.Verdicts, Verdict{Ordinal: c.Ordinal, Passed: passed, Reason: reason, CandidateRunID: c.ID})
 		}
 	}
-	stopped := stopDearer(spec, scored, &step)
+	stopped := stopsDearer && stopDearer(scored, &step)
 	var passed []Candidate
 	open := false
 	for _, c := range scored {
@@ -116,7 +124,7 @@ func Next(spec api.AgentFanout, candidates []Candidate, judge *Run) Step {
 	switch {
 	case open:
 	case len(passed) == 0 && spec.Pick == api.AgentFanoutPickEscalate && len(scored) < spec.Count:
-		if step.LostReason = noRoom(spec, scored); step.LostReason != "" {
+		if step.LostReason = noNext(spec, scored); step.LostReason != "" {
 			step.Lost = true
 		} else {
 			step.Start = len(scored) + 1
@@ -137,22 +145,21 @@ func Next(spec api.AgentFanout, candidates []Candidate, judge *Run) Step {
 
 // stopDearer gives up, under cheapest, on the candidates that have already
 // spent more than one that passed, whether they or their tests still run:
-// spend only grows, so they cannot win. It reports whether any candidate
-// ended that way, now or before.
-func stopDearer(spec api.AgentFanout, scored []Candidate, step *Step) bool {
-	if spec.Pick != api.AgentFanoutPickCheapest {
-		return false
-	}
+// spend only grows, so they cannot win. What the one that passed still has
+// reserved may settle later, so it counts as spent. It reports whether any
+// candidate ended that way, now or before.
+func stopDearer(scored []Candidate, step *Step) bool {
 	least, found := Candidate{}, false
+	most := func(c Candidate) int64 { return c.SpentMillicents + c.HeldMillicents }
 	for _, c := range scored {
-		if c.Verdict == api.AgentFanoutPassed && (!found || c.SpentMillicents < least.SpentMillicents) {
+		if c.Verdict == api.AgentFanoutPassed && (!found || most(c) < most(least)) {
 			least, found = c, true
 		}
 	}
 	stopped := false
 	for i := range scored {
 		c := &scored[i]
-		if found && c.Verdict == "" && c.SpentMillicents > least.SpentMillicents {
+		if found && c.Verdict == "" && c.SpentMillicents > most(least) {
 			c.Verdict, c.Reason = api.AgentFanoutStopped, fmt.Sprintf("it had already cost more than candidate %d, which passed", least.Ordinal)
 			step.Verdicts = append(step.Verdicts, Verdict{Ordinal: c.Ordinal, Stopped: true, Reason: c.Reason, CandidateRunID: c.ID})
 			step.Stop = append(step.Stop, c.Ordinal)
@@ -163,22 +170,42 @@ func stopDearer(spec api.AgentFanout, scored []Candidate, step *Step) bool {
 	return stopped
 }
 
-// noRoom says why the shared budget leaves no room for one more candidate:
-// nothing is left, or the last one ran out of money and less is left than it
-// spent. Empty when there is room.
-func noRoom(spec api.AgentFanout, scored []Candidate) string {
-	if spec.AIBudgetMillicents == 0 || len(scored) == 0 {
+// noNext says why no further candidate starts after the last one did not
+// pass. Empty when one does.
+func noNext(spec api.AgentFanout, scored []Candidate) string {
+	if len(scored) == 0 {
 		return ""
 	}
+	last := slices.MaxFunc(scored, func(a, b Candidate) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
+	for _, run := range []*Run{&last.Run, last.Test} {
+		if run != nil && !run.Succeeded && slices.Contains(endedFromOutside, run.Outcome) {
+			return "the last run ended with " + run.Outcome
+		}
+	}
+	if spec.AIBudgetMillicents > 0 && !roomFor(spec, scored, last) {
+		return "the shared budget left too little for another run"
+	}
+	return ""
+}
+
+// endedFromOutside are the outcomes of a run that someone stopped, so
+// another candidate would go against them.
+var endedFromOutside = []string{"cancelled", "tenant_suspended", api.AgentOutcomeMissionClosed}
+
+// roomFor reports whether the shared budget leaves room for one more
+// candidate: something is left and, when the last one ran out of money, its
+// own cap stopped it and not the shared budget, and no less is left than it
+// spent.
+func roomFor(spec api.AgentFanout, scored []Candidate, last Candidate) bool {
 	left := spec.AIBudgetMillicents
 	for _, c := range scored {
 		left -= c.SpentMillicents
 	}
-	last := slices.MaxFunc(scored, func(a, b Candidate) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
-	if left <= 0 || last.Outcome == api.AgentOutcomeBudgetExhausted && left < last.SpentMillicents {
-		return "the shared budget left too little for another run"
+	if left <= 0 || last.Outcome != api.AgentOutcomeBudgetExhausted {
+		return left > 0
 	}
-	return ""
+	ownCap := last.BudgetMillicents > 0 && left >= last.BudgetMillicents-last.SpentMillicents
+	return ownCap && left >= last.SpentMillicents
 }
 
 // AtSpendCap is Next for an account at its spend cap, which starts neither a
@@ -197,15 +224,23 @@ func AtSpendCap(spec api.AgentFanout, candidates []Candidate) Step {
 	if judged {
 		spec.Pick = api.AgentFanoutPickCheapest
 	}
-	step := Next(spec, untested, nil)
+	// A judge's fan-out stops none for what it cost: the cap may be raised.
+	step := next(spec, untested, nil, spec.Pick == api.AgentFanoutPickCheapest && !judged)
 	step.Verdicts = append(failed, step.Verdicts...)
 	if step.Start > 0 {
-		step.Start, step.Lost, step.LostReason = 0, true, "the account reached its spend cap before the next run could start"
+		step = step.WithoutStart("the account reached its spend cap before the next run could start")
 	}
 	if judged && step.Winner != nil && step.Winner.PickedBy == api.AgentFanoutPickCheapest {
 		step.Winner.Reason = "the account reached its spend cap before the judge could start"
 	}
 	return step
+}
+
+// WithoutStart is the step when the next candidate cannot start: the fan-out
+// ends without a winner.
+func (s Step) WithoutStart(reason string) Step {
+	s.Start, s.Lost, s.LostReason = 0, true, reason
+	return s
 }
 
 // score applies the checks and then the test. wait: the test has not ended.

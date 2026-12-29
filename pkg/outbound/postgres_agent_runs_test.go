@@ -76,7 +76,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261225155208100_agent_conversations.sql",
 		"20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql",
-		"20261229073511200_agent_conversation_files_validate.sql", "20261225193535100_agent_run_restarts.sql",
+		"20261225193535100_agent_run_restarts.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql",
 		"20261227122333100_agent_run_checkpoints.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -97,7 +97,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261227200529100_agent_run_issue_fixes.sql",
 		"20261228001103100_agent_run_fanouts.sql", "20261228010000100_agent_public_page.sql",
 		// ADR-20261227160000.
-		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql"} {
+		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
+		// ADR-20261228090000.
+		"20261229101647100_agent_tool_rules.sql", "20261229101647200_agent_tool_rules_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

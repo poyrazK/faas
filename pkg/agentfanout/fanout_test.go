@@ -202,6 +202,9 @@ func TestNextEscalates(t *testing.T) {
 	failed := func(ordinal int, spent int64, outcome string) agentfanout.Candidate {
 		return with(done(ordinal, spent, 1), func(c *agentfanout.Candidate) { c.Succeeded, c.Outcome = false, outcome })
 	}
+	capped := func(ordinal int, spent, own int64) agentfanout.Candidate {
+		return with(failed(ordinal, spent, api.AgentOutcomeBudgetExhausted), func(c *agentfanout.Candidate) { c.BudgetMillicents = own })
+	}
 	for name, tc := range map[string]struct {
 		budget     int64
 		candidates []agentfanout.Candidate
@@ -218,7 +221,15 @@ func TestNextEscalates(t *testing.T) {
 		"budget left":               {20, []agentfanout.Candidate{failed(1, 5, "")}, 2, 0, ""},
 		"budget spent":              {5, []agentfanout.Candidate{failed(1, 5, "")}, 0, 0, "shared budget"},
 		"less than the last needed": {9, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeBudgetExhausted)}, 0, 0, "shared budget"},
-		"its own cap ran out":       {20, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeBudgetExhausted)}, 2, 0, ""},
+		"its own cap ran out":       {20, []agentfanout.Candidate{capped(1, 5, 6)}, 2, 0, ""},
+		"refused before it spent":   {5, []agentfanout.Candidate{capped(1, 0, 50)}, 0, 0, "shared budget"},
+		"refused without a cap":     {5, []agentfanout.Candidate{failed(1, 0, api.AgentOutcomeBudgetExhausted)}, 0, 0, "shared budget"},
+		"cancelled":                 {0, []agentfanout.Candidate{failed(1, 5, "cancelled")}, 0, 0, "ended with cancelled"},
+		"its test was cancelled": {0, []agentfanout.Candidate{with(done(1, 5, 1), func(c *agentfanout.Candidate) {
+			c.Verdict, c.Test = "failed", &agentfanout.Run{Finished: true, Outcome: "cancelled"}
+		})}, 0, 0, "ended with cancelled"},
+		"its customer is suspended": {0, []agentfanout.Candidate{failed(1, 5, "tenant_suspended")}, 0, 0, "tenant_suspended"},
+		"an earlier one was":        {0, []agentfanout.Candidate{failed(1, 5, "cancelled"), failed(2, 5, "")}, 3, 0, ""},
 	} {
 		step := agentfanout.Next(api.AgentFanout{Count: 3, Pick: "escalate", AIBudgetMillicents: tc.budget}, tc.candidates, nil)
 		winner := 0
@@ -255,6 +266,8 @@ func TestNextStopsDearer(t *testing.T) {
 		"as dear is not dearer":  {"cheapest", "", []agentfanout.Candidate{done(1, 5, 1), running(2, 5)}, nil, ""},
 		"none passed yet":        {"cheapest", "true", []agentfanout.Candidate{with(done(1, 5, 1), func(c *agentfanout.Candidate) { c.Test = &agentfanout.Run{} }), running(2, 6)}, nil, ""},
 		"its test does not run":  {"cheapest", "true", []agentfanout.Candidate{passed, done(2, 6, 1)}, []int{2}, "cheapest"},
+		"a call may still cost":  {"cheapest", "", []agentfanout.Candidate{with(done(1, 5, 1), func(c *agentfanout.Candidate) { c.HeldMillicents = 10 }), running(2, 6)}, nil, ""},
+		"more than it can cost":  {"cheapest", "", []agentfanout.Candidate{with(done(1, 5, 1), func(c *agentfanout.Candidate) { c.HeldMillicents = 10 }), running(2, 16)}, []int{2}, "cheapest"},
 		"stopped before":         {"cheapest", "", []agentfanout.Candidate{passed, stopped}, nil, "cheapest"},
 		"a judge compares worth": {"judge", "", []agentfanout.Candidate{done(1, 5, 1), running(2, 6)}, nil, ""},
 	} {
@@ -282,6 +295,11 @@ func TestAtSpendCap(t *testing.T) {
 	step := agentfanout.AtSpendCap(api.AgentFanout{Count: 2, Pick: "judge"}, two)
 	if step.Judge || step.Winner == nil || step.Winner.Ordinal != 2 || step.Winner.PickedBy != "cheapest" || !strings.Contains(step.Winner.Reason, "spend cap") || len(step.Verdicts) != 2 {
 		t.Errorf("without a judge: %+v", step)
+	}
+	running := agentfanout.Candidate{Run: agentfanout.Run{ID: "3"}, Ordinal: 3, SpentMillicents: 10}
+	step = agentfanout.AtSpendCap(api.AgentFanout{Count: 3, Pick: "judge"}, append(two[:2:2], running))
+	if step.Stop != nil || step.Winner != nil {
+		t.Errorf("a judge's candidate was stopped for its cost: %+v", step)
 	}
 	step = agentfanout.AtSpendCap(api.AgentFanout{Count: 2, Pick: "cheapest", Test: "true"}, two)
 	if !step.Lost || len(step.Test) != 0 || len(step.Verdicts) != 2 || step.Verdicts[0].Passed || !strings.Contains(step.Verdicts[0].Reason, "spend cap") {

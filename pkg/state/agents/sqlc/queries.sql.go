@@ -16783,7 +16783,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 }
 
 const getAgentRunApproval = `-- name: GetAgentRunApproval :one
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.detail, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed,
   coalesce((SELECT t.value->>'approver' FROM agent_versions v, jsonb_array_elements(v.capability_policy->'tools') t
@@ -16806,6 +16806,7 @@ type GetAgentRunApprovalRow struct {
 	ArgumentsSha256  string
 	ArgumentsSummary string
 	Reason           string
+	Detail           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -16825,6 +16826,7 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 		&i.ArgumentsSha256,
 		&i.ArgumentsSummary,
 		&i.Reason,
+		&i.Detail,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.Decision,
@@ -25625,7 +25627,7 @@ func (q *Queries) ListAgentRunApprovalWaits(ctx context.Context, db DBTX, arg Li
 }
 
 const listAgentRunApprovals = `-- name: ListAgentRunApprovals :many
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.detail, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed,
   coalesce((SELECT t.value->>'approver' FROM agent_versions v, jsonb_array_elements(v.capability_policy->'tools') t
@@ -25649,6 +25651,7 @@ type ListAgentRunApprovalsRow struct {
 	ArgumentsSha256  string
 	ArgumentsSummary string
 	Reason           string
+	Detail           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -25675,6 +25678,7 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 			&i.ArgumentsSha256,
 			&i.ArgumentsSummary,
 			&i.Reason,
+			&i.Detail,
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.Decision,
@@ -25924,7 +25928,9 @@ const listAgentRunFanoutMembers = `-- name: ListAgentRunFanoutMembers :many
 SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
   coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
   (CASE WHEN $1::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
-  coalesce(s.spent_millicents, 0)::bigint AS spent_millicents,
+  coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
+  -- Lapsed ones too: the call of a gateway that died settles later.
+  coalesce((SELECT sum(h.reserved_millicents) FROM agent_run_ai_reservations h WHERE h.run_id=m.run_id), 0)::bigint AS held_millicents,
   coalesce(w.status, '')::text AS workspace_status, coalesce(w.reason, '')::text AS workspace_reason
  FROM agent_run_fanout_members m JOIN agent_runs r ON r.id=m.run_id
  LEFT JOIN agent_run_overrides v ON v.run_id=m.run_id
@@ -25940,21 +25946,23 @@ type ListAgentRunFanoutMembersParams struct {
 }
 
 type ListAgentRunFanoutMembersRow struct {
-	RunID           string
-	Role            string
-	Ordinal         int16
-	Verdict         string
-	Reason          string
-	HarnessPreset   string
-	State           string
-	OutcomeCode     pgtype.Text
-	ExitCode        pgtype.Int4
-	RunningAt       pgtype.Timestamptz
-	FinishedAt      pgtype.Timestamptz
-	Result          []byte
-	SpentMillicents int64
-	WorkspaceStatus string
-	WorkspaceReason string
+	RunID            string
+	Role             string
+	Ordinal          int16
+	Verdict          string
+	Reason           string
+	HarnessPreset    string
+	State            string
+	OutcomeCode      pgtype.Text
+	ExitCode         pgtype.Int4
+	RunningAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	Result           []byte
+	SpentMillicents  int64
+	BudgetMillicents int64
+	HeldMillicents   int64
+	WorkspaceStatus  string
+	WorkspaceReason  string
 }
 
 // A result is only read to score a candidate or to hear the judge, so
@@ -25982,6 +25990,8 @@ func (q *Queries) ListAgentRunFanoutMembers(ctx context.Context, db DBTX, arg Li
 			&i.FinishedAt,
 			&i.Result,
 			&i.SpentMillicents,
+			&i.BudgetMillicents,
+			&i.HeldMillicents,
 			&i.WorkspaceStatus,
 			&i.WorkspaceReason,
 		); err != nil {
@@ -31919,7 +31929,11 @@ func (q *Queries) LockLiveSandboxSession(ctx context.Context, db DBTX, arg LockL
 const lockOpenAgentRunFanout = `-- name: LockOpenAgentRunFanout :one
 SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted, r.version_fixed,
   coalesce(r.tenant_id::text, '')::text AS tenant_id, r.trigger, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
-  r.requested_ai_budget_millicents AS ai_budget_millicents
+  r.requested_ai_budget_millicents AS ai_budget_millicents,
+  -- As for a restart: a workflow step has to wait long enough for a whole run.
+  (r.workflow_wait_until IS NOT NULL AND r.workflow_wait_until <= now() + make_interval(secs=>r.timeout_sec))::boolean AS too_late_for_another,
+  EXISTS (SELECT 1 FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
+    WHERE rc.run_id=r.id AND c.deleted_at IS NOT NULL)::boolean AS context_deleted
  FROM agent_run_fanouts f JOIN agent_runs r ON r.id=f.run_id JOIN accounts a ON a.id=f.account_id
  WHERE f.run_id=$1::text::uuid AND f.decided_at IS NULL AND r.state='running'
  FOR UPDATE OF f SKIP LOCKED
@@ -31938,6 +31952,8 @@ type LockOpenAgentRunFanoutRow struct {
 	Trigger            string
 	CancelRequested    bool
 	AiBudgetMillicents pgtype.Int8
+	TooLateForAnother  bool
+	ContextDeleted     bool
 }
 
 func (q *Queries) LockOpenAgentRunFanout(ctx context.Context, db DBTX, runID string) (LockOpenAgentRunFanoutRow, error) {
@@ -31956,6 +31972,8 @@ func (q *Queries) LockOpenAgentRunFanout(ctx context.Context, db DBTX, runID str
 		&i.Trigger,
 		&i.CancelRequested,
 		&i.AiBudgetMillicents,
+		&i.TooLateForAnother,
+		&i.ContextDeleted,
 	)
 	return i, err
 }
@@ -34589,6 +34607,24 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 	var g_port int32
 	err := row.Scan(&g_port)
 	return g_port, err
+}
+
+const pinLaterCandidateContext = `-- name: PinLaterCandidateContext :exec
+UPDATE agent_run_contexts n SET version_id=e.version_id, pinned_at=now()
+ FROM agent_run_fanout_members m, LATERAL (SELECT rc.version_id FROM agent_run_fanout_members b JOIN agent_run_contexts rc ON rc.run_id=b.run_id
+   WHERE b.fanout_run_id=m.fanout_run_id AND b.role='candidate' AND b.ordinal < m.ordinal AND rc.version_id IS NOT NULL ORDER BY b.ordinal LIMIT 1) e
+ WHERE m.fanout_run_id=$1::text::uuid AND m.role='candidate' AND m.ordinal=$2::smallint AND n.run_id=m.run_id
+`
+
+type PinLaterCandidateContextParams struct {
+	FanoutRunID string
+	Ordinal     int16
+}
+
+// A later candidate gets the context version an earlier one ran with.
+func (q *Queries) PinLaterCandidateContext(ctx context.Context, db DBTX, arg PinLaterCandidateContextParams) error {
+	_, err := db.Exec(ctx, pinLaterCandidateContext, arg.FanoutRunID, arg.Ordinal)
+	return err
 }
 
 const pinPersistentSandboxImages = `-- name: PinPersistentSandboxImages :execrows

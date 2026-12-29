@@ -316,6 +316,39 @@ func TestEscalationEndsAtTheSpendCap(t *testing.T) {
 	}
 }
 
+// An escalation ends, and does not start a try that cannot help. claim gives
+// each run a cap of 1000, which is more than the 800 they share.
+func TestEscalationEndsWithoutAnotherTry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(r fanoutRig, runID string, first agents.Claim)
+		reason string
+	}{
+		"cancelled": {func(r fanoutRig, _ string, first agents.Claim) {
+			r.exec(`UPDATE agent_runs SET state='cancelled', outcome_code='cancelled', finished_at=now(), lease_token=NULL, lease_expires_at=NULL WHERE id=$1`, first.RunID)
+		}, "ended with cancelled"},
+		"the step stops waiting": {func(r fanoutRig, runID string, first agents.Claim) {
+			r.finish(first, 0, "")
+			r.exec(`UPDATE agent_runs SET workflow_wait_until=now()+make_interval(secs=>timeout_sec-1) WHERE id=$1`, runID)
+		}, "stops waiting"},
+		"the shared budget refused it": {func(r fanoutRig, _ string, first agents.Claim) {
+			r.finish(first, 0, "")
+			r.exec(`UPDATE agent_runs SET outcome_code='budget_exhausted' WHERE id=$1`, first.RunID)
+		}, "shared budget"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newFanoutRig(t)
+			run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 3, Pick: "escalate", AIBudgetMillicents: 800}})
+			tc.before(r, run.ID, r.claim())
+			r.advance()
+			r.idle()
+			got := runState(t, r.s, run.ID)
+			if got.State != agents.StateFailed || got.OutcomeCode != "no_candidate_passed" || !strings.Contains(got.OutcomeMessage, tc.reason) {
+				t.Fatalf("ended %s %s %q", got.State, got.OutcomeCode, got.OutcomeMessage)
+			}
+		})
+	}
+}
+
 // Under cheapest, a try that already cost more than one that passed is
 // cancelled while the others go on.
 func TestCheapestStopsDearerTries(t *testing.T) {
@@ -526,6 +559,30 @@ func TestVersionFanoutWithAContext(t *testing.T) {
 		if got := run.Fanout; members == 0 && got != nil || members > 0 && (got == nil || len(got.Members) != members) {
 			t.Errorf("test %q: %+v", test, got)
 		}
+	}
+}
+
+// A later try gets the context version the first one ran with. Once the
+// context is deleted no other try starts, and the run ends.
+func TestEscalationKeepsTheContextVersion(t *testing.T) {
+	r := newFanoutRig(t)
+	r.exec(`INSERT INTO agent_contexts (account_id, name) VALUES ($1, 'shop')`, account)
+	run := admit(t, r.s, agents.Admission{Context: &agents.RunContext{Name: "shop"}, Fanout: &api.AgentFanout{Count: 3, Pick: "escalate"}})
+	first, pinned := r.claim(), uuid.NewString()
+	r.exec(`UPDATE agent_run_contexts SET version_id=$2, pinned_at=now() WHERE run_id=$1`, first.RunID, pinned)
+	r.finish(first, 0, "")
+	r.advance()
+	second := r.claim()
+	var got string
+	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(version_id::text, '') FROM agent_run_contexts WHERE run_id=$1`, second.RunID).Scan(&got); err != nil || got != pinned {
+		t.Fatalf("the second try is pinned to %q %v, want %s", got, err, pinned)
+	}
+	r.exec(`UPDATE agent_contexts SET deleted_at=now()`)
+	r.finish(second, 0, "")
+	r.advance()
+	r.idle()
+	if ended := runState(t, r.s, run.ID); ended.State != agents.StateFailed || !strings.Contains(ended.OutcomeMessage, "2 of 3 were started: the run's context was deleted") {
+		t.Fatalf("ended %s %q", ended.State, ended.OutcomeMessage)
 	}
 }
 

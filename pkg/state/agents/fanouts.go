@@ -209,7 +209,13 @@ func (s *Store) startNextCandidate(ctx context.Context, tx pgx.Tx, a Admission, 
 	if a.Context, err = s.runContext(ctx, tx, runID); err != nil {
 		return err
 	}
-	return s.startCandidate(ctx, tx, a, agentID, version, runID, f, ordinal)
+	if err := s.startCandidate(ctx, tx, a, agentID, version, runID, f, ordinal); err != nil || a.Context == nil {
+		return err
+	}
+	if err := s.q.PinLaterCandidateContext(ctx, tx, sqlc.PinLaterCandidateContextParams{FanoutRunID: runID, Ordinal: int16(ordinal)}); err != nil {
+		return fmt.Errorf("pin the context of candidate %d: %w", ordinal, err)
+	}
+	return nil
 }
 
 // variantOverride is the preset candidate i runs instead of its version's
@@ -387,6 +393,13 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 		} else if capped {
 			step = agentfanout.AtSpendCap(*spec, candidates)
 		}
+	}
+	switch {
+	case step.Start == 0:
+	case f.ContextDeleted:
+		step = step.WithoutStart("the run's context was deleted")
+	case f.TooLateForAnother:
+		step = step.WithoutStart("the workflow step stops waiting before another run could end")
 	}
 	for _, v := range step.Verdicts {
 		verdict := api.AgentFanoutFailed
@@ -603,7 +616,7 @@ func fanoutRuns(members []sqlc.ListAgentRunFanoutMembersRow) (candidates []agent
 			judge = &run
 		default:
 			c := agentfanout.Candidate{Run: run, Ordinal: int(m.Ordinal), Verdict: m.Verdict, Reason: m.Reason,
-				SpentMillicents: m.SpentMillicents, FinishedAt: m.FinishedAt.Time}
+				SpentMillicents: m.SpentMillicents, HeldMillicents: m.HeldMillicents, BudgetMillicents: m.BudgetMillicents, FinishedAt: m.FinishedAt.Time}
 			if m.RunningAt.Valid && m.FinishedAt.Valid {
 				c.Took = m.FinishedAt.Time.Sub(m.RunningAt.Time)
 			}

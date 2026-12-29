@@ -145,7 +145,7 @@ func (t *connectionTool) authorize(ctx context.Context, run AgentRunIdentity, ra
 	if !live {
 		return AgentRunCapabilities{}, ErrUnauthorized
 	}
-	mode, _ := agenttools.CallMode(caps.Policy, t.Name(), raw, caps.Taint != "")
+	mode := agenttools.DecideCall(caps.Policy, t.Name(), raw, caps.Taint != "").Mode
 	switch {
 	case mode == api.AgentCapabilityAllow, mode == api.AgentCapabilityApprove && runToolApproval(ctx) != "":
 		return caps, nil
