@@ -16816,7 +16816,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 }
 
 const getAgentRunApproval = `-- name: GetAgentRunApproval :one
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.detail, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed,
   coalesce((SELECT t.value->>'approver' FROM agent_versions v, jsonb_array_elements(v.capability_policy->'tools') t
@@ -16839,6 +16839,7 @@ type GetAgentRunApprovalRow struct {
 	ArgumentsSha256  string
 	ArgumentsSummary string
 	Reason           string
+	Detail           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -16858,6 +16859,7 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 		&i.ArgumentsSha256,
 		&i.ArgumentsSummary,
 		&i.Reason,
+		&i.Detail,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.Decision,
@@ -25662,7 +25664,7 @@ func (q *Queries) ListAgentRunApprovalWaits(ctx context.Context, db DBTX, arg Li
 }
 
 const listAgentRunApprovals = `-- name: ListAgentRunApprovals :many
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.detail, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed,
   coalesce((SELECT t.value->>'approver' FROM agent_versions v, jsonb_array_elements(v.capability_policy->'tools') t
@@ -25686,6 +25688,7 @@ type ListAgentRunApprovalsRow struct {
 	ArgumentsSha256  string
 	ArgumentsSummary string
 	Reason           string
+	Detail           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -25712,6 +25715,7 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 			&i.ArgumentsSha256,
 			&i.ArgumentsSummary,
 			&i.Reason,
+			&i.Detail,
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.Decision,

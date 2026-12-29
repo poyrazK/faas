@@ -131,7 +131,8 @@ func TestDesktopRunSchedule(t *testing.T) {
 		t.Errorf("a browser schedule's name = %d %s", w.Code, w.Body)
 	}
 	store.due = agentstore.BrowserRunDue{AccountID: account, Name: "leads", Kind: agentstore.RunKindDesktop, Cron: "0 9 * * *", Timezone: "UTC",
-		Key: agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID}}
+		Request: json.RawMessage(`{"goal":"Export the leads"}`),
+		Key:     agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID}}
 	if err := f.h.ProcessBrowserRunSchedule(context.Background()); err != nil || store.outcome != "fired" {
 		t.Errorf("due: %v, %q", err, store.outcome)
 	}

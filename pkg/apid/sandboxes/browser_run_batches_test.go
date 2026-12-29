@@ -313,7 +313,8 @@ func TestProcessBrowserRunSchedule(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store.due = agentstore.BrowserRunDue{AccountID: account, Name: "daily", Kind: agentstore.RunKindBrowser, Cron: "0 9 * * *", Timezone: "UTC",
-				Key: agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID}}
+				Request: json.RawMessage(`{` + batchRun + `}`),
+				Key:     agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID}}
 			store.outcome, store.fireErr, f.h.BrowserRunsAllowed, f.h.BrowserRunCaller = "", nil, nil, base
 			tc.setup()
 			if err := f.h.ProcessBrowserRunSchedule(context.Background()); err != nil {
