@@ -22,7 +22,8 @@ import (
 // first call without a real key. Each calls the model once and writes its own
 // name as the answer; OpenCode takes ten minutes over a prompt that says
 // "slow". As the judge it picks OpenCode's answer. Each saves a session, so a
-// follow-up resumes it; that one reports the answer and session it finds.
+// follow-up resumes it; that one reports the answer and session it finds. Over
+// a prompt that says "strict" it fails when the gateway refuses its call.
 const fanoutHarness = `#!/usr/bin/env node
 const fs=require("fs"),me=require("path").basename(process.argv[1]),args=process.argv.slice(2),text=args.join("\n");
 const read=f=>fs.readFileSync(f,"utf8").trim();
@@ -34,6 +35,7 @@ if(text.includes("pick the best one")){const all="/input/candidates",seen={};
 for(const n of fs.readdirSync(all))seen[n]=read(all+"/"+n+"/files/answer.txt")+"/"+JSON.parse(read(all+"/"+n+"/result.json")).by;
 return done({winner:Number(Object.keys(seen).find(n=>seen[n]==="opencode/opencode")),reason:me+" compared "+Object.keys(seen).length+" answers to "+read("/input/task.txt")})}
 if(args.includes("--continue"))return done({by:me,found:read("/work/answer.txt")+" "+read(session),status});
+if(text.includes("strict")&&status!==401)process.exit(3);
 if(me==="opencode"&&text.includes("slow"))await new Promise(r=>setTimeout(r,600000));
 fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(session,"session of "+me);
 fs.writeFileSync("/work/answer.txt",me);done({by:me,status});fs.writeFileSync("/work/output/answer.txt",me)})()
@@ -98,6 +100,15 @@ func (f fanoutTest) requireWinner(run api.AgentRun, candidates map[string]api.Ag
 		if member.FanoutMember == nil || member.FanoutMember.RunID != run.ID || member.FanoutMember.Role != api.AgentFanoutCandidate {
 			f.t.Errorf("candidate %s is a member of %+v", id, member.FanoutMember)
 		}
+	}
+}
+
+// requireOneTry checks that an escalation ended after its first try, and why.
+func (f fanoutTest) requireOneTry(run api.AgentRun, reason string) {
+	f.t.Helper()
+	if run.State != "failed" || run.Outcome == nil || run.Outcome.Code != "no_candidate_passed" || len(run.Fanout.Candidates) != 1 ||
+		!strings.Contains(run.Outcome.Message, "1 of 3 were started") || !strings.Contains(run.Outcome.Message, reason) {
+		f.t.Fatalf("run is %s %+v after %d tries, want it to end after one: %s", run.State, run.Outcome, len(run.Fanout.Candidates), reason)
 	}
 }
 
@@ -175,6 +186,42 @@ func TestMetalAgentRunFanout(t *testing.T) {
 		first, second := f.client.awaitRun(api.AgentRun{ID: tries[0].TestRunID}), f.client.awaitRun(api.AgentRun{ID: tries[1].RunID})
 		if second.QueuedAt.Before(*first.FinishedAt) {
 			f.t.Errorf("the second try was queued at %v, before the first one's test ended at %v", second.QueuedAt, first.FinishedAt)
+		}
+	})
+
+	sub("a cancelled try ends an escalation", func(f fanoutTest) {
+		prompt := "a slow one"
+		var run api.AgentRun
+		f.client.do(http.MethodPost, "/v1/agents/coder/runs", api.CreateAgentRunRequest{Prompt: &prompt,
+			Fanout: &api.AgentFanout{Count: 3, Pick: api.AgentFanoutPickEscalate, Variants: []string{"opencode", "claude-code"}}}, &run)
+		try := api.AgentRun{ID: run.Fanout.Candidates[0].RunID}
+		for deadline := time.Now().Add(2 * time.Minute); try.State != "running"; time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				f.t.Fatalf("the first try is still %s", try.State)
+			}
+			f.client.do(http.MethodGet, "/v1/agent-runs/"+try.ID, nil, &try)
+		}
+		f.client.do(http.MethodPost, "/v1/agent-runs/"+try.ID+"/cancel", nil, nil)
+		run = f.client.awaitRun(run)
+		f.requireOneTry(run, "ended with cancelled")
+	})
+
+	sub("the shared budget ends an escalation", func(f fanoutTest) {
+		run, _ := f.run("strict", api.AgentFanout{Count: 3, Pick: api.AgentFanoutPickEscalate, AIBudgetMillicents: 1})
+		f.requireOneTry(run, "shared budget")
+	})
+
+	sub("the presets are compared", func(f fanoutTest) {
+		var stats api.AgentStats
+		f.client.do(http.MethodGet, "/v1/agents/coder/stats", nil, &stats)
+		f.t.Logf("presets %+v", stats.Presets)
+		seen := map[string]api.AgentPresetStats{}
+		for _, p := range stats.Presets {
+			seen[p.Preset] = p
+		}
+		// OpenCode won only the judge's pick, and failed the two tests for Claude Code's answer.
+		if c, o := seen["claude-code"], seen["opencode"]; c.Won != 3 || c.Passed < 4 || o.Won != 1 || o.Failed < 2 || o.Tries <= o.Passed+o.Failed {
+			f.t.Errorf("claude-code %+v, opencode %+v", c, o)
 		}
 	})
 
