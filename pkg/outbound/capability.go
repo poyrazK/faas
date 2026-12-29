@@ -509,8 +509,8 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			// is refused, or a person is asked about it.
 			return handle(arrived, req)
 		}
-		finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
-		text, isError, err := call.invoke(ctx)
+		callCtx, finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
+		text, isError, err := call.invoke(callCtx)
 		if err != nil {
 			finished(toolCallFailed, "")
 			g.Metrics.observe(source, CapabilityFailed, began)

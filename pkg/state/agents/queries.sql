@@ -133,19 +133,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(memory)::jsonb,
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(loop_limit)::integer,sqlc.narg(memory)::jsonb,
   sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb,sqlc.narg(offer)::json,sqlc.narg(fanout)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema,fanout;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema,fanout FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: AgentVersionByDigest :one
@@ -483,6 +483,21 @@ SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
  FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
  WHERE rc.run_id=sqlc.arg(run_id)::text::uuid;
 
+-- name: InsertAgentRunCaller :exec
+INSERT INTO agent_run_callers (run_id, account_id, trace_id, span_id)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(trace_id), sqlc.arg(span_id));
+
+-- name: ListAgentRunsOfTrace :many
+-- The run whose own trace it is, and the runs a request of the trace started.
+SELECT r.id::text AS id, a.name AS agent_name, r.agent_version, r.state, r.queued_at, r.finished_at, own.started::boolean AS started
+ FROM (SELECT sqlc.arg(trace_id)::text::uuid AS run_id, false AS started
+       UNION ALL
+       SELECT c.run_id, true FROM agent_run_callers c
+        WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.trace_id=sqlc.arg(trace_id)::text) own
+ JOIN agent_runs r ON r.id=own.run_id AND r.account_id=sqlc.arg(account_id)::text::uuid
+ JOIN agents a ON a.id=r.agent_id
+ ORDER BY r.queued_at, r.id LIMIT sqlc.arg(max_rows)::integer;
+
 -- name: GetAgentRun :one
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
@@ -492,6 +507,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
   w.expires_at AS workspace_expires_at,
+  coalesce(caller.trace_id, '')::text AS caller_trace_id,coalesce(caller.span_id, '')::text AS caller_span_id,
   -- A conversation turn answers with its reply, and an erased issue's run lost its result later.
   (r.state='succeeded'
     AND EXISTS (SELECT 1 FROM agent_run_outputs o WHERE o.run_id=r.id AND o.result IS NULL AND o.files='[]'::jsonb)
@@ -499,6 +515,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
     AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m WHERE m.run_id=r.id))::boolean AS no_result
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_callers caller ON caller.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
@@ -513,6 +530,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
   w.expires_at AS workspace_expires_at,
+  coalesce(caller.trace_id, '')::text AS caller_trace_id,coalesce(caller.span_id, '')::text AS caller_span_id,
   -- A conversation turn answers with its reply, and an erased issue's run lost its result later.
   (r.state='succeeded'
     AND EXISTS (SELECT 1 FROM agent_run_outputs o WHERE o.run_id=r.id AND o.result IS NULL AND o.files='[]'::jsonb)
@@ -520,6 +538,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
     AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m WHERE m.run_id=r.id))::boolean AS no_result
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_callers caller ON caller.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.account_id=sqlc.arg(account_id)::text::uuid
  AND (sqlc.narg(agent_id)::text::uuid IS NULL OR r.agent_id=sqlc.narg(agent_id)::text::uuid)
@@ -532,6 +551,9 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
            AND p.expires_at > now()
            AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id=p.id)
       )))
+ AND (sqlc.narg(score_below)::double precision IS NULL OR EXISTS (
+      SELECT 1 FROM agent_run_scores c WHERE c.run_id=r.id AND c.value<sqlc.narg(score_below)::double precision
+         AND (sqlc.narg(score_name)::text IS NULL OR c.name=sqlc.narg(score_name)::text)))
  AND (sqlc.arg(awaiting_approval)::boolean OR NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id))
  AND (sqlc.narg(before_queued_at)::timestamptz IS NULL
       OR (r.queued_at,r.id)<(sqlc.narg(before_queued_at)::timestamptz,sqlc.narg(before_id)::text::uuid))
@@ -792,6 +814,11 @@ SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget
   LEFT JOIN agent_run_fanout_members m ON m.run_id=r.id
   LEFT JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
  WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.refused_at IS NOT NULL;
+
+-- name: AgentRunLoopStop :one
+-- ADR-20261222121500 amendment 5: the loop that stopped a run.
+SELECT tool, repeats FROM agent_run_loops
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND stopped_at IS NOT NULL ORDER BY stopped_at LIMIT 1;
 
 -- name: FinishAgentRun :execrows
 UPDATE agent_runs SET state=sqlc.arg(state)::text, outcome_code=sqlc.narg(outcome_code)::text,
@@ -11643,6 +11670,8 @@ SELECT r.agent_version, count(*)::integer AS runs,
       OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
        WHERE m.fanout_run_id=r.id AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
         AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))))))::integer AS failed,
+  (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id=r.id
+      OR l.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
   coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
@@ -11653,6 +11682,73 @@ SELECT r.agent_version, count(*)::integer AS runs,
  CROSS JOIN LATERAL (SELECT sum(a.spent_millicents) AS spent_millicents, sum(a.calls) AS calls FROM agent_run_ai_spend a WHERE a.run_id=r.id
    OR a.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id)) s
  GROUP BY r.agent_version ORDER BY r.agent_version DESC;
+
+-- name: AgentStatsScores :many
+-- The scores of the same runs, by version and name. A run that several raters
+-- scored counts once, with their average.
+SELECT t.agent_version, t.name, count(*)::integer AS runs, avg(t.value)::double precision AS average
+ FROM (SELECT r.agent_version, s.name, r.id, avg(s.value) AS value
+        FROM (SELECT id,agent_version FROM agent_runs v
+               WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at>=sqlc.arg(since)::timestamptz
+                AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
+               ORDER BY finished_at DESC LIMIT sqlc.arg(max_runs)::integer) r
+        JOIN agent_run_scores s ON s.run_id=r.id
+       GROUP BY r.agent_version, s.name, r.id) t
+ GROUP BY t.agent_version, t.name ORDER BY t.agent_version DESC, count(*) DESC, t.name LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockAgentRunForScore :one
+-- NO KEY UPDATE: two raters of one run count its scores in turn.
+SELECT id::text AS id FROM agent_runs WHERE id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid FOR NO KEY UPDATE;
+
+-- name: CountOtherAgentRunScores :one
+SELECT count(*)::integer AS n FROM agent_run_scores WHERE run_id=sqlc.arg(run_id)::text::uuid
+ AND (name,source,rater)<>(sqlc.arg(name)::text,sqlc.arg(source)::text,sqlc.arg(rater)::text);
+
+-- name: PutAgentRunScore :one
+INSERT INTO agent_run_scores (run_id, account_id, name, source, rater, value, comment)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(name), sqlc.arg(source), sqlc.arg(rater), sqlc.arg(value), sqlc.arg(comment))
+ON CONFLICT (run_id, name, source, rater) DO UPDATE SET value=excluded.value, comment=excluded.comment, updated_at=now()
+RETURNING name, source, rater, value, comment, created_at, updated_at;
+
+-- name: ListAgentRunScores :many
+SELECT name, source, rater, value, comment, created_at, updated_at FROM agent_run_scores
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ ORDER BY name, source, rater;
+
+-- name: DeleteAgentRunScore :execrows
+-- Without a rater, every score of the name goes, visitors' included.
+DELETE FROM agent_run_scores WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND name=sqlc.arg(name)::text AND (sqlc.narg(rater)::text IS NULL OR rater=sqlc.narg(rater)::text);
+
+-- name: CountAgentRunScoreTokens :one
+SELECT count(*)::integer AS n FROM agent_run_score_tokens WHERE run_id=sqlc.arg(run_id)::text::uuid AND expires_at>now();
+
+-- name: InsertAgentRunScoreToken :one
+INSERT INTO agent_run_score_tokens (token_hash, run_id, name, rater, allowed_origins, expires_at)
+VALUES (sqlc.arg(token_hash), sqlc.arg(run_id)::text::uuid, sqlc.arg(name), sqlc.arg(rater), sqlc.arg(allowed_origins),
+        now()+sqlc.arg(ttl_seconds)::double precision*interval '1 second')
+RETURNING expires_at;
+
+-- name: GetAgentRunScoreToken :one
+SELECT t.run_id::text AS run_id, r.account_id::text AS account_id, t.name, t.rater, t.allowed_origins, t.expires_at
+ FROM agent_run_score_tokens t JOIN agent_runs r ON r.id=t.run_id
+ WHERE t.token_hash=sqlc.arg(token_hash)::bytea AND t.expires_at>now();
+
+-- name: DeleteAgentRunScoreTokens :exec
+DELETE FROM agent_run_score_tokens WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: PruneAgentRunScoreTokens :execrows
+DELETE FROM agent_run_score_tokens WHERE token_hash IN (
+ SELECT token_hash FROM agent_run_score_tokens WHERE expires_at<now() ORDER BY expires_at LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: ClearAgentRunScoreComments :execrows
+-- A comment is kept as long as the plan keeps a run's outputs.
+UPDATE agent_run_scores SET comment='' WHERE (run_id, name, source, rater) IN (
+ SELECT s.run_id, s.name, s.source, s.rater FROM agent_run_scores s JOIN accounts a ON a.id=s.account_id
+  WHERE s.comment<>'' AND s.updated_at < now() - interval '1 day'
+    AND s.updated_at < now() - make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+  ORDER BY s.updated_at LIMIT sqlc.arg(max_rows)::integer);
 
 -- name: AgentStatsTools :many
 -- The tools of an agent's latest finished runs, from their timelines. A
@@ -12171,3 +12267,127 @@ SELECT t.id::text AS tenant_id,t.name,t.status,s.state AS standing,s.created_at
 INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,expires_at)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
   sqlc.arg(session_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer));
+
+-- name: UseAgentTraceAccount :one
+-- Locks the account's row for one export, and starts a new month's counters.
+INSERT INTO agent_trace_accounts AS t (account_id, usage_month)
+VALUES (sqlc.arg(account_id)::text::uuid, date_trunc('month', now() AT TIME ZONE 'UTC')::date)
+ON CONFLICT (account_id) DO UPDATE SET usage_month=excluded.usage_month,
+  spans=CASE WHEN t.usage_month=excluded.usage_month THEN t.spans ELSE 0 END,
+  refused_spans=CASE WHEN t.usage_month=excluded.usage_month THEN t.refused_spans ELSE 0 END,
+  content_bytes=CASE WHEN t.usage_month=excluded.usage_month THEN t.content_bytes ELSE 0 END
+RETURNING record_content, spans, refused_spans, content_bytes;
+
+-- name: GetAgentTraceAccount :one
+SELECT record_content,
+  (CASE WHEN usage_month=date_trunc('month', now() AT TIME ZONE 'UTC')::date THEN spans ELSE 0 END)::bigint AS spans,
+  (CASE WHEN usage_month=date_trunc('month', now() AT TIME ZONE 'UTC')::date THEN refused_spans ELSE 0 END)::bigint AS refused_spans,
+  (CASE WHEN usage_month=date_trunc('month', now() AT TIME ZONE 'UTC')::date THEN content_bytes ELSE 0 END)::bigint AS content_bytes
+ FROM agent_trace_accounts WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SetAgentTraceContent :exec
+INSERT INTO agent_trace_accounts (account_id, usage_month, record_content)
+VALUES (sqlc.arg(account_id)::text::uuid, date_trunc('month', now() AT TIME ZONE 'UTC')::date, sqlc.arg(record_content))
+ON CONFLICT (account_id) DO UPDATE SET record_content=excluded.record_content;
+
+-- name: AddAgentTraceUsage :exec
+UPDATE agent_trace_accounts SET spans=spans+sqlc.arg(spans)::bigint, refused_spans=refused_spans+sqlc.arg(refused_spans)::bigint,
+  content_bytes=content_bytes+sqlc.arg(content_bytes)::bigint
+ WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: AgentTraceSpanCounts :many
+SELECT trace_id::text AS trace_id, spans FROM agent_traces
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=ANY(sqlc.arg(trace_ids)::text[]::uuid[]);
+
+-- name: InsertAgentTrace :exec
+INSERT INTO agent_traces (account_id, trace_id, started_at, ended_at)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(trace_id)::text::uuid, sqlc.arg(started_at), sqlc.arg(ended_at))
+ON CONFLICT (account_id, trace_id) DO NOTHING;
+
+-- name: InsertAgentTraceSpans :many
+-- An exporter sends a batch again when it saw no answer, so a span that is
+-- there already is left as it is and not returned.
+INSERT INTO agent_trace_spans (account_id, trace_id, span_id, parent_id, name, kind, agent, provider, model, tool, failed, error_type,
+  started_at, ended_at, input_tokens, output_tokens, cached_tokens)
+SELECT sqlc.arg(account_id)::text::uuid, s.trace_id, s.span_id, s.parent_id, s.name, s.kind, s.agent, s.provider, s.model, s.tool, s.failed, s.error_type,
+  s.started_at, s.ended_at, s.input_tokens, s.output_tokens, s.cached_tokens
+ FROM jsonb_to_recordset(sqlc.arg(spans)::jsonb) AS s(trace_id uuid, span_id text, parent_id text, name text, kind text, agent text, provider text,
+   model text, tool text, failed boolean, error_type text, started_at timestamptz, ended_at timestamptz, input_tokens bigint, output_tokens bigint, cached_tokens bigint)
+ON CONFLICT (account_id, trace_id, span_id) DO NOTHING
+RETURNING trace_id::text AS trace_id, span_id;
+
+-- name: InsertAgentTraceSpanContent :exec
+INSERT INTO agent_trace_span_contents (account_id, trace_id, span_id, input, input_truncated, output, output_truncated, error)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(trace_id)::text::uuid, sqlc.arg(span_id), sqlc.arg(input), sqlc.arg(input_truncated),
+  sqlc.arg(output), sqlc.arg(output_truncated), sqlc.arg(error));
+
+-- name: AddToAgentTrace :exec
+-- A trace's spans come in any order and in many exports. The first agent,
+-- name and conversation that is known stays, unless the root span names one.
+UPDATE agent_traces SET
+  agent=CASE WHEN sqlc.arg(agent)::text<>'' AND (agent='' OR sqlc.arg(root)::boolean) THEN sqlc.arg(agent)::text ELSE agent END,
+  name=CASE WHEN sqlc.arg(name)::text<>'' AND (name='' OR sqlc.arg(root)::boolean) THEN sqlc.arg(name)::text ELSE name END,
+  service=CASE WHEN service='' THEN sqlc.arg(service)::text ELSE service END,
+  conversation=CASE WHEN conversation='' THEN sqlc.arg(conversation)::text ELSE conversation END,
+  failed=failed OR sqlc.arg(failed)::boolean,
+  started_at=least(started_at, sqlc.arg(started_at)::timestamptz), ended_at=greatest(ended_at, sqlc.arg(ended_at)::timestamptz),
+  spans=spans+sqlc.arg(spans)::integer, model_calls=model_calls+sqlc.arg(model_calls)::integer, tool_calls=tool_calls+sqlc.arg(tool_calls)::integer,
+  errors=errors+sqlc.arg(errors)::integer, input_tokens=input_tokens+sqlc.arg(input_tokens)::bigint, output_tokens=output_tokens+sqlc.arg(output_tokens)::bigint
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid;
+
+-- name: ListAgentTraces :many
+SELECT trace_id::text AS trace_id, (CASE WHEN agent<>'' THEN agent ELSE service END)::text AS agent, name, conversation, failed, started_at, ended_at, spans, model_calls, tool_calls, errors, input_tokens, output_tokens
+ FROM agent_traces t
+ WHERE account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(agent)::text='' OR CASE WHEN agent<>'' THEN agent ELSE service END=sqlc.arg(agent)::text)
+   AND (sqlc.arg(conversation)::text='' OR conversation=sqlc.arg(conversation)::text)
+   AND (sqlc.narg(failed)::boolean IS NULL OR failed=sqlc.narg(failed)::boolean)
+   AND (sqlc.arg(before)::text='' OR (created_at, trace_id) <
+     (SELECT b.created_at, b.trace_id FROM agent_traces b WHERE b.account_id=t.account_id AND b.trace_id=NULLIF(sqlc.arg(before)::text,'')::uuid))
+ ORDER BY created_at DESC, trace_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: GetAgentTrace :one
+SELECT trace_id::text AS trace_id, (CASE WHEN agent<>'' THEN agent ELSE service END)::text AS agent, name, conversation, failed, started_at, ended_at, spans, model_calls, tool_calls, errors, input_tokens, output_tokens
+ FROM agent_traces WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid;
+
+-- name: ListAgentTraceSpans :many
+SELECT s.span_id, s.parent_id, s.name, s.kind, s.agent, s.provider, s.model, s.tool, s.failed, s.error_type, s.started_at, s.ended_at,
+  s.input_tokens, s.output_tokens, s.cached_tokens,
+  EXISTS (SELECT 1 FROM agent_trace_span_contents c WHERE c.account_id=s.account_id AND c.trace_id=s.trace_id AND c.span_id=s.span_id
+    AND c.created_at > now()-make_interval(days=>sqlc.arg(retention_days)::integer)) AS has_content
+ FROM agent_trace_spans s WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.trace_id=sqlc.arg(trace_id)::text::uuid
+ ORDER BY s.started_at, s.ended_at DESC, s.span_id;
+
+-- name: GetAgentTraceSpanContent :one
+SELECT input, input_truncated, output, output_truncated, error, created_at FROM agent_trace_span_contents
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid AND span_id=sqlc.arg(span_id)
+   AND created_at > now()-make_interval(days=>sqlc.arg(retention_days)::integer);
+
+-- name: DeleteAgentTrace :execrows
+DELETE FROM agent_traces WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid;
+
+-- name: AgentTraceStats :many
+SELECT agent, count(*)::integer AS traces, (count(*) FILTER (WHERE failed))::integer AS failed,
+  sum(model_calls)::bigint AS model_calls, sum(tool_calls)::bigint AS tool_calls, sum(errors)::bigint AS errors,
+  sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
+  coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at-started_at)*1000), 0)::bigint AS p50_ms,
+  coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at-started_at)*1000), 0)::bigint AS p95_ms
+ FROM (SELECT (CASE WHEN x.agent<>'' THEN x.agent ELSE x.service END)::text AS agent, x.failed, x.model_calls, x.tool_calls, x.errors, x.input_tokens, x.output_tokens, x.started_at, x.ended_at
+        FROM agent_traces x WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at>=sqlc.arg(since)::timestamptz
+        ORDER BY created_at DESC LIMIT sqlc.arg(max_traces)::integer) t
+ GROUP BY agent ORDER BY count(*) DESC, agent LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: PruneAgentTraceSpanContents :execrows
+DELETE FROM agent_trace_span_contents WHERE (account_id, trace_id, span_id) IN (
+ SELECT c.account_id, c.trace_id, c.span_id FROM agent_trace_span_contents c
+  WHERE c.created_at < now()-make_interval(days=>sqlc.arg(retention_days)::integer)
+  ORDER BY c.created_at LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: PruneAgentTraces :execrows
+-- As PruneAgentRunEvents: a plan without a retention keeps a day.
+DELETE FROM agent_traces WHERE (account_id, trace_id) IN (
+ SELECT t.account_id, t.trace_id FROM agent_traces t JOIN accounts a ON a.id=t.account_id
+  WHERE t.created_at < now()-interval '1 day'
+    AND t.created_at < now()-make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+  ORDER BY t.created_at LIMIT sqlc.arg(max_rows)::integer);

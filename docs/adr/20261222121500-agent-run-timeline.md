@@ -235,3 +235,96 @@ Rejected: sending from outboundd (it does not see a run end, and holds no
 secret group credentials), a queue row written by each code path that ends a
 run (one would be missed), and a credential sealed in the destination itself (a
 second place to rotate).
+
+## Amendment 5 (2026-12-28): a run that loops is marked, and may be stopped
+
+An agent that repeats one failing step spends its whole budget and time and then
+fails with nothing to show. The owner decided on 2026-12-28 that a loop is shown
+and can alert, and that stopping the run is an opt-in of the agent version.
+
+1. **A loop is the same tool calls with the same results, 5 times in a row.** A
+   cycle has 1 to 4 calls. Arguments are compared as JSON, whatever the order of
+   their keys. Times and durations in a result are ignored, because a failing
+   test prints its own. Any other difference is progress, so an agent that polls
+   a changing status does not loop.
+2. **The gateway reads it from the model request.** A harness sends its whole
+   conversation with each call, so the request already holds every call and its
+   result, including those of tools inside the VM that no other part of Gregale
+   sees. Nothing is kept between calls and no digest of an argument is stored.
+   The search stops at a user message without tool results: what is before it
+   belongs to another request, such as the run this one continues.
+3. **`agent_run_loops` holds one row per run and tool** with the name and counts,
+   and the timeline gets a `loop_detected` event when a row is new or stops the
+   run.
+4. **`loop_limit` on a version (5 to 100) stops the run.** The gateway answers 403
+   `outbound_agent_run_loop` to the model call and to every later one of the run,
+   as it does when the spend cap is reached, so the harness ends and its files
+   are kept. A run that then does not succeed ends with `loop_stopped`. Without
+   a limit, a failure to record a loop changes nothing.
+5. **Two alert metrics** (ADR-045 amendment 4): `agent_run_loops` and
+   `agent_run_spend_usd`.
+
+Limits: `AgentRunLoopRepeatsMin`, `AgentRunLoopLimitMax`, `AgentRunLoopCallsMax`
+in `pkg/api/limits.go`, the same on every plan.
+
+Not seen: a loop of a harness that keeps its conversation at the provider
+(OpenAI's `previous_response_id`), sends less than 5 repeats of history, or
+changes the arguments a little each time.
+
+Rejected: a digest of each call's arguments on the timeline, which would let
+anyone who reads it test guesses of a secret; counting only the gateway's own
+tools, which misses most of a coding agent's work; and stopping by default,
+which would break agents that poll.
+
+## Amendment 6 (2026-12-28): a run is linked to the requests it makes, and to the one that started it
+
+A run's timeline ended at the tool call. What the call did inside the seller's
+own app was in another place, and nothing said which request had started a run.
+
+1. **Calls to the account's own apps join the run's trace.** The gateway sends
+   `traceparent` with the run's trace ID (its UUID, amendment 2) and the span of
+   the tool call. The trace lookup already joins requests, logs, spans and
+   invocations by trace ID, so nothing else has to change on the app's side.
+2. **Only the account's own.** The header names the run, so it goes to a host
+   that is a verified custom domain or the default hostname of one of the
+   account's apps, and to an MCP server the seller connects with their own
+   credential, which already gets the run's ID. `web_fetch` decides again at
+   each redirect. A host that cannot be checked gets no header. Pages a browser
+   or sandbox session loads are not covered: they leave from the session's VM.
+3. **`agent_run_callers` keeps the caller's trace context** when a run is started
+   over the API with a valid `traceparent`. IDs only. The run shows it as
+   `caller`, and its OpenTelemetry export has a span link to it.
+4. **The trace lookup lists runs** (`agent_runs`): the run whose own trace it is,
+   and the runs its requests started.
+
+The run keeps its own trace ID instead of continuing the caller's: a request may
+start many runs, a run may outlive its request by hours, and exports already
+sent use the run's ID.
+
+## Amendment 7 (2026-12-28): runs have scores
+
+A run that succeeded may still have given a wrong answer, and nothing recorded
+that. The owner decided that both the seller's code and the seller's end users
+can score a run.
+
+1. **A score is a number from 0 to 1 with a name**, and optionally a comment and
+   a rater, which is the seller's own ID. A run has one score per name, source
+   and rater; a new one replaces it. One scale lets every score be averaged.
+2. **Two sources, never mixed up.** `api` is a caller with a key. `user` is a web
+   page's visitor. A visitor cannot write or read a score of the other source.
+3. **A visitor needs a token** (`gsc_…`) that the seller's server creates for one
+   run, name and rater. Only its hash is stored. It lasts 24 hours, at most 30
+   days, and works only from its web origins. `PUT /v1/agent-score` sets that one
+   score and `GET` reads it back. Both say nothing else of the run or account,
+   and are paced per token like conversation tokens.
+4. **Comments are treated as recorded content**: redacted before they are stored
+   and cleared after the plan's output retention. Values stay as long as the run.
+5. **Used where runs are compared**: each version's average per name in the
+   statistics, and `score_below` in the run list. A run's own scores are averaged
+   first, so a run with many votes counts once.
+
+Off until the platform flag `agent_run_scores` is on for the account. Limits:
+`AgentRunScore*` in `pkg/api/limits.go`.
+
+Rejected: a public link without a token, which lets anyone who learns a run's ID
+vote; and free text labels, which cannot be averaged or compared.

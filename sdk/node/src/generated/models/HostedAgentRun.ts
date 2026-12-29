@@ -48,6 +48,13 @@ export type HostedAgentRun = {
   no_result?: boolean;
   usage?: HostedAgentRunUsage;
   /**
+   * The W3C trace context (`traceparent`) of the request that started the run, when it carried one.
+   */
+  caller?: {
+    trace_id: string;
+    span_id: string;
+  };
+  /**
    * The finished run this run continues.
    */
   continued_from?: string;

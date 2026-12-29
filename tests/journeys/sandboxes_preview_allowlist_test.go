@@ -20,7 +20,7 @@ func TestSandboxPreviewAllowlist(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &sandboxJourney{tg: tg, label: tg.slug("sbxallow")}
-	j.key = tg.scopedKey(t, "sandbox-preview-allowlist", "sandboxes:write")
+	j.key = tg.scopedKey(t, "sbx-preview-allow", "sandboxes:write")
 	s := newStory(t)
 	s.check("port_answers_its_list_only", j.portAllowlist)
 	s.check("account_list_from_the_cli", j.accountAllowlist)

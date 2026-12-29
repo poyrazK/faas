@@ -632,6 +632,22 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/pipelines/{id}":                              true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                                   true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":           true,
+	"GET /v1/agent-runs/{id}/scores":                                  true,
+	"PUT /v1/agent-runs/{id}/scores/{name}":                           true,
+	"DELETE /v1/agent-runs/{id}/scores/{name}":                        true,
+	"POST /v1/agent-runs/{id}/score-tokens":                           true,
+	"DELETE /v1/agent-runs/{id}/score-tokens":                         true,
+	"GET /v1/agent-score":                                             true,
+	"PUT /v1/agent-score":                                             true,
+	"OPTIONS /v1/agent-score":                                         true,
+	"POST /v1/agent-traces/v1/traces":                                 true,
+	"GET /v1/agent-traces":                                            true,
+	"GET /v1/agent-traces/{trace}":                                    true,
+	"GET /v1/agent-traces/{trace}/spans/{span}/content":               true,
+	"DELETE /v1/agent-traces/{trace}":                                 true,
+	"GET /v1/agent-trace-stats":                                       true,
+	"GET /v1/agent-trace-settings":                                    true,
+	"PATCH /v1/agent-trace-settings":                                  true,
 	// Workflow agent sessions and hosted-agent approvals: routes of the same
 	// internal agents capability (IsAgentPath), served by the Node SDK
 	// (agentSessions, defineSessionAgent). model-stream is SDK-internal.

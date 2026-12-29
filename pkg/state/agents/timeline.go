@@ -150,7 +150,19 @@ func (s *Store) PruneTimelines(ctx context.Context) (int64, error) {
 			return err
 		}
 		copies, err := s.q.ClearFailureExplanationInputs(ctx, tx, api.AgentRunContentPruneBatch)
-		total = contents + events + timelines + copies
+		if err != nil {
+			return err
+		}
+		comments, err := s.q.ClearAgentRunScoreComments(ctx, tx, sqlc.ClearAgentRunScoreCommentsParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
+		if err != nil {
+			return err
+		}
+		tokens, err := s.q.PruneAgentRunScoreTokens(ctx, tx, api.AgentRunTimelinePruneBatch)
+		if err != nil {
+			return err
+		}
+		outside, err := s.pruneExternalTraces(ctx, tx, plans, days)
+		total = contents + events + timelines + copies + comments + tokens + outside
 		return err
 	})
 	if err != nil {

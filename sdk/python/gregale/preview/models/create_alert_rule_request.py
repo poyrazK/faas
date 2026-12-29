@@ -106,9 +106,9 @@ class CreateAlertRuleRequest:
     """cron_missed_runs rules and failed_invocations rules with failure_source cron only. Watch only this cron;
     omitted watches every cron of the app. The cron must belong to the app."""
     agent_name: str | Unset = UNSET
-    """agent_run_failures and agent_missed_runs rules only. Watch only this hosted agent. Omitted,
-    agent_run_failures counts the runs of the agents the app declares and of the account's agents that no app
-    declares, and agent_missed_runs reports the app's worst schedule."""
+    """agent_run_failures, agent_missed_runs, agent_run_loops and agent_run_spend_usd rules only. Watch only this
+    hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account's
+    agents that no app declares, and agent_missed_runs reports the app's worst schedule."""
     slo_id: UUID | Unset = UNSET
     """Required for slo_budget_burn (multi-window burn rate; 14.4 is the paging threshold) and
     slo_budget_remaining_pct (percent of the error budget left); names one of this app's SLOs. The rule window_spec

@@ -110,6 +110,9 @@ func (c *Client) do(ctx context.Context, method string, addr netip.Addr, body []
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return nil, fmt.Errorf("agent proxy %s %s: %w", method, addr, ErrRestarting)
+		}
 		return nil, fmt.Errorf("agent proxy %s %s: %s: %s", method, addr, resp.Status, strings.TrimSpace(string(msg)))
 	}
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))

@@ -26,6 +26,15 @@ type AgentStats struct {
 	Versions []AgentVersionStats `json:"versions"`
 	ToolRuns int                 `json:"tool_runs"`
 	Tools    []AgentToolStats    `json:"tools"`
+	Scores   []AgentScoreStats   `json:"scores,omitempty"`
+}
+
+// AgentScoreStats is the average score of a name over a version's scored runs.
+type AgentScoreStats struct {
+	Version int     `json:"version"`
+	Name    string  `json:"name"`
+	Runs    int     `json:"runs"`
+	Average float64 `json:"average"`
 }
 
 // AgentVersionStats is one version's part. Failed counts the runs the agent
@@ -39,6 +48,8 @@ type AgentVersionStats struct {
 	ModelCalls           int64 `json:"model_calls"`
 	P50MS                int64 `json:"p50_ms"`
 	P95MS                int64 `json:"p95_ms"`
+	// Looped is how many runs kept repeating the same tool calls.
+	Looped int `json:"looped,omitempty"`
 }
 
 // SuccessPercent is the share of the version's judged runs that succeeded,
