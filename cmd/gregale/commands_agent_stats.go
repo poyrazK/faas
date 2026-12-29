@@ -45,7 +45,7 @@ func cmdAgentStats(args []string) int {
 
 func printAgentStats(stats api.AgentStats) {
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "VERSION\tRUNS\tSUCCESS\tFAILED\tSPEND PER SUCCESS\tMEDIAN\tP95")
+	_, _ = fmt.Fprintln(tw, "VERSION\tRUNS\tSUCCESS\tFAILED\tLOOPED\tSPEND PER SUCCESS\tMEDIAN\tP95")
 	for _, v := range stats.Versions {
 		success, spend := "-", "-"
 		if percent, ok := v.SuccessPercent(); ok {
@@ -54,9 +54,10 @@ func printAgentStats(stats api.AgentStats) {
 		if each, ok := v.SpendPerSuccess(); ok {
 			spend = financialMoney(each)
 		}
-		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%d\t%s\t%s\t%s\n", v.Version, v.Runs, success, v.Failed, spend, agentStatsTime(v.P50MS), agentStatsTime(v.P95MS))
+		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%d\t%d\t%s\t%s\t%s\n", v.Version, v.Runs, success, v.Failed, v.Looped, spend, agentStatsTime(v.P50MS), agentStatsTime(v.P95MS))
 	}
 	_ = tw.Flush()
+	printAgentScoreStats(stats.Scores)
 	if len(stats.Tools) == 0 {
 		return
 	}
@@ -65,6 +66,19 @@ func printAgentStats(stats api.AgentStats) {
 	_, _ = fmt.Fprintln(tw, "TOOL\tWHERE\tCALLS\tFAILED")
 	for _, tool := range stats.Tools {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\n", terminalSafe(terminalSafeLine(tool.Name, 60)), terminalSafe(tool.Where), tool.Calls, tool.Failed)
+	}
+	_ = tw.Flush()
+}
+
+func printAgentScoreStats(scores []api.AgentScoreStats) {
+	if len(scores) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout, "\nScores, from 0 to 1")
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "VERSION\tSCORE\tAVERAGE\tSCORED RUNS")
+	for _, s := range scores {
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%d\n", s.Version, terminalSafe(s.Name), scoreText(s.Average), s.Runs)
 	}
 	_ = tw.Flush()
 }

@@ -113,7 +113,7 @@ func alertFailureFilterShape(rule state.AlertRule) *api.Problem {
 	}
 	if rule.AgentName != "" {
 		if !api.IsAgentAlertMetric(string(rule.Metric)) {
-			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures and agent_missed_runs rules")
+			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures, agent_missed_runs, agent_run_loops and agent_run_spend_usd rules")
 		}
 		if !api.ValidAgentName(rule.AgentName) {
 			return api.ErrAlertRuleInvalid("agent_name must be an agent's name: lowercase letters, digits and dashes, starting with a letter, at most 63")

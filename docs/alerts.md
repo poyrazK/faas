@@ -600,7 +600,7 @@ The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.
 
-## Hosted agent failures and missed schedules
+## Hosted agent failures, loops, spend and missed schedules
 
 `agent_run_failures` counts the runs of your
 [hosted agents](agents-as-code.md) that failed, timed out or ran out of memory
@@ -628,12 +628,33 @@ gregale alert create --app shop --name "Nightly report stopped" \
   --comparison gte --threshold 2 --window-spec 24h --channel OPS_SLACK_ID
 ```
 
+`agent_run_loops` counts the runs that got stuck: they made the same tool
+calls 5 times in a row and got the same results (see
+[runs that loop](agent-run-tools.md#runs-that-loop)). It counts the same agents
+as `agent_run_failures`, without development and test runs, in the window where
+the loop was first seen.
+
+`agent_run_spend_usd` is what your agents' runs spent on models, in dollars. It
+adds up the whole spend of each run that made a model call within the window,
+development and test runs included, so it can be above what was spent in the
+window alone.
+
+```bash
+gregale alert create --app shop --name "Agent is stuck" \
+  --metric agent_run_loops --comparison gte --threshold 1 --window-spec 15m \
+  --channel OPS_SLACK_ID
+
+gregale alert create --app shop --name "Agents cost too much" \
+  --metric agent_run_spend_usd --comparison gt --threshold 25 --window-spec 24h \
+  --channel OPS_SLACK_ID
+```
+
 The window does not apply to `agent_missed_runs`, whose threshold is a whole
-number of scheduled times. Both rules use `gt` or `gte`, support the webhook
+number of scheduled times. All four rules use `gt` or `gte`, support the webhook
 action only and watch production, so they cannot be created with
-`--environment`. The notification names the newest failed runs or the late
-schedules, up to 5. When the agent a rule names no longer exists, the rule shows
-`degraded`. Both metrics need hosted agents enabled for the account.
+`--environment`. The notification names the newest failed runs, the late
+schedules, the newest loops or the most expensive runs, up to 5. When the agent a rule names no longer exists, the rule shows
+`degraded`. The metrics need hosted agents enabled for the account.
 
 You also get an email without any rule when a scheduled agent stops working:
 see [agents as code](agents-as-code.md#when-a-scheduled-agent-stops-working).

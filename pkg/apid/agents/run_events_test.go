@@ -163,6 +163,18 @@ func TestCreateAgentRecordContentIsOptIn(t *testing.T) {
 	}
 }
 
+// adr: 20261222121500 amendment 5 — a version stops a looping run only when it
+// says so, and at no fewer repeats than make a loop.
+func TestCreateAgentLoopLimit(t *testing.T) {
+	for limit, status := range map[int]int{0: 201, 5: 201, 100: 201, 4: 400, 101: 400, -1: 400} {
+		store := &fakeStore{}
+		body := fmt.Sprintf(`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","loop_limit":%d}`, limit)
+		if rec := serve(newHandler(store).CreateAgent, api.PlanPro, http.MethodPost, "/v1/agents", body, nil); rec.Code != status || store.spec.LoopLimit != limit && status == 201 {
+			t.Errorf("%d: %d, stored %d: %s", limit, rec.Code, store.spec.LoopLimit, rec.Body)
+		}
+	}
+}
+
 func TestGetRunEventContent(t *testing.T) {
 	input, at := `{"url":"x"}`, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	store := &fakeStore{content: agentstore.RunEventContent{Type: api.AgentRunEventToolStarted, Input: &input, InputTruncated: true, RecordedAt: at}}

@@ -54,6 +54,11 @@ func spanProto(s agenttrace.Span) *tracepb.Span {
 	if s.Failed {
 		out.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR, Message: text(s.Message)}
 	}
+	if s.LinkTraceID != "" {
+		linkTrace, _ := hex.DecodeString(s.LinkTraceID)
+		linkSpan, _ := hex.DecodeString(s.LinkSpanID)
+		out.Links = []*tracepb.Span_Link{{TraceId: linkTrace, SpanId: linkSpan}}
+	}
 	return out
 }
 
