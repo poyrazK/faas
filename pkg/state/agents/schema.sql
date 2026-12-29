@@ -515,6 +515,9 @@ CREATE TABLE sandbox_sessions (
  name text,
  expiring_at timestamptz,
  expiring_reason text,
+ -- How long a persistent session stays paused before it ends; NULL is the
+ -- plan's (ADR-20261227171500).
+ paused_retention_sec bigint,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -894,6 +897,12 @@ CREATE TABLE sandbox_desktop_runs (
  skip_answer boolean NOT NULL DEFAULT false,
  replay_stop_step integer,
  replay_stop_reason text,
+ files_mode text,
+ ending jsonb,
+ files jsonb,
+ files_left_out integer NOT NULL DEFAULT 0,
+ files_error text,
+ files_deleted_at timestamptz,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (

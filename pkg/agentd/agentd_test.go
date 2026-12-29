@@ -79,7 +79,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
-			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
 		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
@@ -133,7 +133,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	}
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
-	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql", "20261228160000100_agent_conversation_files.sql", "20261228160000200_agent_conversation_files_validate.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql",
+	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20261229073511200_agent_conversation_files_validate.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql",
 		"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
@@ -268,6 +268,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261228010000100_agent_public_page.sql",
 		// ADR-20261225220552, ADR-20261226073706: preview domains, and the private services a claim reads.
 		"20261228030022100_sandbox_preview_domains.sql", "20261228030022200_sandbox_connectors.sql",
+		// ADR-20261227171500: a session's own paused retention.
+		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
+		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
+		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

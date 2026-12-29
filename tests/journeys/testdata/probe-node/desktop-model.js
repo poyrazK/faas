@@ -11,6 +11,9 @@
 //   claude-e2e-slow     waits and looks, for ever
 //   claude-e2e-help     asks a person for a CAPTCHA, types once they handed
 //                       the desktop back, then answers
+//   claude-e2e-files    a run that opened its own desktop: saves the marker in
+//                       its output folder from a terminal, then answers; it
+//                       answers files=off when the prompt names no such folder
 //   claude-e2e-browser-signin  a browser run (TestSandboxBrowserRuns): loads
 //                       the page, types the credential it is offered into the
 //                       password field, then answers what the page shows
@@ -57,6 +60,18 @@ function helpTurn(turn) {
     [
       member("type", { text: "echo after >> /tmp/e2e-desktop-help" }),
       member("key", { text: "Return" }),
+      member("screenshot"),
+    ],
+  ][turn];
+}
+
+function filesTurn(turn, marker) {
+  return [
+    [member("screenshot"), member("key", { text: "ctrl+alt+t" }), member("wait", { duration: 4 }), member("screenshot")],
+    [
+      member("type", { text: `mkdir -p /workspace/outputs/q4 && echo ${marker} > /workspace/outputs/q4/leads.csv` }),
+      member("key", { text: "Return" }),
+      member("wait", { duration: 1 }),
       member("screenshot"),
     ],
   ][turn];
@@ -154,6 +169,11 @@ function answer(body) {
       if (!body.tools.some((t) => t.name === "request_help")) return { problem: "the request offers no request_help" };
       calls = helpTurn(seen.turns);
       if (!calls) return text(`${marker} handed_back=${seen.handedBack} screens=${seen.screens} errors=${seen.errors}`);
+      break;
+    case "claude-e2e-files":
+      if (!JSON.stringify(body.system ?? "").includes("/workspace/outputs")) return text(`${marker} files=off`);
+      calls = filesTurn(seen.turns, marker);
+      if (!calls) return text(`${marker} errors=${seen.errors} saved leads.csv`);
       break;
     case "claude-e2e-answer": {
       const last = JSON.stringify(body.messages.at(-1).content);

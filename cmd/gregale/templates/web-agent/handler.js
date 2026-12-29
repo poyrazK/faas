@@ -11,6 +11,10 @@
 //                       ANTHROPIC_API_KEY also works, without the gateway's caps.
 //   SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN, DISCORD_PUBLIC_KEY
 //                       set by `gregale agent connect slack` and `... discord`
+//   AGENT_HANDOFF_TO, AGENT_HANDOFF_FROM
+//                       set by `gregale agent connect handoff`
+//   AGENT_SAVE_QUESTIONS, GREGALE_S3_QUESTIONS_*
+//                       set by `gregale agent connect questions`
 //   OPENAI_BASE_URL, OPENAI_API_KEY
 //                       used instead when agent.json has "provider": "gregale"
 //                       or "openai"; set by `gregale add ai` in the same way.
@@ -21,6 +25,7 @@ import { openAIFormatClient } from "./openai-format.js";
 import { tools } from "./tools.js";
 
 const env = process.env;
+const bucket = (name) => env[`GREGALE_S3_QUESTIONS_${name}`];
 try {
   const { config, system, pageOrigins, docs, tools: siteTools } = loadAgent();
   const provider = config.provider ?? "anthropic";
@@ -32,7 +37,9 @@ try {
   // A tool of yours replaces the starter's tool of the same name.
   const allTools = [...tools, ...siteTools.filter(({ name }) => !tools.some((tool) => tool.name === name))];
   const app = createApp({ client, secret: env.AGENT_SECRET, userSecret: env.AGENT_USER_SECRET, config, system, tools: allTools, pageOrigins, docs, gateway,
-    slack: { signingSecret: env.SLACK_SIGNING_SECRET, botToken: env.SLACK_BOT_TOKEN }, discord: { publicKey: env.DISCORD_PUBLIC_KEY } });
+    slack: { signingSecret: env.SLACK_SIGNING_SECRET, botToken: env.SLACK_BOT_TOKEN }, discord: { publicKey: env.DISCORD_PUBLIC_KEY },
+    handoff: { to: env.AGENT_HANDOFF_TO, from: env.AGENT_HANDOFF_FROM, emailURL: env.GREGALE_EMAIL_URL, identityURL: env.FAAS_WORKLOAD_IDENTITY_ENDPOINT },
+    questions: { on: env.AGENT_SAVE_QUESTIONS === "on", endpoint: bucket("ENDPOINT"), region: bucket("REGION"), bucket: bucket("BUCKET"), accessKeyID: bucket("ACCESS_KEY_ID"), secretAccessKey: bucket("SECRET_ACCESS_KEY") } });
   const port = env.PORT || 8080;
   app.listen(port, () => console.log(`web-agent listening on :${port} (model=${config.model} gateway=${gateway})`));
   process.on("SIGTERM", () => app.close(() => process.exit(0)));

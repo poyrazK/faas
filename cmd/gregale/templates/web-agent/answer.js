@@ -7,8 +7,9 @@ import { runTurn } from "./loop.js";
 // createAnswer returns a function that answers one message as text people may
 // read, whatever happens. history holds what was said before, oldest first.
 export function createAnswer({ client, config, system, tools, gateway, limiter, log = console }) {
-  // Whoever writes from there is not known to your site.
-  const offered = tools.filter((tool) => !tool.signedIn);
+  // Whoever writes from there is not known to your site, and has no button to
+  // approve a tool with.
+  const offered = tools.filter((tool) => !tool.signedIn && !tool.approve);
   return async ({ message, history = [], who, surface, note }) => {
     if (message.length > limits.messageChars) return `Please keep messages under ${limits.messageChars} characters.`;
     const leave = limiter.enter(who);
