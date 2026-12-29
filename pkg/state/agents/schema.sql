@@ -905,6 +905,7 @@ CREATE TABLE sandbox_desktop_runs (
  files_left_out integer NOT NULL DEFAULT 0,
  files_error text,
  files_deleted_at timestamptz,
+ input_files jsonb,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (
@@ -937,6 +938,7 @@ CREATE TABLE sandbox_browser_run_schedules (
  next_at timestamptz,
  try_at timestamptz,
  last_error text NOT NULL DEFAULT '',
+ kind text NOT NULL DEFAULT 'browser',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, name)
@@ -949,6 +951,7 @@ CREATE TABLE sandbox_browser_run_batches (
  key_account_id uuid,
  key_id uuid,
  next_at timestamptz DEFAULT now(),
+ kind text NOT NULL DEFAULT 'browser',
  created_at timestamptz NOT NULL DEFAULT now(),
  cancelled_at timestamptz
 );

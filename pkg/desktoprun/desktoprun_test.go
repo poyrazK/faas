@@ -189,3 +189,27 @@ func TestRequestSaysWhereFilesAreKept(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261215080439 amendment 9 — the model is told where the files its
+// desktop started with are.
+func TestRequestNamesTheInputFiles(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files []string
+		want  string
+	}{
+		"none":    {nil, ""},
+		"unnamed": {[]string{}, "The files for this are in /workspace"},
+		"named":   {[]string{"orders.csv", "invoices"}, `- /workspace/orders.csv\n- /workspace/invoices`},
+	} {
+		in := desktoprun.Input{Model: "m", Goal: "enter the orders", InputFiles: tc.files}
+		for api, build := range map[string]func(desktoprun.Input) ([]byte, error){"messages": desktoprun.Request, "responses": desktoprun.OpenAIRequest} {
+			body, err := build(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(body), "The files for this"); got != (tc.want != "") || !strings.Contains(string(body), tc.want) {
+				t.Errorf("%s, files %s: %s", api, name, body)
+			}
+		}
+	}
+}
