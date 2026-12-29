@@ -32,6 +32,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/financial"
@@ -1553,6 +1554,10 @@ func (s *server) createJobRun(w http.ResponseWriter, r *http.Request, acct state
 		if errors.Is(err, state.ErrConflict) {
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation,
 				"Job image unavailable", "update image_ref to retry materialization before creating a run"))
+			return
+		}
+		if problem := trafficproblem.JobVolume(err); problem != nil {
+			api.WriteProblem(w, problem)
 			return
 		}
 		s.log.Error("create job run failed", "job", j.ID, "account", acct.ID, "err", logsanitize.FieldAny(err))

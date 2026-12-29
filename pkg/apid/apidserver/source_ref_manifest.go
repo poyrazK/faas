@@ -30,6 +30,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/tarball"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -67,6 +68,11 @@ type sourceRefManifestStaged struct {
 	lifecycleChanged      bool
 	previousLifecycle     state.AppManifest
 	appliedLifecycle      state.AppManifest
+	// volumesChanged, previousVolumes and appliedVolumes undo a volumes block
+	// (ADR-20261228090000).
+	volumesChanged  bool
+	previousVolumes []agentstore.AppVolume
+	appliedVolumes  []agentstore.AppVolume
 	// postgresChanges is the validated gregale.yaml postgres_changes block,
 	// stored with the deployment and reconciled when it serves production.
 	postgresChanges          *deploymentPostgresChanges
@@ -1056,7 +1062,7 @@ func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Acc
 			return problem
 		}
 	}
-	return nil
+	return s.applySourceVolumes(ctx, acct, app, m.Volumes, staged)
 }
 
 // applyBridgeSourceSettings applies a GitHub deploy's gregale.yaml settings
@@ -1330,6 +1336,9 @@ func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRef
 			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
 				fmt.Sprintf(`{"kind":"updated","app_id":"%s","scaling_changed":true}`, staged.appID))
 		}
+	}
+	if err := s.rollbackSourceVolumes(ctx, staged); err != nil {
+		errs = append(errs, err)
 	}
 	if err := s.rollbackSourceRefQueueBindings(ctx, staged); err != nil {
 		errs = append(errs, err)

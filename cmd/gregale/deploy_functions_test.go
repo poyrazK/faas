@@ -44,6 +44,23 @@ type fakeFunctionSetClient struct {
 	bindings map[string][]api.QueueBindingResponse
 	batches  []api.CreateTriggerBatchRequest
 	batchErr string
+	volumes  map[string][]api.AppVolumeAttach
+}
+
+func (f *fakeFunctionSetClient) AppVolumes(_ context.Context, slug string) (api.AppVolumeList, error) {
+	var out api.AppVolumeList
+	for _, v := range f.volumes[slug] {
+		out.Volumes = append(out.Volumes, api.AppVolume{Name: v.Volume, MountPath: v.MountPath, Version: v.Version})
+	}
+	return out, nil
+}
+
+func (f *fakeFunctionSetClient) PutAppVolumes(_ context.Context, slug string, req api.PutAppVolumesRequest) (api.AppVolumeList, error) {
+	if f.volumes == nil {
+		f.volumes = map[string][]api.AppVolumeAttach{}
+	}
+	f.volumes[slug] = req.Volumes
+	return api.AppVolumeList{}, nil
 }
 
 func newFakeFunctionSetClient() *fakeFunctionSetClient {

@@ -186,6 +186,9 @@ func ManifestSettings(m *gregalemanifest.Manifest) []string {
 		set[RuntimeSetting(m.Function.Runtime)] = true
 	}
 	for _, function := range m.Functions {
+		if len(function.Volumes) > 0 {
+			set["manifest.volumes"] = true
+		}
 		if function.Runtime != "" {
 			set[RuntimeSetting(function.Runtime)] = true
 		}

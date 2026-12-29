@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -115,6 +116,9 @@ func (s *server) checkRollbackPreflight(r *http.Request, app state.App, selectio
 }
 
 func rollbackPreflightProblem(err error) *api.Problem {
+	if p := trafficproblem.DeploymentVolume(err); p != nil {
+		return p
+	}
 	switch {
 	case errors.Is(err, state.ErrLayerArtifactRetired):
 		return rollbackTargetArtifactsReclaimed()

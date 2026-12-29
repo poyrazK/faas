@@ -36,6 +36,9 @@ func (c *VMMClient) RestoreAppTask(ctx context.Context, spec AppTaskRestoreSpec)
 	if err := c.requireSecretAliasSupport(ctx, spec.App); err != nil {
 		return nil, err
 	}
+	if err := c.requireAppVolumeSupport(ctx, spec.App); err != nil {
+		return nil, err
+	}
 	if spec.RequireServiceCallerIdentity && spec.App.RehearsalRunID != "" {
 		return nil, errors.New("sched: managed service probes cannot use contained command restore")
 	}

@@ -20,7 +20,7 @@ var bootNamedVolumes = sync.OnceValues(func() ([]namedVolume, error) {
 	return parseNamedVolumes(string(cmdline))
 })
 
-// mountNamedVolumes mounts the session's named volumes at their paths: a
+// mountNamedVolumes mounts the session's or app's named volumes at their paths: a
 // writer's read-write, a reader's read-only without replaying the journal
 // (the device is read-only).
 func mountNamedVolumes(log *slog.Logger) error {
@@ -30,7 +30,7 @@ func mountNamedVolumes(log *slog.Logger) error {
 	}
 	for _, v := range vols {
 		dev := blkDriveDevice(v.drive, bootRootOnPmem())
-		//nolint:forbidigo // a mount point vmmd validated, made before the session's commands run
+		//nolint:forbidigo // a mount point vmmd validated, made before the customer's code runs
 		if err := os.MkdirAll(v.mountPath, 0o755); err != nil {
 			return fmt.Errorf("named volume mount point %s: %w", v.mountPath, err)
 		}
@@ -42,7 +42,7 @@ func mountNamedVolumes(log *slog.Logger) error {
 		if err := unix.Mount(dev, v.mountPath, "ext4", flags, data); err != nil {
 			return fmt.Errorf("mount named volume %s at %s: %w", dev, v.mountPath, err)
 		}
-		log.Info("sandbox: named volume mounted", "device", dev, "path", v.mountPath, "read_only", v.readOnly)
+		log.Info("named volume mounted", "device", dev, "path", v.mountPath, "read_only", v.readOnly)
 	}
 	return nil
 }

@@ -109,6 +109,9 @@ func (e *Engine) createRuntimeWithStandards(ctx context.Context, nodeID, instanc
 	if captureErr != nil {
 		return nil, applicationStandardRuntimeProblem(captureErr)
 	}
+	if capture.Managed && len(spec.Volumes) > 0 {
+		return nil, errors.New("an app under managed application standards cannot read volumes yet")
+	}
 	if capture.Managed && runID != "" {
 		return nil, errors.New("rehearsal containment does not yet support managed native admission")
 	}

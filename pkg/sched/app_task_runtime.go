@@ -193,8 +193,13 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("base_layer", err)
 	}
+	volumes, err := e.deploymentVolumes(ctx, dep.ID)
+	if err != nil {
+		return ResolvedAppTaskRuntime{}, err
+	}
 	app = app.WithAPISandboxEgress()
 	spec := AppSpec{
+		Volumes:        volumes,
 		RehearsalRunID: runID,
 		BaseKey:        pinnedBase, LayerKey: request.ArtifactKey,
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB),

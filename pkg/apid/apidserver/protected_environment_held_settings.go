@@ -103,6 +103,7 @@ func heldStagedSettings(staged sourceRefManifestStaged) []string {
 	add(staged.lifecycleChanged, "lifecycle")
 	add(staged.scalingChanged, "scaling policy")
 	add(staged.retryPolicyChanged, "retry policy")
+	add(staged.volumesChanged, "volumes")
 	add(len(staged.bindingIDs) > 0, "database bindings")
 	add(len(staged.queueBindingChanges) > 0, "queue bindings")
 	add(len(staged.workPolicyChanges) > 0, "work policies")

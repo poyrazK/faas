@@ -70,12 +70,12 @@ func TestManifestSettings(t *testing.T) {
 	one := 1
 	m := &gregalemanifest.Manifest{
 		Triggers:  []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindCron}, {Kind: gregalemanifest.TriggerKindKafka}},
-		Functions: []gregalemanifest.FunctionSpec{{Name: "a", Runtime: "go124"}},
+		Functions: []gregalemanifest.FunctionSpec{{Name: "a", Runtime: "go124", Volumes: []gregalemanifest.VolumeMount{{Volume: "models", Path: "/models"}}}},
 		Scaling:   &gregalemanifest.ScalingConfig{MinInstances: &one, Schedules: []gregalemanifest.ScalingSchedule{{}}},
 		Lifecycle: &gregalemanifest.LifecycleConfig{},
 	}
 	got := ManifestSettings(m)
-	for _, want := range []string{"manifest.triggers.cron", "manifest.triggers.kafka", "manifest.functions", "runtime.go124", "manifest.scaling", "manifest.scaling.targets"} {
+	for _, want := range []string{"manifest.triggers.cron", "manifest.triggers.kafka", "manifest.functions", "manifest.volumes", "runtime.go124", "manifest.scaling", "manifest.scaling.targets"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("ManifestSettings = %v, missing %q", got, want)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // bootPrepared carries reads a wake already made to the boot of the instance
@@ -33,7 +34,7 @@ func bootPreparedFor(ctx context.Context, instanceID string) (bootPrepared, bool
 
 // bootPrefetch reads, while a wake's admission runs, what its boot needs
 // from the app and deployment alone: the private network projection, the
-// runtime base key and the rehearsal network. None depends on the instance,
+// runtime base key, the volumes and the rehearsal network. None depends on the instance,
 // so the boot no longer waits for them one after another.
 type bootPrefetch struct {
 	done chan struct{}
@@ -43,6 +44,8 @@ type bootPrefetch struct {
 	baseKeyErr     error
 	rehearsalRunID string
 	rehearsalErr   error
+	volumes        []agentstore.DeploymentVolume
+	volumesErr     error
 }
 
 func (e *Engine) startBootPrefetch(ctx context.Context, app state.App, dep state.Deployment) *bootPrefetch {
@@ -52,6 +55,7 @@ func (e *Engine) startBootPrefetch(ctx context.Context, app state.App, dep state
 		concurrently(
 			func() { p.privateNetwork = e.privateNetworkProjection(ctx, app) },
 			func() { p.baseKey, p.baseKeyErr = e.deploymentBaseKey(ctx, app, dep, layerKey(dep.RootfsKey, dep.ID)) },
+			func() { p.volumes, p.volumesErr = e.deploymentVolumes(ctx, dep.ID) },
 			func() { p.rehearsalRunID, p.rehearsalErr = e.rehearsalNetworkRun(ctx, app.ID) },
 		)
 	}()

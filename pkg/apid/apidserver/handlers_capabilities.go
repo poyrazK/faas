@@ -177,6 +177,9 @@ func (s *server) sandboxSwitchesHidden() []string {
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
 	}
+	if !s.appVolumesOn() {
+		hidden = append(hidden, appVolumesCapability)
+	}
 	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
 	}

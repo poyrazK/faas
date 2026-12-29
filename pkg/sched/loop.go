@@ -2336,7 +2336,11 @@ func (l *Loop) submitWork(kind workKind, key string, fn func()) {
 // already in flight is coalesced before it consumes another prime slot.
 func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) {
 	l.submitWork(workPrime, appID+"\x00"+deploymentID, func() {
-		var err error
+		ctx, err := l.engine.prepareDeploymentVolumes(ctx, appID, deploymentID)
+		if err != nil {
+			l.finishFailedPrime(ctx, appID, deploymentID, 0, err)
+			return
+		}
 		attempts, valuesChanged := 0, 0
 		for attempt := 1; attempt <= maxSnapshotPrimeAttempts; attempt++ {
 			attempts++
@@ -2389,6 +2393,11 @@ func (l *Loop) finishFailedPrime(ctx context.Context, appID, deploymentID string
 	if l.engine.primeAwaitsCapacity(ctx, deploymentID, err) {
 		l.log.Info("sched: snapshot prime refused for node capacity or compute authority; prime recovery will retry",
 			"app", appID, "deployment", deploymentID, "max_wait", api.SnapshotPrimeCapacityMaxWait, "err", err)
+		return
+	}
+	if l.engine.primeAwaitsVolumes(ctx, deploymentID, err) {
+		l.log.Info("sched: deployment's volumes are still being copied; prime recovery will retry",
+			"app", appID, "deployment", deploymentID, "max_wait", api.AppVolumePrepareMaxWait)
 		return
 	}
 	l.log.Warn("sched: prime failed", "app", appID, "deployment", deploymentID, "attempts", attempts, "err", err)

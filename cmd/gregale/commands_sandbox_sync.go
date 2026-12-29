@@ -283,6 +283,9 @@ type sandboxSyncOptions struct {
 	// conflicts of one that stopped.
 	Report                *sandboxSyncReport
 	Quiet, QuietConflicts bool
+	// Volume, when set, syncs into a named volume the session writes: Rel is
+	// then an absolute path, no ignore file counts and no record is kept.
+	Volume *sandboxVolumeSync
 }
 
 func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) int {
@@ -292,8 +295,11 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	lines, err := wsync.RootIgnore(root, ".")
-	if err != nil {
+	var lines []string
+	maxBytes := sandboxTransferMaxBytes()
+	if o.Volume != nil {
+		maxBytes = o.Volume.MaxBytes
+	} else if lines, err = wsync.RootIgnore(root, "."); err != nil {
 		return printErr("Could not read the ignore files", err)
 	}
 	matcher, err := wsync.NewMatcher(lines)
@@ -316,8 +322,8 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		reading <- sessionRead{s, err}
 	}()
 	hashes.Begin()
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true,
-		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: o.Volume == nil, Cache: hashes, Dirs: true,
+		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: maxBytes}})
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
@@ -344,7 +350,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	}
 	statePath, kept := loadSandboxSyncBase(session.ID, localDir, rel)
 	inherited := ""
-	if kept.SandboxID == "" && len(listed.entries) > 0 {
+	if kept.SandboxID == "" && len(listed.entries) > 0 && o.Volume == nil {
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
 	}
 	base, baseDirs, gitHead := wsync.NewIndex(kept.Entries), kept.Dirs, kept.GitHead
@@ -388,6 +394,11 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		}
 	}
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(listed.entries)
+	if o.Volume != nil && o.Volume.Delete {
+		// What the volume has counts as agreed on, so a file the folder
+		// lacks is one it deleted.
+		base, baseDirs = remote, listed.dirs.List()
+	}
 	base = resolveSandboxSyncConflicts(o, base, local, remote)
 	if err := checkSandboxSyncReviewed(o.Only, remote); err != nil {
 		return printErr("Could not sync the directory", err)
@@ -414,6 +425,8 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		DryRun: dryRun, InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, scanned: scanned.Tree()}
 	if rel == "." {
 		report.Remote = "/workspace"
+	} else if o.Volume != nil {
+		report.Remote = rel
 	}
 	if o.Report != nil {
 		defer func() { *o.Report = report }()
@@ -502,6 +515,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if err := wsync.ApplyDirs(root, ".", dirs.PullRemove, dirs.PullMake, nil); err != nil {
 		savePulled(base, local)
 		return printErr("Could not sync the directory", err)
+	}
+	if o.Volume != nil {
+		report.Pushed, err = sendSandboxVolumeSync(ctx, client, session, rel, root, append(plan.Push, dirs.PushOps()...), remote)
+		if err != nil {
+			return printErr("Could not upload the folder", err)
+		}
+		report.Applied = true
+		return o.print(report)
 	}
 	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
 		res, chunks, err := sendSandboxSync(ctx, client, session, rel, root, push, remote)
