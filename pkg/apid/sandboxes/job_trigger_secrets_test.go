@@ -10,6 +10,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -82,6 +83,9 @@ func TestTriggerSecretsAreRefused(t *testing.T) {
 		}, refused},
 		"a pull request": {func(f *pullRequestTest, _ *triggerSecretVault, _ *string, _ *error) {
 			f.s.run.Number, f.s.run.Branch, f.s.run.Event = 5, "", agentstore.SandboxJobEventPullRequest
+			f.h.JobPullRequest = func(context.Context, string, int64, string, int64) (ci.PullRequestState, error) {
+				return ci.PullRequestState{Number: 5, State: "open", HeadSHA: f.s.run.HeadSHA, BaseBranch: "main", HeadRepositoryID: 42, BaseRepositoryID: 42}, nil
+			}
 		}, refused},
 		"registry credentials": {func(f *pullRequestTest, _ *triggerSecretVault, _ *string, _ *error) {
 			f.s.defs[0].Spec.RegistryCredentials = &api.SandboxRegistryCredentials{}
