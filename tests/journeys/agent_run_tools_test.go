@@ -107,13 +107,20 @@ func (j *agentToolsJourney) available(t *testing.T) {
 	j.key = j.tg.scopedKey(t, "run-tools", "apps:read", "deploy:write")
 }
 
-// released skips the test unless the capability is on for the account.
+// released skips the test unless the capability is on for the account. The
+// list leaves out internal capabilities, whatever their flag says: one that
+// is off for the account is named in hidden_capabilities, and one that is on
+// is in neither place.
 func (j *agentToolsJourney) released(t *testing.T, capability string) {
+	t.Helper()
 	doc := object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout)
-	if !slices.ContainsFunc(asList(field(doc, "capabilities")), func(c any) bool {
-		return str(c, "key") == capability && str(c, "enabled") == "true"
-	}) {
+	if slices.Contains(asList(field(doc, "hidden_capabilities")), any(capability)) {
 		t.Skipf("the %s capability is not released to this account", capability)
+	}
+	for _, c := range asList(field(doc, "capabilities")) {
+		if str(c, "key") == capability && str(c, "enabled") != "true" {
+			t.Skipf("the %s capability is not enabled for this account: %s", capability, str(c, "unavailable_reason"))
+		}
 	}
 }
 
