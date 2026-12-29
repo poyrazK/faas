@@ -14,6 +14,8 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -43,7 +45,7 @@ func testAdoptionCircuitKinds(t *testing.T) {
 		{name: "one closed during the restart", kind: "circuit-one-closed", v4: true, enabled: true, applied: true},
 		{name: "all closed during the restart", kind: "circuit-closed", enabled: true, applied: true},
 		{name: "policy unreadable at adoption", kind: "circuit-unreadable", enabled: true},
-		{name: "breaker switched off", kind: "circuit-breaker-off"},
+		{name: "breaker switched off", kind: "circuit-breaker-off", applied: true},
 	} {
 		t.Run("open circuits, "+tc.name, func(t *testing.T) {
 			res := runAdoptionKind(t, tc.kind)
@@ -81,7 +83,9 @@ func bootOpenCircuits(ctx context.Context, m *Manager, instance, base, layer str
 // adoptionCircuitSuccessor configures the successor as cmd/vmmd does, before
 // it adopts, and records what the namespace rejects at that point.
 func adoptionCircuitSuccessor(ctx context.Context, m *Manager, kind string, g adoptionExperimentGuest, res map[string]any) {
-	recordAdoptionCircuits(ctx, g.Netns, "before", res)
+	// The namespace's name is not bound in this mount namespace until
+	// adoption, so go through the guest.
+	recordAdoptionCircuits(ctx, g, "before", res)
 	if kind == "circuit-breaker-off" {
 		m.WithEgressCircuitBreaker(false)
 		return
@@ -105,7 +109,7 @@ func checkAdoptedCircuits(ctx context.Context, m *Manager, g adoptionExperimentG
 	pid, ok := m.InstancePID(g.Instance)
 	res["same_pid"] = ok && pid == g.PID
 	res["api_after_adoption"] = apiState(ctx, g)
-	recordAdoptionCircuits(ctx, g.Netns, "after", res)
+	recordAdoptionCircuits(ctx, g, "after", res)
 	res["rules"] = true
 	for _, family := range []string{"ip", "ip6"} {
 		out, err := exec.CommandContext(ctx, "ip", "netns", "exec", g.Netns, "nft", "list", "chain", family, "faas", "forward").CombinedOutput()
@@ -121,7 +125,7 @@ func checkAdoptedCircuits(ctx context.Context, m *Manager, g adoptionExperimentG
 		if _, err := m.UpdateEgressCircuitRevision(ctx, adoptionCircuitApp, next); err != nil {
 			res["push_error"] = err.Error()
 		}
-		recordAdoptionCircuits(ctx, g.Netns, "pushed", res)
+		recordAdoptionCircuits(ctx, g, "pushed", res)
 		status, _ = m.EgressCircuitStatus(g.Instance)
 		res["pushed_applied"] = status.Applied
 	}
@@ -134,9 +138,9 @@ func checkAdoptedCircuits(ctx context.Context, m *Manager, g adoptionExperimentG
 
 // recordAdoptionCircuits reads both live sets. A set that cannot be read is
 // recorded as the error, which equals neither true nor false.
-func recordAdoptionCircuits(ctx context.Context, ns, when string, res map[string]any) {
+func recordAdoptionCircuits(ctx context.Context, g adoptionExperimentGuest, when string, res map[string]any) {
 	for _, f := range []struct{ key, family, element string }{{"_v4", "ip", adoptionCircuitV4}, {"_v6", "ip6", adoptionCircuitV6}} {
-		out, err := exec.CommandContext(ctx, "ip", "netns", "exec", ns, "nft", "-n", "list", "set", f.family, "faas", netns.EgressCircuitSetName).CombinedOutput()
+		out, err := exec.CommandContext(ctx, "nsenter", "--net="+filepath.Join("/proc", strconv.Itoa(g.PID), "ns", "net"), "nft", "-n", "list", "set", f.family, "faas", netns.EgressCircuitSetName).CombinedOutput()
 		if err != nil {
 			res[when+f.key] = err.Error() + ": " + string(out)
 			continue
