@@ -1,4 +1,4 @@
--- filename: 20261229092033100_sandbox_traffic.sql
+-- filename: 20261229165039100_sandbox_traffic.sql
 -- migration-compat: expand
 -- ADR-20261228185458: what a sandbox session sent where, by minute, and each
 -- connection or lookup it was refused. agentd writes both and deletes them
@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS sandbox_traffic (
     connections bigint NOT NULL CHECK (connections >= 0),
     bytes_up bigint NOT NULL CHECK (bytes_up >= 0),
     bytes_down bigint NOT NULL CHECK (bytes_down >= 0),
+    addresses text[] NOT NULL DEFAULT '{}' CHECK (cardinality(addresses) <= 64),
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (sandbox_id, minute, host, port, protocol, result)
 );
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS sandbox_traffic_refusals (
     refused_at timestamptz NOT NULL,
     host text NOT NULL CHECK (char_length(host) <= 253),
     port integer NOT NULL CHECK (port BETWEEN 0 AND 65535),
+    protocol text NOT NULL DEFAULT '' CHECK (protocol IN ('', 'tcp', 'udp')),
     reason text NOT NULL CHECK (reason IN ('policy', 'budget', 'platform', 'no_hostname', 'connection_limit', 'request_rule')),
     expires_at timestamptz NOT NULL
 );

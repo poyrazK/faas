@@ -129,7 +129,7 @@ func egressString(egress netip.Addr) string {
 
 // trafficBodyMax bounds a traffic batch: a few minutes of groups and every
 // refusal a session keeps, at under 512 bytes each.
-const trafficBodyMax = 2 << 20
+const trafficBodyMax = 4 << 20
 
 // ErrNoTraffic is a gateway that has no traffic for the address: it does not
 // know the registration, or is from before the traffic log.

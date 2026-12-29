@@ -64,6 +64,51 @@ func TestReportOnlyRules(t *testing.T) {
 	}
 }
 
+// Rules that only deny keep the enforced allow list, a credential that only
+// holds request rules opens nothing, and a denied range refuses the names
+// behind it.
+func TestReportOnlyRulesReadLikeEnforcedOnes(t *testing.T) {
+	f := newFixture(t)
+	f.h.WebNetwork, f.h.EgressPolicy, f.h.TrafficLog = true, true, true
+	f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"example.com", "db.example.com:5432"}}
+	sb, code := f.create(t, pro(), `{"preset":"codex","network":{"mode":"web","enforcement":"report","deny":["203.0.113.0/24"]}}`)
+	if code >= 300 {
+		t.Fatalf("create = %d", code)
+	}
+	marks := func(d ...agentstore.SandboxDestination) []bool {
+		t.Helper()
+		f.store.destinations = d
+		var got api.SandboxEgressSuggestion
+		if code := f.call(t, f.h.GetEgressSuggestion, pro(), http.MethodGet, "", "", sb.ID, &got); code != http.StatusOK {
+			t.Fatalf("suggestion = %d", code)
+		}
+		var out []bool
+		for i, r := range got.Destinations {
+			if !slices.Equal(r.Addresses, d[i].Addresses) {
+				t.Errorf("addresses = %v", r.Addresses)
+			}
+			out = append(out, r.WouldRefuse)
+		}
+		return out
+	}
+	if got := marks(agentstore.SandboxDestination{Host: "db.example.com", Port: 5432, Protocol: "tcp"},
+		agentstore.SandboxDestination{Host: "www.example.com", Port: 443, Protocol: "tcp", Addresses: []string{"203.0.113.9"}},
+		agentstore.SandboxDestination{Host: "example.com", Port: 443, Protocol: "tcp", Addresses: []string{"8.8.8.8"}}); !slices.Equal(got, []bool{false, true, false}) {
+		t.Fatalf("a deny-only report marks %v", got)
+	}
+
+	f.store.mu.Lock()
+	s := &f.store.sessions[len(f.store.sessions)-1]
+	s.EgressReportAllow, s.EgressReportDeny = []string{"example.com"}, nil
+	s.Credentials = []api.SandboxCredentialView{{Use: api.SandboxCredentialUseRules, Hosts: []string{"api.github.com"}},
+		{Env: "NPM_TOKEN", Hosts: []string{"registry.npmjs.org"}}}
+	f.store.mu.Unlock()
+	if got := marks(agentstore.SandboxDestination{Host: "api.github.com", Port: 443, Protocol: "tcp"},
+		agentstore.SandboxDestination{Host: "registry.npmjs.org", Port: 443, Protocol: "tcp"}); !slices.Equal(got, []bool{true, false}) {
+		t.Fatalf("with credentials it marks %v", got)
+	}
+}
+
 func TestSuggestedAllowList(t *testing.T) {
 	f := newFixture(t)
 	f.h.TrafficLog = true

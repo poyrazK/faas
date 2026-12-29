@@ -82,7 +82,11 @@ func printSandboxRefusals(out api.SandboxTrafficRefusals) {
 		return
 	}
 	for _, r := range out.Refusals {
-		_, _ = fmt.Fprintf(osStdout, "%s  %-48s %s\n", r.At.UTC().Format(time.RFC3339), sandboxDestinationText(r.Host, r.Port, ""), r.Reason)
+		destination := "(no hostname)"
+		if r.Host != "" {
+			destination = sandboxDestinationText(r.Host, r.Port, r.Protocol)
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s  %-48s %s\n", r.At.UTC().Format(time.RFC3339), destination, r.Reason)
 	}
 	printNextCursor(out.NextCursor)
 }

@@ -20,10 +20,28 @@ type sandboxTrafficVMM interface {
 }
 
 // sandboxTraffic is a session's traffic reporting. Only the stream's loop
-// uses busy; ready carries the one collection in flight to it.
+// uses busy and unsent; ready carries the one collection in flight to it,
+// which may be the session's next stream's.
 type sandboxTraffic struct {
 	busy  bool
 	ready chan agentproxy.TrafficBatch
+	// unsent is the report a broken stream did not take.
+	unsent *vmmdpb.RunSandboxEvent
+}
+
+// send sends b's report, after one an earlier stream did not take.
+func (t *sandboxTraffic) send(stream vmmdpb.Vmmd_RunSandboxServer, b agentproxy.TrafficBatch) error {
+	for _, ev := range []*vmmdpb.RunSandboxEvent{t.unsent, sandboxTrafficEvent(b)} {
+		if ev == nil {
+			continue
+		}
+		t.unsent = ev
+		if err := stream.Send(ev); err != nil {
+			return err
+		}
+		t.unsent = nil
+	}
+	return nil
 }
 
 func newSandboxTraffic() *sandboxTraffic {
@@ -39,17 +57,16 @@ func (a *sandboxActivity) trafficReady() <-chan agentproxy.TrafficBatch {
 }
 
 // startSandboxTraffic starts the session's log and ticks for its reports.
-func (s *Server) startSandboxTraffic(ctx context.Context, instance string, act *sandboxActivity) (<-chan time.Time, func()) {
+func (s *Server) startSandboxTraffic(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxServer, instance string, act *sandboxActivity) (<-chan time.Time, func(), error) {
 	if act.traffic == nil {
-		return nil, func() {}
+		return nil, func() {}, nil
 	}
-	if act.traffic.busy {
-		// The last stream broke with a collection in flight.
-		act.traffic = newSandboxTraffic()
+	if err := act.traffic.send(stream, agentproxy.TrafficBatch{}); err != nil {
+		return nil, nil, err
 	}
 	s.collectSandboxTraffic(ctx, instance, act)
 	t := time.NewTicker(time.Duration(api.SandboxTrafficReportSec) * time.Second)
-	return t.C, t.Stop
+	return t.C, t.Stop, nil
 }
 
 // collectSandboxTraffic collects in the background, one at a time, so a slow
@@ -80,16 +97,11 @@ func (s *Server) flushSandboxTraffic(ctx context.Context, stream vmmdpb.Vmmd_Run
 	}
 	if act.traffic.busy {
 		act.traffic.busy = false
-		if ev := sandboxTrafficEvent(<-act.traffic.ready); ev != nil {
-			if err := stream.Send(ev); err != nil {
-				return err
-			}
+		if err := act.traffic.send(stream, <-act.traffic.ready); err != nil {
+			return err
 		}
 	}
-	if ev := sandboxTrafficEvent(s.takeSandboxTraffic(ctx, vmm, instance)); ev != nil {
-		return stream.Send(ev)
-	}
-	return nil
+	return act.traffic.send(stream, s.takeSandboxTraffic(ctx, vmm, instance))
 }
 
 // sandboxTrafficEvent is b's frame, or nil when it is empty.
@@ -99,12 +111,15 @@ func sandboxTrafficEvent(b agentproxy.TrafficBatch) *vmmdpb.RunSandboxEvent {
 	}
 	f := &vmmdpb.RunSandboxTraffic{RefusalsDropped: b.RefusalsDropped}
 	for _, g := range b.Groups {
-		f.Groups = append(f.Groups, &vmmdpb.RunSandboxTrafficGroup{MinuteUnix: g.Minute.Unix(), Host: g.Host,
+		f.Groups = append(f.Groups, &vmmdpb.RunSandboxTrafficGroup{MinuteUnix: g.Minute.Unix(), Host: api.SandboxTrafficHost(g.Host),
 			Port:     int32(g.Port), //nolint:gosec // G115: a TCP port.
-			Protocol: cmp.Or(g.Protocol, "tcp"), Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown})
+			Protocol: cmp.Or(g.Protocol, "tcp"), Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown, Addresses: g.Addresses})
 	}
 	for _, r := range b.Refusals {
-		f.Refusals = append(f.Refusals, &vmmdpb.RunSandboxTrafficRefusal{AtUnixMs: r.At.UnixMilli(), Host: r.Host,
+		if r.Port != 0 {
+			r.Protocol = cmp.Or(r.Protocol, "tcp")
+		}
+		f.Refusals = append(f.Refusals, &vmmdpb.RunSandboxTrafficRefusal{AtUnixMs: r.At.UnixMilli(), Host: api.SandboxTrafficHost(r.Host), Protocol: r.Protocol,
 			Port:   int32(r.Port), //nolint:gosec // G115: a TCP port.
 			Reason: r.Reason})
 	}

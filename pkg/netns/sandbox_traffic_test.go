@@ -13,13 +13,15 @@ func TestSandboxTrafficChain(t *testing.T) {
 	lines := renderedLines(sandboxRuleTestConfig())
 	for _, family := range []string{"ip", "ip6"} {
 		chain := lineIndex(t, lines, "add chain "+family+" faas sandbox_traffic { type filter hook forward priority 10 ; policy accept ; }")
+		web := lineIndex(t, lines, "add rule "+family+" faas sandbox_traffic iifname tap0 tcp dport { 80,443 } return")
+		back := lineIndex(t, lines, "add rule "+family+" faas sandbox_traffic oifname tap0 tcp sport { 80,443 } return")
 		for _, want := range []string{
-			"add rule " + family + " faas sandbox_traffic iifname tap0 meta l4proto { tcp,udp } th dport != { 80,443 } ct state new update @sandbox_traffic_new { " + family + " daddr . meta l4proto . th dport counter }",
-			"add rule " + family + " faas sandbox_traffic iifname tap0 meta l4proto { tcp,udp } th dport != { 80,443 } ct direction original update @sandbox_traffic_up { " + family + " daddr . meta l4proto . th dport counter }",
-			"add rule " + family + " faas sandbox_traffic oifname tap0 meta l4proto { tcp,udp } th sport != { 80,443 } ct direction reply update @sandbox_traffic_down { " + family + " saddr . meta l4proto . th sport counter }",
+			"add rule " + family + " faas sandbox_traffic iifname tap0 meta l4proto { tcp,udp } ct state new ct status & confirmed == 0 update @sandbox_traffic_new { " + family + " daddr . meta l4proto . th dport counter }",
+			"add rule " + family + " faas sandbox_traffic iifname tap0 meta l4proto { tcp,udp } ct direction original update @sandbox_traffic_up { " + family + " daddr . meta l4proto . th dport counter }",
+			"add rule " + family + " faas sandbox_traffic oifname tap0 meta l4proto { tcp,udp } ct direction reply update @sandbox_traffic_down { " + family + " saddr . meta l4proto . th sport counter }",
 		} {
-			if rule := lineIndex(t, lines, want); rule <= chain {
-				t.Errorf("%s: rule %d before its chain %d", family, rule, chain)
+			if rule := lineIndex(t, lines, want); rule <= chain || rule <= web || rule <= back {
+				t.Errorf("%s: rule %d before its chain %d or the gateway's ports %d, %d", family, rule, chain, web, back)
 			}
 		}
 	}

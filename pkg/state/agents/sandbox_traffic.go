@@ -4,8 +4,13 @@ package agents
 // by minute, host and port, and each connection or lookup it was refused.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -23,6 +28,8 @@ type SandboxTrafficGroup struct {
 	Protocol                        string
 	Result                          string
 	Connections, BytesUp, BytesDown int64
+	// Addresses are some of the named host's addresses the session reached.
+	Addresses []string
 }
 
 // SandboxTrafficRefusal is one refused connection or lookup. Port is 0 for a
@@ -33,6 +40,8 @@ type SandboxTrafficRefusal struct {
 	Host   string
 	Port   int
 	Reason string
+	// Protocol is tcp or udp, or empty for a lookup.
+	Protocol string
 }
 
 // SandboxTrafficReport is what a node collected since its last report.
@@ -56,6 +65,7 @@ var (
 	sandboxTrafficResults = map[string]bool{api.SandboxTrafficAllowed: true, api.SandboxTrafficFailed: true}
 	sandboxTrafficReasons = map[string]bool{"policy": true, "budget": true, "platform": true, "no_hostname": true,
 		"connection_limit": true, "request_rule": true}
+	sandboxRefusalProtocols = map[string]bool{"": true, "tcp": true, "udp": true}
 )
 
 type trafficKey struct {
@@ -65,7 +75,8 @@ type trafficKey struct {
 }
 
 // RecordSandboxTraffic adds a report to a session's log while this replica
-// holds its lease. It drops malformed entries. Refusals past the session's
+// holds its lease. It drops malformed entries. Groups past a minute's
+// SandboxTrafficHostsPerMinute join one without a host or port. Refusals past the session's
 // SandboxTrafficRefusalsMax are counted in their minute instead of listed.
 func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r SandboxTrafficReport, now time.Time) error {
 	if !plan.Valid() {
@@ -83,7 +94,7 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 			return fmt.Errorf("record session traffic: %w", err)
 		}
 		for _, e := range r.Refusals {
-			if len(e.Host) > 253 || !validPort(e.Port) || !sandboxTrafficReasons[e.Reason] || !inRange(e.At) {
+			if !validPort(e.Port) || !sandboxTrafficReasons[e.Reason] || !sandboxRefusalProtocols[e.Protocol] || !inRange(e.At) {
 				continue
 			}
 			if int(have)+len(refusals.Hosts) >= api.SandboxTrafficRefusalsMax {
@@ -91,7 +102,8 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 				continue
 			}
 			refusals.RefusedAt = append(refusals.RefusedAt, pgtype.Timestamptz{Time: e.At, Valid: true})
-			refusals.Hosts, refusals.Reasons = append(refusals.Hosts, e.Host), append(refusals.Reasons, e.Reason)
+			refusals.Hosts, refusals.Reasons = append(refusals.Hosts, api.SandboxTrafficHost(e.Host)), append(refusals.Reasons, e.Reason)
+			refusals.Protocols = append(refusals.Protocols, e.Protocol)
 			refusals.Ports = append(refusals.Ports, int32(e.Port)) //nolint:gosec // G115: checked above.
 		}
 	}
@@ -99,25 +111,25 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 		refused[now.UTC().Truncate(time.Minute)] += r.RefusalsDropped
 	}
 
-	groups := make(map[trafficKey]*SandboxTrafficGroup, len(r.Groups))
-	add := func(g SandboxTrafficGroup) {
-		k := trafficKey{minute: g.Minute.Unix(), host: g.Host, port: g.Port, protocol: g.Protocol, result: g.Result}
-		if have := groups[k]; have != nil {
-			have.Connections, have.BytesUp, have.BytesDown = have.Connections+g.Connections, have.BytesUp+g.BytesUp, have.BytesDown+g.BytesDown
-			return
-		}
-		groups[k] = &g
-	}
+	groups := make(trafficGroups, len(r.Groups))
 	for _, g := range r.Groups {
 		g.Minute = g.Minute.UTC().Truncate(time.Minute)
-		if len(g.Host) > 253 || !validPort(g.Port) || (g.Protocol != "tcp" && g.Protocol != "udp") || !sandboxTrafficResults[g.Result] ||
+		if !validPort(g.Port) || (g.Protocol != "tcp" && g.Protocol != "udp") || !sandboxTrafficResults[g.Result] ||
 			g.Connections < 0 || g.BytesUp < 0 || g.BytesDown < 0 || !inRange(g.Minute) {
 			continue
 		}
-		add(g)
+		if g.Host = api.SandboxTrafficHost(g.Host); g.Host == "" {
+			g.Port, g.Addresses = 0, nil
+		}
+		g.Addresses = validAddresses(g.Addresses)
+		groups.add(g)
+	}
+	groups, err := s.capTraffic(ctx, id, groups)
+	if err != nil {
+		return fmt.Errorf("record session traffic: %w", err)
 	}
 	for minute, n := range refused {
-		add(SandboxTrafficGroup{Minute: minute, Protocol: "tcp", Result: api.SandboxTrafficRefused, Connections: n})
+		groups.add(SandboxTrafficGroup{Minute: minute, Protocol: "tcp", Result: api.SandboxTrafficRefused, Connections: n})
 	}
 	if len(refusals.Hosts) > 0 {
 		if _, err := s.q.AddSandboxTrafficRefusals(ctx, s.pool, refusals); err != nil {
@@ -127,18 +139,89 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 	if len(groups) == 0 {
 		return nil
 	}
-	p := sqlc.AddSandboxTrafficParams{SessionID: id, LeaseToken: token, RetentionDays: days}
+	p := sqlc.AddSandboxTrafficParams{SessionID: id, LeaseToken: token, RetentionDays: days,
+		MaxAddresses: int32(api.SandboxTrafficAddressesMax)} //nolint:gosec // G115: a small limit.
 	for _, g := range groups {
 		p.Minutes = append(p.Minutes, pgtype.Timestamptz{Time: g.Minute, Valid: true})
 		p.Hosts, p.Protocols, p.Results = append(p.Hosts, g.Host), append(p.Protocols, g.Protocol), append(p.Results, g.Result)
 		p.Ports = append(p.Ports, int32(g.Port)) //nolint:gosec // G115: checked above.
 		p.Connections = append(p.Connections, g.Connections)
 		p.BytesUp, p.BytesDown = append(p.BytesUp, g.BytesUp), append(p.BytesDown, g.BytesDown)
+		p.Addresses = append(p.Addresses, strings.Join(g.Addresses, ","))
 	}
 	if _, err := s.q.AddSandboxTraffic(ctx, s.pool, p); err != nil {
 		return fmt.Errorf("record session traffic: %w", err)
 	}
 	return nil
+}
+
+// trafficGroups holds one group for each key.
+type trafficGroups map[trafficKey]*SandboxTrafficGroup
+
+func (t trafficGroups) add(g SandboxTrafficGroup) {
+	k := trafficKey{minute: g.Minute.Unix(), host: g.Host, port: g.Port, protocol: g.Protocol, result: g.Result}
+	have := t[k]
+	if have == nil {
+		t[k] = &g
+		return
+	}
+	have.Connections, have.BytesUp, have.BytesDown = have.Connections+g.Connections, have.BytesUp+g.BytesUp, have.BytesDown+g.BytesDown
+	have.Addresses = validAddresses(slices.Concat(have.Addresses, g.Addresses))
+}
+
+// capTraffic joins the groups past each minute's cap, counting those the
+// session already has. The gateway and the node's firewall count apart, and
+// reports of one minute can overlap, so only here is the cap a total.
+func (s *Store) capTraffic(ctx context.Context, id string, groups trafficGroups) (trafficGroups, error) {
+	var minutes []pgtype.Timestamptz
+	seen := map[int64]bool{}
+	for k, g := range groups {
+		if k.host != "" && !seen[k.minute] {
+			seen[k.minute] = true
+			minutes = append(minutes, pgtype.Timestamptz{Time: g.Minute, Valid: true})
+		}
+	}
+	if len(minutes) == 0 {
+		return groups, nil
+	}
+	rows, err := s.q.SandboxTrafficKeys(ctx, s.pool, sqlc.SandboxTrafficKeysParams{SessionID: id, Minutes: minutes})
+	if err != nil {
+		return nil, err
+	}
+	kept, perMinute := map[trafficKey]bool{}, map[int64]int{}
+	for _, r := range rows {
+		minute := r.Minute.Time.Unix()
+		kept[trafficKey{minute: minute, host: r.Host, port: int(r.Port), protocol: r.Protocol, result: r.Result}] = true
+		perMinute[minute]++
+	}
+	keys := slices.SortedFunc(maps.Keys(groups), func(a, b trafficKey) int {
+		return cmp.Or(cmp.Compare(a.minute, b.minute), cmp.Compare(a.host, b.host), cmp.Compare(a.port, b.port),
+			cmp.Compare(a.protocol, b.protocol), cmp.Compare(a.result, b.result))
+	})
+	out := make(trafficGroups, len(groups))
+	for _, k := range keys {
+		g := *groups[k]
+		if k.host != "" && !kept[k] {
+			if perMinute[k.minute] >= api.SandboxTrafficHostsPerMinute {
+				g.Host, g.Port, g.Addresses = "", 0, nil
+			} else {
+				perMinute[k.minute]++
+			}
+		}
+		out.add(g)
+	}
+	return out, nil
+}
+
+// validAddresses are the distinct addresses among a, up to the cap.
+func validAddresses(a []string) []string {
+	var out []string
+	for _, s := range a {
+		if _, err := netip.ParseAddr(s); err == nil && !strings.ContainsAny(s, "%,") && len(out) < api.SandboxTrafficAddressesMax && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func validPort(p int) bool { return p >= 0 && p <= 65535 }
@@ -159,7 +242,7 @@ func (s *Store) SandboxTraffic(ctx context.Context, accountID, id string, after 
 	out := make([]SandboxTrafficGroup, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxTrafficGroup{Minute: r.Minute.Time, Host: r.Host, Port: int(r.Port), Protocol: r.Protocol, Result: r.Result,
-			Connections: r.Connections, BytesUp: r.BytesUp, BytesDown: r.BytesDown})
+			Connections: r.Connections, BytesUp: r.BytesUp, BytesDown: r.BytesDown, Addresses: r.Addresses})
 	}
 	return out, nil
 }
@@ -170,19 +253,22 @@ type SandboxDestination struct {
 	Port                            int
 	Protocol                        string
 	Connections, BytesUp, BytesDown int64
+	// Addresses are some of the named host's addresses the session reached.
+	Addresses []string
 }
 
 // SandboxDestinations returns up to limit destinations a session reached,
 // busiest first, for its account.
 func (s *Store) SandboxDestinations(ctx context.Context, accountID, id string, limit int) ([]SandboxDestination, error) {
 	rows, err := s.q.ListSandboxDestinations(ctx, s.pool, sqlc.ListSandboxDestinationsParams{SessionID: id, AccountID: accountID,
-		MaxRows: int32(limit)}) //nolint:gosec // G115: a page size.
+		MaxAddresses: int32(api.SandboxDestinationAddressesMax), MaxRows: int32(limit)}) //nolint:gosec // G115: a limit and a page size.
 	if err != nil {
 		return nil, fmt.Errorf("list session destinations: %w", err)
 	}
 	out := make([]SandboxDestination, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxDestination{Host: r.Host, Port: int(r.Port), Protocol: r.Protocol, Connections: r.Connections, BytesUp: r.BytesUp, BytesDown: r.BytesDown})
+		out = append(out, SandboxDestination{Host: r.Host, Port: int(r.Port), Protocol: r.Protocol, Connections: r.Connections, BytesUp: r.BytesUp, BytesDown: r.BytesDown,
+			Addresses: r.Addresses})
 	}
 	return out, nil
 }
@@ -197,7 +283,7 @@ func (s *Store) SandboxTrafficRefusals(ctx context.Context, accountID, id string
 	}
 	out := make([]SandboxTrafficRefusal, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxTrafficRefusal{ID: r.ID, At: r.RefusedAt.Time, Host: r.Host, Port: int(r.Port), Reason: r.Reason})
+		out = append(out, SandboxTrafficRefusal{ID: r.ID, At: r.RefusedAt.Time, Host: r.Host, Port: int(r.Port), Protocol: r.Protocol, Reason: r.Reason})
 	}
 	return out, nil
 }

@@ -60,6 +60,9 @@ type TrafficGroup struct {
 	Connections int64  `json:"connections"`
 	BytesUp     int64  `json:"bytes_up"`
 	BytesDown   int64  `json:"bytes_down"`
+	// Addresses are up to api.SandboxTrafficAddressesMax of the host's
+	// addresses the session dialed.
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 // TrafficRefusal is one connection the gateway refused.
@@ -68,6 +71,8 @@ type TrafficRefusal struct {
 	Host   string    `json:"host"`
 	Port   int       `json:"port"`
 	Reason string    `json:"reason"`
+	// Protocol is empty for TCP, and for a lookup, which has no port.
+	Protocol string `json:"protocol,omitempty"`
 }
 
 // TrafficBatch is what a session added since the last acknowledged batch.
@@ -78,6 +83,9 @@ type TrafficBatch struct {
 	Refusals []TrafficRefusal `json:"refusals,omitempty"`
 	// RefusalsDropped counts refusals left out of Refusals.
 	RefusalsDropped int64 `json:"refusals_dropped,omitempty"`
+	// Resent: this batch was handed out before, and what came since waits
+	// for its acknowledgement.
+	Resent bool `json:"resent,omitempty"`
 }
 
 type trafficKey struct {
@@ -87,7 +95,25 @@ type trafficKey struct {
 	result string
 }
 
-type trafficCount struct{ connections, up, down int64 }
+type trafficCount struct {
+	connections, up, down int64
+	addresses             []string
+}
+
+// AddTrafficAddress adds addr to a group's addresses, up to
+// api.SandboxTrafficAddressesMax.
+func AddTrafficAddress(addresses []string, addr netip.Addr) []string {
+	if s := addr.Unmap().String(); addr.IsValid() && len(addresses) < api.SandboxTrafficAddressesMax && !slices.Contains(addresses, s) {
+		return append(addresses, s)
+	}
+	return addresses
+}
+
+// trafficHost is host as the log keeps it. Code in the sandbox chose the
+// name, so one that is not plain text becomes the address it dialed.
+func trafficHost(host string, dst netip.AddrPort) string {
+	return cmp.Or(api.SandboxTrafficHost(host), dst.Addr().Unmap().String())
+}
 
 // trafficSession is one session's uncollected traffic.
 type trafficSession struct {
@@ -129,7 +155,7 @@ const TrafficAckAll = -1
 // TrafficConn is one open connection's running count.
 type TrafficConn struct {
 	host     string
-	port     int
+	dst      netip.AddrPort
 	up, down int64
 	// counters reads the bytes carried so far; nil or false counts them
 	// when the connection ends.
@@ -145,11 +171,11 @@ func (t *Traffic) sessionLocked(reg Registration) *trafficSession {
 	return nil
 }
 
-// addLocked adds to the group of host, port and result in the current
+// addLocked adds to the group of host, dst's port and result in the current
 // minute, or to that minute's empty host once it has too many.
-func (t *Traffic) addLocked(s *trafficSession, host string, port int, result string, c trafficCount) {
+func (t *Traffic) addLocked(s *trafficSession, host string, dst netip.AddrPort, result string, c trafficCount) {
 	minute := t.now().Unix() / 60
-	key := trafficKey{minute, host, port, result}
+	key := trafficKey{minute, host, int(dst.Port()), result}
 	g := s.groups[key]
 	if g == nil && s.perMin[minute] >= api.SandboxTrafficHostsPerMinute {
 		key = trafficKey{minute: minute, result: result}
@@ -165,15 +191,18 @@ func (t *Traffic) addLocked(s *trafficSession, host string, port int, result str
 	g.connections += c.connections
 	g.up += c.up
 	g.down += c.down
+	if key.host != "" {
+		g.addresses = AddTrafficAddress(g.addresses, dst.Addr())
+	}
 }
 
-// Open counts a connection of reg to host that was let out, and follows its
-// bytes until Close. A nil Traffic counts nothing.
-func (t *Traffic) Open(reg Registration, host string, port int, counters func() (up, down int64, ok bool)) *TrafficConn {
+// Open counts a connection of reg to host at dst that was let out, and
+// follows its bytes until Close. A nil Traffic counts nothing.
+func (t *Traffic) Open(reg Registration, host string, dst netip.AddrPort, counters func() (up, down int64, ok bool)) *TrafficConn {
 	if t == nil {
 		return nil
 	}
-	c := &TrafficConn{host: host, port: port, counters: counters}
+	c := &TrafficConn{host: trafficHost(host, dst), dst: dst, counters: counters}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.sessionLocked(reg)
@@ -181,7 +210,7 @@ func (t *Traffic) Open(reg Registration, host string, port int, counters func() 
 		return nil
 	}
 	s.conns[c] = struct{}{}
-	t.addLocked(s, host, port, TrafficAllowed, trafficCount{connections: 1})
+	t.addLocked(s, c.host, dst, TrafficAllowed, trafficCount{connections: 1})
 	return c
 }
 
@@ -203,13 +232,13 @@ func (t *Traffic) advanceLocked(s *trafficSession, c *TrafficConn, up, down int6
 	d := trafficCount{up: max(up-c.up, 0), down: max(down-c.down, 0)}
 	c.up, c.down = max(up, c.up), max(down, c.down)
 	if d.up+d.down > 0 {
-		t.addLocked(s, c.host, c.port, TrafficAllowed, d)
+		t.addLocked(s, c.host, c.dst, TrafficAllowed, d)
 	}
 }
 
 // End records a connection that was not let out: a refusal, or a
 // destination that could not be reached.
-func (t *Traffic) End(reg Registration, host string, port int, outcome string) {
+func (t *Traffic) End(reg Registration, host string, dst netip.AddrPort, outcome string) {
 	result, refused := trafficVerdict(outcome)
 	if t == nil || (result != TrafficFailed && refused == "") {
 		return
@@ -220,11 +249,11 @@ func (t *Traffic) End(reg Registration, host string, port int, outcome string) {
 	switch {
 	case s == nil:
 	case refused == "":
-		t.addLocked(s, host, port, result, trafficCount{connections: 1})
+		t.addLocked(s, trafficHost(host, dst), dst, result, trafficCount{connections: 1})
 	case len(s.refusals) >= api.SandboxTrafficRefusalsMax:
 		s.dropped++
 	default:
-		s.refusals = append(s.refusals, TrafficRefusal{At: t.now().UTC(), Host: host, Port: port, Reason: refused})
+		s.refusals = append(s.refusals, TrafficRefusal{At: t.now().UTC(), Host: api.SandboxTrafficHost(host), Port: int(dst.Port()), Reason: refused})
 	}
 }
 
@@ -242,7 +271,9 @@ func (t *Traffic) Collect(reg Registration, ack int64) TrafficBatch {
 	}
 	s.collected = t.now()
 	if s.unacked != nil && ack >= 0 && s.unacked.Seq != ack {
-		return *s.unacked
+		b := *s.unacked
+		b.Resent = true
+		return b
 	}
 	s.unacked = nil
 	for c := range s.conns {
@@ -259,7 +290,7 @@ func (t *Traffic) Collect(reg Registration, ack int64) TrafficBatch {
 	b := TrafficBatch{Groups: make([]TrafficGroup, 0, len(s.groups)), Refusals: s.refusals, RefusalsDropped: s.dropped}
 	for k, g := range s.groups {
 		b.Groups = append(b.Groups, TrafficGroup{Minute: time.Unix(k.minute*60, 0).UTC(), Host: k.host, Port: k.port, Result: k.result,
-			Connections: g.connections, BytesUp: g.up, BytesDown: g.down})
+			Connections: g.connections, BytesUp: g.up, BytesDown: g.down, Addresses: g.addresses})
 	}
 	slices.SortFunc(b.Groups, func(a, b TrafficGroup) int {
 		return cmp.Or(a.Minute.Compare(b.Minute), cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Result, b.Result))

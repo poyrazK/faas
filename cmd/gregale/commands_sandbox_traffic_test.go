@@ -26,7 +26,9 @@ func serveSandboxTraffic(t *testing.T) *[]string {
 				{"minute":"2026-12-28T10:00:00Z","host":"2001:db8::1","port":53,"protocol":"udp","result":"allowed","connections":1,"bytes_up":1,"bytes_down":1},
 				{"minute":"2026-12-28T10:00:00Z","host":"","port":0,"protocol":"tcp","result":"refused","connections":9,"bytes_up":0,"bytes_down":0}]}`))
 		case "/v1/sandboxes/sb-1/traffic/refusals":
-			_, _ = w.Write([]byte(`{"sandbox_id":"sb-1","retention_days":7,"refusals":[{"at":"2026-12-28T10:00:01Z","host":"evil.example","port":0,"reason":"policy"}]}`))
+			_, _ = w.Write([]byte(`{"sandbox_id":"sb-1","retention_days":7,"refusals":[{"at":"2026-12-28T10:00:01Z","host":"evil.example","port":0,"reason":"policy"},
+				{"at":"2026-12-28T10:00:02Z","host":"","port":443,"protocol":"tcp","reason":"no_hostname"},
+				{"at":"2026-12-28T10:00:03Z","host":"8.8.8.8","port":3478,"protocol":"udp","reason":"policy"}]}`))
 		case "/v1/sandboxes/sb-1/network":
 			_, _ = w.Write([]byte(`{"sandbox_id":"sb-1","revision":2,"applied":"now","network":{"mode":"web","enforcement":"report","reported":{"allow":["github.com"],"deny":[]}},"credentials":[]}`))
 		case "/v1/sandboxes/sb-1/egress/suggestion":
@@ -55,7 +57,7 @@ func TestSandboxTrafficCommands(t *testing.T) {
 		{[]string{"sandbox", "session", "traffic", "list", "sb-1", "--limit", "3", "--cursor", "c1"}, "GET /v1/sandboxes/sb-1/traffic?cursor=c1&limit=3",
 			[]string{"api.github.com:443", "allowed (would refuse)", "[2001:db8::1]:53/udp", "(other hosts)", "--cursor c2"}},
 		{[]string{"sandbox", "session", "traffic", "list", "sb-1", "--refusals"}, "GET /v1/sandboxes/sb-1/traffic/refusals",
-			[]string{"2026-12-28T10:00:01Z  evil.example ", "policy"}},
+			[]string{"2026-12-28T10:00:01Z  evil.example ", "policy", "(no hostname)", "8.8.8.8:3478/udp"}},
 		{[]string{"sandbox", "session", "network", "suggest", "sb-1"}, "GET /v1/sandboxes/sb-1/egress/suggestion",
 			[]string{"api.github.com:443", "do not cover every destination", "network update sb-1 --allow api.github.com --allow db.example.com:5432 --report-only"}},
 		{[]string{"sandbox", "session", "network", "update", "sb-1", "--allow", "github.com", "--report-only"}, "PATCH /v1/sandboxes/sb-1/network",

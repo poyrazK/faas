@@ -113,7 +113,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	if rec.traffic != nil {
 		p.Traffic.Close(rec.reg, rec.traffic, rec.BytesUp, rec.BytesDown)
 	} else if rec.reg.Addr.IsValid() {
-		p.Traffic.End(rec.reg, rec.Host, int(rec.Dest.Port()), rec.Outcome)
+		p.Traffic.End(rec.reg, rec.Host, rec.Dest, rec.Outcome)
 	}
 	if p.Metrics != nil {
 		p.Metrics.connections.WithLabelValues(rec.Outcome).Inc()
@@ -226,7 +226,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	}
 	defer func() { _ = upstream.Close() }()
 	context.AfterFunc(cut, func() { _ = upstream.Close() })
-	rec.traffic = p.Traffic.Open(reg, host, int(dst.Port()), socketCounters(conn))
+	rec.traffic = p.Traffic.Open(reg, host, dst, socketCounters(conn))
 	n, err := upstream.Write(prefix)
 	rec.BytesUp = int64(n)
 	if err != nil {

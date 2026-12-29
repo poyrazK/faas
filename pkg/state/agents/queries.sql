@@ -3465,26 +3465,36 @@ SELECT d.domain, d.refused, d.first_seen
 -- name: AddSandboxTraffic :execrows
 -- Adds groups to a session's traffic (ADR-20261228185458 §4) while the lease
 -- is held; a group already there is added to. The session may be ending.
-INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, expires_at)
-SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.bytes_up, x.bytes_down,
+INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, addresses, expires_at)
+SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.bytes_up, x.bytes_down, string_to_array(x.addresses, ','),
        x.minute + make_interval(days => sqlc.arg(retention_days)::integer)
   FROM sandbox_sessions s,
        (SELECT unnest(sqlc.arg(minutes)::timestamptz[]) AS minute, unnest(sqlc.arg(hosts)::text[]) AS host,
                unnest(sqlc.arg(ports)::integer[]) AS port, unnest(sqlc.arg(protocols)::text[]) AS protocol,
                unnest(sqlc.arg(results)::text[]) AS result, unnest(sqlc.arg(connections)::bigint[]) AS connections,
-               unnest(sqlc.arg(bytes_up)::bigint[]) AS bytes_up, unnest(sqlc.arg(bytes_down)::bigint[]) AS bytes_down) x
+               unnest(sqlc.arg(bytes_up)::bigint[]) AS bytes_up, unnest(sqlc.arg(bytes_down)::bigint[]) AS bytes_down,
+               unnest(sqlc.arg(addresses)::text[]) AS addresses) x
  WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
 ON CONFLICT (sandbox_id, minute, host, port, protocol, result) DO UPDATE
    SET connections = sandbox_traffic.connections + EXCLUDED.connections, bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
-       bytes_down = sandbox_traffic.bytes_down + EXCLUDED.bytes_down;
+       bytes_down = sandbox_traffic.bytes_down + EXCLUDED.bytes_down,
+       addresses = ARRAY(SELECT DISTINCT a FROM unnest(sandbox_traffic.addresses || EXCLUDED.addresses) AS a
+                          ORDER BY a LIMIT sqlc.arg(max_addresses)::integer);
+
+-- name: SandboxTrafficKeys :many
+-- The named groups a session already has in minutes, which count toward
+-- each minute's cap.
+SELECT minute, host, port, protocol, result FROM sandbox_traffic
+ WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND minute = ANY (sqlc.arg(minutes)::timestamptz[]) AND host <> '';
 
 -- name: AddSandboxTrafficRefusals :execrows
 -- Adds refusals to a session's log while the lease is held.
-INSERT INTO sandbox_traffic_refusals (sandbox_id, refused_at, host, port, reason, expires_at)
-SELECT s.id, x.refused_at, x.host, x.port, x.reason, x.refused_at + make_interval(days => sqlc.arg(retention_days)::integer)
+INSERT INTO sandbox_traffic_refusals (sandbox_id, refused_at, host, port, protocol, reason, expires_at)
+SELECT s.id, x.refused_at, x.host, x.port, x.protocol, x.reason, x.refused_at + make_interval(days => sqlc.arg(retention_days)::integer)
   FROM sandbox_sessions s,
        (SELECT unnest(sqlc.arg(refused_at)::timestamptz[]) AS refused_at, unnest(sqlc.arg(hosts)::text[]) AS host,
-               unnest(sqlc.arg(ports)::integer[]) AS port, unnest(sqlc.arg(reasons)::text[]) AS reason) x
+               unnest(sqlc.arg(ports)::integer[]) AS port, unnest(sqlc.arg(protocols)::text[]) AS protocol,
+               unnest(sqlc.arg(reasons)::text[]) AS reason) x
  WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
  ORDER BY x.refused_at;
 
@@ -3494,7 +3504,7 @@ SELECT count(*)::integer FROM sandbox_traffic_refusals WHERE sandbox_id=sqlc.arg
 -- name: ListSandboxTraffic :many
 -- A page of a session's traffic for its account, newest minute first. The
 -- cursor is the last row's minute and its place among that minute's rows.
-SELECT t.minute, t.host, t.port, t.protocol, t.result, t.connections, t.bytes_up, t.bytes_down
+SELECT t.minute, t.host, t.port, t.protocol, t.result, t.connections, t.bytes_up, t.bytes_down, t.addresses
   FROM sandbox_traffic t JOIN sandbox_sessions s ON s.id = t.sandbox_id
  WHERE t.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND t.expires_at > now()
    AND (sqlc.narg(before_minute)::timestamptz IS NULL OR t.minute < sqlc.narg(before_minute)::timestamptz
@@ -3505,16 +3515,26 @@ SELECT t.minute, t.host, t.port, t.protocol, t.result, t.connections, t.bytes_up
 
 -- name: ListSandboxDestinations :many
 -- What a session reached, busiest first, for its account.
-SELECT t.host, t.port, t.protocol, sum(t.connections)::bigint AS connections, sum(t.bytes_up)::bigint AS bytes_up, sum(t.bytes_down)::bigint AS bytes_down
-  FROM sandbox_traffic t JOIN sandbox_sessions s ON s.id = t.sandbox_id
- WHERE t.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND t.expires_at > now()
-   AND t.result = 'allowed' AND t.host <> ''
- GROUP BY t.host, t.port, t.protocol
- ORDER BY sum(t.connections) DESC, t.host, t.port, t.protocol LIMIT sqlc.arg(max_rows)::integer;
+WITH reached AS (
+  SELECT t.host, t.port, t.protocol, t.connections, t.bytes_up, t.bytes_down, t.addresses
+    FROM sandbox_traffic t JOIN sandbox_sessions s ON s.id = t.sandbox_id
+   WHERE t.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND t.expires_at > now()
+     AND t.result = 'allowed' AND t.host <> ''
+), behind AS (
+  SELECT r.host, r.port, r.protocol, (array_agg(DISTINCT a.address ORDER BY a.address))[1:sqlc.arg(max_addresses)::integer] AS addresses
+    FROM reached r CROSS JOIN LATERAL unnest(r.addresses) AS a(address)
+   GROUP BY r.host, r.port, r.protocol
+), totals AS (
+  SELECT host, port, protocol, sum(connections)::bigint AS connections, sum(bytes_up)::bigint AS bytes_up, sum(bytes_down)::bigint AS bytes_down
+    FROM reached GROUP BY host, port, protocol
+)
+SELECT t.host, t.port, t.protocol, t.connections, t.bytes_up, t.bytes_down, COALESCE(b.addresses, '{}')::text[] AS addresses
+  FROM totals t LEFT JOIN behind b ON b.host = t.host AND b.port = t.port AND b.protocol = t.protocol
+ ORDER BY t.connections DESC, t.host, t.port, t.protocol LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListSandboxTrafficRefusals :many
 -- A page of a session's refusals for its account, newest first.
-SELECT r.id, r.refused_at, r.host, r.port, r.reason
+SELECT r.id, r.refused_at, r.host, r.port, r.protocol, r.reason
   FROM sandbox_traffic_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
  WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND r.expires_at > now()
    AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)

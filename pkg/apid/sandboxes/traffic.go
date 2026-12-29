@@ -73,8 +73,8 @@ func (h *Handler) GetTraffic(w http.ResponseWriter, r *http.Request, acct state.
 	refuses := reportedRefuses(sb)
 	for _, g := range rows {
 		out.Traffic = append(out.Traffic, api.SandboxTrafficEntry{Minute: g.Minute.UTC(), Host: g.Host, Port: g.Port, Protocol: g.Protocol,
-			Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown,
-			WouldRefuse: g.Result == api.SandboxTrafficAllowed && refuses(g.Host, g.Port, g.Protocol)})
+			Result: g.Result, Connections: g.Connections, BytesUp: g.BytesUp, BytesDown: g.BytesDown, Addresses: g.Addresses,
+			WouldRefuse: g.Result == api.SandboxTrafficAllowed && refuses(g.Host, g.Port, g.Protocol, g.Addresses)})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -110,7 +110,7 @@ func (h *Handler) GetTrafficRefusals(w http.ResponseWriter, r *http.Request, acc
 		out.NextCursor = strconv.FormatInt(rows[limit-1].ID, 10)
 	}
 	for _, e := range rows {
-		out.Refusals = append(out.Refusals, api.SandboxTrafficRefusal{At: e.At.UTC(), Host: e.Host, Port: e.Port, Reason: e.Reason})
+		out.Refusals = append(out.Refusals, api.SandboxTrafficRefusal{At: e.At.UTC(), Host: e.Host, Port: e.Port, Protocol: e.Protocol, Reason: e.Reason})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

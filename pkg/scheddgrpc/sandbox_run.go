@@ -473,11 +473,11 @@ func sandboxTrafficToProto(t *vmmdpb.RunSandboxTraffic) *scheddpb.SandboxRunTraf
 	out := &scheddpb.SandboxRunTraffic{RefusalsDropped: t.GetRefusalsDropped()}
 	for _, g := range t.GetGroups() {
 		out.Groups = append(out.Groups, &scheddpb.SandboxRunTrafficGroup{MinuteUnix: g.GetMinuteUnix(), Host: g.GetHost(), Port: g.GetPort(),
-			Protocol: g.GetProtocol(), Result: g.GetResult(), Connections: g.GetConnections(), BytesUp: g.GetBytesUp(), BytesDown: g.GetBytesDown()})
+			Protocol: g.GetProtocol(), Result: g.GetResult(), Connections: g.GetConnections(), BytesUp: g.GetBytesUp(), BytesDown: g.GetBytesDown(), Addresses: g.GetAddresses()})
 	}
 	for _, r := range t.GetRefusals() {
 		out.Refusals = append(out.Refusals, &scheddpb.SandboxRunTrafficRefusal{AtUnixMs: r.GetAtUnixMs(), Host: r.GetHost(), Port: r.GetPort(),
-			Reason: r.GetReason()})
+			Protocol: r.GetProtocol(), Reason: r.GetReason()})
 	}
 	return out
 }

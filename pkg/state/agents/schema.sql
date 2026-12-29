@@ -1675,6 +1675,7 @@ CREATE TABLE sandbox_traffic (
  connections bigint NOT NULL,
  bytes_up bigint NOT NULL,
  bytes_down bigint NOT NULL,
+ addresses text[] NOT NULL DEFAULT '{}',
  expires_at timestamptz NOT NULL,
  PRIMARY KEY (sandbox_id, minute, host, port, protocol, result)
 );
@@ -1685,6 +1686,7 @@ CREATE TABLE sandbox_traffic_refusals (
  refused_at timestamptz NOT NULL,
  host text NOT NULL,
  port integer NOT NULL,
+ protocol text NOT NULL DEFAULT '',
  reason text NOT NULL,
  expires_at timestamptz NOT NULL
 );

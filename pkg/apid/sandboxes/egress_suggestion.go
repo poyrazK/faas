@@ -35,7 +35,7 @@ func (h *Handler) GetEgressSuggestion(w http.ResponseWriter, r *http.Request, ac
 	refuses := reportedRefuses(sb)
 	for _, d := range rows {
 		out.Destinations = append(out.Destinations, api.SandboxDestination{Host: d.Host, Port: d.Port, Protocol: d.Protocol, Connections: d.Connections,
-			BytesUp: d.BytesUp, BytesDown: d.BytesDown, WouldRefuse: refuses(d.Host, d.Port, d.Protocol)})
+			BytesUp: d.BytesUp, BytesDown: d.BytesDown, Addresses: d.Addresses, WouldRefuse: refuses(d.Host, d.Port, d.Protocol, d.Addresses)})
 	}
 	out.Allow, out.Widened, out.Incomplete = suggestAllow(rows, api.SandboxEgressRulesMax)
 	out.Incomplete = out.Incomplete || more
@@ -44,22 +44,29 @@ func (h *Handler) GetEgressSuggestion(w http.ResponseWriter, r *http.Request, ac
 
 // reportedRefuses reports what a session's report-only rules refuse. The
 // hosts of its brokered credentials join their allow list, as they join an
-// enforced one.
-func reportedRefuses(sb agentstore.Sandbox) func(host string, port int, protocol string) bool {
+// enforced one; credentials that only hold request rules open nothing. Rules
+// that only deny leave the enforced allow list as it is.
+func reportedRefuses(sb agentstore.Sandbox) func(host string, port int, protocol string, addresses []string) bool {
 	if len(sb.EgressReportAllow)+len(sb.EgressReportDeny) == 0 {
-		return func(string, int, string) bool { return false }
+		return func(string, int, string, []string) bool { return false }
 	}
 	allow := sb.EgressReportAllow
+	if len(allow) == 0 {
+		allow = sb.EgressAllow
+	}
 	if len(allow) > 0 {
 		allow = slices.Clone(allow)
 		for _, c := range sb.Credentials {
+			if c.Use == api.SandboxCredentialUseRules {
+				continue
+			}
 			for _, host := range c.Hosts {
 				allow = append(allow, api.SandboxCredentialHostRule(host))
 			}
 		}
 	}
-	return func(host string, port int, protocol string) bool {
-		return api.SandboxEgressWouldRefuse(allow, sb.EgressReportDeny, host, port, protocol)
+	return func(host string, port int, protocol string, addresses []string) bool {
+		return api.SandboxEgressWouldRefuse(allow, sb.EgressReportDeny, host, port, protocol, addresses)
 	}
 }
 

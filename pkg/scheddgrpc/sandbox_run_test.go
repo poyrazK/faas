@@ -85,9 +85,9 @@ func (f *fakeSandboxRunner) RunSandbox(ctx context.Context, a sched.SandboxAdmis
 				// before the stream ends.
 				_ = hooks.WebDomains(ctx, []sched.SandboxWebDomain{{Domain: "example.com", Refused: "budget", At: time.UnixMilli(9)}})
 				_ = hooks.Traffic(ctx, &vmmdpb.RunSandboxTraffic{RefusalsDropped: 2,
-					Groups: []*vmmdpb.RunSandboxTrafficGroup{{MinuteUnix: 60, Host: "example.com", Port: 443, Protocol: "tcp", Result: "allowed",
+					Groups: []*vmmdpb.RunSandboxTrafficGroup{{MinuteUnix: 60, Addresses: []string{"8.8.8.8"}, Host: "example.com", Port: 443, Protocol: "tcp", Result: "allowed",
 						Connections: 3, BytesUp: 4, BytesDown: 5}},
-					Refusals: []*vmmdpb.RunSandboxTrafficRefusal{{AtUnixMs: 7, Host: "evil.example", Port: 80, Reason: "policy"}}})
+					Refusals: []*vmmdpb.RunSandboxTrafficRefusal{{AtUnixMs: 7, Host: "evil.example", Port: 80, Protocol: "udp", Reason: "policy"}}})
 				_ = hooks.Usage(ctx, sched.AgentRunUsage{Method: 1, Samples: 3, ExpectedSamples: 3, MeasuredMillis: 3000,
 					PausedMillis: 1500, FrozenMillis: 1000, BillableMBMillis: 396_000, Final: true})
 				return nil
@@ -185,9 +185,9 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 	}
 	ev, err = stream.Recv()
 	traffic := &scheddpb.SandboxRunTraffic{RefusalsDropped: 2,
-		Groups: []*scheddpb.SandboxRunTrafficGroup{{MinuteUnix: 60, Host: "example.com", Port: 443, Protocol: "tcp", Result: "allowed",
+		Groups: []*scheddpb.SandboxRunTrafficGroup{{MinuteUnix: 60, Addresses: []string{"8.8.8.8"}, Host: "example.com", Port: 443, Protocol: "tcp", Result: "allowed",
 			Connections: 3, BytesUp: 4, BytesDown: 5}},
-		Refusals: []*scheddpb.SandboxRunTrafficRefusal{{AtUnixMs: 7, Host: "evil.example", Port: 80, Reason: "policy"}}}
+		Refusals: []*scheddpb.SandboxRunTrafficRefusal{{AtUnixMs: 7, Host: "evil.example", Port: 80, Protocol: "udp", Reason: "policy"}}}
 	if err != nil || !proto.Equal(ev.GetTraffic(), traffic) {
 		t.Fatalf("after close: %v, %v; want the traffic", ev, err)
 	}

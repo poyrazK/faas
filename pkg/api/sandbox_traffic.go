@@ -6,6 +6,7 @@ package api
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -33,6 +34,9 @@ type SandboxTrafficEntry struct {
 	// BytesUp is what the session sent, BytesDown what it received.
 	BytesUp   int64 `json:"bytes_up"`
 	BytesDown int64 `json:"bytes_down"`
+	// Addresses are up to SandboxTrafficAddressesMax of the named host's
+	// addresses the session reached.
+	Addresses []string `json:"addresses,omitempty"`
 	// WouldRefuse: the rules the session only reports would have refused it.
 	WouldRefuse bool `json:"would_refuse,omitempty"`
 }
@@ -48,10 +52,13 @@ type SandboxTraffic struct {
 
 // SandboxTrafficRefusal is one connection or lookup a session was refused.
 type SandboxTrafficRefusal struct {
-	At   time.Time `json:"at"`
-	Host string    `json:"host"`
-	// Port is 0 for a refused lookup.
-	Port int `json:"port"`
+	At time.Time `json:"at"`
+	// Host is empty when the connection named none, or none that is plain
+	// text.
+	Host string `json:"host"`
+	// Port is 0, and Protocol empty, for a refused lookup.
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol,omitempty"`
 	// Reason is policy, budget, platform, no_hostname, connection_limit or
 	// request_rule.
 	Reason string `json:"reason"`
@@ -90,22 +97,46 @@ type SandboxDestination struct {
 	Connections int64  `json:"connections"`
 	BytesUp     int64  `json:"bytes_up"`
 	BytesDown   int64  `json:"bytes_down"`
-	WouldRefuse bool   `json:"would_refuse,omitempty"`
+	// Addresses are up to SandboxDestinationAddressesMax of the named host's
+	// addresses the session reached.
+	Addresses   []string `json:"addresses,omitempty"`
+	WouldRefuse bool     `json:"would_refuse,omitempty"`
+}
+
+// SandboxTrafficHost is host when a traffic log can keep it, else empty. Code
+// in the sandbox chooses the names it sends, so one can hold any bytes.
+func SandboxTrafficHost(host string) string {
+	if len(host) > 253 || strings.ContainsFunc(host, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:*", r)
+	}) {
+		return ""
+	}
+	return host
 }
 
 // SandboxEgressWouldRefuse reports whether a policy refuses host, a name or
-// an address, on port and protocol. A name reached on a port that a range
-// rule opens counts as allowed, because its address is not known here, and
-// so does an entry without a host.
-func SandboxEgressWouldRefuse(allow, deny []string, host string, port int, protocol string) bool {
+// an address, on port and protocol. addresses are those known behind a name.
+// What the log cannot tell counts as allowed: an entry without a host, a name
+// with no known address on a port that a range rule opens, and an address,
+// which several names may share, on a TCP port that a domain rule opens.
+func SandboxEgressWouldRefuse(allow, deny []string, host string, port int, protocol string, addresses []string) bool {
 	if host == "" || port < 0 || port > 65535 {
 		return false
 	}
 	p, udp := uint16(port), protocol == "udp"
 	addr, err := netip.ParseAddr(host)
 	isAddr := err == nil
-	for _, s := range deny {
-		if r, err := ParseSandboxEgressRule(s); err == nil && isAddr && r.Prefix.IsValid() && r.Prefix.Contains(addr) {
+	known := []netip.Addr{addr}
+	if !isAddr {
+		known = known[:0]
+		for _, s := range addresses {
+			if a, err := netip.ParseAddr(s); err == nil {
+				known = append(known, a)
+			}
+		}
+	}
+	for _, r := range parsedEgressRules(deny) {
+		if r.Prefix.IsValid() && slices.ContainsFunc(known, r.Prefix.Contains) {
 			return true
 		}
 	}
@@ -117,11 +148,28 @@ func SandboxEgressWouldRefuse(allow, deny []string, host string, port int, proto
 			return false
 		}
 	}
-	for _, s := range allow {
-		r, err := ParseSandboxEgressRule(s)
-		if err == nil && r.Prefix.IsValid() && r.UDP == udp && slices.Contains(r.Ports(), p) && (!isAddr || r.Prefix.Contains(addr)) {
+	var ranges []netip.Prefix
+	for _, r := range parsedEgressRules(allow) {
+		if r.UDP != udp || !slices.Contains(r.Ports(), p) {
+			continue
+		}
+		if r.Prefix.IsValid() {
+			ranges = append(ranges, r.Prefix)
+		} else if isAddr {
 			return false
 		}
 	}
-	return true
+	return len(ranges) == 0 || slices.ContainsFunc(known, func(a netip.Addr) bool {
+		return !slices.ContainsFunc(ranges, func(r netip.Prefix) bool { return r.Contains(a) })
+	})
+}
+
+func parsedEgressRules(rules []string) []SandboxEgressRule {
+	out := make([]SandboxEgressRule, 0, len(rules))
+	for _, s := range rules {
+		if r, err := ParseSandboxEgressRule(s); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }

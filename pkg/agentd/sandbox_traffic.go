@@ -22,11 +22,11 @@ func (s *Sandboxes) recordTraffic(ctx context.Context, ss *session, f *scheddpb.
 	r := agentstore.SandboxTrafficReport{RefusalsDropped: f.GetRefusalsDropped()}
 	for _, g := range f.GetGroups() {
 		r.Groups = append(r.Groups, agentstore.SandboxTrafficGroup{Minute: time.Unix(g.GetMinuteUnix(), 0), Host: g.GetHost(), Port: int(g.GetPort()),
-			Protocol: g.GetProtocol(), Result: g.GetResult(), Connections: g.GetConnections(), BytesUp: g.GetBytesUp(), BytesDown: g.GetBytesDown()})
+			Protocol: g.GetProtocol(), Result: g.GetResult(), Connections: g.GetConnections(), BytesUp: g.GetBytesUp(), BytesDown: g.GetBytesDown(), Addresses: g.GetAddresses()})
 	}
 	for _, e := range f.GetRefusals() {
 		r.Refusals = append(r.Refusals, agentstore.SandboxTrafficRefusal{At: time.UnixMilli(e.GetAtUnixMs()), Host: e.GetHost(), Port: int(e.GetPort()),
-			Reason: e.GetReason()})
+			Protocol: e.GetProtocol(), Reason: e.GetReason()})
 	}
 	if err := s.store.RecordSandboxTraffic(ctx, ss.claim.ID, ss.claim.LeaseToken, api.Plan(ss.claim.Plan), r, s.now()); err != nil {
 		s.log.Warn("agentd: record sandbox traffic", "sandbox_id", ss.claim.ID, "err", err)

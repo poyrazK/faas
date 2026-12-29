@@ -14219,12 +14219,16 @@ var (
 	// hosts under an empty host, and keeps at most SandboxTrafficRefusalsMax
 	// refusals. SandboxTrafficRetentionDays is how long both are kept, and
 	// SandboxTrafficReportSec how often vmmd reports a session's.
-	SandboxTrafficHostsPerMinute = 200
-	SandboxTrafficRefusalsMax    = 1000
-	SandboxTrafficRetentionDays  = [4]int{1, 7, 30, 90}
-	SandboxTrafficReportSec      = 60
-	SandboxTrafficPageDefault    = 100
-	SandboxTrafficPageMax        = 1000
+	// SandboxTrafficAddressesMax bounds the addresses kept with a host and
+	// port in a minute, SandboxDestinationAddressesMax those shown for it.
+	SandboxTrafficHostsPerMinute   = 200
+	SandboxTrafficAddressesMax     = 8
+	SandboxDestinationAddressesMax = 100
+	SandboxTrafficRefusalsMax      = 1000
+	SandboxTrafficRetentionDays    = [4]int{1, 7, 30, 90}
+	SandboxTrafficReportSec        = 60
+	SandboxTrafficPageDefault      = 100
+	SandboxTrafficPageMax          = 1000
 	// SandboxDestinationsMax bounds the destinations a suggested allow list
 	// is made from.
 	SandboxDestinationsMax = 1000

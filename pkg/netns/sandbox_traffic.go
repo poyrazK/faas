@@ -1,7 +1,7 @@
 package netns
 
-// adr: 20261228185458 §3 — what a web-mode sandbox VM sends on ports other
-// than 80 and 443, which the agent egress gateway counts. The counting chain
+// adr: 20261228185458 §3 — what a web-mode sandbox VM sends besides TCP 80
+// and 443, which the agent egress gateway counts. The counting chain
 // hooks forward after the policy chain, so it sees only packets the policy
 // accepted, and it never drops one.
 
@@ -32,7 +32,10 @@ type SandboxTrafficFlow struct {
 }
 
 // sandboxTrafficCommands declares the sets and the chain for family. Only
-// flows the guest opened count: replies to a preview or a shell do not.
+// flows the guest opened count: replies to a preview or a shell do not. TCP
+// 80 and 443 are the gateway's to count. A flow is new until its first packet
+// leaves the host (conntrack confirms it then), so later packets of a UDP
+// flow that got no answer are not new ones.
 func (c Config) sandboxTrafficCommands(nft func(...string) []string, family string) [][]string {
 	if !c.SandboxWeb {
 		return nil
@@ -47,13 +50,15 @@ func (c Config) sandboxTrafficCommands(nft func(...string) []string, family stri
 			"timeout", EgressFlowTimeout, ";", "size", strconv.Itoa(sandboxTrafficSetSize), ";", "}"))
 	}
 	cmds = append(cmds, nft("add", "chain", family, "faas", SandboxTrafficChain, "{", "type", "filter", "hook", "forward", "priority", "10", ";", "policy", "accept", ";", "}"))
+	for _, web := range [][]string{{"iifname", c.Tap, "tcp", "dport"}, {"oifname", c.Tap, "tcp", "sport"}} {
+		cmds = append(cmds, nft(append(append([]string{"add", "rule", family, "faas", SandboxTrafficChain}, web...), "{", "80,443", "}", "return")...))
+	}
 	count := func(set, side, addr, port string, match ...string) []string {
-		args := append([]string{"add", "rule", family, "faas", SandboxTrafficChain, side, c.Tap, "meta", "l4proto", "{", "tcp,udp", "}",
-			"th", port, "!=", "{", "80,443", "}"}, match...)
+		args := append([]string{"add", "rule", family, "faas", SandboxTrafficChain, side, c.Tap, "meta", "l4proto", "{", "tcp,udp", "}"}, match...)
 		return nft(append(args, "update", "@"+set, "{", family, addr, ".", "meta", "l4proto", ".", "th", port, "counter", "}")...)
 	}
 	return append(cmds,
-		count(SandboxTrafficNew, "iifname", "daddr", "dport", "ct", "state", "new"),
+		count(SandboxTrafficNew, "iifname", "daddr", "dport", "ct", "state", "new", "ct", "status", "&", "confirmed", "==", "0"),
 		count(SandboxTrafficUp, "iifname", "daddr", "dport", "ct", "direction", "original"),
 		count(SandboxTrafficDown, "oifname", "saddr", "sport", "ct", "direction", "reply"))
 }

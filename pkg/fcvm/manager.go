@@ -823,7 +823,8 @@ type Instance struct {
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
 	// traffic is the session's traffic log since it was last collected; nil
-	// until its owner asks (ADR-20261228185458 §3).
+	// without one, or until the owner of an adopted session asks
+	// (ADR-20261228185458 §3).
 	traffic *sandboxTrafficLog
 	// sandboxGrantNames are the names each granted address of a sandbox
 	// session's VM was resolved for, so a live policy change revokes only
@@ -4327,6 +4328,9 @@ type WakeRequest struct {
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxTrafficLog starts the session's traffic log with the VM
+	// (ADR-20261228185458 §2).
+	sandboxTrafficLog bool
 	// sandboxEgressProxy is a web session's opened customer proxy URL,
 	// registered with the agent egress gateway's proxy
 	// (ADR-20261202083459 §1).
@@ -6225,6 +6229,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		environmentBranch:      req.environmentBranch,
 		webAllow:               slices.Clone(req.sandboxEgressAllow),
 		webDeny:                slices.Clone(req.sandboxEgressDeny),
+		traffic:                sandboxTrafficFromBoot(req),
 		StaticEgressExcluded:   req.StaticEgressExcluded,
 		PrivateNetworkExcluded: req.privateNetworkExcluded,
 		WakeID:                 wakeID, NodeID: fields.NodeID,

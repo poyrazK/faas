@@ -24218,6 +24218,7 @@ type SandboxTraffic struct {
 	Connections int64
 	BytesUp     int64
 	BytesDown   int64
+	Addresses   []string
 	ExpiresAt   pgtype.Timestamptz
 }
 
@@ -24228,6 +24229,7 @@ type SandboxTrafficRefusal struct {
 	RefusedAt pgtype.Timestamptz
 	Host      string
 	Port      int32
+	Protocol  string
 	Reason    string
 	ExpiresAt pgtype.Timestamptz
 }

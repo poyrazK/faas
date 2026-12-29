@@ -18,10 +18,17 @@ type trafficTestProxy struct {
 	acks  []int64
 	batch agentproxy.TrafficBatch
 	err   error
+	// queued answers come first, one a call.
+	queued []agentproxy.TrafficBatch
 }
 
 func (p *trafficTestProxy) Traffic(_ context.Context, _ netip.Addr, ack int64) (agentproxy.TrafficBatch, error) {
 	p.acks = append(p.acks, ack)
+	if len(p.queued) > 0 {
+		b := p.queued[0]
+		p.queued = p.queued[1:]
+		return b, nil
+	}
 	return p.batch, p.err
 }
 
@@ -88,10 +95,86 @@ func TestCollectSandboxTraffic(t *testing.T) {
 	// One from before the log has none.
 	proxy.err = agentproxy.ErrNoTraffic
 	collect()
+	// A batch sent again is followed by what came since: the VM may end.
+	proxy.err, proxy.queued = nil, []agentproxy.TrafficBatch{
+		{Seq: 8, Resent: true, Groups: []agentproxy.TrafficGroup{{Host: "lost.example.com"}}, RefusalsDropped: 1},
+		{Seq: 9, Groups: []agentproxy.TrafficGroup{{Host: "since.example.com"}}, RefusalsDropped: 2}}
+	if b = collect(); len(b.Groups) != 2 || b.Groups[1].Host != "since.example.com" || b.RefusalsDropped != 3 {
+		t.Fatalf("after a lost answer: %+v", b)
+	}
+	if n := len(proxy.acks); n != 6 || proxy.acks[4] != 7 || proxy.acks[5] != 8 {
+		t.Fatalf("acks %v", proxy.acks)
+	}
+	proxy.acks = proxy.acks[:4]
+	// A name a guest asks for can hold any bytes.
+	inst.traffic.refuse("a\xffb", SandboxWebRefusedPolicy, time.Now())
+	if b = collect(); len(b.Refusals) != 1 || b.Refusals[0].Host != "" {
+		t.Fatalf("a malformed name: %+v", b.Refusals)
+	}
+	proxy.acks = proxy.acks[:4]
 	if len(proxy.acks) != 4 || proxy.acks[0] != agentproxy.TrafficAckAll || proxy.acks[1] != 7 || proxy.acks[3] != 7 {
 		t.Fatalf("acks %v", proxy.acks)
 	}
 	if b, err := m.CollectSandboxTraffic(t.Context(), "gone"); err != nil || len(b.Groups)+len(b.Refusals) != 0 {
 		t.Fatalf("no such session: %+v, %v", b, err)
+	}
+}
+
+// With the log on, a session's count starts with its VM: the first report
+// holds what it did before its owner first asked, such as in its commands.
+func TestSandboxTrafficFromBoot(t *testing.T) {
+	withTenantEgressGateway(t, "wg-tenant")
+	m := newTestManager(&fakeInputRunner{}, &sandboxTestVMM{fakeVMM: &fakeVMM{}})
+	db := netns.EgressFlow{Addr: netip.MustParseAddr("8.8.8.8"), Protocol: "tcp", Port: 5432}
+	m.sandboxPorts = sandboxPortLists{traffic: func(context.Context, string) ([]netns.SandboxTrafficFlow, error) {
+		return []netns.SandboxTrafficFlow{{EgressFlow: db, Connections: 2, BytesUp: 5}}, nil
+	}, blocked: func(context.Context, string) ([]netns.EgressFlow, error) {
+		return []netns.EgressFlow{{Addr: db.Addr, Protocol: "tcp", Port: 22}}, nil
+	}}
+	req := webSandboxWake("sbx-boot")
+	req.EgressDeny, req.TrafficLog = []string{"evil-site.com"}, true
+	inst, err := m.WakeSandbox(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), "sbx-boot") })
+	owner := resolvedOwner(t, m, inst.Net.HostIP)
+	_ = m.AllowResolvedEgressNamed(t.Context(), inst.Net.HostIP, owner, "evil-site.com", []netip.Addr{netip.MustParseAddr("198.51.100.30")}, time.Minute, 0)
+	b, err := m.CollectSandboxTraffic(t.Context(), "sbx-boot")
+	if err != nil || len(b.Groups) != 1 || b.Groups[0].Connections != 2 || len(b.Refusals) != 2 {
+		t.Fatalf("the first report = %+v, %v", b, err)
+	}
+	if b, err = m.CollectSandboxTraffic(t.Context(), "sbx-boot"); err != nil || len(b.Groups)+len(b.Refusals) != 0 {
+		t.Fatalf("the second = %+v, %v", b, err)
+	}
+}
+
+// bootTrafficProxy is a gateway that also answers the traffic log.
+type bootTrafficProxy struct {
+	*fakeAgentProxy
+	traffic trafficTestProxy
+}
+
+func (p *bootTrafficProxy) Traffic(ctx context.Context, addr netip.Addr, ack int64) (agentproxy.TrafficBatch, error) {
+	return p.traffic.Traffic(ctx, addr, ack)
+}
+
+func TestGatewayCountsFromTheRegistration(t *testing.T) {
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &bootTrafficProxy{fakeAgentProxy: &fakeAgentProxy{}, traffic: trafficTestProxy{err: errors.New("unreachable")}}
+	withAgentProxy(t, m, proxy.fakeAgentProxy)
+	m.agentEgress.cfg.Proxy = proxy
+	for i, id := range []string{"vm-9", "vm-10"} {
+		req, lease := agentWake(id)
+		req.sandboxTrafficLog = i == 1
+		if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+			t.Fatalf("the log must never stop a session: %v", err)
+		}
+		if len(proxy.traffic.acks) != i {
+			t.Fatalf("after %s the gateway was asked %v", id, proxy.traffic.acks)
+		}
+	}
+	if proxy.traffic.acks[0] != agentproxy.TrafficAckAll || sandboxTrafficFromBoot(WakeRequest{sandboxTrafficLog: true}) != nil {
+		t.Fatalf("acks %v, or a session without web egress has a log", proxy.traffic.acks)
 	}
 }

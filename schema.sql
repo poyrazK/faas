@@ -84206,7 +84206,9 @@ CREATE TABLE public.sandbox_traffic (
     connections bigint NOT NULL,
     bytes_up bigint NOT NULL,
     bytes_down bigint NOT NULL,
+    addresses text[] DEFAULT '{}'::text[] NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_traffic_addresses_check CHECK ((cardinality(addresses) <= 64)),
     CONSTRAINT sandbox_traffic_bytes_down_check CHECK ((bytes_down >= 0)),
     CONSTRAINT sandbox_traffic_bytes_up_check CHECK ((bytes_up >= 0)),
     CONSTRAINT sandbox_traffic_connections_check CHECK ((connections >= 0)),
@@ -84234,10 +84236,12 @@ CREATE TABLE public.sandbox_traffic_refusals (
     refused_at timestamp with time zone NOT NULL,
     host text NOT NULL,
     port integer NOT NULL,
+    protocol text DEFAULT ''::text NOT NULL,
     reason text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT sandbox_traffic_refusals_host_check CHECK ((char_length(host) <= 253)),
     CONSTRAINT sandbox_traffic_refusals_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_traffic_refusals_protocol_check CHECK ((protocol = ANY (ARRAY[''::text, 'tcp'::text, 'udp'::text]))),
     CONSTRAINT sandbox_traffic_refusals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'budget'::text, 'platform'::text, 'no_hostname'::text, 'connection_limit'::text, 'request_rule'::text])))
 );
 

@@ -4298,6 +4298,8 @@ message RunSandboxTrafficGroup {
   int64 connections = 6;
   int64 bytes_up = 7;
   int64 bytes_down = 8;
+  // addresses are up to SandboxTrafficAddressesMax of the named host's.
+  repeated string addresses = 9;
 }
 
 message RunSandboxTrafficRefusal {
@@ -4306,6 +4308,8 @@ message RunSandboxTrafficRefusal {
   // port is 0 for a refused lookup.
   int32 port = 3;
   string reason = 4;
+  // protocol is "tcp" or "udp", and empty for a refused lookup.
+  string protocol = 5;
 }
 
 message RunSandboxEvacuate {

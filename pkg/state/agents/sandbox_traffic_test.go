@@ -64,7 +64,7 @@ func TestSandboxTraffic(t *testing.T) {
 		t.Fatalf("traffic = %q\nwant %q", got, want)
 	}
 	reached, err := s.SandboxDestinations(ctx, account, sb.ID, 10)
-	if err != nil || len(reached) != 1 || reached[0] != (agents.SandboxDestination{Host: "a.example", Port: 443, Protocol: "tcp", Connections: 12, BytesUp: 120, BytesDown: 1200}) {
+	if err != nil || len(reached) != 1 || fmt.Sprint(reached[0]) != fmt.Sprint(agents.SandboxDestination{Host: "a.example", Port: 443, Protocol: "tcp", Connections: 12, BytesUp: 120, BytesDown: 1200}) {
 		t.Fatalf("destinations = %+v, %v", reached, err)
 	}
 	refused, err := s.SandboxTrafficRefusals(ctx, account, sb.ID, 0, 10)
@@ -83,6 +83,15 @@ func TestSandboxTraffic(t *testing.T) {
 		t.Fatalf("another account's refusals = %+v, %v", refused, err)
 	}
 
+	// Refusals of any protocol, and none with a name that is not plain text.
+	record("tok-a", api.PlanHobby, agents.SandboxTrafficReport{Refusals: []agents.SandboxTrafficRefusal{
+		{At: now, Host: "a\x00\xff", Port: 443, Protocol: "tcp", Reason: "no_hostname"}, {At: now, Host: "8.8.8.8", Port: 3478, Protocol: "udp", Reason: "policy"},
+		{At: now, Host: "z.example", Port: 1, Protocol: "icmp", Reason: "policy"}}})
+	if refused, err = s.SandboxTrafficRefusals(ctx, account, sb.ID, 0, 10); err != nil || len(refused) != 4 || refused[0].Protocol+refused[1].Protocol != "udptcp" &&
+		refused[0].Protocol+refused[1].Protocol != "tcpudp" || refused[0].Host+refused[1].Host != "8.8.8.8" {
+		t.Fatalf("refusals = %+v, %v", refused, err)
+	}
+
 	// Past the cap, refusals are counted in their minute.
 	var many []agents.SandboxTrafficRefusal
 	for i := range api.SandboxTrafficRefusalsMax + 3 {
@@ -93,7 +102,7 @@ func TestSandboxTraffic(t *testing.T) {
 		t.Fatalf("%d refusals listed, %v; want %d", len(refused), err, api.SandboxTrafficRefusalsMax)
 	}
 	if rows, err = s.SandboxTraffic(ctx, account, sb.ID, nil, 1); err != nil || rows[0].Host != "" || rows[0].Result != api.SandboxTrafficRefused ||
-		rows[0].Connections != 15 { // 2 kept before, so 5 over the cap, and 10 dropped by the node
+		rows[0].Connections != 17 { // 4 kept before, so 7 over the cap, and 10 dropped by the node
 		t.Fatalf("uncounted refusals = %+v, %v", rows, err)
 	}
 
@@ -111,6 +120,57 @@ func TestSandboxTraffic(t *testing.T) {
 	}
 	if n, err := s.PruneSandboxTraffic(ctx, 1000); err != nil || n != 3 {
 		t.Fatalf("pruned %d, %v; want 3", n, err)
+	}
+}
+
+// adr: 20261228185458 §1 — a minute's rows are capped over all its reports,
+// its totals stay right, and a name keeps the addresses behind it.
+func TestSandboxTrafficCapAndAddresses(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{NetworkMode: "web"})
+	if _, _, err := s.ClaimSandbox(ctx, "agentd", "tok-a", ttl, maxLive(5)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	record := func(groups ...agents.SandboxTrafficGroup) {
+		t.Helper()
+		if err := s.RecordSandboxTraffic(ctx, sb.ID, "tok-a", api.PlanHobby, agents.SandboxTrafficReport{Groups: groups}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(host string, port int, addresses ...string) agents.SandboxTrafficGroup {
+		return agents.SandboxTrafficGroup{Minute: now, Host: host, Port: port, Protocol: "tcp", Result: "allowed", Connections: 1, Addresses: addresses}
+	}
+	record(at("a.example", 443, "8.8.8.8", "bad", "8.8.8.8"), at("a\xff", 443, "8.8.8.8"))
+	record(at("a.example", 443, "8.8.4.4", "8.8.8.8"))
+	reached, err := s.SandboxDestinations(ctx, account, sb.ID, 10)
+	if err != nil || len(reached) != 1 || reached[0].Connections != 2 || strings.Join(reached[0].Addresses, " ") != "8.8.4.4 8.8.8.8" {
+		t.Fatalf("destinations = %+v, %v", reached, err)
+	}
+	var web, ports []agents.SandboxTrafficGroup
+	for i := range api.SandboxTrafficHostsPerMinute - 11 {
+		web = append(web, at(fmt.Sprintf("h%03d.example", i), 443))
+	}
+	for i := range 20 {
+		ports = append(ports, at("b.example", 5000+i, "9.9.9.9"))
+	}
+	record(web...)
+	record(ports...) // ten fit
+	record(at("b.example", 5000), at("a.example", 443, "1.1.1.1"))
+	rows, err := s.SandboxTraffic(ctx, account, sb.ID, nil, 1000)
+	if err != nil || len(rows) != api.SandboxTrafficHostsPerMinute+1 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	var total int64
+	for _, r := range rows {
+		total += r.Connections
+	}
+	if o := rows[0]; o.Host != "" || o.Port != 0 || len(o.Addresses) != 0 || o.Connections != 11 || total != int64(3+len(web)+len(ports)+2) {
+		t.Fatalf("overflow = %+v, %d connections in all", o, total)
+	}
+	if a := rows[1]; a.Host != "a.example" || a.Connections != 3 || strings.Join(a.Addresses, " ") != "1.1.1.1 8.8.4.4 8.8.8.8" {
+		t.Fatalf("a.example = %+v", a)
 	}
 }
 

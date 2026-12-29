@@ -90,6 +90,7 @@ func grownBy(was, is int64) int64 {
 
 // sandboxPortGroups groups flows by host, port and protocol in now's minute.
 // Private addresses are the platform's own services, such as its resolver.
+// Groups past api.SandboxTrafficHostsPerMinute join one without a host or port.
 // Caller holds m.mu.
 func sandboxPortGroups(inst *Instance, flows []netns.SandboxTrafficFlow, now time.Time) []agentproxy.TrafficGroup {
 	type key struct {
@@ -97,24 +98,24 @@ func sandboxPortGroups(inst *Instance, flows []netns.SandboxTrafficFlow, now tim
 		port           uint16
 	}
 	groups := map[key]*agentproxy.TrafficGroup{}
-	hosts := map[string]bool{}
 	for _, f := range flows {
 		if !publicSandboxAddr(f.Addr) {
 			continue
 		}
-		host := sandboxFlowHost(inst, f.EgressFlow)
-		if !hosts[host] && len(hosts) >= api.SandboxTrafficHostsPerMinute {
-			host = ""
-		} else {
-			hosts[host] = true
-		}
-		k := key{host, f.Protocol, f.Port}
+		k := key{sandboxFlowHost(inst, f.EgressFlow), f.Protocol, f.Port}
 		g := groups[k]
+		if g == nil && len(groups) >= api.SandboxTrafficHostsPerMinute {
+			k = key{protocol: f.Protocol}
+			g = groups[k]
+		}
 		if g == nil {
-			g = &agentproxy.TrafficGroup{Minute: now.Truncate(time.Minute), Host: host, Port: int(f.Port), Protocol: f.Protocol, Result: api.SandboxTrafficAllowed}
+			g = &agentproxy.TrafficGroup{Minute: now.Truncate(time.Minute), Host: k.host, Port: int(k.port), Protocol: f.Protocol, Result: api.SandboxTrafficAllowed}
 			groups[k] = g
 		}
 		g.Connections, g.BytesUp, g.BytesDown = g.Connections+f.Connections, g.BytesUp+f.BytesUp, g.BytesDown+f.BytesDown
+		if k.host != "" && k.host != f.Addr.String() {
+			g.Addresses = agentproxy.AddTrafficAddress(g.Addresses, f.Addr)
+		}
 	}
 	out := make([]agentproxy.TrafficGroup, 0, len(groups))
 	for _, g := range groups {

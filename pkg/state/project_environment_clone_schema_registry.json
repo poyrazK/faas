@@ -21432,6 +21432,7 @@
   {
     "table": "sandbox_traffic",
     "columns": [
+      "addresses",
       "bytes_down",
       "bytes_up",
       "connections",
@@ -21452,6 +21453,7 @@
       "host",
       "id",
       "port",
+      "protocol",
       "reason",
       "refused_at",
       "sandbox_id"

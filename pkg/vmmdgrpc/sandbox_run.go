@@ -815,7 +815,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	// the loop keeps serving meanwhile, since the save's reservation and
 	// record travel on this stream.
 	var closeSaved chan struct{}
-	trafficTick, stopTraffic := s.startSandboxTraffic(ctx, instance, act)
+	trafficTick, stopTraffic, err := s.startSandboxTraffic(ctx, stream, instance, act)
+	if err != nil {
+		return err
+	}
 	defer stopTraffic()
 	for {
 		var ev *vmmdpb.RunSandboxEvent
@@ -937,7 +940,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			s.collectSandboxTraffic(ctx, instance, act)
 		case b := <-act.trafficReady():
 			act.traffic.busy = false
-			ev = sandboxTrafficEvent(b)
+			if err := act.traffic.send(stream, b); err != nil {
+				return err
+			}
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
 		case <-namedTick:
@@ -1334,7 +1339,7 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		BaseKey: start.GetBaseKey(), LayerKey: start.GetLayerKey(), VcpuCount: int(start.GetVcpuCount()),
 		MemSizeMiB: int(start.GetMemSizeMib()), CPUMillicores: int(start.GetCpuMillicores()), Network: start.GetNetworkMode(),
 		ImageKey: start.GetImageKey(), StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(),
-		ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond, Browser: start.GetBrowser(),
+		ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond, Browser: start.GetBrowser(), TrafficLog: start.GetTrafficLog(),
 	}
 	// A schedd from before network modes sends none.
 	if wake.Network == "" {
