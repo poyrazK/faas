@@ -13428,6 +13428,13 @@ type RequestAnalyticsResponse struct {
 	// Status echoes the ?status filter (a code or a class, 404 or 4xx);
 	// empty when the answer covers every status.
 	Status string `json:"status,omitempty"`
+	// Country and ConsumerID echo the ?country and ?consumer_id filters.
+	// UnlistedRequests, with one of them, counts the window's requests whose
+	// country or consumer was not kept because its minute had more values
+	// than the rollups store: the filtered count can be short by up to that.
+	Country          string `json:"country,omitempty"`
+	ConsumerID       string `json:"consumer_id,omitempty"`
+	UnlistedRequests int64  `json:"unlisted_requests,omitempty"`
 	// Previous is the previous window's totals, with ?compare=previous.
 	// Absent, and previous_period in Omitted, when that window is past the
 	// plan's retention or the rollups do not cover it.
@@ -13541,8 +13548,13 @@ type RequestAnalyticsTimeseriesResponse struct {
 	Route   string `json:"route,omitempty"`
 	Method  string `json:"method,omitempty"`
 	GroupBy string `json:"group_by,omitempty"`
-	// Status echoes the ?status filter; see RequestAnalyticsResponse.
-	Status        string                             `json:"status,omitempty"`
+	// Status, Country, ConsumerID and UnlistedRequests match
+	// RequestAnalyticsResponse.
+	Status           string `json:"status,omitempty"`
+	Country          string `json:"country,omitempty"`
+	ConsumerID       string `json:"consumer_id,omitempty"`
+	UnlistedRequests int64  `json:"unlisted_requests,omitempty"`
+
 	Since         string                             `json:"since"`
 	From          string                             `json:"from"`
 	Until         string                             `json:"until"`

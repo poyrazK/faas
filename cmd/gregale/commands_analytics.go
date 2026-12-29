@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|status_class|consumer_id] [--status 404|4xx|5xx] [--compare] [--series]"
+const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|status_class|consumer_id] [--status 404|4xx|5xx] [--country US] [--consumer ID] [--compare] [--series]"
 const analyticsCmdDocsTopic = "analytics"
 const analyticsClampNote = "Note: requested window was clamped to plan telemetry retention."
 
@@ -25,7 +25,7 @@ var analyticsGroupBys = map[string]struct{}{
 // analyticsValueFlags are the command's flags that take a value, so the
 // argument after one is never mistaken for the slug.
 var analyticsValueFlags = map[string]struct{}{
-	"since": {}, "until": {}, "by": {}, "app": {}, "range": {}, "status": {},
+	"since": {}, "until": {}, "by": {}, "app": {}, "range": {}, "status": {}, "country": {}, "consumer": {},
 }
 
 func cmdAnalytics(args []string) int {
@@ -34,6 +34,8 @@ func cmdAnalytics(args []string) int {
 	until := fs.String("until", "", "exclusive RFC3339 end timestamp")
 	by := fs.String("by", "route", "grouping dimension")
 	status := fs.String("status", "", "only requests answered with this status code or class (404, 4xx, 5xx)")
+	country := fs.String("country", "", "only requests from this two-letter country code")
+	consumer := fs.String("consumer", "", "only requests of this API consumer's UUID")
 	compare := fs.Bool("compare", false, "compare with the previous window of the same length")
 	series := fs.Bool("series", false, "show requests, errors and latency over time instead of groups")
 	app := fs.String("app", "", appSlugFlagUsage)
@@ -75,14 +77,21 @@ func cmdAnalytics(args []string) int {
 		PrintUsage(os.Stderr, analyticsCmdUsage+"\nerror: --series shows the app over time; it cannot be combined with --by or --compare", analyticsCmdDocsTopic)
 		return 1
 	}
+	if *country != "" || *consumer != "" {
+		if byGiven || *status != "" || *country != "" && *consumer != "" {
+			PrintUsage(os.Stderr, analyticsCmdUsage+"\nerror: --country and --consumer cannot be combined with each other, --by or --status", analyticsCmdDocsTopic)
+			return 1
+		}
+		*by = ""
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
 	if *series {
-		return showRequestAnalyticsSeries(client, slug, api.AppRequestAnalyticsTimeseriesOptions{Since: *since, Until: *until, Status: *status, Bucket: "5m"})
+		return showRequestAnalyticsSeries(client, slug, api.AppRequestAnalyticsTimeseriesOptions{Since: *since, Until: *until, Status: *status, Country: *country, ConsumerID: *consumer, Bucket: "5m"})
 	}
-	opts := api.AppRequestAnalyticsOptions{Since: *since, Until: *until, GroupBy: *by, Status: *status}
+	opts := api.AppRequestAnalyticsOptions{Since: *since, Until: *until, GroupBy: *by, Status: *status, Country: *country, ConsumerID: *consumer}
 	if *compare {
 		opts.Compare = "previous"
 	}
@@ -157,16 +166,35 @@ func renderAnalyticsTelemetry(w io.Writer, complete *bool, gaps []string) {
 	}
 }
 
+// renderAnalyticsValueFilter names the country or consumer a filtered answer
+// covers, and how many requests the platform kept without theirs.
+func renderAnalyticsValueFilter(w io.Writer, country, consumerID string, unlisted int64) {
+	what := "country"
+	switch {
+	case country != "":
+		_, _ = fmt.Fprintf(w, "Country:    %s only\n", country)
+	case consumerID != "":
+		what = "consumer"
+		_, _ = fmt.Fprintf(w, "Consumer:   %s only\n", consumerID)
+	default:
+		return
+	}
+	if unlisted > 0 {
+		_, _ = fmt.Fprintf(w, "  - %d requests in this window have no %s listed, so these totals may be up to that many short\n", unlisted, what)
+	}
+}
+
 func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) {
 	_, _ = fmt.Fprintf(w, "App:        %s\n", response.Slug)
 	_, _ = fmt.Fprintf(w, "Group by:   %s\n", response.GroupBy)
 	_, _ = fmt.Fprintf(w, "Window:     %s (%s to %s)\n", response.Since, analyticsWindowTime(response.From), analyticsWindowTime(response.Until))
 	renderAnalyticsTelemetry(w, response.TelemetryComplete, response.TelemetryGaps)
+	renderAnalyticsValueFilter(w, response.Country, response.ConsumerID, response.UnlistedRequests)
 	if response.Status != "" {
 		// A filtered answer leaves the per-route detail out by design, so it
 		// is not listed as unavailable.
 		_, _ = fmt.Fprintf(w, "Status:     %s only\n", response.Status)
-	} else if len(response.Omitted) > 0 {
+	} else if response.Country == "" && response.ConsumerID == "" && len(response.Omitted) > 0 {
 		_, _ = fmt.Fprintf(w, "Unavailable: %s\n", strings.ReplaceAll(strings.Join(response.Omitted, ", "), "_", " "))
 	}
 	// Recorded request log, so it can trail the gateway counters that

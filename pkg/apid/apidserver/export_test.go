@@ -809,6 +809,7 @@ var ParseImageDigest = parseImageDigest
 var ParseIssueListFilter = parseIssueListFilter
 var ParseRequestAnalyticsGroupBy = parseRequestAnalyticsGroupBy
 var ParseRequestAnalyticsRouteFilter = parseRequestAnalyticsRouteFilter
+var ParseRequestAnalyticsValueFilter = parseRequestAnalyticsValueFilter
 var ParseRequestAnalyticsWindow = parseRequestAnalyticsWindow
 
 // RequestAnalyticsCompleteness judges the window [from, until) read at asOf.

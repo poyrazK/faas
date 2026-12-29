@@ -9084,6 +9084,8 @@ var cliCommands = []cliCommand{
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "status_class", "consumer_id"}},
 			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class)", Value: "STATUS"},
+			{Name: "country", Short: "only requests from this two-letter country code, such as US", Value: "COUNTRY"},
+			{Name: "consumer", Short: "only requests of this API consumer", Value: "ID"},
 			{Name: "compare", Short: "compare with the previous window of the same length", Bool: true},
 			{Name: "series", Short: "show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond", Bool: true},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},

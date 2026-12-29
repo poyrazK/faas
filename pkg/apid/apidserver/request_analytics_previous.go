@@ -25,14 +25,14 @@ func (s *server) attachRequestAnalyticsPrevious(ctx context.Context, app state.A
 	if !ok {
 		return nil, nil
 	}
-	q := analyticsrollup.Query{
+	q := window.Value.Apply(analyticsrollup.Query{
 		AppID: app.ID, AccountID: acct.ID, From: from, Until: until, GroupBy: groupBy, Limit: requestAnalyticsGroupLimit,
 		StatusMin: window.Status.Min, StatusMax: window.Status.Max,
-	}
+	})
 	type read struct{ groups, totals []analyticsrollup.Group }
 	got, ok, err := requestAnalyticsSampledRead(ctx, s, true, "previous period", func(ctx context.Context) (read, error) {
 		groups, err := analyticsrollup.Read(ctx, reader, q)
-		if err != nil || groupBy == "route" {
+		if err != nil || groupBy == "route" || window.Value.Active() {
 			return read{groups, groups}, err
 		}
 		// As for the current window: each request is in one route row.
