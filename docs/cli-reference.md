@@ -3973,7 +3973,7 @@ Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] 
 
 Promote workloads or choose environments interactively
 
-`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--approval-timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3987,6 +3987,7 @@ Promote workloads or choose environments interactively
 | `--wait` | wait for the promotion to reach a terminal status |  |
 | `--progress` | print promotion transitions while waiting (human output only) |  |
 | `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--approval-timeout <SECONDS|DURATION>` | with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h) |  |
 | `--dry-run` | plan the promotion without running it |  |
 
 Examples:
@@ -3998,6 +3999,24 @@ gregale environment promote my-project --interactive
 ### environment status
 
 Inspect a promotion
+
+### environment resume
+
+Finish a promotion that stopped part way
+
+`gregale environment resume --to <ENV> <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+
+Examples:
+
+```sh
+gregale environment resume shop PROMOTION_ID --to production
+```
+
+The releases and configuration it started with must be unchanged; otherwise roll it back and promote again.
 
 ### environment rollback
 
