@@ -14431,7 +14431,8 @@ var (
 	// SandboxToolExamplesMax bounds a version's examples, each run at
 	// publish. SandboxToolSchemaMaxBytes bounds an input or output schema,
 	// SandboxToolInputMaxBytes one input and SandboxToolOutputMaxBytes one
-	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
+	// result, at most SandboxExecOutputMaxBytes of every plan with tools.
+	// SandboxToolExampleLogMaxBytes is the stderr a failed example
 	// keeps. A version without a timeout_sec runs for
 	// SandboxToolTimeoutDefaultSec, and one not ready within
 	// SandboxToolPublishSec fails. Its examples must fit in that window:
