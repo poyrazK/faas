@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/onebox-faas/faas/pkg/desktoprun"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"time"
 )
 
 // CloseOutcome exposes closeOutcome to the external tests.
@@ -48,4 +49,12 @@ func WorkBrowserRun(ctx context.Context, s *Sandboxes, store desktopRunStore, cl
 // SubscribeRequests exposes subscribeRequests to the external tests.
 func (s *Sandboxes) SubscribeRequests(ctx context.Context) (serve func()) {
 	return s.subscribeRequests(ctx)
+}
+
+// SetNow replaces the replica's clock.
+func (s *Sandboxes) SetNow(now func() time.Time) { s.now = now }
+
+// SweepLostDesktopRunFiles exposes sweepLostDesktopRunFiles.
+func SweepLostDesktopRunFiles(ctx context.Context, s *Sandboxes, store desktopRunFileStore) error {
+	return s.sweepLostDesktopRunFiles(ctx, store)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -43,6 +44,7 @@ const (
 	capabilitySourceBuiltin    = "builtin"
 	capabilitySourceAgentTools = "agent_tools"
 	capabilitySourceConnection = "connection"
+	capabilitySourceCaller     = "caller"
 )
 
 // CapabilityTool is one tool the gateway can execute.
@@ -90,6 +92,8 @@ type CatalogCapabilityTool interface {
 // that names no tool the gateway has.
 func capabilitySource(tool CapabilityTool) string {
 	switch tool.(type) {
+	case *callerTool: // sets its own timeout, as a catalog tool does
+		return capabilitySourceCaller
 	case CatalogCapabilityTool:
 		return capabilitySourceAgentTools
 	case *connectionTool:
@@ -109,6 +113,11 @@ type AgentRunCapabilities struct {
 	// RecordContent: the run's version keeps its tool calls' arguments and
 	// results (ADR-20261222121500 amendment 1).
 	RecordContent bool
+	// Memory: the run's version remembers (ADR-20261224201500).
+	Memory bool
+	// Conversation: the run is a turn of a conversation, so it has a user to
+	// ask (ADR-20261224213000 amendment 5).
+	Conversation bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -180,7 +189,16 @@ type CapabilityGateway struct {
 	Tools []CapabilityTool
 	// Connections are the MCP servers versions connect to. Nil is off.
 	Connections *AgentConnections
-	Metrics     *CapabilityMetrics
+	// CallerTools keeps the calls the account's own code answers. Nil is off.
+	CallerTools AgentCallerToolStore
+	// Results keeps large results out of the answers (amendment 6). Nil
+	// returns every result whole.
+	Results *AgentToolResults
+	// Memory lets runs of versions with memory search it. Nil is off.
+	Memory AgentMemorySearcher
+	// Questions lets conversations' turns ask their user. Nil is off.
+	Questions AgentConversationQuestions
+	Metrics   *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
@@ -287,9 +305,11 @@ func capabilityFailure(name string, err error) string {
 	return name + " is temporarily unavailable"
 }
 
-// tools are the gateway's tools and those of the policy's connections.
+// tools are the gateway's tools, those of the policy's connections, and the
+// policy's caller tools.
 func (g *CapabilityGateway) tools(policy *api.AgentCapabilityPolicy) []CapabilityTool {
-	return append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	out := append(slices.Clone(g.Tools), g.Connections.tools(policy)...)
+	return append(out, callerTools(g.CallerTools, policy, g.ApprovalPoll)...)
 }
 
 // listed are the tools the run may call: switched on, and allowed or
@@ -324,6 +344,18 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 		}
 		s.AddTool(&mcp.Tool{Name: tool.Name(), Description: description, InputSchema: schema},
 			g.handler(cr, tool))
+	}
+	if g.Results != nil && slices.ContainsFunc(slices.Collect(maps.Keys(registered)), keepsLargeResults) {
+		registered[readResultTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(readResultTool, g.Results.handler(cr.run))
+	}
+	if g.Memory != nil && cr.caps.Memory {
+		registered[searchMemoryTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(searchMemoryTool, searchMemory(g.Memory, cr.run))
+	}
+	if g.Questions != nil && cr.caps.Conversation {
+		registered[askUserTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(askUserTool, askUser(g.Questions, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
@@ -489,6 +521,8 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		}
 		finished(status, text)
 		g.Metrics.observe(source, CapabilityAllowed, began)
+		// The timeline above has the whole result; the run gets the short one.
+		text = g.Results.shorten(cr.run, tool.Name(), text)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		if image != nil && len(image.Data) > 0 && len(image.Data) <= api.AgentCapabilityImageMaxBytes {
 			res.Content = append(res.Content, &mcp.ImageContent{MIMEType: image.MIMEType, Data: image.Data})

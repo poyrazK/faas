@@ -83,6 +83,9 @@ func (s *Store) CreateCustomerSchedule(ctx context.Context, accountID, tenantID 
 		} else if err != nil {
 			return fmt.Errorf("read the tenant's plan: %w", err)
 		}
+		if offer.Files == api.AgentOfferFilesRequired {
+			return ErrCustomerFilesRequired
+		}
 		if err := in.CheckInputs(offer.InputSchema); err != nil {
 			return err
 		}
@@ -221,13 +224,21 @@ func (s *Store) FinishDueSchedule(ctx context.Context, d DueSchedule, o Schedule
 	if o.PausedReason != "" {
 		state = SchedulePaused
 	}
-	n, err := s.q.FinishDueSchedule(ctx, s.pool, sqlc.FinishDueScheduleParams{ID: d.ID, DueAt: scheduleTime(d.DueAt), State: state, PausedReason: o.PausedReason,
+	params := sqlc.FinishDueScheduleParams{ID: d.ID, DueAt: scheduleTime(d.DueAt), State: state, PausedReason: o.PausedReason,
 		NextDueAt: scheduleTime(o.NextDue), NextAt: scheduleTime(o.NextTry), RunID: optText(o.RunID), LastRefusal: o.Refusal,
-		Refusals: int32(o.Refusals), Failures: int32(o.Failures)}) //nolint:gosec // G115: both pause the schedule long before they overflow.
-	if err != nil {
-		return false, fmt.Errorf("finish due schedule: %w", err)
-	}
-	return n > 0, nil
+		Refusals: int32(o.Refusals), Failures: int32(o.Failures)} //nolint:gosec // G115: both pause the schedule long before they overflow.
+	saved := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err := s.q.FinishDueSchedule(ctx, tx, params)
+		if err != nil {
+			return fmt.Errorf("finish due schedule: %w", err)
+		}
+		if saved = n > 0; !saved || o.PausedReason == "" {
+			return nil
+		}
+		return s.announceSchedulePaused(ctx, tx, d, o)
+	})
+	return saved && err == nil, err
 }
 
 // AdmitScheduledRun starts the run of a due schedule, or returns the one
@@ -235,7 +246,7 @@ func (s *Store) FinishDueSchedule(ctx context.Context, d DueSchedule, o Schedule
 func (s *Store) AdmitScheduledRun(ctx context.Context, d DueSchedule, plan api.Plan, checkInputs func(schema string) error) (string, error) {
 	run, _, err := s.AdmitRun(ctx, Admission{AccountID: d.AccountID, Agent: d.AgentName, TenantID: d.TenantID, Trigger: "api",
 		DedupeKey: scheduleDedupePrefix + d.ID + ":" + strconv.FormatInt(d.DueAt.Unix(), 10), Inputs: d.Inputs, InputUntrusted: true, Limits: PlanLimits(plan),
-		Customer: &CustomerStart{StartsPerDay: api.AgentCustomerStartsPerTenantPerDay[plan.PlanIndex()], CheckInputs: checkInputs, Scheduled: true}})
+		Customer: &CustomerStart{CheckInputs: checkInputs, Scheduled: true}})
 	return run.ID, err
 }
 

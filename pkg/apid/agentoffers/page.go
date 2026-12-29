@@ -77,6 +77,17 @@ var pageRoutes = []pageRoute{
 	{http.MethodPost, "/agents/{agent}/schedules", api.ScopePlatformTenantAgentsRun, (*Service).CreateSelfSchedule},
 	{http.MethodPut, "/agent-schedules/{id}", api.ScopePlatformTenantAgentsRun, (*Service).UpdateSelfSchedule},
 	{http.MethodDelete, "/agent-schedules/{id}", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfSchedule},
+	{http.MethodPost, "/agents/{agent}/files", api.ScopePlatformTenantAgentsRun, (*Service).UploadSelfFiles},
+	{http.MethodPost, "/agents/{agent}/conversations", api.ScopePlatformTenantAgentsRun, (*Service).CreateSelfConversation},
+	{http.MethodGet, "/agent-conversations", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfConversations},
+	{http.MethodGet, "/agent-conversations/{id}", api.ScopePlatformTenantAgentsRead, (*Service).GetSelfConversation},
+	{http.MethodDelete, "/agent-conversations/{id}", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfConversation},
+	{http.MethodGet, "/agent-conversations/{id}/messages", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfMessages},
+	{http.MethodPost, "/agent-conversations/{id}/messages", api.ScopePlatformTenantAgentsRun, (*Service).SendSelfMessage},
+	{http.MethodPost, "/agent-conversations/{id}/stop", api.ScopePlatformTenantAgentsRun, (*Service).StopSelfConversation},
+	{http.MethodGet, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).GetSelfWebhook},
+	{http.MethodPut, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfWebhook},
+	{http.MethodDelete, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfWebhook},
 	// What follows needs a browser or this page, so a tenant token has none
 	// of it.
 	{http.MethodGet, "/agent-connections", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfConnections},
@@ -85,6 +96,9 @@ var pageRoutes = []pageRoute{
 	{http.MethodGet, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).GetSelfEmail},
 	{http.MethodPut, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfEmail},
 	{http.MethodDelete, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfEmail},
+	{http.MethodGet, "/payment", api.ScopePlatformTenantAgentsRead, (*Service).GetSelfPayment},
+	{http.MethodPost, "/payment", api.ScopePlatformTenantAgentsRun, (*Service).StartSelfCard},
+	{http.MethodPost, "/payment/complete", api.ScopePlatformTenantAgentsRun, (*Service).CompleteSelfCard},
 	{http.MethodGet, "/logo", api.ScopePlatformTenantAgentsRead, (*Service).SelfLogo},
 }
 
@@ -94,8 +108,13 @@ type pages struct {
 	calls *http.ServeMux
 	opens pageLimiter
 	turns pageLimiter
+	// reads counts views of public pages, signups asks for emails, both per
+	// client address.
+	reads, signups pageLimiter
 	// connects counts sign-ins at providers per tenant.
 	connects pageLimiter
+	// uploads counts uploads per tenant.
+	uploads pageLimiter
 }
 
 // pageLimiter limits link opens per client address, and calls per session.
@@ -105,6 +124,10 @@ type pageLimiter struct {
 }
 
 func (l *pageLimiter) allow(key string, perMinute int) bool {
+	return l.allowPer(key, perMinute, time.Minute)
+}
+
+func (l *pageLimiter) allowPer(key string, n int, window time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byKey == nil || len(l.byKey) >= pageLimiterCap {
@@ -112,7 +135,7 @@ func (l *pageLimiter) allow(key string, perMinute int) bool {
 	}
 	limiter, ok := l.byKey[key]
 	if !ok {
-		limiter = rate.NewLimiter(rate.Limit(float64(perMinute)/60), perMinute)
+		limiter = rate.NewLimiter(rate.Limit(float64(n)/window.Seconds()), n)
 		l.byKey[key] = limiter
 	}
 	return limiter.Allow()
@@ -264,6 +287,10 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := pageSecret()
+	if body.Signup != "" {
+		s.openSignup(w, r, store, body.Signup, secret, owner)
+		return
+	}
 	session, err := agentstore.PageSession{}, agentstore.ErrPageSession
 	if validPageSecret(body.Link) {
 		session, err = store.OpenPageLink(r.Context(), body.Link, secret, owner, api.AgentCustomerSessionTTLSec*time.Second)
@@ -276,6 +303,11 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 		s.pageFailed(w, "agent_page.open", err)
 		return
 	}
+	s.startPage(w, r, session, secret)
+}
+
+// startPage gives the browser its session.
+func (s *Service) startPage(w http.ResponseWriter, r *http.Request, session agentstore.PageSession, secret string) {
 	s.Host.Audit(r.Context(), "agent_page.opened", session.AccountID, map[string]any{"tenant_id": session.TenantID, "session_id": session.ID,
 		"scopes": session.Scopes, "by": "tenant"})
 	setPageCookie(w, secret, api.AgentCustomerSessionTTLSec)
@@ -292,7 +324,8 @@ func setPageCookie(w http.ResponseWriter, value string, maxAge int) {
 
 func (s *Service) pageSessionJSON(ctx context.Context, p agentstore.PageSession, secret string) api.AgentPageSession {
 	look := s.look(ctx, p.AccountID)
-	return api.AgentPageSession{SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
+	standing, public, slug := s.standing(ctx, p, look)
+	return api.AgentPageSession{Standing: standing, Public: public, Seller: slug, SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
 		CustomerName: p.TenantName, Scopes: p.Scopes, CSRFToken: pageCSRF(secret), ExpiresAt: p.ExpiresAt}
 }
 

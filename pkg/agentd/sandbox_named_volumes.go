@@ -153,8 +153,13 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 			s.log.Warn("agentd: delete named volume version manifest", "version_id", v.VersionID, "err", err)
 		}
 	}
-	if err := s.copyNamedVolumes(ctx); err != nil {
+	if err := s.fillForkVolumes(ctx); err != nil {
 		errs = append(errs, err)
+	}
+	if failed, deleted, err := s.store.SweepSandboxForkVolumes(ctx); err != nil {
+		errs = append(errs, err)
+	} else if failed+deleted > 0 {
+		s.log.Info("agentd: swept fork volumes", "forks_failed", failed, "volumes_deleted", deleted)
 	}
 	copies, err := s.store.DeletedSandboxNamedVolumeCopies(ctx, sandboxVolumeSweepBatch)
 	if err != nil {
@@ -174,6 +179,51 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// fillForkVolumes marks the versions fork captures took stored once the
+// shared store holds them, and gives up on ones it never got; then it fills
+// the volumes waiting to be copied from a stored version
+// (ADR-20261227150000 §4).
+func (s *Sandboxes) fillForkVolumes(ctx context.Context) error {
+	uploads, err := s.store.UploadingSandboxNamedVolumeVersions(ctx, sandboxVolumeSweepBatch)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, u := range uploads {
+		m, err := volbackup.ReadManifest(ctx, s.scfg.Workspaces, u.AccountID, u.VolumeID, u.VersionID)
+		switch {
+		case err == nil:
+			err = s.store.StoreSandboxNamedVolumeVersion(ctx, u.VersionID, m.SizeBytes, m.DataChunks())
+		case errors.Is(err, storage.ErrNotFound) && s.now().Sub(u.CreatedAt) > sandboxCaptureUploadWindow:
+			s.log.Warn("agentd: fork volume version never uploaded", "volume_id", u.VolumeID, "version_id", u.VersionID)
+			err = s.store.AbandonSandboxNamedVolumeVersion(ctx, u.VersionID)
+		case errors.Is(err, storage.ErrNotFound):
+			err = nil
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("check named volume version %s: %w", u.VersionID, err))
+		}
+	}
+	return errors.Join(append(errs, s.copyNamedVolumes(ctx))...)
+}
+
+// copyVolumes fills new copies as they are asked for, not at the next sweep.
+func (s *Sandboxes) copyVolumes(ctx context.Context) {
+	if s.scfg.Workspaces == nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.copies:
+		}
+		if err := s.copyNamedVolumes(ctx); err != nil && ctx.Err() == nil {
+			s.log.Warn("agentd: copy named volumes", "err", err)
+		}
+	}
 }
 
 // copyNamedVolumes stores each pending from_version copy: the source
@@ -200,6 +250,8 @@ func (s *Sandboxes) copyNamedVolumes(ctx context.Context) error {
 			continue
 		}
 		if ok {
+			// It may be the last a fork waited for.
+			s.claimWake()
 			s.log.Info("agentd: named volume copied", "volume_id", j.VolumeID, "from_version", j.SourceVersionID, "version_id", versionID)
 		}
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -9,22 +8,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
 	"github.com/onebox-faas/faas/pkg/state"
 )
-
-type sandboxCallFake struct {
-	app  state.App
-	live []state.Deployment
-}
-
-func (f sandboxCallFake) AppByID(_ context.Context, id string) (state.App, error) {
-	if id != f.app.ID {
-		return state.App{}, state.ErrNotFound
-	}
-	return f.app, nil
-}
-
-func (f sandboxCallFake) LiveDeployments(context.Context, string) ([]state.Deployment, error) {
-	return f.live, nil
-}
 
 // adr: 20261223130000 §3 — a sandbox's call reaches only an environment the
 // app lists, and there the deployments that take traffic.
@@ -53,7 +36,8 @@ func TestSandboxCallTarget(t *testing.T) {
 		{"deleted", "acct", state.DefaultEnvScope, with(func(a *state.App) { a.Status = state.AppDeleted }), live, "", sandboxcalls.ErrAppUnavailable},
 		{"route of another app", "acct", state.DefaultEnvScope, with(func(a *state.App) { a.RouteOfAppID = "x" }), live, "", sandboxcalls.ErrAppUnavailable},
 	} {
-		_, got, err := sandboxCallTarget(t.Context(), sandboxCallFake{tc.app, tc.live}, "app", tc.account, tc.environment, "session")
+		_, got, err := sandboxCallTarget(t.Context(), sandboxAccessFake{app: tc.app, deployments: tc.live},
+			sandboxcalls.AppQuery{AppID: "app", SandboxID: "session", AccountID: tc.account, Environment: tc.environment})
 		if got.ID != tc.want || !errors.Is(err, tc.err) {
 			t.Errorf("%s: got %q, %v", tc.name, got.ID, err)
 		}
@@ -68,6 +52,41 @@ func TestSandboxCallServiceTargetUsesTheEnvironmentsSettings(t *testing.T) {
 		got := sandboxCallServiceTarget(app, gateway.App{AppProtocol: "grpc", WebSocketEnabled: on}, "staging")
 		if got.AppID != "app" || got.Scope != "staging" || got.AppProtocol != "grpc" || got.WebSocketEnabled != on {
 			t.Errorf("WebSockets on in staging = %v: got %+v", on, got)
+		}
+	}
+}
+
+// adr: 20261225075804 §2, §3 — a tenant's session needs the app's tenant
+// setting, and an organization's app its owner's current role.
+func TestSandboxCallTargetForTenantsAndOrganizations(t *testing.T) {
+	own := state.App{ID: "app", AccountID: "acct", Status: state.AppActive, Manifest: state.AppManifest{SandboxCallerEnvironments: []string{state.DefaultEnvScope}}}
+	tenants := own
+	tenants.Manifest = state.AppManifest{TenantSandboxCallerEnvironments: []string{state.DefaultEnvScope}}
+	company := own
+	company.OrgID, company.AccountID = "org", "founder"
+	live := []state.Deployment{{ID: "prod", AppID: "app", Scope: state.DefaultEnvScope, TrafficPercent: 100}}
+	for _, tc := range []struct {
+		name, tenant string
+		app          state.App
+		role         state.OrgRole
+		err          error
+	}{
+		{"tenant without the setting", "tenant", own, "", sandboxcalls.ErrAppRefuses},
+		{"tenant", "tenant", tenants, "", nil},
+		{"own session without the setting", "", tenants, "", sandboxcalls.ErrAppRefuses},
+		{"member", "", company, state.OrgRoleDeveloper, nil},
+		{"billing member", "", company, state.OrgRoleBilling, sandboxcalls.ErrAppUnavailable},
+		{"former member", "", company, "", sandboxcalls.ErrAppUnavailable},
+		{"tenant and an organization's app", "tenant", company, state.OrgRoleOwner, sandboxcalls.ErrAppUnavailable},
+	} {
+		roles := map[string]state.OrgRole{}
+		if tc.role != "" {
+			roles["acct"] = tc.role
+		}
+		_, got, err := sandboxCallTarget(t.Context(), sandboxAccessFake{app: tc.app, deployments: live, roles: roles},
+			sandboxcalls.AppQuery{AppID: "app", SandboxID: "session", AccountID: "acct", TenantID: tc.tenant, Environment: state.DefaultEnvScope})
+		if !errors.Is(err, tc.err) || (got.ID == "prod") != (tc.err == nil) {
+			t.Errorf("%s: %q, %v", tc.name, got.ID, err)
 		}
 	}
 }

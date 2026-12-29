@@ -34,11 +34,12 @@ func TestPgStoreAgentRunBilling(t *testing.T) {
 	}
 	// record inserts an ended run and its one usage record, as agentd does
 	// when the run's VM ends, recorded age ago.
+	runOf := agentID
 	record := func(billableMBMs int64, age time.Duration) string {
 		t.Helper()
 		var runID string
 		if err := pool.QueryRow(ctx, `INSERT INTO agent_runs (account_id, agent_id, agent_version, trigger, timeout_sec, state, finished_at)
-			VALUES ($1::uuid, $2::uuid, 1, 'api', 300, 'succeeded', now()) RETURNING id::text`, account.ID, agentID).Scan(&runID); err != nil {
+			VALUES ($1::uuid, $2::uuid, 1, 'api', 300, 'succeeded', now()) RETURNING id::text`, account.ID, runOf).Scan(&runID); err != nil {
 			t.Fatalf("insert run: %v", err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_usage (run_id, account_id, method, samples, expected_samples,
@@ -145,6 +146,25 @@ func TestPgStoreAgentRunBilling(t *testing.T) {
 	}
 	if got := meter(api.SandboxRunningBillingLive); got.Sessions != 1 {
 		t.Fatalf("an ended run was not metered: %+v", got)
+	}
+
+	// A dev, replay or test run belongs to a hidden agent and bills the same
+	// (ADR-20261223120000 §5, §7, §10).
+	if err := pool.QueryRow(ctx, `INSERT INTO agents (account_id, name, state) VALUES ($1::uuid, 'triage', 'dev') RETURNING id::text`, account.ID).Scan(&runOf); err != nil {
+		t.Fatalf("insert the hidden agent: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_versions (agent_id, version, account_id, harness_preset, prompt_template, timeout_sec)
+		VALUES ($1::uuid, 1, $2::uuid, 'codex', 'triage', 300)`, runOf, account.ID); err != nil {
+		t.Fatalf("insert the hidden agent's version: %v", err)
+	}
+	for _, trigger := range []string{"dev", "test"} {
+		run := record(512*1000, 0)
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET trigger=$2 WHERE id=$1::uuid`, run, trigger); err != nil {
+			t.Fatal(err)
+		}
+		if got := meter(api.SandboxRunningBillingLive); got.Sessions != 1 || agentRunUsageRows(t, pool, ctx, run) != 1 {
+			t.Fatalf("a %s run metered %+v, want it billed", trigger, got)
+		}
 	}
 
 	// The account's month usage counts the run with its sessions.

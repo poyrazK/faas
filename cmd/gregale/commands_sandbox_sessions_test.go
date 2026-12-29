@@ -162,9 +162,12 @@ func TestSandboxSessionPauseListResumeForkRm(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "is ready") {
 		t.Fatalf("resume = %d %q, want 0 and ready", code, out)
 	}
-	code, out = runSessionCLI(t, srv, "sandbox", "session", "fork", sessionID, "--count", "1")
-	if code != 0 || f.fork.Count != 1 || !strings.Contains(out, "f0f0f0f0-0000-4000-8000-000000000001") || strings.Contains(out, "sbx-fork") {
+	code, out = runSessionCLI(t, srv, "sandbox", "session", "fork", sessionID, "--count", "1", "--name", "idea")
+	if code != 0 || f.fork.Count != 1 || f.fork.Name != "idea" || !strings.Contains(out, "f0f0f0f0-0000-4000-8000-000000000001") || strings.Contains(out, "sbx-fork") {
 		t.Fatalf("fork = %d %q (request %+v)", code, out, f.fork)
+	}
+	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "fork", sessionID, "--name", "Not_a_name"); code != 1 {
+		t.Errorf("fork with a bad name = %d, want 1", code)
 	}
 	if code, out = runSessionCLI(t, srv, "sandbox", "session", "delete", sessionID); code != 0 || f.state != "closed" {
 		t.Fatalf("delete = %d %q, state %s", code, out, f.state)
@@ -231,8 +234,13 @@ func TestSandboxSessionCreate(t *testing.T) {
 	if p := f.created.Private; code != 0 || p == nil || len(p.Apps) != 2 || p.Apps[1].App != "billing" || p.Apps[1].Environment != "staging" || p.Group != "eval-7" || p.Name != "db" {
 		t.Fatalf("create with private access = %d (request %+v)", code, p)
 	}
+	code, _ = runSessionCLI(t, srv, "sandbox", "session", "create", "--private-caller", "orders@staging")
+	if p := f.created.Private; code != 0 || p == nil || len(p.Callers) != 1 || p.Callers[0].App != "orders" || p.Callers[0].Environment != "staging" {
+		t.Fatalf("create with a caller = %d (request %+v)", code, p)
+	}
 	for _, args := range [][]string{
 		{"--private-group", "eval-7"},
+		{"--private-caller", "orders@sandbox"},
 		{"--private-app", "billing@sandbox"},
 		{"--private-group", "g", "--private-name", "n", "--count", "2"},
 		{"--count", "0"},
@@ -268,7 +276,7 @@ func TestSandboxSessionResumeFromAnOlderVolumeVersion(t *testing.T) {
 func TestSandboxSessionUsage(t *testing.T) {
 	srv := (&fakeSessionAPI{state: "ready"}).serve(t)
 	code, out := runSessionCLI(t, srv, "sandbox", "session", "usage", sessionID)
-	for _, want := range []string{"running:   1h30m0s", "paused:    1h0m0s (40m0s frozen)", "3.0000 GB-hours, peak 2100 MB",
+	for _, want := range []string{"running:   1h30m0s", "idle:      1h0m0s, not billed (40m0s frozen, 20m0s paused)", "3.0000 GB-hours, peak 2100 MB",
 		"$0.15 at $0.05/GB-hour, not billed", "final, 2026-12-14T16:00:00Z"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Fatalf("usage = %d %q, want %q", code, out, want)

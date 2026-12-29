@@ -243,6 +243,18 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
 	// Amendment 5: a wait between them no longer ends the group.
 	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
+	// ADR-20261227150000 §2, §3: volumes backed up more often than the
+	// default need their unused chunks collected, or the store only grows.
+	scfg.CollectVolumeChunks = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC")) == "1"
+	every, err := api.ParseSandboxVolumeBackupSec(getenv("FAAS_SANDBOX_VOLUME_BACKUP_SEC"))
+	if err != nil {
+		return agentd.SandboxConfig{}, fmt.Errorf("agentd: %w", err)
+	}
+	if every < time.Duration(api.SandboxVolumeBackupSec)*time.Second && !scfg.CollectVolumeChunks {
+		return agentd.SandboxConfig{}, fmt.Errorf("agentd: FAAS_SANDBOX_VOLUME_BACKUP_SEC below %d needs FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC=1",
+			api.SandboxVolumeBackupSec)
+	}
+	scfg.VolumeBackupEvery = every
 	return scfg, nil
 }
 
@@ -272,6 +284,10 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	cfg.RestartLostRuns = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESTARTS")) == "1"
 	// ADR-20261027090010 amendment 2: off until every node knows the field.
 	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
+	// ADR-20261224201500: tell runs what earlier runs learned.
+	cfg.Memory = strings.TrimSpace(getenv("FAAS_AGENTD_MEMORY")) == "1"
+	// ADR-20261224211500: likewise, and only with kept workspaces.
+	cfg.Checkpoints = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_CHECKPOINTS")) == "1"
 	cfg.RunResults = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESULTS")) == "1"
 	// ADR-20261225190100: off until schedd knows the hand-over frames.
 	cfg.RunHandover = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_HANDOVER")) == "1"

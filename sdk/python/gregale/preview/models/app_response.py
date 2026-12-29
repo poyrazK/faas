@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from ..models.app_response_function_input_schema import AppResponseFunctionInputSchema
     from ..models.app_service_binding import AppServiceBinding
     from ..models.declared_route import DeclaredRoute
+    from ..models.function_image import FunctionImage
     from ..models.parked_deployment_ref import ParkedDeploymentRef
     from ..models.public_auth_status import PublicAuthStatus
     from ..models.retry_policy_dto import RetryPolicyDTO
@@ -123,6 +124,9 @@ class AppResponse:
     function_concurrency: int | Unset = UNSET
     """Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's
     concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy."""
+    function_image: FunctionImage | Unset = UNSET
+    """What a function adds to its runtime's base image. Packages install first, then the commands run in order, as
+    root in the build, before the function's source is copied in."""
     function_callables: AppResponseFunctionCallables | Unset = UNSET
     """Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped
     into the guest as GREGALE_FUNCTIONS on the next deploy."""
@@ -172,6 +176,12 @@ class AppResponse:
     sandbox_caller_environments: list[str] | Unset = UNSET
     """Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when
     none do."""
+    tenant_sandbox_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this
+    app. Omitted when none do."""
+    sandbox_target_environments: list[str] | Unset = UNSET
+    """Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted
+    when none may."""
     allowed_service_call_scopes: ServiceCallerScopes | Unset = UNSET
     """Target-owned service authorization map from logical caller app name to allowed HTTP methods and path
     prefixes. When present, callers missing from the map are denied."""
@@ -200,6 +210,9 @@ class AppResponse:
     revision_pin_ttl_seconds: int | Unset = 0
     """Retain superseded live deployments for revision-pinned requests for up to this many seconds. Zero disables
     revision pinning."""
+    old_tab_protection: bool | Unset = False
+    """Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for
+    revision_pin_ttl_seconds."""
     release_policy: AppResponseReleasePolicy | Unset = UNSET
     """Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive
     health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast
@@ -357,6 +370,10 @@ class AppResponse:
 
         function_concurrency = self.function_concurrency
 
+        function_image: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.function_image, Unset):
+            function_image = self.function_image.to_dict()
+
         function_callables: dict[str, Any] | Unset = UNSET
         if not isinstance(self.function_callables, Unset):
             function_callables = self.function_callables.to_dict()
@@ -436,6 +453,14 @@ class AppResponse:
         if not isinstance(self.sandbox_caller_environments, Unset):
             sandbox_caller_environments = self.sandbox_caller_environments
 
+        tenant_sandbox_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.tenant_sandbox_caller_environments, Unset):
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        sandbox_target_environments: list[str] | Unset = UNSET
+        if not isinstance(self.sandbox_target_environments, Unset):
+            sandbox_target_environments = self.sandbox_target_environments
+
         allowed_service_call_scopes: dict[str, Any] | Unset = UNSET
         if not isinstance(self.allowed_service_call_scopes, Unset):
             allowed_service_call_scopes = self.allowed_service_call_scopes.to_dict()
@@ -459,6 +484,8 @@ class AppResponse:
         version_affinity_managed_cookie = self.version_affinity_managed_cookie
 
         revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
+
+        old_tab_protection = self.old_tab_protection
 
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
@@ -624,6 +651,8 @@ class AppResponse:
             field_dict["request_timeout_s"] = request_timeout_s
         if function_concurrency is not UNSET:
             field_dict["function_concurrency"] = function_concurrency
+        if function_image is not UNSET:
+            field_dict["function_image"] = function_image
         if function_callables is not UNSET:
             field_dict["function_callables"] = function_callables
         if function_input_schema is not UNSET:
@@ -660,6 +689,10 @@ class AppResponse:
             field_dict["allowed_service_callers"] = allowed_service_callers
         if sandbox_caller_environments is not UNSET:
             field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if tenant_sandbox_caller_environments is not UNSET:
+            field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
+        if sandbox_target_environments is not UNSET:
+            field_dict["sandbox_target_environments"] = sandbox_target_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if egress_allowlist is not UNSET:
@@ -678,6 +711,8 @@ class AppResponse:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -744,6 +779,7 @@ class AppResponse:
         from ..models.app_response_function_input_schema import AppResponseFunctionInputSchema
         from ..models.app_service_binding import AppServiceBinding
         from ..models.declared_route import DeclaredRoute
+        from ..models.function_image import FunctionImage
         from ..models.parked_deployment_ref import ParkedDeploymentRef
         from ..models.public_auth_status import PublicAuthStatus
         from ..models.retry_policy_dto import RetryPolicyDTO
@@ -842,6 +878,13 @@ class AppResponse:
         request_timeout_s = d.pop("request_timeout_s", UNSET)
 
         function_concurrency = d.pop("function_concurrency", UNSET)
+
+        _function_image = d.pop("function_image", UNSET)
+        function_image: FunctionImage | Unset
+        if isinstance(_function_image, Unset):
+            function_image = UNSET
+        else:
+            function_image = FunctionImage.from_dict(_function_image)
 
         _function_callables = d.pop("function_callables", UNSET)
         function_callables: AppResponseFunctionCallables | Unset
@@ -971,6 +1014,10 @@ class AppResponse:
 
         sandbox_caller_environments = cast(list[str], d.pop("sandbox_caller_environments", UNSET))
 
+        tenant_sandbox_caller_environments = cast(list[str], d.pop("tenant_sandbox_caller_environments", UNSET))
+
+        sandbox_target_environments = cast(list[str], d.pop("sandbox_target_environments", UNSET))
+
         _allowed_service_call_scopes = d.pop("allowed_service_call_scopes", UNSET)
         allowed_service_call_scopes: ServiceCallerScopes | Unset
         if isinstance(_allowed_service_call_scopes, Unset):
@@ -993,6 +1040,8 @@ class AppResponse:
         version_affinity_managed_cookie = d.pop("version_affinity_managed_cookie", UNSET)
 
         revision_pin_ttl_seconds = d.pop("revision_pin_ttl_seconds", UNSET)
+
+        old_tab_protection = d.pop("old_tab_protection", UNSET)
 
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppResponseReleasePolicy | Unset
@@ -1225,6 +1274,7 @@ class AppResponse:
             idle_timeout_s=idle_timeout_s,
             request_timeout_s=request_timeout_s,
             function_concurrency=function_concurrency,
+            function_image=function_image,
             function_callables=function_callables,
             function_input_schema=function_input_schema,
             deployment_availability=deployment_availability,
@@ -1243,6 +1293,8 @@ class AppResponse:
             preview_service_calls_policy=preview_service_calls_policy,
             allowed_service_callers=allowed_service_callers,
             sandbox_caller_environments=sandbox_caller_environments,
+            tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
+            sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             egress_allowlist=egress_allowlist,
             egress_ports=egress_ports,
@@ -1252,6 +1304,7 @@ class AppResponse:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             route_metrics_enabled=route_metrics_enabled,

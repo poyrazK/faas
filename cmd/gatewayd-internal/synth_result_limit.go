@@ -77,8 +77,8 @@ func truncatedInvocationResult(observed int64, limit int) json.RawMessage {
 	return b
 }
 
-// errInvocationResultTooLarge fails a workflow step or operation whose result
-// is over its limit. The synth handler answers it with a 4xx so schedd ends
+// errInvocationResultTooLarge fails a workflow step, operation or marketplace
+// job whose result is over its limit. The synth handler answers it with a 4xx so schedd ends
 // the invocation instead of re-running a handler that already finished.
 func errInvocationResultTooLarge(observed int64, limit int) error {
 	return fmt.Errorf("gateway synth: %w: handler returned %d bytes; the limit is %d", gateway.ErrInvocationResultTooLarge, observed, limit)

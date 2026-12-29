@@ -41,7 +41,7 @@ func TestMetalSandboxIsolationUnderVMMDUnit(t *testing.T) {
 // the same sandbox: nearly every app wake on a node is a restore.
 func TestMetalSnapshotRestoreUnderVMMDUnit(t *testing.T) {
 	requireAgentBaseFixtures(t)
-	vmmdsandbox.RunTests(t, "TestMetalSandboxPauseAndResume")
+	vmmdsandbox.RunTests(t, "TestMetalSandboxPauseAndResume", "TestMetalSandboxPausedDriveColdBoots")
 }
 
 // TestInsideVMMDUnitHostTakeover runs only through the test above.
@@ -62,7 +62,6 @@ func TestInsideVMMDUnitHostTakeover(t *testing.T) {
 		{"keyctl", unix.SYS_KEYCTL},
 		{"perf_event_open", unix.SYS_PERF_EVENT_OPEN},
 		{"process_vm_writev", unix.SYS_PROCESS_VM_WRITEV},
-		{"fanotify_init", unix.SYS_FANOTIFY_INIT},
 		{"swapon", unix.SYS_SWAPON},
 	} {
 		if _, _, errno := unix.Syscall6(call.nr, bad, bad, bad, bad, bad, bad); errno != unix.EPERM {

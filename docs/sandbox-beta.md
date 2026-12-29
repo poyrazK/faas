@@ -55,6 +55,7 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
 | An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
 | Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
+| verifiers (RL environments) | `verifiers-gregale` | `import_path = "verifiers_gregale.GregaleBackend"` in the agent's runtime |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
 For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see
@@ -118,14 +119,17 @@ SDK) from their public registries.
 - **Docker** (`docker: true`, at least 1024 MB): Docker Engine with compose and
   buildx.
 - **Templates.** Build one from a Dockerfile with
-  `gregale sandbox template publish`, or start from your own OCI image.
+  `gregale sandbox template publish`, [write the image in
+  code](sandbox-images-in-code.md), or start from your own OCI image.
 - **Jobs.** Run commands in a fresh sandbox that closes itself, and keep the
   logs, files and outputs. See [Run a sandbox job](#run-a-sandbox-job).
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows
   measured running time, its cost, and live CPU, memory, network
   and disk.
-- **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed` and
-  `ended` to account webhooks and the event bus.
+- **Names.** Name a session and get it back by name, or create it if it is
+  gone. See [Name a session](sandbox-migration.md#name-a-session).
+- **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed`,
+  `expiring` and `ended` to account webhooks and the event bus.
 
 ## Run a sandbox job
 
@@ -291,6 +295,8 @@ These are built but switched off. Write to us if you need one.
   `shared` (IPv4) and `shared6` (IPv6) addresses.
 - [Private calls](sandbox-private-calls.md) from a session to your internal
   apps, and between the sessions of a group.
+- [OpenTelemetry export](sandbox-telemetry.md) of sandbox metrics and events to
+  your own endpoint (Hobby and up).
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

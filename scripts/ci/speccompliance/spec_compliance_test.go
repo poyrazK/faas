@@ -447,6 +447,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/platform-tenant-upgrade.css":                                          true,
 	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
+	"GET /v1/customer-outreach/stop":                                               true, // hosted HTML stop page (ADR-20261224150000)
+	"POST /v1/customer-outreach/stop":                                              true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
 	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
@@ -559,6 +561,17 @@ var routeExclude = map[string]bool{
 	"POST /v1/platform-tenant-self/agents/{agent}/schedules":                 true,
 	"PUT /v1/platform-tenant-self/agent-schedules/{id}":                      true,
 	"DELETE /v1/platform-tenant-self/agent-schedules/{id}":                   true,
+	"GET /v1/platform-tenant-self/agent-webhook":                             true,
+	"PUT /v1/platform-tenant-self/agent-webhook":                             true,
+	"DELETE /v1/platform-tenant-self/agent-webhook":                          true,
+	"POST /v1/platform-tenant-self/agents/{agent}/files":                     true,
+	"POST /v1/platform-tenant-self/agents/{agent}/conversations":             true,
+	"GET /v1/platform-tenant-self/agent-conversations":                       true,
+	"GET /v1/platform-tenant-self/agent-conversations/{id}":                  true,
+	"DELETE /v1/platform-tenant-self/agent-conversations/{id}":               true,
+	"GET /v1/platform-tenant-self/agent-conversations/{id}/messages":         true,
+	"POST /v1/platform-tenant-self/agent-conversations/{id}/messages":        true,
+	"POST /v1/platform-tenant-self/agent-conversations/{id}/stop":            true,
 	"GET /v1/account/platform-tenants/{id}/agent-schedules":                  true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-schedules/{schedule_id}": true,
 	"GET /v1/account/agent-page":                                             true,
@@ -566,6 +579,13 @@ var routeExclude = map[string]bool{
 	"PUT /v1/account/agent-page/logo":                                        true,
 	"DELETE /v1/account/agent-page/logo":                                     true,
 	"POST /v1/customer-agents/email":                                         true,
+	"GET /v1/account/agent-signups":                                          true,
+	"PUT /v1/account/platform-tenants/{id}/agent-standing":                   true,
+	"GET /v1/customer-agents/public":                                         true,
+	"GET /v1/customer-agents/public/logo":                                    true,
+	"POST /v1/customer-agents/signup":                                        true,
+	"POST /v1/customer-agents/signup/auth":                                   true,
+	"POST /v1/customer-agents/signup/link":                                   true,
 	"GET /v1/customer-agents":                                                true,
 	"GET /v1/customer-agents.js":                                             true,
 	"GET /v1/customer-agents.css":                                            true,
@@ -691,10 +711,24 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"POST /v1/desktop-runs":                                               true, // ADR-20261215080439 amendment 7, dark behind FAAS_SANDBOX_DESKTOP_RUNS
 	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
+	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
+	"GET /v1/browser-recipes":                                             true,
+	"GET /v1/browser-recipes/{name}":                                      true,
+	"DELETE /v1/browser-recipes/{name}":                                   true,
+	"POST /v1/browser-run-batches":                                        true, // ADR-20261226110000, dark behind FAAS_SANDBOX_BROWSER_BATCHES
+	"GET /v1/browser-run-batches":                                         true,
+	"GET /v1/browser-run-batches/{id}":                                    true,
+	"POST /v1/browser-run-batches/{id}/cancel":                            true,
+	"PUT /v1/browser-run-schedules/{name}":                                true,
+	"GET /v1/browser-run-schedules":                                       true,
+	"GET /v1/browser-run-schedules/{name}":                                true,
+	"DELETE /v1/browser-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -703,9 +737,23 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
+	"GET /v1/sandbox-preview-domains":                                     true,
+	"POST /v1/sandbox-preview-domains":                                    true,
+	"GET /v1/sandbox-preview-domains/{domain}":                            true,
+	"POST /v1/sandbox-preview-domains/{domain}/verify":                    true,
+	"DELETE /v1/sandbox-preview-domains/{domain}":                         true,
+	"GET /v1/sandbox-connectors":                                          true, // ADR-20261226073706, dark behind FAAS_SANDBOX_CONNECTORS
+	"POST /v1/sandbox-connectors":                                         true,
+	"DELETE /v1/sandbox-connectors/{name}":                                true,
+	"GET /v1/sandbox-connectors/connect":                                  true,
+	"GET /v1/sandbox-connectors/dial":                                     true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
+	"GET /v1/sandbox-telemetry":                                           true,
+	"POST /v1/sandbox-telemetry":                                          true,
+	"PATCH /v1/sandbox-telemetry/{name}":                                  true,
+	"DELETE /v1/sandbox-telemetry/{name}":                                 true,
 	"GET /v1/sandbox-egress-addresses":                                    true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":                          true,
 	"PUT /v1/sandbox-browser-challenge-channels":                          true,
@@ -728,6 +776,38 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-missions/{id}/cancel":                                 true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"POST /v1/agent-missions/{id}/budget":                                 true, // ADR-20261218143724 slice 1c, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/posts":                                   true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-missions":                                             true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/finish":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/participants":                            true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/participants":                           true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/participants/{name}":                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks":                                   true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks":                                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}":                          true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/messages":                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"PUT /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"PUT /v1/market/listings/{name}":                                      true, // ADR-20261224104108, internal capability service-marketplace
+	"DELETE /v1/market/listings/{name}":                                   true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/earnings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"POST /v1/market/calls/{id}/refund":                                   true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/services/{publisher}/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/services":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/listings/{name}/calls":                                true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/balance":                                              true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/orgs/{slug}/market-subscriptions/{id}/calls":                 true, // ADR-20261224104108, internal capability service-marketplace
+	"POST /v1/orgs/{slug}/market-subscriptions":                           true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/orgs/{slug}/market-subscriptions":                            true, // ADR-20261224104108, internal capability service-marketplace
+	"PATCH /v1/orgs/{slug}/market-subscriptions/{id}":                     true, // ADR-20261224104108, internal capability service-marketplace
+	"DELETE /v1/orgs/{slug}/market-subscriptions/{id}":                    true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/agent-listings":                                             true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"GET /v1/agent-listings":                                              true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"POST /v1/agent-listings/{id}/revoke":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
@@ -768,6 +848,20 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
+	"GET /v1/agents/{agent}/failures":                                     true,
+	"GET /v1/agent-tool-calls":                                            true, // ADR-20261227160000
+	"GET /v1/agent-runs/{id}/tool-calls":                                  true,
+	"POST /v1/agent-runs/{id}/tool-calls/{call_id}":                       true,
+	"POST /v1/agents/{agent}/failures/{group}/fixes":                      true,
+	"GET /v1/agents/{agent}/fixes":                                        true,
+	"GET /v1/agents/{agent}/fixes/{id}":                                   true,
+	"POST /v1/agents/{agent}/fixes/{id}/apply":                            true,
+	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
+	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
+	"GET /v1/agents/{agent}/memories":                                     true,
+	"DELETE /v1/agents/{agent}/memories":                                  true,
+	"PATCH /v1/agents/{agent}/memories/{memory}":                          true,
+	"DELETE /v1/agents/{agent}/memories/{memory}":                         true,
 	"POST /v1/agents/{agent}/conversations":                               true,
 	"GET /v1/agent-conversations":                                         true,
 	"GET /v1/agent-conversations/{id}":                                    true,
@@ -781,12 +875,24 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-chat":                                                  true,
 	"GET /v1/agent-chat/messages":                                         true,
 	"POST /v1/agent-chat/messages":                                        true,
+	"PATCH /v1/agent-conversations/{id}":                                  true,
+	"POST /v1/agent-conversations/{id}/files":                             true,
+	"GET /v1/agent-conversations/{id}/messages/{seq}/files/{name...}":     true,
+	"POST /v1/agent-chat/files":                                           true,
+	"GET /v1/agent-chat/messages/{seq}/files/{name...}":                   true,
+	"OPTIONS /v1/agent-chat/files":                                        true,
+	"OPTIONS /v1/agent-chat/messages/{seq}/files/{name...}":               true,
 	"GET /v1/agent-chat/stream":                                           true,
 	"POST /v1/agent-chat/stop":                                            true,
 	"OPTIONS /v1/agent-chat":                                              true,
 	"OPTIONS /v1/agent-chat/messages":                                     true,
 	"OPTIONS /v1/agent-chat/stream":                                       true,
 	"OPTIONS /v1/agent-chat/stop":                                         true,
+	"GET /v1/agent-telemetry":                                             true,
+	"POST /v1/agent-telemetry":                                            true,
+	"PATCH /v1/agent-telemetry/{name}":                                    true,
+	"DELETE /v1/agent-telemetry/{name}":                                   true,
+	"GET /v1/agents/{agent}/stats":                                        true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
 	"GET /v1/agent-runs/{id}/inputs":                                      true,
@@ -835,13 +941,21 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-packages/{name}/proposals/{id}":                     true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/promote":            true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/discard":            true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request":       true,
 	"POST /v1/agent-context-packages/{name}/evaluations":                       true,
 	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
 	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
 	"PUT /v1/agent-context-packages/{name}/git":                                true,
+	"PUT /v1/agent-context-packages/{name}/semantic-search":                    true,
 	"GET /v1/agent-context-packages/{name}/git":                                true,
+	"GET /v1/agent-context-packages/{name}/semantic-search":                    true,
 	"DELETE /v1/agent-context-packages/{name}/git":                             true,
+	"DELETE /v1/agent-context-packages/{name}/semantic-search":                 true,
 	"POST /v1/agent-context-packages/{name}/git/sync":                          true,
+	"PUT /v1/agent-context-packages/{name}/git/checks":                         true,
+	"GET /v1/agent-context-packages/{name}/git/checks":                         true,
+	"DELETE /v1/agent-context-packages/{name}/git/checks":                      true,
+	"GET /v1/agent-context-packages/{name}/git/checks/{id}":                    true,
 	"PUT /v1/agent-context-packages/{name}/canary":                             true,
 	"GET /v1/agent-context-packages/{name}/canary":                             true,
 	"DELETE /v1/agent-context-packages/{name}/canary":                          true,
@@ -944,6 +1058,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/admin/ops/accounts/{id}/revert-email":                 true, // operator-only account recovery (ADR-20261110100000)
 	"POST /v1/admin/ops/accounts/{id}/make-org-owner":               true, // operator-only org recovery (ADR-20261114170352)
 	"POST /v1/admin/ops/accounts/{id}/object-storage-ceiling":       true, // operator-only support grant (ADR-20261101214152)
+	"POST /v1/admin/ops/accounts/{id}/market-credit":                true, // operator-only marketplace test money (ADR-20261224104108)
+	"POST /v1/admin/ops/market/{publisher}/{name}/{action}":         true, // operator-only marketplace suspension (ADR-20261224104108)
 	"POST /v1/admin/ops/accounts/{id}/complimentary":                true, // operator-only complimentary plan (ADR-20261111140000)
 	"POST /v1/admin/ops/nodes/{name}/drain":                         true, // operator-only node lifecycle control
 	"POST /v1/admin/ops/nodes/{name}/force-drain":                   true, // operator-only destructive node lifecycle control
@@ -1145,6 +1261,7 @@ var routeExclude = map[string]bool{
 
 	// Sandbox workflows remain under the internal agents capability.
 	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"POST /v1/sandboxes/{id}/folders":                              true,
 	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
 	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
 	"GET /v1/sandbox-job-definitions":                              true,
@@ -1553,6 +1670,7 @@ var dtoExclude = map[string]bool{
 	// every other Obs* DTO stays admin-only and is excluded here.
 	"ObsAccountMutationResponse":      true,
 	"ObsObjectStorageCeilingResponse": true, // operator-only support grant view (ADR-20261101214152)
+	"ObsMarketCreditResponse":         true, // operator-only marketplace test money (ADR-20261224104108)
 	"ObsComplimentaryResponse":        true, // operator-only complimentary plan view (ADR-20261111140000)
 	"ObsAppDetail":                    true,
 	"ObsAppDetailResponse":            true,
@@ -1787,6 +1905,8 @@ var schemaSpecOnly = map[string]bool{
 	"ReleaseRetentionTarget": true, "RetentionAlertAccount": true, "RetentionAlertAccountsPage": true, "RetentionAlertCohort": true,
 	"RetentionAlertFollowUp": true, "RetentionAlertSegment": true, "RetentionAlertSegmentCounts": true, "RetentionAlertSegments": true,
 	"RetentionAlertSnapshot": true, "RetentionFollowUpBaseline": true, "RetentionFollowUpProgress": true, "RetentionReleaseAccountsRequest": true,
+	"DeploymentTrafficChange": true, "DeploymentTrafficChangeList": true, "InsightFunnelDeploymentComparison": true,
+	"FunnelDeploymentComparisonEvidence": true, "FunnelDeploymentComparisonPreview": true,
 	"RetentionReleaseEvidence": true, "SaveFunnelReleaseComparisonRequest": true, "SaveReleaseRecoveryRetentionSnapshotRequest": true,
 	"SaveRetentionFollowUpRequest": true, "SavedFunnelReleaseComparisonPreview": true, "SavedInsightChannel": true, "SetReleaseRecoveryFixRequest": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
@@ -2135,6 +2255,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -2939,6 +3060,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseGatesFile),
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
+		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_change_timeline.go"),
@@ -3385,6 +3508,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "store.go"),
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
+		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3396,9 +3520,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"Options":                       "WorkflowAgentSessionOptions",
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
+		"AgentRunFanout":                "HostedAgentRunFanout",
+		"AgentRunFanoutCandidate":       "HostedAgentRunFanoutCandidate",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",
+		"AgentRunCheckpoints":           "HostedAgentRunCheckpoints",
 		"AgentRunEvent":                 "HostedAgentRunEvent",
 		"AgentRunEventList":             "HostedAgentRunEventList",
 		"AgentRunEventContent":          "HostedAgentRunEventContent",
@@ -3481,6 +3608,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		}
 		dtos[schemaName] = audienceDTOs[goName]
 	}
+
+	// adr: 20261225170000 — a function's image lives with its validation.
+	imageDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "function_image.go")})
+	if err != nil {
+		t.Fatalf("scan function image DTOs: %v", err)
+	}
+	if imageDTOs["FunctionImage"] == nil {
+		t.Fatal("missing function image DTO FunctionImage")
+	}
+	dtos["FunctionImage"] = imageDTOs["FunctionImage"]
 
 	var missingInSpec []string
 	for name := range dtos {

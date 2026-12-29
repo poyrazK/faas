@@ -5,6 +5,16 @@ one turn: the agent runs in a fresh microVM, continues where the last turn
 ended, and its answer is saved as a reply. You can send messages from your
 backend, and let a web page talk in one conversation with a short-lived token.
 
+## Try it from your terminal
+
+```bash
+gregale agent conversation start support "My deploy fails. Can you look?"
+gregale agent conversation send <conversation-id> "It is the api app."
+```
+
+Both wait for the reply and show it while the agent writes it. `watch` follows a
+conversation, `message list` shows all of it, and `stop` and `delete` end it.
+
 ## Start one and send messages
 
 ```bash
@@ -22,12 +32,49 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 ```
 
 Every field of the first request is optional: `message`, `version`, `tenant`,
-`inputs`, `checkout`, `input_untrusted` and `dedupe_key`. They hold for the whole
+`inputs`, `checkout`, `input_untrusted`, `ai_budget_millicents` and `dedupe_key`. They hold for the whole
 conversation. The agent version is fixed when it starts, so a new release does
 not change an agent halfway. Send a `dedupe_key` to make a retry safe: the
 same key returns the first message.
 
 One turn runs at a time. A message sent while the agent works waits its turn.
+
+## Send files
+
+Upload each file to the conversation, then name it in a message:
+
+```bash
+FILE=$(curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" --data-binary @error.log \
+  "https://api.gregale.dev/v1/agent-conversations/$ID/files?name=error.log" | jq -r .id)
+
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-conversations/$ID/messages \
+  -d "{\"content\": \"What went wrong here?\", \"files\": [\"$FILE\"]}"
+```
+
+The body of the upload is the file itself. To send files with the first message, start
+the conversation without one. From a terminal, `start` and `send` take `--file`.
+
+The agent finds the files in `/input/files/<seq>/`, where `seq` is the number of the
+message, and its prompt names them. Later turns get them too: the newest ones first, up
+to 10 MiB together.
+
+A file can say anything, so a message with files makes the conversation
+[tainted](agent-run-tools.md#after-a-run-reads-outside-content), like a message from a
+web page. Send a file within an hour of its upload; after that
+it is deleted.
+
+## Get files from the agent
+
+A reply lists the files the agent wrote to `output/` in `files`, and a message lists what
+was sent with it. Read either by name:
+
+```bash
+curl -OJ -H "Authorization: Bearer $GREGALE_TOKEN" \
+  https://api.gregale.dev/v1/agent-conversations/$ID/messages/2/files/report.csv
+```
+
+`gregale agent conversation file get <id> <seq> <name>` does the same.
 
 ## Read the replies
 
@@ -55,13 +102,66 @@ curl -N -H "Authorization: Bearer $GREGALE_TOKEN" \
 | Event | Data |
 |---|---|
 | `message` | A message or a saved reply. Its `seq` is the event ID |
-| `state` | `idle` or `working`, and how many messages wait |
+| `state` | `idle` or `working`, and how many messages wait. `waiting_for` is `approval` while the turn waits for one |
 | `draft` | What the agent is writing. Add `text` to what you have, or start over when `reset` is true |
+| `activity` | The tool the agent asked for last, and its `kind`: `reading_files`, `editing_files`, `running_commands`, `browsing`, `planning` or `using_tool`. An empty `kind` means it uses none now |
+| `approvals` | Every call that waits for your approval now. An empty list when none does |
 
 A draft is a preview, and the saved reply replaces it. Agents make several model
-calls in one turn, so a draft can start over. A stream closes after 5 minutes.
+calls in one turn, so a draft can start over. Each stream starts with the current
+`state`, `activity` and `approvals`. A stream closes after 5 minutes.
 Reconnect with the last `message` event's ID in `Last-Event-ID` and no message is
 missed.
+
+## Approve a call in the conversation
+
+A call to a tool in [approve mode](agent-run-tools.md#approve-a-call) holds the turn
+until you decide. `gregale agent conversation start` and `send` show the call and ask
+you when you are at a terminal; `watch` prints the commands that decide it. Your backend
+gets the call in the `approvals` event, and decides it with the run's own route:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-runs/$RUN_ID/approvals/$APPROVAL_ID \
+  -d '{"decision": "approve"}'
+```
+
+A web page learns only that the turn waits, in `waiting_for`. It never sees the call and
+cannot approve it.
+
+## When the agent asks a question
+
+In a conversation the agent has the tool `gregale_ask_user`. It asks one question, with
+2 to 6 choices or none, and ends its turn. The reply then has a `question`:
+
+```json
+{"seq": 2, "role": "assistant", "state": "done", "content": "I found two apps.", "reply_to": 1,
+ "question": {"text": "Which one do you mean?", "choices": ["api", "worker"]}}
+```
+
+The next message is the answer: send the text of a choice, or anything else. Nothing runs
+while you wait, so an answer can take days. An agent with a command of its own can write
+the same `question` next to `reply` in its `result.json`. A turn that failed asks nothing.
+
+## Limit what a conversation costs
+
+`ai_budget_millicents` limits what the model calls of all turns cost together. 100,000
+is one US dollar. Set it when you start the conversation, or change it later; `0` removes
+it:
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-conversations/$ID \
+  -d '{"ai_budget_millicents": 200000}'
+```
+
+A turn whose next model call does not fit what is left fails with `budget_exhausted`, so
+a little of the limit can stay unspent. After that a new message is
+refused with `agent_conversation_budget_reached`, and one that was waiting fails with
+`conversation_budget_reached`. `ai_spent_millicents` shows what the turns have cost. The
+agent's own budget still applies to each turn, and compute is not part of this limit.
+
+From a terminal, use `start --budget 2` and `budget <id> 2`.
 
 ## Let a web page talk
 
@@ -84,6 +184,8 @@ conversation ID:
 | `POST /v1/agent-chat/messages` | Send a message |
 | `GET /v1/agent-chat/stream` | Follow it live |
 | `POST /v1/agent-chat/stop` | Stop the agent |
+| `POST /v1/agent-chat/files?name=` | Upload a file, with a token made with `"files": true` |
+| `GET /v1/agent-chat/messages/{seq}/files/{name}` | Read a file, with such a token |
 
 ```js
 const res = await fetch("https://api.gregale.dev/v1/agent-chat/stream", {
@@ -93,15 +195,22 @@ const res = await fetch("https://api.gregale.dev/v1/agent-chat/stream", {
 
 Use `fetch` for the stream, because `EventSource` cannot send the header.
 
+`gregale init --template agent-chat-node` gives you a working chat page: a small
+server that makes the tokens, and a client that follows the stream, reconnects,
+shows drafts and what the agent does, and turns choices into buttons. `gregale agent conversation token create` makes a token by hand.
+
 - Anyone who has the token can read the whole conversation and send its remaining
   messages. `allowed_origins` stops other sites in a browser, not a copied token
   outside one. Give each visitor a conversation of their own.
 - Messages sent with a token are untrusted: from the first one, the agent's
   [sensitive tools](agent-run-tools.md#after-a-run-reads-outside-content) wait
   for your approval.
-- Pages see no run IDs, no agent names and no error details.
+- Pages see no run IDs, no agent, tool or call names and no error details. An `activity`
+  event has only its `kind`.
+- A page can send and read files only when its token was made with `files`. It gets no
+  files of a turn that failed.
 - Each message starts a run that you pay for. Limit it with `max_messages`, the
-  agent's model budget and its timeout. A conversation takes at most 10 messages
+  conversation's `ai_budget_millicents`, the agent's model budget and its timeout. A conversation takes at most 10 messages
   a minute from pages.
 - `DELETE /v1/agent-conversations/{id}/tokens` ends every token of a conversation.
   Open streams close within seconds.
@@ -112,9 +221,10 @@ Use `fetch` for the stream, because `EventSource` cannot send the header.
 that wait. The conversation goes on with the next message.
 
 A conversation is kept for 30 days after its last message.
-`DELETE /v1/agent-conversations/{id}` ends it sooner. Both delete its messages,
+`DELETE /v1/agent-conversations/{id}` ends it sooner. Both delete its messages and files,
 and its runs' prompts, inputs, outputs, files, logs and timelines. The runs' usage
-stays for your bill.
+stays for your bill. `DELETE` also removes what an agent with memory first learned in
+the conversation; expiry keeps those facts.
 
 ## What the agent remembers
 
@@ -138,12 +248,18 @@ If any turn read untrusted content, every later turn starts
 | Open conversations (`AgentConversationsPerAccount`) | 0 | 100 | 1,000 | 10,000 |
 | Conversations that keep files (`AgentConversationWorkspacesKept`) | 0 | 20 | 200 | 1,000 |
 | Streams open at once (`AgentConversationStreamsPerAccount`) | 0 | 25 | 100 | 300 |
+| Stored files users sent (`AgentConversationFileBytesPerAccount`) | 0 | 1 GiB | 10 GiB | 50 GiB |
 
 | Per conversation | |
 |---|---|
 | Messages and replies | 2,000 |
 | Messages that wait | 10 |
 | Size of a message | 32 KiB |
+| Files of a message | 5, and 10 MiB together |
+| Files users sent | 200, and 200 MiB together |
+| Uploaded files not sent yet | 10, and 20 MiB together |
+| Files uploaded from pages | 20 a minute |
+| Size of a question | 2,000 bytes, and 200 for a choice |
 | Live tokens | 20 |
 | Lifetime of a token | 1 minute to 24 hours, 1 hour by default |
 | Messages of a token | 1 to 500, 50 by default |

@@ -65,7 +65,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(), StaticEgress: start.GetStaticEgress(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(), PaymentFrames: start.GetBrowserPaymentFrames(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(), PrivateDomains: start.GetPrivateDomains(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), PaymentFrames: start.GetBrowserPaymentFrames(), SignedRequests: start.GetBrowserSignedRequests(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(), PrivateDomains: start.GetPrivateDomains(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -160,10 +160,14 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: reason}}})
 		},
 		Forked: func(_ context.Context, f sched.SandboxForked) error {
+			var named []*scheddpb.SandboxRunForkVolumeVersion
+			for _, v := range f.NamedVersions {
+				named = append(named, &scheddpb.SandboxRunForkVolumeVersion{VolumeId: v.VolumeID, VersionId: v.VersionID})
+			}
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: f.Snapshot.StorageKey, VmstateStorageKey: f.Snapshot.VMStateStorageKey, FcVersion: f.Snapshot.FCVersion,
 				MemBytes: f.Snapshot.MemBytes, VmstateBytes: f.VMStateBytes, ForkMs: f.ForkMs, HasBacking: f.HasBacking,
-				VolumeBackupId: f.VolumeBackupID, SessionEnvChecked: f.SessionEnvChecked}}})
+				VolumeBackupId: f.VolumeBackupID, SessionEnvChecked: f.SessionEnvChecked, NamedVersions: named}}})
 		},
 		ForkRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: reason}}})

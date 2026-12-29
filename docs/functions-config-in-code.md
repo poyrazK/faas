@@ -73,6 +73,7 @@ code.
 
 ## Related
 
+- [Add system packages to a function](functions-image-in-code.md)
 - [Deploy several functions from one project](functions-several-in-one-project.md)
 - [Run functions on a schedule, a queue, a bucket or a webhook](functions-triggers.md)
 - [Config in code](functions.md#config-in-code)

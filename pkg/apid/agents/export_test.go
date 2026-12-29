@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -53,4 +54,15 @@ func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []s
 		panic(err)
 	}
 	return tok
+}
+
+// SameExplainer and CleanSuggestedPrompt are for their tests.
+var (
+	SameExplainer        = sameExplainer
+	CleanSuggestedPrompt = cleanSuggestedPrompt
+)
+
+// RunPromptFixesOnce does the next step of one due fix.
+func (h *Handler) RunPromptFixesOnce(ctx context.Context, store PromptFixStore) {
+	h.runPromptFixOnce(ctx, store)
 }

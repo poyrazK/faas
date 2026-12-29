@@ -468,6 +468,9 @@ type AdmissionSpec struct {
 	AICustomer                string
 	CustomerDailyAITokenLimit *int64
 	CustomerDailyAICostLimit  *int64
+	// lost is how to settle the call if its gateway host dies; nil for a call
+	// that is not billed.
+	lost *aiLostCall
 	// AITags are the call's usage tags (ADR-1436). AITagDailyCostLimits caps
 	// a tag's UTC day; the Postgres backend reads the stored limits.
 	AITags               []string

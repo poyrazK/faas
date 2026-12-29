@@ -206,6 +206,47 @@ func TestConversationTurns(t *testing.T) {
 	}
 }
 
+// adr: 20261224213000 amendment 3 — a workspace no turn can start from costs
+// the conversation its files, not every later turn.
+func TestConversationLeavesUnusableWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name, outcome string
+		booted        bool
+		turns         int // that fail before the workspace is given up; 0: never
+	}{
+		{"the guest cannot restore it", "workspace", true, 1},
+		{"agentd has none", "workspace_unavailable", false, 1},
+		{"its VM never boots", agents.LostTransport, false, 2},
+		{"its VM is lost later", agents.LostTransport, true, 0},
+		{"the harness fails", "", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := openConversations(t)
+			conv := c.start("one")
+			first := c.claim()
+			c.end(first, agents.StateSucceeded, "ONE", true)
+			for i := 1; i <= 3; i++ {
+				c.send(conv.ID, fmt.Sprintf("again %d", i))
+				turn := c.claim()
+				if gaveUp := tc.turns > 0 && i > tc.turns; gaveUp != (turn.Continue == nil) {
+					t.Fatalf("turn %d after %d failures continues %+v", i+1, i-1, turn.Continue)
+				} else if gaveUp && !strings.Contains(*turn.Prompt, `"ONE"`) {
+					t.Fatalf("turn %d has no transcript: %q", i+1, *turn.Prompt)
+				}
+				if tc.booted {
+					c.exec(`UPDATE agent_runs SET boot_ms=100 WHERE id=$1::text::uuid`, turn.RunID)
+				}
+				if err := c.s.FinishRun(c.ctx, c.account, turn.RunID, turn.LeaseToken, agents.Finish{State: agents.StateFailed, OutcomeCode: tc.outcome}); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.s.AdvanceRunConversation(c.ctx, c.account, turn.RunID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestConversationEveryEndHasOneReply(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("one")
@@ -245,6 +286,15 @@ func TestConversationEveryEndHasOneReply(t *testing.T) {
 	}
 	if n := c.count(`SELECT count(*) FROM agent_conversation_messages WHERE role='assistant'`); n != 3 {
 		t.Errorf("%d replies to 3 ended turns", n)
+	}
+
+	// A turn answers with its reply, so one without a result.json is no warning.
+	claim = c.claim()
+	if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "done"}}); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := c.s.Run(c.ctx, c.account, claim.RunID); err != nil || run.NoResult {
+		t.Errorf("a turn that replied reads as a run without a result: %v %v", run.NoResult, err)
 	}
 }
 
@@ -331,6 +381,74 @@ func TestConversationTaintIsSticky(t *testing.T) {
 	}
 }
 
+// A turn that succeeded asks what its result names, else what it asked while
+// it ran; one that failed asks nothing. The next turn knows the question.
+func TestConversationQuestions(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	turn := func(state string, named *api.AgentConversationQuestion) *api.AgentConversationQuestion {
+		t.Helper()
+		claim := c.claim()
+		c.exec(`INSERT INTO agent_conversation_drafts (run_id, call_id, content, question) VALUES ($1, gen_random_uuid(), '', '{"text":"Asked?"}')`, claim.RunID)
+		if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: state, Reply: agents.Reply{Question: named}}); err != nil {
+			t.Fatal(err)
+		}
+		found, err := c.s.ConversationMessages(c.ctx, c.account, conv.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found[len(found)-1].Question
+	}
+	if q := turn(agents.StateFailed, nil); q != nil {
+		t.Errorf("a failed turn asks %+v", q)
+	}
+	c.send(conv.ID, "two")
+	if q := turn(agents.StateSucceeded, nil); q == nil || q.Text != "Asked?" {
+		t.Errorf("asked while it ran: %+v", q)
+	}
+	c.send(conv.ID, "three")
+	if q := turn(agents.StateSucceeded, &api.AgentConversationQuestion{Text: "Named?", Choices: []string{"Yes", "No"}}); q == nil || q.Text != "Named?" || len(q.Choices) != 2 {
+		t.Errorf("named by its result: %+v", q)
+	}
+	c.send(conv.ID, "four")
+	if p := *c.claim().Prompt; !strings.Contains(p, "Asked?") || !strings.Contains(p, `Named?\n- Yes\n- No`) {
+		t.Errorf("prompt %q", p)
+	}
+}
+
+// A turn that holds a call for its owner says so until it is decided.
+func TestConversationWaitsForApproval(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	claim := c.claim()
+	waits := func() string {
+		t.Helper()
+		live, err := c.s.FollowConversation(c.ctx, c.account, conv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.get(conv.ID); got.WaitsApproval != (live.PendingApprovals != "") {
+			t.Errorf("conversation waits %v, stream %q", got.WaitsApproval, live.PendingApprovals)
+		}
+		return live.PendingApprovals
+	}
+	if got := waits(); got != "" {
+		t.Errorf("waits for %q", got)
+	}
+	id := uuid.NewString()
+	c.exec(`INSERT INTO agent_run_approvals (id, run_id, account_id, tool, arguments_sha256, arguments_summary, expires_at)
+		VALUES ($1, $2, $3, 'web_fetch', repeat('ab', 32), '{}', now() + interval '5 minutes')`, id, claim.RunID, c.account)
+	if got := waits(); got != id {
+		t.Errorf("waits for %q, not %s", got, id)
+	}
+	if _, err := c.s.DecideRunApproval(c.ctx, c.account, claim.RunID, id, api.AgentRunApprovalDecisionApprove, "", "account"); err != nil {
+		t.Fatal(err)
+	}
+	if got := waits(); got != "" {
+		t.Errorf("a decided call waits: %q", got)
+	}
+}
+
 func TestConversationHistoryIsBounded(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("dropped")
@@ -366,6 +484,12 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	if keys, err := c.s.ConversationFiles(c.ctx, conv.ID); err != nil || len(keys) != 1 || keys[0] != "agents/outputs/a" {
 		t.Fatalf("files %v %v", keys, err)
 	}
+	learned := func(runID, text string) {
+		c.exec(`INSERT INTO agent_run_memories (account_id, agent_id, body, state, source_run_id, expires_at)
+			SELECT account_id, agent_id, $2, 'active', id, now() + interval '1 day' FROM agent_runs WHERE id=$1`, runID, text)
+	}
+	learned(claim.RunID, "SECRETWORD")
+	c.exec(`INSERT INTO agent_run_memory_jobs (run_id, account_id) VALUES ($1, $2)`, claim.RunID, c.account)
 	if err := c.s.RemoveConversation(c.ctx, ended[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -376,6 +500,8 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		"runs":       `SELECT count(*) FROM agent_runs r WHERE r::text LIKE '%SECRETWORD%' OR r.inputs <> '{}'`,
 		"outputs":    `SELECT count(*) FROM agent_run_outputs`,
 		"timelines":  `SELECT count(*) FROM agent_run_timelines`,
+		"memories":   `SELECT count(*) FROM agent_run_memories`,
+		"jobs":       `SELECT count(*) FROM agent_run_memory_jobs`,
 		"messages":   `SELECT count(*) FROM agent_conversation_messages`,
 		"workspaces": `SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now()`,
 	} {
@@ -390,6 +516,17 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	c.exec(`UPDATE agent_conversations SET expires_at=now() - interval '1 second'`)
 	if ended, err := c.s.EndedConversations(c.ctx); err != nil || len(ended) != 1 || ended[0].ID != other.ID {
 		t.Errorf("expired %+v %v", ended, err)
+	}
+}
+
+// adr: 20261224211500 — a turn takes no checkpoints, or a removed
+// conversation would leave its files behind.
+func TestConversationTurnsTakeNoCheckpoints(t *testing.T) {
+	c := openConversations(t)
+	c.exec(`UPDATE agent_versions SET keep_workspace=true, checkpoints=true`)
+	c.start("hello")
+	if claim := c.claim(); !claim.KeepWorkspace || claim.Checkpoints || claim.ConversationID == "" {
+		t.Fatalf("claim keeps %v, checkpoints %v, conversation %q", claim.KeepWorkspace, claim.Checkpoints, claim.ConversationID)
 	}
 }
 
@@ -573,5 +710,21 @@ func TestConversationChangesAreAnnounced(t *testing.T) {
 	case id := <-changed:
 		t.Fatalf("one reply was announced again for %s", id)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// adr: 20261224162000 — a turn is one run, whatever its agent's version says.
+func TestConversationTurnsDoNotFanOut(t *testing.T) {
+	c := openConversations(t)
+	c.s.WithRunFanout(anyRunFanout)
+	fanned := spec()
+	fanned.Fanout = &api.AgentFanout{Count: 2, Pick: "cheapest"}
+	if _, _, err := c.s.AddVersion(c.ctx, c.account, "triage", fanned, 10); err != nil {
+		t.Fatal(err)
+	}
+	conversation := c.start("hello")
+	claim := c.claim()
+	if claim.RunID != conversation.RunID || claim.ConversationID != conversation.ID {
+		t.Fatalf("claimed %+v for %+v", claim, conversation)
 	}
 }

@@ -48,6 +48,57 @@ Open a pull request or push to one. The Check `Gregale / ci` appears on its
 latest commit. To block merges until it passes, add `Gregale / ci` as a
 required status check in the repository's branch rules.
 
+## Start from a GitHub Actions workflow
+
+`import` turns one job of a workflow into a job file and prints the commands that
+save it and set its trigger. It reads and writes local files only:
+
+```sh
+gregale sandbox job definition import ci --file .github/workflows/ci.yml \
+  --job test --repo acme/api
+```
+
+- **What carries over:** `run` steps with their variables, shell, directory and
+  timeout; conditions such as `github.ref == 'refs/heads/main'`; values that steps pass
+  on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the matrix; caches and
+  artifact directories inside the repository; and the pull requests, pushes, paths and
+  schedule that start the workflow.
+- **What does not:** actions other than checkout, cache and upload-artifact, steps that
+  need a secret or an unsupported expression, service containers, and tool versions.
+  The command lists each one and why. Read that list before you save the job.
+- **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
+  Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
+  template.
+- **Conditions:** a step whose condition is false says `Skipped` in its log and passes.
+- **No Git history:** the sandbox has the files of the commit, so `git log` and
+  `git diff` do not work.
+- **Run by hand:** a step that uses the branch needs `--ref refs/heads/main` in full. The
+  name `main` alone could also be a tag.
+- **Matrix:** `${{ matrix.node }}` becomes the variable `MATRIX_NODE`. Only the trigger
+  sets it, so a step that needs it fails when you run the job by hand.
+- **Time:** a job may run for 5 minutes on Free and Hobby, 30 on Pro and 60 on Scale.
+  GitHub allows 6 hours, so split a longer job.
+- Each job of a workflow becomes its own saved job. Import them one by one.
+
+Keep the workflow on GitHub until the new Check gives the same results.
+
+## Variables from GitHub
+
+Commands of a job that starts from a GitHub commit have these variables, with the
+values that GitHub Actions gives them:
+
+| Variable | Example | When |
+|---|---|---|
+| `GITHUB_SHA` | `8f3c…` | Always. For a merge result it is the test merge commit |
+| `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER` | `acme/api`, `acme` | Always |
+| `GITHUB_SERVER_URL`, `GITHUB_WORKSPACE` | `https://github.com` | Always |
+| `GITHUB_EVENT_NAME` | `pull_request`, `push`, `schedule` or `workflow_dispatch` | Not in a pipeline |
+| `GITHUB_REF`, `GITHUB_REF_NAME` | `refs/heads/main`, `main` | Runs from a trigger, or by hand with a full `--ref` |
+| `GITHUB_BASE_REF` | `main` | Pull requests |
+
+`GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
+matrix variable or a secret of the same name replaces the value.
+
 ## Run on a schedule
 
 A nightly run finds what no commit shows, such as a dependency that changed. Use
@@ -82,6 +133,52 @@ one did not start:
 | `missed` | The run was more than an hour late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
+## Test the merge result
+
+A pull request can pass on its own and still break the base branch, for example when
+the branch renamed something the pull request uses. To test the pull request as merged
+into its base branch, add `--merge-result`:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --base main --merge-result
+```
+
+- The job checks out the merge that GitHub prepares for each open pull request. The Check
+  stays on the pull request's latest commit and names the merged commit it tested.
+- A pull request that conflicts with its base branch fails with "Merge conflict".
+- A later push to the base branch does not run the job again. To always test the latest
+  one, turn on **Require branches to be up to date before merging** in GitHub, or choose
+  **Re-run** on the Check.
+- Pushes and schedules have nothing to merge, and a trigger with a workflow does not take
+  this option.
+
+## Run only when certain files change
+
+In a repository with several projects, run each job only for its own files:
+
+```sh
+gregale sandbox job trigger set web --repo acme/api --base main \
+  --paths 'web/**' --paths package.json --paths-ignore '**/*.md'
+```
+
+A commit that changes none of these files starts no job, and its Check passes with
+"Nothing to test". You can therefore keep the Check required.
+
+- `--paths` names the files that matter. Without it, every file does.
+  `--paths-ignore` takes files out again, and wins over `--paths`. Repeat both for up
+  to 16 patterns each.
+- A pattern matches a whole path from the root of the repository. `*` stands for part
+  of one name and `**` for any number of directories: `*.md` matches only files in the
+  root, and `**/*.md` matches them everywhere. Quote patterns in the shell.
+- For a pull request, all its changes count, not only those of the last commit.
+- For a push, the changes since the branch's last commit that passed the job count. A
+  failed job therefore runs again on the next push, whatever that changed. The job also
+  runs when no commit has passed yet, or when you saved a new revision of the job.
+- The job runs when GitHub can't say what changed, for example after a force-push.
+- **Re-run** on GitHub always runs the job. A schedule does too.
+- The stages of a [pipeline](#run-a-pipeline) have their own `changes`, so a trigger
+  with a workflow takes no paths.
+
 ## Split tests, or test several versions
 
 `--matrix` runs the job once per value of an environment variable, each in its own
@@ -115,11 +212,12 @@ run every combination.
 
 ## Run a pipeline
 
-A trigger can run a [pipeline of saved definitions](sandbox-jobs.md) instead of
-one job: for example unit tests, then a build, then tests of the built files.
-The pipeline is a stored workflow whose steps are all `sandbox` stages. Give the
-definition a `workflow` binding with the workflow's app and this repository, then
-name the workflow:
+A trigger can run a pipeline of saved definitions instead of one job: for example
+unit tests, then a build, then tests of the built files. The pipeline is a stored
+workflow whose steps are all `sandbox` stages. Deploy the workflow's app first: a
+workflow can be published only when its app has a live deployment. Give the
+definition a `workflow` binding with that app and this repository, then name the
+workflow:
 
 ```sh
 gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflow ci
@@ -153,11 +251,32 @@ gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflo
 
 The Check lists each step with its result, exit code and duration, and the
 test totals when the job has a JUnit report. It never holds logs or output
-values, because anyone can read the Checks of a public repository. The Check
-shows the command that reads the logs:
+values, because anyone can read the Checks of a public repository. Choose
+**Details** on the Check to read the logs on Gregale, signed in to the account
+that owns the job. Or use the command the Check shows:
 
 ```sh
 gregale sandbox job logs <job-id>
+```
+
+## Get an email when a branch breaks
+
+A failed push or scheduled run has no pull request that shows it. Gregale emails
+you once when a saved job starts to fail on a push branch or on its schedule,
+and once when it passes again. The email names the commit and links to the logs.
+In an organization, its owners get it.
+
+- Failures in between send nothing. A branch sends at most one failure email
+  every 6 hours.
+- With a matrix, one failed combination counts, and one email lists them all.
+- A scheduled run that could not start counts too, for example because its
+  branch was deleted.
+- Cancelled runs and commits that change none of the paths send nothing.
+
+To turn it off for a trigger, add `--no-failure-email`:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --push main --no-failure-email
 ```
 
 ## Run it again

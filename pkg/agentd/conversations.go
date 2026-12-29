@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
+	"sync"
 
 	"github.com/onebox-faas/faas/pkg/agentcontent"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -28,6 +28,8 @@ type ConversationStore interface {
 	ConversationFiles(ctx context.Context, id string) ([]string, error)
 	RemoveConversation(ctx context.Context, c agentstore.EndedConversation) error
 	PruneConversationLeftovers(ctx context.Context) error
+	LeftoverConversationFiles(ctx context.Context) ([]agentstore.LeftoverFile, error)
+	ForgetConversationFile(ctx context.Context, id string) error
 }
 
 // WithConversations starts conversations' waiting turns and removes ended
@@ -40,7 +42,21 @@ func (a *Agentd) WithConversations(store ConversationStore, open func(context.Co
 type conversations struct {
 	store   ConversationStore
 	open    func(context.Context) (storage.StorageBackend, error)
-	backend storage.StorageBackend // only the prune loop uses it
+	mu      sync.Mutex
+	backend storage.StorageBackend // opened by the first who needs it
+}
+
+func (c *conversations) storage(ctx context.Context) (storage.StorageBackend, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.backend == nil {
+		backend, err := c.open(context.WithoutCancel(ctx)) // it outlives the first run that needs it
+		if err != nil {
+			return nil, fmt.Errorf("open the artifact store: %w", err)
+		}
+		c.backend = backend
+	}
+	return c.backend, nil
 }
 
 // replyOutputBytes bounds the standard output kept to find a turn's reply:
@@ -73,7 +89,8 @@ func (r *run) noteReply(stream string, chunk []byte) {
 // savedReply is the text a turn answered: `reply` of its result.json, else
 // the result Claude Code prints as JSON, else its standard output
 // (ADR-20261224213000 §4). Credentials are redacted, and a long reply keeps
-// its end.
+// its end. `question` of its result.json is what it asks the user
+// (amendment 5); one that is not valid is left out, like such a reply.
 func savedReply(result json.RawMessage, stdout []byte, dropped bool) agentstore.Reply {
 	text, cut := string(stdout), dropped
 	if named, ok := namedReply(result); ok {
@@ -85,7 +102,21 @@ func savedReply(result json.RawMessage, stdout []byte, dropped bool) agentstore.
 	if len(text) > api.AgentConversationReplyMaxBytes {
 		text, cut = strings.ToValidUTF8(text[len(text)-api.AgentConversationReplyMaxBytes:], ""), true
 	}
-	return agentstore.Reply{Text: text, Truncated: cut}
+	return agentstore.Reply{Text: text, Truncated: cut, Question: namedQuestion(result)}
+}
+
+func namedQuestion(result json.RawMessage) *api.AgentConversationQuestion {
+	var out struct {
+		Question *api.AgentConversationQuestion `json:"question"`
+	}
+	if len(result) == 0 || json.Unmarshal(result, &out) != nil || out.Question == nil {
+		return nil
+	}
+	q, err := agentcontent.Question(*out.Question)
+	if err != nil {
+		return nil
+	}
+	return &q
 }
 
 func namedReply(result json.RawMessage) (string, bool) {
@@ -161,7 +192,7 @@ func (a *Agentd) PruneConversationsOnce(ctx context.Context) error {
 	if total > 0 {
 		a.log.Info("agentd: removed ended conversations", "count", total)
 	}
-	return errors.Join(firstErr, c.store.PruneConversationLeftovers(ctx))
+	return errors.Join(firstErr, c.removeLeftoverFiles(ctx), c.store.PruneConversationLeftovers(ctx))
 }
 
 func (c *conversations) remove(ctx context.Context, ended agentstore.EndedConversation) error {
@@ -169,13 +200,8 @@ func (c *conversations) remove(ctx context.Context, ended agentstore.EndedConver
 	if err != nil {
 		return err
 	}
-	if len(keys) > 0 && c.backend == nil {
-		if c.backend, err = c.open(ctx); err != nil {
-			return fmt.Errorf("open the artifact store: %w", err)
-		}
-	}
 	for _, key := range keys {
-		if err := c.backend.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+		if err := c.deleteObject(ctx, key); err != nil {
 			return fmt.Errorf("delete an output file of conversation %s: %w", ended.ID, err)
 		}
 	}

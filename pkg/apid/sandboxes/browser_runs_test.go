@@ -28,6 +28,8 @@ type runFakeStore struct {
 	startURL   string
 	typed      []agentstore.SandboxDesktopRunTypedCredential
 	oneCallErr error
+	// stored, when set, is the run a read answers.
+	stored *agentstore.SandboxDesktopRun
 }
 
 func (f *runFakeStore) CreateSandboxDesktopRun(_ context.Context, _, _, _ string, req api.SandboxDesktopRunRequest,
@@ -46,6 +48,12 @@ func (f *runFakeStore) CreateSandboxWithRun(_ context.Context, a agentstore.Sand
 }
 
 func (f *runFakeStore) GetSandboxDesktopRun(_ context.Context, accountID, sessionID, id string) (agentstore.SandboxDesktopRun, error) {
+	if f.stored != nil {
+		if f.stored.AccountID != accountID || f.stored.SessionID != sessionID || f.stored.ID != id {
+			return agentstore.SandboxDesktopRun{}, agentstore.ErrNotFound
+		}
+		return *f.stored, nil
+	}
 	req := f.created[len(f.created)-1]
 	return agentstore.SandboxDesktopRun{ID: id, SessionID: sessionID, AccountID: accountID, State: api.SandboxDesktopRunQueued, Goal: req.Goal,
 		View: req.View, Confirm: req.Confirm, StartURL: f.startURL}, nil

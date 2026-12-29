@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -164,8 +165,10 @@ type aiSettlement struct {
 	// codeGB is the memory a code-interpreter session is charged at
 	// (ADR-1433).
 	codeGB int64
-	// leaseID keys the settlement (ADR-1120).
-	leaseID string
+	// leaseID keys the settlement (ADR-1120), and unsettled is set when
+	// every attempt at it failed.
+	leaseID   string
+	unsettled *atomic.Bool
 	// callID is the call's ID, returned in X-Gregale-AI-Call and used as
 	// its request-log entry ID (ADR 20261021171712); empty lets the store
 	// choose one.
@@ -299,9 +302,10 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
 	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture,
-		runCapture: observer.runCapture}
+		runCapture: observer.runCapture, runRequest: observer.runRequest}
 	if outcome != AIUsageOutcomeError {
 		settled.toolCalls, settled.toolSignature = observer.toolCalls()
+		settled.runToolCalls = runToolCalls(&observer.tools)
 	}
 	if outcome == AIUsageOutcomeKnown {
 		settled.qualityFlags = observer.qualityFlags()
@@ -317,6 +321,10 @@ type settledAIUsage struct {
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
 	runCapture      *runModelCapture
+	// runRequest and runToolCalls are an agent run's request body and the
+	// tools its answer called, for the run's timeline.
+	runRequest   []byte
+	runToolCalls []runToolCall
 	// toolCalls and toolSignature are the tool calls the response requested
 	// (ADR 20261020202035).
 	toolCalls     []string
@@ -357,7 +365,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
-	h.noteModelCall(ctx, integration, usage, outcome, cost, settled.runCapture)
+	h.noteModelCall(ctx, integration, settlement.started, settled, cost, false)
 	promptCacheSaved := promptCacheSavedMillicents(integration, usage, cost)
 	if isCustomerKeyCall(ctx) {
 		// The customer pays its provider: the run's own ledger above has the
@@ -374,24 +382,20 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "unavailable")
 		return
 	}
-	caller := appID
+	caller := aiUsageCaller(ctx, appID)
 	replay, replaying := replayPrincipalFromContext(ctx)
 	internal, isInternal := internalPrincipalFromContext(ctx)
 	switch {
 	case isInternal:
-		caller = internal.caller
 		if internal.outcome != nil {
 			*internal.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = internal.outcome
 		}
 	case replaying:
-		caller = AIUsageCallerReplay
 		if replay.outcome != nil {
 			*replay.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = replay.outcome
 		}
-	case caller == "":
-		caller = AIUsageCallerRuns
 	}
 	instanceID := ""
 	if caller == appID {
@@ -443,6 +447,9 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	h.recordContextTurn(ctx, integration, settlement, settled, cost, metricIntegrationID)
 	if err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")
+		if settlement.unsettled != nil {
+			settlement.unsettled.Store(true)
+		}
 		return
 	}
 	if internal.trial != nil {
@@ -464,6 +471,8 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	observer *aiUsageObserver, span oteltrace.Span, metricIntegrationID string) {
 	usage := suppliedUsage(integration, observer.Finish())
+	h.noteModelCall(ctx, integration, settlement.started, settledAIUsage{usage: AIUsage{Model: usage.Model}, outcome: AIUsageOutcomeKnown,
+		runCapture: observer.runCapture, runRequest: observer.runRequest, runToolCalls: runToolCalls(&observer.tools)}, 0, true)
 	saved := aiCallCostMillicents(integration, usage)
 	if isCustomerKeyCall(ctx) {
 		saved = 0

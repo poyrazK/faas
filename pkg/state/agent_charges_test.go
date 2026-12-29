@@ -284,6 +284,16 @@ func TestPgAgentUsageCharges(t *testing.T) {
 		t.Fatalf("charged %d, %v; want %d", n, err, len(want))
 	}
 	exec(`UPDATE agent_run_ai_reservations SET expires_at = now() - interval '1 second'`)
+	// adr: 20261223121730 — a call of a lost gateway host still settles from its lease.
+	lease := uuid.NewString()
+	exec(`INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst, max_in_flight, request_timeout_ms)
+		VALUES ($1, $2, 'llm', 'https://api.openai.com', sha256('t'), 1, 1, 1, 1000)`, lease, account.ID)
+	exec(`INSERT INTO outbound_admission_leases (lease_id, integration_id, expires_at, ai_call) VALUES ($1, $1, now(), '{}')`, lease)
+	exec(`UPDATE agent_run_ai_reservations SET lease_id = $1`, lease)
+	if n, err := s.ChargeFinishedAgentRuns(ctx, 100); err != nil || n != 0 {
+		t.Fatalf("charged %d before the lost call settled, %v", n, err)
+	}
+	exec(`DELETE FROM outbound_admission_leases`)
 	if n, err := s.ChargeFinishedAgentRuns(ctx, 100); err != nil || n != 1 {
 		t.Fatalf("charged %d once the call lapsed, %v", n, err)
 	}
@@ -363,6 +373,52 @@ func TestPgAgentTrialCharges(t *testing.T) {
 		got, err := s.ListPlatformTenantAgentCharges(ctx, account.ID, tenant.ID, state.AgentRunChargeFilter{Since: month, Until: month.AddDate(0, 1, 0), Limit: 1})
 		if err != nil || len(got) != 1 || got[0].RunID != run.ID || got[0].Reason != step.reason || got[0].AmountMillicents != step.amount {
 			t.Fatalf("run %d: charge = %+v, %v; want %s %d", i+1, got, err, step.reason, step.amount)
+		}
+	}
+}
+
+// Of a conversation that is charged once, the first message that succeeds
+// pays, and an included run covers a whole conversation.
+func TestPgConversationIsChargedOnce(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	owner, _ := seedPgAccountAndApp(t, s, ctx)
+	account := owner.ID
+	tenant, _, err := s.CreatePlatformTenant(ctx, account, "acme", "Acme", 250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	if _, _, err := store.CreateAgent(ctx, account, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
+		PromptTemplate: "go", TimeoutSec: 60}, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.PutOffer(ctx, account, "triage", agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingPerRun, PriceMillicents: 500,
+		InputSchema: `{"type":"object"}`, CustomerStart: true, Chat: true, ChatPricing: api.AgentChatPerConversation, ChatMessagesMax: 10}, 5); err != nil {
+		t.Fatal(err)
+	}
+	limits := agents.ConversationPlanLimits(api.PlanPro)
+	chat, _, err := store.StartConversation(ctx, agents.NewConversation{AccountID: account, Agent: "triage", TenantID: tenant.ID, Limits: limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for i, step := range []struct {
+		state, reason string
+		amount        int64
+	}{{"failed", "not_succeeded", 0}, {"succeeded", "succeeded", 500}, {"failed", "not_succeeded", 0}, {"succeeded", "conversation", 0}} {
+		msg, _, err := store.SendMessage(ctx, account, chat.ID, agents.NewMessage{Content: "hi"}, limits)
+		if err != nil || msg.RunID == "" {
+			t.Fatalf("message %d = %+v, %v", i+1, msg, err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state = $2, finished_at = $3 WHERE id = $1`, msg.RunID, step.state, month.Add(time.Duration(i+1)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.ChargeFinishedAgentRuns(ctx, 10); err != nil || n != 1 {
+			t.Fatalf("message %d: charged %d, %v", i+1, n, err)
+		}
+		got, err := s.ListPlatformTenantAgentCharges(ctx, account, tenant.ID, state.AgentRunChargeFilter{Since: month, Until: month.AddDate(0, 1, 0), Limit: 1})
+		if err != nil || len(got) != 1 || got[0].RunID != msg.RunID || got[0].Reason != step.reason || got[0].AmountMillicents != step.amount {
+			t.Fatalf("message %d: charge = %+v, %v; want %s %d", i+1, got, err, step.reason, step.amount)
 		}
 	}
 }

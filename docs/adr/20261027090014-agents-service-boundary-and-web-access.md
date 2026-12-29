@@ -87,7 +87,8 @@ On 2026-10-18 the owner set three directions:
 
 | Limit | Hobby | Pro | Scale |
 |---|---:|---:|---:|
-| Concurrent runs and sessions (`AgentRunConcurrentPerAccount`) | 2 | 5 | 20 |
+| Concurrent runs and sessions (`AgentRunConcurrentPerAccount`; raised by ADR-20261226180000) | 5 | 20 | 50 |
+| Their memory together, MB (`AgentRunMemoryMBPerAccount`, ADR-20261226180000) | 5,120 | 20,480 | 81,920 |
 | vCPU per run (`AgentRunVCPUMax`, new) | 1 | 2 | 2 |
 | RAM per run (`AgentRunRAMMBMax`) | 1,024 | 2,048 | 4,096 |
 

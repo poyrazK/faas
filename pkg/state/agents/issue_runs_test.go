@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -20,25 +18,14 @@ const (
 	issueTwo = "b0000000-0000-4000-8000-000000000002"
 )
 
-// openIssues adds the issue tables and the ADR-20261223090000 migrations.
+// openIssues adds an app with two issues.
 func openIssues(t *testing.T) (*pgxpool.Pool, *agents.Store) {
 	t.Helper()
 	pool := open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
-		INSERT INTO apps (id, account_id, slug) VALUES ('`+issueApp+`', '`+account+`', 'shop');
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug) VALUES ('`+issueApp+`', '`+account+`', 'shop');
 		INSERT INTO app_issues (id, app_id) VALUES ('`+issueOne+`', '`+issueApp+`'), ('`+issueTwo+`', '`+issueApp+`');`); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
-		raw, err := migrations.FS.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		if _, err := pool.Exec(ctx, up); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
 	}
 	s := agents.New(pool)
 	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 10); err != nil {
@@ -130,5 +117,111 @@ func TestDeletingAnIssueErasesItsExplanations(t *testing.T) {
 		if kept || cancelled != (name == "unfinished") {
 			t.Errorf("%s run: evidence kept %v, cancel asked %v", name, kept, cancelled)
 		}
+		if runState(t, s, id).NoResult {
+			t.Errorf("%s run: its erased result reads as never written", name)
+		}
+	}
+}
+
+func fix(issue, explanation string, perDay int) agents.Admission {
+	a := explain(issue, perDay)
+	a.Issue.ExplanationRunID = explanation
+	return a
+}
+
+func TestIssueFixesAreApartFromExplanations(t *testing.T) {
+	_, s := openIssues(t)
+	ctx := context.Background()
+	explanation, _, err := s.AdmitRun(ctx, explain(issueOne, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The unfinished explanation and its spent limit do not hold the fix back.
+	first, existing, err := s.AdmitRun(ctx, fix(issueOne, explanation.ID, 1))
+	if err != nil || existing || first.ID == explanation.ID {
+		t.Fatalf("fix: %s %v %v", first.ID, existing, err)
+	}
+	if again, existing, err := s.AdmitRun(ctx, fix(issueOne, explanation.ID, 1)); err != nil || !existing || again.ID != first.ID {
+		t.Fatalf("while one runs: %s %v %v", again.ID, existing, err)
+	}
+	var limit *agents.LimitError
+	if _, _, err := s.AdmitRun(ctx, fix(issueTwo, explanation.ID, 1)); !errors.As(err, &limit) || limit.Limit != "IssueFixesPerDay" {
+		t.Fatalf("second of one: %v", err)
+	}
+	both := []string{issueOne, issueTwo}
+	fixes, err := s.IssueFixes(ctx, account, issueApp, both, "", 10)
+	if err != nil || len(fixes) != 1 || fixes[0].RunID != first.ID || fixes[0].ExplanationRunID != explanation.ID {
+		t.Fatalf("fixes %+v %v", fixes, err)
+	}
+	if runs, err := s.IssueRuns(ctx, account, issueApp, both, "", 10); err != nil || len(runs) != 1 || runs[0].RunID != explanation.ID {
+		t.Fatalf("explanations %+v %v", runs, err)
+	}
+	if runs, err := s.IssueRuns(ctx, account, issueApp, both, first.ID, 1); err != nil || len(runs) != 0 {
+		t.Fatalf("a fix read as an explanation: %+v %v", runs, err)
+	}
+}
+
+func TestIssueFixKeepsItsSourceAndIsClaimedAsOne(t *testing.T) {
+	_, s := openIssues(t)
+	ctx := context.Background()
+	explanation, _, err := s.AdmitRun(ctx, explain(issueOne, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, found, err := s.ClaimRun(ctx, "agentd", "tok-e", ttl, maxLive(5))
+	if err != nil || !found || claim.RunID != explanation.ID || claim.FixesIssue {
+		t.Fatalf("explanation claim: %+v %v %v", claim, found, err)
+	}
+	if _, ok, err := s.DropIssueSource(ctx, claim.RunID, "tok-e"); err != nil || !ok {
+		t.Fatalf("an explanation goes on without its source: %v %v", ok, err)
+	}
+	run, _, err := s.AdmitRun(ctx, fix(issueOne, explanation.ID, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, found, err = s.ClaimRun(ctx, "agentd", "tok-f", ttl, maxLive(5))
+	if err != nil || !found || claim.RunID != run.ID || !claim.FixesIssue {
+		t.Fatalf("fix claim: %+v %v %v", claim, found, err)
+	}
+	if _, ok, err := s.DropIssueSource(ctx, run.ID, "tok-f"); err != nil || ok {
+		t.Fatalf("a fix went on without its source: %v %v", ok, err)
+	}
+}
+
+func TestIssueFixPullRequestIsRecordedOnce(t *testing.T) {
+	pool, s := openIssues(t)
+	ctx := context.Background()
+	explanation, _, err := s.AdmitRun(ctx, explain(issueOne, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := s.AdmitRun(ctx, fix(issueOne, explanation.ID, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const url = "https://github.com/acme/shop/pull/7"
+	for range 2 { // Asking again records the same one.
+		if err := s.SetIssueFixPullRequest(ctx, account, run.ID, 7, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, set := range map[string]func() error{
+		"another pull request": func() error { return s.SetIssueFixPullRequest(ctx, account, run.ID, 8, url) },
+		"an explanation":       func() error { return s.SetIssueFixPullRequest(ctx, account, explanation.ID, 7, url) },
+		"another account":      func() error { return s.SetIssueFixPullRequest(ctx, other, run.ID, 7, url) },
+	} {
+		if err := set(); !errors.Is(err, agents.ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	fixes, err := s.IssueFixes(ctx, account, issueApp, []string{issueOne}, run.ID, 1)
+	if err != nil || len(fixes) != 1 || fixes[0].PullRequestNumber != 7 || fixes[0].PullRequestURL != url {
+		t.Fatalf("fixes %+v %v", fixes, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM app_issues`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetIssueFixPullRequest(ctx, account, run.ID, 7, url); !errors.Is(err, agents.ErrNotFound) {
+		t.Errorf("an erased issue's fix: %v", err)
 	}
 }

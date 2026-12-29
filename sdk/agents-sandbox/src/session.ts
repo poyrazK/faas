@@ -824,6 +824,15 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
+   * Gregale only: sets how long a persistent session stays paused before it
+   * is deleted, in seconds (1 hour to 100 years); 0 goes back to the plan's.
+   * A paused session's clock starts again from this call.
+   */
+  async setPausedRetention(seconds: number): Promise<void> {
+    await this.#api.control('PATCH', `/v1/sandboxes/${this.sandboxId}`, { json: { paused_retention_s: seconds } });
+  }
+
+  /**
    * Gregale only: pauses a persistent session. Its memory and /workspace
    * are kept; client.resume() resumes it. Resolves once it is paused; false
    * when it already was. mode "filesystem" keeps the files alone: it pauses

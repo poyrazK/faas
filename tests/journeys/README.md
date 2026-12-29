@@ -76,10 +76,28 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   Anthropic or OpenAI integration of the account with a real key
   (`GREGALE_E2E_DESKTOP_RUN_MODEL`, default `claude-sonnet-5-5`). The provider
   bills those few calls. The rest of the journey uses a scripted model.
+- **Browser run model** (optional): `TestSandboxBrowserRunSites` has a real
+  model do ten errands on public practice sites when
+  `GREGALE_E2E_BROWSER_RUN_INTEGRATION` names an Anthropic or OpenAI
+  integration of the account with a real key
+  (`GREGALE_E2E_BROWSER_RUN_MODEL`, default `claude-sonnet-5-5`;
+  `GREGALE_E2E_BROWSER_RUN_VIEW`, `text` or `screenshots`). The provider bills
+  up to 30 calls per errand.
 - **Web agent model** (optional): `TestWebAgent/real_model_uses_a_page_tool`
   has a real model answer when `GREGALE_E2E_WEB_AGENT_INTEGRATION` names an
   Anthropic integration of the account with a real key. The provider bills two
   short calls. The rest of the journey uses a stand-in key.
+- **Agent run model** (optional): `TestAgentRunResults/real_model` has Claude
+  Code open a page and correct a refused result when
+  `GREGALE_E2E_AGENT_RUN_INTEGRATION` names an Anthropic integration of the
+  account with a real key. The provider bills about $0.15; the run is capped at
+  $0.40. The rest of the journey uses no model. `TestAgentRunRewind` uses the same
+  integration for four short runs, each capped at $0.40; without it only its
+  refusals run.
+- **Agent starter model** (optional): `TestAgentStarter` deploys the
+  `pr-reviewer` starter when `GREGALE_E2E_AGENT_STARTER_INTEGRATION` names an
+  OpenAI integration of the account with a real key. The provider bills two
+  short runs. Without the variable the journey skips.
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
@@ -389,6 +407,14 @@ skips unless both are set:
   access to that one vault.
 
 Each uses one of the plan's secret syncs (Hobby has 2); Free has none.
+
+### Real AI provider
+
+`TestAIEvaluationRealProvider` runs a model comparison and a task canary
+against Gemini instead of the suite's stand-in. It skips unless
+`GREGALE_E2E_GEMINI_KEY_FILE` names a file holding a Gemini API key. A run
+makes about ten short calls and costs well under a cent. The key is stored in
+two integrations of the test account, which the journey deletes at the end.
 
 ### Payment journeys
 

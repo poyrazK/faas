@@ -2344,6 +2344,12 @@ type AppManifest struct {
 	// from sandbox sessions naming this app (ADR-20261223130000 §1). A project
 	// apply keeps them: they are set on the app, not in its source.
 	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments are the ones that accept calls from
+	// platform tenants' sessions, and SandboxTargetEnvironments the ones whose
+	// code may connect to sessions that let this app in (ADR-20261225075804).
+	// A project apply keeps both.
+	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
+	SandboxTargetEnvironments       []string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2399,6 +2405,9 @@ type AppManifest struct {
 	VersionAffinityCookie        string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie,omitempty"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded, for the pin window (ADR-20261225160000).
+	OldTabProtection bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy (ADR-1446): "" / "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy,omitempty"`
 	// ReleaseProbePaths (ADR-1449): GET paths the default rollout probe checks
@@ -2407,6 +2416,9 @@ type AppManifest struct {
 	// FunctionConcurrency is how many requests one function worker serves
 	// at once (ADR-1342); zero keeps one.
 	FunctionConcurrency int `json:"function_concurrency,omitempty"`
+	// FunctionImage is what a function adds to its runtime's base image
+	// (ADR-20261225170000); builderd builds it.
+	FunctionImage *api.FunctionImage `json:"function_image,omitempty"`
 	// FunctionCallables maps each name a function's typed client may call to
 	// its app slug (ADR-20261111150000); imaged stamps it as
 	// GREGALE_FUNCTIONS.
@@ -2451,7 +2463,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && len(m.TenantSandboxCallerEnvironments) == 0 && len(m.SandboxTargetEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.IssueCapture == "" && m.Profiling == nil && m.Tracing == nil &&
@@ -2459,11 +2471,11 @@ func (m AppManifest) IsZero() bool {
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
-		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 &&
+		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection &&
 		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
 		// A function app whose only settings are its callables or input
 		// schema must not be stored as {} (ADR-20261111150000).
-		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0
+		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0 && m.FunctionImage.IsZero()
 }
 
 func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {

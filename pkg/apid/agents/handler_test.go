@@ -40,17 +40,68 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	// steps are the run's checkpoints; countedAfter is the run and step whose
+	// later tool calls were counted.
+	steps        agentstore.RunSteps
+	countedAfter string
+	countErr     error
 	// content is what RunEventContent answers.
 	content agentstore.RunEventContent
+	// failures is what RunFailures answers for failureDays.
+	failures    agentstore.RunFailures
+	failureDays int
+	// What the memory routes answer and were asked.
+	memories     []agentstore.RunMemory
+	memoryFilter agentstore.RunMemoryFilter
+	memoryChange agentstore.RunMemoryChange
+	forgot       []agentstore.MemoryTenant
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
 	// target and declared are what a deploy asked to resolve.
 	target   agentstore.DeployTarget
 	declared []agentstore.DeployedAgent
+	// calls are the caller-tool calls, and answered what was posted.
+	calls    []agentstore.CallerCall
+	answered string
+}
+
+func (f *fakeStore) RunCallerCalls(context.Context, string, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) WaitingCallerCalls(context.Context, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) AnswerCallerCall(_ context.Context, _, _, id, content string, _ bool) (agentstore.CallerCall, error) {
+	f.answered = content
+	return agentstore.CallerCall{ID: id, Answered: true}, f.err
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
 	return f.approvals, f.err
+}
+
+func (f *fakeStore) RunFailures(_ context.Context, _, _ string, days int) (agentstore.RunFailures, error) {
+	f.failureDays = days
+	return f.failures, f.err
+}
+
+func (f *fakeStore) RunMemories(_ context.Context, _, _ string, filter agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error) {
+	f.memoryFilter = filter
+	return f.memories, f.err
+}
+
+func (f *fakeStore) ChangeRunMemory(_ context.Context, _, _, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error) {
+	f.memoryChange = change
+	return agentstore.RunMemory{ID: id, Text: change.Text, State: api.AgentMemoryActive}, f.err
+}
+
+func (f *fakeStore) DeleteRunMemory(context.Context, string, string, string) error { return f.err }
+
+func (f *fakeStore) DeleteRunMemories(_ context.Context, _, _ string, tenant agentstore.MemoryTenant) (int64, error) {
+	f.forgot = append(f.forgot, tenant)
+	return 2, f.err
 }
 
 func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error) {
@@ -99,6 +150,9 @@ func (f *fakeStore) DeleteAgent(context.Context, string, string) error { return 
 
 func (f *fakeStore) AdmitRun(_ context.Context, a agentstore.Admission) (agentstore.Run, bool, error) {
 	f.admission = a
+	if f.run != nil {
+		return *f.run, f.existing, f.err
+	}
 	return agentstore.Run{ID: runID, AgentName: a.Agent, State: agentstore.StateQueued, QueuedAt: time.Now()}, f.existing, f.err
 }
 
@@ -173,7 +227,9 @@ func TestCreateAgentValidation(t *testing.T) {
 		{"timeout over plan", "hobby", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","timeout_sec":301}`, http.StatusForbidden, api.CodeAgentLimit},
 		{"unknown field", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","gpu":true}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"},"ai_budget_millicents":90000}`, http.StatusCreated, ""},
-		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"acme":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration for another preset, which a fan-out may run", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b","anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3c"}}`, http.StatusCreated, ""},
+		{"integration for another preset only", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration not an ID", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"my-key"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"negative budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":-1}`, http.StatusBadRequest, api.CodeValidation},
 		{"huge budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":1000000000001}`, http.StatusBadRequest, api.CodeValidation},
@@ -339,7 +395,7 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	a := store.admission
-	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 300, RAMMBMax: 1024}
+	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 900, RAMMBMax: 1024, FanoutMax: 2, CustomerStartsPerDay: 50}
 	if a.Agent != "triage" || a.Version != 2 || a.TenantID == "" || a.DedupeKey != "pr-7" || *a.Prompt != "look" ||
 		string(a.Inputs) != `{"pr":7}` || a.Trigger != "api" || a.Limits != want {
 		t.Fatalf("admission %+v", a)

@@ -6,6 +6,7 @@ import type { AfterRestoreHook } from './AfterRestoreHook.js';
 import type { AppDeploySettingsCondition } from './AppDeploySettingsCondition.js';
 import type { BeforeCheckpointHook } from './BeforeCheckpointHook.js';
 import type { DeclaredRoute } from './DeclaredRoute.js';
+import type { FunctionImage } from './FunctionImage.js';
 import type { PreAuthRateLimitConfig } from './PreAuthRateLimitConfig.js';
 import type { ProfilingConfig } from './ProfilingConfig.js';
 import type { PublicAuthBlock } from './PublicAuthBlock.js';
@@ -37,6 +38,14 @@ export type UpdateAppRequest = {
    * Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none.
    */
   sandbox_caller_environments?: any[] | null;
+  /**
+   * Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none.
+   */
+  tenant_sandbox_caller_environments?: any[] | null;
+  /**
+   * Replace the environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or null to keep unchanged; [] allows none.
+   */
+  sandbox_target_environments?: any[] | null;
   /**
    * Replace standalone target-side per-caller method/path grants. Omit to keep unchanged, null to clear, or an object (including {}) to replace. Project-managed and preview apps reject this PATCH.
    */
@@ -124,6 +133,7 @@ export type UpdateAppRequest = {
    * Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy.
    */
   function_concurrency?: number | null;
+  function_image?: FunctionImage;
   /**
    * Replaces the names a function's typed client may call and their app slugs; {} clears them. Takes effect on the next deploy as GREGALE_FUNCTIONS. Function apps only.
    */
@@ -196,6 +206,10 @@ export type UpdateAppRequest = {
    * Set the revision pin window in seconds; zero disables future retention. Omit for no change.
    */
   revision_pin_ttl_seconds?: number | null;
+  /**
+   * Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change.
+   */
+  old_tab_protection?: boolean | null;
   /**
    * Set the default rollout for production releases. Omit for no change.
    */

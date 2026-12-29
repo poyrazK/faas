@@ -32,6 +32,7 @@ from gregale_sandbox_e2b import (
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
+    SyncSelected,
     UnsupportedException,
     VolumeVersionBehindException,
     WatchHandle,
@@ -78,6 +79,8 @@ class FakeGregale:
         self.refuse_resume = False
         self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
+        self.fork_state = "ready"
+        self.forks_deleted = 0
         self.checkpoint_req: Optional[Dict[str, Any]] = None
         self.checkpoint_polls = 0
         self.created: Optional[Dict[str, Any]] = None
@@ -143,7 +146,10 @@ class FakeGregale:
                 return js(200, {"id": "kp-1", "name": "warm", "state": "ready" if self.checkpoint_polls >= 2 else "saving"})
             if method == "GET" and path == f"/v1/sandboxes/{FORK}":
                 self.state = "ready" if self.state == "queued" else self.state
-                return js(200, {**self.view(), "id": FORK, "state": "ready", "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
+                return js(200, {**self.view(), "id": FORK, "state": self.fork_state, "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
+            if method == "DELETE" and path == f"/v1/sandboxes/{FORK}":
+                self.forks_deleted += 1
+                return js(200, {**self.view(), "state": "closed"})
             if method == "POST" and path in (f"{base}/pause", f"{base}/resume", f"{base}/fork"):
                 op = path[len(base):]
                 self.controls.append(op)
@@ -851,6 +857,24 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             sbx.pause(mode="disk")
 
+    # adr: 20261227171500 — E2B's paused retention, in seconds.
+    def test_a_paused_retention_is_set_at_create_and_changed_later(self) -> None:
+        sbx = Sandbox.create(kind="persistent", lifecycle={"paused_retention": 7 * 86_400}, **self.opts)
+        assert self.fake.created is not None
+        self.assertEqual(self.fake.created["paused_retention_s"], 604_800)
+        sbx.set_paused_retention(3600)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3600})
+        # None keeps it until it is killed.
+        Sandbox.set_paused_retention(ID, None, **self.opts)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3_153_600_000})
+        Sandbox.create(kind="persistent", lifecycle={"paused_retention": None}, **self.opts)
+        self.assertEqual(self.fake.created["paused_retention_s"], 3_153_600_000)
+        for bad in (0, -1, True, 3600.5, "3600"):
+            with self.assertRaises(InvalidArgumentException):
+                sbx.set_paused_retention(bad)  # type: ignore[arg-type]
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create(kind="persistent", lifecycle={"on_timeout": "kill"}, **self.opts)
+
     def test_a_persistent_session_pauses_resumes_on_connect_and_forks(self) -> None:
         sbx = Sandbox.create(kind="persistent", volume_gb=10, vcpu=2, **self.opts)
         assert self.fake.created is not None
@@ -865,9 +889,45 @@ class ShimTest(unittest.TestCase):
         back = Sandbox.connect(ID, **self.opts)
         self.assertEqual(self.fake.controls, ["/pause", "/resume"])
         self.assertTrue(back.is_running())
-        forks = back.fork(1, metadata={"run": "a"})
-        self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
+        forks = back.fork(1, name="idea", metadata={"run": "a"})
+        self.assertEqual(self.fake.fork_req, {"count": 1, "name": "idea", "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+        # One that fails to start is closed: its name is free for a retry.
+        self.fake.fork_state = "failed"
+        with self.assertRaises(SandboxException):
+            back.fork(1, name="idea")
+        self.assertEqual(self.fake.forks_deleted, 1)
+
+    # adr: 20261218140941 amendment 20 — the target's data plane makes the
+    # transfer; the source is named with its own token.
+    def test_transfer_to_brings_a_forks_changes_into_its_source(self) -> None:
+        bodies: List[Dict[str, Any]] = []
+        inner = self.opts["transport"]
+
+        def transport(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Optional[float]) -> Any:
+            if urlsplit(url).path != f"/v1/sandboxes/{ID}/files:transfer":
+                return inner(method, url, headers, body, timeout)
+            bodies.append(json.loads(body or b"{}"))
+            answer: Dict[str, Any] = {"from": FORK, "to": ID, "applied": len(bodies) == 1, "changes": [{"op": "put", "path": "a", "version": "f:1"}], "written": 1, "left_out": ["b"]}
+            if len(bodies) > 1:
+                answer["held_deletes"] = {"side": "pull", "lost": 60, "of": 80, "paths": ["x"]}
+                answer["conflicts"] = [{"path": "c", "from": "f:1", "to": "f:2", "base": "-"}]
+            return FakeResponse(200, json.dumps(answer).encode())
+
+        opts = {**self.opts, "transport": transport}
+        sbx = Sandbox.create(kind="persistent", **opts)
+        (fork,) = sbx.fork()
+        res = fork.transfer_to(sbx, dir="/workspace/app", only=["a", SyncSelected("src", "f:2")], merge=False)
+        self.assertEqual(bodies[0]["from"], {"sandbox_id": FORK, "token": "sbx-1", "path": "app"})
+        self.assertEqual((bodies[0]["path"], bodies[0]["no_merge"], bodies[0]["only"]), ("app", True, [{"path": "a"}, {"path": "src", "version": "f:2"}]))
+        self.assertTrue(res.applied)
+        self.assertEqual((res.changes[0].path, res.left_out, res.held_deletes), ("a", ["b"], None))
+        res = fork.transfer_to(sbx, to_dir="/workspace/other", on_conflict="from", dry_run=True)
+        assert res.held_deletes is not None
+        self.assertEqual((res.applied, res.held_deletes.lost, res.conflicts[0].to_version), (False, 60, "f:2"))
+        self.assertEqual((bodies[1]["path"], bodies[1]["on_conflict"], bodies[1]["dry_run"]), ("other", "from", True))
+        with self.assertRaises(ValueError):
+            fork.transfer_to(sbx, dir="/etc")
 
     # adr: 20261209094558 amendment 1 — a resume refused because a written
     # volume's newer copy went with its node raises at once; the flag sends

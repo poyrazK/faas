@@ -14,6 +14,9 @@ faas_sandbox_egress_policy: true
 # ADR-20261211105334: port and public IPv4 range rules (metal PASS
 # 2026-12-12).
 faas_sandbox_egress_address_rules: true
+# ADR-20261226104500: allow rules that open one UDP port of one address. On
+# only once every vmmd renders them.
+faas_sandbox_egress_udp_rules: false
 # ADR-20261213134629 §7: IPv6 ranges in those rules. bhs-2/bhs-3 give VMs
 # IPv6 egress (manifest egress.tenant_ipv6, #8902; verified on prod first).
 faas_sandbox_egress_ipv6: true
@@ -32,6 +35,10 @@ faas_sandbox_static_egress: true
 # sandbox_checkpoints / sandbox_named_volumes flag (amendment 2).
 faas_sandbox_checkpoints: true
 faas_sandbox_named_volumes: true
+# ADR-20261227150000 §4: a session that writes named volumes can be forked,
+# each fork with private copies. Turn on only once agentd, schedd and every
+# compute node's vmmd run a release that knows them.
+faas_sandbox_fork_written_volumes: false
 # ADR-20261218142233: sessions published as versioned tools other agents
 # call. apid renders the switch only with checkpoints on, which tools are
 # made of. Owner OK 2026-12-23 (docs/runbooks/SandboxToolsSwitchOn.md); on by
@@ -62,6 +69,12 @@ faas_sandbox_browser_extract: true
 # type presets); metal PASS 2026-12-15. First shipped in rc.408, which every
 # compute node runs since 2026-12-16.
 faas_sandbox_browser_request_rules: true
+# ADR-20261226130000: signed_requests, a browser session whose requests carry
+# Gregale's signature (Web Bot Auth). Off until every compute node's vmmd and
+# agent-base image carry it, the signing key is installed on them and on the
+# control plane, and the key directory is registered with Cloudflare
+# (docs/runbooks/SandboxSessionsSwitchOn.md, "Signed browser requests").
+faas_sandbox_browser_signing: false
 # ADR-20261202083459 amendment 1: request_help, a browser agent asking the
 # account holder to help in the live view. Off until every compute node's
 # vmmd, agentd and meterd run a release that carries it (an older meterd
@@ -78,6 +91,16 @@ faas_sandbox_browser_help: false
 # (docs/runbooks/SandboxSessionsSwitchOn.md, "Browser runs").
 faas_sandbox_browser_run_workers: false
 faas_sandbox_browser_runs: false
+# ADR-20261226090000 §6: browser runs saved as recipes and repeated without
+# the model (FAAS_SANDBOX_BROWSER_RECIPES on apid). Renders on only with
+# faas_sandbox_browser_runs. Off until every outboundd runs a release that
+# plays recipes: an older one gives the whole run to the model.
+faas_sandbox_browser_recipes: false
+
+# ADR-20261226110000: browser runs from a list of inputs or by cron
+# (FAAS_SANDBOX_BROWSER_BATCHES on apid). Renders on only with
+# faas_sandbox_browser_runs.
+faas_sandbox_browser_batches: false
 # Amendment 2: type_secret, a browser agent typing a session credential it
 # knows only by name. Off until agentd, vmmd and the agent-base image on every
 # node run a release that carries it; renders on only with
@@ -94,6 +117,11 @@ faas_sandbox_browser_type_secret: false
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# ADR-20261224200000 §7: request rules on credentials, and the npm, model,
+# forward and rules uses. An agentproxyd or vmmd from before them refuses such a session
+# (credential_broker_unsupported), so turn this on only once every node runs
+# the release that carries them and metal has passed.
+faas_sandbox_credential_rules: false
 # apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
 # secret-group values as session credentials, and the seals behind a Docker
 # session's registry credentials (ADR-20261207161113 §12). On by hand on
@@ -135,6 +163,23 @@ faas_sandbox_job_secrets: true
 # themselves have no switch and work on prod (checked 2026-12-21). Before
 # turning it off, follow runbook section 12.
 faas_sandbox_job_templates: true
+# ADR-20261223224611: saved sandbox jobs and pipelines started by GitHub (pull
+# requests, pushes, schedules, matrix runs, Re-run), reported as Checks. Sets
+# FAAS_SANDBOX_JOB_PULL_REQUESTS on apid and githubd. Shipped in rc.423; on by
+# hand on bhs-1 since 2026-12-26 (owner OK), checked the same day against a real
+# repository. Runbook section 14.
+faas_sandbox_job_pull_requests: true
+# ADR-20261027090010 §9: githubd forwards pull_request deliveries to apid
+# (FAAS_GITHUBD_AUTOMATION_EVENTS). Pull request runs of sandbox jobs need it. It
+# also feeds agent automations and Postgres rehearsals, for accounts that have
+# them. On since the same day.
+faas_githubd_automation_events: true
+
+# ADR-20261227143703 amendment 1: sandbox commands that keep their session
+# running with nobody connected, up to a spend limit (FAAS_SANDBOX_KEEP_AWAKE).
+# Off until every node and the agent base image run the release that carries
+# it. Runbook section 15.
+faas_sandbox_keep_awake: false
 
 # ADR-20261202083459 §1: customer egress proxies (a web session leaves through
 # the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them
@@ -164,6 +209,14 @@ faas_sandbox_previews: true
 # the port to anyone.
 faas_sandbox_preview_allowlist: false
 
+# ADR-20261225220552: Pro and Scale accounts serve sandbox previews on their
+# own domains. Turn it on only once gatewayd-public, every gatewayd-internal
+# and edgednsd run a release with it, the preview-tls seal domain is staged,
+# and the challenge zone, a name in edgednsd's certificate zone such as
+# acme.gregale.dev, is set. It also gives the public edge its certificate URL.
+faas_sandbox_preview_domains: false
+faas_sandbox_preview_challenge_zone: ""
+
 # ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
 # the environment in sandbox_caller_environments) and private.group (sandboxes
 # of a group reach each other at <name>.sandbox.internal). Turn on only after
@@ -171,3 +224,18 @@ faas_sandbox_preview_allowlist: false
 # carries them: an older vmmd drops the field and the names do not resolve.
 faas_sandbox_private_apps: false
 faas_sandbox_private_groups: false
+# ADR-20261226073706 §6: private.connectors (sandboxes reach services of the
+# customer's own network through a connector that runs there). It also starts
+# faas-bridged, which holds the tunnels. Turn on only after every node's vmmd,
+# schedd, agentd, gatewayd-internal and agent base image run the release that
+# carries them: an older guest refuses the names and the session fails.
+faas_sandbox_connectors: false
+
+# ADR-20261225075804 §5: private.callers (apps that list the environment
+# in sandbox_target_environments connect to the sandboxes that name them),
+# organizations' apps in private access, and private access in platform
+# tenants' sandboxes. Turn on only after every node's gatewayd-internal runs the
+# release that carries them: an older one refuses the calls.
+faas_sandbox_private_callers: false
+faas_sandbox_private_org_apps: false
+faas_sandbox_private_tenants: false

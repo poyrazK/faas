@@ -105,7 +105,7 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 			return err
 		}
 		spec := version.VersionSpec
-		spec.Deliveries, spec.Triggers, spec.Tests = nil, nil, nil
+		spec.Deliveries, spec.Triggers, spec.Tests, spec.Fanout = nil, nil, nil, nil
 		spec.KeepWorkspace = false // nothing can continue a run of the hidden agent
 		spec.CapabilityPolicy = agenttests.Policy(spec.CapabilityPolicy, c.AllowTools)
 		row, err := s.q.UpsertDevAgent(ctx, tx, sqlc.UpsertDevAgentParams{AccountID: t.AccountID, Name: t.Agent})
@@ -120,6 +120,9 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 		admission := Admission{AccountID: t.AccountID, Agent: t.Agent, Trigger: api.AgentRunTriggerTest, Inputs: c.Inputs, Limits: limits}
 		if c.Checkout != nil {
 			admission.Checkout = &Checkout{Repository: c.Checkout.Repository, Commit: c.Checkout.Commit}
+		}
+		if g := c.GitHubTarget(); g != nil {
+			admission.GitHub = &GitHubTarget{Repository: g.Repository, Number: g.Number}
 		}
 		run, err := s.admitVersion(ctx, tx, admission, agent.ID, number, Offer{})
 		if err != nil {

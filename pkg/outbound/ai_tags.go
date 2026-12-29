@@ -90,7 +90,7 @@ func queueAITagState(batch *pgx.Batch, integrationID uuid.UUID, today, now time.
 		       COALESCE((SELECT usage.cost_millicents FROM outbound_ai_tag_usage_daily usage
 		                  WHERE usage.integration_id = $1 AND usage.usage_date = $2::date AND usage.tag = tag_limit.tag), 0)::bigint,
 		       COALESCE((SELECT sum(lease.ai_reserved_cost_millicents) FROM outbound_admission_leases lease
-		                  WHERE lease.integration_id = $1 AND lease.expires_at > $3 AND lease.ai_tags @> ARRAY[tag_limit.tag]), 0)::bigint
+		                  WHERE lease.integration_id = $1 AND (lease.expires_at > $3 OR lease.ai_call IS NOT NULL) AND lease.ai_tags @> ARRAY[tag_limit.tag]), 0)::bigint
 		  FROM outbound_ai_tag_limits tag_limit
 		 WHERE tag_limit.integration_id = $1 AND tag_limit.tag = ANY($4::text[])
 		 ORDER BY tag_limit.tag`, integrationID, today, now, tags)

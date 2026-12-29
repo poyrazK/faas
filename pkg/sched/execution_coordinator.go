@@ -91,6 +91,9 @@ type ExecutionRestoreRequest struct {
 	VcpuCount     int
 	MemSizeMiB    int
 	CPUMillicores int
+	// StartupCPUBoost asks vmmd for one full CPU while the Run starts and
+	// shortly after (ADR-171 amendment 14).
+	StartupCPUBoost bool
 }
 
 // ExecutionPayload stays opaque to the coordinator. The future vmmd adapter
@@ -484,6 +487,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 	var resolveErr error
 	if c.claimResolver != nil {
 		request, resolveErr = c.claimResolver.ResolveExecutionClaim(workCtx, claim)
+		c.observeExecutionPhase(claim.Runtime, "resolve", restoreStarted)
 	}
 	if resolveErr != nil {
 		c.observeExecutionPhase(claim.Runtime, "restore", restoreStarted)

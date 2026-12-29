@@ -92,6 +92,18 @@ func TestExecutionClaimResolverBuildsPayloadFreeRestoreEnvelope(t *testing.T) {
 	if got.VcpuCount != 1 || got.MemSizeMiB != 128 || got.CPUMillicores != 250 { // a 128 MB execution has its size's one vCPU
 		t.Fatalf("machine shape = %+v", got)
 	}
+	// Amendment 14: off by default, and only a Run below one CPU has a boost.
+	if got.StartupCPUBoost {
+		t.Fatal("the start-up CPU boost is on without its switch")
+	}
+	resolver.WithStartupCPUBoost(true)
+	for millicores, want := range map[int]bool{250: true, 500: true, api.DefaultAppCPUMillicores: false} {
+		sized := claim
+		sized.Limits.CPUMillicores = millicores
+		if boosted, err := resolver.ResolveExecutionClaim(ctx, sized); err != nil || boosted.StartupCPUBoost != want {
+			t.Fatalf("%d millicores: boost %t, %v; want %t", millicores, boosted.StartupCPUBoost, err, want)
+		}
+	}
 	if claim.LeaseToken == nil || got.LeaseToken != *claim.LeaseToken || len(got.OutboundIntegrationIDs) != 1 ||
 		got.OutboundIntegrationIDs[0] != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("outbound metadata = lease %q, integrations %v", got.LeaseToken, got.OutboundIntegrationIDs)

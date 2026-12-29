@@ -98,6 +98,8 @@ type SandboxAdmission struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4).
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -270,6 +272,15 @@ type SandboxForked struct {
 	// SessionEnvChecked: vmmd found the session's environment empty, as
 	// RequireNoSessionEnv asked (ADR-20261209094558 §1.2).
 	SessionEnvChecked bool
+	// NamedVersions are the versions taken of the named volumes the session
+	// writes (ADR-20261227150000 §4).
+	NamedVersions []SandboxForkVolumeVersion
+}
+
+// SandboxForkVolumeVersion is a fork capture's version of a named volume.
+type SandboxForkVolumeVersion struct {
+	VolumeID  string
+	VersionID string
 }
 
 // SandboxPaused is vmmd's answer to a pause: the published capture.
@@ -504,6 +515,8 @@ type SandboxSpec struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4).
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -907,7 +920,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
+		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
 		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -1119,17 +1132,18 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
 		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
-		DedicatedEgressIp:    addrString(spec.DedicatedEgressIP),
-		Locale:               sandboxLocaleToVMMProto(spec.Locale),
-		Device:               sandboxDeviceToVMMProto(spec.Device),
-		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
-		BrowserPaymentFrames: spec.Browser && spec.PaymentFrames,
-		BrowserDialogs:       sandboxDialogsForVMM(spec),
-		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
-		Docker:               spec.Docker,
-		PrivateDomains:       spec.PrivateDomains,
-		Task:                 sandboxTaskToProto(spec.Task),
-		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		DedicatedEgressIp:     addrString(spec.DedicatedEgressIP),
+		Locale:                sandboxLocaleToVMMProto(spec.Locale),
+		Device:                sandboxDeviceToVMMProto(spec.Device),
+		BrowserCaptureBodies:  spec.Browser && spec.CaptureBodies,
+		BrowserPaymentFrames:  spec.Browser && spec.PaymentFrames,
+		BrowserSignedRequests: spec.Browser && spec.SignedRequests,
+		BrowserDialogs:        sandboxDialogsForVMM(spec),
+		BrowserRequestRules:   sandboxRequestRulesForVMM(spec),
+		Docker:                spec.Docker,
+		PrivateDomains:        spec.PrivateDomains,
+		Task:                  sandboxTaskToProto(spec.Task),
+		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -1291,10 +1305,14 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Forked != nil {
 				f := event.GetForked()
 				s := f.GetSnapshot()
+				var named []SandboxForkVolumeVersion
+				for _, v := range f.GetNamedVersions() {
+					named = append(named, SandboxForkVolumeVersion{VolumeID: v.GetVolumeId(), VersionID: v.GetVersionId()})
+				}
 				err = hooks.Forked(ctx, SandboxForked{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: f.GetVmstateBytes(), ForkMs: f.GetForkMs(), HasBacking: f.GetHasBacking(),
-					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked()})
+					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked(), NamedVersions: named})
 			}
 		case event.GetForkRefused() != nil:
 			if hooks.ForkRefused != nil {

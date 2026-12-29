@@ -10,12 +10,28 @@ import (
 )
 
 type deploymentSmokeResponseKey struct{}
+type deploymentSmokeCheckKey struct{}
 type servingProbeTokenKey struct{}
 
 type deploymentSmokeResponse struct {
 	deploymentID, proof string
 	requestEvidence     string
 	exposeDeployment    bool
+}
+
+// withDeploymentSmokeCheck marks a request the gateway authorized as a
+// deployment smoke, from the moment it is authorized: a smoke whose wake fails
+// never reaches the response evidence below. Inbound headers alone do not set
+// it.
+func withDeploymentSmokeCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deploymentSmokeCheckKey{}, true)
+}
+
+// isDeploymentSmoke reports whether the request is an authorized deployment
+// smoke: the platform verifying a candidate, not customer traffic.
+func isDeploymentSmoke(ctx context.Context) bool {
+	smoke, _ := ctx.Value(deploymentSmokeCheckKey{}).(bool)
+	return smoke
 }
 
 // Inbound and guest headers cannot manufacture response evidence.

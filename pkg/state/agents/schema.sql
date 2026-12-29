@@ -5,6 +5,7 @@
 -- ADR-076 webhook ledger, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
+ email text NOT NULL,
  plan text NOT NULL,
  status text NOT NULL,
  suspended_reason text,
@@ -40,6 +41,12 @@ CREATE TABLE orgs (
  overage_cap_cents bigint,
  updated_at timestamptz NOT NULL
 );
+CREATE TABLE org_memberships (
+ org_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ role text NOT NULL,
+ removed_at timestamptz
+);
 CREATE TABLE api_consumers (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -61,7 +68,8 @@ CREATE TABLE api_keys (
  scopes text[] NOT NULL,
  label text,
  status text NOT NULL,
- expires_at timestamptz
+ expires_at timestamptz,
+ runs_principal_id uuid NOT NULL DEFAULT gen_random_uuid()
 );
 CREATE TABLE runtime_config_entries (
  config_key text NOT NULL,
@@ -77,14 +85,17 @@ CREATE TABLE platform_tenants (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
- name text NOT NULL
+ name text NOT NULL,
+ external_ref text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE app_webhooks (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  scope text NOT NULL DEFAULT 'app',
  enabled boolean NOT NULL DEFAULT true,
- event_filter text[] NOT NULL DEFAULT '{}'
+ event_filter text[] NOT NULL DEFAULT '{}',
+ platform_tenant_id uuid
 );
 CREATE TABLE app_webhook_deliveries (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -153,11 +164,15 @@ CREATE TABLE agent_versions (
  capability_policy jsonb,
  record_content boolean NOT NULL DEFAULT false,
  keep_workspace boolean NOT NULL DEFAULT false,
+ memory jsonb,
+ checkpoints boolean NOT NULL DEFAULT false,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
+ fanout jsonb,
  result_schema jsonb,
  rollout jsonb,
+ offer json,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -225,7 +240,11 @@ CREATE TABLE agent_run_issues (
  app_id uuid,
  issue_id uuid,
  deployment_id uuid,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ kind text NOT NULL DEFAULT 'explanation',
+ explanation_run_id uuid,
+ pull_request_number bigint,
+ pull_request_url text
 );
 CREATE TABLE agent_github_subscriptions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -351,6 +370,34 @@ CREATE TABLE sandbox_preview_policies (
  allowed_ips text[] NOT NULL DEFAULT '{}',
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_preview_domains (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ domain text NOT NULL,
+ challenge_token text NOT NULL,
+ verified_at timestamptz,
+ missing_since timestamptz,
+ routing_ok boolean NOT NULL DEFAULT false,
+ delegation_ok boolean NOT NULL DEFAULT false,
+ checked_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, domain)
+);
+CREATE UNIQUE INDEX sandbox_preview_domains_verified ON sandbox_preview_domains (domain) WHERE verified_at IS NOT NULL;
+CREATE TABLE sandbox_preview_certificates (
+ domain_id uuid PRIMARY KEY REFERENCES sandbox_preview_domains(id) ON DELETE CASCADE,
+ ca text NOT NULL,
+ failures integer NOT NULL DEFAULT 0,
+ last_error text NOT NULL DEFAULT '',
+ attempted_at timestamptz NOT NULL DEFAULT now(),
+ next_attempt_at timestamptz,
+ sha256 text,
+ chain_pem text,
+ key_sealed bytea,
+ key_kid text,
+ not_before timestamptz,
+ not_after timestamptz
+);
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
  allow_rules text[] NOT NULL DEFAULT '{}',
@@ -443,6 +490,7 @@ CREATE TABLE sandbox_sessions (
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
  browser_payment_frames boolean NOT NULL DEFAULT false,
+ browser_signed_requests boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
  browser_request_rules jsonb,
  browser_request_rules_revision bigint NOT NULL DEFAULT 0,
@@ -463,6 +511,13 @@ CREATE TABLE sandbox_sessions (
  -- The admitted run time; agentd counts it from the claim that starts the
  -- session (ADR-20261027090013 amendment 2026-12-24). NULL keeps expires_at as admitted.
  lifetime_sec integer,
+ -- Unique among the account's open sessions (ADR-20261224200000).
+ name text,
+ expiring_at timestamptz,
+ expiring_reason text,
+ -- How long a persistent session stays paused before it ends; NULL is the
+ -- plan's (ADR-20261227171500).
+ paused_retention_sec bigint,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -646,6 +701,8 @@ CREATE TABLE sandbox_named_volumes (
  version_requested_at timestamptz,
  latest_version_id uuid,
  copy_from_version_id uuid,
+ private_session_id uuid,
+ fork_of_volume_id uuid,
  labels jsonb NOT NULL DEFAULT '{}',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
@@ -834,7 +891,75 @@ CREATE TABLE sandbox_desktop_runs (
  confirm text,
  start_url text,
  closes_session boolean NOT NULL DEFAULT false,
+ recipe text,
+ recipe_revision integer,
+ replay jsonb,
+ skip_answer boolean NOT NULL DEFAULT false,
+ replay_stop_step integer,
+ replay_stop_reason text,
+ files_mode text,
+ ending jsonb,
+ files jsonb,
+ files_left_out integer NOT NULL DEFAULT 0,
+ files_error text,
+ files_deleted_at timestamptz,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_browser_recipes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ revision integer NOT NULL DEFAULT 1,
+ goal text NOT NULL,
+ start_url text NOT NULL DEFAULT '',
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ confirm text NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps jsonb NOT NULL,
+ source_run_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ CONSTRAINT sandbox_browser_recipes_name_key UNIQUE (account_id, name)
+);
+CREATE TABLE sandbox_browser_run_schedules (
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ cron text NOT NULL,
+ timezone text NOT NULL,
+ paused boolean NOT NULL DEFAULT false,
+ request jsonb NOT NULL,
+ key_account_id uuid,
+ key_id uuid,
+ next_at timestamptz,
+ try_at timestamptz,
+ last_error text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, name)
+);
+CREATE TABLE sandbox_browser_run_batches (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ schedule text NOT NULL DEFAULT '',
+ request jsonb NOT NULL,
+ key_account_id uuid,
+ key_id uuid,
+ next_at timestamptz DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ cancelled_at timestamptz
+);
+CREATE TABLE sandbox_browser_run_batch_items (
+ batch_id uuid NOT NULL,
+ n integer NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '{}'::jsonb,
+ state text NOT NULL DEFAULT 'waiting',
+ session_id uuid,
+ run_id uuid,
+ error_code text NOT NULL DEFAULT '',
+ error_detail text NOT NULL DEFAULT '',
+ PRIMARY KEY (batch_id, n)
 );
 CREATE TABLE sandbox_desktop_run_steps (
  run_id uuid NOT NULL,
@@ -907,7 +1032,8 @@ CREATE TABLE sandbox_workspace_snapshots (
  created_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
  requires_app_read boolean NOT NULL DEFAULT false,
- unpacked_bytes bigint
+ unpacked_bytes bigint,
+ app_read_tenant_id uuid
 );
 CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
  WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;
@@ -927,7 +1053,8 @@ CREATE TABLE sandbox_browser_profiles (
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
  expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
- kind text NOT NULL DEFAULT 'browser'
+ kind text NOT NULL DEFAULT 'browser',
+ app_read_tenant_id uuid
 );
 CREATE TABLE sandbox_browser_profile_saves (
  id uuid PRIMARY KEY,
@@ -1019,6 +1146,16 @@ CREATE TABLE sandbox_ports (
  allowed_ips text[] NOT NULL DEFAULT '{}',
  PRIMARY KEY (sandbox_id, port)
 );
+CREATE TABLE sandbox_preview_names (
+ domain_id uuid NOT NULL,
+ label text NOT NULL,
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ port integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (domain_id, label),
+ UNIQUE (sandbox_id, port)
+);
 CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
@@ -1036,7 +1173,9 @@ CREATE TABLE apps (
  preview_of_slug text,
  slug text NOT NULL,
  status text NOT NULL,
- sandbox_template boolean NOT NULL DEFAULT false
+ sandbox_template boolean NOT NULL DEFAULT false,
+ service_address_index integer,
+ deleted_at timestamptz
 );
 CREATE TABLE deployments (
  id uuid NOT NULL,
@@ -1089,6 +1228,29 @@ CREATE TABLE agent_run_capability_summaries (
  tainted_at timestamptz,
  taint_source text
 );
+CREATE TABLE agent_run_caller_calls (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id      uuid NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    tool        text NOT NULL CHECK (char_length(tool) BETWEEN 1 AND 64),
+    arguments   text NOT NULL CHECK (octet_length(arguments) <= 65536),
+    tainted     boolean NOT NULL DEFAULT false,
+    answered    boolean NOT NULL DEFAULT false,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    expires_at  timestamptz NOT NULL,
+    closed_at   timestamptz,
+    CHECK (expires_at > created_at),
+    CHECK (NOT answered OR closed_at IS NOT NULL)
+);
+
+CREATE TABLE agent_run_caller_answers (
+    call_id      uuid PRIMARY KEY REFERENCES agent_run_caller_calls(id) ON DELETE CASCADE,
+    account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    content      text NOT NULL CHECK (octet_length(content) <= 262144),
+    is_error     boolean NOT NULL DEFAULT false,
+    answered_at  timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE agent_run_approvals (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
@@ -1169,10 +1331,34 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     schedule_error text NOT NULL DEFAULT '',
     matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
     workflow text NOT NULL DEFAULT '',
+    changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
+    merge_result boolean NOT NULL DEFAULT false,
+    skip_failure_email boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
 );
+
+-- Whether a trigger's push branch or schedule passes, and the email about it.
+CREATE TABLE sandbox_job_branch_health (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    repository_id bigint NOT NULL CHECK (repository_id > 0),
+    event text NOT NULL CHECK (event IN ('push','schedule')),
+    branch text NOT NULL CHECK (branch <> ''),
+    head_sha text NOT NULL,
+    state text NOT NULL CHECK (state IN ('failing','passing')),
+    changed_at timestamptz NOT NULL DEFAULT now(),
+    notice text NOT NULL CHECK (notice IN ('none','pending','sent','skipped','failed')),
+    due_at timestamptz NOT NULL DEFAULT now(),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    subject text NOT NULL DEFAULT '',
+    body text NOT NULL DEFAULT '',
+    failing_notice_at timestamptz,
+    PRIMARY KEY (account_id, name, repository_id, event, branch),
+    FOREIGN KEY (account_id, name) REFERENCES sandbox_job_pull_request_triggers(account_id, name) ON DELETE CASCADE
+);
+CREATE INDEX sandbox_job_branch_health_due_idx ON sandbox_job_branch_health (due_at) WHERE notice = 'pending';
 
 CREATE TABLE sandbox_job_pull_request_runs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1188,6 +1374,7 @@ CREATE TABLE sandbox_job_pull_request_runs (
     matrix text NOT NULL DEFAULT '',
     workflow text NOT NULL DEFAULT '',
     workflow_run_id uuid,
+    forced boolean NOT NULL DEFAULT false,
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
     reason text NOT NULL DEFAULT '',
@@ -1424,11 +1611,53 @@ CREATE TABLE sandbox_private_apps (
  PRIMARY KEY (sandbox_id, app_id, environment)
 );
 
+CREATE TABLE sandbox_private_callers (
+ sandbox_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ environment text NOT NULL,
+ address_index integer NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, app_id, environment)
+);
+CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON sandbox_private_callers (app_id, address_index);
+
+CREATE TABLE sandbox_private_caller_cursors (
+ app_id uuid PRIMARY KEY,
+ last_index integer NOT NULL
+);
+
 CREATE TABLE sandbox_private_members (
  sandbox_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  group_name text NOT NULL,
  name text NOT NULL
+);
+
+CREATE TABLE sandbox_connectors (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ token_sha256 bytea NOT NULL UNIQUE,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
+);
+
+CREATE TABLE sandbox_private_services (
+ sandbox_id uuid NOT NULL,
+ connector_id uuid NOT NULL,
+ service text NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, connector_id, service)
+);
+
+CREATE TABLE sandbox_connector_dials (
+ ticket_sha256 bytea PRIMARY KEY,
+ connector_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ service text NOT NULL,
+ expires_at timestamptz NOT NULL
 );
 
 CREATE TABLE agent_event_webhooks (
@@ -1866,9 +2095,9 @@ CREATE TABLE agent_missions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,
     org_id uuid,
-    root_app_id uuid NOT NULL,
+    root_app_id uuid,
     root_app text NOT NULL,
-    root_endpoint uuid NOT NULL,
+    root_endpoint uuid,
     root_thread text NOT NULL,
     root_call text NOT NULL,
     root_org text NOT NULL DEFAULT '',
@@ -1891,7 +2120,134 @@ CREATE TABLE agent_missions (
     topics integer NOT NULL DEFAULT 0,
     a2a_consumer_id uuid,
     a2a_context_id text NOT NULL DEFAULT '',
+    started_by uuid,
+    started_key uuid,
+    started_name text NOT NULL DEFAULT '',
+    tasks integer NOT NULL DEFAULT 0,
+    task_seq bigint NOT NULL DEFAULT 0,
+    task_posts integer NOT NULL DEFAULT 0,
     UNIQUE (root_endpoint, root_thread)
+);
+
+-- ADR-20261225073835 slice 1: mission tasks.
+CREATE TABLE agent_mission_participants (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    mission_id uuid NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    account_id uuid NOT NULL,
+    key_principal uuid,
+    app_id uuid,
+    added_by text NOT NULL DEFAULT '',
+    joined_at timestamptz NOT NULL,
+    removed_at timestamptz
+);
+
+CREATE TABLE agent_mission_tasks (
+    mission_id uuid NOT NULL,
+    number integer NOT NULL,
+    title text NOT NULL,
+    brief text NOT NULL DEFAULT '',
+    labels text[] NOT NULL DEFAULT '{}',
+    needs integer[] NOT NULL DEFAULT '{}',
+    assignee_id uuid,
+    result_schema jsonb,
+    state text NOT NULL,
+    created_by uuid NOT NULL,
+    created_by_name text NOT NULL,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    claim_number integer NOT NULL DEFAULT 0,
+    claimed_by uuid,
+    claim_hash bytea,
+    lease_until timestamptz,
+    result jsonb,
+    finished_at timestamptz,
+    output_files text[] NOT NULL DEFAULT '{}',
+    PRIMARY KEY (mission_id, number)
+);
+
+CREATE TABLE agent_mission_files (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    mission_id uuid,
+    number integer NOT NULL,
+    name text NOT NULL,
+    bytes bigint NOT NULL,
+    sha256 text NOT NULL,
+    author_id uuid NOT NULL,
+    author text NOT NULL,
+    author_kind text NOT NULL,
+    created_at timestamptz NOT NULL,
+    ready_at timestamptz,
+    removed_at timestamptz
+);
+
+CREATE TABLE agent_mission_task_claims (
+    mission_id uuid NOT NULL,
+    number integer NOT NULL,
+    claim_number integer NOT NULL,
+    participant_id uuid NOT NULL,
+    participant text NOT NULL,
+    claimed_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    outcome text NOT NULL DEFAULT '',
+    reported_millicents bigint,
+    run_id uuid,
+    run_budget_millicents bigint,
+    run_open boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (mission_id, number, claim_number)
+);
+
+CREATE TABLE agent_mission_task_messages (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    number integer NOT NULL,
+    kind text NOT NULL,
+    state text NOT NULL DEFAULT '',
+    author_id uuid,
+    author text NOT NULL,
+    author_kind text NOT NULL,
+    body text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    redacted_at timestamptz,
+    redacted_by text NOT NULL DEFAULT '',
+    PRIMARY KEY (mission_id, seq)
+);
+
+CREATE TABLE agent_mission_task_subscriptions (
+    mission_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    issued_at timestamptz NOT NULL,
+    tool_call_id text NOT NULL,
+    states text[] NOT NULL,
+    labels text[] NOT NULL DEFAULT '{}',
+    notified_seq bigint NOT NULL DEFAULT 0,
+    due_seq bigint NOT NULL DEFAULT 0,
+    due_task integer NOT NULL DEFAULT 0,
+    due_state text NOT NULL DEFAULT '',
+    next_attempt_at timestamptz,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, endpoint_id, thread_id)
+);
+
+CREATE TABLE agent_mission_workers (
+    participant_id uuid PRIMARY KEY,
+    mission_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent text NOT NULL,
+    labels text[] NOT NULL DEFAULT '{}',
+    max_runs integer NOT NULL,
+    next_attempt_at timestamptz NOT NULL,
+    stopped_reason text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL
 );
 
 CREATE TABLE agent_mission_topics (
@@ -1988,6 +2344,8 @@ CREATE TABLE agent_mission_work (
     created_at timestamptz NOT NULL,
     cancel_attempt_at timestamptz,
     cancelled_at timestamptz,
+    market_call_id uuid,
+    max_millicents bigint NOT NULL DEFAULT 0,
     UNIQUE (endpoint_id, thread_id, call_id)
 );
 
@@ -2229,7 +2587,8 @@ CREATE TABLE agent_offers (
  state text NOT NULL DEFAULT 'active',
  latest_revision integer NOT NULL DEFAULT 1,
  created_at timestamptz NOT NULL DEFAULT now(),
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ managed_version integer
 );
 CREATE TABLE agent_offer_revisions (
  agent_id uuid NOT NULL,
@@ -2247,6 +2606,10 @@ CREATE TABLE agent_offer_revisions (
  customer_start boolean NOT NULL DEFAULT false,
  trial_runs integer NOT NULL DEFAULT 0,
  connections json,
+ files text NOT NULL DEFAULT 'none',
+ chat boolean NOT NULL DEFAULT false,
+ chat_pricing text NOT NULL DEFAULT 'message',
+ chat_messages_max integer,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE platform_tenant_model_keys (
@@ -2262,7 +2625,8 @@ CREATE TABLE platform_tenant_model_keys (
 CREATE TABLE agent_run_charge_queue (
  run_id uuid PRIMARY KEY,
  max_millicents bigint NOT NULL,
- trial boolean NOT NULL DEFAULT false
+ trial boolean NOT NULL DEFAULT false,
+ conversation_id uuid
 );
 CREATE TABLE platform_tenant_rate_cards (
  platform_tenant_id uuid NOT NULL,
@@ -2302,6 +2666,7 @@ CREATE TABLE agent_run_charges (
  agent_id uuid NOT NULL,
  amount_millicents bigint NOT NULL,
  reason text NOT NULL,
+ conversation_id uuid,
  finished_at timestamptz NOT NULL
 );
 CREATE TABLE agent_run_charge_waivers (
@@ -2378,7 +2743,8 @@ CREATE TABLE agent_run_ai_spend (
  spent_millicents bigint NOT NULL DEFAULT 0,
  calls bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now(),
- refused_at timestamptz
+ refused_at timestamptz,
+ mission_refusal text
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,
@@ -2419,6 +2785,7 @@ CREATE TABLE agent_run_workspaces (
  has_session boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
+ checkpoints_stopped text,
  conversation_id uuid
 );
 CREATE TABLE agent_conversations (
@@ -2438,7 +2805,11 @@ CREATE TABLE agent_conversations (
  last_message_at timestamptz,
  expires_at timestamptz NOT NULL,
  deleted_at timestamptz,
- version_fixed boolean NOT NULL DEFAULT false
+ version_fixed boolean NOT NULL DEFAULT false,
+ customer_started boolean NOT NULL DEFAULT false,
+ customer_files_id uuid,
+ offer_revision integer,
+ ai_budget_millicents bigint
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2447,13 +2818,56 @@ CREATE TABLE agent_conversation_tokens (
  allowed_origins text[] NOT NULL,
  messages_left integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ files boolean NOT NULL DEFAULT false
+);
+CREATE TABLE agent_conversation_files (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ conversation_id uuid NOT NULL,
+ message_seq bigint,
+ name text NOT NULL,
+ bytes bigint NOT NULL,
+ sha256 text,
+ object_key text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_fanouts (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ spec jsonb NOT NULL,
+ ai_budget_millicents bigint,
+ winner_run_id uuid,
+ picked_by text,
+ reason text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ decided_at timestamptz,
+ workflow_event text
+);
+CREATE TABLE agent_run_fanout_members (
+ run_id uuid PRIMARY KEY,
+ fanout_run_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ role text NOT NULL,
+ ordinal smallint NOT NULL,
+ verdict text,
+ reason text
+);
+CREATE TABLE agent_run_overrides (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ harness_preset text,
+ test_command text,
+ keep_workspace boolean NOT NULL DEFAULT false,
+ models_only boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_conversation_drafts (
  run_id uuid PRIMARY KEY,
  call_id uuid NOT NULL,
  content text NOT NULL,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ activity text NOT NULL DEFAULT '',
+ question jsonb
 );
 CREATE TABLE agent_conversation_messages (
  conversation_id uuid NOT NULL,
@@ -2466,13 +2880,32 @@ CREATE TABLE agent_conversation_messages (
  run_id uuid,
  error_code text,
  created_at timestamptz NOT NULL DEFAULT now(),
+ question jsonb,
  PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (
  run_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  from_run_id uuid NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ from_step integer
+);
+CREATE TABLE agent_run_checkpoints (
+ run_id uuid NOT NULL,
+ attempt integer NOT NULL,
+ step integer NOT NULL,
+ account_id uuid NOT NULL,
+ status text NOT NULL,
+ storage_key text NOT NULL,
+ sha256 text NOT NULL,
+ size_bytes bigint NOT NULL,
+ has_session boolean NOT NULL DEFAULT false,
+ image_key text,
+ image_sha256 text,
+ image_bytes bigint,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY (run_id, attempt, step)
 );
 CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,
  p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint)
@@ -2515,6 +2948,55 @@ CREATE TABLE agent_images (
  last_used_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, digest)
 );
+CREATE TABLE agent_run_failure_explanations (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ group_id text NOT NULL,
+ version integer NOT NULL,
+ untrusted boolean NOT NULL,
+ had_content boolean NOT NULL,
+ inputs_cleared boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_prompt_fixes (
+    id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id           uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    agent_id             uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    explanation_run_id   uuid NOT NULL,
+    group_id             text NOT NULL CHECK (char_length(group_id) BETWEEN 1 AND 64),
+    base_version         integer NOT NULL CHECK (base_version > 0),
+    prompt               text NOT NULL CHECK (octet_length(prompt) BETWEEN 1 AND 65536),
+    untrusted            boolean NOT NULL,
+    budget_millicents    bigint NOT NULL CHECK (budget_millicents > 0),
+    state                text NOT NULL DEFAULT 'testing'
+        CHECK (state IN ('testing', 'opening', 'ready', 'rejected', 'failed', 'applied')),
+    detail               text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2048),
+    pull_request_number  bigint,
+    pull_request_url     text,
+    applied_version      integer,
+    due_at               timestamptz NOT NULL DEFAULT now(),
+    opening_at           timestamptz,
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    finished_at          timestamptz,
+    CHECK ((finished_at IS NULL) = (state IN ('testing', 'opening')))
+);
+
+CREATE TABLE agent_prompt_fix_replays (
+    fix_id         uuid NOT NULL REFERENCES agent_prompt_fixes(id) ON DELETE CASCADE,
+    position       integer NOT NULL CHECK (position > 0),
+    past_run_id    uuid NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    replay_run_id  uuid REFERENCES agent_runs(id) ON DELETE SET NULL,
+    -- capped: what was left of the fix's budget was less than the run's own.
+    capped         boolean NOT NULL DEFAULT false,
+    verdict        text NOT NULL DEFAULT ''
+        CHECK (verdict IN ('', 'fixed', 'still_fails', 'same', 'changed', 'worse', 'not_judged')),
+    changes        integer NOT NULL DEFAULT 0 CHECK (changes >= 0),
+    detail         text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2048),
+    PRIMARY KEY (fix_id, position)
+);
+
 CREATE TABLE agent_rollouts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -2548,7 +3030,63 @@ CREATE TABLE agent_page_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_telemetry_destinations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    endpoint text NOT NULL,
+    header_names text[] NOT NULL DEFAULT '{}',
+    headers_sealed bytea,
+    signals text[] NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    started_total bigint DEFAULT 0 NOT NULL,
+    dropped_total bigint DEFAULT 0 NOT NULL,
+    lease_until timestamptz,
+    next_attempt_at timestamptz DEFAULT now() NOT NULL,
+    failing_since timestamptz,
+    last_success_at timestamptz,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamptz DEFAULT now() NOT NULL,
+    updated_at timestamptz DEFAULT now() NOT NULL,
+    UNIQUE (account_id, name),
+    CONSTRAINT sandbox_telemetry_destinations_chk CHECK (
+        name ~ '^[a-z0-9][a-z0-9-]{0,62}$'
+        AND endpoint LIKE 'https://%' AND char_length(endpoint) <= 2048
+        AND cardinality(signals) > 0 AND signals <@ ARRAY['metrics', 'logs']
+        AND (cardinality(header_names) > 0) = (headers_sealed IS NOT NULL)
+        AND started_total >= 0 AND dropped_total >= 0 AND char_length(last_error) <= 512)
+);
+CREATE TABLE sandbox_telemetry_outbox (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    destination_id uuid NOT NULL REFERENCES sandbox_telemetry_destinations(id) ON DELETE CASCADE,
+    kind text NOT NULL,
+    payload jsonb NOT NULL,
+    observed_at timestamptz NOT NULL,
+    created_at timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (kind IN ('metric', 'event', 'start') AND jsonb_typeof(payload) = 'object')
+);
 -- ADR-20261222164500 amendment 8 (migration 20261226074231400).
+CREATE TABLE agent_customer_files (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ sha256 text NOT NULL,
+ bytes bigint NOT NULL,
+ files jsonb NOT NULL,
+ ready_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL,
+ UNIQUE (account_id, sha256)
+);
+CREATE TABLE agent_customer_limit_events (
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ limit_name text NOT NULL,
+ agent text NOT NULL DEFAULT '',
+ period_start date NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (tenant_id, limit_name, agent, period_start)
+);
 CREATE TABLE agent_customer_schedules (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -2600,4 +3138,98 @@ CREATE TABLE tenant_connections (
  provider text NOT NULL,
  scopes text[] NOT NULL,
  state text NOT NULL
+);
+
+-- ADR-20261222121500 amendment 4: OpenTelemetry destinations of agent runs.
+CREATE TABLE agent_trace_destinations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    preset text NOT NULL DEFAULT '',
+    endpoint text NOT NULL,
+    auth text NOT NULL DEFAULT 'none',
+    auth_header text NOT NULL DEFAULT '',
+    secret_group text NOT NULL DEFAULT '',
+    secret_key text NOT NULL DEFAULT '',
+    headers jsonb NOT NULL DEFAULT '{}',
+    include_content boolean NOT NULL DEFAULT false,
+    enabled boolean NOT NULL DEFAULT true,
+    sent_total bigint NOT NULL DEFAULT 0,
+    dropped_total bigint NOT NULL DEFAULT 0,
+    lease_until timestamptz,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    failing_since timestamptz,
+    last_success_at timestamptz,
+    last_error text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (account_id, name)
+);
+CREATE TABLE agent_trace_exports (
+    destination_id uuid NOT NULL REFERENCES agent_trace_destinations(id) ON DELETE CASCADE,
+    run_id uuid NOT NULL,
+    ready_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (destination_id, run_id)
+);
+-- ADR-20261224201500 (search and its index are read by outboundd only).
+CREATE TABLE agent_run_memories (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ tenant_id uuid,
+ body text NOT NULL,
+ state text NOT NULL,
+ source_run_id uuid NOT NULL,
+ replaces uuid,
+ decided_by text,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ confirmed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_memory_jobs (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ attempts integer NOT NULL DEFAULT 0,
+ claimed_until timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261227203000: a seller's public page.
+CREATE TABLE agent_public_pages (
+ account_id uuid PRIMARY KEY,
+ slug text NOT NULL UNIQUE,
+ signup_plan_id uuid,
+ signups_per_day integer NOT NULL,
+ auth_app text,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_signup_links (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ email text NOT NULL,
+ subject_sha256 text NOT NULL,
+ mailbox_sha256 text NOT NULL,
+ new_customer boolean NOT NULL,
+ emailed boolean NOT NULL,
+ link_sha256 text NOT NULL UNIQUE,
+ expires_at timestamptz NOT NULL,
+ used_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_customer_logins (
+ account_id uuid NOT NULL,
+ subject_sha256 text NOT NULL,
+ mailbox_sha256 text NOT NULL,
+ tenant_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, subject_sha256),
+ UNIQUE (account_id, mailbox_sha256)
+);
+CREATE TABLE agent_customer_standing (
+ tenant_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'trial',
+ stripe_customer text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
 );

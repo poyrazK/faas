@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
 // An async handler's response is kept up to its result limit. Above it a
@@ -101,5 +103,69 @@ func chunks(s string, n int) func(func(string) bool) {
 			}
 			s = s[k:]
 		}
+	}
+}
+
+type fakeMarketJobs struct {
+	calls  map[string]string // invocation to call
+	err    error
+	meters map[string]int64
+}
+
+func (f *fakeMarketJobs) JobCall(_ context.Context, invocationID string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	if call, ok := f.calls[invocationID]; ok {
+		return call, nil
+	}
+	return "", marketstore.ErrNotFound
+}
+
+func (f *fakeMarketJobs) ReportJob(_ context.Context, _ string, meters map[string]int64) error {
+	f.meters = meters
+	return nil
+}
+
+// Only the platform's own record makes a job a marketplace call: anyone who
+// can invoke an app can store its headers. A buyer does not pay for an answer
+// that was cut off, so such a job fails.
+func TestMarketJobIsFoundByItsRecord(t *testing.T) {
+	headers, err := json.Marshal(map[string]string{api.MarketCallHeader: "call-forged", api.MarketSubscriptionHeader: "sub-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("a", api.MaxAsyncInvocationResultBytes+1)
+	for name, tc := range map[string]struct {
+		jobs     *fakeMarketJobs
+		body     string
+		tooLarge bool
+		wantErr  bool
+	}{
+		"ordinary job, long answer": {jobs: &fakeMarketJobs{}, body: long},
+		"paid job":                  {jobs: &fakeMarketJobs{calls: map[string]string{"inv-1": "call-1"}}, body: "{}"},
+		"paid job, long answer":     {jobs: &fakeMarketJobs{calls: map[string]string{"inv-1": "call-1"}}, body: long, tooLarge: true, wantErr: true},
+		"store is down":             {jobs: &fakeMarketJobs{err: errors.New("database down")}, body: "{}", wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			a := &synthAdapter{marketJobs: tc.jobs, forward: func(gateway.Target) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					got = ""
+					if _, paid := gateway.MarketJobMeters(r); paid {
+						got = r.Header.Get(api.MarketCallHeader)
+					}
+					_, _ = w.Write([]byte(tc.body))
+				})
+			}}
+			inv := state.Invocation{ID: "inv-1", AppID: "app-1", Source: state.InvocationAsyncInvoke, Headers: headers}
+			_, _, _, err := a.forwardInvocationWithStatusAndBody(t.Context(), gateway.Target{InstanceID: "i", NodeID: "n"}, inv, state.InvocationVersion{}, true)
+			if (err != nil) != tc.wantErr || errors.Is(err, gateway.ErrInvocationResultTooLarge) != tc.tooLarge {
+				t.Fatalf("err = %v", err)
+			}
+			if want := tc.jobs.calls["inv-1"]; got != want {
+				t.Fatalf("delivered for call %q, want %q", got, want)
+			}
+		})
 	}
 }

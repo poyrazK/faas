@@ -268,8 +268,11 @@ func TestAdoptAgentEgressFailsTheRestartPassFast(t *testing.T) {
 	if err := m.adoptAgentEgress(t.Context(), second, "10.78.8.3"); err == nil || !strings.Contains(err.Error(), "earlier adoption") {
 		t.Fatalf("second adoption after a gateway failure: %v", err)
 	}
-	if got := proxy.log(); len(got) != 1 {
-		t.Fatalf("proxy calls = %v; want only the first", got)
+	// The first's address is released in the background: that DELETE may or may
+	// not be logged yet.
+	registers := slices.DeleteFunc(proxy.log(), func(call string) bool { return !strings.HasPrefix(call, "PUT ") })
+	if len(registers) != 1 {
+		t.Fatalf("registrations = %v; want only the first", registers)
 	}
 
 	t.Run("budget spent", func(t *testing.T) {

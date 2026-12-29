@@ -22,6 +22,7 @@ import (
 type fakeTokens struct {
 	created agentstore.NewConversationToken
 	revoked bool
+	files   bool
 	err     error
 }
 
@@ -38,7 +39,7 @@ func (f *fakeTokens) ConversationTokenByHash(_ context.Context, hash []byte) (ag
 		return agentstore.ConversationToken{}, agentstore.ErrTokenInvalid
 	}
 	return agentstore.ConversationToken{ID: "t", AccountID: "a", ConversationID: conversationID, Origins: []string{"https://app.example.com"},
-		MessagesLeft: 3, ExpiresAt: time.Now().Add(time.Hour)}, nil
+		MessagesLeft: 3, Files: f.files, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
 func (f *fakeTokens) RevokeConversationTokens(context.Context, string, string) error {

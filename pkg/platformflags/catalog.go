@@ -60,9 +60,25 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentRunFanout lets agent runs fan out into several candidates
+	// (ADR-20261224162000). Off until every agentd and outboundd runs a
+	// release that scores them and holds their shared budget.
+	AgentRunFanout = "agent_run_fanout"
+	// AgentMemory lets agent versions remember facts between runs
+	// (ADR-20261224201500). Off until every agentd and outboundd runs a
+	// release that recalls and extracts them.
+	AgentMemory = "agent_memory"
+	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
+	// model call and runs go back to one (ADR-20261224211500). Off until every
+	// agentd, schedd, vmmd and agent guest runs a release that takes them.
+	AgentRunCheckpoints = "agent_run_checkpoints"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
+	// AgentConversationFiles lets users send files in conversations
+	// (ADR-20261224213000 amendment 6). Off until every agentd, schedd, vmmd
+	// and agent guest runs a release that takes them.
+	AgentConversationFiles = "agent_conversation_files"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -103,6 +119,15 @@ const (
 	// AgentMissionChannel lists and runs the mission channel tools
 	// (ADR-20261218143724 §4) for the accounts it releases.
 	AgentMissionChannel = "agent_mission_channel"
+	// AgentMissionTasks lets a mission start without a hosted agent and
+	// gives it participants and tasks (ADR-20261225073835 slices 1 and 2).
+	AgentMissionTasks = "agent_mission_tasks"
+	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
+	// (ADR-20261225073835 slice 3).
+	AgentMissionWorkers = "agent_mission_workers"
+	// AgentMissionModelStop lets the AI gateway refuse model calls of a
+	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
+	AgentMissionModelStop = "agent_mission_model_stop"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -194,6 +219,10 @@ const (
 	// scheduled digests and threshold alerts (ADR-20261122190000). It
 	// needs ProductAnalytics as well.
 	SavedInsights = "saved_insights"
+
+	// FunnelDeploymentComparison releases before-and-after funnels around an
+	// ordinary deploy (ADR-20261225220000). It needs SavedInsights as well.
+	FunnelDeploymentComparison = "funnel_deployment_comparison"
 
 	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
 	// and its route activity, and serves which routes the app's peaks come
@@ -352,12 +381,50 @@ var catalog = []Spec{
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
+		Key:   AgentRunFanout,
+		Label: "Agent run fan-out",
+		Description: "Let agent versions and runs declare fanout: several candidate runs of one task, scored by checks, a test command or a judge, of which " +
+			"the best one's outputs are delivered. Turn it on only after every agentd and outboundd runs a release with it: an older agentd never ends such a " +
+			"run. While it is off, the fan-out a version declares is ignored and its runs run once. A test command also needs agent_run_workspaces.",
+		Consumers: []string{"apid", "schedd"},
+		ADR:       "ADR-20261224162000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentMemory,
+		Label: "Agent memory",
+		Description: "Let agent versions remember facts between runs, and show the owner what they remember. Turn it on only after every agentd " +
+			"runs a release with agent memory, and outboundd has FAAS_OUTBOUND_AGENT_MEMORY=1: otherwise nothing is remembered.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224201500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunCheckpoints,
+		Label: "Rewind agent runs",
+		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with run checkpoints, and agentd has FAAS_AGENTD_RUN_CHECKPOINTS=1: otherwise no checkpoint is kept.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224211500",
+		Parent:    AgentRunWorkspaces,
+	},
+	{
 		Key:   AgentConversationTurns,
 		Label: "Conversations with hosted agents",
 		Description: "Start conversations with hosted agents and send them messages. Turn it on only after every agentd runs a release that saves " +
 			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224213000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentConversationFiles,
+		Label: "Files in conversations with hosted agents",
+		Description: "Send files in conversations. Turn it on only after every agentd, schedd, vmmd and agent guest runs a release that takes them: " +
+			"an older one refuses the turn or leaves the files out. Files that were sent can always be read.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
+		Parent:    AgentConversationTurns,
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
@@ -700,6 +767,36 @@ var catalog = []Spec{
 		Parent:      "agents",
 	},
 	{
+		Key:         AgentMissionTasks,
+		Label:       "Agent mission tasks",
+		Description: "Start a mission from the API or CLI without a hosted agent, add people, API keys and hosted apps to it, and give them numbered tasks to claim, discuss and settle (gregale agent mission start, join, invite, task). People in the mission's organization read it; an agent's key sees only missions it was added to. Agents report the cost of work outside Gregale, which counts toward the budget and is never billed. Needs agent_missions too. Off, the routes do not exist and missions are read per account; stored tasks are kept with their mission, and its cancel still ends them.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionWorkers,
+		Label:       "Hosted agents as mission workers",
+		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionModelStop,
+		Label:       "Missions stop model calls",
+		Description: "Let the AI gateway refuse a mission's model calls once the mission reached its budget (mission_budget_reached) or ended (mission_closed): calls tagged mission=<id>, and calls of hosted runs that work for the mission. A stopped run's task goes back to the queue without using an attempt. The gateway lets calls through when it cannot read the mission. It applies to every mission the account has, whatever agent_missions says for it now. Off, model calls are counted toward the budget but not stopped.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"outboundd"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
 		Key:         AgentDirectory,
 		Label:       "Agent directory",
 		Description: "Let hosted agent threads find other agents in their account and organization by the card each declares under agent.card in gregale.yaml (gregale_find_agent, GET /v1/agent-directory), and hand work to one of an agent's skills, with the handoff's context checked against the skill's input schema. Needs the agents capability too. Off, gregale_find_agent answers that the directory is unavailable, handoffs refuse a skill, and the routes do not exist; cards are still stored with deployments.",
@@ -918,6 +1015,17 @@ var catalog = []Spec{
 		RetireBy:     "2027-06-30",
 		// Beta (ADR-20261210122852): on for every account until an operator writes it.
 		Default: Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:   FunnelDeploymentComparison,
+		Label: "Funnel comparison around a deploy",
+		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
+			"Off, those routes refuse; comparisons that were already saved stay readable.",
+		ADR:        "ADR-20261225220000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     "saved_insights",
 	},
 	{
 		Key:        SavedInsights,

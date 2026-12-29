@@ -26,12 +26,16 @@ type Exec = {
 };
 
 const FORK = 'f0f0f0f0-0000-4000-8000-000000000001';
+const FORK2 = 'f0f0f0f0-0000-4000-8000-000000000002';
 
 class FakeGregale {
   state = 'queued';
   kind = 'ephemeral';
   controls: string[] = [];
   forkReq?: Record<string, unknown>;
+  /** The second fork of a request fails to start. */
+  failFork = false;
+  forksDeleted: string[] = [];
   checkpointReq?: Record<string, unknown>;
   checkpointPolls = 0;
   /** ADR-20261209094558 amendment 1: resume bodies, and agentd's refusal. */
@@ -84,6 +88,11 @@ class FakeGregale {
         this.checkpointPolls++;
         return json(200, { id: 'kp-1', name: 'warm', state: this.checkpointPolls >= 2 ? 'ready' : 'saving' });
       }
+      if (method === 'GET' && path === `/v1/sandboxes/${FORK2}`) return json(200, { ...this.view(), id: FORK2, state: this.failFork ? 'failed' : 'ready' });
+      if (method === 'DELETE' && (path === `/v1/sandboxes/${FORK}` || path === `/v1/sandboxes/${FORK2}`)) {
+        this.forksDeleted.push(path.slice('/v1/sandboxes/'.length));
+        return json(200, { ...this.view(), state: 'closed' });
+      }
       if (method === 'GET' && path === `/v1/sandboxes/${FORK}`) return json(200, { ...this.view(), id: FORK, state: 'ready', kind: 'ephemeral', forked_from: ID });
       if (method === 'POST' && /^\/(pause|resume|fork)$/.test(path.slice(base.length))) {
         const op = path.slice(base.length);
@@ -103,7 +112,7 @@ class FakeGregale {
         }
         else if (op === '/fork') {
           this.forkReq = JSON.parse(text);
-          return json(201, { forks: [{ ...this.view(), id: FORK, state: 'queued', kind: 'ephemeral', forked_from: ID }] });
+          return json(201, { forks: [FORK, FORK2].slice(0, Number(this.forkReq?.count)).map((id) => ({ ...this.view(), id, state: 'queued', kind: 'ephemeral', forked_from: ID })) });
         }
         return json(202, this.view());
       }
@@ -728,6 +737,21 @@ test('a filesystem pause sends its mode, under E2B\'s old name too', async () =>
   await assert.rejects(sbx.pause({ mode: 'disk' as 'full' }), InvalidArgumentError);
 });
 
+// adr: 20261227171500 — E2B's paused retention, in milliseconds.
+test('a paused retention is set at create and changed later', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, kind: 'persistent', lifecycle: { pausedRetentionMs: 7 * 86_400_000 } });
+  assert.equal(fake.created?.paused_retention_s, 604_800);
+  await sbx.setPausedRetention(3_600_000);
+  assert.deepEqual(fake.patched, { paused_retention_s: 3600 });
+  await Sandbox.setPausedRetention(ID, null, opts);
+  assert.deepEqual(fake.patched, { paused_retention_s: 3_153_600_000 }, 'null keeps it until it is killed');
+  await Sandbox.create({ ...opts, kind: 'persistent', lifecycle: { pausedRetentionMs: null } });
+  assert.equal(fake.created?.paused_retention_s, 3_153_600_000, 'at create too');
+  for (const bad of [0, 1500, -1000, Number.NaN]) await assert.rejects(sbx.setPausedRetention(bad), InvalidArgumentError);
+  await assert.rejects(Sandbox.create({ ...opts, lifecycle: { pausedRetentionMs: 0 } }), InvalidArgumentError);
+});
+
 test('a persistent session pauses, resumes on connect and forks', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create({ ...opts, kind: 'persistent', volumeGb: 10, vcpu: 2 });
@@ -745,9 +769,44 @@ test('a persistent session pauses, resumes on connect and forks', async () => {
   assert.deepEqual(fake.controls, ['/pause', '/resume']);
   assert.equal(fake.state, 'ready');
   assert.equal(await back.isRunning(), true);
-  const forks = await back.fork(1, { metadata: { run: 'a' } });
-  assert.deepEqual(fake.forkReq, { count: 1, labels: { run: 'a' } });
+  const forks = await back.fork(1, { name: 'idea', metadata: { run: 'a' } });
+  assert.deepEqual(fake.forkReq, { count: 1, name: 'idea', labels: { run: 'a' } });
   assert.deepEqual(forks.map((f) => f.sandboxId), [FORK]);
+  // One that fails to start closes them all: their names are free for a retry.
+  fake.failFork = true;
+  await assert.rejects(back.fork(2, { name: 'idea' }), /failed/);
+  assert.deepEqual(fake.forksDeleted.sort(), [FORK, FORK2]);
+});
+
+// adr: 20261218140941 amendment 20 — the target's data plane makes the
+// transfer; the source is named with its own token.
+test('transferTo brings a fork\'s changes into its source', async () => {
+  const fake = new FakeGregale();
+  const bodies: Record<string, unknown>[] = [];
+  const fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    if (new URL(String(input)).pathname !== `/v1/sandboxes/${ID}/files:transfer`) return fake.fetch(input, init);
+    bodies.push(JSON.parse(String(init.body)));
+    const answer =
+      bodies.length === 1
+        ? { from: FORK, to: ID, applied: true, changes: [{ op: 'put', path: 'a', version: 'f:1' }], written: 1, deleted: 0, bytes: 3, in_sync: 4, left_out: ['b'] }
+        : { from: FORK, to: ID, applied: false, changes: [], written: 0, deleted: 0, bytes: 0, held_deletes: { side: 'pull', lost: 60, of: 80, paths: ['x'] } };
+    return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const sbx = await Sandbox.create({ ...setup().opts, fetch, kind: 'persistent' });
+  const [fork] = await sbx.fork();
+  const res = await fork!.transferTo(sbx, { dir: '/workspace/app', only: ['a', { path: 'src', version: 'f:2' }], merge: false });
+  assert.deepEqual(bodies[0], {
+    from: { sandbox_id: FORK, token: 'sbx-1', path: 'app' },
+    path: 'app',
+    only: [{ path: 'a' }, { path: 'src', version: 'f:2' }],
+    no_merge: true,
+  });
+  assert.equal(res.applied, true);
+  assert.deepEqual([res.changes[0]?.path, res.leftOut, res.conflicts, res.heldDeletes], ['a', ['b'], [], undefined]);
+  const held = await fork!.transferTo(sbx, { toDir: '/workspace/other', onConflict: 'from', dryRun: true });
+  assert.equal(held.heldDeletes?.lost, 60);
+  assert.deepEqual(bodies[1], { from: { sandbox_id: FORK, token: 'sbx-1', path: '.' }, path: 'other', on_conflict: 'from', dry_run: true });
+  await assert.rejects(fork!.transferTo(sbx, { dir: '/etc' }));
 });
 
 // adr: 20261122132055 §1 — an answer whose call resumed the session carries

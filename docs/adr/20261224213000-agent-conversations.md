@@ -51,7 +51,9 @@ for **30 days** after the last message; callers are backends **and browsers**.
 9. **Deleting removes the content.** A deleted conversation is gone from the API at
    once. agentd then removes its messages and, from its runs, the prompts, inputs,
    outputs, output files, logs and timelines. The runs stay as rows with their usage,
-   because bills refer to them. Expiry does the same.
+   because bills refer to them. Expiry does the same. What an agent with memory
+   learned in it goes with a deleted conversation, not with an expired one
+   (ADR-20261224201500 §8).
 10. **Browsers get a token for one conversation**: random, stored as a hash, limited in
     time, in messages and to named web origins. It reads, sends, streams and stops under
     `/v1/agent-chat`, and does nothing else. A backend creates the conversation and the
@@ -92,8 +94,9 @@ it on only once every agentd runs a release that saves replies: an older one end
 turn with an empty reply and keeps no workspace. Reading, stopping and deleting work
 whatever the flag says. The routes stay out of the OpenAPI spec and the SDKs, as the
 rest of `/v1/agents` does. Workspaces also need `FAAS_AGENTD_RUN_WORKSPACES=1`; without
-it conversations work from the transcript alone. Do not turn it off while conversations
-hold kept workspaces: their next turn would fail with `workspace_unavailable`.
+it conversations work from the transcript alone. Turning it off again costs every
+conversation with a kept workspace one turn, which fails with `workspace_unavailable`
+(amendment 3).
 
 ## Not decided here
 
@@ -137,3 +140,110 @@ saving took 0.7–0.8 s together. So the VM per turn stays, and the waits around
 
 With both, the same test took 1.5–1.7 s for a Claude Code turn and 0.6–0.7 s for the script
 (medians of three runs), about 20 ms of either outside the VM.
+
+## Amendment 2 (2026-12-26): a stop takes effect at once
+
+On production (rc.423) a stopped turn's VM ran for another 10 s: agentd read a requested
+cancel only when it renewed the run's lease, every third of its 30 s. The user waited, and
+the harness could go on calling its model.
+
+Asking a started run to cancel now sends `agent_run_cancel_requested` with the run's id, in
+the transaction that records the request. The agentd that drives the run renews its lease
+at once, sees the request and stops the run, also while it still prepares the run's
+checkout. The renewal stays the fallback, for a lost notification and for an apid that does
+not send it yet. It applies to every agent run, not only to turns.
+
+## Amendment 3 (2026-12-26): files kept in production
+
+`faas_agentd_run_workspaces` is on, so a conversation's files carry over between turns.
+Two rules keep a kept workspace from ending a conversation:
+
+- **A workspace that a turn could not start from is not used again.** The transcript is
+  the truth and the workspace a cache, but the next turn continued the same workspace, so
+  one that cannot be restored failed every later turn. Now that turn fails, with
+  `workspace` or `workspace_unavailable`, and the next one starts from the transcript
+  without the files. A missing object cannot be told from a lost machine, so there it
+  takes two turns lost before their VMs booted.
+- **A run returns only the output files it wrote or changed.** A restored workspace holds
+  the earlier turns' `output/`, which counted against each turn's file and byte limits: a
+  conversation that wrote files ended up failing every turn with `output_limit`. Files the
+  run left as they were stay in the workspace, and are neither returned nor counted. This
+  holds for every run that continues another (ADR-20261223080000).
+
+## Amendment 4 (2026-12-26): commands and a chat page
+
+- `gregale agent conversation` covers every backend route. `start` and `send` wait for
+  the reply. A message refused or cancelled while it waited has no reply and no event of
+  its own, so a client reads it again when the state changes. The routes stay out of the
+  OpenAPI spec and the SDKs.
+- The unlisted starter `agent-chat-node` is a chat page on a browser token. Its server
+  starts the conversation as untrusted and keeps its ID in a cookie signed for the
+  visitor, so it needs no database. Its client is one file without page code.
+
+## Amendment 5 (2026-12-27): approvals, activity and questions
+
+A turn looked the same whether the agent worked, waited for its owner or needed an answer.
+
+- **Activity.** The gateway already reads the model's stream for the draft (§11). It now
+  also keeps the name of the tool the model asked for last, which covers a harness's own
+  tools as well as the gateway's. Arguments are never kept there. The name is dropped when
+  the model says something, or when the next model call starts. The model writes the name,
+  so one that is not a plain tool name is shown as `tool`. The stream's `activity` event
+  adds a kind; a browser token gets the kind only.
+- **Approvals.** The owner's stream sends the calls that wait (ADR-20261027090016
+  amendment 2) as an `approvals` event, and the state says `waiting_for: approval`. They
+  are decided with the run's route. A browser token sees that the turn waits, not for
+  what, and can decide nothing: the visitor is the outsider the approval guards against.
+- **Questions.** `gregale_ask_user` is the gateway's own tool, listed only for a
+  conversation's turn; it is in no policy and spends no tool calls. It does not wait: it
+  saves the question and tells the agent to end its turn, and the user's next message is
+  the answer. A tool that waited would keep a VM and a run slot for an answer that may
+  come tomorrow, and would end with the run's timeout. The question is kept on the draft's
+  row and moves to the reply when the turn succeeds; the transcript includes it.
+  A customer of a sold agent (ADR-20261222164500) sees it with the reply. A harness
+  without tools writes `question` in `result.json`, which wins. This is separate from
+  `gregale_ask_human` (ADR-20261214104700), which asks the agent's owner, not the user.
+
+## Amendment 6 (2026-12-28): files and a budget per conversation
+
+Users could only send text, could not get the files an agent made, and nothing limited
+what one conversation costs in the end.
+
+- **Sending files.** A file is uploaded by itself, as the raw body of
+  `POST …/files?name=`, and a message then names it by ID. apid records the file before it
+  stores the contents under `agents/conversation-files/<account>/<id>`. A message takes a
+  file once, within an hour. Until then a conversation holds at most 10 files of 20 MiB
+  together, and a page uploads at most 20 a minute, so that one visitor cannot fill the
+  account's storage. A conversation starts without files: they are uploaded to
+  one that exists.
+- **What a turn gets.** Every turn gets the files at `/input/files/<seq>/<name>`: its own
+  message's, then the newest earlier ones that fit 10 MiB together, at most 40. The prompt
+  names their paths. They travel in the run's start frame, with an allowance beside the
+  2 MiB of other inputs, because the VM's one input drive already holds the workspace the
+  turn continues. agentd checks each digest. A file of the message itself that is gone or
+  changed fails the turn with `files_unavailable`; an earlier one is left out, so that it
+  cannot fail every later turn.
+- **Trust.** What a file says is untrusted. A turn whose message has files starts tainted
+  (ADR-20261027090016), and so does every later one.
+- **Files from the agent.** A reply lists its run's output files. Both kinds are read at
+  `…/messages/{seq}/files/{name}`, always as an attachment.
+- **Pages.** A browser token sends and reads files only when it was made with `files`. It
+  gets a reply's files only when the turn succeeded.
+- **Cleanup.** The rows have no foreign keys: agentd deletes the object first and the row
+  after it, when the conversation is gone, when no message took the file, or when its
+  upload never ended.
+- **Budget.** `ai_budget_millicents` limits what the model calls of all turns cost
+  together. A turn gets what is left as its own cap, if that is lower, and ends with
+  `budget_exhausted` there. The budget counts as spent once a call does not fit what is
+  left: a refused call costs nothing, so counting only the cost would start a VM for every
+  later message, to fail the same way. A spent budget refuses new messages, and fails one that waits
+  with `conversation_budget_reached`. The owner can raise it, or remove it with 0. The
+  limit covers the turns' model calls, not their compute, and a call that is under way may
+  pass it as it may pass a run's cap.
+- **Customers of a sold agent** (ADR-20261222164500) send files through their own path;
+  their conversations refuse these, and a budget too: the customer pays for each message.
+
+The limits are `AgentConversationMessageFilesMax` and those after it in
+`pkg/api/limits.go`. `agent_conversation_files` switches sending on. The start message is
+now larger than gRPC's default of 4 MiB, and an older guest refuses the files, so turn it
+on only when every agentd, schedd, vmmd and agent guest runs this release.
