@@ -2401,6 +2401,7 @@ export type { ManagedRealtimeStatusQuery } from './ManagedRealtimeStatusQuery.js
 export type { ManagedRealtimeVersionPath } from './ManagedRealtimeVersionPath.js';
 export type { ManagedServiceProbeSpec } from './ManagedServiceProbeSpec.js';
 export type { MemberListResponse } from './MemberListResponse.js';
+export type { MigrationCheck } from './MigrationCheck.js';
 export type { MigrationCutover } from './MigrationCutover.js';
 export type { MigrationCutoverActionRequest } from './MigrationCutoverActionRequest.js';
 export type { MigrationCutoverList } from './MigrationCutoverList.js';
@@ -2409,6 +2410,7 @@ export type { MigrationDNSRecord } from './MigrationDNSRecord.js';
 export type { MigrationDatabaseSwitch } from './MigrationDatabaseSwitch.js';
 export type { MigrationDatabaseSwitchList } from './MigrationDatabaseSwitchList.js';
 export type { MigrationDependencyChecks } from './MigrationDependencyChecks.js';
+export type { MigrationRisk } from './MigrationRisk.js';
 export type { MigrationServiceConnectionCheck } from './MigrationServiceConnectionCheck.js';
 export type { MigrationVerification } from './MigrationVerification.js';
 export type { MigrationVerificationCheck } from './MigrationVerificationCheck.js';

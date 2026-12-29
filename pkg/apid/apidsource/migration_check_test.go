@@ -43,7 +43,12 @@ func TestEnqueueChecksMigrations(t *testing.T) {
 	source := map[string]string{"migrations/1.sql": "CREATE TABLE users (email text);"}
 	deploy := func(change func(*EnqueueParams)) (state.MigrationCheckRecord, error) {
 		t.Helper()
-		p := EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: stageMigrations(t, source), SourceBytes: 1,
+		path := stageMigrations(t, source)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: path, SourceBytes: info.Size(),
 			LogSpool: t.TempDir(), Log: quietLogger(), ReleaseCommand: []string{"migrate"}}
 		if change != nil {
 			change(&p)

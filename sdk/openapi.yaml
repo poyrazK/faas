@@ -66002,6 +66002,10 @@ components:
           description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -68876,6 +68880,10 @@ components:
         old_tab_protection:
           description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
           type: [boolean, "null"]
+        migration_check:
+          description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -69938,6 +69946,10 @@ components:
           description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -71640,6 +71652,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "One-use operator override to allow this deployment to cut over while queued MCP tasks still need handler versions it does not provide."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
@@ -84666,6 +84681,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted handler versions."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
