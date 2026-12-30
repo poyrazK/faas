@@ -857,6 +857,9 @@ and tool names. `untrusted_samples` is true when one of the runs read outside co
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
 
+An explanation that fails with `model_unavailable` got only errors from the model
+provider: check your integration's key and its credit.
+
 ### Test the suggested prompt
 
 `gregale agent failure fix create <agent> <group> --wait`, or `POST
