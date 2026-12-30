@@ -103,3 +103,13 @@ The long-context tiers and the one-hour cache-write rule of #6826 applied to the
   - Bounds live in `pkg/api/limits.go`: thresholds 1,000 to 2,000,000 input tokens, percentages 100 to 1,000.
 - **Consequences:** price lists are immutable versions, so a list set before this keeps billing as before; `gregale ai catalog` and `gregale ai prices` show and set the new fields.
 
+
+## Amendment 4 (2026-12-30): long Haiku 5.5 prompts and large bodies
+
+A cost measurement on production found two faults. The catalog priced Claude Haiku 5.5 flat, but Anthropic charges five times as much above 100,000 prompt tokens, so reports and caps counted a fifth of such calls. And a JSON body above 4 MiB, such as a PDF of about 3 MB, was refused under a cost cap as `outbound_ai_model_unpriced`, because the gateway never read its model.
+
+- **Decision:**
+  - `claude-haiku-5-5` gets a long-context tier: above 100,000 input tokens, 500% for input and output. An integration's own price list still wins.
+  - A JSON body too large to buffer has its first 64 KiB read for a top-level `model`, as uploads already have. The call is then reserved and priced by that model. Its bill comes from the answer, as before.
+  - When the start names no model, a call under a cost cap gets `413 outbound_ai_request_too_large`, which says to put `model` first.
+- **Consequences:** spend reported from now on is higher for these calls, and caps are reached sooner. Past days keep the lower figure. Apps with guardrails that restrict calls, content policies and Bedrock keep the 4 MiB limit. The gateway does not hold larger bodies in memory.
