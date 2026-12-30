@@ -7,7 +7,7 @@ An E2B-compatible client for Gregale sandbox sessions. Code written against the 
 ```ts
 import { Sandbox } from '@gregale/sandbox-e2b';
 
-const sbx = await Sandbox.create({ timeoutMs: 300_000, ports: [3000] }); // GREGALE_API_KEY
+const sbx = await Sandbox.create({ timeoutMs: 300_000, ports: [3000] }); // GREGALE_API_KEY; ports need a paid plan
 await sbx.files.write('app/index.js', 'console.log("hi")');
 const { stdout } = await sbx.commands.run('node app/index.js');
 const server = await sbx.commands.run('npx serve -l 3000', { background: true });
@@ -39,4 +39,4 @@ await sbx.kill();
 - `Template()` writes an image in code: `Sandbox.create(Template().fromPythonImage('3.13').aptInstall('ffmpeg'))` builds it the first time and reuses it after that. `Template.build(template, name)`, `list`, `exists` and `delete` manage templates. Building needs a key with `deploy:write`.
 - Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
 
-Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `folders` ([share a folder between sessions](https://gregale.dev/docs/sandbox-folders)), `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `folders` ([share a folder between sessions](https://github.com/poyrazK/faas/blob/main/docs/sandbox-folders.md)), `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

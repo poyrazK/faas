@@ -86,7 +86,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			}
 			dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			c, err := p.Dial(dialCtx, rec.Egress, dst)
+			c, err := p.dialDirect(dialCtx, reg, rec.Egress, dst)
 			if err != nil {
 				outcome.Store(OutcomeUpstream)
 			} else {
@@ -97,7 +97,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		},
 	}
 	defer transport.CloseIdleConnections()
-	forward := p.forwardTransport(p.egress4For(reg), reg.Upstream)
+	forward := p.forwardTransport(reg)
 	defer forward.CloseIdleConnections()
 
 	var swaps, forwarded, refused atomic.Int64
