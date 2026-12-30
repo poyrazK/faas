@@ -1972,6 +1972,7 @@ type AgentPublicPage struct {
 	SignupsPerDay int32
 	AuthApp       pgtype.Text
 	UpdatedAt     pgtype.Timestamptz
+	ShowRatings   bool
 }
 
 type AgentQueueCall struct {
@@ -23512,6 +23513,7 @@ type SandboxJobPullRequestTrigger struct {
 	Changes          []byte
 	MergeResult      bool
 	SkipFailureEmail bool
+	AllowSecrets     bool
 }
 
 type SandboxJobSecret struct {

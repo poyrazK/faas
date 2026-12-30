@@ -76,6 +76,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobTriggerSecrets lets triggers with allow_secrets give a definition's
+	// secrets to runs on named branches (ADR-20261223224611 amendment 12).
+	JobTriggerSecrets bool
 	// JobSchedulesAllowed reports whether the account may still use sandbox
 	// jobs when a schedule is due. Nil allows every account.
 	JobSchedulesAllowed func(state.Account) bool
