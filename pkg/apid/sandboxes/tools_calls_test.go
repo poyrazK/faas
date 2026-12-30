@@ -525,4 +525,19 @@ func TestAppendRunOutput(t *testing.T) {
 	if !run.Overflow {
 		t.Fatal("dropped stdout was not an overflow")
 	}
+	// The guest keeps the last SandboxToolOutputMaxBytes of stdout, so a
+	// result one byte longer, read as it is written, is an overflow too.
+	run = agentstore.SandboxToolRun{}
+	for range api.SandboxToolOutputMaxBytes / len(full) {
+		sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: full, StdoutOffset: run.StdoutOffset + int64(len(full))})
+	}
+	rest := full[:api.SandboxToolOutputMaxBytes-len(run.Stdout)]
+	sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: rest, StdoutOffset: run.StdoutOffset + int64(len(rest))})
+	if run.Overflow || len(run.Stdout) != api.SandboxToolOutputMaxBytes {
+		t.Fatalf("a result of the largest size: overflow %v len %d", run.Overflow, len(run.Stdout))
+	}
+	sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: []byte("x"), StdoutOffset: run.StdoutOffset + 1})
+	if !run.Overflow {
+		t.Fatal("a result one byte too long was not an overflow")
+	}
 }

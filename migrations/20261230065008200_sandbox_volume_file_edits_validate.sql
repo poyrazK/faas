@@ -1,6 +1,6 @@
--- filename: 20261229140459601_sandbox_volume_file_edits_validate.sql
+-- filename: 20261230065008200_sandbox_volume_file_edits_validate.sql
 -- migration-compat: expand
--- ADR-20261228053000 amendment 1: validates the checks of 20261229140459501.
+-- ADR-20261228053000 amendment 1: validates the checks of 20261230065008100.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

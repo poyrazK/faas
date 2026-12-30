@@ -32,7 +32,7 @@ func (s *server) stageSafeProjectAdditions(ctx context.Context, account state.Ac
 	}
 	selected, err := serviceadditions.Stage(ctx, store, account.ID, tracker.Receipt.AttemptID, projectID, safe, apps)
 	if err != nil {
-		return nil, serviceadditions.ReservationProblem(err, account.Plan)
+		return nil, account.NamePlanOwner(serviceadditions.ReservationProblem(err, account.Plan))
 	}
 	serviceadditions.AuditReservations(ctx, s.audit, account.ID, tracker.Receipt.AttemptID, projectID, safe)
 	return selected, nil

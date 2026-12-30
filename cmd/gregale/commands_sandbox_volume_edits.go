@@ -1,6 +1,6 @@
 package main
 
-// `gregale sandbox volume file delete|move|mkdir` and `gregale sandbox volume
+// `gregale sandbox volume file delete|move`, `directory create` and `gregale sandbox volume
 // diff` (ADR-20261228053000 amendment 1): a volume's files changed without a
 // session, and two of its stored versions compared.
 

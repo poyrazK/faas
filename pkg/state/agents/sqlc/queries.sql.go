@@ -6734,16 +6734,17 @@ func (q *Queries) CancelAgentMissionHandoffs(ctx context.Context, db DBTX, arg C
 
 const cancelBrowserRunBatch = `-- name: CancelBrowserRunBatch :execrows
 UPDATE sandbox_browser_run_batches SET next_at = NULL, cancelled_at = COALESCE(cancelled_at, now())
- WHERE account_id = $1::text::uuid AND id = $2::text::uuid
+ WHERE account_id = $1::text::uuid AND kind = $2::text AND id = $3::text::uuid
 `
 
 type CancelBrowserRunBatchParams struct {
 	AccountID string
+	Kind      string
 	BatchID   string
 }
 
 func (q *Queries) CancelBrowserRunBatch(ctx context.Context, db DBTX, arg CancelBrowserRunBatchParams) (int64, error) {
-	result, err := db.Exec(ctx, cancelBrowserRunBatch, arg.AccountID, arg.BatchID)
+	result, err := db.Exec(ctx, cancelBrowserRunBatch, arg.AccountID, arg.Kind, arg.BatchID)
 	if err != nil {
 		return 0, err
 	}
@@ -8206,30 +8207,40 @@ func (q *Queries) ClaimAgentTraceDestinations(ctx context.Context, db DBTX, arg 
 const claimBrowserRunBatch = `-- name: ClaimBrowserRunBatch :one
 WITH due AS (
  SELECT id FROM sandbox_browser_run_batches
- WHERE next_at <= now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+ WHERE next_at <= now() AND (kind = ANY($2::text[]) OR created_at < now() - make_interval(secs => $3::integer))
+ ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE sandbox_browser_run_batches b SET next_at = now() + make_interval(secs => $1::integer)
  FROM due WHERE b.id = due.id
-RETURNING b.id::text AS id, b.account_id::text AS account_id, b.request, COALESCE(b.key_account_id::text, '')::text AS key_account_id,
+RETURNING b.id::text AS id, b.account_id::text AS account_id, b.kind, b.request, COALESCE(b.key_account_id::text, '')::text AS key_account_id,
   COALESCE(b.key_id::text, '')::text AS key_id, EXTRACT(EPOCH FROM now() - b.created_at)::bigint AS age_seconds
 `
+
+type ClaimBrowserRunBatchParams struct {
+	ClaimSeconds   int32
+	Kinds          []string
+	WaitMaxSeconds int32
+}
 
 type ClaimBrowserRunBatchRow struct {
 	ID           string
 	AccountID    string
+	Kind         string
 	Request      []byte
 	KeyAccountID string
 	KeyID        string
 	AgeSeconds   int64
 }
 
-// Leases the batch with items waiting that was looked at longest ago.
-func (q *Queries) ClaimBrowserRunBatch(ctx context.Context, db DBTX, claimSeconds int32) (ClaimBrowserRunBatchRow, error) {
-	row := db.QueryRow(ctx, claimBrowserRunBatch, claimSeconds)
+// Leases the batch with items waiting that was looked at longest ago. One of a
+// kind that is switched off is leased only once its wait is over.
+func (q *Queries) ClaimBrowserRunBatch(ctx context.Context, db DBTX, arg ClaimBrowserRunBatchParams) (ClaimBrowserRunBatchRow, error) {
+	row := db.QueryRow(ctx, claimBrowserRunBatch, arg.ClaimSeconds, arg.Kinds, arg.WaitMaxSeconds)
 	var i ClaimBrowserRunBatchRow
 	err := row.Scan(
 		&i.ID,
 		&i.AccountID,
+		&i.Kind,
 		&i.Request,
 		&i.KeyAccountID,
 		&i.KeyID,
@@ -8241,21 +8252,28 @@ func (q *Queries) ClaimBrowserRunBatch(ctx context.Context, db DBTX, claimSecond
 const claimBrowserRunSchedule = `-- name: ClaimBrowserRunSchedule :one
 WITH due AS (
  SELECT account_id, name FROM sandbox_browser_run_schedules
- WHERE try_at <= now() ORDER BY try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+ WHERE try_at <= now() AND kind = ANY($2::text[]) ORDER BY try_at LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE sandbox_browser_run_schedules s SET try_at = now() + make_interval(secs => $1::integer)
  FROM due WHERE s.account_id = due.account_id AND s.name = due.name
-RETURNING s.account_id::text AS account_id, s.name, s.cron, s.timezone, s.last_error, s.next_at,
+RETURNING s.account_id::text AS account_id, s.name, s.kind, s.cron, s.timezone, s.last_error, s.request, s.next_at,
   COALESCE(s.key_account_id::text, '')::text AS key_account_id, COALESCE(s.key_id::text, '')::text AS key_id,
   EXTRACT(EPOCH FROM now() - s.next_at)::bigint AS late_seconds
 `
 
+type ClaimBrowserRunScheduleParams struct {
+	ClaimSeconds int32
+	Kinds        []string
+}
+
 type ClaimBrowserRunScheduleRow struct {
 	AccountID    string
 	Name         string
+	Kind         string
 	Cron         string
 	Timezone     string
 	LastError    string
+	Request      []byte
 	NextAt       pgtype.Timestamptz
 	KeyAccountID string
 	KeyID        string
@@ -8264,15 +8282,17 @@ type ClaimBrowserRunScheduleRow struct {
 
 // Leases the slot that has waited longest. The slot moves only when its batch
 // is recorded or it is skipped, so a worker that dies loses nothing.
-func (q *Queries) ClaimBrowserRunSchedule(ctx context.Context, db DBTX, claimSeconds int32) (ClaimBrowserRunScheduleRow, error) {
-	row := db.QueryRow(ctx, claimBrowserRunSchedule, claimSeconds)
+func (q *Queries) ClaimBrowserRunSchedule(ctx context.Context, db DBTX, arg ClaimBrowserRunScheduleParams) (ClaimBrowserRunScheduleRow, error) {
+	row := db.QueryRow(ctx, claimBrowserRunSchedule, arg.ClaimSeconds, arg.Kinds)
 	var i ClaimBrowserRunScheduleRow
 	err := row.Scan(
 		&i.AccountID,
 		&i.Name,
+		&i.Kind,
 		&i.Cron,
 		&i.Timezone,
 		&i.LastError,
+		&i.Request,
 		&i.NextAt,
 		&i.KeyAccountID,
 		&i.KeyID,
@@ -8740,7 +8760,8 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
   coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
   r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
-  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason, coalesce(r.files_mode, '')::text AS files_mode
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason, coalesce(r.files_mode, '')::text AS files_mode,
+  r.input_files
 `
 
 type ClaimSandboxDesktopRunRow struct {
@@ -8767,6 +8788,7 @@ type ClaimSandboxDesktopRunRow struct {
 	ReplayStopStep   int32
 	ReplayStopReason string
 	FilesMode        string
+	InputFiles       []byte
 }
 
 // outboundd's worker claims the run that has waited longest for the model:
@@ -8799,6 +8821,7 @@ func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec 
 		&i.ReplayStopStep,
 		&i.ReplayStopReason,
 		&i.FilesMode,
+		&i.InputFiles,
 	)
 	return i, err
 }
@@ -10852,6 +10875,7 @@ const countBrowserRunSchedules = `-- name: CountBrowserRunSchedules :one
 SELECT count(*)::integer FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid
 `
 
+// Of both kinds: they share the plan's cap.
 func (q *Queries) CountBrowserRunSchedules(ctx context.Context, db DBTX, accountID string) (int32, error) {
 	row := db.QueryRow(ctx, countBrowserRunSchedules, accountID)
 	var column_1 int32
@@ -11607,10 +11631,17 @@ func (q *Queries) CountSandboxVolumeUploads(ctx context.Context, db DBTX, volume
 const countWaitingBrowserRunItems = `-- name: CountWaitingBrowserRunItems :one
 SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
  WHERE b.account_id = $1::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting'
+   AND b.kind = ANY($2::text[])
 `
 
-func (q *Queries) CountWaitingBrowserRunItems(ctx context.Context, db DBTX, accountID string) (int32, error) {
-	row := db.QueryRow(ctx, countWaitingBrowserRunItems, accountID)
+type CountWaitingBrowserRunItemsParams struct {
+	AccountID string
+	Kinds     []string
+}
+
+// Of the kinds that are switched on: another's items start nothing.
+func (q *Queries) CountWaitingBrowserRunItems(ctx context.Context, db DBTX, arg CountWaitingBrowserRunItemsParams) (int32, error) {
+	row := db.QueryRow(ctx, countWaitingBrowserRunItems, arg.AccountID, arg.Kinds)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -12583,16 +12614,18 @@ func (q *Queries) DeleteAgentTraceExports(ctx context.Context, db DBTX, arg Dele
 }
 
 const deleteBrowserRunSchedule = `-- name: DeleteBrowserRunSchedule :execrows
-DELETE FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid AND name = $2::text
+DELETE FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid AND kind = $2::text
+ AND name = $3::text
 `
 
 type DeleteBrowserRunScheduleParams struct {
 	AccountID string
+	Kind      string
 	Name      string
 }
 
 func (q *Queries) DeleteBrowserRunSchedule(ctx context.Context, db DBTX, arg DeleteBrowserRunScheduleParams) (int64, error) {
-	result, err := db.Exec(ctx, deleteBrowserRunSchedule, arg.AccountID, arg.Name)
+	result, err := db.Exec(ctx, deleteBrowserRunSchedule, arg.AccountID, arg.Kind, arg.Name)
 	if err != nil {
 		return 0, err
 	}
@@ -23072,14 +23105,15 @@ func (q *Queries) InsertAgentWebhookReceipt(ctx context.Context, db DBTX, arg In
 }
 
 const insertBrowserRunBatch = `-- name: InsertBrowserRunBatch :one
-INSERT INTO sandbox_browser_run_batches (account_id, request, key_account_id, key_id)
-VALUES ($1::text::uuid, $2::jsonb, NULLIF($3::text, '')::uuid,
-  NULLIF($4::text, '')::uuid)
+INSERT INTO sandbox_browser_run_batches (account_id, kind, request, key_account_id, key_id)
+VALUES ($1::text::uuid, $2::text, $3::jsonb, NULLIF($4::text, '')::uuid,
+  NULLIF($5::text, '')::uuid)
 RETURNING id::text AS id
 `
 
 type InsertBrowserRunBatchParams struct {
 	AccountID    string
+	Kind         string
 	Request      []byte
 	KeyAccountID string
 	KeyID        string
@@ -23088,6 +23122,7 @@ type InsertBrowserRunBatchParams struct {
 func (q *Queries) InsertBrowserRunBatch(ctx context.Context, db DBTX, arg InsertBrowserRunBatchParams) (string, error) {
 	row := db.QueryRow(ctx, insertBrowserRunBatch,
 		arg.AccountID,
+		arg.Kind,
 		arg.Request,
 		arg.KeyAccountID,
 		arg.KeyID,
@@ -23114,8 +23149,8 @@ func (q *Queries) InsertBrowserRunBatchItems(ctx context.Context, db DBTX, arg I
 }
 
 const insertBrowserRunBatchOfSchedule = `-- name: InsertBrowserRunBatchOfSchedule :one
-INSERT INTO sandbox_browser_run_batches (account_id, schedule, request, key_account_id, key_id)
-SELECT s.account_id, s.name, s.request, s.key_account_id, s.key_id FROM sandbox_browser_run_schedules s
+INSERT INTO sandbox_browser_run_batches (account_id, schedule, kind, request, key_account_id, key_id)
+SELECT s.account_id, s.name, s.kind, s.request, s.key_account_id, s.key_id FROM sandbox_browser_run_schedules s
  WHERE s.account_id = $1::text::uuid AND s.name = $2::text
 RETURNING id::text AS id
 `
@@ -23880,16 +23915,16 @@ func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
 
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer, files_mode)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer, files_mode, input_files)
 SELECT sb.id, sb.account_id, $1::text, $2::text,
   $3::text::uuid, $4::text, $5::jsonb,
   $6::integer, $7::jsonb, $8::text, $9::text,
   $10::text, $11::boolean, $12::text, $13::integer,
-  $14::jsonb, $15::boolean, $16::text
+  $14::jsonb, $15::boolean, $16::text, $17::jsonb
  FROM sandbox_sessions sb
- WHERE sb.id = $17::text::uuid AND sb.account_id = $18::text::uuid
+ WHERE sb.id = $18::text::uuid AND sb.account_id = $19::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $19::integer
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $20::integer
 ON CONFLICT (session_id, idempotency_key) DO NOTHING
 RETURNING id::text AS id, created_at
 `
@@ -23911,6 +23946,7 @@ type InsertSandboxDesktopRunParams struct {
 	Replay           []byte
 	SkipAnswer       bool
 	FilesMode        pgtype.Text
+	InputFiles       []byte
 	SessionID        string
 	AccountID        string
 	MaxRuns          int32
@@ -23944,6 +23980,7 @@ func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg Inse
 		arg.Replay,
 		arg.SkipAnswer,
 		arg.FilesMode,
+		arg.InputFiles,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxRuns,
@@ -26654,7 +26691,9 @@ const listAgentRunFanoutMembers = `-- name: ListAgentRunFanoutMembers :many
 SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
   coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
   (CASE WHEN $1::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
-  coalesce(s.spent_millicents, 0)::bigint AS spent_millicents,
+  coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
+  -- Lapsed ones too: the call of a gateway that died settles later.
+  coalesce((SELECT sum(h.reserved_millicents) FROM agent_run_ai_reservations h WHERE h.run_id=m.run_id), 0)::bigint AS held_millicents,
   coalesce(w.status, '')::text AS workspace_status, coalesce(w.reason, '')::text AS workspace_reason
  FROM agent_run_fanout_members m JOIN agent_runs r ON r.id=m.run_id
  LEFT JOIN agent_run_overrides v ON v.run_id=m.run_id
@@ -26670,21 +26709,23 @@ type ListAgentRunFanoutMembersParams struct {
 }
 
 type ListAgentRunFanoutMembersRow struct {
-	RunID           string
-	Role            string
-	Ordinal         int16
-	Verdict         string
-	Reason          string
-	HarnessPreset   string
-	State           string
-	OutcomeCode     pgtype.Text
-	ExitCode        pgtype.Int4
-	RunningAt       pgtype.Timestamptz
-	FinishedAt      pgtype.Timestamptz
-	Result          []byte
-	SpentMillicents int64
-	WorkspaceStatus string
-	WorkspaceReason string
+	RunID            string
+	Role             string
+	Ordinal          int16
+	Verdict          string
+	Reason           string
+	HarnessPreset    string
+	State            string
+	OutcomeCode      pgtype.Text
+	ExitCode         pgtype.Int4
+	RunningAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	Result           []byte
+	SpentMillicents  int64
+	BudgetMillicents int64
+	HeldMillicents   int64
+	WorkspaceStatus  string
+	WorkspaceReason  string
 }
 
 // A result is only read to score a candidate or to hear the judge, so
@@ -26712,6 +26753,8 @@ func (q *Queries) ListAgentRunFanoutMembers(ctx context.Context, db DBTX, arg Li
 			&i.FinishedAt,
 			&i.Result,
 			&i.SpentMillicents,
+			&i.BudgetMillicents,
+			&i.HeldMillicents,
 			&i.WorkspaceStatus,
 			&i.WorkspaceReason,
 		); err != nil {
@@ -27425,10 +27468,10 @@ func (q *Queries) ListBlockedAccountsWithRunningSandboxSessions(ctx context.Cont
 
 const listBrowserRunBatches = `-- name: ListBrowserRunBatches :many
 SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
- FROM (SELECT id, account_id, schedule, request, key_account_id, key_id, next_at, created_at, cancelled_at FROM sandbox_browser_run_batches l WHERE l.account_id = $1::text::uuid
-   AND ($2::text = '' OR l.id = NULLIF($2::text, '')::uuid)
-   AND ($3::text = '' OR l.schedule = $3::text)
-   ORDER BY l.created_at DESC, l.id LIMIT $4::integer) b
+ FROM (SELECT id, account_id, schedule, request, key_account_id, key_id, next_at, kind, created_at, cancelled_at FROM sandbox_browser_run_batches l WHERE l.account_id = $1::text::uuid AND l.kind = $2::text
+   AND ($3::text = '' OR l.id = NULLIF($3::text, '')::uuid)
+   AND ($4::text = '' OR l.schedule = $4::text)
+   ORDER BY l.created_at DESC, l.id LIMIT $5::integer) b
  CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE i.state = 'waiting')::integer AS waiting,
    count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
    count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
@@ -27440,6 +27483,7 @@ SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.
 
 type ListBrowserRunBatchesParams struct {
 	AccountID string
+	Kind      string
 	BatchID   string
 	Schedule  string
 	RowLimit  int32
@@ -27463,6 +27507,7 @@ type ListBrowserRunBatchesRow struct {
 func (q *Queries) ListBrowserRunBatches(ctx context.Context, db DBTX, arg ListBrowserRunBatchesParams) ([]ListBrowserRunBatchesRow, error) {
 	rows, err := db.Query(ctx, listBrowserRunBatches,
 		arg.AccountID,
+		arg.Kind,
 		arg.BatchID,
 		arg.Schedule,
 		arg.RowLimit,
@@ -27557,12 +27602,13 @@ func (q *Queries) ListBrowserRunItems(ctx context.Context, db DBTX, arg ListBrow
 
 const listBrowserRunSchedules = `-- name: ListBrowserRunSchedules :many
 SELECT name, cron, timezone, paused, request, next_at, last_error, created_at, updated_at FROM sandbox_browser_run_schedules
- WHERE account_id = $1::text::uuid AND ($2::text = '' OR name = $2::text)
- ORDER BY name LIMIT $3::integer
+ WHERE account_id = $1::text::uuid AND kind = $2::text AND ($3::text = '' OR name = $3::text)
+ ORDER BY name LIMIT $4::integer
 `
 
 type ListBrowserRunSchedulesParams struct {
 	AccountID string
+	Kind      string
 	Name      string
 	RowLimit  int32
 }
@@ -27581,7 +27627,12 @@ type ListBrowserRunSchedulesRow struct {
 
 // The account's schedules by name; with a name, that one.
 func (q *Queries) ListBrowserRunSchedules(ctx context.Context, db DBTX, arg ListBrowserRunSchedulesParams) ([]ListBrowserRunSchedulesRow, error) {
-	rows, err := db.Query(ctx, listBrowserRunSchedules, arg.AccountID, arg.Name, arg.RowLimit)
+	rows, err := db.Query(ctx, listBrowserRunSchedules,
+		arg.AccountID,
+		arg.Kind,
+		arg.Name,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -32931,9 +32982,13 @@ func (q *Queries) LockLiveSandboxSession(ctx context.Context, db DBTX, arg LockL
 }
 
 const lockOpenAgentRunFanout = `-- name: LockOpenAgentRunFanout :one
-SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted,
+SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted, r.version_fixed,
   coalesce(r.tenant_id::text, '')::text AS tenant_id, r.trigger, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
-  r.requested_ai_budget_millicents AS ai_budget_millicents
+  r.requested_ai_budget_millicents AS ai_budget_millicents,
+  -- As for a restart: a workflow step has to wait long enough for a whole run.
+  (r.workflow_wait_until IS NOT NULL AND r.workflow_wait_until <= now() + make_interval(secs=>r.timeout_sec))::boolean AS too_late_for_another,
+  EXISTS (SELECT 1 FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
+    WHERE rc.run_id=r.id AND c.deleted_at IS NOT NULL)::boolean AS context_deleted
  FROM agent_run_fanouts f JOIN agent_runs r ON r.id=f.run_id JOIN accounts a ON a.id=f.account_id
  WHERE f.run_id=$1::text::uuid AND f.decided_at IS NULL AND r.state='running'
  FOR UPDATE OF f SKIP LOCKED
@@ -32947,10 +33002,13 @@ type LockOpenAgentRunFanoutRow struct {
 	Prompt             pgtype.Text
 	Inputs             []byte
 	InputUntrusted     bool
+	VersionFixed       bool
 	TenantID           string
 	Trigger            string
 	CancelRequested    bool
 	AiBudgetMillicents pgtype.Int8
+	TooLateForAnother  bool
+	ContextDeleted     bool
 }
 
 func (q *Queries) LockOpenAgentRunFanout(ctx context.Context, db DBTX, runID string) (LockOpenAgentRunFanoutRow, error) {
@@ -32964,10 +33022,13 @@ func (q *Queries) LockOpenAgentRunFanout(ctx context.Context, db DBTX, runID str
 		&i.Prompt,
 		&i.Inputs,
 		&i.InputUntrusted,
+		&i.VersionFixed,
 		&i.TenantID,
 		&i.Trigger,
 		&i.CancelRequested,
 		&i.AiBudgetMillicents,
+		&i.TooLateForAnother,
+		&i.ContextDeleted,
 	)
 	return i, err
 }
@@ -35601,6 +35662,24 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 	var g_port int32
 	err := row.Scan(&g_port)
 	return g_port, err
+}
+
+const pinLaterCandidateContext = `-- name: PinLaterCandidateContext :exec
+UPDATE agent_run_contexts n SET version_id=e.version_id, pinned_at=now()
+ FROM agent_run_fanout_members m, LATERAL (SELECT rc.version_id FROM agent_run_fanout_members b JOIN agent_run_contexts rc ON rc.run_id=b.run_id
+   WHERE b.fanout_run_id=m.fanout_run_id AND b.role='candidate' AND b.ordinal < m.ordinal AND rc.version_id IS NOT NULL ORDER BY b.ordinal LIMIT 1) e
+ WHERE m.fanout_run_id=$1::text::uuid AND m.role='candidate' AND m.ordinal=$2::smallint AND n.run_id=m.run_id
+`
+
+type PinLaterCandidateContextParams struct {
+	FanoutRunID string
+	Ordinal     int16
+}
+
+// A later candidate gets the context version an earlier one ran with.
+func (q *Queries) PinLaterCandidateContext(ctx context.Context, db DBTX, arg PinLaterCandidateContextParams) error {
+	_, err := db.Exec(ctx, pinLaterCandidateContext, arg.FanoutRunID, arg.Ordinal)
+	return err
 }
 
 const pinPersistentSandboxImages = `-- name: PinPersistentSandboxImages :execrows
@@ -46927,19 +47006,21 @@ func (q *Queries) UpsertAgentOffer(ctx context.Context, db DBTX, arg UpsertAgent
 	return latest_revision, err
 }
 
-const upsertBrowserRunSchedule = `-- name: UpsertBrowserRunSchedule :exec
-INSERT INTO sandbox_browser_run_schedules (account_id, name, cron, timezone, paused, request, key_account_id, key_id, next_at, try_at)
-VALUES ($1::text::uuid, $2::text, $3::text, $4::text, $5::boolean,
-  $6::jsonb, NULLIF($7::text, '')::uuid, NULLIF($8::text, '')::uuid,
-  $9::timestamptz, $9::timestamptz)
+const upsertBrowserRunSchedule = `-- name: UpsertBrowserRunSchedule :execrows
+INSERT INTO sandbox_browser_run_schedules (account_id, name, kind, cron, timezone, paused, request, key_account_id, key_id, next_at, try_at)
+VALUES ($1::text::uuid, $2::text, $3::text, $4::text, $5::text, $6::boolean,
+  $7::jsonb, NULLIF($8::text, '')::uuid, NULLIF($9::text, '')::uuid,
+  $10::timestamptz, $10::timestamptz)
 ON CONFLICT (account_id, name) DO UPDATE SET cron = EXCLUDED.cron, timezone = EXCLUDED.timezone, paused = EXCLUDED.paused,
   request = EXCLUDED.request, key_account_id = EXCLUDED.key_account_id, key_id = EXCLUDED.key_id, next_at = EXCLUDED.next_at,
   try_at = EXCLUDED.try_at, last_error = '', updated_at = now()
+  WHERE sandbox_browser_run_schedules.kind = EXCLUDED.kind
 `
 
 type UpsertBrowserRunScheduleParams struct {
 	AccountID    string
 	Name         string
+	Kind         string
 	Cron         string
 	Timezone     string
 	Paused       bool
@@ -46950,11 +47031,13 @@ type UpsertBrowserRunScheduleParams struct {
 }
 
 // ADR-20261226110000 §2: apid saves a schedule under the account's lock. A
-// paused one has no next run.
-func (q *Queries) UpsertBrowserRunSchedule(ctx context.Context, db DBTX, arg UpsertBrowserRunScheduleParams) error {
-	_, err := db.Exec(ctx, upsertBrowserRunSchedule,
+// paused one has no next run. A name another kind of schedule has saves
+// nothing (ADR-20261215080439 amendment 10).
+func (q *Queries) UpsertBrowserRunSchedule(ctx context.Context, db DBTX, arg UpsertBrowserRunScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, upsertBrowserRunSchedule,
 		arg.AccountID,
 		arg.Name,
+		arg.Kind,
 		arg.Cron,
 		arg.Timezone,
 		arg.Paused,
@@ -46963,7 +47046,10 @@ func (q *Queries) UpsertBrowserRunSchedule(ctx context.Context, db DBTX, arg Ups
 		arg.KeyID,
 		arg.NextAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertDevAgent = `-- name: UpsertDevAgent :one

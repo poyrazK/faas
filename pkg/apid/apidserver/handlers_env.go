@@ -425,7 +425,7 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 	// asserts the row exists immediately after the env PUT).
 	// The classifier is cheap (one env row + one dedupe-merge
 	// INSERT) so the latency hit is sub-ms.
-	if s.runtimeBool(runtimeConfigDataPlacement, s.dataPlacementEnabled) {
+	if s.capturesUpstreams(acct, app) {
 		if err := s.runEnvClassifier(r.Context(), acct, app, scope, key, req.Value); err != nil {
 			// The env row is already persisted — a classifier
 			// failure (e.g. secretbox salt missing) is a
@@ -758,6 +758,16 @@ var (
 	errClassifierPortRange      = &errEnvClassifier{Kind: "port_out_of_range"}
 	errClassifierInternal       = &errEnvClassifier{Kind: "classifier_internal"}
 )
+
+// capturesUpstreams reports whether an env change of app is recorded as a data
+// upstream, which meterd then probes: the node-wide data-placement switch is
+// on and the data-upstreams capability is released to the account, as on the
+// upstream routes. An account without the capability cannot see or delete a
+// recorded host.
+func (s *server) capturesUpstreams(acct state.Account, app state.App) bool {
+	return s.runtimeBool(runtimeConfigDataPlacement, s.dataPlacementEnabled) &&
+		s.capabilityEnabledFor("data-upstreams", acct, app)
+}
 
 // runEnvClassifier (ADR-098 PR-B / C4 + amendment issue #954) ingests
 // one env mutation through the env-classifier and upserts the resulting

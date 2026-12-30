@@ -165,8 +165,9 @@ func (s *server) admitFullProjectEnvironmentClone(w http.ResponseWriter, r *http
 		var cronQuota *state.CronQuotaError
 		if errors.As(err, &cronQuota) {
 			// The clone copies the source's crons paused; copies count against
-			// the plan's cron limits (ADR-20261104120000 amendment 2026-11-12).
-			api.WriteProblem(w, api.ErrPlanCronQuota(owner.Plan, string(cronQuota.Scope), cronQuota.Limit, cronQuota.Observed))
+			// the plan's cron limits (ADR-20261104120000 amendment 2026-11-12),
+			// and the refusal reports the count they would reach.
+			api.WriteProblem(w, owner.NamePlanOwner(api.ErrPlanCronTotal(owner.Plan, string(cronQuota.Scope), cronQuota.Limit, cronQuota.Observed)))
 			return
 		}
 		var workflowQuota *state.StoredWorkflowQuotaError

@@ -43,7 +43,12 @@ func (j *sandboxJourney) names(t *testing.T) {
 	if !ok {
 		t.Fatal("create --name --get-or-create failed")
 	}
-	closeSession := func(id string) { j.tg.run(t, time.Minute, "sandbox", "session", "close", id) }
+	closeSession := func(id string) {
+		t.Helper()
+		if res := j.tg.run(t, time.Minute, "sandbox", "session", "rm", id); res.exit != 0 {
+			t.Errorf("close %s = exit %d, %s", id, res.exit, j.tg.redact(res.problem()))
+		}
+	}
 	t.Cleanup(func() { closeSession(first) })
 	if again, ok := create("--get-or-create"); !ok || again != first {
 		t.Errorf("a second get-or-create gave %q, want the open session %q", again, first)

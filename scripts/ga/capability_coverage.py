@@ -105,6 +105,9 @@ RULES = [
     (r"/v1/internal/(apps|services)/", "INFRA"),
     # agentproxyd's registration API, reached by vmmd over wg-agent (ADR-20261117185346 §4).
     (r"^/v1/registrations/", "INFRA"),
+    # Its hand-off to the next generation over a root-only unix socket, and the
+    # test seams of the rollout script (faas-agentproxyd-roll).
+    (r"^/registrations$|^roll-(dropin-dir|poll-seconds|proc|tries)$", "INFRA"),
     (r"/v1/apps/\{slug\}/diff|^diff$", "Affected-workload preview"),
     (r"apps/\{slug\}/env/|app-envs?$", "Env vars:"),
     (r"health/history|^apps/status status$|^conditions$", "App health assessment"),

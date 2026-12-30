@@ -35,12 +35,12 @@ func TestSandboxVolumeFileChanges(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"delete", "data", "/a"}, "DELETE /v1/sandbox-volumes/data/files?path=%2Fa"},
-		{[]string{"delete", "data", "/a", "--recursive"}, "DELETE /v1/sandbox-volumes/data/files?path=%2Fa&recursive=true"},
-		{[]string{"move", "data", "/a", "/b"}, `POST /v1/sandbox-volumes/data/files:move {"from":"/a","to":"/b"}`},
-		{[]string{"mkdir", "data", "/d"}, `POST /v1/sandbox-volumes/data/files:mkdir {"path":"/d"}`},
+		{[]string{"file", "delete", "data", "/a"}, "DELETE /v1/sandbox-volumes/data/files?path=%2Fa"},
+		{[]string{"file", "delete", "data", "/a", "--recursive"}, "DELETE /v1/sandbox-volumes/data/files?path=%2Fa&recursive=true"},
+		{[]string{"file", "move", "data", "/a", "/b"}, `POST /v1/sandbox-volumes/data/files:move {"from":"/a","to":"/b"}`},
+		{[]string{"directory", "create", "data", "/d"}, `POST /v1/sandbox-volumes/data/files:mkdir {"path":"/d"}`},
 	} {
-		args := append([]string{"sandbox", "volume", "file"}, tc.args...)
+		args := append([]string{"sandbox", "volume"}, tc.args...)
 		if code, out := runCheckpointCLI(t, srv, args...); code != 0 || got != tc.want || !strings.Contains(out, "ver-9") {
 			t.Errorf("%v: code %d out %q, sent %s", tc.args, code, out, got)
 		}
