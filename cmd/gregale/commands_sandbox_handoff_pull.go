@@ -115,7 +115,7 @@ func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 		_, _ = fmt.Fprintf(osStderr, "The sandbox's commits did not come back: %s. They are still in the sandbox.\n", commits.Reason)
 	}
 	if !jsonOutput {
-		saySandboxHandoffCommits(record, commits, report.Files != nil)
+		saySandboxHandoffCommits(osStdout, record.Local, commits, report.Files != nil)
 	}
 	returned, err := returnSandboxHandoffConversation(ctx, client, record)
 	if err != nil {

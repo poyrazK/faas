@@ -15,6 +15,9 @@ POST /summarize
 A page is 3,000 characters. One call takes up to 200 pages and 4 MB. An answer
 that is not 2xx costs the buyer nothing.
 
+Measured on 2026-12-30 with the default model: 200 pages take about 30 seconds,
+and the model costs about $0.0002 a page.
+
 ## Run it
 
 It asks Claude through an AI integration bound to the app, or with
@@ -36,6 +39,10 @@ gregale market publish doc-summary --file service.json
 
 Publishing makes one real call with `example_input`. From then on `/summarize`
 answers marketplace calls only.
+
+See what it earns after compute and AI with `gregale market profit`. The app
+tags its model calls with the service's name; if you publish it under another
+name, set `MARKET_SERVICE` to that name.
 
 ## Buy it, from another account
 

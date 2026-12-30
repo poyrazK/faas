@@ -193,6 +193,30 @@ PY
 echo 'Run lifecycle acceptance: building exact-source daemons and guest init'
 export FAAS_GUEST_INIT=$stage/bin/guest-init
 CGO_ENABLED=0 "$FAAS_RUN_LIFECYCLE_GO" build -ldflags=-w -o "$FAAS_GUEST_INIT" ./guest/init >"$output/build.log" 2>&1
+# stage_source_base copies a runtime base and gives it the exact-source guest init.
+stage_source_base() {
+  local base=$2 init_path sbin_stat
+  cp --reflink=auto --sparse=always "$1" "$base"
+  chmod 0600 "$base"
+  # debugfs resolves links for reads, but its write commands require a real parent.
+  # Accept only the layouts used by the pinned runtime bases.
+  sbin_stat=$(debugfs -R 'stat /sbin' "$base" 2>>"$output/build.log")
+  case "$sbin_stat" in
+    *'Type: directory'*) init_path=/sbin/init ;;
+    *'Fast link dest: "usr/sbin"'*|*'Fast link dest: "/usr/sbin"'*) init_path=/usr/sbin/init ;;
+    *'Fast link dest: "usr/bin"'*|*'Fast link dest: "/usr/bin"'*) init_path=/usr/bin/init ;;
+    *) die "unsupported base /sbin layout: $1" ;;
+  esac
+  {
+    debugfs -w -R "rm $init_path" "$base"
+    debugfs -w -R "write $FAAS_GUEST_INIT $init_path" "$base"
+    debugfs -w -R "set_inode_field $init_path mode 0100755" "$base"
+    debugfs -R "dump /sbin/init $base.init" "$base"
+  } >>"$output/build.log" 2>&1
+  cmp "$FAAS_GUEST_INIT" "$base.init" || die 'guest init staging did not preserve exact bytes'
+  e2fsck -fn "$base" >>"$output/build.log" 2>&1 || die 'staged base filesystem is inconsistent'
+  chmod 0444 "$base"
+}
 # All harness daemons are fresh; no previously staged executable is adopted.
 for daemon in apid schedd vmmd imaged gatewayd-internal gatewayd-public meterd builderd vmmd-stream-bridge vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-jail-helper vmmd-guestdisk gregale; do
   echo "building $daemon" >>"$output/build.log"
@@ -226,25 +250,14 @@ if [[ -n $release_dir ]]; then
   done
 else
 echo 'Run lifecycle acceptance: staging a private Node 24 base with exact-source guest init'
-cp --reflink=auto --sparse=always /srv/fc/base/runner-node24-amd64.ext4 "$FAAS_TEST_EXECUTION_BASE"
-chmod 0600 "$FAAS_TEST_EXECUTION_BASE"
-# debugfs resolves links for reads, but its write commands require a real parent.
-# Accept only the two layouts used by the pinned runtime bases.
-sbin_stat=$(debugfs -R 'stat /sbin' "$FAAS_TEST_EXECUTION_BASE" 2>>"$output/build.log")
-case "$sbin_stat" in
-  *'Type: directory'*) init_path=/sbin/init ;;
-  *'Fast link dest: "usr/sbin"'*|*'Fast link dest: "/usr/sbin"'*) init_path=/usr/sbin/init ;;
-  *) die 'unsupported base /sbin layout' ;;
-esac
-{
-  debugfs -w -R "rm $init_path" "$FAAS_TEST_EXECUTION_BASE"
-  debugfs -w -R "write $FAAS_GUEST_INIT $init_path" "$FAAS_TEST_EXECUTION_BASE"
-  debugfs -w -R "set_inode_field $init_path mode 0100755" "$FAAS_TEST_EXECUTION_BASE"
-  debugfs -R "dump /sbin/init $stage/work/staged-init" "$FAAS_TEST_EXECUTION_BASE"
-} >>"$output/build.log" 2>&1
-cmp "$FAAS_GUEST_INIT" "$stage/work/staged-init" || die 'guest init staging did not preserve exact bytes'
-e2fsck -fn "$FAAS_TEST_EXECUTION_BASE" >>"$output/build.log" 2>&1 || die 'staged base filesystem is inconsistent'
-chmod 0444 "$FAAS_TEST_EXECUTION_BASE"
+stage_source_base /srv/fc/base/runner-node24-amd64.ext4 "$FAAS_TEST_EXECUTION_BASE"
+# The network cohort captures a networked template of every offered runtime.
+if [[ $cohort == network ]]; then
+  for runtime in node22 python312 python313; do
+    stage_source_base "/srv/fc/base/runner-$runtime-amd64.ext4" "$stage/work/run-$runtime.ext4"
+    export "FAAS_TEST_EXECUTION_BASE_${runtime^^}=$stage/work/run-$runtime.ext4"
+  done
+fi
 fi
 if [[ $cohort == report-agent-background ]]; then
   source scripts/ci/run-hosted-report-fixture.sh
@@ -347,7 +360,7 @@ if [[ $cohort == network ]]; then
   sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
   echo 'Run acceptance: a Run reaches the hosts it names and nothing else'
   set +e
-  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourceNetworkAllowlistMetal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourceNetwork(Allowlist|DefaultShapes)Metal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
   warm_oom_rc=$?
   set -e
   ((warm_oom_rc == 0)) || die 'network allowlist journey failed; inspect retained logs'
