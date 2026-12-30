@@ -15865,6 +15865,21 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+
+	// Suggested fixes (amendment 15): fixes per request, the failed runs and
+	// topics one reads, captured calls each fix is tested on, requests an
+	// account makes in 24 hours, and the model's answer.
+	AgentContextSuggestFixesDefault    = 3
+	AgentContextSuggestFixesMax        = 5
+	AgentContextSuggestFailuresMax     = 50
+	AgentContextSuggestTopicsMax       = 20
+	AgentContextSuggestTestDefault     = 5
+	AgentContextSuggestTestMax         = 20
+	AgentContextSuggestionsPerDay      = 10
+	AgentContextSuggestOutputMaxTokens = 4096
+	AgentContextSuggestFixMaxBytes     = 4 << 10
+	AgentContextSuggestReasonMaxBytes  = 1000
+
 	// Release notes (ADR-20261225190000): the commits listed (GitHub answers at
 	// most 250), the size of one subject, of GitHub's answer and how long apid
 	// waits for it.

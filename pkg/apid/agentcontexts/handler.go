@@ -44,6 +44,9 @@ var _ Store = (*store.Store)(nil)
 type Handler struct {
 	Store Store
 	Log   *slog.Logger
+	// ModelPrice prices a model for the estimate of a request for fixes; nil
+	// estimates tokens only.
+	ModelPrice store.ModelPrice
 	// LoadApp finds an account's app by slug, answering 404 itself; the
 	// binding routes need it.
 	LoadApp func(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool)

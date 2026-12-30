@@ -170,11 +170,16 @@ func (s *Store) Evaluation(ctx context.Context, accountID, name, evaluationID st
 }
 
 // SweepEvaluations removes finished evaluations older than
-// api.AgentContextEvaluationRetentionDays, at most batch of them.
+// api.AgentContextEvaluationRetentionDays, at most batch of them, and as
+// many requests for fixes.
 func (s *Store) SweepEvaluations(ctx context.Context, now time.Time, batch int) (int64, error) {
-	return s.q.SweepEvaluations(ctx, s.pool, sqlc.SweepEvaluationsParams{
-		Cutoff: pgtype.Timestamptz{Time: now.AddDate(0, 0, -api.AgentContextEvaluationRetentionDays), Valid: true},
-		Batch:  int32(batch)})
+	cutoff := pgtype.Timestamptz{Time: now.AddDate(0, 0, -api.AgentContextEvaluationRetentionDays), Valid: true}
+	n, err := s.q.SweepEvaluations(ctx, s.pool, sqlc.SweepEvaluationsParams{Cutoff: cutoff, Batch: int32(batch)})
+	if err != nil {
+		return n, err
+	}
+	m, err := s.q.SweepSuggestions(ctx, s.pool, sqlc.SweepSuggestionsParams{Cutoff: cutoff, Batch: int32(batch)})
+	return max(n, m), err
 }
 
 // endCanaryIfMoved ends a package's active canary when its live version is

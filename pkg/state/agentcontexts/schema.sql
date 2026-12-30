@@ -361,9 +361,10 @@ CREATE INDEX agent_context_builds_sweep_idx ON agent_context_builds (finished_at
 -- inserts the row with the run; agentd pins the version the run's VM gets
 -- when it starts the run, and a run queued again keeps its pin.
 CREATE TABLE agent_runs (
-    id         uuid PRIMARY KEY,
-    account_id uuid NOT NULL,
-    state      text NOT NULL
+    id              uuid PRIMARY KEY,
+    account_id      uuid NOT NULL,
+    state           text NOT NULL,
+    outcome_message text
 );
 
 CREATE TABLE agent_run_contexts (
@@ -569,3 +570,37 @@ CREATE TABLE agent_context_embeddings (
 CREATE INDEX agent_context_embeddings_account_idx ON agent_context_embeddings (account_id);
 CREATE INDEX agent_context_embeddings_pending_idx ON agent_context_embeddings (kind, attempts, updated_at) WHERE state = 'pending';
 CREATE INDEX agent_context_embeddings_used_idx ON agent_context_embeddings (used_at);
+
+-- ADR-20261218233807 amendment 15: suggested fixes.
+CREATE TABLE agent_context_suggestions (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id     uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    package_id     uuid NOT NULL REFERENCES agent_context_packages(id) ON DELETE CASCADE,
+    base_version   integer NOT NULL CHECK (base_version >= 1),
+    integration_id uuid NOT NULL,
+    model          text NOT NULL CHECK (octet_length(model) BETWEEN 1 AND 256),
+    fixes_max      integer NOT NULL CHECK (fixes_max BETWEEN 1 AND 5),
+    test_samples   integer NOT NULL CHECK (test_samples BETWEEN 0 AND 20),
+    failures       integer NOT NULL CHECK (failures >= 0),
+    questions      integer NOT NULL CHECK (questions >= 0),
+    evidence       jsonb NOT NULL CHECK (octet_length(evidence::text) <= 262144),
+    drafts         jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(drafts) = 'array' AND octet_length(drafts::text) <= 131072),
+    state          text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'answered', 'done', 'failed')),
+    error_code     text NOT NULL DEFAULT '' CHECK (octet_length(error_code) <= 64),
+    claimed_until  timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    finished_at    timestamptz
+);
+
+CREATE TABLE agent_context_suggestion_fixes (
+    suggestion_id uuid NOT NULL REFERENCES agent_context_suggestions(id) ON DELETE CASCADE,
+    n             integer NOT NULL CHECK (n >= 1),
+    proposal_id   uuid NOT NULL REFERENCES agent_context_proposals(id) ON DELETE CASCADE,
+    reason        text NOT NULL DEFAULT '' CHECK (octet_length(reason) <= 1024),
+    run_keys      text[] NOT NULL DEFAULT '{}',
+    topics        text[] NOT NULL DEFAULT '{}',
+    evaluation_id uuid REFERENCES agent_context_evaluations(id) ON DELETE SET NULL,
+    test_state    text NOT NULL DEFAULT 'waiting' CHECK (test_state IN ('waiting', 'started', 'skipped')),
+    test_error    text NOT NULL DEFAULT '' CHECK (octet_length(test_error) <= 64),
+    PRIMARY KEY (suggestion_id, n)
+);

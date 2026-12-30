@@ -113,6 +113,9 @@ const DraftInterval = 3 * time.Second
 // DraftMaterializer is the store side of applying drafted diffs.
 type DraftMaterializer interface {
 	MaterializeDrafts(ctx context.Context, limit int) (int, error)
+	// MaterializeSuggestions proposes suggested fixes and starts their tests
+	// (amendment 15).
+	MaterializeSuggestions(ctx context.Context, limit int) (int, error)
 }
 
 // RunDraftMaterializer applies drafted diffs until ctx ends.
@@ -122,6 +125,9 @@ func RunDraftMaterializer(ctx context.Context, s DraftMaterializer, log *slog.Lo
 	for {
 		if _, err := s.MaterializeDrafts(ctx, 10); err != nil && ctx.Err() == nil && log != nil {
 			log.Warn("agent contexts: apply drafted proposals failed", "err", err)
+		}
+		if _, err := s.MaterializeSuggestions(ctx, 10); err != nil && ctx.Err() == nil && log != nil {
+			log.Warn("agent contexts: propose suggested fixes failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():

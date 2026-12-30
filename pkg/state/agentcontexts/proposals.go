@@ -225,7 +225,10 @@ func (s *Store) PromoteProposal(ctx context.Context, accountID, name, proposalID
 		return api.AgentContextProposal{}, err
 	}
 	row, err = s.q.SetProposalStatus(ctx, s.pool, sqlc.SetProposalStatusParams{ID: row.ID, Status: api.AgentContextProposalPromoted})
-	return proposalView(row, name), err
+	if err != nil {
+		return api.AgentContextProposal{}, err
+	}
+	return proposalView(row, name), s.answerFixTopics(ctx, row, name)
 }
 
 // DiscardProposal discards a proposal that was not promoted. Its draft
