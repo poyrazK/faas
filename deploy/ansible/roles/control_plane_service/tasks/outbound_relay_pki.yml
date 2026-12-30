@@ -1,0 +1,22 @@
+---
+# outboundd's relay server leaf (ADR-989) is a fleet-PKI feature leaf (pkg/pki
+# outbound-relay), issued from the CA on this host. A run keeps a leaf that
+# stays valid for 30 days or more, so this is also its renewal
+# (pki_renew.yml), which runs this file alone.
+- name: control_plane_service — issue outboundd's relay server leaf (ADR-989)
+  ansible.builtin.command:
+    argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, outbound-relay, --box-role, control-plane,
+           --ca-dir, /etc/faas/tls, --root-dir, /etc/faas/tls]
+  register: faas_outbound_relay_leaf
+  changed_when: (faas_outbound_relay_leaf.stdout | from_json).issued | length > 0
+  notify: restart faas-outboundd
+
+# The PKI writes private keys root-only; outboundd runs as faas-outboundd in
+# the faas group.
+- name: control_plane_service — let outboundd read its relay server key (ADR-989)
+  ansible.builtin.file:
+    path: /etc/faas/tls/outboundd/server.key
+    owner: root
+    group: faas
+    mode: "0440"
+    state: file
