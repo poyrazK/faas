@@ -138257,7 +138257,7 @@ components:
           type: boolean
           default: false
         migration_check:
-          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          description: "Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them."
           type: string
           enum: [warn, block]
         release_policy:
@@ -158174,7 +158174,7 @@ components:
           description: "Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted handler versions."
         accept_migration_risks:
           type: boolean
-          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
+          description: "Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."
         override_freeze:
           type: string
           minLength: 1
@@ -166787,6 +166787,7 @@ components:
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
     MigrationRisk:
+      description: "One statement of a new SQL migration that can break or slow the serving release."
       type: object
       required: [code, effect, path, next_action]
       properties:
@@ -166799,6 +166800,7 @@ components:
         column: { type: string }
         next_action: { type: string, description: "The safe way to make the change." }
     MigrationCheck:
+      description: "The new SQL migrations of a source and the risks found in them."
       type: object
       required: [deployment_id, status, migrations, new_migrations, risks, unread]
       properties:
