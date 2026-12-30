@@ -155,6 +155,9 @@ type SandboxSchedd interface {
 	WriteSandboxVolumeFiles(ctx context.Context, in *scheddpb.WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*scheddpb.WriteSandboxVolumeFilesResponse, error)
 	// PlaceSandboxVolumeWrite picks the nodes such a write may ask.
 	PlaceSandboxVolumeWrite(ctx context.Context, in *scheddpb.PlaceSandboxVolumeWriteRequest, opts ...grpc.CallOption) (*scheddpb.PlaceSandboxVolumeWriteResponse, error)
+	// CopySandboxCapture has the other agent nodes fetch a session capture
+	// (ADR-20261218142233 §8).
+	CopySandboxCapture(ctx context.Context, in *scheddpb.CopySandboxCaptureRequest, opts ...grpc.CallOption) (*scheddpb.CopySandboxCaptureResponse, error)
 }
 
 // SandboxConfig tunes a replica's sessions.
