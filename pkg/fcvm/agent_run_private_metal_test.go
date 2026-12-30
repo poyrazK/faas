@@ -37,11 +37,11 @@ type metalRunStore struct {
 }
 
 func (s *metalRunStore) RunPrivateAccess(_ context.Context, d agentstore.RunPrivateDial) (agentstore.RunPrivateAccess, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if d.RunID != s.runID || d.AccountID != s.account || d.Instance != s.instance || d.NodeID != "node-1" {
 		return agentstore.RunPrivateAccess{}, agentstore.ErrNotFound
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return agentstore.RunPrivateAccess{AgentName: "triage", Private: s.private, Taint: s.taint, AppID: d.App + "-id"}, nil
 }
 
@@ -66,8 +66,7 @@ func TestMetalAgentRunPrivateCalls(t *testing.T) {
 	fcvm.WithCgroupRootAtForTest(t, "/sys/fs/cgroup")
 	m, vmm := pausableManager(t, kernel, base)
 	ctx := context.Background()
-	const instance = "agent-private"
-	store := &metalRunStore{runID: uuid.NewString(), account: uuid.NewString(), instance: instance, private: &api.AgentPrivateAccess{
+	store := &metalRunStore{runID: uuid.NewString(), account: uuid.NewString(), private: &api.AgentPrivateAccess{
 		Apps:       []api.AgentPrivateApp{{App: "orders", Trusted: true}, {App: "reviews", Environment: "staging"}},
 		Connectors: []api.AgentPrivateConnector{{Connector: "office", Services: []string{"db"}, ReadOnly: true, Trusted: true}}}}
 	socket := servePrivateCalls(t, &sandboxcalls.Server{
@@ -89,16 +88,40 @@ func TestMetalAgentRunPrivateCalls(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	inst, err := m.WakeAgentRun(ctx, fcvm.AgentRunWakeRequest{Instance: instance, AccountID: store.account, Plan: api.PlanPro,
-		BaseKey: base, LayerKey: fcvm.AgentRunLayerForTest(t), VcpuCount: 1, MemSizeMiB: 512, CPUMillicores: 1000,
-		Relay: &fcvm.AgentRunRelay{RunID: store.runID, LeaseToken: uuid.NewString(), AgentID: uuid.NewString(), AgentVersion: 1}})
+	layer := fcvm.AgentRunLayerForTest(t)
+	snap, _, err := m.CaptureAgentRunSnapshot(ctx, fcvm.AgentRunCapture{Namespace: "agent-preset-metal", CaptureID: "capture-1",
+		Wake: fcvm.AgentRunWakeRequest{Instance: "agent-private-capture", AccountID: store.account, Plan: api.PlanPro,
+			BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = m.Destroy(context.Background(), instance) })
-	if !inst.Lease.Networkless {
-		t.Fatal("the run's VM has a network card")
+	for _, tc := range []struct {
+		instance string
+		snapshot *fcvm.Snapshot
+		method   fcvm.WakeMethod
+	}{{"agent-private-cold", nil, fcvm.WakeColdBoot}, {"agent-private-warm", snap, fcvm.WakeRestore}} {
+		t.Run(tc.instance, func(t *testing.T) {
+			store.mu.Lock()
+			store.instance, store.taint = tc.instance, ""
+			store.mu.Unlock()
+			inst, err := m.WakeAgentRun(ctx, fcvm.AgentRunWakeRequest{Instance: tc.instance, AccountID: store.account, Plan: api.PlanPro,
+				BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000, Snapshot: tc.snapshot,
+				Relay: &fcvm.AgentRunRelay{RunID: store.runID, LeaseToken: uuid.NewString(), AgentID: uuid.NewString(), AgentVersion: 1}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m.Destroy(context.Background(), tc.instance) })
+			if !inst.Lease.Networkless || inst.Method != tc.method {
+				t.Fatalf("networkless %v, woke by %s, want %s: %s", inst.Lease.Networkless, inst.Method, tc.method, inst.RestoreError)
+			}
+			checkPrivateCalls(t, m, store)
+		})
 	}
+}
+
+// checkPrivateCalls runs a script that makes every kind of call.
+func checkPrivateCalls(t *testing.T, m *fcvm.Manager, store *metalRunStore) {
+	t.Helper()
 	const script = `import http.client, socket
 def call(host, method):
     try:
@@ -117,7 +140,7 @@ call("reviews.staging.internal", "GET")
 call("orders.internal", "POST")
 call("orders.internal", "GET")
 `
-	result, _, err := m.RunAgent(ctx, instance, agentrunproto.Request{Version: agentrunproto.Version, RunID: store.runID,
+	result, _, err := m.RunAgent(context.Background(), store.instance, agentrunproto.Request{Version: agentrunproto.Version, RunID: store.runID,
 		Command: []string{"python3", "-c", script}, PrivateHosts: store.private.Hosts(),
 		TimeoutSec: 120, MaxLogBytes: 1 << 20, MaxResultBytes: 64 << 10, MaxOutputFiles: 1, MaxOutputBytes: 1 << 20}, nil, nil)
 	if err != nil {
