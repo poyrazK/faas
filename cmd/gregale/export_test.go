@@ -4022,7 +4022,7 @@ func OpenSandboxRemoteControl(ctx context.Context, apiURL, id string, spendCents
 	return terminal.handle, nil
 }
 
-// StopSandboxRemoteControl runs `remote-control --stop`.
+// StopSandboxRemoteControl runs `remote-control stop`.
 func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
 	return stopSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), id)
 }
