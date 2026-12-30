@@ -543,3 +543,63 @@ func TestPreparedNetworkIdleSparesSurviveMaintenance(t *testing.T) {
 		}
 	}
 }
+
+// A refill waits for running VM starts while the pool has a spare to give the
+// next one, builds at once when it has none, and never waits past its bound.
+func TestPreparedNetworkRefillYieldsToRunningStarts(t *testing.T) {
+	const soon, late = 200 * time.Millisecond, 5 * time.Second
+	for _, tc := range []struct {
+		name            string
+		spares          int
+		startEnds       bool
+		atLeast, before time.Duration
+	}{
+		{name: "waits for the start to end", spares: 1, startEnds: true, atLeast: soon, before: preparedNetworkYield},
+		{name: "a slow start holds it only so long", spares: 1, atLeast: preparedNetworkYield, before: late},
+		{name: "an empty pool does not wait", startEnds: true, before: soon},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, p := testPreparedPool(t, tc.spares)
+			p.capacity = max(tc.spares, 1)
+			policy := fillTestPreparedPool(t, m, p, 250)
+			if tc.spares == 0 {
+				p.mu.Lock()
+				spare := p.ready[0]
+				p.ready = nil
+				p.mu.Unlock()
+				p.discard(spare)
+			}
+			p.capacity = tc.spares + 1
+
+			// WakeSandbox marks its start around Wake's own mark.
+			outer, inner := m.vmStarting(), m.vmStarting()
+			inner()
+			if tc.startEnds {
+				time.AfterFunc(soon, outer)
+			} else {
+				defer outer()
+			}
+			start := time.Now()
+			p.observe(policy)
+			p.fill()
+			if took := time.Since(start); took < tc.atLeast || took >= tc.before || len(p.ready) != tc.spares+1 {
+				t.Fatalf("filled to %d after %s, want %d in [%s, %s)", len(p.ready), took, tc.spares+1, tc.atLeast, tc.before)
+			}
+		})
+	}
+}
+
+// Every way out of a start gives its mark back.
+func TestWakeReleasesItsStartMark(t *testing.T) {
+	m, p := testPreparedPool(t, 1)
+	if _, err := m.Wake(t.Context(), WakeRequest{Instance: "bad", Plan: "scale", CPUWeight: -1}); err == nil {
+		t.Fatal("an invalid wake was accepted")
+	}
+	if _, err := m.WakeSandbox(t.Context(), SandboxWakeRequest{}); err == nil {
+		t.Fatal("an incomplete sandbox wake was accepted")
+	}
+	if p.starting != 0 {
+		t.Fatalf("%d starts still marked", p.starting)
+	}
+}
