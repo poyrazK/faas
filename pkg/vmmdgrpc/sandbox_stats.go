@@ -548,8 +548,8 @@ func askSandboxGuest(vmm sandboxStatsVMM, asker sandboxGuestLastCheck, wake fcvm
 	limit time.Duration) (took time.Duration, cut bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	stopped := make(chan struct{})
-	go func() {
+	var watch sync.WaitGroup
+	watch.Go(func() {
 		t := time.NewTicker(sandboxLastCheckPoll)
 		defer t.Stop()
 		for {
@@ -562,19 +562,17 @@ func askSandboxGuest(vmm sandboxStatsVMM, asker sandboxGuestLastCheck, wake fcvm
 					continue
 				}
 			}
-			close(stopped)
+			cut = true
 			cancel()
 			return
 		}
-	}()
+	})
 	begun := time.Now()
 	err = asker.SandboxGuestAnswers(ctx, wake.Instance, wake.SandboxID)
-	select {
-	case <-stopped:
-		cut = true
-	default:
-	}
-	return time.Since(begun), cut, err
+	took = time.Since(begun)
+	cancel()
+	watch.Wait() // It writes cut.
+	return took, cut, err
 }
 
 // sandboxGuestAwake reports whether the guest can answer without being
