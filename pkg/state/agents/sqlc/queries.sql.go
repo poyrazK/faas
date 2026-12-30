@@ -920,6 +920,104 @@ func (q *Queries) AddSandboxToolCharge(ctx context.Context, db DBTX, callID stri
 	return result.RowsAffected(), nil
 }
 
+const addSandboxTraffic = `-- name: AddSandboxTraffic :execrows
+INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, addresses, expires_at)
+SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.bytes_up, x.bytes_down, string_to_array(x.addresses, ','),
+       x.minute + make_interval(days => $1::integer)
+  FROM sandbox_sessions s,
+       (SELECT unnest($2::timestamptz[]) AS minute, unnest($3::text[]) AS host,
+               unnest($4::integer[]) AS port, unnest($5::text[]) AS protocol,
+               unnest($6::text[]) AS result, unnest($7::bigint[]) AS connections,
+               unnest($8::bigint[]) AS bytes_up, unnest($9::bigint[]) AS bytes_down,
+               unnest($10::text[]) AS addresses) x
+ WHERE s.id=$11::text::uuid AND s.lease_token=$12::text
+ON CONFLICT (sandbox_id, minute, host, port, protocol, result) DO UPDATE
+   SET connections = sandbox_traffic.connections + EXCLUDED.connections, bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
+       bytes_down = sandbox_traffic.bytes_down + EXCLUDED.bytes_down,
+       addresses = ARRAY(SELECT DISTINCT a FROM unnest(sandbox_traffic.addresses || EXCLUDED.addresses) AS a
+                          ORDER BY a LIMIT $13::integer)
+`
+
+type AddSandboxTrafficParams struct {
+	RetentionDays int32
+	Minutes       []pgtype.Timestamptz
+	Hosts         []string
+	Ports         []int32
+	Protocols     []string
+	Results       []string
+	Connections   []int64
+	BytesUp       []int64
+	BytesDown     []int64
+	Addresses     []string
+	SessionID     string
+	LeaseToken    string
+	MaxAddresses  int32
+}
+
+// Adds groups to a session's traffic (ADR-20261228185458 §4) while the lease
+// is held; a group already there is added to. The session may be ending.
+func (q *Queries) AddSandboxTraffic(ctx context.Context, db DBTX, arg AddSandboxTrafficParams) (int64, error) {
+	result, err := db.Exec(ctx, addSandboxTraffic,
+		arg.RetentionDays,
+		arg.Minutes,
+		arg.Hosts,
+		arg.Ports,
+		arg.Protocols,
+		arg.Results,
+		arg.Connections,
+		arg.BytesUp,
+		arg.BytesDown,
+		arg.Addresses,
+		arg.SessionID,
+		arg.LeaseToken,
+		arg.MaxAddresses,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const addSandboxTrafficRefusals = `-- name: AddSandboxTrafficRefusals :execrows
+INSERT INTO sandbox_traffic_refusals (sandbox_id, refused_at, host, port, protocol, reason, expires_at)
+SELECT s.id, x.refused_at, x.host, x.port, x.protocol, x.reason, x.refused_at + make_interval(days => $1::integer)
+  FROM sandbox_sessions s,
+       (SELECT unnest($2::timestamptz[]) AS refused_at, unnest($3::text[]) AS host,
+               unnest($4::integer[]) AS port, unnest($5::text[]) AS protocol,
+               unnest($6::text[]) AS reason) x
+ WHERE s.id=$7::text::uuid AND s.lease_token=$8::text
+ ORDER BY x.refused_at
+`
+
+type AddSandboxTrafficRefusalsParams struct {
+	RetentionDays int32
+	RefusedAt     []pgtype.Timestamptz
+	Hosts         []string
+	Ports         []int32
+	Protocols     []string
+	Reasons       []string
+	SessionID     string
+	LeaseToken    string
+}
+
+// Adds refusals to a session's log while the lease is held.
+func (q *Queries) AddSandboxTrafficRefusals(ctx context.Context, db DBTX, arg AddSandboxTrafficRefusalsParams) (int64, error) {
+	result, err := db.Exec(ctx, addSandboxTrafficRefusals,
+		arg.RetentionDays,
+		arg.RefusedAt,
+		arg.Hosts,
+		arg.Ports,
+		arg.Protocols,
+		arg.Reasons,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addToAgentTrace = `-- name: AddToAgentTrace :exec
 UPDATE agent_traces SET
   agent=CASE WHEN $1::text<>'' AND (agent='' OR $2::boolean) THEN $1::text ELSE agent END,
@@ -11844,6 +11942,17 @@ func (q *Queries) CountSandboxTools(ctx context.Context, db DBTX, accountID stri
 	return column_1, err
 }
 
+const countSandboxTrafficRefusals = `-- name: CountSandboxTrafficRefusals :one
+SELECT count(*)::integer FROM sandbox_traffic_refusals WHERE sandbox_id=$1::text::uuid
+`
+
+func (q *Queries) CountSandboxTrafficRefusals(ctx context.Context, db DBTX, sessionID string) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxTrafficRefusals, sessionID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxVolumeUploads = `-- name: CountSandboxVolumeUploads :one
 SELECT count(*)::bigint FROM sandbox_volume_uploads
  WHERE volume_id=$1::text::uuid AND state IN ('receiving', 'pending')
@@ -19369,6 +19478,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
+  coalesce(egress_report_allow, '{}')::text[] AS egress_report_allow, coalesce(egress_report_deny, '{}')::text[] AS egress_report_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
@@ -19426,6 +19536,8 @@ type GetSandboxSessionRow struct {
 	DesktopResolution           string
 	EgressAllow                 []string
 	EgressDeny                  []string
+	EgressReportAllow           []string
+	EgressReportDeny            []string
 	Vcpu                        int32
 	VolumeGb                    int32
 	PauseRequestedAt            pgtype.Timestamptz
@@ -19499,6 +19611,8 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.DesktopResolution,
 		&i.EgressAllow,
 		&i.EgressDeny,
+		&i.EgressReportAllow,
+		&i.EgressReportDeny,
 		&i.Vcpu,
 		&i.VolumeGb,
 		&i.PauseRequestedAt,
@@ -24546,13 +24660,13 @@ func (q *Queries) InsertSandboxExtraction(ctx context.Context, db DBTX, arg Inse
 
 const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
+  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
@@ -24605,14 +24719,14 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 
 const insertSandboxFromCheckpoint = `-- name: InsertSandboxFromCheckpoint :one
 INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, $6::text::uuid, $7::text::uuid,
+  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, k.vcpu, k.volume_gb, $6::text::uuid, $7::text::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
@@ -24920,7 +25034,7 @@ func (q *Queries) InsertSandboxRequestRulesResync(ctx context.Context, db DBTX, 
 
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
@@ -24930,21 +25044,22 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
-  $20::smallint,$21::integer,$22::text,$23::text::uuid,$24::text,
-  $25::integer,$26::text,$27::text,$28::double precision,
-  $29::double precision,$30::integer,$31::text,
-  $32::integer,$33::integer,$34::double precision,
-  $35::boolean,$36::text,$37::boolean,$38::boolean,$39::boolean,$40::text,$41::jsonb,
+  $20::text[],$21::text[],
+  $22::smallint,$23::integer,$24::text,$25::text::uuid,$26::text,
+  $27::integer,$28::text,$29::text,$30::double precision,
+  $31::double precision,$32::integer,$33::text,
+  $34::integer,$35::integer,$36::double precision,
+  $37::boolean,$38::text,$39::boolean,$40::boolean,$41::boolean,$42::text,$43::jsonb,
   -- Create-time rules are revision 1, and the guest runs them from its
   -- first page (ADR-20261214102716 §3).
-  (CASE WHEN $41::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
-  (CASE WHEN $41::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$42::boolean,$43::boolean,
-  $44::text,$45::text,
-  $46::text,$47::integer,$48::text,
-  $49::text::uuid,$50::text,
-  $51::text,$52::integer,
-  $53::bytea,$54::text::uuid,$55::jsonb,
-  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text,$61::bigint)
+  (CASE WHEN $43::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
+  (CASE WHEN $43::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$44::boolean,$45::boolean,
+  $46::text,$47::text,
+  $48::text,$49::integer,$50::text,
+  $51::text::uuid,$52::text,
+  $53::text,$54::integer,
+  $55::bytea,$56::text::uuid,$57::jsonb,
+  $58::text::uuid,$59::text::uuid,$60::integer,$61::text,$62::text,$63::bigint)
 RETURNING id::text AS id
 `
 
@@ -24968,6 +25083,8 @@ type InsertSandboxSessionParams struct {
 	TaskMaxChars                pgtype.Int4
 	EgressAllow                 []string
 	EgressDeny                  []string
+	EgressReportAllow           []string
+	EgressReportDeny            []string
 	Vcpu                        pgtype.Int2
 	VolumeGb                    pgtype.Int4
 	DesktopResolution           pgtype.Text
@@ -25033,6 +25150,8 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.TaskMaxChars,
 		arg.EgressAllow,
 		arg.EgressDeny,
+		arg.EgressReportAllow,
+		arg.EgressReportDeny,
 		arg.Vcpu,
 		arg.VolumeGb,
 		arg.DesktopResolution,
@@ -30472,6 +30591,76 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 	return items, nil
 }
 
+const listSandboxDestinations = `-- name: ListSandboxDestinations :many
+WITH reached AS (
+  SELECT t.host, t.port, t.protocol, t.connections, t.bytes_up, t.bytes_down, t.addresses
+    FROM sandbox_traffic t JOIN sandbox_sessions s ON s.id = t.sandbox_id
+   WHERE t.sandbox_id=$2::text::uuid AND s.account_id=$3::text::uuid AND t.expires_at > now()
+     AND t.result = 'allowed' AND t.host <> ''
+), behind AS (
+  SELECT r.host, r.port, r.protocol, (array_agg(DISTINCT a.address ORDER BY a.address))[1:$4::integer] AS addresses
+    FROM reached r CROSS JOIN LATERAL unnest(r.addresses) AS a(address)
+   GROUP BY r.host, r.port, r.protocol
+), totals AS (
+  SELECT host, port, protocol, sum(connections)::bigint AS connections, sum(bytes_up)::bigint AS bytes_up, sum(bytes_down)::bigint AS bytes_down
+    FROM reached GROUP BY host, port, protocol
+)
+SELECT t.host, t.port, t.protocol, t.connections, t.bytes_up, t.bytes_down, COALESCE(b.addresses, '{}')::text[] AS addresses
+  FROM totals t LEFT JOIN behind b ON b.host = t.host AND b.port = t.port AND b.protocol = t.protocol
+ ORDER BY t.connections DESC, t.host, t.port, t.protocol LIMIT $1::integer
+`
+
+type ListSandboxDestinationsParams struct {
+	MaxRows      int32
+	SessionID    string
+	AccountID    string
+	MaxAddresses int32
+}
+
+type ListSandboxDestinationsRow struct {
+	Host        string
+	Port        int32
+	Protocol    string
+	Connections int64
+	BytesUp     int64
+	BytesDown   int64
+	Addresses   []string
+}
+
+// What a session reached, busiest first, for its account.
+func (q *Queries) ListSandboxDestinations(ctx context.Context, db DBTX, arg ListSandboxDestinationsParams) ([]ListSandboxDestinationsRow, error) {
+	rows, err := db.Query(ctx, listSandboxDestinations,
+		arg.MaxRows,
+		arg.SessionID,
+		arg.AccountID,
+		arg.MaxAddresses,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxDestinationsRow{}
+	for rows.Next() {
+		var i ListSandboxDestinationsRow
+		if err := rows.Scan(
+			&i.Host,
+			&i.Port,
+			&i.Protocol,
+			&i.Connections,
+			&i.BytesUp,
+			&i.BytesDown,
+			&i.Addresses,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxEgressProxies = `-- name: ListSandboxEgressProxies :many
 SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at,
   coalesce(country, '')::text AS country
@@ -31144,6 +31333,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
+  coalesce(egress_report_allow, '{}')::text[] AS egress_report_allow, coalesce(egress_report_deny, '{}')::text[] AS egress_report_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
@@ -31210,6 +31400,8 @@ type ListSandboxSessionsRow struct {
 	DesktopResolution           string
 	EgressAllow                 []string
 	EgressDeny                  []string
+	EgressReportAllow           []string
+	EgressReportDeny            []string
 	Vcpu                        int32
 	VolumeGb                    int32
 	PauseRequestedAt            pgtype.Timestamptz
@@ -31297,6 +31489,8 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.DesktopResolution,
 			&i.EgressAllow,
 			&i.EgressDeny,
+			&i.EgressReportAllow,
+			&i.EgressReportDeny,
 			&i.Vcpu,
 			&i.VolumeGb,
 			&i.PauseRequestedAt,
@@ -31987,6 +32181,138 @@ func (q *Queries) ListSandboxTools(ctx context.Context, db DBTX, arg ListSandbox
 			&i.CreatedAt,
 			&i.SpendCapMillicents,
 			&i.LatestN,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxTraffic = `-- name: ListSandboxTraffic :many
+SELECT t.minute, t.host, t.port, t.protocol, t.result, t.connections, t.bytes_up, t.bytes_down, t.addresses
+  FROM sandbox_traffic t JOIN sandbox_sessions s ON s.id = t.sandbox_id
+ WHERE t.sandbox_id=$1::text::uuid AND s.account_id=$2::text::uuid AND t.expires_at > now()
+   AND ($3::timestamptz IS NULL OR t.minute < $3::timestamptz
+        OR (t.minute = $3::timestamptz
+            AND (t.host, t.port, t.protocol, t.result) > ($4::text, $5::integer,
+                 $6::text, $7::text)))
+ ORDER BY t.minute DESC, t.host, t.port, t.protocol, t.result LIMIT $8::integer
+`
+
+type ListSandboxTrafficParams struct {
+	SessionID     string
+	AccountID     string
+	BeforeMinute  pgtype.Timestamptz
+	AfterHost     string
+	AfterPort     int32
+	AfterProtocol string
+	AfterResult   string
+	MaxRows       int32
+}
+
+type ListSandboxTrafficRow struct {
+	Minute      pgtype.Timestamptz
+	Host        string
+	Port        int32
+	Protocol    string
+	Result      string
+	Connections int64
+	BytesUp     int64
+	BytesDown   int64
+	Addresses   []string
+}
+
+// A page of a session's traffic for its account, newest minute first. The
+// cursor is the last row's minute and its place among that minute's rows.
+func (q *Queries) ListSandboxTraffic(ctx context.Context, db DBTX, arg ListSandboxTrafficParams) ([]ListSandboxTrafficRow, error) {
+	rows, err := db.Query(ctx, listSandboxTraffic,
+		arg.SessionID,
+		arg.AccountID,
+		arg.BeforeMinute,
+		arg.AfterHost,
+		arg.AfterPort,
+		arg.AfterProtocol,
+		arg.AfterResult,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxTrafficRow{}
+	for rows.Next() {
+		var i ListSandboxTrafficRow
+		if err := rows.Scan(
+			&i.Minute,
+			&i.Host,
+			&i.Port,
+			&i.Protocol,
+			&i.Result,
+			&i.Connections,
+			&i.BytesUp,
+			&i.BytesDown,
+			&i.Addresses,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxTrafficRefusals = `-- name: ListSandboxTrafficRefusals :many
+SELECT r.id, r.refused_at, r.host, r.port, r.protocol, r.reason
+  FROM sandbox_traffic_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
+ WHERE r.sandbox_id=$1::text::uuid AND s.account_id=$2::text::uuid AND r.expires_at > now()
+   AND ($3::bigint = 0 OR r.id < $3::bigint)
+ ORDER BY r.id DESC LIMIT $4::integer
+`
+
+type ListSandboxTrafficRefusalsParams struct {
+	SessionID string
+	AccountID string
+	BeforeID  int64
+	MaxRows   int32
+}
+
+type ListSandboxTrafficRefusalsRow struct {
+	ID        int64
+	RefusedAt pgtype.Timestamptz
+	Host      string
+	Port      int32
+	Protocol  string
+	Reason    string
+}
+
+// A page of a session's refusals for its account, newest first.
+func (q *Queries) ListSandboxTrafficRefusals(ctx context.Context, db DBTX, arg ListSandboxTrafficRefusalsParams) ([]ListSandboxTrafficRefusalsRow, error) {
+	rows, err := db.Query(ctx, listSandboxTrafficRefusals,
+		arg.SessionID,
+		arg.AccountID,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxTrafficRefusalsRow{}
+	for rows.Next() {
+		var i ListSandboxTrafficRefusalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RefusedAt,
+			&i.Host,
+			&i.Port,
+			&i.Protocol,
+			&i.Reason,
 		); err != nil {
 			return nil, err
 		}
@@ -36706,6 +37032,32 @@ DELETE FROM sandbox_tool_calls
 // Finished calls past their retention are deleted in bounded batches.
 func (q *Queries) PruneSandboxToolCalls(ctx context.Context, db DBTX, retentionDays int32) (int64, error) {
 	result, err := db.Exec(ctx, pruneSandboxToolCalls, retentionDays)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneSandboxTraffic = `-- name: PruneSandboxTraffic :execrows
+DELETE FROM sandbox_traffic WHERE ctid = ANY (ARRAY(
+  SELECT ctid FROM sandbox_traffic WHERE expires_at <= now() LIMIT $1::integer FOR UPDATE SKIP LOCKED))
+`
+
+func (q *Queries) PruneSandboxTraffic(ctx context.Context, db DBTX, maxRows int32) (int64, error) {
+	result, err := db.Exec(ctx, pruneSandboxTraffic, maxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneSandboxTrafficRefusals = `-- name: PruneSandboxTrafficRefusals :execrows
+DELETE FROM sandbox_traffic_refusals WHERE id IN (
+  SELECT id FROM sandbox_traffic_refusals WHERE expires_at <= now() ORDER BY expires_at LIMIT $1::integer FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) PruneSandboxTrafficRefusals(ctx context.Context, db DBTX, maxRows int32) (int64, error) {
+	result, err := db.Exec(ctx, pruneSandboxTrafficRefusals, maxRows)
 	if err != nil {
 		return 0, err
 	}
@@ -43450,7 +43802,7 @@ const sandboxPipelineSource = `-- name: SandboxPipelineSource :one
 SELECT (r.create_idempotency_key LIKE 'pull request sandbox %')::boolean AS linked, COALESCE(p.id::text,'')::text AS id,
   COALESCE(p.event,'')::text AS event, COALESCE(p.pull_number,0)::bigint AS pull_number, COALESCE(p.branch,'')::text AS branch,
   COALESCE(p.head_sha,'')::text AS head_sha, COALESCE(p.generation,0)::int AS generation, COALESCE(p.repository,'')::text AS repository,
-  COALESCE(p.installation_id,0)::bigint AS installation_id
+  COALESCE(p.installation_id,0)::bigint AS installation_id, COALESCE(p.name,'')::text AS definition, COALESCE(p.repository_id,0)::bigint AS repository_id
 FROM workflow_runs r JOIN apps a ON a.id=r.app_id
 LEFT JOIN sandbox_job_pull_request_runs p ON p.account_id=a.account_id AND p.state<>'done' AND p.workflow=r.workflow_name
   AND r.create_idempotency_key='pull request sandbox '||p.id::text||' '||p.generation::text
@@ -43472,6 +43824,8 @@ type SandboxPipelineSourceRow struct {
 	Generation     int32
 	Repository     string
 	InstallationID int64
+	Definition     string
+	RepositoryID   int64
 }
 
 // The GitHub run a pipeline was started for. A run whose key has the form of
@@ -43489,6 +43843,8 @@ func (q *Queries) SandboxPipelineSource(ctx context.Context, db DBTX, arg Sandbo
 		&i.Generation,
 		&i.Repository,
 		&i.InstallationID,
+		&i.Definition,
+		&i.RepositoryID,
 	)
 	return i, err
 }
@@ -44426,6 +44782,52 @@ func (q *Queries) SandboxToolVersionCounts(ctx context.Context, db DBTX, toolID 
 	var i SandboxToolVersionCountsRow
 	err := row.Scan(&i.Live, &i.Publishing, &i.NextN)
 	return i, err
+}
+
+const sandboxTrafficKeys = `-- name: SandboxTrafficKeys :many
+SELECT minute, host, port, protocol, result FROM sandbox_traffic
+ WHERE sandbox_id=$1::text::uuid AND minute = ANY ($2::timestamptz[]) AND host <> ''
+`
+
+type SandboxTrafficKeysParams struct {
+	SessionID string
+	Minutes   []pgtype.Timestamptz
+}
+
+type SandboxTrafficKeysRow struct {
+	Minute   pgtype.Timestamptz
+	Host     string
+	Port     int32
+	Protocol string
+	Result   string
+}
+
+// The named groups a session already has in minutes, which count toward
+// each minute's cap.
+func (q *Queries) SandboxTrafficKeys(ctx context.Context, db DBTX, arg SandboxTrafficKeysParams) ([]SandboxTrafficKeysRow, error) {
+	rows, err := db.Query(ctx, sandboxTrafficKeys, arg.SessionID, arg.Minutes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxTrafficKeysRow{}
+	for rows.Next() {
+		var i SandboxTrafficKeysRow
+		if err := rows.Scan(
+			&i.Minute,
+			&i.Host,
+			&i.Port,
+			&i.Protocol,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxWorkspaceCanceled = `-- name: SandboxWorkspaceCanceled :one
@@ -47272,15 +47674,16 @@ func (q *Queries) UpdateAgentTraceDestination(ctx context.Context, db DBTX, arg 
 
 const updateSandboxSessionNetwork = `-- name: UpdateSandboxSessionNetwork :one
 UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
-  credentials_sealed=CASE WHEN $3::boolean THEN $4::bytea ELSE credentials_sealed END,
-  credentials_set=CASE WHEN $3::boolean THEN $5::text::uuid ELSE credentials_set END,
-  credentials=CASE WHEN $3::boolean THEN $6::jsonb ELSE credentials END,
+  egress_report_allow=$3::text[], egress_report_deny=$4::text[],
+  credentials_sealed=CASE WHEN $5::boolean THEN $6::bytea ELSE credentials_sealed END,
+  credentials_set=CASE WHEN $5::boolean THEN $7::text::uuid ELSE credentials_set END,
+  credentials=CASE WHEN $5::boolean THEN $8::jsonb ELSE credentials END,
   network_revision=network_revision+1, updated_at=now()
- WHERE id=$7::text::uuid AND account_id=$8::text::uuid
+ WHERE id=$9::text::uuid AND account_id=$10::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
  AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
- AND network_revision=$9::bigint
- AND (NOT $10::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+ AND network_revision=$11::bigint
+ AND (NOT $12::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
    OR (network_credentials_update AND network_live_lease = lease_token))
 RETURNING network_revision, state
 `
@@ -47288,6 +47691,8 @@ RETURNING network_revision, state
 type UpdateSandboxSessionNetworkParams struct {
 	EgressAllow        []string
 	EgressDeny         []string
+	EgressReportAllow  []string
+	EgressReportDeny   []string
 	ReplaceCredentials bool
 	CredentialsSealed  []byte
 	CredentialsSet     pgtype.Text
@@ -47317,6 +47722,8 @@ func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg 
 	row := db.QueryRow(ctx, updateSandboxSessionNetwork,
 		arg.EgressAllow,
 		arg.EgressDeny,
+		arg.EgressReportAllow,
+		arg.EgressReportDeny,
 		arg.ReplaceCredentials,
 		arg.CredentialsSealed,
 		arg.CredentialsSet,

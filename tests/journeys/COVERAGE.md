@@ -586,6 +586,14 @@ session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
 
+`TestSandboxTraffic` (ADR-20261228185458, full tier) gives a web session rules
+with `gregale sandbox session network update --report-only`, reaches a host
+inside and one outside them, and waits for `gregale sandbox session traffic
+list` to mark only the second. It reads `network suggest`, enforces the rules,
+sees the second host refused, and finds that refusal with its reason. It skips
+while the log is off. Not covered: ports other than 443, UDP and expiry (unit
+and kernel tests cover them).
+
 `TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
 with `gregale sandbox session create --name --get-or-create` twice and gets the
 same one, has a plain create refuse the taken name, extends it with `session
@@ -854,12 +862,24 @@ keyless in production, and makes a full environment clone
 keyless binding with no stored key and reads and writes its own bucket with a
 `GRGW` credential, and that `audit` lists no stored-key binding. It skips while
 full environment clones are not admitted on the target (ADR-590), or keyless
-bindings are not released to the account. A full clone also refuses an
-unversioned bucket (`object_versioning_required`), and the production storage
-region has no versioning, so on production it skips. It is a GA check, not a
-beta gate step (ADR-20261210085843 amendment 3); until then
-`TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy against Postgres,
-up to the bucket publication proof that full clones still lack.
+bindings are not released to the account. The bucket is created with
+`--versioning`, because a full clone refuses an unversioned one
+(`object_versioning_required`). It is a GA check, not a beta gate step
+(ADR-20261210085843 amendment 3); `TestPGFullCloneCopiesKeylessBindingKeyless`
+covers the copy against Postgres. It needs a release with the bucket copy proof
+(ADR-20261103160000 amendment 2026-12-30).
+
+`TestFullEnvironmentClone` (full tier) is the beta gate for full environment
+clones. Production holds two services: one with a managed database and a
+secret, one with a versioned keyless bucket. After `env create --full --wait`
+it checks that the receipt names every kind of resource (`full_clone`), that
+both services answer at their own addresses with the secret
+(`clone_has_its_own_services`), that rows and objects are copies a write on
+either side does not cross (`rows_are_a_copy`, `objects_are_a_copy`), and that
+deleting the clone leaves production's data (`delete_clone_keeps_production`).
+It needs two databases, so it skips on Hobby. Not covered: crons, event
+subscriptions and stored workflows copied paused (apid tests), refused sources,
+company projects.
 gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
 expiry are not run either.
 
