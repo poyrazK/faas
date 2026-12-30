@@ -955,7 +955,7 @@ func (o sandboxSyncOptions) print(report sandboxSyncReport) int {
 	if !o.Brief || report.DryRun {
 		code := printSandboxSyncReport(report)
 		// Watching (HoldDeletes), commits already told are not told again.
-		if c := report.Commits; c != nil && !jsonOutput && !(c.known && o.HoldDeletes) {
+		if c := report.Commits; c != nil && !jsonOutput && (!c.known || !o.HoldDeletes) {
 			saySandboxHandoffCommits(osStdout, report.Local, *c, len(report.LeftRemote) == 0)
 		}
 		return code
