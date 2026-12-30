@@ -455,17 +455,28 @@ func (s *Store) OpenSandboxByLabel(ctx context.Context, accountID, key, value st
 	return id, true, nil
 }
 
-// SandboxCaptureServesTool reports whether captureID is the ready
-// checkpoint of a live tool version (ADR-20261218142233 §8).
-func (s *Store) SandboxCaptureServesTool(ctx context.Context, captureID string) (bool, error) {
+// SandboxToolCapture is the shape a tool version's calls start with. VCPU
+// is 0 for the plan's own; ImageKey is empty for a preset session.
+type SandboxToolCapture struct {
+	RAMMB, VCPU      int
+	Preset, ImageKey string
+}
+
+// SandboxToolCaptureShape is the shape of captureID's sessions when it is
+// the ready checkpoint of a live tool version, and ErrNotFound when it is
+// not (ADR-20261218142233 §8).
+func (s *Store) SandboxToolCaptureShape(ctx context.Context, captureID string) (SandboxToolCapture, error) {
 	if !isUUID(captureID) {
-		return false, nil
+		return SandboxToolCapture{}, ErrNotFound
 	}
-	serves, err := s.q.SandboxCaptureServesTool(ctx, s.pool, captureID)
+	r, err := s.q.SandboxToolCaptureShape(ctx, s.pool, captureID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxToolCapture{}, ErrNotFound
+	}
 	if err != nil {
-		return false, fmt.Errorf("read capture's tool: %w", err)
+		return SandboxToolCapture{}, fmt.Errorf("read capture's tool: %w", err)
 	}
-	return serves, nil
+	return SandboxToolCapture{RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), Preset: r.Preset, ImageKey: r.ImageRef}, nil
 }
 
 // SandboxCheckpointWarmth is what a session started from a checkpoint

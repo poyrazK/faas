@@ -2,7 +2,10 @@ package storage_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,18 +75,71 @@ func TestReadOutlivesAFailedCopy(t *testing.T) {
 	}
 }
 
-// A stuck copy holds a read up for its bound, then the read goes to the
-// store itself.
+// A copy that stops writing holds a read up for the stall bound, then the
+// read goes to the store itself; and a copy ends with its caller, so the
+// caller's slot covers it.
 func TestReadLeavesAStuckCopy(t *testing.T) {
 	parent := newSlowStoreParent(map[string]string{captureVMState: "state"})
 	cache := copyAheadCache(t, parent)
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() { _, _ = storage.CopyAhead(ctx, cache, captureVMState) }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := storage.CopyAhead(ctx, cache, captureVMState)
+		done <- err
+	}()
 	parent.waitForBodies(t, 1)
-	if _, ok := storage.OpenAheadFill(ctx, cache, captureVMState, 10*time.Millisecond); ok {
+	if _, ok := storage.OpenAheadFill(t.Context(), cache, captureVMState, 10*time.Millisecond); ok {
 		t.Fatal("a copy that never ended served a read")
 	}
-	close(parent.gate)
-	cache.WaitDeferred()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled copy = %v", err)
+	}
+}
+
+// tickingParent hands out a byte every few milliseconds, for longer in all
+// than the stall bound the test uses.
+type tickingParent struct {
+	*slowStoreParent
+	body string
+}
+
+func (p *tickingParent) Get(context.Context, string) (io.ReadCloser, error) {
+	p.gets.Add(1)
+	return io.NopCloser(&tickingBody{r: strings.NewReader(p.body)}), nil
+}
+
+type tickingBody struct{ r io.Reader }
+
+func (b *tickingBody) Read(p []byte) (int, error) {
+	time.Sleep(20 * time.Millisecond)
+	return b.r.Read(p[:1])
+}
+
+// A slow copy that still moves is waited for, past the stall bound.
+func TestReadWaitsForAMovingCopy(t *testing.T) {
+	parent := &tickingParent{slowStoreParent: newSlowStoreParent(nil), body: strings.Repeat("x", 50)}
+	cache, err := storage.NewLocalCacheBackend(parent, filepath.Join(t.TempDir(), "cache"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := storage.CopyAhead(t.Context(), cache, captureVMState)
+		done <- err
+	}()
+	for parent.gets.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	rc, ok := storage.OpenAheadFill(t.Context(), cache, captureVMState, 400*time.Millisecond)
+	if !ok {
+		t.Fatal("a read gave up on a copy that was moving")
+	}
+	defer func() { _ = rc.Close() }()
+	if b, err := io.ReadAll(rc); err != nil || string(b) != parent.body {
+		t.Fatalf("read = %q, %v", b, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }

@@ -14,11 +14,11 @@ func TestCopySandboxCaptureIsRelayed(t *testing.T) {
 	const mem = "snap/sandbox-session-acct/captures/c1/v2/mem"
 	runner := &fakeSandboxRunner{}
 	cli := sandboxScheddClient(t, runner)
-	resp, err := cli.CopySandboxCapture(t.Context(), &scheddpb.CopySandboxCaptureRequest{AccountId: "acct", StorageKey: mem, NodeId: "n1", MemBytes: 9})
+	resp, err := cli.CopySandboxCapture(t.Context(), &scheddpb.CopySandboxCaptureRequest{AccountId: "acct", StorageKey: mem, NodeId: "n1", RamMb: 9, Vcpu: 2, Base: "ubuntu"})
 	if err != nil || resp.GetCopied() != 1 || resp.GetHeld() != 2 || resp.GetFailed() != 3 {
 		t.Fatalf("answer = %v, %v", resp, err)
 	}
-	if want := (sched.SandboxCaptureCopy{AccountID: "acct", StorageKey: mem, NodeID: "n1", MemBytes: 9}); runner.captureCopy != want {
+	if want := (sched.SandboxCaptureCopy{AccountID: "acct", StorageKey: mem, NodeID: "n1", RAMMB: 9, VCPU: 2, Base: "ubuntu"}); runner.captureCopy != want {
 		t.Fatalf("request = %+v", runner.captureCopy)
 	}
 	for _, req := range []*scheddpb.CopySandboxCaptureRequest{

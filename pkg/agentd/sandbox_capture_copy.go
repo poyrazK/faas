@@ -9,6 +9,7 @@ package agentd
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -26,10 +27,14 @@ const (
 	captureCopyFailed = "failed"
 )
 
+// captureCopyAnswer is added to the time a node has for its copy, so schedd
+// still answers for the other nodes when one hangs.
+const captureCopyAnswer = 30 * time.Second
+
 // toolCaptureStore tells a tool version's ready checkpoint from any other
 // capture; *agentstore.Store implements it.
 type toolCaptureStore interface {
-	SandboxCaptureServesTool(ctx context.Context, captureID string) (bool, error)
+	SandboxToolCaptureShape(ctx context.Context, captureID string) (agentstore.SandboxToolCapture, error)
 }
 
 // copyToolCapture copies an uploaded capture to the other agent nodes when
@@ -40,17 +45,20 @@ func (s *Sandboxes) copyToolCapture(ctx context.Context, c agentstore.SandboxCap
 	if !ok || c.DiskOnly || c.NodeID == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(api.SandboxCaptureCopySec)*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(api.SandboxCaptureCopySec)*time.Second+captureCopyAnswer)
 	defer cancel()
-	if serves, err := store.SandboxCaptureServesTool(ctx, c.ID); err != nil || !serves {
-		if err != nil {
-			s.log.Warn("agentd: tool capture not copied", "capture_id", c.ID, "err", err)
-		}
+	shape, err := store.SandboxToolCaptureShape(ctx, c.ID)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return // another kind of capture.
+	}
+	if err != nil {
+		s.log.Warn("agentd: tool capture not copied", "capture_id", c.ID, "err", err)
 		return
 	}
 	started := time.Now()
 	resp, err := s.schedd.CopySandboxCapture(ctx, &scheddpb.CopySandboxCaptureRequest{AccountId: c.AccountID,
-		StorageKey: c.StorageKey, NodeId: c.NodeID, MemBytes: c.MemBytes})
+		StorageKey: c.StorageKey, NodeId: c.NodeID, RamMb: int32(shape.RAMMB), Vcpu: int32(shape.VCPU), //nolint:gosec // G115: bounded session shape.
+		Base: sandboxBase(agentstore.SandboxClaim{Preset: shape.Preset, ImageKey: shape.ImageKey})})
 	if status.Code(err) == codes.Unimplemented {
 		return // a schedd from before copies.
 	}

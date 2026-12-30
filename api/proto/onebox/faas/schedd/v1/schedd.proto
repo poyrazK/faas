@@ -2007,9 +2007,11 @@ message CopySandboxCaptureRequest {
   string storage_key = 2;
   // node_id took the capture and holds it already.
   string node_id = 3;
-  // mem_bytes is the capture's guest memory: a large one is copied only to
-  // nodes that take large sessions.
-  int64 mem_bytes = 4;
+  // ram_mb, vcpu and base are those of the sessions that start from the
+  // capture, as in SandboxRunStart: it goes only to nodes that take them.
+  int32 ram_mb = 4;
+  int32 vcpu = 5;
+  string base = 6;
 }
 
 message CopySandboxCaptureResponse {

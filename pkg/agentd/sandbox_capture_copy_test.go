@@ -5,6 +5,7 @@ package agentd_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +30,9 @@ func TestToolCaptureIsCopiedAhead(t *testing.T) {
 	captureID := checkpoint(t, store, "tool").CaptureID
 	serves := func(want bool, why string) {
 		t.Helper()
-		if got, err := store.SandboxCaptureServesTool(ctx, captureID); err != nil || got != want {
-			t.Fatalf("%s: serves a tool = %v, %v, want %v", why, got, err, want)
+		shape, err := store.SandboxToolCaptureShape(ctx, captureID)
+		if err != nil && !errors.Is(err, agentstore.ErrNotFound) || (err == nil) != want || want && shape.RAMMB != 1024 {
+			t.Fatalf("%s: shape = %+v, %v, want one: %v", why, shape, err, want)
 		}
 	}
 	serves(false, "the account's own checkpoint")
@@ -51,13 +53,20 @@ func TestToolCaptureIsCopiedAhead(t *testing.T) {
 		t.Fatalf("%d copies before the upload", n)
 	}
 
+	// The sweep, which takes over when the upload outlives its watcher,
+	// knows the capture's node too.
+	waiting, err := store.UnuploadedSandboxForkCaptures(ctx, 10)
+	if err != nil || len(waiting) != 1 || waiting[0].ID != captureID || waiting[0].NodeID == "" {
+		t.Fatalf("captures waiting for their upload = %+v, %v", waiting, err)
+	}
+
 	mem := "snap/sandbox-session-" + account + "/captures/" + captureID + "/v2/mem"
 	snap := state.Snapshot{StorageKey: mem}
 	for _, key := range []string{mem, state.SnapshotVMStateKey(snap), state.SnapshotDriveKey(snap)} {
 		_ = blobs.Put(ctx, key, strings.NewReader("x"))
 	}
 	waitFor(t, "the copy", func() bool { return len(fake.copiedCaptures()) > 0 })
-	if got := fake.copiedCaptures()[0]; got.GetStorageKey() != mem || got.GetAccountId() != account || got.GetNodeId() == "" || got.GetMemBytes() == 0 {
+	if got := fake.copiedCaptures()[0]; got.GetStorageKey() != mem || got.GetAccountId() != account || got.GetNodeId() == "" || got.GetRamMb() != 1024 {
 		t.Fatalf("copy = %v", got)
 	}
 

@@ -54,12 +54,19 @@ func TestCopySandboxCapturePicksItsNodes(t *testing.T) {
 		slices.Sort(asked)
 		return out, asked
 	}
-	out, asked := ask(sched.SandboxCaptureCopy{NodeID: id["agents-1"], MemBytes: 512 << 20})
+	out, asked := ask(sched.SandboxCaptureCopy{NodeID: id["agents-1"], RAMMB: 512, VCPU: 1})
 	if out != (sched.SandboxCaptureCopied{Copied: 1, Held: 1, Failed: 1}) || !slices.Equal(asked, []string{"agents-2", "agents-3", "agents-4"}) {
 		t.Fatalf("copy = %+v on %v", out, asked)
 	}
-	if _, asked := ask(sched.SandboxCaptureCopy{NodeID: id["agents-1"], MemBytes: int64(api.SandboxLargeShapeRAMMB+1) << 20}); !slices.Equal(asked, []string{"agents-3"}) {
-		t.Fatalf("a large capture went to %v", asked)
+	for _, large := range []sched.SandboxCaptureCopy{{RAMMB: api.SandboxLargeShapeRAMMB + 1}, {RAMMB: 512, VCPU: api.SandboxLargeShapeVCPU + 1}} {
+		large.NodeID = id["agents-1"]
+		if _, asked := ask(large); !slices.Equal(asked, []string{"agents-3"}) {
+			t.Fatalf("a large capture %+v went to %v", large, asked)
+		}
+	}
+	// No node of this pool stages a base.
+	if _, asked := ask(sched.SandboxCaptureCopy{NodeID: id["agents-1"], Base: "ubuntu"}); len(asked) != 0 {
+		t.Fatalf("a base session's capture went to %v", asked)
 	}
 	// Its node left the pool: the rest are still bounded.
 	if _, asked := ask(sched.SandboxCaptureCopy{NodeID: "gone"}); len(asked) != api.SandboxCaptureCopyNodesMax {

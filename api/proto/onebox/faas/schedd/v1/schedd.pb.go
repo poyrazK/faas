@@ -7201,9 +7201,11 @@ type CopySandboxCaptureRequest struct {
 	StorageKey string `protobuf:"bytes,2,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
 	// node_id took the capture and holds it already.
 	NodeId string `protobuf:"bytes,3,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	// mem_bytes is the capture's guest memory: a large one is copied only to
-	// nodes that take large sessions.
-	MemBytes      int64 `protobuf:"varint,4,opt,name=mem_bytes,json=memBytes,proto3" json:"mem_bytes,omitempty"`
+	// ram_mb, vcpu and base are those of the sessions that start from the
+	// capture, as in SandboxRunStart: it goes only to nodes that take them.
+	RamMb         int32  `protobuf:"varint,4,opt,name=ram_mb,json=ramMb,proto3" json:"ram_mb,omitempty"`
+	Vcpu          int32  `protobuf:"varint,5,opt,name=vcpu,proto3" json:"vcpu,omitempty"`
+	Base          string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7259,11 +7261,25 @@ func (x *CopySandboxCaptureRequest) GetNodeId() string {
 	return ""
 }
 
-func (x *CopySandboxCaptureRequest) GetMemBytes() int64 {
+func (x *CopySandboxCaptureRequest) GetRamMb() int32 {
 	if x != nil {
-		return x.MemBytes
+		return x.RamMb
 	}
 	return 0
+}
+
+func (x *CopySandboxCaptureRequest) GetVcpu() int32 {
+	if x != nil {
+		return x.Vcpu
+	}
+	return 0
+}
+
+func (x *CopySandboxCaptureRequest) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
 }
 
 type CopySandboxCaptureResponse struct {
@@ -15017,14 +15033,16 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\x91\x01\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xb3\x01\n" +
 	"\x19CopySandboxCaptureRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1f\n" +
 	"\vstorage_key\x18\x02 \x01(\tR\n" +
 	"storageKey\x12\x17\n" +
-	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x12\x1b\n" +
-	"\tmem_bytes\x18\x04 \x01(\x03R\bmemBytes\"`\n" +
+	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x12\x15\n" +
+	"\x06ram_mb\x18\x04 \x01(\x05R\x05ramMb\x12\x12\n" +
+	"\x04vcpu\x18\x05 \x01(\x05R\x04vcpu\x12\x12\n" +
+	"\x04base\x18\x06 \x01(\tR\x04base\"`\n" +
 	"\x1aCopySandboxCaptureResponse\x12\x16\n" +
 	"\x06copied\x18\x01 \x01(\x05R\x06copied\x12\x12\n" +
 	"\x04held\x18\x02 \x01(\x05R\x04held\x12\x16\n" +

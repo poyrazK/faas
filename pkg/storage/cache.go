@@ -759,7 +759,7 @@ func (c *LocalCacheBackend) fetch(ctx context.Context, key, parentKey string, re
 		if detachedFillKey(key) {
 			return c.fetchDetached(ctx, key, parentKey)
 		}
-		if cached, ok := c.openAheadFill(ctx, key, aheadFillWait); ok {
+		if cached, ok := c.openAheadFill(ctx, key, aheadFillStall); ok {
 			return cached, nil
 		}
 	}
@@ -1102,6 +1102,7 @@ func (c *LocalCacheBackend) materializeCache(ctx context.Context, key string, sr
 		return nil, fmt.Errorf("cache temp %q: %w", filepath.Dir(path), err)
 	}
 	tmpPath := tmp.Name()
+	noteSpool(ctx, tmpPath)
 	keep := false
 	defer func() {
 		if !keep {

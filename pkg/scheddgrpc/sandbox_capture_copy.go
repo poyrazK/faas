@@ -24,7 +24,7 @@ func (s *Server) CopySandboxCapture(ctx context.Context, req *scheddpb.CopySandb
 		return nil, status.Error(codes.InvalidArgument, "node_id and a session capture of account_id are required")
 	}
 	out, err := s.sandboxRuns.CopySandboxCapture(ctx, sched.SandboxCaptureCopy{AccountID: req.GetAccountId(),
-		StorageKey: req.GetStorageKey(), NodeID: req.GetNodeId(), MemBytes: req.GetMemBytes()})
+		StorageKey: req.GetStorageKey(), NodeID: req.GetNodeId(), RAMMB: int(req.GetRamMb()), VCPU: int(req.GetVcpu()), Base: req.GetBase()})
 	if err != nil {
 		return nil, agentRunStatus(err)
 	}

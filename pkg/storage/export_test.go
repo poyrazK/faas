@@ -29,6 +29,6 @@ func (c *LocalCacheBackend) SetDetachedFillTimeoutForTest(d time.Duration) {
 }
 
 // OpenAheadFill is a read's wait for a copy-ahead in flight.
-func OpenAheadFill(ctx context.Context, c *LocalCacheBackend, key string, wait time.Duration) (io.ReadCloser, bool) {
-	return c.openAheadFill(ctx, key, wait)
+func OpenAheadFill(ctx context.Context, c *LocalCacheBackend, key string, stall time.Duration) (io.ReadCloser, bool) {
+	return c.openAheadFill(ctx, key, stall)
 }

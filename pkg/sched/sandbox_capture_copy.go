@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -24,7 +25,9 @@ type SandboxCaptureCopy struct {
 	AccountID  string
 	StorageKey string
 	NodeID     string
-	MemBytes   int64
+	// RAMMB, VCPU and Base are those of the sessions that start from it.
+	RAMMB, VCPU int
+	Base        string
 }
 
 // SandboxCaptureCopied counts the nodes that fetched the capture, had it
@@ -36,7 +39,8 @@ type sandboxCaptureCopyRouter interface {
 }
 
 // CopySandboxCapture has at most SandboxCaptureCopyNodesMax other agent
-// nodes that could restore the capture fetch it, all at once.
+// nodes that could restore the capture fetch it, all at once. Each has
+// SandboxCaptureCopySec, so a hung node never hides the others' results.
 func (r *AgentRunner) CopySandboxCapture(ctx context.Context, c SandboxCaptureCopy) (SandboxCaptureCopied, error) {
 	router, ok := r.router.(sandboxCaptureCopyRouter)
 	if !ok {
@@ -49,6 +53,8 @@ func (r *AgentRunner) CopySandboxCapture(ctx context.Context, c SandboxCaptureCo
 	)
 	for _, n := range r.captureCopyNodes(ctx, c) {
 		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxCaptureCopySec)*time.Second)
+			defer cancel()
 			fetched, err := router.CopySandboxCapture(ctx, n.ID, c.AccountID, c.StorageKey)
 			mu.Lock()
 			defer mu.Unlock()
@@ -69,13 +75,16 @@ func (r *AgentRunner) CopySandboxCapture(ctx context.Context, c SandboxCaptureCo
 
 // captureCopyNodes are the nodes to copy c to: active agent nodes with the
 // capture node's CPU, since another CPU cannot restore its memory
-// (ADR-20261024225612), and only large-session nodes for a large capture.
+// (ADR-20261024225612), that take the shape and base of its sessions.
 // They come in random order, so a big pool shares the copies.
 func (r *AgentRunner) captureCopyNodes(ctx context.Context, c SandboxCaptureCopy) []state.ComputeNode {
 	active := r.engine.activeNodesForCPU(ctx)
-	pool := r.pool
-	if c.MemBytes > int64(api.SandboxLargeShapeRAMMB)<<20 {
-		pool = r.largePool
+	pool := agentPoolNodes(active, r.pool)
+	if (SandboxAdmission{RAMMB: c.RAMMB, VCPU: c.VCPU}).large() {
+		pool = agentPoolNodes(pool, r.largePool)
+	}
+	if c.Base != "" {
+		pool = agentPoolNodes(pool, r.basePool)
 	}
 	cpu, known := "", false
 	for _, n := range active {
@@ -83,7 +92,7 @@ func (r *AgentRunner) captureCopyNodes(ctx context.Context, c SandboxCaptureCopy
 			cpu, known = state.SnapshotCPUPlatform(n.CPUTemplate, n.CPUModel), true
 		}
 	}
-	nodes := slices.DeleteFunc(agentPoolNodes(active, pool), func(n state.ComputeNode) bool {
+	nodes := slices.DeleteFunc(pool, func(n state.ComputeNode) bool {
 		return n.ID == c.NodeID || known && state.SnapshotCPUPlatform(n.CPUTemplate, n.CPUModel) != cpu
 	})
 	rand.Shuffle(len(nodes), func(i, j int) { nodes[i], nodes[j] = nodes[j], nodes[i] })

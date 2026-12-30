@@ -10,14 +10,14 @@ import (
 	"time"
 )
 
-// aheadFillWait bounds how long a read of a key waits for a copy-ahead of
-// it before it fetches the key itself: a stuck copy never holds up a wake
-// for long.
-const aheadFillWait = 15 * time.Second
+// aheadFillStall is how long a copy-ahead may write nothing before a read
+// waiting for it fetches the key itself. While the copy moves, waiting for
+// it is quicker than starting over beside it.
+const aheadFillStall = 10 * time.Second
 
 // CopyAhead fills this node's cache with key's bytes before anything reads
 // them and reports whether it had to fetch them: false for a key the node
-// holds already. The fill is durable and outlives ctx; a read of key while
+// holds already. The fill is durable and ends with ctx; a read of key while
 // it runs waits for it instead of fetching the same bytes again.
 func CopyAhead(ctx context.Context, root StorageBackend, key string) (bool, error) {
 	cache, rel, err := CacheBackendForKey(root, key)
@@ -48,37 +48,47 @@ func (c *LocalCacheBackend) copyAhead(ctx context.Context, key string) (bool, er
 		}
 		return rc.Close()
 	})
-	select {
-	case <-fill.done:
-		return true, fill.err
-	case <-ctx.Done():
-		return true, fmt.Errorf("storage: copy ahead %q: %w", key, ctx.Err())
-	}
+	// Not ctx: the caller's slot covers the fill until it has really ended.
+	<-fill.done
+	return true, fill.err
 }
 
 // openAheadFill serves a cache miss of key from a copy-ahead in flight. It
-// reports false when there is none, or when the copy failed or took longer
-// than wait: the caller then reads the parent itself.
-func (c *LocalCacheBackend) openAheadFill(ctx context.Context, key string, wait time.Duration) (io.ReadCloser, bool) {
+// reports false when there is none, or when the copy failed or wrote nothing
+// for stall: the caller then reads the parent itself.
+func (c *LocalCacheBackend) openAheadFill(ctx context.Context, key string, stall time.Duration) (io.ReadCloser, bool) {
 	c.fillsMu.Lock()
 	fill := c.fills[key]
 	c.fillsMu.Unlock()
 	if fill == nil {
 		return nil, false
 	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-fill.done:
-	case <-ctx.Done():
-		return nil, false
-	case <-timer.C:
-		slog.Default().Warn("storage cache: copy ahead is slow; reading the store", "key", key,
-			"running_ms", time.Since(fill.started).Milliseconds())
-		return nil, false
+	tick := time.NewTicker(max(stall/10, time.Millisecond))
+	defer tick.Stop()
+	last, moved := fill.state(), time.Now()
+	for {
+		select {
+		case <-fill.done:
+			if fill.err != nil {
+				return nil, false
+			}
+			return c.openCache(key)
+		case <-ctx.Done():
+			return nil, false
+		case <-tick.C:
+			if now := fill.state(); now != last {
+				last, moved = now, time.Now()
+			}
+			if time.Since(moved) < stall {
+				continue
+			}
+			// An installed copy has no spool left to look at.
+			if cached, ok := c.openCache(key); ok {
+				return cached, true
+			}
+			slog.Default().Warn("storage cache: copy ahead is stuck; reading the store", "key", key,
+				"running_ms", time.Since(fill.started).Milliseconds())
+			return nil, false
+		}
 	}
-	if fill.err != nil {
-		return nil, false
-	}
-	return c.openCache(key)
 }
