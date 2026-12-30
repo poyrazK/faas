@@ -23505,6 +23505,7 @@ type SandboxJobPullRequestTrigger struct {
 	Changes          []byte
 	MergeResult      bool
 	SkipFailureEmail bool
+	AllowSecrets     bool
 }
 
 type SandboxJobSecret struct {

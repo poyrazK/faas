@@ -35,6 +35,9 @@ type SandboxJobTrigger struct {
 	// SkipFailureEmail turns off the email about a push branch or a schedule that
 	// starts to fail, and the one when it passes again.
 	SkipFailureEmail bool `json:"skip_failure_email,omitempty" jsonschema:"Do not email the account when the job starts to fail on a push branch or on its schedule, or when it passes again. Pull requests never send an email."`
+	// AllowSecrets gives the definition's secrets to its runs. Whoever can change
+	// a named branch can read them, so pull requests must be off.
+	AllowSecrets bool `json:"allow_secrets,omitempty" jsonschema:"Give the definition's secrets to its runs on push_branches and the schedule. Whoever can push to those branches can read them, so protect the branches in GitHub. Needs skip_pull_requests and a credential with secrets:read. Not with workflow."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -54,6 +57,9 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if t.SkipFailureEmail && len(t.PushBranches) == 0 && t.Schedule == nil {
 		return ErrValidation("skip_failure_email needs push_branches or a schedule: pull requests send no email")
+	}
+	if t.AllowSecrets && (!t.SkipPullRequests || t.Workflow != "") {
+		return ErrValidation("allow_secrets needs skip_pull_requests and does not go with a workflow: save the job for pull requests as a second definition without secrets")
 	}
 	if t.Changes != nil {
 		if t.Workflow != "" {
@@ -114,10 +120,13 @@ func validTriggerBranch(name string) bool {
 // ValidateTrigger checks a definition may run on GitHub events and
 // schedules.
 // Whoever can push a branch can change the scripts a job runs, so nothing
-// secret may reach one.
-func (r CreateSandboxJobRequest) ValidateTrigger() *Problem {
-	if len(r.Secrets) > 0 || r.RegistryCredentials != nil {
-		return ErrValidation("a definition with secrets or registry_credentials cannot have a trigger")
+// secret may reach one, unless the owner allowed secrets on named branches.
+func (r CreateSandboxJobRequest) ValidateTrigger(allowSecrets bool) *Problem {
+	if r.RegistryCredentials != nil {
+		return ErrValidation("a definition with registry_credentials cannot have a trigger")
+	}
+	if len(r.Secrets) > 0 && !allowSecrets {
+		return ErrValidation("a definition with secrets needs a trigger with allow_secrets, which runs only on pushes and a schedule")
 	}
 	return nil
 }
