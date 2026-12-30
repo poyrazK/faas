@@ -815,6 +815,16 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants features` | `gregale api tenant feature list` |
 | `gregale platform-tenants link-consumer` | `gregale api tenant consumer link` |
 | `gregale platform-tenants link-surface` | `gregale api tenant surface link` |
+| `gregale platform-tenants outreach-allow` | `gregale api tenant outreach allow` |
+| `gregale platform-tenants outreach-approve` | `gregale api tenant outreach approve` |
+| `gregale platform-tenants outreach-connect` | `gregale api tenant outreach connect` |
+| `gregale platform-tenants outreach-disconnect` | `gregale api tenant outreach disconnect` |
+| `gregale platform-tenants outreach-dismiss` | `gregale api tenant outreach dismiss` |
+| `gregale platform-tenants outreach-message` | `gregale api tenant outreach read` |
+| `gregale platform-tenants outreach-messages` | `gregale api tenant outreach list` |
+| `gregale platform-tenants outreach-set` | `gregale api tenant outreach set` |
+| `gregale platform-tenants outreach-stop` | `gregale api tenant outreach stop` |
+| `gregale platform-tenants outreach` | `gregale api tenant outreach get` |
 | `gregale platform-tenants overdue-holds` | `gregale api tenant overdue-hold list` |
 | `gregale platform-tenants plan-create` | `gregale api tenant plan create` |
 | `gregale platform-tenants plan-history` | `gregale api tenant plan history` |

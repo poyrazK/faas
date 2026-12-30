@@ -41,6 +41,7 @@ const (
 	listSandboxToolGrantsTool  = "gregale_list_sandbox_tool_grants"
 	grantSandboxToolTool       = "gregale_grant_sandbox_tool"
 	revokeSandboxToolGrantTool = "gregale_revoke_sandbox_tool_grant"
+	deleteSandboxToolTool      = "gregale_delete_sandbox_tool"
 
 	// sandboxToolListRefresh is how often tools/list re-reads the tools
 	// listed under their own names.
@@ -54,7 +55,8 @@ const (
 )
 
 var sandboxSessionTools = []string{publishSandboxToolTool, listSandboxToolsTool, describeSandboxToolTool, callSandboxToolTool,
-	getSandboxToolCallTool, listSandboxToolCallsTool, listSandboxToolGrantsTool, grantSandboxToolTool, revokeSandboxToolGrantTool}
+	getSandboxToolCallTool, listSandboxToolCallsTool, listSandboxToolGrantsTool, grantSandboxToolTool, revokeSandboxToolGrantTool,
+	deleteSandboxToolTool}
 
 func init() {
 	for _, name := range sandboxSessionTools {
@@ -116,6 +118,7 @@ func registerSandboxSessionTools(s *mcp.Server, m *management) {
 	}
 	registerTool(s, m, publishSandboxToolTool, "Publish a sandbox session's disk as the next version of a tool. Each call runs the entrypoint or command with its input as JSON on stdin; it must print one JSON object. A clean session boots from that disk and runs each example; the version is ready once they all succeed. Read it with gregale_describe_sandbox_tool, which shows why an example failed. Nothing runs between calls.", false, m.publishSandboxTool)
 	registerTool(s, m, callSandboxToolTool, "Call a sandbox tool with one JSON input: it runs once in a fresh session from the version's ready checkpoint, billed to the tool's owner. Waits up to 20 s; a longer call answers done=false, to read with gregale_get_sandbox_tool_call. A tool error (non-zero exit, bad result) is an error result.", false, m.callSandboxTool)
+	registerTool(s, m, deleteSandboxToolTool, "Delete one of this account's sandbox tools with all its versions and grants, or with version only that version. It cannot be undone: later calls fail, queued calls fail, and calls already running finish. Call first with confirm=false: it deletes nothing and returns the versions, who may call the tool, its active calls and the version default calls would then run. Show that to the user, then call again with confirm=true. If the connection asks approval for deletes, follow recovery and repeat the call unchanged.", false, m.deleteSandboxTool)
 	if m.toolListed(callSandboxToolTool) {
 		m.sandboxToolList.call = toolHandler(m, callSandboxToolTool, false, m.callSandboxTool)
 		s.AddReceivingMiddleware(m.sandboxToolListMiddleware(s))
