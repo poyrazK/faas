@@ -101408,7 +101408,7 @@ components:
       properties:
         assignee_account_id: {type: string, format: uuid}
         exception_type: {type: string, minLength: 1, maxLength: 256, description: Exact exception type match.}
-        source_kind: {type: string, enum: [exception, http, runtime, worker]}
+        source_kind: {type: string, enum: [exception, http, runtime, worker, browser]}
         route_prefix: {type: string, pattern: '^/', maxLength: 256, description: Path prefix; matches only at a path-segment boundary.}
         source_path_prefix: {type: string, minLength: 1, maxLength: 256, description: 'Local source path prefix (256 UTF-8 bytes); matches any application frame in the exception or its causes at a path-segment boundary. Backslashes and dot segments normalize; parent traversal, URLs, queries, and fragments are rejected. No glob or filesystem access.'}
         tag: {type: string, maxLength: 193, description: 'Exact allowlisted operational key=value matcher against sanitized reported tags; value <=128 UTF-8 bytes. Missing keys do not match an empty value.'}
@@ -101475,7 +101475,7 @@ components:
         exception_type: {type: string, maxLength: 256}
         error_code: {type: string, maxLength: 256}
         route: {type: string, maxLength: 256}
-        source_kind: {type: string, enum: ['', exception, http, runtime, worker]}
+        source_kind: {type: string, enum: ['', exception, http, runtime, worker, browser]}
     IssueSplitPreview:
       description: Read-only counts for one original fingerprint, across all retained evidence. Unavailable lifetime history cannot be classified; no split or routing change is performed.
       type: object
