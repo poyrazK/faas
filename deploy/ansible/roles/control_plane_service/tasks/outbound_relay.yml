@@ -1,13 +1,10 @@
 ---
 # ADR-989 app relay. outboundd takes its relay settings from a drop-in, so
 # the operator-owned outboundd.toml needs no edit. A tcp:// listener uses
-# outboundd's relay server leaf, a fleet-PKI feature leaf (pkg/pki
-# outbound-relay) issued from the CA on this host. A run keeps a leaf that
-# stays valid for 30 days or more, so this is also its renewal. outboundd
-# refuses to start the relay without the workload-identity JWKS, so the play
-# stops here instead of the daemon crash-looping.
-# The 'restart faas-outboundd' handler runs faas-reload-or-restart, and
-# pki_renew reaches it through this file without the role's main.yml.
+# outboundd's relay server leaf (outbound_relay_pki.yml). outboundd refuses to
+# start the relay without the workload-identity JWKS, so the play stops here
+# instead of the daemon crash-looping.
+# The 'restart faas-outboundd' handler runs faas-reload-or-restart.
 - name: control_plane_service — install the reload-or-restart helper for outboundd
   ansible.builtin.include_tasks: ../../_shared/tasks/reload_or_restart_helper.yml
 
@@ -29,24 +26,8 @@
       (docs/runbooks/FaasWorkloadIdentityNotConfigured.md).
   when: faas_outboundd_relay_listen | length > 0
 
-- name: control_plane_service — issue outboundd's relay server leaf (ADR-989)
-  ansible.builtin.command:
-    argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, outbound-relay, --box-role, control-plane,
-           --ca-dir, /etc/faas/tls, --root-dir, /etc/faas/tls]
-  register: faas_outbound_relay_leaf
-  changed_when: (faas_outbound_relay_leaf.stdout | from_json).issued | length > 0
-  when: faas_outboundd_relay_listen is match('tcp://')
-  notify: restart faas-outboundd
-
-# The PKI writes private keys root-only; outboundd runs as faas-outboundd in
-# the faas group.
-- name: control_plane_service — let outboundd read its relay server key (ADR-989)
-  ansible.builtin.file:
-    path: /etc/faas/tls/outboundd/server.key
-    owner: root
-    group: faas
-    mode: "0440"
-    state: file
+- name: control_plane_service — issue outboundd's fleet-PKI relay leaf (ADR-989)
+  ansible.builtin.include_tasks: outbound_relay_pki.yml
   when: faas_outboundd_relay_listen is match('tcp://')
 
 - name: control_plane_service — install the outbound relay drop-in (ADR-989)

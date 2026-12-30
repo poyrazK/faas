@@ -1,0 +1,12 @@
+---
+# A fleet-PKI feature leaf (pkg/pki artifact-signer) for signd.faas, issued
+# from the CA on this host. A run keeps a leaf valid for 30 days or more, so
+# this is also its renewal (pki_renew.yml), which runs this file alone. The
+# key stays root-only: systemd hands it to signd as a credential.
+- name: signd_service — issue signd's server leaf
+  ansible.builtin.command:
+    argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, artifact-signer, --box-role, control-plane,
+           --ca-dir, /etc/faas/tls, --root-dir, /etc/faas/tls]
+  register: faas_signd_leaf
+  changed_when: (faas_signd_leaf.stdout | from_json).issued | length > 0
+  notify: restart faas-signd

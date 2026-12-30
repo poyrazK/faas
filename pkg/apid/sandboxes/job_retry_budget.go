@@ -85,7 +85,7 @@ func (h *Handler) checkRetryDispatch(ctx context.Context, job *agentstore.Sandbo
 func recordSkippedRetry(p *agentstore.SandboxJobProgress, reason string, now time.Time) {
 	step := &p.Steps[len(p.Steps)-1]
 	p.AttemptStartedAt = nil
-	p.ExitCode, p.ExitCodeObserved, p.Signal = step.ExitCode, step.ExitCode != nil, step.Signal
+	p.ExitCode, p.ExitCodeObserved, p.Signal, p.TimedOut = step.ExitCode, step.ExitCode != nil, step.Signal, step.TimedOut
 	step.State = api.SandboxJobFailed
 	step.FinishedAt = &now
 	if a := latestJobAttempt(step); a != nil {

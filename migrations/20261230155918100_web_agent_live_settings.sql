@@ -1,4 +1,4 @@
--- filename: 20261229195255100_web_agent_live_settings.sql
+-- filename: 20261230155918100_web_agent_live_settings.sql
 -- migration-compat: expand
 -- ADR-20261223163000 decisions 14 and 15: settings and site pages of web
 -- agents, which a running agent reads without a deploy.

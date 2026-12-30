@@ -27,7 +27,7 @@ import (
 // FanoutStore is the fan-out surface of the store; *agentstore.Store
 // implements it.
 type FanoutStore interface {
-	AdvanceFanouts(ctx context.Context, skip, limit int, deliver bool) ([]agentstore.FanoutEnd, int, error)
+	AdvanceFanouts(ctx context.Context, skip, limit int, deliver, check bool) ([]agentstore.FanoutEnd, int, error)
 	JudgeInputs(ctx context.Context, accountID, runID string) (agentstore.JudgeInputs, error)
 }
 
@@ -77,7 +77,7 @@ func (a *Agentd) AdvanceFanoutsOnce(ctx context.Context) error {
 	}
 	var failed []error
 	for skip := 0; ; skip += fanoutBatch {
-		ends, seen, err := store.AdvanceFanouts(ctx, skip, fanoutBatch, a.deliverer != nil)
+		ends, seen, err := store.AdvanceFanouts(ctx, skip, fanoutBatch, a.deliverer != nil, a.cfg.OutcomeChecks)
 		for _, e := range ends {
 			a.log.Info("agentd: fan-out ended", "run_id", e.RunID, "state", e.State, "picked_by", e.PickedBy)
 		}

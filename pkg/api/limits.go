@@ -1033,6 +1033,14 @@ const (
 	// Longer than the request may run, so nothing can still be executing it.
 	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
 
+	// PromotionReviewTTLDefault, Min and Max bound how long a person can
+	// open and approve the review link of a protected promotion (ADR-1242
+	// amendment 3). The default suits an agent's conversation; a CI job asks
+	// for longer.
+	PromotionReviewTTLDefault = 5 * time.Minute
+	PromotionReviewTTLMin     = time.Minute
+	PromotionReviewTTLMax     = 24 * time.Hour
+
 	// ProjectEnvironmentsMax bounds the named environments of one project,
 	// environment branches included.
 	ProjectEnvironmentsMax = 50
@@ -13566,6 +13574,12 @@ const (
 	// AgentSignupsPerDay...: new customers a page takes in one UTC day.
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
+
+	// ADR-20261228160000: a public page shows an agent's ratings once
+	// AgentRatingPublicMinCustomers charged customers rated it in the last
+	// AgentRatingWindowDays.
+	AgentRatingPublicMinCustomers = 5
+	AgentRatingWindowDays         = 365
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers
@@ -13605,6 +13619,10 @@ var (
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
 	AgentTestsPerAgent = 10
 	AgentTestExpectMax = 20
+
+	// AgentOutcomeChecksMax caps the outcome checks one agent declares
+	// (ADR-20261225110748), by plan.
+	AgentOutcomeChecksMax = [4]int{0, 3, 10, 20}
 	// AgentTestAttempts is how often a case that could not run is started
 	// before it is reported as unavailable.
 	AgentTestAttempts = 3
@@ -14225,6 +14243,24 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// The sandbox traffic log (ADR-20261228185458): a session adds at most
+	// SandboxTrafficHostsPerMinute groups a minute, with traffic to further
+	// hosts under an empty host, and keeps at most SandboxTrafficRefusalsMax
+	// refusals. SandboxTrafficRetentionDays is how long both are kept, and
+	// SandboxTrafficReportSec how often vmmd reports a session's.
+	// SandboxTrafficAddressesMax bounds the addresses kept with a host and
+	// port in a minute, SandboxDestinationAddressesMax those shown for it.
+	SandboxTrafficHostsPerMinute   = 200
+	SandboxTrafficAddressesMax     = 8
+	SandboxDestinationAddressesMax = 100
+	SandboxTrafficRefusalsMax      = 1000
+	SandboxTrafficRetentionDays    = [4]int{1, 7, 30, 90}
+	SandboxTrafficReportSec        = 60
+	SandboxTrafficPageDefault      = 100
+	SandboxTrafficPageMax          = 1000
+	// SandboxDestinationsMax bounds the destinations a suggested allow list
+	// is made from.
+	SandboxDestinationsMax = 1000
 	// SandboxNetworkUpdateWaitSec bounds how long PATCH
 	// /v1/sandboxes/{id}/network waits for the running VM to apply the
 	// change (ADR-20261210094342 §2); past it apid answers
@@ -14464,6 +14500,17 @@ var (
 	SandboxToolPublishSec         = 1800
 	SandboxToolPublishSetupSec    = 600
 	SandboxToolExampleStartSec    = 60
+	// SandboxToolSecretScanSec bounds the search for credentials in a
+	// version's files; one that runs out is tried again for
+	// SandboxToolSecretRetrySec after the publish, as each try finds more in
+	// the page cache. Files of SandboxToolSecretFileMaxBytes or more are
+	// skipped (about what deploys skip; at most SandboxExecOutputMaxBytes of
+	// every plan with tools), and at most SandboxToolSecretFilesMax that seem
+	// to hold a credential are read.
+	SandboxToolSecretScanSec      = 30
+	SandboxToolSecretRetrySec     = 180
+	SandboxToolSecretFileMaxBytes = 1 << 20
+	SandboxToolSecretFilesMax     = 50
 	// SandboxToolCallsActiveMax bounds an account's queued and running
 	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
 	// session, which the session limits bound as well. A finished call is
@@ -14520,6 +14567,14 @@ var (
 	// node caches likely still hold the capture (ADR-20261218142233 §8).
 	SandboxCheckpointWarmNodesMax  = 3
 	SandboxCheckpointWarmWindowSec = 3600
+	// A new sandbox tool version's ready checkpoint is copied to at most
+	// SandboxCaptureCopyNodesMax other agent nodes once the shared store
+	// holds it, so a first burst of calls finds it on each. A node takes
+	// SandboxCaptureCopiesMax copies at a time, and one gets
+	// SandboxCaptureCopySec (ADR-20261218142233 §8).
+	SandboxCaptureCopyNodesMax = 3
+	SandboxCaptureCopiesMax    = 2
+	SandboxCaptureCopySec      = 300
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
@@ -14729,8 +14784,9 @@ var (
 	// Traces of agents that run outside Gregale (ADR-20261228150000).
 	// AgentTraceSpansPerMonth is how many spans an account may send in a UTC
 	// month: past it the spans of new traces are refused, and traces already
-	// begun are finished. AgentTraceContentMonthMaxBytes is how much recorded
-	// text it may add in that month; past it steps are kept without text.
+	// begun are finished with at most AgentTraceFinishPercent of it more.
+	// AgentTraceContentMonthMaxBytes is how much recorded text it may add in
+	// that month; past it steps are kept without text.
 	// Traces are kept as long as run outputs (AgentOutputRetentionDays) and
 	// text as long as a run's (AgentRunContentRetentionDays).
 	AgentTraceSpansPerMonth        = [4]int64{0, 50_000, 300_000, 1_000_000}
@@ -15042,13 +15098,18 @@ const (
 	AgentRunScoreTokensMax      = 20
 	// One outside trace holds AgentTraceSpansMax spans. An export is at most
 	// AgentTraceExportMaxBytes, compressed or not, with AgentTraceExportSpansMax
-	// spans, and apid reads AgentTraceExportsActive at a time. Expired traces
-	// are deleted AgentTracePruneBatch at a time.
-	AgentTraceSpansMax       = 5_000
-	AgentTraceExportMaxBytes = 4 << 20
-	AgentTraceExportSpansMax = 5_000
-	AgentTraceExportsActive  = 4
-	AgentTracePruneBatch     = 50
+	// spans. apid stores AgentTraceExportsActive at a time, one of each account.
+	// An account may have AgentTraceExportsPerAccount open, uploads included, and
+	// each waits AgentTraceExportWait for its turn. Expired traces are deleted
+	// AgentTracePruneBatch at a time.
+	AgentTraceSpansMax          = 5_000
+	AgentTraceExportMaxBytes    = 4 << 20
+	AgentTraceExportSpansMax    = 5_000
+	AgentTraceExportsActive     = 4
+	AgentTraceExportsPerAccount = 8
+	AgentTraceExportWait        = 5 * time.Second
+	AgentTraceFinishPercent     = 10
+	AgentTracePruneBatch        = 50
 	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
 	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
@@ -16113,6 +16174,21 @@ const (
 	// AgentResultSchemaMaxBytes bounds a version's result_schema
 	// (ADR-20261224190100).
 	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentOutcomeCheckWithinDefaultSec and AgentOutcomeCheckWithinMaxSec are
+	// how long a check may take to hold after its run ends.
+	AgentOutcomeCheckWithinDefaultSec = 60
+	AgentOutcomeCheckWithinMaxSec     = 900
+	// AgentOutcomeCheckUnavailableSec is how much longer Gregale tries a
+	// check it could not run before the run ends outcome_check_unavailable.
+	AgentOutcomeCheckUnavailableSec = 900
+	// AgentOutcomeCheckParamsMax and AgentOutcomeCheckParamMaxBytes bound the
+	// values one check binds.
+	AgentOutcomeCheckParamsMax     = 8
+	AgentOutcomeCheckParamMaxBytes = 1024
+	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
+	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
+	AgentOutcomeCheckWorkers           = 8
+	AgentOutcomeCheckWorkersPerAccount = 2
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -16970,6 +17046,20 @@ func ValidExecutionMemoryMB(memoryMB int) bool {
 	default:
 		return false
 	}
+}
+
+// ExecutionDiskOverheadMB is added to a Run's drive so the admitted
+// ephemeral_disk_mb is usable: ext4's own metadata and root reserve take about
+// 5 MB of a 64 MB drive and 16 MB of a 2 GB one (ADR-171 amendment 15).
+const ExecutionDiskOverheadMB = 24
+
+// ExecutionDriveBytes is the size of the drive that gives a Run diskMB of
+// writable disk, or 0 for a shape no Run may have.
+func ExecutionDriveBytes(diskMB int) int64 {
+	if !ValidExecutionEphemeralDiskMB(diskMB) {
+		return 0
+	}
+	return int64(diskMB+ExecutionDiskOverheadMB) << 20
 }
 
 // ValidExecutionEphemeralDiskMB reports whether diskMB is a scratch-drive
@@ -26142,6 +26232,10 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 // Service marketplace (ADR-20261224104108). Amounts are USD millicents:
 // 100,000 is $1.00.
 const (
+	// MarketAITagKey is the AI gateway usage tag (X-Gregale-AI-Tags) with
+	// which a service's app names the service a model call was for, such as
+	// market-service=doc-summary. The profit view then counts it exactly.
+	MarketAITagKey = "market-service"
 	// MarketMaxCallMillicents bounds what one call can cost ($100).
 	MarketMaxCallMillicents = 10_000_000
 	// MarketMaxUnitsPerCall bounds a per-unit listing's max_units_per_call.

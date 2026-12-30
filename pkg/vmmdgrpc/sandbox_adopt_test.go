@@ -70,6 +70,11 @@ func (v *adoptingVMM) record(instance string) (fcvm.AdoptedSandbox, bool) {
 
 func newAdoptingServer(t *testing.T, vmm *adoptingVMM) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
 	t.Helper()
+	return serveAdopting(t, vmm)
+}
+
+func serveAdopting(t *testing.T, vmm vmmdgrpc.VmmdAPI) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
+	t.Helper()
 	srv := grpc.NewServer()
 	impl := vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_adopt_test"), "1.0.0", nil).WithAgentRuns(true).
 		WithSandboxReattachGrace(time.Minute).WithSandboxAdoption(true)
