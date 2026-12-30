@@ -70,17 +70,23 @@ jobs:
       # contact mid-step: no Go result was uploaded after 2026-11-19, so the
       # Go alerts stayed frozen at that commit. A swapfile on the larger /mnt
       # disk gives it room to finish (cve-check.yml does the same for
-      # govulncheck).
-      - name: Add swap for the Go extractor
+      # govulncheck). With memory to spare the extractor then filled the root
+      # disk at 70% of the files (run 52573762168), so the CodeQL database
+      # goes on /mnt too and the toolchains this job never uses are removed.
+      - name: Make room for the Go extractor
         if: matrix.language == 'go'
         run: |
           set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift
           free -h
-          sudo fallocate -l 24G /mnt/codeql.swap
+          sudo fallocate -l 16G /mnt/codeql.swap
           sudo chmod 600 /mnt/codeql.swap
           sudo mkswap /mnt/codeql.swap
           sudo swapon /mnt/codeql.swap
+          sudo mkdir -p /mnt/codeql-db
+          sudo chown "$(id -u):$(id -g)" /mnt/codeql-db
           free -h
+          df -h / /mnt
 
       # Initializes the CodeQL CLI, runs autobuild, and uploads SARIF.
       # Pin the major version (v3) — CodeQL ships breaking changes between
@@ -93,6 +99,8 @@ jobs:
           # dependencies, etc.) on top of pure security queries.
           queries: ${{ matrix.queries }}
           packs: ${{ matrix.packs }}
+          # Empty for the actions job, which keeps the default location.
+          db-location: ${{ matrix.language == 'go' && '/mnt/codeql-db' || '' }}
           # Issue #995 / ADR-121 — paths-ignore lives in the
           # separate config file referenced below; see the file's
           # header comment for rationale.
@@ -114,6 +122,10 @@ jobs:
           category: "/language:${{ matrix.language }}"
           output: codeql-results
           upload: ${{ matrix.upload }}
+
+      - name: Disk left after the Go analysis
+        if: always() && matrix.language == 'go'
+        run: df -h / /mnt; sudo du -sh /mnt/codeql-db 2>/dev/null || true; free -h
 
       - name: Filter source-suppressed Go results
         if: matrix.language == 'go'
