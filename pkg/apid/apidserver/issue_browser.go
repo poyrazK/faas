@@ -22,7 +22,18 @@ func (s *server) registerIssueBrowserRoutes(mux *http.ServeMux) {
 	// Browser-key authenticated; no account token. The preflight cannot see
 	// the key, so it allows any origin and the POST checks the key's.
 	mux.HandleFunc("OPTIONS /v1/issue-events/browser", ingestAnalyticsEventsPreflight)
-	mux.Handle("POST /v1/issue-events/browser", middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(s.ingestIssueBrowserEvents)))
+	mux.Handle("POST /v1/issue-events/browser", middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log, OnLimited: s.issueBrowserAddressLimited}, s.apiAuthLimiter)(http.HandlerFunc(s.ingestIssueBrowserEvents)))
+}
+
+// issueBrowserAddressLimited keeps a valid key working from an address that
+// sent too many wrong ones: pages open with a revoked key must not silence
+// the other pages of their office.
+func (s *server) issueBrowserAddressLimited(w http.ResponseWriter, r *http.Request) {
+	if store, ok := s.store.(issuebrowser.Store); ok && issuebrowser.KnownKey(r, store) {
+		s.ingestIssueBrowserEvents(w, r)
+		return
+	}
+	api.WriteProblem(w, api.ErrAuthRateLimited(60))
 }
 
 func (s *server) ingestIssueBrowserEvents(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +133,8 @@ func validateIssueBrowserKey(in *api.CreateIssueBrowserKeyRequest) *api.Problem 
 	if len(in.Name) == 0 || len(in.Name) > 64 || !issueEnvironmentPattern.MatchString(in.Environment) {
 		return api.ErrValidation("a browser key needs a name of up to 64 bytes and a valid environment")
 	}
+	// Production's errors are filed under "application", as the server's are.
+	in.Environment = issueEnvironmentForScope(in.Environment)
 	if n := len(in.AllowedOrigins); n == 0 || n > api.IssueBrowserOriginsMax {
 		return api.ErrValidation(fmt.Sprintf("a browser key needs 1 to %d allowed_origins", api.IssueBrowserOriginsMax))
 	}
@@ -143,6 +156,11 @@ func issueHasBrowserEvidence(d api.IssueDetail) bool {
 	}
 	for _, m := range d.GroupMembers {
 		if m.GroupingVersion == issues.BrowserGroupingVersion {
+			return true
+		}
+	}
+	for _, e := range d.Events {
+		if e.SourceKind == api.IssueSourceBrowser {
 			return true
 		}
 	}

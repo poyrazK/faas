@@ -346,6 +346,11 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 		return attached, attachErr
 	}
 	old, err := q.IssueFindEvent(ctx, tx, sqlc.IssueFindEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID)})
+	if errors.Is(err, pgx.ErrNoRows) && in.Event.SourceKind == api.IssueSourceBrowser {
+		var earlier sqlc.IssueFindBrowserEventRow
+		earlier, err = q.IssueFindBrowserEvent(ctx, tx, sqlc.IssueFindBrowserEventParams{AppID: owner.ID, EventID: issueUUID(in.Event.EventID)})
+		old = sqlc.IssueFindEventRow(earlier)
+	}
 	if err == nil {
 		if old.PayloadHash != in.PayloadHash {
 			return api.IssueEventResponse{}, ErrIssueEventConflict

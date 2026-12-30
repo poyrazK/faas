@@ -44,8 +44,8 @@ func TestIssueBrowserErrors(t *testing.T) {
 		}
 	}
 	key := apidserver.IssueDecode[api.IssueBrowserKey](t, e.Do(t, "POST", base+"/issue-browser-keys",
-		api.CreateIssueBrowserKeyRequest{Name: "web", AllowedOrigins: []string{"https://Shop.example/"}}, nil), http.StatusCreated)
-	if !strings.HasPrefix(key.Key, api.IssueBrowserKeyPrefix) || key.AllowedOrigins[0] != "https://shop.example" {
+		api.CreateIssueBrowserKeyRequest{Name: "web", Environment: "production", AllowedOrigins: []string{"https://Shop.example:443/", "https://bücher.example"}}, nil), http.StatusCreated)
+	if !strings.HasPrefix(key.Key, api.IssueBrowserKeyPrefix) || key.Environment != "application" || strings.Join(key.AllowedOrigins, " ") != "https://shop.example https://xn--bcher-kva.example" {
 		t.Fatalf("key = %+v", key)
 	}
 	send := func(want int, origin string, events ...api.IssueBrowserEvent) api.IssueBrowserEventsResponse {
@@ -65,8 +65,13 @@ func TestIssueBrowserErrors(t *testing.T) {
 	const site = "https://shop.example"
 	send(http.StatusConflict, site, browserError("before any deployment"))
 	live := apidserver.IssueSeedDeployment(t, e, app, 1)
+	// A release staged in the other production scope has served nobody.
+	dark := apidserver.IssueSeedDeployment(t, e, app, 9)
 	foreign := apidserver.IssueSeedDeployment(t, e, other, 2)
 	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live' WHERE id=$1", live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=0 WHERE id=$1", dark.ID); err != nil {
 		t.Fatal(err)
 	}
 	send(http.StatusForbidden, "https://evil.example", browserError("x"))
@@ -81,6 +86,15 @@ func TestIssueBrowserErrors(t *testing.T) {
 	}
 	if got := send(http.StatusOK, site, first); got.Accepted != 1 {
 		t.Fatalf("retry = %+v", got)
+	}
+
+	// A retry after another release went live is still the same event.
+	next := apidserver.IssueSeedDeployment(t, e, app, 3)
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status=CASE WHEN id=$1 THEN 'live' ELSE 'superseded' END WHERE app_id=$2", next.ID, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := send(http.StatusOK, site, first); got.Accepted != 1 {
+		t.Fatalf("retry across a release = %+v", got)
 	}
 
 	// The same failure from the server is another issue.
@@ -108,6 +122,20 @@ func TestIssueBrowserErrors(t *testing.T) {
 	if !apidserver.IssueHasBrowserEvidence(detail) || apidserver.IssueHasBrowserEvidence(api.IssueDetail{Issue: api.Issue{GroupingVersion: 1}}) {
 		t.Fatal("browser evidence is not recognized")
 	}
+	rules := map[string]any{"rules": []api.IssueOwnershipRule{{SourceKind: "browser", AssigneeAccountID: (*e.Acct()).ID}}}
+	if w := e.Do(t, "PUT", base+"/issue-ownership-rules", rules, nil); w.Code != http.StatusOK {
+		t.Fatalf("ownership rule for browser errors = %d %s", w.Code, w.Body)
+	}
+
+	// Pages with a stale key do not silence a valid one from their address.
+	stale := map[string]string{"Authorization": "Bearer " + api.IssueBrowserKeyPrefix + "stale", "Origin": site}
+	for range 11 {
+		e.Do(t, "POST", browserIngestPath, api.IngestIssueBrowserEventsRequest{}, stale)
+	}
+	if w := e.Do(t, "POST", browserIngestPath, api.IngestIssueBrowserEventsRequest{}, stale); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("stale key after many tries = %d", w.Code)
+	}
+	send(http.StatusOK, site, first)
 
 	// An account the capability is not released to cannot use a key it has.
 	if err := (*e.S()).InstallCapabilityGate(); err != nil {

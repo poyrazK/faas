@@ -72,6 +72,34 @@ func TestNormalizeBrowserKeepsOnlyTheAgreedData(t *testing.T) {
 	}
 }
 
+// The page decides what it sends, so no address may need to be a valid one.
+func TestBrowserPathKeepsNoHostOrCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		"/cart?a=1#b":                           "/cart",
+		"cart":                                  "/cart",
+		"https://user:pw@shop.example/100%?x=1": "/100%",
+		"//user:pw@shop.example/x":              "/x",
+		"https://shop.example?mail=a@b.c":       "/",
+		"HTTPS://u:p@shop.example":              "/",
+		"data:text/html,secret":                 "",
+		"about:blank":                           "",
+		"":                                      "",
+	} {
+		if got := browserPath(in); got != want {
+			t.Errorf("%q = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"fetch https://shop.example?email=jane@corp.com failed":   "fetch https://shop.example failed",
+		"at f (https://u:p@shop.example/a.js?v=x@y:1:22)":         "at f (https://shop.example/a.js:1:22)",
+		"fetch https://shop.example/100%?email=jane@corp.com now": "fetch https://shop.example/100% now",
+	} {
+		if got := stripAddressQueries(in); got != want {
+			t.Errorf("%q = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestBrowserStackFormats(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stack    string
@@ -126,6 +154,7 @@ func TestBrowserGrouping(t *testing.T) {
 func TestStableScriptPath(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://a.example/assets/index-aB-x9Kd2.js":               "/assets/index-*.js",
+		"https://a.example/assets/index-BsKaqfxy.js":               "/assets/index-*.js",
 		"https://a.example/_next/static/chunks/4bd1b696-0f3e2d.js": "/_next/static/chunks/*-0f3e2d.js",
 		"https://a.example/static/js/main.3f2a1b9c.chunk.js":       "/static/js/main.*.chunk.js",
 		"https://a.example/js/checkout-settings.js":                "/js/checkout-settings.js",

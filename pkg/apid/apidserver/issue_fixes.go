@@ -39,8 +39,7 @@ func (s *server) issueToFix(w http.ResponseWriter, r *http.Request, acct state.A
 func (s *server) createIssueFix(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	issue, h, ok := s.issueToFix(w, r, acct)
 	if ok && issue.Browser {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "issue_fix_browser_evidence", "No draft fix for browser errors",
-			"anyone who opens the page can send a browser error, so an agent does not change code because of one"))
+		api.WriteProblem(w, agents.FixFromBrowserEvidence())
 		return
 	}
 	if ok {

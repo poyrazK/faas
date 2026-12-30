@@ -16,7 +16,7 @@ var issueBrowserKeyFlags = []cliFlag{
 	{Name: "app", Value: "SLUG", Short: "application slug", Req: true},
 	{Name: "name", Value: "NAME", Short: "create: name of the key (default: browser)"},
 	{Name: "origins", Value: "URL[,URL]", Short: "create: site addresses that may use the key, such as https://shop.example"},
-	{Name: "environment", Value: "NAME", Short: "create: environment its errors are filed under (default: production)"},
+	{Name: "environment", Value: "NAME", Short: "create: environment its errors are filed under (default: application, which is production)"},
 }
 
 func cmdIssueBrowserKey(args []string) int {

@@ -27,6 +27,7 @@ var (
 	geckoFrame     = regexp.MustCompile(`^\s*(.*?)@(.+?):([0-9]+):([0-9]+)$`)
 	browserAddress = regexp.MustCompile(`(?i)\b(?:https?|wss?|blob|file):[^\s"'<>]+`)
 	addressLine    = regexp.MustCompile(`(?::[0-9]+){1,2}\)*$`)
+	addressScheme  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 	browserMethod  = regexp.MustCompile(`^[A-Z]{1,16}$`)
 	viteHash       = regexp.MustCompile(`-[A-Za-z0-9_-]{8}(\.(?:js|mjs|cjs)|$)`)
 	scriptToken    = regexp.MustCompile(`[A-Za-z0-9]+`)
@@ -61,12 +62,21 @@ func NormalizeBrowser(in api.IssueBrowserEvent, userAgent string, now time.Time,
 	return Normalize(event, now, limits)
 }
 
-// browserPath keeps only the path of an address or a path.
+// browserPath keeps only the path of an address or a path. It does not need
+// the address to be valid: a browser accepts ones url.Parse refuses.
 func browserPath(value string) string {
-	value, _, _ = strings.Cut(value, "?")
-	value, _, _ = strings.Cut(value, "#")
-	if u, err := url.Parse(value); err == nil && u.Scheme != "" {
-		value = u.Path
+	if cut := strings.IndexAny(value, "?#"); cut >= 0 {
+		value = value[:cut]
+	}
+	if scheme := addressScheme.FindString(value); scheme != "" {
+		value = value[len(scheme):]
+		if !strings.HasPrefix(value, "//") {
+			return "" // data:, about:, mailto: and the like have no path.
+		}
+	}
+	if strings.HasPrefix(value, "//") {
+		_, rest, _ := strings.Cut(value[2:], "/")
+		value = "/" + rest
 	}
 	if value == "" {
 		return ""
@@ -81,6 +91,9 @@ func browserPath(value string) string {
 // every address in the text, keeping a frame's line and column.
 func stripAddressQueries(text string) string {
 	return browserAddress.ReplaceAllStringFunc(text, func(address string) string {
+		if cut := strings.IndexAny(address, "?#"); cut >= 0 {
+			address = address[:cut] + addressLine.FindString(address[cut:])
+		}
 		scheme, rest, _ := strings.Cut(address, "//")
 		if host, after, found := strings.Cut(rest, "/"); strings.Contains(host, "@") {
 			host = host[strings.LastIndex(host, "@")+1:]
@@ -89,11 +102,7 @@ func stripAddressQueries(text string) string {
 				address += "/" + after
 			}
 		}
-		cut := strings.IndexAny(address, "?#")
-		if cut < 0 {
-			return address
-		}
-		return address[:cut] + addressLine.FindString(address[cut:])
+		return address
 	})
 }
 
@@ -225,7 +234,7 @@ func stableScriptPath(file string) string {
 	}
 	dir, base := path.Split(file)
 	base = viteHash.ReplaceAllStringFunc(base, func(match string) string {
-		if hash := strings.TrimSuffix(match[1:], path.Ext(match)); contentHash(hash) {
+		if hash := strings.TrimSuffix(match[1:], path.Ext(match)); bundlerSuffix(hash) {
 			return "-*" + path.Ext(match)
 		}
 		return match
@@ -236,6 +245,12 @@ func stableScriptPath(file string) string {
 		}
 		return token
 	})
+}
+
+// bundlerSuffix tells Vite's eight random characters from a word of a file
+// name: about 1 in 500 has no digit, underscore or capital after the first.
+func bundlerSuffix(suffix string) bool {
+	return strings.ContainsFunc(suffix[1:], func(r rune) bool { return r == '_' || unicode.IsDigit(r) || unicode.IsUpper(r) }) || unicode.IsDigit(rune(suffix[0]))
 }
 
 // contentHash tells a hash from a word: it has a digit, or a capital after

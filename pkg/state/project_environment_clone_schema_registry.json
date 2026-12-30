@@ -11037,6 +11037,7 @@
     "capabilities": [],
     "clone": {
       "owner": "app",
+      "strategy": "production_only",
       "live": [
         {
           "column": "revoked_at",

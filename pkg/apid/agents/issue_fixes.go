@@ -183,6 +183,10 @@ func (h *Handler) fixAdmission(ctx context.Context, store IssueFixStore, acct st
 			"the issue has no such explanation, or it was erased")
 	}
 	from := runs[0]
+	// The issue may no longer hold the browser errors this explanation read.
+	if issues.ExplainedBrowserEvidence(from.Inputs) {
+		return agentstore.Admission{}, FixFromBrowserEvidence()
+	}
 	explanation := explanationJSON(from)
 	if explanation.Answer == nil || explanation.SourceCommit == "" {
 		return agentstore.Admission{}, api.NewProblem(http.StatusConflict, api.CodeIssueFixExplanation, "Explanation cannot be fixed from",
@@ -203,6 +207,12 @@ func (h *Handler) fixAdmission(ctx context.Context, store IssueFixStore, acct st
 		Fanout: &api.AgentFanout{Count: 1}, // the fix and its pull request belong to one run
 		Issue: &agentstore.IssueLink{AppID: issue.AppID, IssueID: from.IssueID, DeploymentID: from.DeploymentID, ExplanationRunID: from.RunID,
 			PerDay: api.IssueFixesPerDay[acct.Plan.PlanIndex()]}}, nil
+}
+
+// FixFromBrowserEvidence refuses a fix whose evidence a page reported.
+func FixFromBrowserEvidence() *api.Problem {
+	return api.NewProblem(http.StatusConflict, "issue_fix_browser_evidence", "No draft fix for browser errors",
+		"anyone who opens the page can send a browser error, so an agent does not change code because of one")
 }
 
 func fixSourceUnavailable() *api.Problem {

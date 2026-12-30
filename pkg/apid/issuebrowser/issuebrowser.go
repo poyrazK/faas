@@ -41,6 +41,7 @@ type Store interface {
 type Deployments interface {
 	AppByID(ctx context.Context, id string) (state.App, error)
 	DeploymentByID(ctx context.Context, id string) (state.Deployment, error)
+	LiveDeployments(ctx context.Context, appID string) ([]state.Deployment, error)
 	LiveDeploymentForScope(ctx context.Context, appID, scope string) (state.Deployment, error)
 }
 
@@ -81,6 +82,16 @@ func (l *Limiter) allow(id string) bool {
 		l.keys[id] = rate.NewLimiter(api.IssueBrowserKeyRequestsPerSecond, api.IssueBrowserKeyBurst)
 	}
 	return l.keys[id].Allow()
+}
+
+// KnownKey reports whether the request carries an active browser key.
+func KnownKey(r *http.Request, store Store) bool {
+	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !strings.HasPrefix(raw, api.IssueBrowserKeyPrefix) {
+		return false
+	}
+	_, _, err := store.FindIssueBrowserKey(r.Context(), raw)
+	return err == nil
 }
 
 func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -178,23 +189,20 @@ func (h *Ingest) deployment(ctx context.Context, named, appID, live string) (str
 }
 
 // liveDeployment is the release serving an environment, or "" without one.
-// "application" is production, which a project app serves from its
-// production scope and any other app from the default one.
+// "application" is production; a candidate without traffic never stands for
+// it, because no visitor has seen its pages.
 func (h *Ingest) liveDeployment(ctx context.Context, appID, environment string) (string, error) {
-	scopes := []string{environment}
+	var d state.Deployment
+	var err error
 	if environment == "application" {
-		scopes = []string{api.DefaultEnvScope, "production"}
+		d, err = state.ResolveProductionDeployment(ctx, h.Deployments, appID)
+	} else {
+		d, err = h.Deployments.LiveDeploymentForScope(ctx, appID, environment)
 	}
-	for _, scope := range scopes {
-		d, err := h.Deployments.LiveDeploymentForScope(ctx, appID, scope)
-		if err == nil {
-			return d.ID, nil
-		}
-		if !errors.Is(err, state.ErrNotFound) {
-			return "", err
-		}
+	if errors.Is(err, state.ErrNotFound) {
+		return "", nil
 	}
-	return "", nil
+	return d.ID, err
 }
 
 func (h *Ingest) authorize(w http.ResponseWriter, r *http.Request) (api.IssueBrowserKey, state.IssueCredential, state.Account, bool) {
