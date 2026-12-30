@@ -133,8 +133,11 @@ faas_sandbox_credentials: true
 # ADR-20261224200000 §7: request rules on credentials, and the npm, model,
 # forward and rules uses. An agentproxyd or vmmd from before them refuses such a session
 # (credential_broker_unsupported), so turn this on only once every node runs
-# the release that carries them and metal has passed.
-faas_sandbox_credential_rules: false
+# the release that carries them and metal has passed. On in production since
+# 2026-12-29: apid, vmmd and agentproxyd on every node run rc.425, whose
+# agentproxyd passed TestMetalAgentEgressGatewayCredentialUses (npm, model,
+# forward) and TestMetalAgentEgressGatewayBrokersCredentials (rules).
+faas_sandbox_credential_rules: true
 # apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
 # secret-group values as session credentials, and the seals behind a Docker
 # session's registry credentials (ADR-20261207161113 §12). On by hand on

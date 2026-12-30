@@ -3548,6 +3548,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
+		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3569,6 +3570,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRunEventList":             "HostedAgentRunEventList",
 		"AgentRunEventContent":          "HostedAgentRunEventContent",
 		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutcomeCheck":          "HostedAgentRunOutcomeCheck",
 		"AgentRunOutputs":               "HostedAgentOutputs",
 		"AgentRunApproval":              "HostedAgentApproval",
 		"AgentRunApprovalList":          "HostedAgentApprovalList",

@@ -32,6 +32,10 @@ func (f *fakeStore) RunTotals(context.Context, string, string) (agentstore.RunTo
 	return f.totals, f.err
 }
 
+func (f *fakeStore) RunOutcomeChecks(context.Context, string, string) ([]api.AgentRunOutcomeCheck, error) {
+	return f.checks, f.err
+}
+
 func (f *fakeStore) RunSteps(context.Context, string, string) (agentstore.RunSteps, error) {
 	return f.steps, f.err
 }
