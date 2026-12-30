@@ -2328,6 +2328,10 @@ type deployExecution struct {
 	// overrideEnv carries non-secret values that belong only to the new
 	// deployment revision. MCP hosting uses it to pin a candidate catalog.
 	overrideEnv map[string]string
+	// replaces is the serving deployment a zero-traffic candidate is meant to
+	// replace. It is part of the derived retry key, so repeating a deploy that
+	// was promoted builds a new candidate instead of replaying the live one.
+	replaces string
 	// livenessProbe replaces the plan-default /healthz liveness probe on a
 	// tarball deploy. The Data API sends /livez: its /healthz reports SQL
 	// readiness, which a busy pool or a database blip fails without the
@@ -4445,8 +4449,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		appProtocolIntent = *appProtocolPtr
 	}
 	deployIntent := deployIdempotencyIntent{
-		OverrideEnv: execution.overrideEnv,
-		Slug:        slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
+		OverrideEnv: execution.overrideEnv, Replaces: execution.replaces,
+		Slug: slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
 		Image: localImageIntent(*image, localImage), SourceSHA256: sourceSHA256, SourceRoot: sourceRoot,
 		Profile: *profile, Dockerfile: *dockerfile, RequireAuthn: requireAuthnPtr, PlatformTenantRequired: platformTenantRequiredPtr, PublicAuth: publicAuthPtr,
 		AppProtocol: appProtocolIntent, ExecutionMode: *executionMode, RestartPolicy: *restartPolicy,
