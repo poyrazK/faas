@@ -2267,6 +2267,31 @@ func (q *Queries) HeldPullRequestSync(ctx context.Context, db DBTX, arg HeldPull
 	return i, err
 }
 
+const injectedResolutions = `-- name: InjectedResolutions :many
+SELECT DISTINCT resolution_id FROM agent_context_run_events
+ WHERE run_id = $1 AND kind = 'inject' AND resolution_id IS NOT NULL
+`
+
+func (q *Queries) InjectedResolutions(ctx context.Context, db DBTX, runID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, injectedResolutions, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var resolution_id pgtype.UUID
+		if err := rows.Scan(&resolution_id); err != nil {
+			return nil, err
+		}
+		items = append(items, resolution_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertBlob = `-- name: InsertBlob :exec
 INSERT INTO agent_context_blobs (account_id, sha256, body, size)
 VALUES ($1, $2, $3, octet_length($3::bytea))

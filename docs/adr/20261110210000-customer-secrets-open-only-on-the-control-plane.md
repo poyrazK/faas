@@ -237,6 +237,24 @@ secretd refuses unbound envelopes. Its client leaf is the `secret-opener`
 feature leaf whose CN is the node's name, issued once `faas_secretd_target`
 is set.
 
+**Amendment (2026-12-29): work that is not an app wake.** The first node to
+open through secretd showed that three kinds of work named no app or held no
+grant. They now open like this:
+
+- Release commands and one-off tasks: the owner's schedd asks for the peer
+  grant before `RestoreAppTask`, as it does before a wake.
+- Managed jobs: the boot request names the app (`secrets_app_id`). Only the
+  schedd of that app's owner node claims the task
+  (`JobTaskClaimBatchForNode`), because secretd takes a grant only from the
+  owner; it grants the peer before the boot.
+- Builds: `OpenAppSecrets` takes a `build_id` instead of an app id and admits
+  the node that claimed the running build, as `RegistryFetch` does (3j-3).
+  It opens only keys the build's Dockerfile options declare (build secrets
+  and SSH keys). Residual, as for 3j-3: a rooted node can claim a real queued
+  build that declares build secrets. The key check limits names, not
+  ciphertext, so such a node could submit another envelope of the same
+  account under a declared name.
+
 Still opened on the node with its runtime identity, so the node keeps it
 for now: sidecar direct env (`sidecar_env` byte envelopes) and the sealed
 crash-capture keys, which are sealed to the node's current runtime

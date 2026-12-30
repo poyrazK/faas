@@ -506,6 +506,7 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 		TaskTimeoutSec:   taskTimeoutSec,
 		StartHeld:        startHeld,
 		SealedEnvEntries: sealedEnv,
+		SecretsAppID:     runtimeInputsAppID,
 		LeaseToken:       string(tok),
 		NodeID:           nodeID,
 		Plan:             plan,
@@ -1288,6 +1289,15 @@ func (e *Engine) settleJobInstance(ctx context.Context, instanceID, reason strin
 	e.transitionWithKind(ctx, instanceID, "", state.StateStopped, "job_exit", reason)
 }
 
+// claimJobTasks lists queued tasks this schedd may dispatch: a managed job
+// goes to the schedd of its app's owner node.
+func (e *Engine) claimJobTasks(ctx context.Context, limit int) ([]state.JobTask, error) {
+	if scoped, ok := e.store.(state.NodeScopedJobTaskClaimer); ok {
+		return scoped.JobTaskClaimBatchForNode(ctx, e.ClaimNodeID(), limit)
+	}
+	return e.store.JobTaskClaimBatch(ctx, limit)
+}
+
 // dispatchJobsTick is the per-second loop. cmd/schedd/main.go
 // starts it alongside the cronLoop + reaper. Each tick:
 //
@@ -1316,7 +1326,7 @@ func (e *Engine) DispatchJobsTick(ctx context.Context) error {
 			return fmt.Errorf("sched: recompute expired flexible run %s: %w", runID, err)
 		}
 	}
-	tasks, err := e.store.JobTaskClaimBatch(ctx, perTickBatch)
+	tasks, err := e.claimJobTasks(ctx, perTickBatch)
 	if err != nil {
 		return fmt.Errorf("sched: dispatchJobsTick claim: %w", err)
 	}
@@ -1490,14 +1500,18 @@ type JobVmmSpec struct {
 	// SealedEnvEntries carry selected ciphertext only; vmmd owns unsealing and
 	// writes the resulting process environment to this task's private layer.
 	SealedEnvEntries []fcvm.SealedEnvEntry
-	RAMMB            int
-	TaskTimeoutSec   int
-	LeaseToken       string
-	NodeID           string
-	Plan             api.Plan
-	KernelKey        string
-	BaseKey          string
-	VcpuCount        int
+	// SecretsAppID is the app whose secrets SealedEnvEntries are; a vmmd that
+	// opens through secretd is authorized by it (ADR-20261110210000). Empty
+	// when the job carries none.
+	SecretsAppID   string
+	RAMMB          int
+	TaskTimeoutSec int
+	LeaseToken     string
+	NodeID         string
+	Plan           api.Plan
+	KernelKey      string
+	BaseKey        string
+	VcpuCount      int
 	// Interactive holds the guest command until one client attaches
 	// (ADR-1330). Only the token digest is carried.
 	Interactive *state.JobRunAttach

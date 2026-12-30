@@ -276,6 +276,10 @@ type guest struct {
 	syncs int
 	// claims opens a session token, whose plan limits bound each command.
 	claims func(token string) (sandboxtoken.Claims, error)
+	// secrets are the files the search for credentials lists, in order;
+	// search changes its answer.
+	secrets []secretFile
+	search  func(w http.ResponseWriter, res *api.SandboxForegroundExecResult) bool
 }
 
 // refuses answers a command past its session token's limits as the gateway
@@ -301,6 +305,7 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 		var body struct {
 			Cmd            []string `json:"cmd"`
 			Background     bool     `json:"background"`
+			RunAs          string   `json:"run_as"`
 			TimeoutMillis  int64    `json:"timeout_ms"`
 			MaxOutputBytes int64    `json:"max_output_bytes"`
 		}
@@ -315,6 +320,11 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 				g.syncs++
 				g.mu.Unlock()
 				_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{})
+				return
+			}
+			if body.RunAs == sandboxproto.RunAsRoot {
+				g.mu.Unlock()
+				g.secretExec(w, body.Cmd)
 				return
 			}
 			exit := 1

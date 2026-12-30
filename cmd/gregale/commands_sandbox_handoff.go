@@ -185,7 +185,7 @@ func confirmSandboxHandoff(c claudeConversation, o sandboxHandoffOptions) int {
 	if filepath.Base(filepath.Dir(c.Path)) != claudeProjectKey(o.local) {
 		_, _ = fmt.Fprintf(osStderr, "This conversation belongs to another directory. It goes with the files of %s.\n", o.local)
 	}
-	_, _ = fmt.Fprintf(osStderr, "This sends the files of %s and the whole conversation to a Gregale sandbox. A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. Your Claude login is not sent.\nThe sandbox gets a copy: what you or Claude add to the conversation here afterwards does not reach it.\n", o.local)
+	_, _ = fmt.Fprintf(osStderr, "This sends the files of %s, the last commit if it is a Git repository, and the whole conversation to a Gregale sandbox. A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. Your Claude login is not sent.\nThe sandbox gets a copy: what you or Claude add to the conversation here afterwards does not reach it.\n", o.local)
 	if o.spendCents > 0 {
 		_, _ = fmt.Fprintf(osStderr, "Claude goes on working there when you disconnect. %s\n", sandboxKeepAwakePrice(sandboxHandoffRAM(o.ramMB), o.spendCents))
 	}
@@ -208,7 +208,7 @@ func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOpt
 	_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
 	var report sandboxSyncReport
 	code := runSandboxSync(ctx, client, sandboxSyncOptions{ID: s.ID, Local: o.local, Rel: o.rel, Direction: wsync.DirectionPush,
-		OnConflict: wsync.OnConflictFail, Git: o.git, Brief: true, Quiet: jsonOutput, Report: &report})
+		OnConflict: wsync.OnConflictFail, Git: o.git, GitSnapshot: o.git, Brief: true, Quiet: jsonOutput, Report: &report})
 	if code != 0 || ctx.Err() != nil {
 		// Nothing ran in it yet: it holds nothing to keep.
 		(&sandboxDev{client: client, started: true, o: sandboxDevOptions{sync: sandboxSyncOptions{ID: s.ID}}}).closeStarted(ctx)

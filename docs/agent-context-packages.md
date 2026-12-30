@@ -131,7 +131,8 @@ gregale agent context runs show ticket-142 --turn 2
 ```
 
 You see each model call with its tokens, cached share and cost, which files
-the agent read, and what filled the context window. Prompt text is not
+the agent read, which it never read or got injected, and what filled the
+context window. Prompt text is not
 stored.
 
 When agents ask for something the package lacks, the question shows here.

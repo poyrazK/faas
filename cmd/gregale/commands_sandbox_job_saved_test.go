@@ -23,6 +23,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 	saved := api.SandboxJobDefinition{SandboxJobDefinitionRef: ref, Spec: api.CreateSandboxJobRequest{Command: []string{"make", "test"}}}
 	watch := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release"}, PushBranches: []string{"main"}}
 	answer := watch
+	var unprotected, unchecked []string
 	var calls []string
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
@@ -52,7 +53,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, watch) {
 				t.Errorf("trigger %+v, %v", got, err)
 			}
-			out = answer
+			out = api.SandboxJobTriggerResult{SandboxJobTrigger: answer, UnprotectedBranches: unprotected, UncheckedBranches: unchecked}
 		case "GET " + trigger:
 			out = answer
 		case "DELETE " + trigger, "DELETE " + definition:
@@ -126,6 +127,22 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		t.Errorf("no failure email: exit %d, output %s %s", code, stdout, stderr)
 	}
 
+	watch = api.SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true}
+	answer = watch
+	stdout.Reset()
+	if code := main.Run(strings.Fields("sandbox job trigger set ci --repo acme/api --push main --no-pull-requests --allow-secrets")); code != 0 || !strings.Contains(stdout.String(), "protect the branches in GitHub") {
+		t.Errorf("allow secrets: exit %d, output %s %s", code, stdout, stderr)
+	}
+	if strings.Contains(stderr.String(), "GitHub") {
+		t.Errorf("warned about protected branches: %s", stderr)
+	}
+	unprotected, unchecked = []string{"main"}, []string{"next"}
+	if code := main.Run(strings.Fields("sandbox job trigger set ci --repo acme/api --push main --no-pull-requests --allow-secrets")); code != 0 ||
+		!strings.Contains(stderr.String(), "GitHub does not protect main. Everyone who can write to acme/api") || !strings.Contains(stderr.String(), "whether GitHub protects next") {
+		t.Errorf("unprotected branch: exit %d, output %s %s", code, stdout, stderr)
+	}
+	unprotected, unchecked = nil, nil
+
 	watch = api.SandboxJobTrigger{Repository: "acme/api", Changes: &api.SandboxChanges{Include: []string{"web/**", "package.json"}, Exclude: []string{"**/*.md"}}}
 	answer = watch
 	stdout.Reset()
@@ -147,7 +164,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		"definition set ci --file " + write("repo.json", `{"version":1,"repository":"acme/api","command":["make"]}`),
 		"definition set ci", "definition set Bad_Name --file " + file, "definition run ci", "definition run ci --repo acme/api --snapshot x",
 		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger set ci --repo acme/api --schedule-branch main", "trigger set ci --repo acme/api --timezone UTC",
-		"trigger set ci --repo acme/api --paths /web", "trigger set ci --repo acme/api --merge-result --workflow checks", "trigger set ci --repo acme/api --no-failure-email", "trigger set ci --repo acme/api --paths web/** --workflow checks", "trigger set ci --repo acme/api --matrix NODE", "trigger set ci --repo acme/api --matrix NODE=20 --workflow checks", "trigger set ci --repo acme/api --matrix NODE=", "trigger set ci --repo acme/api --matrix NODE=20 --matrix NODE=22",
+		"trigger set ci --repo acme/api --paths /web", "trigger set ci --repo acme/api --merge-result --workflow checks", "trigger set ci --repo acme/api --no-failure-email", "trigger set ci --repo acme/api --push main --allow-secrets", "trigger set ci --repo acme/api --paths web/** --workflow checks", "trigger set ci --repo acme/api --matrix NODE", "trigger set ci --repo acme/api --matrix NODE=20 --workflow checks", "trigger set ci --repo acme/api --matrix NODE=", "trigger set ci --repo acme/api --matrix NODE=20 --matrix NODE=22",
 		"trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
 	} {
 		if code := main.Run(append([]string{"sandbox", "job"}, strings.Fields(args)...)); code == 0 {

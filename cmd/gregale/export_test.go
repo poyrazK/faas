@@ -3925,6 +3925,13 @@ func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
 	t.Cleanup(func() { sandboxHandoffPartBytes = old })
 }
 
+// SetSandboxHandoffSnapshotMaxForTest caps the commit a handoff sends.
+func SetSandboxHandoffSnapshotMaxForTest(t interface{ Cleanup(func()) }, n int64) {
+	old := sandboxHandoffSnapshotMaxBytes
+	sandboxHandoffSnapshotMaxBytes = n
+	t.Cleanup(func() { sandboxHandoffSnapshotMaxBytes = old })
+}
+
 // StartSandboxHandoffTerminal answers the started terminal's handle.
 func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
 	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, 0)
