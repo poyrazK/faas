@@ -253,7 +253,7 @@ func (w *Worker) read(ctx context.Context, key string) ([]byte, error) {
 		return nil, fmt.Errorf("read kept picture: %w", err)
 	}
 	defer func() { _ = body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(body, api.SandboxScreenshotMaxBytes))
+	raw, err := io.ReadAll(io.LimitReader(body, int64(api.SandboxScreenshotMaxBytes)))
 	if err != nil {
 		return nil, fmt.Errorf("read kept picture: %w", err)
 	}

@@ -59,11 +59,7 @@ func newVisualFixture(ctx context.Context, t *testing.T, slug string) visualFixt
 	if err := store.SetDeploymentCanaryState(ctx, canary.ID, "balanced", 0, 4, time.Now().Add(-time.Hour), "rolling_out"); err != nil {
 		t.Fatal(err)
 	}
-	checks, ok := store.(state.VisualCheckStore)
-	if !ok {
-		t.Fatalf("%T has no visual checks", store)
-	}
-	return visualFixture{approvalFixture{e: e, app: app, prior: prior, canary: canary}, checks, files}
+	return visualFixture{approvalFixture{e: e, app: app, prior: prior, canary: canary}, store, files}
 }
 
 // finish records the canary's check with this state.
