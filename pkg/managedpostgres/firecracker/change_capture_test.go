@@ -142,7 +142,7 @@ func exerciseChangeCapture(ctx context.Context, t *testing.T, p *Provider, id st
 		if err != nil {
 			t.Fatalf("connect %s: %v", access, err)
 		}
-		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+		t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(ctx)) })
 		return conn
 	}
 	exec := func(conn *pgx.Conn, sql string) {
