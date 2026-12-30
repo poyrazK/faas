@@ -3973,7 +3973,7 @@ Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] 
 
 Promote workloads or choose environments interactively
 
-`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--approval-timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3987,6 +3987,7 @@ Promote workloads or choose environments interactively
 | `--wait` | wait for the promotion to reach a terminal status |  |
 | `--progress` | print promotion transitions while waiting (human output only) |  |
 | `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--approval-timeout <SECONDS|DURATION>` | with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h) |  |
 | `--dry-run` | plan the promotion without running it |  |
 
 Examples:
@@ -3998,6 +3999,24 @@ gregale environment promote my-project --interactive
 ### environment status
 
 Inspect a promotion
+
+### environment resume
+
+Finish a promotion that stopped part way
+
+`gregale environment resume --to <ENV> <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+
+Examples:
+
+```sh
+gregale environment resume shop PROMOTION_ID --to production
+```
+
+The releases and configuration it started with must be unchanged; otherwise roll it back and promote again.
 
 ### environment rollback
 
@@ -6322,13 +6341,14 @@ Ctrl+] detaches. The command prints the expiry, how to reattach, and how to end 
 
 Run a command in a sandbox and return its exit status
 
-`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
+`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--no-resume] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--workdir <PATH>` | working directory inside /workspace |  |
 | `--background` | return the handle immediately for use with logs |  |
 | `--idempotency-key <KEY>` | reuse the original handle when retrying the same background start |  |
+| `--no-resume` | fail on a paused session instead of resuming it (a resumed session is billed) |  |
 | `--timeout <DURATION>` | command timeout (30s by default in foreground, plan limit in background) |  |
 | `--max-output-bytes <N>` | foreground output limit in bytes (1024 to 98304, default 32768) |  |
 | `--cpu-millicores <N>` | CPU quota for the command and its children (1000 per CPU) |  |

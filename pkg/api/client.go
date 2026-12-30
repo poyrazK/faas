@@ -3013,6 +3013,15 @@ func (c *Client) RollbackProjectEnvironmentPromotion(ctx context.Context, projec
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, nil, &out, environmentRollbackHeaders(ctx))
 }
 
+// ResumeProjectEnvironmentPromotion finishes a promotion that stopped part way,
+// from its stored record. A promotion that already succeeded is returned.
+func (c *Client) ResumeProjectEnvironmentPromotion(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionResponse, error) {
+	var out ProjectEnvironmentPromotionResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/resume"
+	c, ctx = c.longOperation(ctx)
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
+}
+
 // PostProjectsSlugEnvironmentsEnvironmentPromotionsPromotionRollback is the
 // route-shaped SDK alias used by SDK coverage.
 func (c *Client) PostProjectsSlugEnvironmentsEnvironmentPromotionsPromotionRollback(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionStatusResponse, error) {

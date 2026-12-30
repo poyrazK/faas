@@ -12,10 +12,7 @@ T = TypeVar("T", bound="BrowserPromotionApprovalResponse")
 
 @_attrs_define
 class BrowserPromotionApprovalResponse:
-    """Five-minute human review link with separate private polling material. Only review_url and expires_at may be exposed
-    to agents.
-
-    """
+    """Human review link with separate private polling material. Only review_url and expires_at may be exposed to agents."""
 
     review_url: str
     ticket: str
