@@ -300,7 +300,7 @@ ON CONFLICT (invocation_id) DO UPDATE SET call_id=excluded.call_id
  AND NOT EXISTS (SELECT 1 FROM market_calls c WHERE c.id=j.call_id AND c.state='reserved');
 
 -- name: CallOfJob :one
-SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
+SELECT c.id::text AS id, c.tool FROM market_call_jobs j JOIN market_calls c ON c.id=j.call_id WHERE j.invocation_id=sqlc.arg(invocation_id)::text::uuid;
 
 -- name: ExtendCall :execrows
 UPDATE market_calls SET expires_at=sqlc.arg(expires_at)::timestamptz WHERE id=sqlc.arg(id)::text::uuid AND state='reserved';

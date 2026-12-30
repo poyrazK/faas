@@ -1162,13 +1162,13 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
-	marketJob := false
+	marketJob, marketTool := false, ""
 	if inv.Source == state.InvocationAsyncInvoke && a.marketJobs != nil && gateway.MayBeMarketJob(req) {
-		switch callID, err := a.marketJobs.JobCall(ctx, inv.ID); {
+		switch call, err := a.marketJobs.JobCall(ctx, inv.ID); {
 		case err == nil:
-			marketJob = true
+			marketJob, marketTool = true, call.Tool
 			//nolint:contextcheck // gateway.WithMarketJob inherits req.Context.
-			req = gateway.WithMarketJob(req, callID)
+			req = gateway.WithMarketJob(req, call.ID)
 		case !errors.Is(err, marketstore.ErrNotFound):
 			return inv, 0, nil, fmt.Errorf("gateway synth: find marketplace call: %w", err)
 		}
@@ -1202,7 +1202,15 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		rec.Code = http.StatusOK
 	}
 	endInvocationSpan(span, rec.Code, nil)
-	if publish && rec.Code < http.StatusMultipleChoices {
+	code, body := rec.Code, rec.Body.Bytes()
+	if marketTool != "" && code < http.StatusMultipleChoices && !rec.truncated() {
+		// An MCP server answers 200 to a tool call that failed too.
+		var ok bool
+		if body, ok = gateway.MarketToolAnswer(inv.Payload, body); !ok {
+			code = http.StatusUnprocessableEntity
+		}
+	}
+	if publish && code < http.StatusMultipleChoices {
 		a.reportMarketJob(ctx, req, inv.ID)
 	}
 	if publish {
@@ -1220,7 +1228,6 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 		inv.ResponseRetryAfter = rounded.Format(http.TimeFormat)
 	}
-	body := rec.Body.Bytes()
 	if len(body) > 0 {
 		// Function handlers conventionally return JSON. Preserve valid JSON
 		// as raw result bytes; wrap plain-text responses so the API remains
@@ -1246,21 +1253,21 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
-	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
-		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
+	if (code >= http.StatusBadRequest && code < http.StatusInternalServerError) ||
+		(code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
 		// A 4xx or the runner's explicit handler_error means the invocation
 		// reached customer code and cannot recover by moving to another VM.
 		inv.State = state.InvocationFailed
 	} else {
 		inv.State = state.InvocationDispatching
 	}
-	return inv, rec.Code, append([]byte(nil), body...), nil
+	return inv, code, append([]byte(nil), body...), nil
 }
 
 // marketJobReporter finds the marketplace call a job serves and records what
 // the app reported for it.
 type marketJobReporter interface {
-	JobCall(ctx context.Context, invocationID string) (string, error)
+	JobCall(ctx context.Context, invocationID string) (marketstore.ServedCall, error)
 	ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error
 }
 

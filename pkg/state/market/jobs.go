@@ -35,13 +35,16 @@ func (s *Store) AttachJob(ctx context.Context, callID, invocationID string, expi
 	})
 }
 
+// ServedCall is the call a job serves. Tool is set for an MCP service.
+type ServedCall struct{ ID, Tool string }
+
 // JobCall returns the call a job serves, or ErrNotFound for any other job.
-func (s *Store) JobCall(ctx context.Context, invocationID string) (string, error) {
-	id, err := s.q.CallOfJob(ctx, s.pool, invocationID)
+func (s *Store) JobCall(ctx context.Context, invocationID string) (ServedCall, error) {
+	r, err := s.q.CallOfJob(ctx, s.pool, invocationID)
 	if err != nil {
-		return "", missing(err, "read market job")
+		return ServedCall{}, missing(err, "read market job")
 	}
-	return id, nil
+	return ServedCall(r), nil
 }
 
 // CallJob returns the background job that serves a call, or ErrNotFound while

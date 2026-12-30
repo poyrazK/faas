@@ -26226,6 +26226,11 @@ const (
 	MarketMaxUnitsPerCall = 1_000_000_000
 	// MarketToolsPerListing bounds the tools an MCP listing sells.
 	MarketToolsPerListing = 64
+	// MarketToolDefinitionsMaxBytes bounds the names, descriptions and input
+	// schemas of the tools an MCP listing sells, and MarketToolListPages how
+	// much of a server's tool list publishing reads for them.
+	MarketToolDefinitionsMaxBytes = 48 << 10
+	MarketToolListPages           = 10
 	// MarketMaxMonthlyLimitMillicents bounds a subscription's monthly limit
 	// ($100,000).
 	MarketMaxMonthlyLimitMillicents = 10_000_000_000

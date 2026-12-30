@@ -446,3 +446,32 @@ func TestUnreadMarketCallCountsForTheMission(t *testing.T) {
 		t.Fatalf("%d jobs: %s", len(f.jobs), text)
 	}
 }
+
+// A tool is described with its schema and price, and called by name.
+func TestMarketToolOfAnMCPService(t *testing.T) {
+	f := newShop(t, 0)
+	p, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: partnerAccount, App: "partner", Name: "docs", Kind: market.KindMCP,
+		Content: []byte(`{"title":"Docs","summary":"Reads.","path":"/mcp","tools":["read","long"],"data_statement":"None.","mcp_version":"` + api.MCPProtocolVersion + `",
+			"tool_definitions":[{"name":"read","description":"Reads one","inputSchema":{"type":"object","required":["url"]}},
+			{"name":"long","inputSchema":{"description":"` + strings.Repeat("b", 9000) + `"}}]}`),
+		Price: market.Price{Model: market.PerCall, Millicents: 2 * pagePrice, Tools: map[string]int64{"read": pagePrice}}}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Subscribe(t.Context(), p.ListingID, callbackAccount, f.org, "", 5*pagePrice); err != nil {
+		t.Fatal(err)
+	}
+	for tool, want := range map[string]string{"": `"tools":["read","long"]`, "read": `"most_per_call_millicents":100000,"enabled":true,"left_this_month_millicents":500000,"input_schema":{"type":"object","required":["url"]}`,
+		"long": `"omitted_too_long":["input_schema"]`, "none": "no description of such a tool"} {
+		if text := f.call(t, "worker", "market_search", "look-"+tool, map[string]any{"service": "partner-co/docs", "tool": tool}); !strings.Contains(text, want) {
+			t.Fatalf("no %s in %s", want, text)
+		}
+	}
+	if text := f.call(t, "worker", "market_call", "unnamed", map[string]any{"service": "partner-co/docs"}); !strings.Contains(text, "as tool") {
+		t.Fatal(text)
+	}
+	got := f.reply(t, "market_call", "one", map[string]any{"service": "partner-co/docs", "tool": "read", "input": map[string]any{"url": "u"}})
+	if got.State != "succeeded" || got.Charged != pagePrice || len(f.jobs) != 1 || !strings.Contains(string(f.jobs[0].Payload), `"name":"read"`) {
+		t.Fatalf("%+v, %d jobs", got, len(f.jobs))
+	}
+}

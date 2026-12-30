@@ -285,14 +285,19 @@ func (q *Queries) BuyerCalls(ctx context.Context, db DBTX, arg BuyerCallsParams)
 }
 
 const callOfJob = `-- name: CallOfJob :one
-SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=$1::text::uuid
+SELECT c.id::text AS id, c.tool FROM market_call_jobs j JOIN market_calls c ON c.id=j.call_id WHERE j.invocation_id=$1::text::uuid
 `
 
-func (q *Queries) CallOfJob(ctx context.Context, db DBTX, invocationID string) (string, error) {
+type CallOfJobRow struct {
+	ID   string
+	Tool string
+}
+
+func (q *Queries) CallOfJob(ctx context.Context, db DBTX, invocationID string) (CallOfJobRow, error) {
 	row := db.QueryRow(ctx, callOfJob, invocationID)
-	var call_id string
-	err := row.Scan(&call_id)
-	return call_id, err
+	var i CallOfJobRow
+	err := row.Scan(&i.ID, &i.Tool)
+	return i, err
 }
 
 const countListings = `-- name: CountListings :one

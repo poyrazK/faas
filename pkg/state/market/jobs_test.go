@@ -38,7 +38,7 @@ func TestJobsSettleFromTheirFinalState(t *testing.T) {
 			if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
-			if owner, err := s.JobCall(ctx, job); err != nil || owner != call {
+			if owner, err := s.JobCall(ctx, job); err != nil || owner.ID != call {
 				t.Fatalf("attached to %s, %v", owner, err)
 			}
 			if _, err := s.JobCall(ctx, uuid.NewString()); !errors.Is(err, marketstore.ErrNotFound) {
@@ -85,13 +85,13 @@ func TestSweepSettlesUnreadJobsAndRepeatsKeepTheFirstCall(t *testing.T) {
 	tm := shop(t, s, perCall(1000), 5000, 5000)
 	first, second, job := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	for _, call := range []string{first, second} {
-		if err := s.Reserve(ctx, call, tm, "", now, time.Minute); err != nil {
+		if err := s.Reserve(ctx, call, tm, "read", now, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if owner, err := s.JobCall(ctx, job); err != nil || owner != first {
+		if owner, err := s.JobCall(ctx, job); err != nil || owner != (marketstore.ServedCall{ID: first, Tool: "read"}) {
 			t.Fatalf("attached to %s, %v", owner, err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestARetryTakesTheJobOfACallThatNeverStoredIt(t *testing.T) {
 		if want == "" {
 			want = call
 		}
-		if owner, err := s.JobCall(ctx, job); err != nil || owner != want {
+		if owner, err := s.JobCall(ctx, job); err != nil || owner.ID != want {
 			t.Fatalf("the job serves %s, want %s (%v)", owner, want, err)
 		}
 		return call
