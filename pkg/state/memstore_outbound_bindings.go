@@ -148,6 +148,9 @@ func (m *MemStore) GetOutboundIntegrationUsage(_ context.Context, accountID, int
 			}
 		}
 	}
+	if account := m.accounts[accountID]; offer.OwnerKind == "customer" && offer.AIProvider != "" {
+		_, dailyLimit = outboundAIAgentUsage(account.Plan, 0, dailyLimit, 0)
+	}
 	return OutboundIntegrationUsage{
 		DailyRequestCount: 0,
 		DailyRequestLimit: dailyLimit,
@@ -411,9 +414,13 @@ func (m *MemStore) GetOutboundBindingUsage(_ context.Context, accountID, appID, 
 	}
 	utcNow := time.Now().UTC()
 	resetAt := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day()+1, 0, 0, 0, 0, time.UTC)
+	limit := effectiveMemOutboundBindingLimit(binding.BindingDailyRequestLimit, account.Plan)
+	if offer := m.outboundIntegrationOffers[integrationID]; offer.OwnerKind == "customer" && offer.AIProvider != "" {
+		_, limit = outboundAIAgentUsage(account.Plan, 0, limit, 0)
+	}
 	return OutboundBindingUsage{
 		DailyRequestCount: 0,
-		DailyRequestLimit: effectiveMemOutboundBindingLimit(binding.BindingDailyRequestLimit, account.Plan),
+		DailyRequestLimit: limit,
 		UsageDate:         utcNow.Format("2006-01-02"),
 		ResetsAt:          resetAt,
 	}, nil
