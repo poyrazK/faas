@@ -225,7 +225,8 @@ have:
 
 - **Default: none.** An agent without `network` or `secrets` has no network
   device, as today.
-- `network: { allow: ['api.example.com'] }` opens listed names on port 443.
+- `network: { allow: ['api.example.com'] }` opens the listed names, and
+  the names below them, on ports 80 and 443. Placeholders are only replaced on 443.
   The run's VM then gets the network path of a `web` sandbox session: the agent
   egress gateway, its own addresses, the platform's deny ranges, connection
   caps and the connection log. There is no "allow everything".
@@ -234,6 +235,22 @@ have:
   the egress proxy puts the value into requests to those hosts. The hosts join
   the allow list. secretd opens the value when the run starts, so a rotation
   applies to the next run.
+- **The group must be linked** to the agent's app or to an environment of its
+  project (`gregale secret-group link`). Otherwise code alone could send any
+  group of the account to a host of its choice. The release fails with
+  `agent_secret_not_linked`, and secretd checks the link again at each run.
+- **secretd decides live or test**, not agentd. agentd sends only the run and
+  its lease. secretd reads the run, picks the value, makes the placeholders and
+  the run's certificate authority, writes the audit row, and seals all of it so
+  that only vmmd can open it. A run gets the live value only if its trigger is
+  not dev or test, the agent is active, and a running or completed rollout
+  released the content of its version.
+- The definition is stored with the version (`agent_versions.egress`), so a
+  rollback also brings back the old hosts and secrets.
+- A component that is older than this fails closed: the run ends when vmmd does
+  not confirm the network, or when the guest does not know the trust settings.
+- A run whose program is replaced (another preset, a test command, a judge)
+  gets no network and no secrets.
 - A brokered secret works in a header or a query field over HTTPS. It does not
   work for a signature that the tool computes, or for a protocol that is not
   HTTPS. Those need an exposed secret.
@@ -251,9 +268,8 @@ have:
   `testFrom: 'payments-test/STRIPE_KEY'`. Without it, such a run has no value
   for that secret, and its host answers as it does to a wrong key.
 - **Cost:** a VM with a network device cannot be paused while it waits for the
-  model, as pausing is built for runs without one. Such a run is billed for
-  those seconds. The slice measures it, and either allows the pause or states
-  the cost in the guide.
+  model, as pausing is built for runs without one, and it always cold boots.
+  Such a run is billed for those seconds. The guide states the cost.
 
 ### 7. Developing
 
