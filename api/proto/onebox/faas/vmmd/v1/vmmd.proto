@@ -3956,6 +3956,10 @@ message RunSandboxStart {
   // GREGALE_BROWSER_SIGNED_REQUESTS=1 in gregale-browser's start command and
   // signs what the session asks for.
   bool browser_signed_requests = 52;
+  // traffic_log asks for the session's traffic (traffic frames,
+  // ADR-20261228185458 §4). A sender sets it only when it reads them, since
+  // an older reader ends a session on a frame it does not know.
+  bool traffic_log = 53;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -4278,7 +4282,45 @@ message RunSandboxEvent {
     // network_applied answers network (ADR-20261210094342 §3). Sent only in
     // answer to network, so an older reader never sees one.
     RunSandboxNetworkApplied network_applied = 18;
+    // traffic is sent each SandboxTrafficReportSec and before the stream
+    // ends, only to a start with traffic_log.
+    RunSandboxTraffic traffic = 19;
   }
+}
+
+// RunSandboxTraffic is a session's traffic since the last such frame
+// (ADR-20261228185458): groups by minute, and each refusal.
+message RunSandboxTraffic {
+  repeated RunSandboxTrafficGroup groups = 1;
+  repeated RunSandboxTrafficRefusal refusals = 2;
+  // refusals_dropped counts refusals left out of refusals.
+  int64 refusals_dropped = 3;
+}
+
+message RunSandboxTrafficGroup {
+  int64 minute_unix = 1;
+  // host is empty for the hosts past SandboxTrafficHostsPerMinute.
+  string host = 2;
+  int32 port = 3;
+  // protocol is "tcp" or "udp".
+  string protocol = 4;
+  // result is "allowed", or "failed" when the destination was not reached.
+  string result = 5;
+  int64 connections = 6;
+  int64 bytes_up = 7;
+  int64 bytes_down = 8;
+  // addresses are up to SandboxTrafficAddressesMax of the named host's.
+  repeated string addresses = 9;
+}
+
+message RunSandboxTrafficRefusal {
+  int64 at_unix_ms = 1;
+  string host = 2;
+  // port is 0 for a refused lookup.
+  int32 port = 3;
+  string reason = 4;
+  // protocol is "tcp" or "udp", and empty for a refused lookup.
+  string protocol = 5;
 }
 
 message RunSandboxEvacuate {

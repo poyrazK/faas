@@ -48,6 +48,7 @@ func TestAgentRunPlatformFault(t *testing.T) {
 		{"lease_lost", false, true}, {"transport_failed", false, true}, {"infra", true, true},
 		{"invalid_result", true, false}, {"invalid_result", false, true},
 		{"a_code_nobody_classified", true, true},
+		{AgentOutcomeCheckFailedCode, true, false}, {AgentOutcomeCheckUnavailableCode, true, true},
 	} {
 		if got := AgentRunPlatformFault(tc.code, tc.reported); got != tc.want {
 			t.Errorf("%q (reported %v) is a platform fault: %v, want %v", tc.code, tc.reported, got, tc.want)
