@@ -127,7 +127,7 @@ func TestServiceDiscoveryDNSAttemptBudget(t *testing.T) {
 			h.WithMetrics(metrics)
 			ctx, cancel := context.WithTimeout(t.Context(), tc.budget)
 			defer cancel()
-			resp, _, outcome := h.resolveForwardedDNS(ctx, &serviceDiscoveryResponseWriter{}, new(dns.Msg).SetQuestion("budget.example.", dns.TypeA))
+			resp, _, outcome := h.resolveForwardedDNS(ctx, &serviceDiscoveryResponseWriter{}, new(dns.Msg).SetQuestion("budget.example.", dns.TypeA), forwardedDNSOwner{})
 			if resp.Rcode != dns.RcodeServerFailure || outcome != "servfail" {
 				t.Fatalf("response %v, outcome %q", resp, outcome)
 			}

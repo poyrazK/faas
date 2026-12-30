@@ -209,6 +209,17 @@ func (j *marketJourney) sellerRefunds(t *testing.T) {
 	if e := object(t, j.tg.ok(t, time.Minute, "market", "earnings").stdout); num(e, "refunds") < 1 || field(e, "test_money") != true {
 		t.Fatalf("earnings %s", compact(e))
 	}
+	p := object(t, j.tg.ok(t, time.Minute, "market", "profit").stdout)
+	services, _ := p["services"].([]any)
+	for _, s := range services {
+		if field(s, "name") == marketService {
+			if num(s, "calls") < 1 || num(s, "refunded_millicents") < 2*marketPagePrice || field(s, "costs.ai_basis") == nil {
+				t.Fatalf("profit %s", compact(s))
+			}
+			return
+		}
+	}
+	t.Fatalf("no profit for the service: %s", compact(p))
 }
 
 func (j *marketJourney) unpublishedTakesNoCalls(t *testing.T) {

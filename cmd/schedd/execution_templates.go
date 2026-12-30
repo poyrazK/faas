@@ -77,7 +77,9 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 			// A runtime is ready when one of its shapes holds a ready
 			// template after this tick; unresolved or failed shapes and an
 			// unavailable account leave it at 0 (FaasExecutionTemplate*).
-			ready := unreadyTemplateRuntimes(shapes)
+			// Networked templates have a gauge of their own: plain Runs cannot
+			// use them.
+			ready := map[bool]map[string]bool{false: unreadyTemplateRuntimes(shapes, false), true: unreadyTemplateRuntimes(shapes, true)}
 			for _, spec := range resolveSpecs() {
 				if ctx.Err() != nil {
 					return
@@ -92,18 +94,17 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 					log.Warn("schedd: execution template publication failed", "runtime", spec.Identity.Runtime, "networked", spec.Identity.Networked(), "err", err)
 					continue
 				}
-				// Plain Runs cannot use a networked template, so it does not
-				// make the runtime ready.
-				if !spec.Identity.Networked() {
-					ready[string(spec.Identity.Runtime)] = true
-				}
+				ready[spec.Identity.Networked()][string(spec.Identity.Runtime)] = true
 				log.Debug("schedd: execution template ready", "runtime", entry.Identity.Runtime, "snapshot_digest", entry.SnapshotDigest, "storage_key", entry.StorageKey)
 				if key, err := entry.Identity.Key(); err == nil {
 					current[key] = true
 				}
 			}
-			for runtime, ok := range ready {
+			for runtime, ok := range ready[false] {
 				ops.SetExecutionTemplateReady(runtime, ok)
+			}
+			for runtime, ok := range ready[true] {
+				ops.SetExecutionNetworkedTemplateReady(runtime, ok)
 			}
 			if retired, err := retireSupersededTemplates(ctx, store, nodeID, shapes, current, time.Now().UTC()); err != nil {
 				log.Warn("schedd: retire superseded execution templates", "err", err)
@@ -121,12 +122,11 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 }
 
 // unreadyTemplateRuntimes starts a tick's readiness at false for each runtime
-// with a plain shape. Networked templates never make a runtime ready, so a
-// runtime with only those is not reported.
-func unreadyTemplateRuntimes(shapes []api.ExecutionSnapshotShape) map[string]bool {
+// with a shape of that kind: networked, or plain.
+func unreadyTemplateRuntimes(shapes []api.ExecutionSnapshotShape, networked bool) map[string]bool {
 	ready := map[string]bool{}
 	for _, shape := range shapes {
-		if !shape.Networked {
+		if shape.Networked == networked {
 			ready[string(shape.Runtime)] = false
 		}
 	}

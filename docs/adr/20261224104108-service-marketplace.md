@@ -411,3 +411,34 @@ service and sets its monthly limit. The agent can only spend within it.
   the answer.
 - **Release.** The tools are listed once any service was ever listed, and refuse
   accounts outside the `service_marketplace` flag.
+
+## Amendment 2 (2026-12-29): what a service earns after its costs
+
+§3 promised publishers their failure rate and what failed calls cost.
+`GET /v1/market/profit?month=YYYY-MM` and `gregale market profit` show each
+service's sales, refunds, fee, costs and profit, and the cost of one sold unit
+next to its price.
+
+- **Money comes from the ledger**, so the services add up to the earnings
+  report. A refund counts in the month it was made.
+- **Gregale cost is a share.** The app is priced as in Customer 360
+  (ADR-20261209093623 amendment 1), plan fee included. A service gets the part
+  that its calls' running time has in all of the app's work. The app's other
+  callers keep their part. A call's time runs from its reservation to its
+  settlement, so a background call's wait in the queue counts too.
+- **AI cost is exact with a tag.** An app that sends
+  `X-Gregale-AI-Tags: market-service=<service>` with its model calls has them
+  counted for that service. Otherwise the app's untagged AI spend is split by
+  running time. The answer says which (`ai_basis`). Both example services send
+  the tag. Tags are kept 31 days, so an older month is always split. A service
+  that adds the tag during a month shows only the tagged spend for that month.
+- **Model calls outside the AI gateway are not seen**, so a service with its
+  own provider key shows too much profit.
+- **Unknown costs are left out, never zero.** That is the case when the app is
+  gone, when a cost cannot be read, and for a month that began more than 90
+  days ago, whose AI spend is no longer kept.
+- **An idle app's cost is on no service.** Without calls there is nothing to
+  split by. The account's cost report still shows it.
+- **Failed calls** get the part of the costs that their running time has in the
+  service's. Calls the platform lost count in the costs, except expired ones,
+  whose running time is not known.
