@@ -25,7 +25,7 @@ class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def answer(self):
         got = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
-        body = json.dumps({"method": self.command, "path": self.path, "body": got,
+        body = json.dumps({"method": self.command, "path": self.path, "body": got, "peer": self.client_address[0],
                            "headers": {k.lower(): v for k, v in self.headers.items()}}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -59,8 +59,8 @@ except Exception as e:
 `
 
 type usesSeen struct {
-	Method, Path, Body string
-	Headers            map[string]string
+	Method, Path, Body, Peer string
+	Headers                  map[string]string
 }
 
 func TestMetalAgentEgressGatewayCredentialUses(t *testing.T) {

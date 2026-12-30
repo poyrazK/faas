@@ -123,6 +123,17 @@ print(Environment(trim_blocks=True).from_string(pathlib.Path(sys.argv[1]).read_t
 			t.Errorf("%q not rendered:\n%s", line, output)
 		}
 	})
+	// ADR-20261230090000: a node with its own agent gateway exempts the
+	// gateway's uplink, and no other node renders the setting.
+	t.Run("entry=both front=none agent gateway", func(t *testing.T) {
+		line := "Environment=FAAS_EDGE_LOCAL_PROXY_CIDRS=10.79.255.4/30\n"
+		for _, on := range []bool{true, false} {
+			output := render(t, map[string]any{"faas_edge_entry": "both", "faas_edge_public_front": "none", "faas_agent_egress_node_gateway": on})
+			if strings.Contains(output, line) != on {
+				t.Errorf("gateway %v: %q rendered = %v:\n%s", on, line, !on, output)
+			}
+		}
+	})
 	// ADR-20261103163954 §3: the database source reads no certificate or key
 	// file; the seal_domains role hands the edge the edge-tls identity that
 	// opens the stored key.

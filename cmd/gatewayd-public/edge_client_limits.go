@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -38,6 +39,10 @@ const (
 	// CF-Connecting-IP, which the edge trusts only with the zone's client
 	// certificate.
 	edgeProxyCIDRsEnv = "FAAS_EDGE_PROXY_CIDRS"
+	// edgeLocalProxyCIDRsEnv is the uplink of the node's own agent gateway:
+	// every agent VM's calls to an app arrive from its one address, and
+	// agentproxyd caps each VM's connections itself (ADR-20261230090000).
+	edgeLocalProxyCIDRsEnv = "FAAS_EDGE_LOCAL_PROXY_CIDRS"
 	// edgeOverloadEnv is the overload level's mode (ADR-20261110123517):
 	// off, observe or on. It needs the client limits on.
 	edgeOverloadEnv = "FAAS_EDGE_OVERLOAD"
@@ -55,6 +60,9 @@ const (
 type edgeClientLimits struct {
 	on      bool
 	proxies []netip.Prefix
+	// local are private ranges only this node's own proxy sends from. They
+	// skip the connection limits without a certificate.
+	local   []netip.Prefix
 	refused *prometheus.CounterVec
 	// known holds the hosts that served an app's answer, shared by the
 	// per-host limit and the overload level's unknown-host step.
@@ -79,11 +87,20 @@ func edgeClientLimitsFromEnv(mode publicEdgeMode, getenv func(string) string) (e
 		if mode != edgeModeCompute {
 			return edgeClientLimits{}, fmt.Errorf("gatewayd-public: %s is for a compute edge (%s=%s)", edgeClientLimitsEnv, publicEdgeModeEnv, edgeModeCompute)
 		}
-		proxies, err := parseEdgeProxyCIDRs(getenv(edgeProxyCIDRsEnv))
+		proxies, err := parseEdgeProxyCIDRs(edgeProxyCIDRsEnv, getenv(edgeProxyCIDRsEnv))
 		if err != nil {
 			return edgeClientLimits{}, err
 		}
-		l := edgeClientLimits{on: true, proxies: proxies, known: clientlimit.NewKnownHosts(api.EdgeHostTrackedMax, nil)}
+		local, err := parseEdgeProxyCIDRs(edgeLocalProxyCIDRsEnv, getenv(edgeLocalProxyCIDRsEnv))
+		if err != nil {
+			return edgeClientLimits{}, err
+		}
+		for _, p := range local {
+			if !p.Addr().IsPrivate() {
+				return edgeClientLimits{}, fmt.Errorf("gatewayd-public: %s entry %q is not a private network", edgeLocalProxyCIDRsEnv, p)
+			}
+		}
+		l := edgeClientLimits{on: true, proxies: append(proxies, local...), local: local, known: clientlimit.NewKnownHosts(api.EdgeHostTrackedMax, nil)}
 		if overload != clientlimit.OverloadOff {
 			l.overload = clientlimit.NewOverload(clientlimit.OverloadConfig{
 				Mode:       overload,
@@ -123,7 +140,7 @@ func (l edgeClientLimits) runOverload(ctx context.Context, m *edgeMetrics, log *
 }
 
 // parseEdgeProxyCIDRs reads a comma-separated prefix list, empty for none.
-func parseEdgeProxyCIDRs(v string) ([]netip.Prefix, error) {
+func parseEdgeProxyCIDRs(env, v string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, field := range strings.Split(v, ",") {
 		field = strings.TrimSpace(field)
@@ -132,7 +149,7 @@ func parseEdgeProxyCIDRs(v string) ([]netip.Prefix, error) {
 		}
 		p, err := netip.ParsePrefix(field)
 		if err != nil || p != p.Masked() {
-			return nil, fmt.Errorf("gatewayd-public: %s entry %q is not a network prefix", edgeProxyCIDRsEnv, field)
+			return nil, fmt.Errorf("gatewayd-public: %s entry %q is not a network prefix", env, field)
 		}
 		out = append(out, p)
 	}
@@ -259,12 +276,19 @@ func (l edgeClientLimits) tlsListener(ctx context.Context, raw net.Listener, cfg
 // presented the zone's own client certificate. Every Cloudflare customer's
 // zone, Worker and WARP user connects from those ranges, so the address
 // alone proves nothing (ADR-20261104221012); without the certificate the
-// connection is counted against its address like any client's.
+// connection is counted against its address like any client's. The node's own
+// agent gateway needs none: only it can hold a connection from its address.
 func (l edgeClientLimits) settle(limited *clientlimit.Listener, tc *tls.Conn) bool {
-	vouched := len(tc.ConnectionState().VerifiedChains) > 0
+	vouched := len(tc.ConnectionState().VerifiedChains) > 0 || l.isLocal(tc.RemoteAddr())
 	reason, ok := limited.Settle(tc.NetConn(), vouched)
 	if !ok {
 		l.count(reason)
 	}
 	return ok
+}
+
+// isLocal reports whether a connection comes from the node's own proxy.
+func (l edgeClientLimits) isLocal(remote net.Addr) bool {
+	peer, err := netip.ParseAddrPort(remote.String())
+	return err == nil && slices.ContainsFunc(l.local, func(p netip.Prefix) bool { return p.Contains(peer.Addr().Unmap()) })
 }
