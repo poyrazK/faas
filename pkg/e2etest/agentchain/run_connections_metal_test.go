@@ -37,7 +37,7 @@ const (
 	// connectionsAddr is put on this host's loopback for the test. outboundd
 	// refuses private and reserved addresses, and the test keeps that guard
 	// on, so the address has to be one it takes for public.
-	connectionsAddr       = "25.255.255.1"
+	connectionsAddr       = "25.255.255.1" // also in run_agent_chain_metal.sh
 	connectionsCredential = "Bearer metal-billing-fixture"
 	// connectionsHarness makes the calls its event names, one after another.
 	connectionsHarness = `const fs=require("fs");let id=0;const rpc=async(method,params)=>{const r=await fetch(process.env.GREGALE_CAPABILITY_MCP_URL,{method:"POST",` +
@@ -97,7 +97,8 @@ func (b *billingServer) handler() http.Handler {
 // origin and a CA file that trusts the server beside the host's own roots.
 func startBillingServer(t *testing.T, b *billingServer) (origin, caFile string) {
 	t.Helper()
-	if out, err := exec.Command("ip", "addr", "add", connectionsAddr+"/32", "dev", "lo").CombinedOutput(); err != nil {
+	// "replace" also takes over the address an interrupted run left behind.
+	if out, err := exec.Command("ip", "addr", "replace", connectionsAddr+"/32", "dev", "lo").CombinedOutput(); err != nil {
 		t.Fatalf("add %s to lo: %v: %s", connectionsAddr, err, out)
 	}
 	t.Cleanup(func() {
