@@ -196,7 +196,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228004452100_sandbox_fork_volumes.sql", "20261228004452200_sandbox_fork_volumes_index.sql",
 		// ADR-20261228053000: rollback and file uploads.
 		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
-		"20261230065008100_sandbox_volume_file_edits.sql", "20261230065008200_sandbox_volume_file_edits_validate.sql",
+		"20261230081413100_sandbox_volume_file_edits.sql", "20261230081413200_sandbox_volume_file_edits_validate.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -248,6 +248,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227072625576_sandbox_job_trigger_changes.sql",
 		"20261227080357100_sandbox_job_trigger_merge_result.sql",
 		"20261227133409100_sandbox_job_failure_emails.sql",
+		"20261230072853100_sandbox_job_trigger_secrets.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
