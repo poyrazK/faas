@@ -6,7 +6,6 @@ package agentproxy
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/manifest"
@@ -81,23 +81,97 @@ func TestEdgeCallsLeaveFromTheVMsOwnAddress(t *testing.T) {
 func TestDialDirectFallsBackOnlyWithoutTheEdgeRoute(t *testing.T) {
 	shared, vm := netip.MustParseAddr("10.79.255.6"), netip.MustParseAddr("10.78.8.2")
 	reg := Registration{Addr: vm, Edge: EdgeRoute{Source: EdgeSourceFor(vm), Addrs: []netip.Addr{testEdge}}}
+	failed := func(errno syscall.Errno) error {
+		return &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", errno)}
+	}
 	for name, tc := range map[string]struct {
-		errno syscall.Errno
-		want  []netip.Addr
+		local  netip.Addr
+		err    error // nil: no answer until the dial's context ends
+		parent time.Duration
+		want   []netip.Addr
+		took   time.Duration
 	}{
-		"not on the namespace": {syscall.EADDRNOTAVAIL, []netip.Addr{reg.Edge.Source, shared}},
-		"refused by the edge":  {syscall.ECONNREFUSED, []netip.Addr{reg.Edge.Source}},
+		"not on the namespace":     {reg.Edge.Source, failed(syscall.EADDRNOTAVAIL), time.Minute, []netip.Addr{reg.Edge.Source, shared}, 0},
+		"refused by the edge":      {reg.Edge.Source, failed(syscall.ECONNREFUSED), time.Minute, []netip.Addr{reg.Edge.Source}, 0},
+		"no route back":            {reg.Edge.Source, nil, 10 * time.Second, []netip.Addr{reg.Edge.Source, shared}, 10 * time.Second},
+		"the caller gave up first": {reg.Edge.Source, nil, time.Second, []netip.Addr{reg.Edge.Source}, time.Second},
+		"another destination":      {shared, nil, 10 * time.Second, []netip.Addr{shared}, 10 * time.Second},
 	} {
-		var from []netip.Addr
-		p := &Proxy{Addresses: []netip.Addr{shared}, Dial: func(_ context.Context, local netip.Addr, _ netip.AddrPort) (net.Conn, error) {
-			from = append(from, local)
-			return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("bind", tc.errno)}
-		}}
-		_, err := p.dialDirect(t.Context(), reg, reg.Edge.Source, netip.AddrPortFrom(testEdge, 443))
-		if !errors.Is(err, tc.errno) || !slices.Equal(from, tc.want) {
-			t.Errorf("%s: dialed from %v, want %v (%v)", name, from, tc.want, err)
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var from []netip.Addr
+				var second time.Duration
+				start := time.Now()
+				p := &Proxy{Addresses: []netip.Addr{shared}, Dial: func(ctx context.Context, local netip.Addr, _ netip.AddrPort) (net.Conn, error) {
+					from = append(from, local)
+					second = time.Since(start)
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}}
+				ctx, cancel := context.WithTimeout(t.Context(), tc.parent)
+				defer cancel()
+				_, err := p.dialDirect(ctx, reg, tc.local, netip.AddrPortFrom(testEdge, 443))
+				if err == nil || !slices.Equal(from, tc.want) || time.Since(start) != tc.took {
+					t.Errorf("dialed from %v in %s, want %v in %s (%v)", from, time.Since(start), tc.want, tc.took, err)
+				}
+				if tc.err == nil && len(from) == 2 && second != edgeDialTimeout {
+					t.Errorf("fell back after %s, want %s", second, edgeDialTimeout)
+				}
+			})
+		})
+	}
+}
+
+func TestEdgeAddrsKeepsOnlyWhatARegistrationTakes(t *testing.T) {
+	private := netip.MustParseAddr("172.31.5.10")
+	if got := EdgeAddrs([]netip.Addr{private, testEdge}); !slices.Equal(got, []netip.Addr{testEdge}) {
+		t.Fatalf("addresses = %v", got)
+	}
+	many := make([]netip.Addr, 0, edgeAddrsMax+1)
+	for a := testEdge; len(many) <= edgeAddrsMax; a = a.Next() {
+		many = append(many, a)
+	}
+	route := EdgeRoute{Source: EdgeSourceFor(netip.MustParseAddr("10.78.8.2")), Addrs: EdgeAddrs(many)}
+	if err := route.validate(); err != nil || len(route.Addrs) != edgeAddrsMax {
+		t.Fatalf("%d addresses: %v", len(route.Addrs), err)
+	}
+}
+
+// A customer's proxy connects to the name the sandbox sent, so dialing the
+// edge's address does not take the connection out of that name's cap.
+func TestFleetDomainCapHoldsThroughACustomerProxy(t *testing.T) {
+	dst := netip.AddrPortFrom(testEdge, 80)
+	dial, registry, lines := proxyHarnessLog(t, dst, Caps{PerVM: 4, PerAccountDomain: 4, PerDomainFleet: 0}, "")
+	loopback := netip.MustParseAddr("127.0.0.1")
+	reg, _ := registry.Lookup(loopback)
+	reg.Edge = EdgeRoute{Source: loopback, Addrs: []netip.Addr{testEdge}}
+	const request = "GET / HTTP/1.1\r\nHost: victim.example.com\r\n\r\n"
+	registry.regs[loopback] = reg
+	if got := roundTrip(t, dial(), request); got == "" {
+		t.Fatal("a direct call to the own edge met the fleet cap")
+	}
+	up, err := ParseUpstream("http://proxy.customer.example:3128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Upstream = up
+	registry.mu.Lock()
+	registry.regs[loopback] = reg
+	registry.mu.Unlock()
+	if got := roundTrip(t, dial(), request); got != "" {
+		t.Fatalf("a customer proxy's call skipped the fleet cap: %q", got)
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for _, l := range lines() {
+			if l["outcome"] == OutcomeCapDomainFleet {
+				return
+			}
 		}
 	}
+	t.Fatalf("log = %v", lines())
 }
 
 func TestFleetDomainCapSkipsTheOwnEdge(t *testing.T) {

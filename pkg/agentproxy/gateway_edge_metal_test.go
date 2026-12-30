@@ -137,6 +137,12 @@ func TestMetalAgentEgressGatewayLocalEdge(t *testing.T) {
 				t.Errorf("without the edge route, POST = %+v; want it served, from the gateway", a)
 			}
 			gwRun(t, bindable...)
+			// So do they when only the host lost its route back.
+			gwRun(t, "ip", "-n", g.node, "route", "del", agentproxy.EdgeSources.String())
+			if a := call(g.vm1, sessionCA, "POST", own); a.Status != 200 || !fromGateway(a) {
+				t.Errorf("without the host's route, POST = %+v; want it served, from the gateway", a)
+			}
+			gwRun(t, "ip", "-n", g.node, "route", "replace", agentproxy.EdgeSources.String(), "via", "10.79.255.6", "dev", "agwup-h")
 			// The edge listens on every address of the node.
 			for _, ip := range []string{"10.200.0.2", "10.100.0.1"} {
 				if a := call(g.vm1, upstreamCA, "GET", ip, "", "4"); a.Error == "" {
