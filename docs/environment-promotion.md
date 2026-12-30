@@ -52,17 +52,19 @@ environment first, then repeat with `--skip-release-command`. API clients read
 
 A promotion continues when your terminal or network disconnects. `gregale
 environment history my-project production` shows how it ended. If one stopped
-part way, or the new release is wrong, go back:
+part way, finish it, or go back to the releases before it:
 
 ```sh
+gregale environment resume my-project PROMOTION_ID --to production
 gregale environment rollback my-project PROMOTION_ID --to production --yes
 ```
 
-A rollback is also possible for a promotion that has shown `running` for more
-than two minutes without a health check. After a rollback, promote again to
-start a new promotion. An API client can also resume an unfinished promotion:
-send the same request again with the same `promotion_token` and
-`Idempotency-Key`.
+Both also work for a promotion that has shown `running` for more than two
+minutes without a health check. `resume` leaves the services that already
+switched as they are, and needs no second approval. It is refused when a
+release or the configuration in either environment changed since the promotion
+started; roll back and promote again then. A rolled back promotion cannot be
+resumed.
 
 A rollback restores the release each service ran before. It does not undo
 changes to data, such as a migration you ran in the target.
@@ -70,7 +72,23 @@ changes to data, such as a migration you ran in the target.
 ### Protected environments
 
 Promoting into a protected environment needs an approval from a person signed
-in with MFA. Removing the protection needs one too: `gregale environment
+in with MFA. After `gregale login`, running the command is that approval. An
+API key cannot give it, so a CI job asks a person and waits:
+
+```sh
+gregale --wait-for-approval --agent-reason "Release 2.4" environment promote my-project \
+  --from staging --to production --yes --wait --approval-timeout 4h
+```
+
+The command prints a review link. The page shows the releases that would
+change and your reason. In a company project, a member who may approve the
+environment opens it; in a personal account, you do. Once it is approved, the
+job promotes exactly what the page showed. The link works for one hour unless
+`--approval-timeout` sets another time, from one minute to 24 hours. If nobody
+approves in time, or a release changes meanwhile, nothing is promoted and the
+command exits 1. A promotion with `--sync-config` cannot be reviewed this way.
+
+Removing the protection needs one too: `gregale environment
 unprotect` refuses API keys, deploy tokens and agent keys.
 
 ## Preview: promote configuration, health and migrations
