@@ -1469,6 +1469,7 @@ func ValidateMCPReviewedToolCatalogForTest(cfg mcphosting.Config, report mcphost
 	return validateMCPReviewedToolCatalog(cfg, report)
 }
 
+var ValidateMCPReviewedServerTools = validateMCPReviewedServerTools
 var RunMCPVerificationJobs = runMCPVerificationJobs
 var FinishPreviewRequestComparison = finishPreviewRequestComparison
 var FinishPreviewSecurityComparison = finishPreviewSecurityComparison
