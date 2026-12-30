@@ -334,6 +334,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents score delete` | `gregale agent score delete` |
 | `gregale agents score list` | `gregale agent score list` |
 | `gregale agents score set` | `gregale agent score set` |
+| `gregale agents scoring get` | `gregale agent scoring get` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents telemetry create` | `gregale agent telemetry create` |
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
