@@ -58,8 +58,9 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"keys":         {need: []string{"tenant"}, run: agentOfferKeys, usage: "key list --tenant UUID"},
 	"key-delete":   {args: 1, need: []string{"tenant"}, run: agentOfferKeyDelete, usage: "key delete <provider> --tenant UUID"},
 	"page":         {run: agentOfferPage, usage: "page get"},
-	"page-set": {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo", "public-name", "signup-plan", "signups-per-day", "auth-app"}, run: agentOfferPageSet,
-		usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] [--public-name NAME --signup-plan PLAN] [--signups-per-day N] [--auth-app NAME] (none clears a field; --public-name none stops sign-ups)"},
+	"page-set": {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo", "public-name", "signup-plan", "signups-per-day", "auth-app", "show-ratings"}, run: agentOfferPageSet,
+		usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] [--public-name NAME --signup-plan PLAN] [--signups-per-day N] [--auth-app NAME] [--show-ratings[=false]] (none clears a field; --public-name none stops sign-ups)"},
+	"ratings":         {args: 1, run: agentOfferRatings, usage: "rating list <agent>"},
 	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved|held]"},
 	"signup-approve":  {args: 1, run: agentOfferSignupApprove, usage: "signup approve <tenant-id>"},
 	"signup-hold":     {args: 1, run: agentOfferSignupHold, usage: "signup hold <tenant-id>"},
@@ -72,7 +73,7 @@ type agentOfferFlags struct {
 	title, description, version, price, computePrice string
 	failedRuns, modelKey, schema                     string
 	aiMarkup                                         int64
-	customerStart                                    bool
+	customerStart, showRatings                       bool
 	plan, maxPerDay, maxConcurrent                   string
 	includedRuns                                     int64
 	tenant, monthlySpend, starts, allow, sellerName  string
@@ -125,6 +126,7 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.logo, "logo", "", "PNG or JPEG file, or none")
 	fs.StringVar(&f.publicName, "public-name", "", "name of the public page where strangers sign up, or none to stop sign-ups")
 	fs.StringVar(&f.signupPlan, "signup-plan", "", "tenant plan new customers start on; the page lists its agents")
+	fs.BoolVar(&f.showRatings, "show-ratings", false, "show on the public page how many charged customers were happy with each agent")
 	fs.IntVar(&f.signupsPerDay, "signups-per-day", 0, "new customers the page takes in one UTC day")
 	fs.StringVar(&f.authApp, "auth-app", "", "Gregale Auth app people may sign in with too, or none")
 	fs.StringVar(&f.standing, "standing", "", "only customers in this state: trial, card, approved or held")
@@ -529,7 +531,7 @@ func agentOfferPage(ctx context.Context, c *Client, _ *agentOfferFlags) (any, er
 // agentOfferPageSet changes the fields given and keeps the others.
 func agentOfferPageSet(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	if len(f.set) == 0 {
-		return nil, errors.New("give at least one of --seller-name, --home-url, --accent-color, --domain, --logo, --public-name, --signup-plan, --signups-per-day and --auth-app")
+		return nil, errors.New("give at least one of --seller-name, --home-url, --accent-color, --domain, --logo, --public-name, --signup-plan, --signups-per-day, --auth-app and --show-ratings")
 	}
 	var logo []byte
 	if f.set["logo"] && f.logo != agentOfferNone {
@@ -573,12 +575,12 @@ func agentOfferPageSet(ctx context.Context, c *Client, f *agentOfferFlags) (any,
 
 // agentOfferPublicPage changes the public part of the page the flags name.
 func agentOfferPublicPage(ctx context.Context, c *Client, f *agentOfferFlags, req *api.AgentSellerPageRequest) (bool, error) {
-	if !f.set["public-name"] && !f.set["signup-plan"] && !f.set["signups-per-day"] && !f.set["auth-app"] {
+	if !f.set["public-name"] && !f.set["signup-plan"] && !f.set["signups-per-day"] && !f.set["auth-app"] && !f.set["show-ratings"] {
 		return false, nil
 	}
 	if f.publicName == agentOfferNone {
-		if f.set["signup-plan"] || f.set["signups-per-day"] || f.set["auth-app"] {
-			return false, errors.New("--public-name none stops sign-ups, so it takes no --signup-plan, --signups-per-day or --auth-app")
+		if f.set["signup-plan"] || f.set["signups-per-day"] || f.set["auth-app"] || f.set["show-ratings"] {
+			return false, errors.New("--public-name none stops sign-ups, so it takes no --signup-plan, --signups-per-day, --auth-app or --show-ratings")
 		}
 		req.Public = nil
 		return true, nil
@@ -589,6 +591,9 @@ func agentOfferPublicPage(ctx context.Context, c *Client, f *agentOfferFlags, re
 	}
 	if f.set["public-name"] {
 		public.Slug = strings.TrimSpace(f.publicName)
+	}
+	if f.set["show-ratings"] {
+		public.ShowRatings = f.showRatings
 	}
 	if f.set["signups-per-day"] {
 		public.SignupsPerDay = f.signupsPerDay
@@ -610,6 +615,10 @@ func agentOfferPublicPage(ctx context.Context, c *Client, f *agentOfferFlags, re
 	}
 	req.Public = &public
 	return true, nil
+}
+
+func agentOfferRatings(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.ListAgentRatings(ctx, f.arg)
 }
 
 func agentOfferSignups(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {

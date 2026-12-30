@@ -43785,6 +43785,7 @@ CREATE TABLE public.agent_public_pages (
     signups_per_day integer NOT NULL,
     auth_app text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    show_ratings boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_public_pages_auth_app_check CHECK (((octet_length(auth_app) >= 1) AND (octet_length(auth_app) <= 63))),
     CONSTRAINT agent_public_pages_signups_per_day_check CHECK (((signups_per_day >= 1) AND (signups_per_day <= 1000))),
     CONSTRAINT agent_public_pages_slug_check CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$'::text))
@@ -44711,7 +44712,7 @@ CREATE TABLE public.agent_run_scores (
     CONSTRAINT agent_run_scores_comment_check CHECK ((octet_length(comment) <= 4096)),
     CONSTRAINT agent_run_scores_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),
     CONSTRAINT agent_run_scores_rater_check CHECK ((char_length(rater) <= 128)),
-    CONSTRAINT agent_run_scores_source_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text]))),
+    CONSTRAINT agent_run_scores_source_v2_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text, 'customer'::text]))),
     CONSTRAINT agent_run_scores_value_check CHECK (((value >= (0)::double precision) AND (value <= (1)::double precision)))
 );
 
@@ -110999,6 +111000,13 @@ CREATE INDEX agent_run_scores_account_idx ON public.agent_run_scores USING btree
 --
 
 CREATE INDEX agent_run_scores_comment_idx ON public.agent_run_scores USING btree (updated_at) WHERE (comment <> ''::text);
+
+
+--
+-- Name: agent_run_scores_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_scores_customer_idx ON public.agent_run_scores USING btree (account_id, updated_at) WHERE (source = 'customer'::text);
 
 
 --
