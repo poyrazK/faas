@@ -222,6 +222,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox volume file list", "sandbox-volumes files"},
 	{"sandbox volume file download", "sandbox-volumes download"},
 	{"sandbox volume file upload", "sandbox-volumes upload"},
+	{"sandbox volume file delete", "sandbox-volumes delete-file"},
+	{"sandbox volume file move", "sandbox-volumes move-file"},
+	{"sandbox volume directory create", "sandbox-volumes mkdir"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -608,6 +611,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission task release", "agents missions task release"},
 	{"agent mission task reopen", "agents missions task reopen"},
 	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task accept", "agents missions task accept"},
 	{"agent mission task attach", "agents missions task attach"},
 	{"agent mission task download", "agents missions task download"},
 	{"agent mission task detach", "agents missions task detach"},
@@ -692,6 +696,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
+	{"agent team list", "agents team list"}, // ADR-20261229103500
+	{"agent team run", "agents team run"},
 	{"agent adopt", "agents adopt"},
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
@@ -2051,11 +2057,43 @@ func cliTreeNounCommand(noun string) string {
 	return noun
 }
 
-// cliTreeTopicHidden reports a topic whose noun runs a command hidden for
-// the account (ADR-20261023115741): `realtime --help` is unknown while
-// realtime is. Only run() asks, so the capability read takes no context.
+// cliTreeTopicHidden reports a topic whose commands are hidden for the
+// account (ADR-20261023115741): `realtime --help` is unknown while realtime
+// is. Only run() asks, so the capability read takes no context.
 func cliTreeTopicHidden(topic cliTreeTopic) bool {
-	return capabilityHiddenForRun(cliPathCapability(cliTreeNounCommand(topic.Path[0])), true)
+	return cliTreePathHidden(topic.Path)
+}
+
+// cliTreePathHidden reports whether the tree path names only hidden
+// commands. A path below a noun answers for the command it runs. A noun
+// answers for everything under it: `sandbox` runs `runs` on its own, and
+// holds sessions, templates and jobs of other capabilities, so an account
+// with sessions and without code runs (the Free plan) still gets its help.
+// Judging the noun by `runs` alone answered "unknown command" for
+// `sandbox --help` and `sandbox session create --help` on such an account.
+func cliTreePathHidden(path []string) bool {
+	hidden := func(old string) bool { return capabilityHiddenForRun(cliPathCapability(old), true) }
+	for n := len(path); n > 1; n-- {
+		if old, ok := cliTreeOldPath(strings.Join(path[:n], " ")); ok {
+			return hidden(old)
+		}
+	}
+	// A verb of the noun's own command (`sandbox list` runs `runs list`) has
+	// no table entry: it answers for that verb.
+	if own := append([]string{cliTreeNounCommand(path[0])}, path[1:]...); len(own) > 1 {
+		if depth := oldPathDepth(own); depth > 1 {
+			return hidden(strings.Join(own[:depth], " "))
+		}
+	}
+	if !hidden(cliTreeNounCommand(path[0])) {
+		return false
+	}
+	for _, alias := range cliTreeAliases {
+		if strings.HasPrefix(alias.New, path[0]+" ") && !hidden(alias.Old) {
+			return false
+		}
+	}
+	return true
 }
 
 // cliTreeKeepsPath reports a path of today's under a multi-word identity

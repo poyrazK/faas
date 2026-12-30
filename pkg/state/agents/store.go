@@ -984,6 +984,9 @@ func (s *Store) resolveCheckout(ctx context.Context, tx pgx.Tx, accountID string
 // version declares, and fixes the GitHub installation that writes the run's
 // comments at admission, as for checkouts.
 func (s *Store) resolveDeliveryTargets(ctx context.Context, tx pgx.Tx, a *Admission, v Version) error {
+	if a.MissionTask != nil && a.MissionTask.Team {
+		return nil // the run delivers nothing (GetAgentRunDeliveryPlan)
+	}
 	for _, d := range v.Deliveries {
 		if api.AgentDeliveryNeedsGitHubTarget(d.Type) && a.GitHub == nil {
 			return ErrDeliveryTargetMissing

@@ -332,7 +332,7 @@ func (s *Store) UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([
 	}
 	out := make([]SandboxCapture, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
+		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, NodeID: r.NodeID, StorageKey: r.StorageKey,
 			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID,
 			HasVolume: r.VolumeBackupID != "", DiskOnly: r.DiskOnly, DeltaChainKeys: r.DeltaChainKeys})
 	}
