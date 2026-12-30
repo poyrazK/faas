@@ -1376,6 +1376,7 @@ type AgentRunFanout struct {
 	CreatedAt          pgtype.Timestamptz
 	DecidedAt          pgtype.Timestamptz
 	WorkflowEvent      pgtype.Text
+	ChosenRunID        pgtype.UUID
 }
 
 type AgentRunFanoutMember struct {

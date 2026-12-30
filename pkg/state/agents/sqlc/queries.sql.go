@@ -7314,6 +7314,22 @@ func (q *Queries) CheckSandboxWorkflowStage(ctx context.Context, db DBTX, arg Ch
 	return was_waiting, err
 }
 
+const chooseAgentRunFanoutWinner = `-- name: ChooseAgentRunFanoutWinner :exec
+UPDATE agent_run_fanouts SET chosen_run_id=nullif($1::text::uuid, winner_run_id)
+ WHERE run_id=$2::text::uuid
+`
+
+type ChooseAgentRunFanoutWinnerParams struct {
+	ChosenRunID string
+	RunID       string
+}
+
+// Choosing the winner the fan-out had takes the choice back.
+func (q *Queries) ChooseAgentRunFanoutWinner(ctx context.Context, db DBTX, arg ChooseAgentRunFanoutWinnerParams) error {
+	_, err := db.Exec(ctx, chooseAgentRunFanoutWinner, arg.ChosenRunID, arg.RunID)
+	return err
+}
+
 const claimAgentA2AOutboundPolls = `-- name: ClaimAgentA2AOutboundPolls :many
 WITH due AS (
  SELECT h.id FROM agent_handoffs h WHERE h.a2a_poll_at <= $2::timestamptz AND h.state = 'accepted'
@@ -10700,6 +10716,26 @@ func (q *Queries) CopyAgentCard(ctx context.Context, db DBTX, arg CopyAgentCardP
 	return err
 }
 
+const copyAgentRunOutputs = `-- name: CopyAgentRunOutputs :execrows
+INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_truncated)
+SELECT $1::text::uuid, o.account_id, o.result, o.files, o.log_tail, o.log_truncated
+ FROM agent_run_outputs o WHERE o.run_id=$2::text::uuid
+ON CONFLICT (run_id) DO UPDATE SET result=excluded.result, files=excluded.files, log_tail=excluded.log_tail, log_truncated=excluded.log_truncated
+`
+
+type CopyAgentRunOutputsParams struct {
+	RunID     string
+	FromRunID string
+}
+
+func (q *Queries) CopyAgentRunOutputs(ctx context.Context, db DBTX, arg CopyAgentRunOutputsParams) (int64, error) {
+	result, err := db.Exec(ctx, copyAgentRunOutputs, arg.RunID, arg.FromRunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const copySandboxSessionVolumeAttachments = `-- name: CopySandboxSessionVolumeAttachments :execrows
 INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
 SELECT $1::text::uuid, a.volume_id, a.account_id, 'ro', a.version_id, a.mount_path, a.position
@@ -12704,6 +12740,15 @@ type DeleteAgentRunCheckpointParams struct {
 
 func (q *Queries) DeleteAgentRunCheckpoint(ctx context.Context, db DBTX, arg DeleteAgentRunCheckpointParams) error {
 	_, err := db.Exec(ctx, deleteAgentRunCheckpoint, arg.RunID, arg.Attempt, arg.Step)
+	return err
+}
+
+const deleteAgentRunDeliveries = `-- name: DeleteAgentRunDeliveries :exec
+DELETE FROM agent_deliveries WHERE run_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteAgentRunDeliveries(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, deleteAgentRunDeliveries, runID)
 	return err
 }
 
@@ -14756,7 +14801,7 @@ UPDATE agent_run_checkpoints c SET expires_at=now()
   SELECT k.run_id FROM agent_run_checkpoints k
    WHERE k.account_id=$1::text::uuid AND k.step=0 AND k.expires_at > now()
     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
+      WHERE m.run_id=k.run_id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
 `
 
@@ -14779,7 +14824,7 @@ UPDATE agent_run_workspaces w SET expires_at=now()
    WHERE k.account_id=$1::text::uuid AND k.status='kept' AND k.expires_at > now()
     AND k.conversation_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
+      WHERE m.run_id=k.run_id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
 `
 
@@ -14829,14 +14874,22 @@ func (q *Queries) ExpireFanoutCheckpoints(ctx context.Context, db DBTX, fanoutRu
 }
 
 const expireFanoutWorkspaces = `-- name: ExpireFanoutWorkspaces :exec
-UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
- WHERE m.fanout_run_id=$1::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now()
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND r.state='succeeded' AND $1::boolean
+    THEN least(w.expires_at, now()+make_interval(hours=>$2::integer)) ELSE now() END
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id JOIN agent_runs r ON r.id=m.run_id
+ WHERE m.fanout_run_id=$3::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now()
 `
 
-// A decided fan-out needs only the winner's files.
-func (q *Queries) ExpireFanoutWorkspaces(ctx context.Context, db DBTX, fanoutRunID string) error {
-	_, err := db.Exec(ctx, expireFanoutWorkspaces, fanoutRunID)
+type ExpireFanoutWorkspacesParams struct {
+	Choosable   bool
+	LoserHours  int32
+	FanoutRunID string
+}
+
+// A decided fan-out needs only the winner's files, and for a while those of the
+// candidates a person may still choose.
+func (q *Queries) ExpireFanoutWorkspaces(ctx context.Context, db DBTX, arg ExpireFanoutWorkspacesParams) error {
+	_, err := db.Exec(ctx, expireFanoutWorkspaces, arg.Choosable, arg.LoserHours, arg.FanoutRunID)
 	return err
 }
 
@@ -17972,7 +18025,7 @@ func (q *Queries) GetAgentRunEventsDropped(ctx context.Context, db DBTX, arg Get
 
 const getAgentRunFanout = `-- name: GetAgentRunFanout :one
 SELECT spec, coalesce(winner_run_id::text, '')::text AS winner_run_id, coalesce(picked_by, '')::text AS picked_by,
-  coalesce(reason, '')::text AS reason
+  coalesce(reason, '')::text AS reason, coalesce(chosen_run_id::text, '')::text AS chosen_run_id
  FROM agent_run_fanouts WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -17986,6 +18039,7 @@ type GetAgentRunFanoutRow struct {
 	WinnerRunID string
 	PickedBy    string
 	Reason      string
+	ChosenRunID string
 }
 
 func (q *Queries) GetAgentRunFanout(ctx context.Context, db DBTX, arg GetAgentRunFanoutParams) (GetAgentRunFanoutRow, error) {
@@ -17996,6 +18050,7 @@ func (q *Queries) GetAgentRunFanout(ctx context.Context, db DBTX, arg GetAgentRu
 		&i.WinnerRunID,
 		&i.PickedBy,
 		&i.Reason,
+		&i.ChosenRunID,
 	)
 	return i, err
 }
@@ -25648,6 +25703,32 @@ func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAg
 	return conversation_id, err
 }
 
+const keepChosenFanoutWorkspace = `-- name: KeepChosenFanoutWorkspace :exec
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN w.run_id=$1::text::uuid
+    THEN greatest(w.expires_at, w.created_at+make_interval(days=>$2::integer))
+    ELSE least(w.expires_at, now()+make_interval(hours=>$3::integer)) END
+ FROM agent_run_fanout_members m
+ WHERE m.fanout_run_id=$4::text::uuid AND m.role='candidate' AND w.run_id=m.run_id AND w.status='kept' AND w.expires_at > now()
+`
+
+type KeepChosenFanoutWorkspaceParams struct {
+	ChosenRunID   string
+	RetentionDays int32
+	LoserHours    int32
+	FanoutRunID   string
+}
+
+// Files that expired stay expired: they may be deleted already.
+func (q *Queries) KeepChosenFanoutWorkspace(ctx context.Context, db DBTX, arg KeepChosenFanoutWorkspaceParams) error {
+	_, err := db.Exec(ctx, keepChosenFanoutWorkspace,
+		arg.ChosenRunID,
+		arg.RetentionDays,
+		arg.LoserHours,
+		arg.FanoutRunID,
+	)
+	return err
+}
+
 const keepSandboxDesktopRunFilesInFolder = `-- name: KeepSandboxDesktopRunFilesInFolder :exec
 UPDATE sandbox_desktop_runs SET files_mode = 'folder', updated_at = now()
  WHERE id = $1::text::uuid AND files_mode = 'downloads'
@@ -25669,7 +25750,7 @@ SELECT r.id::text AS id
  AND lower(r.github_repository)=lower($5::text) AND r.github_number=$6::bigint
  AND r.checkout_commit=$7::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-   WHERE m.run_id=r.id AND f.winner_run_id IS DISTINCT FROM r.id)
+   WHERE m.run_id=r.id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
 `
 
