@@ -39,7 +39,7 @@ export type VolumeInfo = {
 };
 
 export type VolumeCreateOpts = ConnectionOpts & {
-  /** Size in GB within the plan's SandboxVolumeMaxGB. */
+  /** Size in GB within the plan's SandboxNamedVolumeMaxGB. */
   sizeGb?: number;
   metadata?: Record<string, string>;
   /** Copy a stored version of another volume. */
