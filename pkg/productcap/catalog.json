@@ -2865,6 +2865,7 @@
         "projects environments history",
         "projects environments preview",
         "projects environments promote",
+        "projects environments resume",
         "projects environments rollback",
         "projects environments status"
       ]
