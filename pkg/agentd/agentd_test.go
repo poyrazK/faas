@@ -278,6 +278,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
 		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
 		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
+		// ADR-20261230130000: a connector ticket may be an agent run's.
+		"20261230134217300_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.

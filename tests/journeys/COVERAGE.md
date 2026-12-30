@@ -85,6 +85,12 @@ Caller tools and tool rules (ADR-20261227160000 §2, ADR-20261228090000) have
 `unreadable_argument_asks`. Not covered: the `agent_run.tool_call_requested` webhook;
 concurrent calls at a limit, which `TestPostgresAgentToolLimits` covers.
 
+Private access (ADR-20261230130000) has `TestAgentPrivateAccess` (full tier; no model;
+skips while `faas_agent_private_access` is off): `app_decides_first`,
+`run_reads_and_changes`, `read_only_refuses_a_change`, `outside_content_leaves_reads` and
+`app_takes_it_back`. Not covered: connectors, a second environment, an open connection
+that ends.
+
 Learning from runs has `TestAgentFailureInsights` (`failed_runs_are_one_group` uses no
 model; `explained`, `tested_prompt` and `applied_prompt_fixes_new_runs` need
 `GREGALE_E2E_MODEL_INTEGRATION` and spend at most $1) and `TestAgentRunMemory` (also

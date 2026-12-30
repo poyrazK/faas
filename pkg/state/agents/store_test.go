@@ -273,6 +273,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261226073706: connectors to a customer's network.
 		"20261228030022200_sandbox_connectors.sql",
+		// ADR-20261230130000: a connector ticket may be an agent run's.
+		"20261230134217300_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).

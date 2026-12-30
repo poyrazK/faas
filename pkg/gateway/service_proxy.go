@@ -167,6 +167,9 @@ type ServiceCaller struct {
 	// SandboxTenantID is that session's platform tenant, empty for the
 	// account's own.
 	SandboxTenantID string
+	// AgentRunID and AgentName are the hosted agent run that called; AppID is
+	// then empty (ADR-20261230130000). Never guest headers.
+	AgentRunID, AgentName string
 	// Reliability is a caller-owned override for this declared dependency.
 	Reliability *api.ServiceReliabilityPolicy
 }
@@ -2197,7 +2200,7 @@ func applyServiceEndpointIdentity(request *http.Request, target ServiceTarget, e
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {
 		identity.PlatformTenantID = inherited.CustomerID
 	}
-	if caller.SandboxID != "" {
+	if caller.SandboxID != "" || caller.AgentRunID != "" {
 		// A session's tenant is its row's, whatever its request inherited
 		// (ADR-20261225075804 §2).
 		identity.PlatformTenantID = caller.SandboxTenantID

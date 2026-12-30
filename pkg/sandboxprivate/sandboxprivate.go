@@ -1,5 +1,6 @@
 // Package sandboxprivate is the wire between vmmd and gatewayd-internal for
-// a sandbox session's private connections (ADR-20261223130000 §2). vmmd
+// the private connections of a sandbox session (ADR-20261223130000 §2) or a
+// hosted agent run (ADR-20261230130000 §2). vmmd
 // dials the socket once per connection, writes a Header it attests, and then
 // relays the guest's bytes. The gateway accepts only root on the socket and
 // decides what the session may reach.
@@ -28,17 +29,22 @@ const MaxHeaderBytes = 1024
 // Header is who opened a connection, from the VM's lease, and what the guest
 // dialled.
 type Header struct {
-	SandboxID string `json:"sandbox_id"`
-	AccountID string `json:"account_id"`
-	NodeID    string `json:"node_id"`
-	Instance  string `json:"instance"`
+	// SandboxID is the session, or AgentRunID the run; never both.
+	SandboxID  string `json:"sandbox_id,omitempty"`
+	AgentRunID string `json:"agent_run_id,omitempty"`
+	AccountID  string `json:"account_id"`
+	NodeID     string `json:"node_id"`
+	Instance   string `json:"instance"`
 	// Name and Port are the guest's.
 	Name string `json:"name"`
 	Port int    `json:"port"`
 }
 
 func (h Header) validate() error {
-	for _, id := range []string{h.SandboxID, h.AccountID} {
+	if (h.SandboxID == "") == (h.AgentRunID == "") {
+		return errors.New("sandbox private header: missing identity")
+	}
+	for _, id := range []string{h.SandboxID + h.AgentRunID, h.AccountID} {
 		if _, err := uuid.Parse(id); err != nil {
 			return errors.New("sandbox private header: missing identity")
 		}

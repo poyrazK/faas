@@ -36,6 +36,7 @@ func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabil
 		out.Tools = append(out.Tools, tool)
 	}
 	out.CallerTools = callerTools(policy, allow)
+	out.Private = policy.Private.ReadsOnly()
 	toolRules(&out, allow)
 	return &out
 }

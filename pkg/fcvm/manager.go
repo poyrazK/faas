@@ -510,6 +510,9 @@ type Instance struct {
 	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
+	// privateDials limits the run's new private connections
+	// (ADR-20261230130000 §2), made at the first. Guarded by Manager.mu.
+	privateDials *rate.Limiter
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
 	// The lease and grant list are host-only broker inputs and must never be
 	// serialized into guest-visible state.

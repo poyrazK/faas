@@ -72,12 +72,13 @@ type ProjectEnvironmentWorkloadSettings struct {
 // WorkloadSettingsFromApp materializes effective values so future source edits
 // cannot change the configuration of a cloned environment.
 //
-// SandboxCallerEnvironments, TenantSandboxCallerEnvironments and
-// SandboxTargetEnvironments stay on App: they name the environments that take
-// or make sandbox calls, so each is one list for the whole app.
+// SandboxCallerEnvironments, TenantSandboxCallerEnvironments,
+// AgentCallerEnvironments and SandboxTargetEnvironments stay on App: they name
+// the environments that take or make sandbox and agent calls, so each is one list for the whole app.
 func WorkloadSettingsFromApp(app App) (ProjectEnvironmentWorkloadSettings, error) {
 	app.Manifest.SandboxCallerEnvironments = nil
 	app.Manifest.TenantSandboxCallerEnvironments = nil
+	app.Manifest.AgentCallerEnvironments = nil
 	app.Manifest.SandboxTargetEnvironments = nil
 	return cloneWorkloadSettings(ProjectEnvironmentWorkloadSettings{
 		Visibility:              app.Visibility,
@@ -162,6 +163,7 @@ func (settings ProjectEnvironmentWorkloadSettings) ApplyTo(app App) (App, error)
 	app.StartCommand = copy.StartCommand
 	copy.Manifest.SandboxCallerEnvironments = app.Manifest.SandboxCallerEnvironments
 	copy.Manifest.TenantSandboxCallerEnvironments = app.Manifest.TenantSandboxCallerEnvironments
+	copy.Manifest.AgentCallerEnvironments = app.Manifest.AgentCallerEnvironments
 	copy.Manifest.SandboxTargetEnvironments = app.Manifest.SandboxTargetEnvironments
 	app.Manifest = copy.Manifest
 	app.ScalingPolicy = copy.ScalingPolicy

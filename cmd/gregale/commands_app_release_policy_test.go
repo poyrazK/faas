@@ -33,6 +33,9 @@ func TestCmdAppReleaseFlagsPatch(t *testing.T) {
 		{"tenant sandbox callers", []string{"--tenant-sandbox-callers", "staging"}, func(r api.UpdateAppRequest) bool {
 			return r.SandboxCallerEnvironments == nil && r.TenantSandboxCallerEnvironments != nil && slices.Equal(*r.TenantSandboxCallerEnvironments, []string{"staging"})
 		}},
+		{"agent callers", []string{"--agent-callers", "production"}, func(r api.UpdateAppRequest) bool {
+			return r.SandboxCallerEnvironments == nil && r.AgentCallerEnvironments != nil && slices.Equal(*r.AgentCallerEnvironments, []string{"production"})
+		}},
 		{"sandbox targets", []string{"--sandbox-targets", "none"}, func(r api.UpdateAppRequest) bool {
 			return r.SandboxTargetEnvironments != nil && len(*r.SandboxTargetEnvironments) == 0
 		}},

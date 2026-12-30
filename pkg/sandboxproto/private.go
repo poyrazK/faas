@@ -78,6 +78,12 @@ func ParsePrivateName(name string) (PrivateName, error) {
 	return PrivateName{App: labels[0], Environment: labels[1]}, nil
 }
 
+// ValidPrivateHosts checks the names a hosted agent run resolves
+// (ADR-20261230130000 §2): apps and connectors' services, no group.
+func ValidPrivateHosts(names []string) bool {
+	return validPrivateDomains(names) && !slices.Contains(names, api.SandboxPrivateGroupWildcard)
+}
+
 // validPrivateDomains checks private_start's names: each a private name, or
 // the group's wildcard.
 func validPrivateDomains(names []string) bool {

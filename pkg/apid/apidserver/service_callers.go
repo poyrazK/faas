@@ -70,15 +70,16 @@ func serviceCallScopesForPatch(raw json.RawMessage) (*api.ServiceCallerScopes, b
 }
 
 // sandboxEnvironments are an app's lists of the environments that take part in
-// private sandbox calls, as a create or PATCH sent them. A nil one was left
+// private calls of sandboxes and hosted agents, as a create or PATCH sent them. A nil one was left
 // out (ADR-20261223130000 §1, ADR-20261225075804).
-type sandboxEnvironments struct{ callers, tenantCallers, targets *[]string }
+type sandboxEnvironments struct{ callers, tenantCallers, targets, agentCallers *[]string }
 
 func (l sandboxEnvironments) fields() []sandboxEnvironmentsField {
 	return []sandboxEnvironmentsField{
 		{"sandbox_caller_environments", l.callers, func(m *state.AppManifest) *[]string { return &m.SandboxCallerEnvironments }},
 		{"tenant_sandbox_caller_environments", l.tenantCallers, func(m *state.AppManifest) *[]string { return &m.TenantSandboxCallerEnvironments }},
 		{"sandbox_target_environments", l.targets, func(m *state.AppManifest) *[]string { return &m.SandboxTargetEnvironments }},
+		{"agent_caller_environments", l.agentCallers, func(m *state.AppManifest) *[]string { return &m.AgentCallerEnvironments }},
 	}
 }
 
@@ -89,7 +90,7 @@ type sandboxEnvironmentsField struct {
 }
 
 func (l sandboxEnvironments) set() bool {
-	return l.callers != nil || l.tenantCallers != nil || l.targets != nil
+	return l.callers != nil || l.tenantCallers != nil || l.targets != nil || l.agentCallers != nil
 }
 
 // normalized checks the lists that were sent and returns them as the scopes

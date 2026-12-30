@@ -228,9 +228,9 @@ func testEnvironmentWorkloadSettings(t *testing.T, store workloadSpecTestStore) 
 // list on the app: settings of an environment neither carry nor change it.
 func TestWorkloadSettingsLeaveSandboxCallersOnTheApp(t *testing.T) {
 	source := state.App{Manifest: state.AppManifest{RequestTimeoutS: 17, SandboxCallerEnvironments: []string{"staging"},
-		TenantSandboxCallerEnvironments: []string{"staging"}, SandboxTargetEnvironments: []string{"staging"}}}
+		TenantSandboxCallerEnvironments: []string{"staging"}, SandboxTargetEnvironments: []string{"staging"}, AgentCallerEnvironments: []string{"staging"}}}
 	settings, err := state.WorkloadSettingsFromApp(source)
-	if err != nil || settings.Manifest.SandboxCallerEnvironments != nil ||
+	if err != nil || settings.Manifest.SandboxCallerEnvironments != nil || settings.Manifest.AgentCallerEnvironments != nil ||
 		settings.Manifest.TenantSandboxCallerEnvironments != nil || settings.Manifest.SandboxTargetEnvironments != nil || settings.Manifest.RequestTimeoutS != 17 {
 		t.Fatalf("settings carry %v, timeout %d, %v", settings.Manifest.SandboxCallerEnvironments, settings.Manifest.RequestTimeoutS, err)
 	}

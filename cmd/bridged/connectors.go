@@ -36,7 +36,7 @@ func (s connectorStore) ConnectorByToken(ctx context.Context, digest []byte) (sa
 
 func (s connectorStore) DialByTicket(ctx context.Context, digest []byte) (sandboxconnector.Dial, error) {
 	d, err := s.store.SandboxConnectorDialByTicket(ctx, digest)
-	return sandboxconnector.Dial{ConnectorID: d.ConnectorID, AccountID: d.AccountID, SandboxID: d.SandboxID, Service: d.Service,
+	return sandboxconnector.Dial{ConnectorID: d.ConnectorID, AccountID: d.AccountID, SandboxID: d.SandboxID, AgentRunID: d.AgentRunID, Service: d.Service,
 		ExpiresAt: d.ExpiresAt}, unauthorized(err)
 }
 

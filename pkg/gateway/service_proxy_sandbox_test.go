@@ -84,6 +84,30 @@ func TestServeSandboxCallStopsForEitherAccount(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §3 — an app sees which run and agent called; the run
+// itself, a session and another app cannot set the headers.
+func TestAgentRunCallerHeaders(t *testing.T) {
+	forged := func() http.Header {
+		return http.Header{api.AgentRunCallerHeader: {"forged"}, api.AgentCallerHeader: {"forged"}, api.SandboxCallerHeader: {"forged"}}
+	}
+	h := forged()
+	ctx := attachSandboxCaller(context.Background(), h, ServiceCaller{AgentRunID: "run-1", AgentName: "triage"})
+	if h.Get(api.AgentRunCallerHeader) != "run-1" || h.Get(api.AgentCallerHeader) != "triage" || h.Get(api.SandboxCallerHeader) != "" ||
+		!guestReceivesFaasHeader(ctx, api.AgentRunCallerHeader) || !guestReceivesFaasHeader(ctx, api.AgentCallerHeader) {
+		t.Errorf("a run's call carried %v", h)
+	}
+	for name, caller := range map[string]ServiceCaller{"a session": {SandboxID: "sbx"}, "an app": {AppID: "app-web"}} {
+		h := forged()
+		attachSandboxCaller(context.Background(), h, caller)
+		if h.Get(api.AgentRunCallerHeader)+h.Get(api.AgentCallerHeader) != "" {
+			t.Errorf("%s carried %v", name, h)
+		}
+	}
+	if guestReceivesFaasHeader(context.Background(), api.AgentRunCallerHeader) || guestReceivesFaasHeader(context.Background(), api.AgentCallerHeader) {
+		t.Error("a client-sent header reached the guest")
+	}
+}
+
 // An app or a client cannot claim to be a sandbox session.
 func TestSandboxCallerHeaderFromAnyoneElseIsDropped(t *testing.T) {
 	if guestReceivesFaasHeader(context.Background(), api.SandboxCallerHeader) {

@@ -29,14 +29,29 @@ func TestHeaderRoundTripLeavesTheBody(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §2
+func TestHeaderOfAnAgentRun(t *testing.T) {
+	want := header()
+	want.SandboxID, want.AgentRunID = "", want.SandboxID
+	var b bytes.Buffer
+	if err := sandboxprivate.WriteHeader(&b, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sandboxprivate.ReadHeader(&b); err != nil || got != want {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
 func TestHeaderRefusesAnIncompleteCaller(t *testing.T) {
 	for name, change := range map[string]func(*sandboxprivate.Header){
-		"session":  func(h *sandboxprivate.Header) { h.SandboxID = "" },
-		"account":  func(h *sandboxprivate.Header) { h.AccountID = "x" },
-		"node":     func(h *sandboxprivate.Header) { h.NodeID = "" },
-		"instance": func(h *sandboxprivate.Header) { h.Instance = "" },
-		"name":     func(h *sandboxprivate.Header) { h.Name = "example.com" },
-		"port":     func(h *sandboxprivate.Header) { h.Port = 0 },
+		"session":         func(h *sandboxprivate.Header) { h.SandboxID = "" },
+		"session and run": func(h *sandboxprivate.Header) { h.AgentRunID = h.SandboxID },
+		"run":             func(h *sandboxprivate.Header) { h.SandboxID, h.AgentRunID = "", "x" },
+		"account":         func(h *sandboxprivate.Header) { h.AccountID = "x" },
+		"node":            func(h *sandboxprivate.Header) { h.NodeID = "" },
+		"instance":        func(h *sandboxprivate.Header) { h.Instance = "" },
+		"name":            func(h *sandboxprivate.Header) { h.Name = "example.com" },
+		"port":            func(h *sandboxprivate.Header) { h.Port = 0 },
 	} {
 		h := header()
 		change(&h)

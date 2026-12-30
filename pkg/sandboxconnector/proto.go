@@ -42,6 +42,8 @@ const (
 	// is dialled and by which session.
 	serviceHeader = "X-Gregale-Connector-Service"
 	sandboxHeader = "X-Gregale-Connector-Sandbox"
+	// agentRunHeader is there instead for a hosted agent run.
+	agentRunHeader = "X-Gregale-Connector-Agent-Run"
 
 	tunnelProtocol = "gregale-sandbox-connector-v1"
 	dialProtocol   = "gregale-sandbox-connector-dial-v1"
