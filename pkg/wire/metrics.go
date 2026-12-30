@@ -351,6 +351,9 @@ type OpsMetrics struct {
 	// absent when no template shape is configured.
 	executionRestorePath   *prometheus.HistogramVec
 	executionTemplateReady *prometheus.GaugeVec
+	// executionNetworkedTemplateReady is the same for templates of Runs that
+	// name hosts, which plain Runs cannot use.
+	executionNetworkedTemplateReady *prometheus.GaugeVec
 	// Managed exclusive operations use only closed source/outcome labels;
 	// no account, tenant, policy, key, or operation ID is exported.
 	exclusiveOperationAdmissions *prometheus.CounterVec
@@ -2708,6 +2711,10 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		Name: prefix + "_execution_template_ready",
 		Help: "1 when this node's last template tick left a ready code-run template for the runtime, else 0. Only configured template runtimes export a series.",
 	}, []string{"runtime"})
+	executionNetworkedTemplateReady := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: prefix + "_execution_networked_template_ready",
+		Help: "1 when this node's last template tick left a ready networked code-run template for the runtime, else 0. Runs that name hosts start from these. Only configured networked template runtimes export a series.",
+	}, []string{"runtime"})
 	executionRuntimes := []string{"node22", "node24", "python312", "python313", "unknown"}
 	executionStatuses := []string{"succeeded", "failed", "timed_out", "out_of_memory", "cancelled", "unknown"}
 	executionPhases := []string{"restore", "execute", "teardown", "finalize"}
@@ -4121,7 +4128,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		queue.bindingBlockedLanes, queue.bindingBlockedAgeSeconds,
 		delayedTasks.dispatchTotal, delayedTasks.scheduleLagSeconds,
 		cronDelivery.deliveryTotal, cronDelivery.scheduleLagSeconds,
-		ops, dur, watchdogKills, warmSnapshotErrors, warmPoolSize, warmPoolResumeTotal, frozenFreezeTotal, frozenThawTotal, frozenFastPathSkipped, frozenThawTickets, ownerCacheTotal, frozenParksTotal, frozenCompressTotal, frozenInstances, warmupErrors, livenessRestarts, workloadOOMKills, serviceReplicaStatus, serviceRolloutHandoffPhaseDuration, daemonRestartCount, daemonBuildInfo, daemonUptimeSeconds, daemonReady, daemonReadyReason, faasDeployVersion, bridgeFramingTotal, guestInitDuration, wakeSnapshotTier, wakeColdReason, executionActive, executionTotal, executionPhaseDuration, executionFailures, executionOutputBytes, executionSweeps, executionQueueDepth, executionQueueOldestWait, executionWorkers, executionRestorePath, executionTemplateReady, wakeFailure, wakeLatency, guestTailSeconds, guestTailFailedTotal, tailCapReached, evictedPriority, evictionFiredTotal, eventsWriteFail, auditWriteFail, cveCheckTotal, cvesOpenTotal,
+		ops, dur, watchdogKills, warmSnapshotErrors, warmPoolSize, warmPoolResumeTotal, frozenFreezeTotal, frozenThawTotal, frozenFastPathSkipped, frozenThawTickets, ownerCacheTotal, frozenParksTotal, frozenCompressTotal, frozenInstances, warmupErrors, livenessRestarts, workloadOOMKills, serviceReplicaStatus, serviceRolloutHandoffPhaseDuration, daemonRestartCount, daemonBuildInfo, daemonUptimeSeconds, daemonReady, daemonReadyReason, faasDeployVersion, bridgeFramingTotal, guestInitDuration, wakeSnapshotTier, wakeColdReason, executionActive, executionTotal, executionPhaseDuration, executionFailures, executionOutputBytes, executionSweeps, executionQueueDepth, executionQueueOldestWait, executionWorkers, executionRestorePath, executionTemplateReady, executionNetworkedTemplateReady, wakeFailure, wakeLatency, guestTailSeconds, guestTailFailedTotal, tailCapReached, evictedPriority, evictionFiredTotal, eventsWriteFail, auditWriteFail, cveCheckTotal, cvesOpenTotal,
 		writeRedirectTotal, writeRedirectLatency,
 		auditWriteDur, cronFireNowDispatchDur, accountOrgMismatch, requestFailures, requestTotal, stripePushDur, paddlePushDur, polarPushDur,
 		buildDur, buildQueueWait, buildCacheOutcome, builderWarmRestoreTotal,
@@ -5184,6 +5191,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		executionWorkers:                   schedd,
 		executionRestorePath:               schedd,
 		executionTemplateReady:             schedd,
+		executionNetworkedTemplateReady:    schedd,
 		wakeRPCDuration:                    schedd,
 		serviceRolloutHandoffPhaseDuration: schedd,
 		workerRecovery.apps:                schedd,
@@ -5728,6 +5736,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		executionWorkers:                           executionWorkers,
 		executionRestorePath:                       executionRestorePath,
 		executionTemplateReady:                     executionTemplateReady,
+		executionNetworkedTemplateReady:            executionNetworkedTemplateReady,
 		exclusiveOperationAdmissions:               exclusiveOperationAdmissions,
 		exclusiveOperationDispatches:               exclusiveOperationDispatches,
 		exclusiveOperationRenewals:                 exclusiveOperationRenewals,
@@ -11506,12 +11515,28 @@ func (m *OpsMetrics) ObserveExecutionRestore(runtime, path string, duration time
 // SetExecutionTemplateReady reports whether this node holds a ready code-run
 // template for runtime after the latest capture tick.
 func (m *OpsMetrics) SetExecutionTemplateReady(runtime string, ready bool) {
-	if m == nil || m.executionTemplateReady == nil {
+	if m == nil {
+		return
+	}
+	setExecutionTemplateGauge(m.executionTemplateReady, runtime, ready)
+}
+
+// SetExecutionNetworkedTemplateReady is SetExecutionTemplateReady for the
+// templates of Runs that name hosts.
+func (m *OpsMetrics) SetExecutionNetworkedTemplateReady(runtime string, ready bool) {
+	if m == nil {
+		return
+	}
+	setExecutionTemplateGauge(m.executionNetworkedTemplateReady, runtime, ready)
+}
+
+func setExecutionTemplateGauge(gauge *prometheus.GaugeVec, runtime string, ready bool) {
+	if gauge == nil {
 		return
 	}
 	value := 0.0
 	if ready {
 		value = 1
 	}
-	m.executionTemplateReady.WithLabelValues(normalizeExecutionRuntimeLabel(runtime)).Set(value)
+	gauge.WithLabelValues(normalizeExecutionRuntimeLabel(runtime)).Set(value)
 }

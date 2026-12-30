@@ -22,7 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const marketUsage = "usage: gregale market <search|get|enable|disable|call|calls|usage|publisher|publish|unpublish|listings|earnings|refund>"
+const marketUsage = "usage: gregale market <search|get|enable|disable|call|calls|usage|publisher|publish|unpublish|listings|earnings|profit|refund>"
 
 // marketCommand is one parsed `gregale market` invocation.
 type marketCommand struct {
@@ -56,6 +56,7 @@ var marketVerbs = map[string]marketVerb{
 	"unpublish": {1, "gregale market unpublish SERVICE", marketUnpublish},
 	"listings":  {0, "gregale market listings", marketListings},
 	"earnings":  {0, "gregale market earnings [--month YYYY-MM]", marketEarnings},
+	"profit":    {0, "gregale market profit [--month YYYY-MM]", marketProfit},
 	"refund":    {1, "gregale market refund CALL_ID --reason TEXT", marketRefund},
 }
 
@@ -531,6 +532,49 @@ func marketEarnings(ctx context.Context, c marketCommand) error {
 	}
 	return marketOut(e, "", []string{"MONTH", "EARNED", "GREGALE FEE", "CHARGES", "REFUNDS"},
 		[]string{e.Month, formatMillicentsUSD(e.EarnedMillicents), formatMillicentsUSD(e.FeesMillicents), fmt.Sprint(e.Charges), fmt.Sprint(e.Refunds)})
+}
+
+// marketProfit shows what each service earned and cost, and what one sold
+// unit cost next to its price.
+func marketProfit(ctx context.Context, c marketCommand) error {
+	p, err := c.client.GetMarketProfit(ctx, c.flags.month)
+	if err != nil {
+		return err
+	}
+	rows := [][]string{{"SERVICE", "CALLS", "FAILED", "SOLD", "SALES", "FEE", "GREGALE", "AI", "FAILED COST", "PROFIT", "PRICE", "COST EACH"}}
+	var unmetered int64
+	shared, unknown := false, false
+	for _, s := range p.Services {
+		unmetered += s.Unmetered
+		gregale, ai, failed, profit, each := "-", "-", "-", "-", "-"
+		if s.Costs != nil && s.ProfitMillicents != nil {
+			gregale, ai, failed = formatMillicentsUSD(s.Costs.GregaleMillicents), formatMillicentsUSD(s.Costs.AIMillicents), formatMillicentsUSD(s.Costs.FailedMillicents)
+			profit = formatMillicentsUSD(*s.ProfitMillicents)
+			shared = shared || s.Costs.AIBasis == api.MarketAIShared
+		} else {
+			unknown = true
+		}
+		if s.CostEachMillicents != nil {
+			each = formatMillicentsUSD(*s.CostEachMillicents)
+		}
+		rows = append(rows, []string{s.Name, fmt.Sprint(s.Calls), fmt.Sprint(s.Failed), fmt.Sprint(s.Sold), formatMillicentsUSD(s.SalesMillicents),
+			formatMillicentsUSD(s.FeesMillicents), gregale, ai, failed, profit, marketPrice(s.Price), each})
+	}
+	if err := marketOut(p, "You sell nothing yet. Publish a service with `gregale market publish`.", rows...); err != nil || jsonOutput || len(p.Services) == 0 {
+		return err
+	}
+	notes := []string{"Costs are estimates: each service's part of its app's cost, by how long its calls ran."}
+	if shared {
+		notes = append(notes, "AI is split the same way. Send X-Gregale-AI-Tags: "+api.MarketAITagKey+"=SERVICE with model calls to count it exactly.")
+	}
+	if unmetered > 0 {
+		notes = append(notes, fmt.Sprintf("%d successful calls reported no units, so they were free.", unmetered))
+	}
+	if unknown {
+		notes = append(notes, "A dash means the cost is not known.")
+	}
+	_, err = fmt.Fprintln(osStdout, strings.Join(notes, "\n"))
+	return err
 }
 
 func marketRefund(ctx context.Context, c marketCommand) error {

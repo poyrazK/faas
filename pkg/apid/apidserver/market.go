@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -40,10 +41,34 @@ func (s *server) configureMarket(pool *pgxpool.Pool) {
 		Try:            s.tryMarketExample,
 		StartJob:       s.startMarketJob,
 		WaitJob:        s.waitMarketJob,
+		AppCosts:       s.marketAppCosts,
 	}
 	if s.agentAPI != nil {
 		s.agentAPI.Market, s.agentAPI.MarketBuyer = s.market, s.marketBuyer
 	}
+}
+
+// marketAppCosts prices the publisher's apps as Customer 360 does: from the
+// account's cost report, with the plan fee shared by compute.
+func (s *server) marketAppCosts(ctx context.Context, acct state.Account, apps []string, start, end time.Time) (map[string]market.AppCost, error) {
+	store, ok := s.store.(state.Customer360Store)
+	if !ok {
+		return nil, errors.New("this store has no app traffic")
+	}
+	traffic, err := store.Customer360AppTraffic(ctx, acct.ID, apps, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("read app traffic: %w", err)
+	}
+	costs, err := customersHost{s}.AppCosts(ctx, acct, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("read app costs: %w", err)
+	}
+	out := make(map[string]market.AppCost, len(apps))
+	for _, app := range apps {
+		out[app] = market.AppCost{Millicents: costs.Millicents[app], PlanFeeMillicents: costs.PlanFeeMillicents[app],
+			Busy: time.Duration(traffic[app].RequestTimeMS) * time.Millisecond}
+	}
+	return out, nil
 }
 
 // marketBuyer is who an app's hosted agents call services for: the
