@@ -612,6 +612,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission task release", "agents missions task release"},
 	{"agent mission task reopen", "agents missions task reopen"},
 	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task accept", "agents missions task accept"},
 	{"agent mission task attach", "agents missions task attach"},
 	{"agent mission task download", "agents missions task download"},
 	{"agent mission task detach", "agents missions task detach"},
@@ -696,6 +697,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
+	{"agent team list", "agents team list"}, // ADR-20261229103500
+	{"agent team run", "agents team run"},
 	{"agent adopt", "agents adopt"},
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},

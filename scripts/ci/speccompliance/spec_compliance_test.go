@@ -827,6 +827,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/apps/{slug}/web-agent/site":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
 	"GET /v1/apps/{slug}/web-agent/site/pages":                            true, // ADR-20261223163000 slice 11, internal capability web-agents
 	"POST /v1/apps/{slug}/web-agent/update":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/agent-teams":                                     true, // ADR-20261229103500, dark behind agent_teams
+	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                    true, // ADR-20261229103500, dark behind agent_teams
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace
