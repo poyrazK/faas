@@ -19,6 +19,8 @@ import (
 )
 
 type missionWorkerStore interface {
+	MissionOwner(ctx context.Context, id string) (accountID, orgID string, err error)
+	MissionParticipants(ctx context.Context, a agentstore.MissionActor, id string) ([]agentstore.MissionParticipant, error)
 	AddMissionWorker(ctx context.Context, a agentstore.MissionActor, id string, in agentstore.MissionWorkerAdd, now time.Time) (agentstore.MissionParticipant, error)
 	DueMissionWorkers(ctx context.Context, now time.Time) ([]agentstore.MissionWorker, error)
 	PauseMissionWorker(ctx context.Context, workerID string, until time.Time, reason string) error
@@ -163,9 +165,9 @@ func (h *Handler) startTaskRun(ctx context.Context, acct state.Account, w agents
 	if err != nil {
 		return err
 	}
-	a := agentstore.Admission{AccountID: acct.ID, Agent: w.Agent, Trigger: "api", DedupeKey: fmt.Sprintf("mission-task-%s-%d-%d", t.MissionID, t.Task.Number, t.Claim),
+	a := agentstore.Admission{AccountID: acct.ID, Agent: w.Agent, Version: w.Version, Trigger: "api", DedupeKey: fmt.Sprintf("mission-task-%s-%d-%d", t.MissionID, t.Task.Number, t.Claim),
 		Inputs: inputs, InputUntrusted: t.Untrusted, Limits: agentstore.PlanLimits(acct.Plan),
-		MissionTask: &agentstore.MissionTaskLink{MissionID: t.MissionID, Task: t.Task.Number, Claim: t.Claim, BudgetMillicents: t.BudgetMillicents}}
+		MissionTask: &agentstore.MissionTaskLink{MissionID: t.MissionID, Task: t.Task.Number, Claim: t.Claim, BudgetMillicents: t.BudgetMillicents, Team: t.Team != nil}}
 	// An answered question goes on in the files of the run that asked it,
 	// unless the task got files that run did not have.
 	var run agentstore.Run
@@ -237,6 +239,13 @@ type taskPrompt struct {
 	Attempt      int                 `json:"attempt"`
 	Needs        []taskPromptNeed    `json:"needed_tasks,omitempty"`
 	Thread       []taskPromptMessage `json:"thread,omitempty"`
+	// The rest is set on a team's tasks (ADR-20261229103500 §5).
+	Team *taskPromptTeam `json:"team,omitempty"`
+	Plan *taskPromptPlan `json:"plan,omitempty"`
+	// Checks is the task this one checks, and Approve what an approving
+	// result says.
+	Checks  int                  `json:"checks,omitempty"`
+	Approve *api.AgentTestExpect `json:"approve,omitempty"`
 	// LeftOut names what did not fit.
 	LeftOut []string `json:"left_out,omitempty"`
 }
@@ -256,6 +265,7 @@ func missionTaskPrompt(t agentstore.MissionTaskRun, files []taskPromptFile, left
 			p.Thread = append(p.Thread, taskPromptMessage{m.Kind, m.Author, m.Body})
 		}
 	}
+	instructions := missionTaskInstructions + p.addTeam(t)
 	for {
 		var doc bytes.Buffer
 		enc := json.NewEncoder(&doc)
@@ -263,7 +273,7 @@ func missionTaskPrompt(t agentstore.MissionTaskRun, files []taskPromptFile, left
 		if err := enc.Encode(p); err != nil {
 			return "", fmt.Errorf("encode mission task: %w", err)
 		}
-		if out := missionTaskInstructions + "\n\n" + strings.TrimSpace(doc.String()); len(out) <= api.AgentMissionWorkerPromptBytes {
+		if out := instructions + "\n\n" + strings.TrimSpace(doc.String()); len(out) <= api.AgentMissionWorkerPromptBytes {
 			return out, nil
 		}
 		if !p.shrink() {
@@ -311,7 +321,15 @@ func (h *Handler) addMissionWorker(ctx context.Context, a agentstore.MissionActo
 	if req.As != "" || req.KeyID != "" || req.App != "" {
 		return agentstore.MissionParticipant{}, missionInput("name one of as, key_id, app and agent")
 	}
-	if _, allowed, err := h.MissionWorkerAccount(ctx, a.AccountID); err != nil {
+	// The runs belong to the mission's account, not to who asks.
+	owner, _, err := store.MissionOwner(ctx, id)
+	if err != nil {
+		return agentstore.MissionParticipant{}, err
+	}
+	if _, err := store.MissionParticipants(ctx, a, id); err != nil {
+		return agentstore.MissionParticipant{}, err
+	}
+	if _, allowed, err := h.MissionWorkerAccount(ctx, owner); err != nil {
 		return agentstore.MissionParticipant{}, err
 	} else if !allowed {
 		return agentstore.MissionParticipant{}, missionInput("hosted agents cannot take tasks for this account yet")

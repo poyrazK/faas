@@ -525,6 +525,17 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND cmd/sdk-coverage/main.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261224150000: the internal customer-outreach capability.
+	"GET /v1/account/customer-outreach":                                true,
+	"PUT /v1/account/customer-outreach/triggers/{trigger}":             true,
+	"PUT /v1/account/customer-outreach/keys/{app}":                     true,
+	"DELETE /v1/account/customer-outreach/keys/{app}":                  true,
+	"GET /v1/account/customer-outreach/messages":                       true,
+	"GET /v1/account/customer-outreach/messages/{message_id}":          true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/approve": true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/dismiss": true,
+	"PUT /v1/account/platform-tenants/{id}/outreach-stop":              true,
+	"DELETE /v1/account/platform-tenants/{id}/outreach-stop":           true,
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	"GET /v1/agent-offers":                                                  true,
 	"GET /v1/agent-offers/{agent}":                                          true,
@@ -651,6 +662,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-volumes/{id}/files":               true,
 	"PUT /v1/sandbox-volumes/{id}/files":               true,
 	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"DELETE /v1/sandbox-volumes/{id}/files":            true,
+	"POST /v1/sandbox-volumes/{id}/files:move":         true,
+	"POST /v1/sandbox-volumes/{id}/files:mkdir":        true,
+	"GET /v1/sandbox-volumes/{id}/files:diff":          true,
 	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,
@@ -748,6 +763,9 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"GET /v1/sandboxes/{id}/egress/suggestion":                            true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/traffic":                                      true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/traffic/refusals":                             true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -810,12 +828,15 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/apps/{slug}/agent-teams":                                     true, // ADR-20261229103500, dark behind agent_teams
+	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                    true, // ADR-20261229103500, dark behind agent_teams
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace
 	"PUT /v1/market/listings/{name}":                                      true, // ADR-20261224104108, internal capability service-marketplace
 	"DELETE /v1/market/listings/{name}":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/earnings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/profit":                                               true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/market/calls/{id}/refund":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services/{publisher}/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services":                                             true, // ADR-20261224104108, internal capability service-marketplace

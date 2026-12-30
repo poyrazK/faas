@@ -7237,6 +7237,7 @@
   {
     "table": "deployments",
     "columns": [
+      "agent_teams",
       "agents",
       "api_hosting_receipt",
       "app_id",
@@ -21471,6 +21472,37 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_traffic",
+    "columns": [
+      "addresses",
+      "bytes_down",
+      "bytes_up",
+      "connections",
+      "expires_at",
+      "host",
+      "minute",
+      "port",
+      "protocol",
+      "result",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_traffic_refusals",
+    "columns": [
+      "expires_at",
+      "host",
+      "id",
+      "port",
+      "protocol",
+      "reason",
+      "refused_at",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_caller_cursors",
     "columns": [
       "app_id",
@@ -21990,6 +22022,8 @@
       "egress_allow",
       "egress_deny",
       "egress_proxy_id",
+      "egress_report_allow",
+      "egress_report_deny",
       "expires_at",
       "expiring_at",
       "expiring_reason",
@@ -22370,16 +22404,20 @@
       "error",
       "id",
       "mode",
+      "operation",
       "path",
+      "recursive",
       "retry_at",
       "seq",
       "sha256",
       "size_bytes",
       "state",
+      "to_path",
       "tried_version_ids",
       "updated_at",
       "version_id",
-      "volume_id"
+      "volume_id",
+      "writer_node_ids"
     ],
     "kind": "operational"
   },
@@ -32513,6 +32551,8 @@
   {
     "table": "agent_mission_tasks",
     "columns": [
+      "added_by_task",
+      "approve",
       "assignee_id",
       "attempts",
       "brief",
@@ -32525,12 +32565,17 @@
       "finished_at",
       "labels",
       "lease_until",
+      "max_rounds",
       "mission_id",
       "needs",
+      "needs_plans",
       "number",
       "output_files",
+      "plan",
       "result",
       "result_schema",
+      "reviews",
+      "round",
       "state",
       "title",
       "updated_at"
@@ -32602,6 +32647,8 @@
     "columns": [
       "account_id",
       "agent",
+      "agent_version",
+      "assigned_only",
       "created_at",
       "labels",
       "max_runs",
@@ -32609,6 +32656,53 @@
       "next_attempt_at",
       "participant_id",
       "stopped_reason"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_team_versions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "definition",
+      "digest",
+      "name",
+      "version"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_mission_teams",
+    "columns": [
+      "account_id",
+      "app",
+      "app_id",
+      "created_at",
+      "idempotency_key",
+      "inputs",
+      "mission_id",
+      "name",
+      "result_task",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_team_notices",
+    "columns": [
+      "attempts",
+      "available_at",
+      "channels_notified_at",
+      "created_at",
+      "finished_at",
+      "last_error",
+      "lease_until",
+      "mission_id",
+      "number",
+      "reason",
+      "review_url",
+      "seq",
+      "state"
     ],
     "kind": "operational"
   }

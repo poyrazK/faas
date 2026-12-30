@@ -82,6 +82,7 @@ func (s *server) registerOrganizationProjectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.publishProjectReleaseSet))))))
 	mux.HandleFunc("POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promote", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.promoteProjectEnvironment))))))
 	mux.HandleFunc("POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackProjectEnvironmentPromotion)))))
+	mux.HandleFunc("POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.resumeProjectEnvironmentPromotion)))))
 	// A company promotion that can be started and rolled back can also be
 	// stopped or recovered, have its migration recovered, and be previewed with
 	// release secrets; these mirror the legacy routes' wrappers.

@@ -121,6 +121,9 @@ type SandboxWakeRequest struct {
 	// policy does not allow. vmmd validated them.
 	EgressAllow []string
 	EgressDeny  []string
+	// TrafficLog starts a web-mode session's traffic log with its VM
+	// (ADR-20261228185458 §2, §3), before its commands run.
+	TrafficLog bool
 	// Snapshot restores the session from a warm snapshot CaptureSandboxSnapshot
 	// took of the same drives and machine (ADR-20261027090013 §12), and
 	// falls back to a cold boot (ADR-005). It was captured before the
@@ -341,7 +344,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	inst, err := m.Wake(wakeCtx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
-		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
+		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny, sandboxTrafficLog: req.TrafficLog,
 		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, sandboxPrivateBoot: privateBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,

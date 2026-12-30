@@ -69,7 +69,7 @@ func cmdProjects(args []string) int {
 
 func cmdProjectsEnvironments(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|backup-policy|backup-check|backup-alerts|backup-coverage|backup-refresh|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|writer-evidence|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|backup-policy|backup-check|backup-alerts|backup-coverage|backup-refresh|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|writer-evidence|promote|status|resume|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
 	}
 	// FAAS_ENVIRONMENT_BRANCHES_ENABLED=0 hides branches (envbranch.go); hidden, the verb is unknown.
@@ -139,6 +139,8 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentControl(args[0], args[1:])
 	case "recover-migration":
 		return cmdProjectsEnvironmentRecoverMigration(args[1:])
+	case "resume":
+		return cmdProjectsEnvironmentPromotionResume(args[1:])
 	case "rollback":
 		return cmdProjectsEnvironmentPromotionRollback(args[1:])
 	default:
@@ -707,6 +709,7 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	skipReleaseCommand := fs.Bool("skip-release-command", false, "promote although the target does not run the services' release commands")
 	overrideFreeze := fs.String("override-freeze", "", "promote into production during a deploy freeze; the reason is audited (ADR-20261019071733)")
 	timeoutSeconds := secondsOrDurationFlag(fs, "timeout", defaultDeployWaitTimeoutSeconds, "maximum wait (seconds or a duration such as 10m) for promotion completion")
+	reviewSeconds := secondsOrDurationFlag(fs, "approval-timeout", int(promotionReviewWaitDefault.Seconds()), "with --wait-for-approval, how long a person has to approve (seconds or a duration such as 4h)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -741,6 +744,10 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	}
 	if *timeoutSeconds <= 0 || *timeoutSeconds > 24*60*60 {
 		return printErr("Invalid wait timeout", errors.New("--timeout must be between 1 and 86400 seconds"))
+	}
+	reviewWait := time.Duration(*reviewSeconds) * time.Second
+	if reviewWait < api.PromotionReviewTTLMin || reviewWait > api.PromotionReviewTTLMax {
+		return printErr("Invalid approval timeout", fmt.Errorf("--approval-timeout must be between %s and %s", api.PromotionReviewTTLMin, api.PromotionReviewTTLMax))
 	}
 	if *from == *to {
 		return printErr("Invalid environments", fmt.Errorf("--from and --to must be different"))
@@ -857,7 +864,7 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 			return printErr("Confirmation required", errors.New("project environment promotion requires --yes when stdin or stdout is not a TTY"))
 		}
 	}
-	return executeProjectPromotion(api.ContextWithOverrideFreeze(context.Background(), *overrideFreeze), client, positional[0], preview, *idempotencyKey, *wait, *progress, *skipReleaseCommand, *timeoutSeconds)
+	return executeProjectPromotion(api.ContextWithOverrideFreeze(context.Background(), *overrideFreeze), client, positional[0], preview, *idempotencyKey, *wait, *progress, *skipReleaseCommand, *timeoutSeconds, reviewWait)
 }
 
 // skippedReleaseCommandError names the services whose release command the
@@ -867,7 +874,7 @@ func skippedReleaseCommandError(preview api.ProjectEnvironmentPromotionPreviewRe
 		strings.Join(preview.SkippedReleaseCommands, ", "), preview.ToEnvironment, preview.ToEnvironment)
 }
 
-func executeProjectPromotion(ctx context.Context, client *Client, project string, preview api.ProjectEnvironmentPromotionPreviewResponse, idempotencyKey string, wait, progress, skipReleaseCommand bool, timeoutSeconds int) int {
+func executeProjectPromotion(ctx context.Context, client *Client, project string, preview api.ProjectEnvironmentPromotionPreviewResponse, idempotencyKey string, wait, progress, skipReleaseCommand bool, timeoutSeconds int, reviewWait time.Duration) int {
 	approvalToken := ""
 	key := strings.TrimSpace(idempotencyKey)
 	if key == "" {
@@ -875,13 +882,10 @@ func executeProjectPromotion(ctx context.Context, client *Client, project string
 		key = "project-promotion-" + hex.EncodeToString(digest[:])
 	}
 	if preview.ApprovalRequired {
-		approvalCtx := api.ContextWithIdempotencyKey(ctx, key+"-approval")
-		approval, approvalErr := client.ApproveProjectEnvironment(approvalCtx, project, preview.ToEnvironment,
-			api.CreateProjectEnvironmentApprovalRequest{PromotionToken: preview.PromotionToken})
-		if approvalErr != nil {
+		var approvalErr error
+		if approvalToken, approvalErr = approveProjectPromotion(ctx, client, project, preview, key, reviewWait); approvalErr != nil {
 			return printErr("Protected environment approval failed", approvalErr)
 		}
-		approvalToken = approval.ApprovalToken
 	}
 	executeCtx := api.ContextWithIdempotencyKey(ctx, key)
 	promoted, err := client.PromoteProjectEnvironment(executeCtx, project, preview.ToEnvironment, api.PromoteProjectEnvironmentRequest{
@@ -921,6 +925,11 @@ func executeProjectPromotion(ctx context.Context, client *Client, project string
 		}
 		return renderProjectEnvironmentPromotionWait(status, timedOut, time.Duration(timeoutSeconds)*time.Second)
 	}
+	return renderExecutedPromotion(promoted)
+}
+
+// renderExecutedPromotion prints a promotion's own answer, without waiting.
+func renderExecutedPromotion(promoted api.ProjectEnvironmentPromotionResponse) int {
 	if jsonOutput {
 		if code := jsonOut(writeJSON(promoted)); code != 0 {
 			return code
@@ -931,7 +940,8 @@ func executeProjectPromotion(ctx context.Context, client *Client, project string
 		return 0
 	}
 	if promoted.Status == "failed" {
-		return printErr("Promotion failed", fmt.Errorf("inspect promotion %s with projects environments status", promoted.PromotionID))
+		return printErr("Promotion failed", fmt.Errorf("inspect it with `gregale environment status %s %s --to %s`; finish it with `environment resume` or go back with `environment rollback`",
+			promoted.ProjectSlug, promoted.PromotionID, promoted.ToEnvironment))
 	}
 	if promoted.Status == "running" {
 		_, _ = fmt.Fprintf(osStdout, "Promotion %s accepted: %s -> %s; destination health is pending\n", promoted.PromotionID, promoted.FromEnvironment, promoted.ToEnvironment)

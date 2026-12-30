@@ -90,6 +90,9 @@ type sandboxActivity struct {
 	// node is above the watermark.
 	compressPassesLeft atomic.Int32
 	brokerLive         atomic.Bool
+	// askedToLeave is set once a stopping vmmd asked the owner to move the
+	// session; it is not handed off then.
+	askedToLeave atomic.Bool
 
 	mu       sync.Mutex
 	inFlight int
@@ -127,7 +130,10 @@ type sandboxActivity struct {
 	outbox chan *vmmdpb.RunSandboxEvent
 	// webLog is set when the caller asked for the domain log
 	// (ADR-20261117091026 §4).
-	webLog   bool
+	webLog bool
+	// traffic is set when the caller asked for the traffic log
+	// (sandbox_traffic.go).
+	traffic  *sandboxTraffic
 	done     chan struct{}
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
@@ -676,6 +682,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		return err
 	}
 	act.webLog = first.GetStart().GetWebDomainLog()
+	if first.GetStart().GetTrafficLog() {
+		act.traffic = newSandboxTraffic()
+	}
 	if task != nil {
 		go runSandboxTask(ctx, runner, wake, *task, act)
 	}
@@ -791,6 +800,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	// session may be paused and resumed with its volumes. agentd's sweep
 	// takes the lease from one that ends.
 	finishClose := func(vmRuns bool) error {
+		if err := s.flushSandboxTraffic(ctx, stream, instance, act); err != nil {
+			return err
+		}
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
 		}
@@ -822,6 +834,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	// the loop keeps serving meanwhile, since the save's reservation and
 	// record travel on this stream.
 	var closeSaved chan struct{}
+	trafficTick, stopTraffic, err := s.startSandboxTraffic(ctx, stream, instance, act)
+	if err != nil {
+		return err
+	}
+	defer stopTraffic()
 	for {
 		var ev *vmmdpb.RunSandboxEvent
 		select {
@@ -842,7 +859,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		case <-closeSaved:
 			return finishClose(true)
 		case <-act.handoff:
-			return s.endForHandoff(stream, instance, act)
+			return s.endForHandoff(ctx, stream, instance, act)
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:
@@ -866,6 +883,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					act.compressPassesLeft.Store(sandboxDeferredCompressPasses)
 				}
 			case msg.GetPause() != nil:
+				// The capture ends the VM and its gateway registration.
+				if err := s.flushSandboxTraffic(ctx, stream, instance, act); err != nil {
+					return err
+				}
 				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause())
 				if err != nil {
 					return err
@@ -933,6 +954,13 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 			if report, changed := act.report(); changed {
 				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Activity{Activity: report}}
+			}
+		case <-trafficTick:
+			s.collectSandboxTraffic(ctx, instance, act)
+		case b := <-act.trafficReady():
+			act.traffic.busy = false
+			if err := act.traffic.send(stream, b); err != nil {
+				return err
 			}
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
@@ -1330,7 +1358,7 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		BaseKey: start.GetBaseKey(), LayerKey: start.GetLayerKey(), VcpuCount: int(start.GetVcpuCount()),
 		MemSizeMiB: int(start.GetMemSizeMib()), CPUMillicores: int(start.GetCpuMillicores()), Network: start.GetNetworkMode(),
 		ImageKey: start.GetImageKey(), StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(),
-		ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond, Browser: start.GetBrowser(),
+		ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond, Browser: start.GetBrowser(), TrafficLog: start.GetTrafficLog(),
 	}
 	// A schedd from before network modes sends none.
 	if wake.Network == "" {

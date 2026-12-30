@@ -163,6 +163,15 @@ func newFixture(t *testing.T) fixture {
 	seen := make(chan *http.Request, 16)
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(r.Context())
+		if r.URL.Path == "/never-answers" {
+			// Far longer than the test's answer timeout, and bounded: the
+			// tunnel to the fake node does not pass the gateway's close on.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			return
+		}
 		w.Header().Set("X-App", "yes")
 		// A guest may send the platform's snapshot header; it never passes.
 		w.Header().Set(gateway.TrafficSecurityHeader, "guest-forged")
@@ -231,6 +240,48 @@ func TestPublicPortAnswersAnyoneWithoutPlatformHeaders(t *testing.T) {
 	if got.Header.Get("Authorization") != "Basic app-own" || got.Host != host(8080, sandboxID) || got.Header.Get("X-Forwarded-Proto") != "https" {
 		t.Fatalf("the app's own request changed: host %q %v", got.Host, got.Header)
 	}
+}
+
+// adr: 20261027090013 §11 — a webhook receiver behind a preview URL gets
+// the headers it verifies a Gregale delivery with; the platform's other
+// headers still never reach the guest.
+func TestPreviewPassesWebhookDeliveryHeaders(t *testing.T) {
+	f := newFixture(t)
+	delivery := map[string]string{
+		"X-Faas-Webhook-Signature": "sha256=abc", "X-Faas-Webhook-Signature-Previous": "sha256=old", "X-Faas-Delivery-Id": "d-1",
+		"X-Faas-Webhook-Timestamp": "1800000000", "X-Faas-Webhook-Attempt": "1",
+		"X-Faas-Alert-Signature": "sha256=def", "X-Faas-Alert-Id": "a-1", "X-Faas-Alert-Timestamp": "1800000000", "X-Faas-Alert-Attempt": "2",
+	}
+	headers := []string{"X-Faas-Account", "acct-1", "X-Gregale-Internal", "1", "Gregale-Preview-Mode", "forged"}
+	for name, value := range delivery {
+		headers = append(headers, name, value)
+	}
+	if rec := f.do(t, host(8080, sandboxID), "/hook", headers...); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	got := <-f.seen
+	for name, value := range delivery {
+		if got.Header.Get(name) != value {
+			t.Errorf("%s = %q, want %q", name, got.Header.Get(name), value)
+		}
+	}
+	if got.Header.Get("X-Faas-Account") != "" || got.Header.Get("X-Gregale-Internal") != "" || got.Header.Get("Gregale-Preview-Mode") == "forged" {
+		t.Fatalf("platform headers reached the guest: %v", got.Header)
+	}
+}
+
+// adr: 20261027090013 §11 — a server that takes a preview request and sends
+// no response headers in time is the session's to fix, and the answer says
+// so: a 504 with its own code, not the 502 internal_error of a proxy fault.
+func TestPreviewSlowServerAnswers504(t *testing.T) {
+	f := newFixture(t)
+	f.h.AnswerTimeout = 50 * time.Millisecond
+	rec := f.do(t, host(8080, sandboxID), "/never-answers")
+	var p api.Problem
+	if rec.Code != http.StatusGatewayTimeout || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Code != api.CodeSandboxPreviewTimeout {
+		t.Fatalf("slow server = %d %s", rec.Code, rec.Body.String())
+	}
+	<-f.seen
 }
 
 // The guest's server gets the client address gatewayd-public pinned, never

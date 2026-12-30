@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,8 @@ type sandboxToolsAPI struct {
 	// until approved.
 	history, grantTerms string
 	approved, revoked   bool
+	grantsOff           bool
+	deleted             []string
 }
 
 func (f *sandboxToolsAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +37,10 @@ func (f *sandboxToolsAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	exit := 3
 	switch r.Method + " " + r.URL.Path {
 	case "GET /v1/sandbox-tools":
+		if slices.Contains(f.deleted, "/v1/sandbox-tools/analyze-report") {
+			_ = json.NewEncoder(w).Encode(api.ListSandboxToolsResponse{})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(api.ListSandboxToolsResponse{Tools: []api.SandboxTool{{Name: "analyze-report", LatestN: 1},
 			{Name: "unpublished"}}})
 	case "GET /v1/sandbox-tools/analyze-report/versions/1":
@@ -56,9 +63,20 @@ func (f *sandboxToolsAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		f.history = r.URL.RawQuery
 		_ = json.NewEncoder(w).Encode(api.ListSandboxToolCallsResponse{Calls: []api.SandboxToolCallSummary{{ID: "call-1", Version: 1,
 			State: api.SandboxToolCallSucceeded, Caller: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: "b@example.com"}}},
-			Totals: &api.SandboxToolCallTotals{Calls: 1, Succeeded: 1}})
+			Totals: &api.SandboxToolCallTotals{Calls: 3, Succeeded: 1, Active: 2}})
+	case "GET /v1/sandbox-tools/analyze-report":
+		_ = json.NewEncoder(w).Encode(api.SandboxTool{Name: "analyze-report", LatestN: 2, Versions: []api.SandboxToolVersion{
+			{N: 3, State: api.SandboxToolFailed}, {N: 2, State: api.SandboxToolReady}, {N: 1, State: api.SandboxToolReady}}})
+	case "DELETE /v1/sandbox-tools/analyze-report", "DELETE /v1/sandbox-tools/analyze-report/versions/2":
+		f.deleted = append(f.deleted, r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
 	case "GET /v1/sandbox-tools/analyze-report/grants":
-		_ = json.NewEncoder(w).Encode(api.ListSandboxToolGrantsResponse{Grants: []api.SandboxToolGrant{{ID: "grant-1", CallsPerDay: 5}}})
+		if f.grantsOff {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.ListSandboxToolGrantsResponse{Grants: []api.SandboxToolGrant{{ID: "grant-1", CallsPerDay: 5, MinVersion: 2,
+			Grantee: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: "b@example.com"}}}})
 	case "POST /v1/sandbox-tools/analyze-report/grants":
 		if f.grantTerms = r.URL.RawQuery; !f.approved {
 			p := api.NewProblem(http.StatusPreconditionRequired, api.CodeApprovalRequired, "Approval required", "ask a person")
@@ -199,5 +217,70 @@ func TestSandboxToolSharing(t *testing.T) {
 	}
 	if failed, _ = call(listSandboxToolCallsTool, map[string]any{"name": "owner.lint"}); !failed {
 		t.Fatal("listed the calls of a granted tool")
+	}
+}
+
+// adr: 20261218142233 — a delete first says what it breaks and deletes
+// nothing; confirmed, it deletes exactly what was named.
+func TestDeleteSandboxTool(t *testing.T) {
+	const tool = "/v1/sandbox-tools/analyze-report"
+	for _, tc := range []struct {
+		name      string
+		args      map[string]any
+		grantsOff bool
+		want      string // the plan or result it must contain
+		fails     string
+		deleted   string
+	}{
+		{name: "plan for the tool", args: map[string]any{"name": "analyze-report"},
+			want: `"active_calls":2,"default_version":2,"default_version_after":0,"grantees":[{"grantee":"b@example.com","min_version":2}],"name":"analyze-report","versions":[3,2,1],"whole_tool":true`},
+		{name: "plan for a version", args: map[string]any{"name": "analyze-report", "version": 2},
+			want: `"default_version":2,"default_version_after":1,"grantees":[{"grantee":"b@example.com","min_version":2}],"name":"analyze-report","versions":[2],"whole_tool":false`},
+		{name: "plan without grants", args: map[string]any{"name": "analyze-report"}, grantsOff: true, want: `"active_calls":2,"default_version":2,"default_version_after":0,"grantees":[]`},
+		{name: "plan for a missing version", args: map[string]any{"name": "analyze-report", "version": 9}, fails: "404"},
+		{name: "tool", args: map[string]any{"name": "analyze-report", "confirm": true}, want: `"deleted":true`, deleted: tool},
+		{name: "version", args: map[string]any{"name": "analyze-report", "version": 2, "confirm": true}, want: `"version":2`, deleted: tool + "/versions/2"},
+		{name: "version 0 is not the tool", args: map[string]any{"name": "analyze-report", "version": 0, "confirm": true}, fails: "invalid_argument"},
+		{name: "granted tool", args: map[string]any{"name": "owner.lint", "confirm": true}, fails: "invalid_argument"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &sandboxToolsAPI{calls: map[string]api.CallSandboxToolRequest{}, grantsOff: tc.grantsOff}
+			cs, ctx := connectSandboxToolsClient(t, f)
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: deleteSandboxToolTool, Arguments: tc.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			if res.IsError != (tc.fails != "") || !strings.Contains(text, tc.want) || !strings.Contains(text, tc.fails) {
+				t.Fatalf("delete = %v %s", res.IsError, text)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if got := strings.Join(f.deleted, " "); got != tc.deleted {
+				t.Fatalf("deleted %q, want %q", got, tc.deleted)
+			}
+		})
+	}
+}
+
+// A deleted tool leaves tools/list at once, not after the refresh interval.
+func TestDeletedSandboxToolLeavesTheList(t *testing.T) {
+	cs, ctx := connectSandboxToolsClient(t, &sandboxToolsAPI{calls: map[string]api.CallSandboxToolRequest{}})
+	listed := func() bool {
+		t.Helper()
+		list, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(list.Tools, func(tool *mcp.Tool) bool { return tool.Name == "analyze-report" })
+	}
+	if !listed() {
+		t.Fatal("the tool is not listed")
+	}
+	if res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: deleteSandboxToolTool, Arguments: map[string]any{"name": "analyze-report", "confirm": true}}); err != nil || res.IsError {
+		t.Fatalf("delete = %v, %v", res, err)
+	}
+	if listed() {
+		t.Fatal("the deleted tool is still listed")
 	}
 }

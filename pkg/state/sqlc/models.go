@@ -1655,6 +1655,13 @@ type AgentMissionTask struct {
 	Result        []byte
 	FinishedAt    pgtype.Timestamptz
 	OutputFiles   []string
+	AddedByTask   pgtype.Int4
+	NeedsPlans    []int32
+	Plan          []byte
+	Reviews       pgtype.Int4
+	Approve       []byte
+	MaxRounds     int32
+	Round         int32
 }
 
 type AgentMissionTaskClaim struct {
@@ -1706,6 +1713,35 @@ type AgentMissionTaskSubscription struct {
 	DueState       string
 	NextAttemptAt  pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTeam struct {
+	MissionID      pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	App            string
+	Name           string
+	Version        int32
+	ResultTask     int32
+	Inputs         []byte
+	IdempotencyKey pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTeamNotice struct {
+	MissionID          pgtype.UUID
+	Seq                int64
+	Reason             string
+	Number             int32
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	LastError          pgtype.Text
+	ReviewUrl          string
+	CreatedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
 }
 
 type AgentMissionThread struct {
@@ -1766,6 +1802,8 @@ type AgentMissionWorker struct {
 	NextAttemptAt pgtype.Timestamptz
 	StoppedReason string
 	CreatedAt     pgtype.Timestamptz
+	AgentVersion  int32
+	AssignedOnly  bool
 }
 
 type AgentObjectImportBatch struct {
@@ -2681,6 +2719,15 @@ type AgentTaskCharge struct {
 	Skill           string
 	PriceCents      int64
 	ChargedAt       pgtype.Timestamptz
+}
+
+type AgentTeamVersion struct {
+	AppID      pgtype.UUID
+	Name       string
+	Version    int32
+	Digest     string
+	Definition []byte
+	CreatedAt  pgtype.Timestamptz
 }
 
 // ADR-20261228150000: one trace of an agent that runs outside Gregale, with the sums of its spans. Kept for the plan's output retention.
@@ -7886,6 +7933,7 @@ type Deployment struct {
 	ReleaseConfigCapture       bool
 	HistoryInsertXid           pgtype.Uint64
 	Agents                     []byte
+	AgentTeams                 []byte
 }
 
 // ADR-20261223120000 §5: test cases of the agent versions a deployment pins; they gate its activation.
@@ -23922,6 +23970,8 @@ type SandboxSession struct {
 	ExpiringReason        pgtype.Text
 	// ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan's.
 	PausedRetentionSec pgtype.Int8
+	EgressReportAllow  []string
+	EgressReportDeny   []string
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -24248,6 +24298,33 @@ type SandboxToolVersion struct {
 	DeletedAt       pgtype.Timestamptz
 }
 
+// Sandbox sessions' connections and bytes by minute, host and port, written by agentd from vmmd's traffic frames. A refused row with an empty host counts refusals past the kept ones.
+type SandboxTraffic struct {
+	SandboxID   pgtype.UUID
+	Minute      pgtype.Timestamptz
+	Host        string
+	Port        int32
+	Protocol    string
+	Result      string
+	Connections int64
+	BytesUp     int64
+	BytesDown   int64
+	Addresses   []string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+// Connections and lookups sandbox sessions were refused, one row each, written by agentd.
+type SandboxTrafficRefusal struct {
+	ID        int64
+	SandboxID pgtype.UUID
+	RefusedAt pgtype.Timestamptz
+	Host      string
+	Port      int32
+	Protocol  string
+	Reason    string
+	ExpiresAt pgtype.Timestamptz
+}
+
 type SandboxVolume struct {
 	SessionID         pgtype.UUID
 	AccountID         pgtype.UUID
@@ -24292,6 +24369,10 @@ type SandboxVolumeUpload struct {
 	Error           string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Operation       string
+	ToPath          string
+	Recursive       bool
+	WriterNodeIds   []string
 }
 
 // ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.

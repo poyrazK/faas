@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,6 +27,10 @@ type File struct {
 	// UID and GID own a new file and the parent directories made for it,
 	// instead of root.
 	UID, GID int
+	// Generation, when set, is the inode's generation number, by which
+	// ext4read.Diff tells a file from one of the same size written in the
+	// same second.
+	Generation uint32
 }
 
 // PathError attributes a failure to one path the caller asked for.
@@ -51,9 +56,12 @@ var ErrUnreadable = errors.New("entry is unreadable")
 
 const (
 	newDirMode      = 0o755
-	maxFileBytes    = 16 << 20
+	maxFileBytes    = 64 << 20
 	maxRemoveDepth  = 32
 	maxRemoveTotals = 10000
+	// removeListDirs is how many directories one tool run lists: each marks
+	// its listing on the tool's capped stderr.
+	removeListDirs = 200
 )
 
 // WriteFiles makes every file hold its Data. Missing parent directories are
@@ -114,19 +122,11 @@ func (s *Session) WriteFilesAfter(ctx context.Context, files []File, inspected m
 	var order, dirs []string
 	for i, f := range files {
 		comps := components(f.Path)
-		for _, dir := range comps[:len(comps)-1] {
-			switch e := state[dir]; e.Kind {
-			case Directory:
-			case Missing:
-				fmt.Fprintf(&script, "mkdir %s\nsif %s mode 040%o\nsif %s uid %d\nsif %s gid %d\n", dir, dir, newDirMode, dir, f.UID, dir, f.GID)
-				state[dir] = Entry{Kind: Directory, Mode: newDirMode, UID: f.UID, GID: f.GID}
-				dirs = append(dirs, dir)
-			case Unknown:
-				return &PathError{Path: f.Path, Err: fmt.Errorf("%s: %w", dir, ErrUnreadable)}
-			default:
-				return &PathError{Path: f.Path, Err: fmt.Errorf("%s is a %s: %w", dir, e.Kind, ErrNotDirectory)}
-			}
+		made, err := planDirs(&script, state, comps[:len(comps)-1], f.UID, f.GID)
+		if err != nil {
+			return &PathError{Path: f.Path, Err: err}
 		}
+		dirs = append(dirs, made...)
 		mode, uid, gid := f.Mode, f.UID, f.GID
 		switch e := state[f.Path]; e.Kind {
 		case Missing:
@@ -147,6 +147,9 @@ func (s *Session) WriteFilesAfter(ctx context.Context, files []File, inspected m
 			return err
 		}
 		fmt.Fprintf(&script, "write %s %s\nsif %s mode 0100%o\nsif %s uid %d\nsif %s gid %d\n", s.toolScratch(src), f.Path, f.Path, mode, f.Path, uid, f.Path, gid)
+		if f.Generation != 0 {
+			fmt.Fprintf(&script, "sif %s generation %d\n", f.Path, f.Generation)
+		}
 		state[f.Path] = Entry{Kind: Regular, Mode: mode, UID: uid, GID: gid}
 		if _, ok := final[f.Path]; !ok {
 			order = append(order, f.Path)
@@ -168,10 +171,8 @@ func (s *Session) WriteFilesAfter(ctx context.Context, files []File, inspected m
 	if err != nil {
 		return err
 	}
-	for _, d := range dirs {
-		if got[d].Kind != Directory {
-			return &PathError{Path: d, Err: errors.New("directory was not created")}
-		}
+	if err := checkDirs(got, dirs); err != nil {
+		return err
 	}
 	for _, p := range order {
 		want, e := final[p], got[p]
@@ -280,13 +281,20 @@ func (s *Session) treeRemovals(ctx context.Context, trees []string) ([]byte, err
 	}
 	total := 0
 	for len(frontier) > 0 {
-		paths := make([]string, len(frontier))
-		for i, d := range frontier {
-			paths[i] = d.path
-		}
-		listing, err := s.List(ctx, paths, maxRemoveTotals-total)
-		if err != nil {
-			return nil, err
+		listing := make(map[string][]DirEntry, len(frontier))
+		for some := range slices.Chunk(frontier, removeListDirs) {
+			paths := make([]string, len(some))
+			for i, d := range some {
+				paths[i] = d.path
+			}
+			got, err := s.List(ctx, paths, maxRemoveTotals)
+			if errors.Is(err, errListTooLong) {
+				return nil, fmt.Errorf("%w: %w", ErrTree, err)
+			}
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(listing, got)
 		}
 		var next []dir
 		for _, d := range frontier {
@@ -294,18 +302,18 @@ func (s *Session) treeRemovals(ctx context.Context, trees []string) ([]byte, err
 			for _, e := range listing[d.path] {
 				total++
 				if total > maxRemoveTotals {
-					return nil, fmt.Errorf("guestdisk: more than %d entries to remove", maxRemoveTotals)
+					return nil, fmt.Errorf("%w: more than %d entries", ErrTree, maxRemoveTotals)
 				}
 				child := path.Join(d.path, e.Name)
 				if e.Name == "" || strings.Contains(e.Name, "/") {
 					return nil, fmt.Errorf("guestdisk: invalid name under %s", d.path)
 				}
-				if err := checkQuotable(child); err != nil {
-					return nil, err
+				if err := checkListPath(child); err != nil {
+					return nil, fmt.Errorf("%w: %w", ErrTree, err)
 				}
 				if e.Kind == Directory {
 					if d.depth+1 > maxRemoveDepth {
-						return nil, fmt.Errorf("guestdisk: %s is nested deeper than %d", d.path, maxRemoveDepth)
+						return nil, fmt.Errorf("%w: %s is nested deeper than %d", ErrTree, d.path, maxRemoveDepth)
 					}
 					next = append(next, dir{path: child, depth: d.depth + 1})
 					continue
@@ -330,7 +338,9 @@ func (s *Session) treeRemovals(ctx context.Context, trees []string) ([]byte, err
 // may hold only debugfs's version banner, the probe markers' own "not found"
 // lines and, for paths in expectMissing, theirs.
 func (s *Session) applyScript(ctx context.Context, script []byte, probes *probeBatch, expectMissing map[string]bool, readDirs []string) (map[string]Entry, error) {
-	res, err := s.run(ctx, s.ed.debugfs, []string{"-w", "-f", "-", s.toolImage()}, script, runLimits{output: probes.output + 1<<20, readDirs: readDirs})
+	// debugfs echoes each command behind its prompt.
+	echoed := len(script) + bytes.Count(script, []byte("\n"))*len(echo(nil))
+	res, err := s.run(ctx, s.ed.debugfs, []string{"-w", "-f", "-", s.toolImage()}, script, runLimits{output: probes.output + echoed + 1<<20, readDirs: readDirs})
 	if err != nil {
 		return nil, fmt.Errorf("guestdisk: edit: %w", err)
 	}

@@ -359,6 +359,17 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261224150000: the internal customer-outreach capability.
+	"GET /v1/account/customer-outreach":                                true,
+	"PUT /v1/account/customer-outreach/triggers/{trigger}":             true,
+	"PUT /v1/account/customer-outreach/keys/{app}":                     true,
+	"DELETE /v1/account/customer-outreach/keys/{app}":                  true,
+	"GET /v1/account/customer-outreach/messages":                       true,
+	"GET /v1/account/customer-outreach/messages/{message_id}":          true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/approve": true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/dismiss": true,
+	"PUT /v1/account/platform-tenants/{id}/outreach-stop":              true,
+	"DELETE /v1/account/platform-tenants/{id}/outreach-stop":           true,
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	"GET /v1/agent-offers":                                                   true,
 	"GET /v1/agent-offers/{agent}":                                           true,
@@ -525,6 +536,9 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true, // amendment 8
 	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"GET /v1/sandboxes/{id}/egress/suggestion":                            true,
+	"GET /v1/sandboxes/{id}/traffic":                                      true,
+	"GET /v1/sandboxes/{id}/traffic/refusals":                             true,
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-preview-policy":                                      true,
@@ -1461,6 +1475,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/qualifications":                           "CreateOrgProjectEnvironmentQualification",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promote":                                  "PromoteOrgProjectEnvironment",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback":          "RollbackOrgProjectEnvironmentPromotion",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume":            "ResumeOrgProjectEnvironmentPromotion",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/abort":             "ControlOrgProjectEnvironmentPromotion",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/recover":           "ControlOrgProjectEnvironmentPromotion",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration": "RecoverOrgProjectEnvironmentPromotionMigration",
@@ -3883,6 +3898,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/safe-deploy":                                                                                                "ApplyProjectPlan",
 	"POST /v1/projects/{slug}/deployment-readiness":                                                                                "CheckProjectDeployment",
 	"POST /v1/projects/{slug}/environments/{environment}/promotion-preview":                                                        "PreviewProjectEnvironmentPromotionSecrets",
+	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume":                                            "ResumeProjectEnvironmentPromotion",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/abort":                                             "ControlProjectEnvironmentPromotion",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover":                                           "ControlProjectEnvironmentPromotion",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration":                                 "RecoverProjectEnvironmentPromotionMigration",

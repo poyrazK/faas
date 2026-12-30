@@ -38,7 +38,8 @@ func (p prefixedReadCloser) Close() error { return p.src.Close() }
 // api.OutboundAIRequestBufferMaxBytes. A larger body is restored onto r and
 // streams as before, so the result is nil and every phase 2 feature is off.
 // The form fields of a multipart body, read from the buffer or from the
-// start of a larger body, name an upload's model (ADR-997).
+// start of a larger body, name an upload's model (ADR-997). The start of a
+// larger JSON body can name the call's model the same way.
 func readAIRequest(r *http.Request, integration Integration, path string) (*aiRequest, map[string]string, error) {
 	if integration.AIProvider == "" || r.Method != http.MethodPost || r.Body == nil || r.Body == http.NoBody {
 		return nil, nil, nil
@@ -53,17 +54,14 @@ func readAIRequest(r *http.Request, integration Integration, path string) (*aiRe
 		limit = api.OutboundAIVideoBodyMaxBytes
 	}
 	if r.ContentLength > limit {
-		if !multipartRequest(r.Header.Get("Content-Type")) {
-			return nil, nil, nil
-		}
-		// An upload names its model before the file in practice; read only
-		// a bounded prefix and replay it.
+		// A large body names its model before the file or the messages in
+		// practice; read only a bounded prefix and replay it.
 		prefix, err := io.ReadAll(io.LimitReader(r.Body, api.OutboundAIFormPrefixMaxBytes))
 		if err != nil {
 			return nil, nil, err
 		}
 		r.Body = prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), r.Body), src: r.Body}
-		return nil, multipartFields(r.Header.Get("Content-Type"), prefix), nil
+		return nil, prefixFields(r.Header.Get("Content-Type"), prefix), nil
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
@@ -72,7 +70,7 @@ func readAIRequest(r *http.Request, integration Integration, path string) (*aiRe
 	form := multipartFields(r.Header.Get("Content-Type"), body)
 	if int64(len(body)) > limit {
 		r.Body = prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(body), r.Body), src: r.Body}
-		return nil, form, nil
+		return nil, prefixFields(r.Header.Get("Content-Type"), body[:min(len(body), api.OutboundAIFormPrefixMaxBytes)]), nil
 	}
 	req := &aiRequest{body: body}
 	if !jsonRequest(r.Header.Get("Content-Type"), body) {
@@ -96,6 +94,44 @@ func readAIRequest(r *http.Request, integration Integration, path string) (*aiRe
 		}
 	}
 	return req, form, nil
+}
+
+// prefixFields reads the fields the start of a body too large to buffer
+// names: a form's model and n, or a JSON object's model.
+func prefixFields(contentType string, prefix []byte) map[string]string {
+	if multipartRequest(contentType) {
+		return multipartFields(contentType, prefix)
+	}
+	if !jsonRequest(contentType, prefix) {
+		return nil
+	}
+	if model := prefixModel(prefix); model != "" {
+		return map[string]string{"model": model}
+	}
+	return nil
+}
+
+// prefixModel is the top-level "model" of a JSON object whose start is
+// prefix, or "" when the prefix ends before it.
+func prefixModel(prefix []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(prefix))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return ""
+	}
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return ""
+		}
+		if name == "model" {
+			return jsonString(value)
+		}
+	}
+	return ""
 }
 
 func multipartRequest(contentType string) bool {

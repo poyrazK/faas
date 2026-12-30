@@ -476,6 +476,8 @@ CREATE TABLE sandbox_sessions (
  image_job_id uuid,
  egress_allow text[],
  egress_deny text[],
+ egress_report_allow text[],
+ egress_report_deny text[],
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,
@@ -1218,7 +1220,8 @@ CREATE TABLE deployments (
  rootfs_key text NOT NULL DEFAULT '',
  deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- agents jsonb
+ agents jsonb,
+ agent_teams jsonb
 );
 CREATE FUNCTION app_released_deployment(p_app uuid, p_scope text) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
 CREATE FUNCTION app_released_agents(p_app uuid, p_scope text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
@@ -1690,6 +1693,32 @@ CREATE TABLE sandbox_connector_dials (
  connector_id uuid NOT NULL,
  sandbox_id uuid NOT NULL,
  service text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE sandbox_traffic (
+ sandbox_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ protocol text NOT NULL,
+ result text NOT NULL,
+ connections bigint NOT NULL,
+ bytes_up bigint NOT NULL,
+ bytes_down bigint NOT NULL,
+ addresses text[] NOT NULL DEFAULT '{}',
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY (sandbox_id, minute, host, port, protocol, result)
+);
+
+CREATE TABLE sandbox_traffic_refusals (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ refused_at timestamptz NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ protocol text NOT NULL DEFAULT '',
+ reason text NOT NULL,
  expires_at timestamptz NOT NULL
 );
 
@@ -2198,6 +2227,13 @@ CREATE TABLE agent_mission_tasks (
     result jsonb,
     finished_at timestamptz,
     output_files text[] NOT NULL DEFAULT '{}',
+    added_by_task integer,
+    needs_plans integer[] NOT NULL DEFAULT '{}',
+    plan jsonb,
+    reviews integer,
+    approve jsonb,
+    max_rounds integer NOT NULL DEFAULT 0,
+    round integer NOT NULL DEFAULT 0,
     PRIMARY KEY (mission_id, number)
 );
 
@@ -2280,7 +2316,51 @@ CREATE TABLE agent_mission_workers (
     max_runs integer NOT NULL,
     next_attempt_at timestamptz NOT NULL,
     stopped_reason text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    agent_version integer NOT NULL DEFAULT 0,
+    assigned_only boolean NOT NULL DEFAULT false
+);
+
+-- ADR-20261229103500: teams of an app's gregale.yaml.
+CREATE TABLE agent_team_versions (
+    app_id uuid NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL,
+    digest text NOT NULL,
+    definition jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (app_id, name, version),
+    UNIQUE (app_id, name, digest)
+);
+
+CREATE TABLE agent_mission_teams (
+    mission_id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    app text NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL,
+    result_task integer NOT NULL,
+    inputs jsonb,
+    idempotency_key text,
     created_at timestamptz NOT NULL
+);
+
+CREATE TABLE agent_mission_team_notices (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    reason text NOT NULL,
+    number integer NOT NULL,
+    state text NOT NULL DEFAULT 'pending',
+    attempts integer NOT NULL DEFAULT 0,
+    available_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    channels_notified_at timestamptz,
+    last_error text,
+    review_url text NOT NULL,
+    created_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    PRIMARY KEY (mission_id, seq)
 );
 
 CREATE TABLE agent_mission_topics (
@@ -3289,6 +3369,10 @@ CREATE TABLE sandbox_volume_uploads (
  retry_at timestamptz,
  version_id uuid,
  tried_version_ids uuid[] NOT NULL DEFAULT '{}',
+ operation text NOT NULL DEFAULT 'upload' CHECK (operation IN ('upload', 'delete', 'move', 'mkdir')),
+ to_path text NOT NULL DEFAULT '',
+ recursive boolean NOT NULL DEFAULT false,
+ writer_node_ids text[] NOT NULL DEFAULT '{}',
  error text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
