@@ -344,7 +344,8 @@ picks them up within seconds. `gregale agent settings` and
   setting gives it back to `agent.json` or `agent.md`.
 - **A visitor never depends on it.** The look has 2 seconds. When it fails, or
   the settings do not work, the agent goes on with what it has and logs why.
-- **The endpoint for the running agent does not belong to the capability.**
+- **The endpoint for the running agent does not belong to the capability** but to
+  the core `apps` one, which is always on.
   Turning the capability off stops changes; it does not change an agent that
   visitors use.
 - **Code stays in the files.** Tools, limits and Slack or Discord are not live

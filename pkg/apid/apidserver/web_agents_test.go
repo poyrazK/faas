@@ -40,11 +40,34 @@ func TestWebAgentsHiddenUntilReleased(t *testing.T) {
 	} {
 		assertUnregisteredRoute(t, e.do(t, method, path, nil, nil))
 	}
+	// Agents that visitors use still read their settings: the route answers and asks for
+	// the agent's token.
+	_, *e.s.WorkloadVerifier() = webAgentSigner(t)
+	if res := e.do(t, http.MethodGet, "/v1/runtime/web-agent", nil, nil); res.Code != http.StatusUnauthorized {
+		t.Fatalf("live settings while hidden: %d %s", res.Code, res.Body)
+	}
 	allow := true
 	e.s.SeedPlatformFlag(flag, platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{{ID: "t", Accounts: []string{e.acct.ID}, Value: &allow}}})
 	if res := e.do(t, http.MethodPost, "/v1/web-agents", api.CreateWebAgentRequest{}, nil); res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("released, without Postgres: %d %s", res.Code, res.Body)
 	}
+}
+
+func webAgentSigner(t *testing.T) (*workloadidentity.Signer, *workloadidentity.Verifier) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := workloadidentity.NewSigner(key, workloadidentity.DefaultIssuer, "web-agents-test", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := workloadidentity.NewVerifier(signer.JWKS(), workloadidentity.DefaultIssuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer, verifier
 }
 
 // An owner's change reaches the running agent, which reads only its own app's
@@ -70,17 +93,8 @@ func TestWebAgentSettingsReachTheRunningAgent(t *testing.T) {
 		}
 		return in
 	}
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := workloadidentity.NewSigner(key, workloadidentity.DefaultIssuer, "web-agents-test", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if *(*e.S()).WorkloadVerifier(), err = workloadidentity.NewVerifier(signer.JWKS(), workloadidentity.DefaultIssuer); err != nil {
-		t.Fatal(err)
-	}
+	signer, verifier := webAgentSigner(t)
+	*(*e.S()).WorkloadVerifier() = verifier
 	bearer := func(app state.App, in state.Instance, audience string) map[string]string {
 		t.Helper()
 		token, err := signer.MintEnvironment(time.Now(), acct.ID, app.ID, in.ID, "", audience)

@@ -947,7 +947,8 @@
         "/v1/apps/{}/replay-comparisons/{}/repair",
         "/v1/deployments/{}/check-retries",
         "/v1/deployments/{}/rebuilds",
-        "/v1/releases/rebuild-lookup"
+        "/v1/releases/rebuild-lookup",
+        "/v1/runtime/web-agent"
       ],
       "cli": [
         "app",
