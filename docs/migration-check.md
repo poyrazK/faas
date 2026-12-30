@@ -19,10 +19,10 @@ not connect to your database.
 ```text
 2 risk(s) in this release's SQL migrations
 Can break the release that is serving:
-  migrations/0042_cleanup.sql:3 drops column users.email
+  drizzle/0042_cleanup.sql:3 drops column users.email
     Release code that no longer reads or writes the column first, then drop it in a later release.
 Can lock a table it uses:
-  migrations/0043_index.sql:1 blocks writes to orders while an index is built
+  drizzle/0043_index.sql:1 blocks writes to orders while an index is built
     Build the index with CREATE INDEX CONCURRENTLY outside a transaction, then add a constraint USING INDEX if one is needed.
 ```
 
