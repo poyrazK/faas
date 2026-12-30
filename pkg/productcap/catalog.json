@@ -4398,7 +4398,7 @@
         "/v1/deployments/{}/migration-check"
       ],
       "cli": [
-        "release migrations"
+        "deployment migrations"
       ],
       "settings": [
         "app.migration_check"
@@ -6242,7 +6242,7 @@
         "/v1/deployments/{}/release-notes"
       ],
       "cli": [
-        "release notes"
+        "deployment notes"
       ]
     },
     {
@@ -6263,7 +6263,7 @@
         "/v1/release-report"
       ],
       "cli": [
-        "release report"
+        "deployment report"
       ]
     },
     {
