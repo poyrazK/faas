@@ -29,6 +29,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -1409,6 +1410,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		cfg.Dedicated = dedicated
 		withAgentEdge(&cfg, hostPolicy.AgentEdgeAddrs())
+		if !slices.ContainsFunc(hostPolicy.PublicEntryAddrs, netip.Addr.Is4) {
+			log.Warn("vmmd: no IPv4 public entry address; sandboxes cannot reach apps served by this node's own edge (ADR-20261230090000)",
+				"event", "agent_edge_unreachable")
+		}
 		if err := mgr.SetAgentEgress(cfg); err != nil {
 			return fmt.Errorf("vmmd: %w", err)
 		}
