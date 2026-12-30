@@ -1692,6 +1692,9 @@ var cliCommands = []cliCommand{
 			{Name: "earnings", Short: "Show a month's earnings, net of refunds", Flags: []cliFlag{
 				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
 			}},
+			{Name: "profit", Short: "Show what each service earned and cost in a month", Flags: []cliFlag{
+				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
+			}},
 			{Name: "refund", Short: "Return the whole price of a call to your service", Positionals: []string{"<call-id>"}, Flags: []cliFlag{
 				{Name: "reason", Short: "why the call is refunded", Value: "TEXT", Req: true},
 			}},
