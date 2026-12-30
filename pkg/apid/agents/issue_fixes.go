@@ -517,7 +517,7 @@ func fixJSON(run agentstore.IssueRun) api.IssueFix {
 	case api.IssueExplanationSucceeded:
 		out.Summary, out.Checks = issues.ParseFix(run.Result)
 	case api.IssueExplanationFailed:
-		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage)
+		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage, run.ModelFailed)
 	}
 	if run.PullRequestNumber > 0 {
 		out.PullRequest = &api.IssueFixPullRequest{Number: run.PullRequestNumber, URL: run.PullRequestURL}

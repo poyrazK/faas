@@ -1,5 +1,5 @@
 -- Compile-time projection of migration 20261227083456100 and of the columns
--- read from accounts, apps, orgs, invocations and the agent tables. It never runs against a database.
+-- read from accounts, apps, orgs, invocations, the agent tables and the AI gateway's spend. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL, route_of_app_id uuid);
 CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid);
@@ -13,6 +13,9 @@ CREATE TABLE agent_mission_threads (mission_id uuid NOT NULL, app_id uuid NOT NU
 CREATE TABLE agent_mission_work (mission_id uuid NOT NULL, app text NOT NULL, state text NOT NULL, market_call_id uuid, max_millicents bigint NOT NULL);
 CREATE TABLE agent_missions (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
+CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL);
+CREATE TABLE outbound_ai_usage_daily (integration_id uuid NOT NULL, usage_date date NOT NULL, caller text NOT NULL, cost_millicents bigint NOT NULL);
+CREATE TABLE outbound_ai_tag_usage_daily (integration_id uuid NOT NULL, usage_date date NOT NULL, tag text NOT NULL, cost_millicents bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS market_publishers (
     account_id   uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     handle       text NOT NULL UNIQUE CHECK (handle ~ '^[a-z][a-z0-9-]{1,38}$'),

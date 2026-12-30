@@ -23936,6 +23936,8 @@ type SandboxSession struct {
 	ExpiringReason        pgtype.Text
 	// ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan's.
 	PausedRetentionSec pgtype.Int8
+	EgressReportAllow  []string
+	EgressReportDeny   []string
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -24260,6 +24262,33 @@ type SandboxToolVersion struct {
 	UpdatedAt       pgtype.Timestamptz
 	ReadyAt         pgtype.Timestamptz
 	DeletedAt       pgtype.Timestamptz
+}
+
+// Sandbox sessions' connections and bytes by minute, host and port, written by agentd from vmmd's traffic frames. A refused row with an empty host counts refusals past the kept ones.
+type SandboxTraffic struct {
+	SandboxID   pgtype.UUID
+	Minute      pgtype.Timestamptz
+	Host        string
+	Port        int32
+	Protocol    string
+	Result      string
+	Connections int64
+	BytesUp     int64
+	BytesDown   int64
+	Addresses   []string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+// Connections and lookups sandbox sessions were refused, one row each, written by agentd.
+type SandboxTrafficRefusal struct {
+	ID        int64
+	SandboxID pgtype.UUID
+	RefusedAt pgtype.Timestamptz
+	Host      string
+	Port      int32
+	Protocol  string
+	Reason    string
+	ExpiresAt pgtype.Timestamptz
 }
 
 type SandboxVolume struct {

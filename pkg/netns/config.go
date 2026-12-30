@@ -1096,6 +1096,8 @@ func (c Config) NftCommands() [][]string {
 		add("add", "rule", "ip6", "faas", "forward", "iifname", c.Tap,
 			"counter", "name", EgressDenyCounterAllowlist, "goto", EgressDropChain)
 	}
+	cmds = append(cmds, c.sandboxTrafficCommands(nft, "ip")...)
+	cmds = append(cmds, c.sandboxTrafficCommands(nft, "ip6")...)
 	cmds = append(cmds, c.ipv6NATRules(nft)...)
 	cmds = append(cmds, c.privateConntrackPolicyCommands(nft)...)
 	cmds = append(cmds, c.RehearsalNftCommands()...)
