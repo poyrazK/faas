@@ -1712,7 +1712,7 @@ func (s *server) billingPortalURLFor(acct state.Account) string {
 // used by the legacy Stripe path. The short timeout keeps plan-change and
 // billing reads from hanging on a provider outage.
 func (s *server) billingPortalURLForProvider(ctx context.Context, acct state.Account) string {
-	if !s.billingMode.Effective().Enabled() {
+	if billingPortalWithheld(ctx) || !s.billingMode.Effective().Enabled() {
 		return ""
 	}
 	resolved, err := s.accountForActiveBillingProvider(ctx, acct)
@@ -3155,6 +3155,7 @@ func (s *server) handler() http.Handler {
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	mux.HandleFunc("GET /v1/agent-offers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListOffers))))
 	mux.HandleFunc("GET /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetOffer))))
+	mux.HandleFunc("GET /v1/agent-offers/{agent}/ratings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListRatings))))
 	mux.HandleFunc("PUT /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutOffer))))
 	mux.HandleFunc("DELETE /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.WithdrawOffer))))
 	mux.HandleFunc("GET /v1/account/platform-tenant-plans/{plan_id}/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListPlanAgents))))
@@ -3182,6 +3183,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfRunFile)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/runs", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CreateSelfRun)))
 	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-runs/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CancelSelfRun)))
+	mux.HandleFunc("PUT /v1/platform-tenant-self/agent-runs/{id}/rating", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.PutSelfRating)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-runs/{id}/rating", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.DeleteSelfRating)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/approvals", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsApprove)(s.agentOffers.ListSelfApprovals)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsApprove)(s.agentOffers.DecideSelfApproval)))
 	// Amendment 8: runs a customer schedules, and how the hosted page looks.
@@ -6261,6 +6264,12 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-connections/self/budget", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfBudget(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Budget(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetBudget(agentConnections)))))
+	// ADR-20261225143614 §2: a person lets one agent upgrade the plan up to a
+	// ceiling, with the checks a plan change has; the agent upgrades it.
+	mux.HandleFunc("GET /v1/agent-connections/{id}/plan-mandate", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.agentPlanPurchaseRoute(agentconnections.PlanMandate(agentConnections)))))
+	mux.HandleFunc("PUT /v1/agent-connections/{id}/plan-mandate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireVerifiedEmail(s.requireStepUp(5*time.Minute)(s.agentPlanPurchaseRoute(agentconnections.SetPlanMandate(agentConnections))))))))
+	mux.HandleFunc("DELETE /v1/agent-connections/{id}/plan-mandate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.agentPlanPurchaseRoute(agentconnections.ClearPlanMandate(agentConnections))))))
+	mux.HandleFunc("POST /v1/agent-connections/self/plan-upgrade", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.requireVerifiedEmail(s.agentPlanPurchaseRoute(s.idempotent(s.postAgentPlanUpgrade))))))
 	// ADR-20261213183141 §5: an agent connection's runaway guardrails.
 	mux.HandleFunc("GET /v1/agent-connections/self/limits", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfLimits(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/limits", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Limits(agentConnections)))))

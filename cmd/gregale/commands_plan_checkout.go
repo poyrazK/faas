@@ -53,8 +53,22 @@ func renderPlanCheckoutHandoff(ae *APIError, target api.Plan) int {
 // It keeps the global --org so a pasted hint changes the same organization's
 // plan, not the personal account's (ADR-20261127200000).
 func billingPlanCommand(plan string) string {
-	if projectOrganization != "" {
-		return "gregale --org " + projectOrganization + " billing plan " + plan
+	return organizationPlanCommand(projectOrganization, plan)
+}
+
+// planUpgradeCommand is the command that buys an offered plan. A route can
+// judge an app by its organization's plan without --org, so the organization
+// the offer names comes first.
+func planUpgradeCommand(offer *api.PlanUpgrade) string {
+	if offer.Organization != "" {
+		return organizationPlanCommand(offer.Organization, string(offer.Plan))
+	}
+	return billingPlanCommand(string(offer.Plan))
+}
+
+func organizationPlanCommand(organization, plan string) string {
+	if organization != "" {
+		return "gregale --org " + organization + " billing plan " + plan
 	}
 	return "gregale billing plan " + plan
 }

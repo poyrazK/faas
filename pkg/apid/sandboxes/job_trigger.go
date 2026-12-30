@@ -83,6 +83,17 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 		}
 		trigger.Schedule = &schedule
 	}
+	if trigger.AllowSecrets {
+		if !h.JobTriggerSecrets {
+			api.WriteProblem(w, api.ErrSandboxUnsupported("allow_secrets", "secrets for sandbox jobs on GitHub events are unavailable on this control plane"))
+			return
+		}
+		// This consent covers later runs, which no credential of the account starts.
+		if prob := h.JobSecrets.authorize(r); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	limit := api.SandboxJobTriggersMax[acct.Plan.PlanIndex()]
 	if limit == 0 {
 		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxJobTriggersMax", 0, 1))
@@ -92,7 +103,7 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 	if !ok {
 		return
 	}
-	if prob := def.Spec.ValidateTrigger(); prob != nil {
+	if prob := def.Spec.ValidateTrigger(trigger.AllowSecrets); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -125,9 +136,9 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.auditTrigger(r.Context(), "sandbox.job_definition.trigger_set", acct.ID, map[string]any{
 		"name": name, "repository": trigger.Repository, "repository_id": repositoryID, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
-		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule, "matrix": trigger.Matrix, "workflow": trigger.Workflow, "changes": trigger.Changes, "merge_result": trigger.MergeResult, "skip_failure_email": trigger.SkipFailureEmail,
+		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule, "matrix": trigger.Matrix, "workflow": trigger.Workflow, "changes": trigger.Changes, "merge_result": trigger.MergeResult, "skip_failure_email": trigger.SkipFailureEmail, "allow_secrets": trigger.AllowSecrets,
 	})
-	httpkit.WriteJSON(w, http.StatusOK, trigger)
+	httpkit.WriteJSON(w, http.StatusOK, h.withBranchProtection(r.Context(), acct.ID, trigger))
 }
 
 func (h *Handler) triggerError(w http.ResponseWriter, acct state.Account, err error) {

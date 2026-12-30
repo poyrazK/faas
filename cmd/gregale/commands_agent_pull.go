@@ -235,7 +235,21 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		}
 		out.Deliver = append(out.Deliver, delivery)
 	}
+	out.OutcomeChecks = pullOutcomeChecks(v.OutcomeChecks)
 	return out, pullPolicy(&out, v.CapabilityPolicy, names)
+}
+
+func pullOutcomeChecks(checks []api.AgentOutcomeCheck) []gregalemanifest.AgentOutcomeCheckConfig {
+	var out []gregalemanifest.AgentOutcomeCheckConfig
+	for _, c := range checks {
+		check := gregalemanifest.AgentOutcomeCheckConfig{Name: c.Name, Advisory: c.Advisory, Within: manifestSeconds(c.WithinSec)}
+		if c.SQL != nil {
+			check.SQL = &gregalemanifest.AgentSQLCheckConfig{Database: c.SQL.Database, Query: c.SQL.Query, Params: c.SQL.Params,
+				Expect: gregalemanifest.AgentSQLExpectConfig(c.SQL.Expect)}
+		}
+		out = append(out, check)
+	}
+	return out
 }
 
 // pulledFanout is the fanout section of an agent version.

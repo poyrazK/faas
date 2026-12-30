@@ -139,6 +139,76 @@ func TestFindRunLoopSearch(t *testing.T) {
 	}
 }
 
+// A result may hold more than text, and OpenAI's own tools name their
+// arguments and results in their own ways.
+func TestFindRunLoopReadsWholeSteps(t *testing.T) {
+	anthropic := func(i int, content string) string {
+		return fmt.Sprintf(`{"role":"assistant","content":[{"type":"tool_use","id":"a%d","name":"look","input":{}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"a%d","content":%s}]}`, i, i, content)
+	}
+	image := func(data string) string {
+		return `[{"type":"text","text":"Screenshot taken"},{"type":"image","source":{"type":"base64","data":"` + data + `"}}]`
+	}
+	for _, tc := range []struct {
+		name string
+		item func(i int) string
+		tool string // empty: no loop
+	}{
+		{"other screenshots", func(i int) string { return anthropic(i, image(fmt.Sprint("AAAA", i))) }, ""},
+		{"the same screenshot", func(int) string { return anthropic(0, image("AAAA")) }, "look"},
+		{"the cache mark moves", func(i int) string {
+			content := image("AAAA")
+			if i == 4 {
+				content = strings.Replace(content, `"type":"image",`, `"type":"image","cache_control":{"type":"ephemeral"},`, 1)
+			}
+			return anthropic(i, content)
+		}, "look"},
+		{"other images from Gemini", func(i int) string {
+			return fmt.Sprintf(`{"role":"model","parts":[{"functionCall":{"name":"look","args":{}}}]},
+				{"role":"user","parts":[{"functionResponse":{"name":"look","response":{"ok":true},"parts":[{"inlineData":{"data":"A%d"}}]}}]}`, i)
+		}, ""},
+		{"other file searches", func(i int) string {
+			return fmt.Sprintf(`{"type":"file_search_call","id":"fs_%d","status":"completed","queries":["q%d"],"results":null}`, i, i)
+		}, ""},
+		{"the same file search", func(i int) string {
+			return fmt.Sprintf(`{"type":"file_search_call","id":"fs_%d","status":"completed","queries":["q"],"results":null}`, i)
+		}, "file_search"},
+		{"the same file search finds more", func(i int) string {
+			return fmt.Sprintf(`{"type":"file_search_call","id":"fs_%d","status":"completed","queries":["q"],"results":[{"file_id":"f%d"}]}`, i, i)
+		}, ""},
+		{"other code", func(i int) string {
+			return fmt.Sprintf(`{"type":"code_interpreter_call","id":"ci_%d","container_id":"c","code":"print(%d)","outputs":null}`, i, i)
+		}, ""},
+		{"other patches", func(i int) string {
+			return fmt.Sprintf(`{"type":"apply_patch_call","id":"p%d","call_id":"c%d","operation":{"type":"update_file","path":"a","diff":"+%d"}},
+				{"type":"apply_patch_call_output","call_id":"c%d","status":"completed"}`, i, i, i, i)
+		}, ""},
+		{"an MCP tool answers otherwise", func(i int) string {
+			return fmt.Sprintf(`{"type":"mcp_call","id":"m%d","server_label":"s","name":"poll","arguments":"{}","output":"%d%% done"}`, i, i)
+		}, ""},
+		{"an MCP tool answers the same", func(i int) string {
+			return fmt.Sprintf(`{"type":"mcp_call","id":"m%d","server_label":"s","name":"poll","arguments":"{}","output":"no"}`, i)
+		}, "poll"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := []string{`{"role":"user","content":"go"}`}
+			for i := range 5 {
+				items = append(items, tc.item(i))
+			}
+			key := "input"
+			if strings.Contains(items[1], `"role":"assistant"`) {
+				key = "messages"
+			} else if strings.Contains(items[1], `"role":"model"`) {
+				key = "contents"
+			}
+			loop, found := findRunLoop([]byte(`{"` + key + `":[` + strings.Join(items, ",") + `]}`))
+			if found != (tc.tool != "") || loop.Tool != tc.tool {
+				t.Errorf("found %v %+v, want a loop of %q", found, loop, tc.tool)
+			}
+		})
+	}
+}
+
 type loopStore struct {
 	agentRunLedgerStub
 	note    AgentRunLoopNote

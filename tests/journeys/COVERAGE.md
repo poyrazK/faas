@@ -120,7 +120,7 @@ spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
-with an Auth app, uses its free run, is refused another, is approved, uses the
+with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
 plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
 that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost
@@ -343,6 +343,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 `TestPaidAPISeller`), the URL elicitation form of the plan
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
+
+`TestMCPGatewaySignIn` (full tier, same flag) covers MCP servers that check no
+token themselves, so the gateway is their only access control. It uses
+`TestMCPSeller`'s issuer, plan and sign-up, then covers: a deploy refused until
+the gateway policy is stored (`deploy_needs_policy`), the first
+`mcp server deploy --require-reviewed-tools` of an `oauth-proxy` server promoted
+(`server_deployed`), calls without a token, with a broken signature or with a
+forged gateway header refused with 401 and the issuer named in the resource
+metadata (`strangers_refused`), a strict redeploy promoted while the gateway
+adds the account tools (`redeployed_with_reviewed_tools`), and an `api-key`
+server deployed and called with a consumer key only (`key_server_deployed`,
+`key_callers_only`). Not covered: sign-in through a Gregale Auth app.
 
 The service marketplace is internal. `TestServiceMarketplace` (full tier) skips
 without `GREGALE_E2E_OTHER_TOKEN`, the `service-marketplace` capability on both

@@ -28,6 +28,7 @@ import (
 
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
+	"ClearAgentPlanMandates":                   true,
 	"AnalyticsRequestsByFlag":                  true,
 	"AnalyticsEntriesFromLiveCohorts":          true,
 	"CompareAnalyticsTrendCohorts":             true,
@@ -364,6 +365,15 @@ var memDispatched = map[string]bool{
 	"FeatureFlagVersionHeldByPromotion":      true,
 	"ListCanaryInFlight":                     true,
 	"GetRouteMonitor":                        true,
+}
+
+func (s *Mem) ClearAgentPlanMandates(ctx context.Context, accountID string) (int64, error) {
+	if override, ok := s.over.(interface {
+		ClearAgentPlanMandates(context.Context, string) (int64, error)
+	}); ok {
+		return override.ClearAgentPlanMandates(ctx, accountID)
+	}
+	return s.MemStore.ClearAgentPlanMandates(ctx, accountID)
 }
 
 func (s *Mem) AnalyticsIngestKeyByHash(ctx context.Context, hash []byte) (state.AnalyticsIngestKey, error) {

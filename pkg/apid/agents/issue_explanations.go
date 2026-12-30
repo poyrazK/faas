@@ -297,7 +297,7 @@ func explanationState(runState string) string {
 	switch runState {
 	case agentstore.StateQueued:
 		return api.IssueExplanationQueued
-	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
+	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateVerifying, agentstore.StateDelivering:
 		return api.IssueExplanationRunning
 	case agentstore.StateCancelled:
 		return api.IssueExplanationCancelled

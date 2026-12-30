@@ -232,6 +232,7 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 		LayerKey: req.LayerKey, VcpuCount: int32(req.VcpuCount),
 		MemSizeMib: int32(req.MemSizeMiB), CpuMillicores: int32(req.CPUMillicores),
 		StartupCpuBoost: req.StartupCPUBoost,
+		EphemeralDiskMb: int32(req.Limits.EphemeralDiskMB),
 	}
 	if len(integrationIDs) > 0 {
 		wireReq.LeaseToken = req.LeaseToken
@@ -938,6 +939,7 @@ func (c *VMMClient) JobColdBoot(ctx context.Context, spec JobVmmSpec) (JobVmmRes
 		LeaseToken:             spec.LeaseToken,
 		QualificationExecution: execution,
 		SealedEnv:              sealedSecretsToProto(spec.SealedEnvEntries),
+		SecretsAppId:           spec.SecretsAppID,
 	}
 	request.ImageProcess, request.ProcessUser, request.ProcessWorkdir = spec.ImageProcess, spec.ProcessUser, spec.ProcessWorkdir
 	if in := spec.Interactive; in != nil {

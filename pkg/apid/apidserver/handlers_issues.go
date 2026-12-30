@@ -403,6 +403,7 @@ func (s *server) listIssues(w http.ResponseWriter, r *http.Request, acct state.A
 		writeIssueError(w, err)
 		return
 	}
+	out.AutomaticCapture = s.issueAutomaticCapture(app, acct, out.Items)
 	writeJSON(w, http.StatusOK, out)
 }
 
