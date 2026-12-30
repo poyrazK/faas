@@ -8,7 +8,8 @@ faas_code_runs_enabled: true
 faas_code_runs_python_data: true
 # Runs may name the hosts they reach (ADR-20261224160000), on paid plans. Both
 # compute nodes run rc.423's vmmd, schedd and gatewayd-internal and route web
-# egress through the agent gateway (checked 2026-12-27). These runs cold boot.
+# egress through the agent gateway (checked 2026-12-27). Shapes outside
+# faas_execution_networked_template_shapes cold boot.
 # Rollback: set to false; apid then refuses new ones.
 faas_code_runs_network_allowlist: true
 # Stored input and output files, JSON Schema contracts, v2 workflows and run
