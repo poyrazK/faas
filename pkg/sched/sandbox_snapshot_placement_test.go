@@ -35,6 +35,9 @@ func TestSandboxPlacementPrefersTheWarmSnapshotsNode(t *testing.T) {
 			next: func(a *sched.SandboxAdmission) { a.ImageKey, a.AccountID = build1, "other" }, busyMillicores: 4000},
 		{name: "a pinned template build takes no snapshot", first: template,
 			next: func(a *sched.SandboxAdmission) { a.ImageKey, a.PinnedTemplateBuild = build1, true }, busyMillicores: 4000},
+		{name: "a resume restores its own capture", first: plain, next: func(a *sched.SandboxAdmission) {
+			a.Persistent, a.Resume = true, &sched.SandboxResume{Snapshot: sched.AgentRunSnapshot{StorageKey: "snap/own/mem"}}
+		}, busyMillicores: 4000, restore: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner, router, ledger := prewarmFixture(t, true, nil)
@@ -47,7 +50,7 @@ func TestSandboxPlacementPrefersTheWarmSnapshotsNode(t *testing.T) {
 				edit(&a)
 				var node string
 				if err := runner.RunSandbox(context.Background(), a, func(p sched.AgentRunPlacement) error { node = p.NodeID; return nil },
-					sched.SandboxHooks{}, make(chan sched.SandboxControl)); err != nil {
+					sched.SandboxHooks{Booted: func(context.Context, sched.SandboxBooted) error { return nil }}, make(chan sched.SandboxControl)); err != nil {
 					t.Fatal(err)
 				}
 				return node, router.lastSpec()
