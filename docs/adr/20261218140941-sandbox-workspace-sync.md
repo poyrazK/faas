@@ -639,7 +639,8 @@ file.
   next ones wait up to 20 seconds for a turn, then get 503 with
   `Retry-After`. `gateway_sandbox_sync_calls_total{op="transfer"}` counts it.
 - The CLI and MCP tools keep running the transfer themselves: the CLI has
-  larger limits, and both work with gateways from before this route.
+  larger limits, and both work with gateways from before this route. (Changed
+  by amendment 22.)
 
 ### Commits, both ways (amendment 21, owner 2026-12-30)
 
@@ -666,6 +667,23 @@ sandbox cannot fetch (ADR-20261227143703 amendments 3 and 4). `--commits` on
 - `--commits` does not go with `--only`, `--diff`, `--dry-run`,
   `--show-conflicts`, `--direction push` or `--git=false`. Not in the MCP tool
   or the SDKs.
+
+### Transfers skip the caller (amendment 22, owner 2026-12-30)
+
+`session transfer` and the MCP tool relayed the files, so bringing 30 MB from
+one sandbox to another took 26 seconds on a 1.5 MB/s uplink. They now ask the
+gateway first (`files:transfer`, amendment 20).
+
+- **The relay stays as the fallback**, on any failure of the direct call: a
+  gateway from before the route, a transfer over its limits or time, a busy
+  gateway. An error in the request itself is found again by the relay, which
+  names it as before. A caller that gave up does not start over.
+- **Starting over is safe.** The target takes changes only over the versions
+  the plan read, and keeps the chunks that arrived. If the gateway finished but
+  its answer was lost, the relay finds nothing left to bring.
+- **A dry run stays with the caller.** It moves only file lists and the small
+  files a merge reads, and its answer is complete where the gateway's lists
+  stop at 1,000 paths.
 
 ### Tool surfaces (slice 5b)
 

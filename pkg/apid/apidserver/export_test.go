@@ -1736,6 +1736,10 @@ func (r *server) SetReleaseGateEvidence(e state.ReleaseGateEvidenceStore) {
 func (r *server) StartDueScheduledReleases(ctx context.Context, now time.Time) {
 	r.startDueScheduledReleases(ctx, now)
 }
+func (r *server) ResumeProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.resumeProjectEnvironmentPromotion(p0, p1, p2)
+}
+
 func (r *server) RollbackProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.rollbackProjectEnvironmentPromotion(p0, p1, p2)
 }
