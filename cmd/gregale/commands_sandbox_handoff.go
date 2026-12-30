@@ -556,7 +556,7 @@ func sandboxHandoffRepo(dir string) (top, inside string, ok bool) {
 	if err != nil || tracked == "" {
 		return "", "", false
 	}
-	matcher, err := wsync.LocalMatcher(top)
+	matcher, err := wsync.LocalMatcher(context.Background(), top)
 	if err != nil || matcher.Ignored(inside, true) {
 		return "", "", false
 	}

@@ -13,7 +13,7 @@ import (
 // trackedTree is localTree with the repository's tracked files kept.
 func trackedTree(t *testing.T, dir string) []string {
 	t.Helper()
-	m, err := LocalMatcher(dir)
+	m, err := LocalMatcher(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
