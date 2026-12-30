@@ -10,8 +10,8 @@ gregale release visual-check --app my-api --pages /,/pricing
 ```
 
 Visual checks are for apps on Hobby and up. Each check opens one sandbox
-browser, usually for a minute or two, and its time counts as your
-[sandbox usage](sandboxes.md). Apps that do not turn the check on pay nothing.
+browser, usually for a minute or two, and its time counts as your account's
+[sandbox usage](sandbox-beta.md). Apps that do not turn the check on pay nothing.
 
 ## Read a result
 
