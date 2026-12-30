@@ -74,7 +74,7 @@ func (r *AgentRunner) CopySandboxCapture(ctx context.Context, c SandboxCaptureCo
 func (r *AgentRunner) captureCopyNodes(ctx context.Context, c SandboxCaptureCopy) []state.ComputeNode {
 	active := r.engine.activeNodesForCPU(ctx)
 	pool := r.pool
-	if c.MemBytes > api.SandboxLargeShapeRAMMB<<20 {
+	if c.MemBytes > int64(api.SandboxLargeShapeRAMMB)<<20 {
 		pool = r.largePool
 	}
 	cpu, known := "", false
