@@ -6,7 +6,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ func cmdDeploymentNotesDelivery(args []string) int {
 		}
 	}
 	if picked > 1 || flagWasSet(fs, "notify") && len(channels) == 0 {
-		PrintUsage(os.Stderr, releaseNotesDeliveryUsage, "deployment")
+		PrintUsage(osStderr, releaseNotesDeliveryUsage, "deployment")
 		return 1
 	}
 	slug, ok := approvalsApp(*app, releaseNotesDeliveryUsage)
