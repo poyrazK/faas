@@ -556,6 +556,10 @@ func (f *fakeVmmdClient) WriteSandboxVolumeFiles(context.Context, *vmmdpb.WriteS
 	panic("WriteSandboxVolumeFiles: not stubbed")
 }
 
+func (f *fakeVmmdClient) CopySandboxCapture(context.Context, *vmmdpb.CopySandboxCaptureRequest, ...grpc.CallOption) (*vmmdpb.CopySandboxCaptureResponse, error) {
+	panic("CopySandboxCapture: not stubbed")
+}
+
 func (f *fakeVmmdClient) DeleteSandboxVolume(context.Context, *vmmdpb.DeleteSandboxVolumeRequest, ...grpc.CallOption) (*vmmdpb.DeleteSandboxVolumeResponse, error) {
 	panic("DeleteSandboxVolume: not stubbed")
 }

@@ -26,6 +26,9 @@ type SandboxRunner interface {
 	// WriteSandboxVolumeFiles has a node write uploaded files into a new
 	// version of a named volume (ADR-20261228053000 §3).
 	WriteSandboxVolumeFiles(ctx context.Context, w sched.SandboxVolumeWrite) (nodeID string, resp *vmmdpb.WriteSandboxVolumeFilesResponse, err error)
+	// CopySandboxCapture has the other agent nodes fetch a session capture
+	// (ADR-20261218142233 §8).
+	CopySandboxCapture(ctx context.Context, c sched.SandboxCaptureCopy) (sched.SandboxCaptureCopied, error)
 }
 
 // WithSandboxRunner serves RunSandbox (ADR-20261027090013 §4). Without it,
