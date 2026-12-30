@@ -259,6 +259,10 @@ type RestoreSpec struct {
 	// SandboxLayerBytes is the restore counterpart of ColdBootSpec's: the
 	// staged drive1 is sparse-extended to it before the load.
 	SandboxLayerBytes int64
+	// bootGrownLayer refuses a snapshot whose drive1 is smaller than
+	// SandboxLayerBytes: its guest grew the filesystem at boot and would not
+	// see space added now.
+	bootGrownLayer bool
 	// sandboxTrackDirty marks a sandbox session's restore from a snapshot,
 	// its own capture or a warm one; vmmd loads it with dirty page tracking
 	// when diff captures are on (ADR-20261122132055, ADR-20261124075005

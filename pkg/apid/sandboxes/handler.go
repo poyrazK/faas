@@ -76,6 +76,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobTriggerSecrets lets triggers with allow_secrets give a definition's
+	// secrets to runs on named branches (ADR-20261223224611 amendment 12).
+	JobTriggerSecrets bool
 	// JobSchedulesAllowed reports whether the account may still use sandbox
 	// jobs when a schedule is due. Nil allows every account.
 	JobSchedulesAllowed func(state.Account) bool
@@ -116,10 +119,13 @@ type Handler struct {
 	// TriggerRepository resolves a repository the account can read to GitHub's
 	// spelling, its installation and GitHub's repository ID.
 	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
-	PublishCheckout   func(context.Context, string, string, string, io.Reader) error
-	Store             Store
-	Tokens            *sandboxtoken.Issuer
-	Audit             func(ctx context.Context, action, accountID string, fields map[string]any)
+	// BranchProtection reports whether GitHub protects a branch of an account's
+	// repository, and whether the branch exists.
+	BranchProtection func(ctx context.Context, account string, installation int64, repository, branch string) (protected, found bool, err error)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
@@ -368,6 +374,9 @@ type Handler struct {
 	// rules with a port or an address range (ADR-20261211105334 §4), on
 	// once vmmd, schedd and agentd enforce them.
 	EgressAddressRules bool
+	// TrafficLog is FAAS_SANDBOX_TRAFFIC_LOG: sessions' traffic logs can be
+	// read (ADR-20261228185458), on once agentd keeps them.
+	TrafficLog bool
 	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
 	// one UDP port of one address (ADR-20261226104500), once every vmmd
 	// renders them.
@@ -1054,8 +1063,10 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
+	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
+	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, EgressProxy: sb.EgressProxy, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
+		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,

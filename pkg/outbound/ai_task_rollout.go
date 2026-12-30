@@ -21,7 +21,9 @@ const taskRolloutPrefix = "/ai-rollouts/"
 type rolloutKey struct{}
 type rolloutCall struct {
 	dispatch aitasks.Dispatch
-	admitted int
+	// charges is how many of the call's attempts must have settled when it
+	// finishes: those a provider or the cache may have served.
+	charges int
 }
 type rolloutCharge struct {
 	call               string
@@ -130,7 +132,7 @@ func (h *Handler) serveRolloutCall(w http.ResponseWriter, r *http.Request, store
 	defer func() {
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := store.FinishCall(finish, k, d, result.status, call.admitted); err != nil && h.Log != nil {
+		if err := store.FinishCall(finish, k, d, result.status, call.charges); err != nil && h.Log != nil {
 			h.Log.Warn("outbound: rollout call left unsettled", "call", d.ID, "err", err)
 		}
 	}()
@@ -205,6 +207,13 @@ func (h *Handler) pinnedRoute(w http.ResponseWriter, r *http.Request, call *prep
 		return false
 	}
 	return true
+}
+
+// expectRolloutCharge adds n to the charges of the canary call in ctx, if any.
+func expectRolloutCharge(ctx context.Context, n int) {
+	if call, ok := ctx.Value(rolloutKey{}).(*rolloutCall); ok {
+		call.charges += n
+	}
 }
 
 func rolloutSettlement(ctx context.Context, i Integration, s aiSettlement, r AIUsageRecord) *rolloutCharge {

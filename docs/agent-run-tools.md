@@ -631,6 +631,28 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.
 
+To see which preset is worth its cost, compare them over the agent's runs:
+
+```sh
+gregale agent stats fixer --days 30
+```
+
+```
+Presets in runs with several tries
+PRESET       TRIES  PASSED  WON            SPEND PER PASS  MEDIAN
+codex        40     78%     21 of 40 runs  USD 0.12        1m4s
+claude-code  40     91%     16 of 40 runs  USD 0.31        1m22s
+```
+
+- `PASSED` leaves out tries that were stopped, cancelled or ended by Gregale.
+  `SPEND PER PASS` includes what the failed tries spent, and not what a test or
+  the judge took.
+- With `cheapest`, the preset that costs less wins more often. Compare `PASSED`
+  to see which one solves more tasks.
+- With `escalate`, a later preset only gets the tasks that the ones before it
+  failed, so its share looks worse than it is. To compare presets fairly, run
+  them side by side.
+
 ## Go back to a step
 
 A run that took a wrong turn early can be taken back to that point instead of
@@ -803,6 +825,9 @@ change can fix the failure. Nothing applies that prompt by itself. The run reads
 and tool names. `untrusted_samples` is true when one of the runs read outside content,
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
+
+An explanation that fails with `model_unavailable` got only errors from the model
+provider: check your integration's key and its credit.
 
 ### Test the suggested prompt
 

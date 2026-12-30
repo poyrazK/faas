@@ -120,7 +120,7 @@ spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
-with an Auth app, uses its free run, is refused another, is approved, uses the
+with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
 plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
 that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost
@@ -343,6 +343,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 `TestPaidAPISeller`), the URL elicitation form of the plan
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
+
+`TestMCPGatewaySignIn` (full tier, same flag) covers MCP servers that check no
+token themselves, so the gateway is their only access control. It uses
+`TestMCPSeller`'s issuer, plan and sign-up, then covers: a deploy refused until
+the gateway policy is stored (`deploy_needs_policy`), the first
+`mcp server deploy --require-reviewed-tools` of an `oauth-proxy` server promoted
+(`server_deployed`), calls without a token, with a broken signature or with a
+forged gateway header refused with 401 and the issuer named in the resource
+metadata (`strangers_refused`), a strict redeploy promoted while the gateway
+adds the account tools (`redeployed_with_reviewed_tools`), and an `api-key`
+server deployed and called with a consumer key only (`key_server_deployed`,
+`key_callers_only`). Not covered: sign-in through a Gregale Auth app.
 
 The service marketplace is internal. `TestServiceMarketplace` (full tier) skips
 without `GREGALE_E2E_OTHER_TOKEN`, the `service-marketplace` capability on both
@@ -573,6 +585,14 @@ the session has IPv6 (`GREGALE_E2E_IP6_ECHO_URL`). It also has the API refuse st
 session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
+
+`TestSandboxTraffic` (ADR-20261228185458, full tier) gives a web session rules
+with `gregale sandbox session network update --report-only`, reaches a host
+inside and one outside them, and waits for `gregale sandbox session traffic
+list` to mark only the second. It reads `network suggest`, enforces the rules,
+sees the second host refused, and finds that refusal with its reason. It skips
+while the log is off. Not covered: ports other than 443, UDP and expiry (unit
+and kernel tests cover them).
 
 `TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
 with `gregale sandbox session create --name --get-or-create` twice and gets the
@@ -842,12 +862,24 @@ keyless in production, and makes a full environment clone
 keyless binding with no stored key and reads and writes its own bucket with a
 `GRGW` credential, and that `audit` lists no stored-key binding. It skips while
 full environment clones are not admitted on the target (ADR-590), or keyless
-bindings are not released to the account. A full clone also refuses an
-unversioned bucket (`object_versioning_required`), and the production storage
-region has no versioning, so on production it skips. It is a GA check, not a
-beta gate step (ADR-20261210085843 amendment 3); until then
-`TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy against Postgres,
-up to the bucket publication proof that full clones still lack.
+bindings are not released to the account. The bucket is created with
+`--versioning`, because a full clone refuses an unversioned one
+(`object_versioning_required`). It is a GA check, not a beta gate step
+(ADR-20261210085843 amendment 3); `TestPGFullCloneCopiesKeylessBindingKeyless`
+covers the copy against Postgres. It needs a release with the bucket copy proof
+(ADR-20261103160000 amendment 2026-12-30).
+
+`TestFullEnvironmentClone` (full tier) is the beta gate for full environment
+clones. Production holds two services: one with a managed database and a
+secret, one with a versioned keyless bucket. After `env create --full --wait`
+it checks that the receipt names every kind of resource (`full_clone`), that
+both services answer at their own addresses with the secret
+(`clone_has_its_own_services`), that rows and objects are copies a write on
+either side does not cross (`rows_are_a_copy`, `objects_are_a_copy`), and that
+deleting the clone leaves production's data (`delete_clone_keeps_production`).
+It needs two databases, so it skips on Hobby. Not covered: crons, event
+subscriptions and stored workflows copied paused (apid tests), refused sources,
+company projects.
 gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
 expiry are not run either.
 

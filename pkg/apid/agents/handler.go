@@ -47,6 +47,7 @@ type Store interface {
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunOutcomeChecks(ctx context.Context, accountID, runID string) ([]api.AgentRunOutcomeCheck, error)
 	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
 	RunSteps(ctx context.Context, accountID, runID string) (agentstore.RunSteps, error)
 	ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error)
@@ -83,6 +84,9 @@ type Handler struct {
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// OutcomeChecksAllowed reports whether an account may declare outcome
+	// checks; nil: nobody may.
+	OutcomeChecksAllowed func(acct state.Account) bool
 	// Conversations holds conversations, and ConversationsEnabled says
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
@@ -587,6 +591,10 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		}
 	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
+	if out.OutcomeChecks, err = h.Store.RunOutcomeChecks(r.Context(), acct.ID, run.ID); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
