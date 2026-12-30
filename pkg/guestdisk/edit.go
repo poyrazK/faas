@@ -24,7 +24,7 @@ var (
 	// which debugfs cannot do.
 	ErrMoveDirectory = errors.New("a directory cannot move to another parent")
 	// ErrTree reports a directory whose contents cannot be removed in one go.
-	ErrTree = errors.New("directory is too large to remove, or holds a name that cannot be written")
+	ErrTree = errors.New("directory is too large to remove, or holds a path that cannot be written")
 )
 
 // Remove removes what is at p, a symlink itself and not its target. A
@@ -38,7 +38,7 @@ func (s *Session) Remove(ctx context.Context, p string, recursive bool) error {
 		return err
 	}
 	if state[p].Kind == Directory && !recursive {
-		held, err := s.List(ctx, []string{p}, 1)
+		held, err := s.List(ctx, []string{p}, maxRemoveTotals)
 		if errors.Is(err, errListTooLong) || err == nil && len(held[p]) > 0 {
 			return &PathError{Path: p, Err: ErrNotEmpty}
 		}

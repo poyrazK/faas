@@ -39,7 +39,7 @@ const (
 	volumeFileExists    = "something is already at the new path"
 	volumeFileNotEmpty  = "the directory is not empty; delete it with recursive"
 	volumeFileMoveDir   = "a directory can only be renamed within its parent directory"
-	volumeFileTree      = "the directory holds more than 10,000 entries, more than 32 levels or a name with a control character; delete parts of it first, or delete it in a session"
+	volumeFileTree      = "the directory holds more than 10,000 entries, more than 32 levels, a very long path or a name with a control character; delete parts of it first, or delete it in a session"
 )
 
 // SandboxVolumeFile is one change to a volume's files: an upload, whose bytes
@@ -97,12 +97,15 @@ func (v *SandboxVolumes) WriteFiles(ctx context.Context, store storage.StorageBa
 			return b, refused, nil
 		}
 		// A file that did not fit left part of itself behind: start over
-		// without it. If a second one does not fit either, only the files
-		// before it, which did, are tried again.
+		// without it. If a second one does not fit either, the uploads after
+		// it are not tried, up to a delete, which may make room again.
 		refused[w.Files[stopped].UploadID] = volumeFileFull
 		if full {
-			for _, f := range w.Files[stopped:] {
-				if refused[f.UploadID] == "" {
+			for _, f := range w.Files[stopped+1:] {
+				if f.Operation == api.SandboxVolumeDeleteFile {
+					break
+				}
+				if refused[f.UploadID] == "" && (f.Operation == "" || f.Operation == api.SandboxVolumeUploadFile) {
 					refused[f.UploadID] = volumeFileFull
 				}
 			}

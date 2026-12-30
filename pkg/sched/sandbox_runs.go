@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/netip"
 	"slices"
 	"strings"
@@ -1138,12 +1139,18 @@ var ErrVolumeWriteBusy = errors.New("sched: the node is writing another volume's
 const volumeWriteNodesMax = 3
 
 // PlaceSandboxVolumeWrite is the nodes a volume write is to ask: the preferred
-// one while it takes work, then others of the pool.
+// one while it takes work, then others of the pool, picked anew each time so
+// that a write tried again reaches nodes the last try did not.
 func (r *AgentRunner) PlaceSandboxVolumeWrite(ctx context.Context, preferred string) ([]string, error) {
 	nodes := r.volumeWriteNodes(ctx, preferred)
 	if len(nodes) == 0 {
 		return nil, ErrNoVolumeWriteNode
 	}
+	others := nodes
+	if nodes[0].ID == preferred {
+		others = nodes[1:]
+	}
+	rand.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
 	var ids []string
 	for _, n := range nodes[:min(len(nodes), volumeWriteNodesMax)] {
 		ids = append(ids, n.ID)

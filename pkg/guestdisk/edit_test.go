@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -151,5 +152,60 @@ func TestRemoveRefusesATreeItCannotRemove(t *testing.T) {
 	s := openSession(t, img)
 	if err := s.Remove(context.Background(), "/d", true); !errors.Is(err, ErrTree) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Directories a session made and emptied, or filled well within the limit, are
+// removed: names debugfs still lists and long paths do not stop it.
+func TestRemoveTrees(t *testing.T) {
+	ctx := context.Background()
+	fill := func(dir string, n int, made func(p string) string) func(root string) {
+		return func(root string) {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for i := range n {
+				write(t, filepath.Join(root, made(fmt.Sprintf("%s/f%04d", dir, i))), "")
+			}
+		}
+	}
+	itself := func(p string) string { return p }
+	t.Run("emptied", func(t *testing.T) {
+		s := openSession(t, mkImage(t, fill("d", 2500, itself)))
+		var files []string
+		for i := range 2500 {
+			files = append(files, fmt.Sprintf("/d/f%04d", i))
+		}
+		for some := range slices.Chunk(files, 100) {
+			if err := s.RemoveAll(ctx, some); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.List(ctx, []string{"/d", "/lost+found"}, 1); err != nil || len(got["/d"])+len(got["/lost+found"]) != 0 {
+			t.Fatalf("an emptied directory lists %v, %v", got, err)
+		}
+		if err := s.Remove(ctx, "/d", false); err != nil {
+			t.Fatal(err)
+		}
+		fsckClean(t, s.image)
+	})
+	for name, setup := range map[string]func(string){
+		"long paths":       fill("d/"+strings.Repeat("a", 200)+"/"+strings.Repeat("b", 200), 3000, itself),
+		"many directories": fill("d", 1500, func(p string) string { return p + "/x" }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openSession(t, mkImage(t, setup))
+			if err := s.Remove(ctx, "/d", false); !errors.Is(err, ErrNotEmpty) {
+				t.Fatalf("not recursive: %v", err)
+			}
+			if err := s.Remove(ctx, "/d", true); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Inspect(ctx, []string{"/d"}, nil)
+			if err != nil || got["/d"].Kind != Missing {
+				t.Fatalf("/d is a %s, %v", got["/d"].Kind, err)
+			}
+			fsckClean(t, s.image)
+		})
 	}
 }

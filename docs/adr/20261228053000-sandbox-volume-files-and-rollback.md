@@ -144,7 +144,9 @@ refused and fail for the same reasons.
 - **A move never replaces.** A target that exists fails it. A directory is
   renamed within its parent only: debugfs does not rewrite `..`, so moving one
   elsewhere would damage the filesystem.
-- **`mkdir`** makes missing parents, and fails when something is at the path.
+- **`mkdir`** makes missing parents, and fails when a file is at the path.
+- **On a full volume** uploads that do not fit fail alone. A delete behind them is
+  still made, and an upload behind the delete is tried in the room it made.
 - **An older vmmd or agentd** does not know the operation and looks for the bytes
   of an upload, which do not exist. The change fails and nothing is written.
 
@@ -173,7 +175,8 @@ A node on storage grants (ADR-20261117190000) may reach volume data while it
 runs a session of the account, or while it writes the account's uploads. For the
 second, schedd now names the nodes it may pick (`PlaceSandboxVolumeWrite`) and
 agentd records them on the claimed uploads before it asks for the write. The
-key rules are in that ADR's amendment 3.
+key rules are in that ADR's amendment 3. The nodes besides the one that held the
+volume are picked anew for each try, so a few broken ones do not fail it.
 
 "Other names, larger files and deletions go through a session" (§3) now holds
 for other names and larger files only.

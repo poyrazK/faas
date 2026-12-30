@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -58,6 +59,9 @@ const (
 	maxFileBytes    = 64 << 20
 	maxRemoveDepth  = 32
 	maxRemoveTotals = 10000
+	// removeListDirs is how many directories one tool run lists: each marks
+	// its listing on the tool's capped stderr.
+	removeListDirs = 200
 )
 
 // WriteFiles makes every file hold its Data. Missing parent directories are
@@ -277,16 +281,20 @@ func (s *Session) treeRemovals(ctx context.Context, trees []string) ([]byte, err
 	}
 	total := 0
 	for len(frontier) > 0 {
-		paths := make([]string, len(frontier))
-		for i, d := range frontier {
-			paths[i] = d.path
-		}
-		listing, err := s.List(ctx, paths, maxRemoveTotals-total)
-		if errors.Is(err, errListTooLong) {
-			return nil, fmt.Errorf("%w: %w", ErrTree, err)
-		}
-		if err != nil {
-			return nil, err
+		listing := make(map[string][]DirEntry, len(frontier))
+		for some := range slices.Chunk(frontier, removeListDirs) {
+			paths := make([]string, len(some))
+			for i, d := range some {
+				paths[i] = d.path
+			}
+			got, err := s.List(ctx, paths, maxRemoveTotals)
+			if errors.Is(err, errListTooLong) {
+				return nil, fmt.Errorf("%w: %w", ErrTree, err)
+			}
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(listing, got)
 		}
 		var next []dir
 		for _, d := range frontier {
@@ -300,7 +308,7 @@ func (s *Session) treeRemovals(ctx context.Context, trees []string) ([]byte, err
 				if e.Name == "" || strings.Contains(e.Name, "/") {
 					return nil, fmt.Errorf("guestdisk: invalid name under %s", d.path)
 				}
-				if err := checkQuotable(child); err != nil {
+				if err := checkListPath(child); err != nil {
 					return nil, fmt.Errorf("%w: %w", ErrTree, err)
 				}
 				if e.Kind == Directory {
@@ -330,7 +338,9 @@ func (s *Session) treeRemovals(ctx context.Context, trees []string) ([]byte, err
 // may hold only debugfs's version banner, the probe markers' own "not found"
 // lines and, for paths in expectMissing, theirs.
 func (s *Session) applyScript(ctx context.Context, script []byte, probes *probeBatch, expectMissing map[string]bool, readDirs []string) (map[string]Entry, error) {
-	res, err := s.run(ctx, s.ed.debugfs, []string{"-w", "-f", "-", s.toolImage()}, script, runLimits{output: probes.output + 1<<20, readDirs: readDirs})
+	// debugfs echoes each command behind its prompt.
+	echoed := len(script) + bytes.Count(script, []byte("\n"))*len(echo(nil))
+	res, err := s.run(ctx, s.ed.debugfs, []string{"-w", "-f", "-", s.toolImage()}, script, runLimits{output: probes.output + echoed + 1<<20, readDirs: readDirs})
 	if err != nil {
 		return nil, fmt.Errorf("guestdisk: edit: %w", err)
 	}

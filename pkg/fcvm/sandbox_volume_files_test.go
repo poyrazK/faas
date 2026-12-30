@@ -186,6 +186,20 @@ func TestWriteVolumeFilesThatFail(t *testing.T) {
 	}
 }
 
+// smallVolumes gives new volumes a filesystem of 16 MiB: full soon.
+func smallVolumes(v *SandboxVolumes) {
+	run := v.run
+	v.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if strings.Contains(name, "mkfs") || strings.Contains(name, "mke2fs") {
+			args = append(slices.Clone(args), "16M")
+		}
+		if strings.Contains(name, "resize2fs") {
+			return nil, nil
+		}
+		return run(ctx, name, args...)
+	}
+}
+
 // A file that does not fit is left out; those that fit are in the version.
 func TestWriteFilesToAFullVolume(t *testing.T) {
 	ctx := context.Background()
@@ -194,17 +208,7 @@ func TestWriteFilesToAFullVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := v.run
-	v.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if strings.Contains(name, "mkfs") || strings.Contains(name, "mke2fs") {
-			// A filesystem of 16 MiB in the volume's file: full soon.
-			args = append(slices.Clone(args), "16M")
-		}
-		if strings.Contains(name, "resize2fs") {
-			return nil, nil
-		}
-		return run(ctx, name, args...)
-	}
+	smallVolumes(v)
 	big := bytes.Repeat([]byte{7}, 7<<20)
 	_, refused, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/a", []byte("fits")), upload("b", "/big1", big),
 		upload("c", "/big2", big), upload("d", "/d", []byte("fits too"))))
@@ -220,6 +224,35 @@ func TestWriteFilesToAFullVolume(t *testing.T) {
 	}
 	if _, err := fs.Stat(ctx, "/big2"); !errors.Is(err, ext4read.ErrNotFound) {
 		t.Fatalf("the refused file is there: %v", err)
+	}
+	noEditLeft(t, v)
+}
+
+// A delete is made on a volume that took no more uploads, and one after it
+// has its room.
+func TestDeleteOnAFullVolume(t *testing.T) {
+	ctx := context.Background()
+	v := fileVolumes(t)
+	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	smallVolumes(v)
+	big := bytes.Repeat([]byte{7}, 7<<20)
+	if _, _, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/old", big))); err != nil {
+		t.Fatal(err)
+	}
+	_, refused, err := v.WriteFiles(ctx, store, volumeWrite("v1", "v2", upload("b", "/b", append(big, big...)), upload("c", "/c", append(big, big...)), upload("d", "/d", big[:1]),
+		SandboxVolumeFile{UploadID: "e", Operation: api.SandboxVolumeDeleteFile, Path: "/old"}, upload("f", "/f", big)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"b": volumeFileFull, "c": volumeFileFull, "d": volumeFileFull}; !maps.Equal(refused, want) {
+		t.Fatalf("refused = %v", refused)
+	}
+	fs := readVersion(t, store, "v2")
+	if _, err := fs.Stat(ctx, "/old"); !errors.Is(err, ext4read.ErrNotFound) || !bytes.Equal(versionFile(t, fs, "/f"), big) {
+		t.Fatalf("after the delete: %v", err)
 	}
 	noEditLeft(t, v)
 }

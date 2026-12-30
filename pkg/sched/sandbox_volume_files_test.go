@@ -112,6 +112,20 @@ func TestPlaceSandboxVolumeWrite(t *testing.T) {
 	if other, err := runner.PlaceSandboxVolumeWrite(ctx, "a-node-that-left"); err != nil || len(other) != 3 {
 		t.Fatalf("placed without its node = %v, %v", other, err)
 	}
+	// A write tried again reaches the rest of the pool.
+	seen := map[string]bool{}
+	for range 100 {
+		again, err := runner.PlaceSandboxVolumeWrite(ctx, last)
+		if err != nil || again[0] != last {
+			t.Fatalf("placed again = %v, %v", again, err)
+		}
+		for _, id := range again {
+			seen[id] = true
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("100 placements reached %v", seen)
+	}
 	write := func(nodes ...string) error {
 		router.volumeAsked = nil
 		_, _, err := runner.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: last, NodeIDs: nodes, Request: &vmmdpb.WriteSandboxVolumeFilesRequest{}})
