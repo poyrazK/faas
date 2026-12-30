@@ -5320,6 +5320,12 @@ HTTP 409 Conflict · Docker unavailable
 
 See [Run Docker in a sandbox](sandbox-docker.md).
 
+### `sandbox_preview_timeout`
+
+HTTP 503 Service Unavailable · The sandbox's server took too long
+
+See [Gregale sandboxes: beta guide](sandbox-beta.md).
+
 ### `sandbox_previews_off`
 
 HTTP 503 Service Unavailable · Sandbox previews are off
