@@ -350,8 +350,9 @@ func (f cloneCoordinatorFixture) finish(t *testing.T) state.ProjectEnvironmentCl
 // with its full verified copy and the credentials the clone prepared for it.
 func TestPGClonePublicationRequiresBucketCopyProof(t *testing.T) {
 	for fault, statement := range map[string]string{
-		"unverified_object":  `update project_environment_clone_object_entries set verified_sha256='' where operation_id=$1`,
-		"object_not_copied":  `update project_environment_clone_object_entries set copied_at=null where operation_id=$1`,
+		"object_not_copied":  `update project_environment_clone_object_entries set copied_at=null, target_etag='', verified_sha256='' where operation_id=$1`,
+		"object_unconfirmed": `update project_environment_clone_object_entries set target_etag='' where operation_id=$1`,
+		"object_missing":     `delete from project_environment_clone_object_entries where operation_id=$1`,
 		"bucket_made_public": `update object_buckets set public_read=true where environment_clone_operation_id=$1`,
 		"bucket_not_ready":   `update object_buckets set state='deleting' where environment_clone_operation_id=$1`,
 		"foreign_bucket":     `update object_buckets set environment_clone_operation_id=null where environment_clone_operation_id=$1`,
