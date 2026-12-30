@@ -74,6 +74,7 @@ gregale_delete_sandbox_service
 gregale_delete_sandbox_volume
 gregale_edit_sandbox_file
 gregale_edit_sandbox_files
+gregale_edit_sandbox_volume_files
 gregale_expose_sandbox_port
 gregale_fork_sandbox
 gregale_get_sandbox_job_artifact
