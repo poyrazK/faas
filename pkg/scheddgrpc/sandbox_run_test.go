@@ -60,6 +60,11 @@ func (f *fakeSandboxRunner) WriteSandboxVolumeFiles(_ context.Context, w sched.S
 	return "agents-1", f.volumeAnswer, nil
 }
 
+// PlaceSandboxVolumeWrite picks the preferred node, then agents-1.
+func (f *fakeSandboxRunner) PlaceSandboxVolumeWrite(_ context.Context, preferred string) ([]string, error) {
+	return []string{preferred, "agents-1"}, f.err
+}
+
 func (f *fakeSandboxRunner) DeleteSandboxVolume(_ context.Context, nodeID, accountID, sandboxID string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
