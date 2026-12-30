@@ -168,7 +168,7 @@ func finishPrivateMCPDeploy(ctx context.Context, c *Client, o mcpDeployOptions, 
 		return printErr("MCP private catalog", err)
 	}
 	report := mcphosting.Report{Endpoint: candidate, OK: true, Tools: contract.Tools, Capabilities: contract.Capabilities, Extensions: contract.Extensions, Resources: contract.Resources, ResourceTemplates: contract.ResourceTemplates, Prompts: contract.Prompts}
-	if err := validateMCPReviewedToolCatalog(cfg, report); err != nil {
+	if err := validateMCPReviewedServerTools(ctx, c, o.slug, cfg, report); err != nil {
 		return printErr("MCP reviewed catalog", err)
 	}
 	health := probeMCPCatalogDeployment(ctx, c, o.slug, id, candidate, 2*time.Second)

@@ -121,7 +121,7 @@ func (r fanoutRig) finish(c agents.Claim, spent int64, result string) {
 
 func (r fanoutRig) advance() []agents.FanoutEnd {
 	r.t.Helper()
-	ends, _, err := r.s.AdvanceFanouts(context.Background(), 0, 10, true)
+	ends, _, err := r.s.AdvanceFanouts(context.Background(), 0, 10, true, true)
 	if err != nil {
 		r.t.Fatal(err)
 	}
