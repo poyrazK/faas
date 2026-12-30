@@ -1,5 +1,7 @@
 //go:build metal && linux
 
+// adr: 20261214155209 §2 — the disk reading a silent guest leaves unanswered.
+//
 // Sessions whose guest crashed, on real VMs through vmmd's own RunSandbox and
 // SandboxCall. A guest that panics and reboots ends its Firecracker, and the
 // session with it. One that goes silent leaves Firecracker running: vmmd
@@ -14,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -120,6 +123,10 @@ func (n *deadGuestNode) open(t *testing.T, instance, base string, resumed bool) 
 	if err != nil || ev.GetBooted() == nil {
 		t.Fatalf("boot %s = %v %v", instance, ev, err)
 	}
+	// A failed restore cold boots by design, which would test the wrong guest.
+	if got := ev.GetBooted().GetMethod(); resumed != (got == vmmdpb.WakeMethod_WAKE_RESTORE) {
+		t.Fatalf("%s came up by %v, want a restore: %v", instance, got, resumed)
+	}
 	t.Cleanup(func() { _ = n.m.Destroy(context.Background(), instance) })
 	// What wantNothingLeft looks for is there while the VM runs.
 	if _, err := fcvm.VMCgroupIntForTest(api.PlanPro, instance, "memory.current"); err != nil || len(vmProcesses(t, instance)) == 0 {
@@ -136,7 +143,8 @@ func (n *deadGuestNode) open(t *testing.T, instance, base string, resumed bool) 
 	return s
 }
 
-// call runs script as root through SandboxCall and returns the call's error.
+// call runs script as root through SandboxCall. It returns the call's error,
+// or one for a script that did not run to a clean end.
 func (s *deadGuestSession) call(script string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -160,6 +168,13 @@ func (s *deadGuestSession) call(script string, timeout time.Duration) error {
 		}
 		switch ev.GetFrame().GetType() {
 		case sandboxproto.FrameResult:
+			var res sandboxproto.ExecResult
+			if err := json.Unmarshal(ev.GetFrame().GetBody(), &res); err != nil {
+				return err
+			}
+			if res.ExitCode != 0 || res.Signal != 0 || res.TimedOut || res.Killed {
+				return fmt.Errorf("the script ended with %+v", res)
+			}
 			return nil
 		case sandboxproto.FrameError:
 			return status.Error(codes.Internal, string(ev.GetFrame().GetBody()))
@@ -340,9 +355,14 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 			t.Parallel()
 			s := on.open(t, "dg-busy", base, false)
 			// Many CPU hogs on one vCPU, and writes that outrun the drive.
-			script := `for i in $(seq 32); do (while :; do :; done) & done
-for i in $(seq 4); do (while :; do dd if=/dev/zero of=/workspace/w$i bs=1M count=150 2>/dev/null; done) & done
-sleep 150; kill $(jobs -p) 2>/dev/null; exit 0`
+			// Exit 3 is a load that did not last.
+			script := `pids=
+for i in $(seq 32); do (while :; do :; done) & pids="$pids $!"; done
+for i in $(seq 4); do (while :; do dd if=/dev/zero of=/workspace/w$i bs=1M count=150 2>/dev/null || exit 1; done) & pids="$pids $!"; done
+sleep 150
+for p in $pids; do kill -0 $p || exit 3; done
+kill $pids; exit 0`
+			loadBegun := time.Now()
 			loaded := make(chan error, 1)
 			go func() { loaded <- s.call(script, 4*time.Minute) }()
 			// How long the guest left vmmd's disk reading unanswered.
@@ -353,6 +373,9 @@ sleep 150; kill $(jobs -p) 2>/dev/null; exit 0`
 				case err := <-loaded:
 					if err != nil {
 						t.Errorf("the busy call: %v", err)
+					}
+					if took := time.Since(loadBegun); took < 150*time.Second {
+						t.Errorf("the load ran for %s, want 150 s", took)
 					}
 					done = true
 				case <-time.After(time.Second):
