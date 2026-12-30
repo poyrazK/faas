@@ -1,6 +1,6 @@
 package sched
 
-// adr: 20261228090000 §4 — the named volumes a job attaches. A run's versions
+// adr: 20261228093500 §4 — the named volumes a job attaches. A run's versions
 // are copied to a node before its task takes an instance, so a large volume
 // holds no memory. A run that writes has the volume's one writer lease from
 // its first attempt until it ends. After the attempt succeeds its VM stops,

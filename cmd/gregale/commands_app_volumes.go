@@ -1,6 +1,6 @@
 package main
 
-// `gregale app volume` (ADR-20261228090000): the named volumes an app reads,
+// `gregale app volume` (ADR-20261228093500): the named volumes an app reads,
 // declared in gregale.yaml, and a deploy of the live source that reads the
 // newest data.
 

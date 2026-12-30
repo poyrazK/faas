@@ -59,6 +59,29 @@ func TestExecutionTemplateWaitsForDataImports(t *testing.T) {
 	}
 }
 
+// adr: 171 — amendment 15: a template with the marker layer's 10 MB is not
+// captured.
+func TestWaitExecutionTemplateReadyRefusesAnUngrownDisk(t *testing.T) {
+	for name, tc := range map[string]struct {
+		console string
+		want    error
+	}{
+		"grown":     {console: "guest-init: stage execution-ready\n"},
+		"not grown": {console: "guest-init: stage execution-disk-not-grown\nguest-init: stage execution-ready\n", want: errExecutionDiskNotGrown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			console := filepath.Join(t.TempDir(), "console.log")
+			if err := os.WriteFile(console, []byte(tc.console), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			v := &JailerVMM{recs: map[string]*instanceRecord{"template": {consolePath: console, done: make(chan struct{})}}}
+			if err := v.WaitExecutionTemplateReady(t.Context(), "template", time.Second); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 // A failed import reaches vmmd: the guest settles either way, and only the
 // earlier stage line tells the two apart.
 func TestWaitExecutionTemplateWarmReportsAFailedImport(t *testing.T) {

@@ -71,12 +71,12 @@ var (
 type NamedVolumeInUseError struct {
 	Volume string
 	Writer string
-	// JobRun is the job run writing it (ADR-20261228090000 §4).
+	// JobRun is the job run writing it (ADR-20261228093500 §4).
 	JobRun string
 	// Checkpoints counts the live checkpoints whose sessions attach it.
 	Checkpoints int
 	// Apps counts the apps that attach it, or whose deployments read it
-	// (ADR-20261228090000 §2).
+	// (ADR-20261228093500 §2).
 	Apps int
 	// Jobs counts the jobs that attach it, or whose runs do.
 	Jobs int

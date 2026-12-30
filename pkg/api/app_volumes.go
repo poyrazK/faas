@@ -7,7 +7,7 @@ import (
 	"net/url"
 )
 
-// Named volumes that apps read (ADR-20261228090000).
+// Named volumes that apps read (ADR-20261228093500).
 const (
 	// CodeVolumeNoVersion: a deploy attaches a volume nothing was stored in.
 	CodeVolumeNoVersion = "volume_no_version"

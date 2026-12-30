@@ -1557,7 +1557,7 @@ type JobVmmSpec struct {
 	ProcessUser    string
 	ProcessWorkdir string
 	// Volumes are the named volumes the VM attaches, one of them for writing
-	// at most (ADR-20261228090000 §4).
+	// at most (ADR-20261228093500 §4).
 	Volumes []JobVmmVolume
 }
 

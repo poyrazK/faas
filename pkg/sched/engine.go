@@ -733,6 +733,9 @@ type Engine struct {
 	// snapshotGrace tracks, per deployment and node, when wakes started
 	// cold-booting for want of a usable snapshot (wake_snapshot_grace.go).
 	snapshotGrace snapshotGraceTracker
+	// restoreHooks holds back the recapture of snapshots an app's
+	// after_restore hook keeps rejecting (restore_hook_hold.go).
+	restoreHooks restoreHookHolds
 	// frozenTier (ADR-1151, schedd `frozen_tier`) freezes idle eligible
 	// instances in place instead of parking them. Thaw and frozen parks run
 	// either way.
@@ -4996,10 +4999,13 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	bootInput.identity.InstanceID = fresh.ID
 	bootInput.identity.NodeID = fresh.NodeID
 	// A request wake's place in the snapshot grace (api.PlatformWakeSnapshotGrace):
-	// the gateway keeps a cold boot inside it out of the platform wake SLO.
+	// the gateway keeps a cold boot inside it out of the platform wake SLO. So
+	// does one without a snapshot because the app's own hook rejects them.
+	awaitsHeldRecapture := e.noteRestoreHook(&bootInput, fresh.NodeID, out)
+	awaitsSnapshot := coldBootAwaitsSnapshot(bootInput.coldReason, out)
 	snapshotGrace := mode == string(state.InstanceModeNormal) &&
-		e.snapshotGrace.observe(bootInput.depID, fresh.NodeID, coldBootAwaitsSnapshot(bootInput.coldReason, out),
-			out.Method == vmmdpb.WakeMethod_WAKE_RESTORE, time.Now())
+		(e.snapshotGrace.observe(bootInput.depID, fresh.NodeID, awaitsSnapshot,
+			out.Method == vmmdpb.WakeMethod_WAKE_RESTORE, time.Now()) || (awaitsHeldRecapture && awaitsSnapshot))
 	return WakeResult{InstanceID: bootInput.insID, NodeID: fresh.NodeID, Method: out.Method, StartupOOM: out.StartupOOM, SnapshotGrace: snapshotGrace, WakeID: bootInput.wakeID, Port: bootInput.spec.Port, DeploymentID: bootInput.depID, RequestCount: fresh.RequestCount, Identity: bootInput.identity}, nil
 }
 
@@ -9626,6 +9632,12 @@ func (e *Engine) captureWarmSnapshotLocked(ctx context.Context, ins state.Instan
 	// shared with the freeze decision's warmCapturePending so the two
 	// cannot drift (Hunt 12 H12-52).
 	if !warmCaptureInstanceGatesOpen(app, ins, time.Now()) {
+		return SnapshotBytes{}, nil
+	}
+
+	// The app's after_restore hook keeps rejecting restores: a warm capture
+	// waits as a clean recapture does (restore_hook_hold.go).
+	if e.restoreHooks.held(ins.DeploymentID, e.clock()) {
 		return SnapshotBytes{}, nil
 	}
 

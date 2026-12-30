@@ -22,6 +22,8 @@ package fcvm
 //     "adoption across a vmmd restart", step 2) is adopted running: the
 //     successor lists it with its owner's state and the file the session
 //     wrote before the restart is still there.
+//   - An app with open upstream circuits (adoption_circuit_metal_test.go):
+//     adopted running, and only the circuits still open keep rejecting.
 //   - A job whose command exits while no vmmd runs: both vmmds are one
 //     Type=notify unit with an fd store, restarted by Restart=on-failure, as
 //     faas-vmmd.service is. The exit frame waits in the stored listener's
@@ -112,7 +114,7 @@ func TestMetalAdoptionKinds(t *testing.T) {
 			t.Fatalf("measured admitted guest: %v", res)
 		}
 	})
-	// adr: 20261228090000 §3 — the successor counts the VM as a reader of its
+	// adr: 20261228093500 §3 — the successor counts the VM as a reader of its
 	// volume copy, so the copy is not evicted under it.
 	t.Run("app reading a volume adopted running", func(t *testing.T) {
 		res := runAdoptionKind(t, "app-volume")
@@ -185,6 +187,7 @@ func TestMetalAdoptionKinds(t *testing.T) {
 			}
 		})
 	}
+	testAdoptionCircuitKinds(t)
 	t.Run("job exit sent while no vmmd runs", func(t *testing.T) {
 		res := runAdoptionJobUnit(t)
 		if res["adopted"] != true || res["listener_stored"] != true || res["exit_code"] != float64(adoptionJobExitCode) ||
@@ -337,6 +340,8 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 		inst, err = bootAdmittedWarm(t, ctx, m, dir, instance, base, layer)
 	case "admitted-measured":
 		inst, err = bootAdmittedMeasured(t, ctx, m, dir, instance, base, layer)
+	case "circuit-open", "circuit-one-closed", "circuit-closed", "circuit-unreadable", "circuit-breaker-off":
+		inst, err = bootOpenCircuits(ctx, m, instance, base, layer)
 	case "sandbox":
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
 	case "sandbox-registries":
@@ -470,8 +475,16 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	if kind == "app-volume" {
 		reads = adoptionVolumeReads(t, m, dir)
 	}
+	circuits := strings.HasPrefix(kind, adoptionCircuitPrefix)
+	if circuits {
+		adoptionCircuitSuccessor(ctx, m, kind, g, res)
+	}
 	rep, ok := adoptSurvivors(ctx, m, res)
 	if !ok {
+		return
+	}
+	if circuits {
+		checkAdoptedCircuits(ctx, m, g, rep, res)
 		return
 	}
 	switch kind {

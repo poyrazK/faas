@@ -51,7 +51,7 @@ func (s *sandboxServer) syncReserved(rel string) string {
 }
 
 // syncTree is an open directory a sync reads or writes: one of the workspace,
-// or of a named volume the session writes (ADR-20261228090000 §4).
+// or of a named volume the session writes (ADR-20261228093500 §4).
 type syncTree struct {
 	root *os.Root
 	rel  string

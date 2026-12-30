@@ -1,11 +1,11 @@
--- filename: 20261229141201797_app_volumes.sql
+-- filename: 20261230085322100_app_volumes.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- The foreign keys lock the tables they name briefly.
 SET LOCAL lock_timeout = '5s';
 
--- ADR-20261228090000 §1: the named volumes an app attaches read-only. This is
+-- ADR-20261228093500 §1: the named volumes an app attaches read-only. This is
 -- what the customer asked for; deployment_volume_attachments is what each
 -- deployment got.
 CREATE TABLE IF NOT EXISTS app_volume_attachments (
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS app_volume_attachments (
  UNIQUE (app_id, mount_path)
 );
 CREATE INDEX IF NOT EXISTS app_volume_attachments_volume ON app_volume_attachments (volume_id);
-COMMENT ON TABLE app_volume_attachments IS 'ADR-20261228090000 §1: named volumes an app attaches read-only.';
+COMMENT ON TABLE app_volume_attachments IS 'ADR-20261228093500 §1: named volumes an app attaches read-only.';
 
 -- +goose Down
 DROP TABLE IF EXISTS app_volume_attachments;

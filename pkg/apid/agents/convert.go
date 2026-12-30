@@ -34,7 +34,7 @@ func versionJSON(v agentstore.Version) api.AgentVersion {
 			PromptTemplate: v.PromptTemplate, RAMMB: v.RAMMB, TimeoutSec: v.TimeoutSec,
 			Integrations: v.Integrations, AIBudgetMillicents: v.AIBudgetMillicents, Deliveries: deliveriesJSON(v.Deliveries),
 			PauseDuringModelCalls: &pause, CapabilityPolicy: policy, RecordContent: v.RecordContent,
-			KeepWorkspace: v.KeepWorkspace, Checkpoints: v.Checkpoints, Memory: v.Memory, ResultSchema: v.ResultSchema, Fanout: v.Fanout,
+			KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit, Checkpoints: v.Checkpoints, Memory: v.Memory, ResultSchema: v.ResultSchema, Fanout: v.Fanout,
 		},
 		CreatedAt: v.CreatedAt,
 	}
@@ -78,6 +78,9 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	}
 	if g := r.GitHub; g != nil {
 		out.GitHub = &api.AgentGitHubTarget{Repository: g.Repository, Number: g.Number, InstallationID: g.InstallationID}
+	}
+	if c := r.Caller; c != nil {
+		out.Caller = &api.AgentRunCaller{TraceID: c.TraceID, SpanID: c.SpanID}
 	}
 	out.ContinuedFromStep = r.ContinuedFromStep
 	out.ContinuedFrom, out.Workspace = r.ContinuedFrom, workspaceJSON(r.Workspace, time.Now())

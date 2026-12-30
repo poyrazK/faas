@@ -1,6 +1,6 @@
 package main_test
 
-// adr: 20261228090000 §4 — `job volume` reads and replaces a job's volumes.
+// adr: 20261228093500 §4 — `job volume` reads and replaces a job's volumes.
 
 import (
 	"encoding/json"

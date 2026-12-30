@@ -58,7 +58,7 @@ func fanoutJSON(f *agentstore.Fanout) *api.AgentRunFanout {
 	if f == nil {
 		return nil
 	}
-	out := &api.AgentRunFanout{Pick: f.Spec.Pick, AIBudgetMillicents: f.Spec.AIBudgetMillicents, WinnerRunID: f.WinnerRunID,
+	out := &api.AgentRunFanout{Pick: f.Spec.Pick, Count: f.Spec.Count, AIBudgetMillicents: f.Spec.AIBudgetMillicents, WinnerRunID: f.WinnerRunID,
 		PickedBy: f.PickedBy, Reason: f.Reason, Candidates: []api.AgentRunFanoutCandidate{}}
 	tests := map[int]string{}
 	for _, m := range f.Members {

@@ -42,7 +42,7 @@ type FunctionSpec struct {
 	// (ADR-20261225170000). An omitted key leaves the app's image alone and
 	// an empty one, `image: {}`, clears it.
 	Image *api.FunctionImage `yaml:"image,omitempty"`
-	// Volumes are the named volumes the function reads (ADR-20261228090000).
+	// Volumes are the named volumes the function reads (ADR-20261228093500).
 	// An omitted key leaves the app's volumes alone and an empty list removes
 	// them.
 	Volumes []VolumeMount `yaml:"volumes,omitempty"`

@@ -396,13 +396,13 @@ type VmmdClient interface {
 	// before a customer request wakes the app (ADR-20261106214916).
 	SnapshotBackingCurrent(ctx context.Context, in *SnapshotBackingCurrentRequest, opts ...grpc.CallOption) (*SnapshotBackingCurrentResponse, error)
 	// PrepareAppVolumes makes volume versions files on this node, before a
-	// deployment that reads them boots here (ADR-20261228090000 §3). It returns
+	// deployment that reads them boots here (ADR-20261228093500 §3). It returns
 	// once they are all here; a caller that gives up leaves the downloads
 	// running and asks again. ResourceExhausted: the node has no room for them.
 	// Unimplemented: this vmmd boots no app with volumes.
 	PrepareAppVolumes(ctx context.Context, in *PrepareAppVolumesRequest, opts ...grpc.CallOption) (*PrepareAppVolumesResponse, error)
 	// PublishJobVolume stores what a finished job wrote to its volume as a new
-	// version (ADR-20261228090000 §4). The job's VM has ended. Asking again
+	// version (ADR-20261228093500 §4). The job's VM has ended. Asking again
 	// joins the upload or returns the stored version. NotFound: this node has
 	// no such copy. FailedPrecondition: the VM still runs.
 	PublishJobVolume(ctx context.Context, in *PublishJobVolumeRequest, opts ...grpc.CallOption) (*PublishJobVolumeResponse, error)
@@ -2441,13 +2441,13 @@ type VmmdServer interface {
 	// before a customer request wakes the app (ADR-20261106214916).
 	SnapshotBackingCurrent(context.Context, *SnapshotBackingCurrentRequest) (*SnapshotBackingCurrentResponse, error)
 	// PrepareAppVolumes makes volume versions files on this node, before a
-	// deployment that reads them boots here (ADR-20261228090000 §3). It returns
+	// deployment that reads them boots here (ADR-20261228093500 §3). It returns
 	// once they are all here; a caller that gives up leaves the downloads
 	// running and asks again. ResourceExhausted: the node has no room for them.
 	// Unimplemented: this vmmd boots no app with volumes.
 	PrepareAppVolumes(context.Context, *PrepareAppVolumesRequest) (*PrepareAppVolumesResponse, error)
 	// PublishJobVolume stores what a finished job wrote to its volume as a new
-	// version (ADR-20261228090000 §4). The job's VM has ended. Asking again
+	// version (ADR-20261228093500 §4). The job's VM has ended. Asking again
 	// joins the upload or returns the stored version. NotFound: this node has
 	// no such copy. FailedPrecondition: the VM still runs.
 	PublishJobVolume(context.Context, *PublishJobVolumeRequest) (*PublishJobVolumeResponse, error)

@@ -94,7 +94,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	const search = "11111111-1111-4111-8111-111111111111"
 	client, dir := pullFixture(t, func(a *api.Agent) {
 		v := a.Version
-		v.RecordContent, v.KeepWorkspace, v.Deliveries = true, true, nil
+		v.RecordContent, v.KeepWorkspace, v.LoopLimit, v.Deliveries = true, true, 20, nil
 		v.CapabilityPolicy = &api.AgentCapabilityPolicy{TaintMode: api.AgentCapabilityDeny,
 			Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebSearch, Mode: "allow"}},
 			Web:   json.RawMessage(`{"search":{"provider":"tavily","integration_id":"` + search + `","max_results":4,"deny_domains":["example.com"]}}`),
@@ -117,7 +117,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 		t.Fatalf("%v\n%s", err, body)
 	}
 	a := m.Agents[0]
-	if !a.RecordContent || !a.KeepWorkspace || a.TaintMode != "deny" {
+	if !a.RecordContent || !a.KeepWorkspace || a.LoopLimit != 20 || a.TaintMode != "deny" {
 		t.Errorf("settings are lost:\n%s", body)
 	}
 	if w := a.WebSearch; w == nil || w.Provider != "tavily" || w.Integration != "search-key" || w.MaxResults != 4 || len(w.DenyDomains) != 1 || w.Fallback != nil {

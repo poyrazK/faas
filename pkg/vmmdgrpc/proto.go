@@ -210,6 +210,10 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
 			api.CodeValidation, "Invalid execution restore request", "vcpu_count, mem_size_mib, and cpu_millicores must be positive")
 	}
+	if disk := int(req.GetEphemeralDiskMb()); disk != 0 && !api.ValidExecutionEphemeralDiskMB(disk) {
+		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
+			api.CodeValidation, "Invalid execution restore request", "ephemeral_disk_mb is not a supported size")
+	}
 	integrationIDs, err := api.NormalizeExecutionIntegrationIDs(req.GetOutboundIntegrationIds())
 	if err != nil {
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
@@ -252,6 +256,7 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		CPUMillicores: int(req.GetCpuMillicores()),
 		LeaseToken:    leaseToken, OutboundIntegrationIDs: integrationIDs,
 		EgressAllow: egressAllow, StartupCPUBoost: req.GetStartupCpuBoost(),
+		EphemeralDiskMB: int(req.GetEphemeralDiskMb()),
 	}, nil
 }
 
@@ -356,6 +361,9 @@ func executionFailureForWire(result executionproto.Result) (string, string) {
 		}
 		if result.FailureCode == "output_limit" {
 			return "output_limit", "execution output exceeded its byte limit"
+		}
+		if result.FailureCode == executionproto.FailureDiskFull {
+			return executionproto.FailureDiskFull, executionproto.DiskFullMessage
 		}
 		return "guest_error", "execution failed inside the isolated guest"
 	}

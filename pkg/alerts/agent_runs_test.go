@@ -5,6 +5,7 @@ package alerts_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ import (
 type agentAlertStore struct {
 	MemStore    *state.MemStore
 	failures    []state.FailedAgentRun
+	loops       []state.LoopingAgentRun
+	spend       state.AgentRunSpend
 	schedules   []state.AgentSchedule
 	declared    bool
 	targetErr   error
@@ -32,6 +35,19 @@ func (s *agentAlertStore) CountAgentRunFailures(_ context.Context, _, _, agent s
 
 func (s *agentAlertStore) ListAgentRunFailures(context.Context, string, string, string, time.Time, time.Time, int) ([]state.FailedAgentRun, error) {
 	return s.failures, nil
+}
+
+func (s *agentAlertStore) CountAgentRunLoops(_ context.Context, _, _, agent string, _, _ time.Time) (int64, error) {
+	s.agent = agent
+	return int64(len(s.loops)), nil
+}
+
+func (s *agentAlertStore) ListAgentRunLoops(context.Context, string, string, string, time.Time, time.Time, int) ([]state.LoopingAgentRun, error) {
+	return s.loops, nil
+}
+
+func (s *agentAlertStore) AgentRunSpend(context.Context, string, string, string, time.Time, time.Time, int) (state.AgentRunSpend, error) {
+	return s.spend, nil
 }
 
 func (s *agentAlertStore) AlertAgentTarget(context.Context, string, string, string) (bool, error) {
@@ -101,6 +117,46 @@ func TestEvaluatorAgentRunFailures(t *testing.T) {
 		"Agent triage run run-1 failed 2026-11-28 11:50 UTC (trigger api) — harness_failed: exit status 1"}
 	if notes := channels.sent[0].msg.Notes; len(notes) != 2 || notes[0] != want[0] || notes[1] != want[1] {
 		t.Fatalf("notes %q", notes)
+	}
+}
+
+// adr: 20261222121500 amendment 5 — loops and spend alert, and name the runs.
+func TestEvaluatorAgentLoopsAndSpend(t *testing.T) {
+	loops := []state.LoopingAgentRun{{RunID: "run-2", AgentName: "triage", Tool: "Edit", Repeats: 6, Calls: 3, At: at("11:58")},
+		{RunID: "run-1", AgentName: "triage", Tool: "Bash", Repeats: 20, Calls: 1, Stopped: true, At: at("11:50")}}
+	spend := func(millicents int64) state.AgentRunSpend {
+		return state.AgentRunSpend{Millicents: millicents, Runs: []state.SpendingAgentRun{{RunID: "run-3", AgentName: "triage", Trigger: "api", Millicents: 150_000}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		metric state.AlertMetric
+		store  agentAlertStore
+		want   []string // empty: no alert
+	}{
+		{"loops", state.AlertMetricAgentRunLoops, agentAlertStore{loops: loops}, []string{
+			"Agent triage run run-2 made the same 3 tool calls, the last one to Edit, 6 times in a row 2026-11-28 11:58 UTC",
+			"Agent triage run run-1 made the same call to Bash 20 times in a row 2026-11-28 11:50 UTC and was stopped by its loop_limit"}},
+		{"no loops", state.AlertMetricAgentRunLoops, agentAlertStore{}, nil},
+		{"spend", state.AlertMetricAgentRunSpend, agentAlertStore{spend: spend(200_001)}, []string{"Agent triage run run-3 spent $1.50 on models (trigger api)"}},
+		{"spend at the threshold", state.AlertMetricAgentRunSpend, agentAlertStore{spend: spend(200_000)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := tc.store
+			store.MemStore = state.NewMemStore()
+			_, ident := seedFailureRule(t, store.MemStore, tc.metric, func(r *state.AlertRule) {
+				r.AgentName = "triage"
+				if tc.metric == state.AlertMetricAgentRunSpend {
+					r.Threshold = 2
+				}
+			})
+			stats, channels := runFailureCountEvaluator(t, statetest.NewMem(&store), ident, at("12:00"))
+			if stats.Fired != min(len(tc.want), 1) || len(channels.sent) != stats.Fired {
+				t.Fatalf("stats %+v sent %d", stats, len(channels.sent))
+			}
+			if len(tc.want) > 0 && !slices.Equal(channels.sent[0].msg.Notes, tc.want) {
+				t.Fatalf("notes %q", channels.sent[0].msg.Notes)
+			}
+		})
 	}
 }
 

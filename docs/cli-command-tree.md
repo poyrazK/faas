@@ -307,6 +307,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
 | `gregale agents offers plan-set` | `gregale agent offer plan set` |
 | `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers ratings` | `gregale agent offer rating list` |
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
@@ -332,6 +333,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs start` | `gregale agent run start` |
 | `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents runs trace` | `gregale agent run trace` |
+| `gregale agents score delete` | `gregale agent score delete` |
+| `gregale agents score list` | `gregale agent score list` |
+| `gregale agents score set` | `gregale agent score set` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents telemetry create` | `gregale agent telemetry create` |
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
@@ -339,6 +343,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents telemetry update` | `gregale agent telemetry update` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
+| `gregale agents trace delete` | `gregale agent trace delete` |
+| `gregale agents trace get` | `gregale agent trace get` |
+| `gregale agents trace list` | `gregale agent trace list` |
+| `gregale agents trace settings` | `gregale agent trace settings` |
+| `gregale agents trace stats` | `gregale agent trace stats` |
 | `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
@@ -706,6 +715,8 @@ touch them. The tables below map each earlier name.
 | `gregale mcp connections approvals` | `gregale mcp connection approval set` |
 | `gregale mcp connections limits` | `gregale mcp connection limit get` |
 | `gregale mcp connections limits` | `gregale mcp connection limit set` |
+| `gregale mcp connections plan-mandate` | `gregale mcp connection mandate get` |
+| `gregale mcp connections plan-mandate` | `gregale mcp connection mandate set` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |

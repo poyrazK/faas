@@ -11,7 +11,7 @@ import (
 )
 
 // appVolumesClient changes the named volumes an app reads
-// (ADR-20261228090000).
+// (ADR-20261228093500).
 type appVolumesClient interface {
 	AppVolumes(ctx context.Context, slug string) (api.AppVolumeList, error)
 	PutAppVolumes(ctx context.Context, slug string, req api.PutAppVolumesRequest) (api.AppVolumeList, error)

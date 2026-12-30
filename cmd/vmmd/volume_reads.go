@@ -9,7 +9,7 @@ import (
 )
 
 // startVolumeReads lets apps on this node read named volumes, keeping at
-// most gb of their versions (ADR-20261228090000 §3). It runs before the VMs
+// most gb of their versions (ADR-20261228093500 §3). It runs before the VMs
 // the last vmmd left are adopted: they count as readers again.
 func startVolumeReads(mgr *fcvm.Manager, gb int, log *slog.Logger) {
 	if gb == 0 {

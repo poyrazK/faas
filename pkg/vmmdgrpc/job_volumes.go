@@ -1,6 +1,6 @@
 package vmmdgrpc
 
-// adr: 20261228090000 §4 — the volumes jobs attach, and what they wrote.
+// adr: 20261228093500 §4 — the volumes jobs attach, and what they wrote.
 
 import (
 	"context"

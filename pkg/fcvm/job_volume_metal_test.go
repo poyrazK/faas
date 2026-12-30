@@ -2,7 +2,7 @@
 
 package fcvm
 
-// adr: 20261228090000 §4 — a job reads stored volume versions and writes a
+// adr: 20261228093500 §4 — a job reads stored volume versions and writes a
 // private copy. What a successful one wrote, down to its last write, becomes
 // the next version once its VM is gone. A failed one leaves nothing.
 

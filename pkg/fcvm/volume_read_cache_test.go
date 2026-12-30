@@ -13,7 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
-// adr: 20261228090000 §3 — a version stays on the node after its last reader;
+// adr: 20261228093500 §3 — a version stays on the node after its last reader;
 // only whole copies are ever visible; copies in use are never evicted.
 
 // readCache is a cache holding maxChunks 4 MiB chunks over a volume with one

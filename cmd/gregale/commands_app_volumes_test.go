@@ -1,6 +1,6 @@
 package main_test
 
-// adr: 20261228090000 — a deploy brings the app's volumes to gregale.yaml's,
+// adr: 20261228093500 — a deploy brings the app's volumes to gregale.yaml's,
 // and `app volume` lists and refreshes them.
 
 import (

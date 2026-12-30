@@ -9,7 +9,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// jobVolumes serves the named volumes jobs attach (ADR-20261228090000 §4),
+// jobVolumes serves the named volumes jobs attach (ADR-20261228093500 §4),
 // behind the switches of the volumes apps read.
 func (s *server) jobVolumes() *jobvolumes.Handler {
 	h := &jobvolumes.Handler{Enabled: s.appVolumesOn(), Log: s.log,

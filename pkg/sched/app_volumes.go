@@ -1,6 +1,6 @@
 package sched
 
-// adr: 20261228090000 §3 — the named volumes an app reads. Every boot of a
+// adr: 20261228093500 §3 — the named volumes an app reads. Every boot of a
 // deployment carries the versions its creation fixed, in one order, because a
 // snapshot knows its drives by position. Before a deployment's first boot the
 // versions are copied to a few nodes, outside the app lock and with no

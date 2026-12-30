@@ -1,5 +1,5 @@
 // Package jobvolumes serves the named volumes a job attaches
-// (ADR-20261228090000 §4). A change applies from the job's next run: Postgres
+// (ADR-20261228093500 §4). A change applies from the job's next run: Postgres
 // fixes what a run reads when it is created.
 package jobvolumes
 

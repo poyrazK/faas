@@ -56,6 +56,7 @@ type Store interface {
 	EndPageSession(ctx context.Context, session string) error
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
 	PublicStore
+	RatingStore
 	ScheduleStore
 	FileStore
 	ChatStore
@@ -108,6 +109,8 @@ type Host interface {
 	Cards() Cards
 	// ChatOn reports whether the account's agents can hold conversations.
 	ChatOn(acct state.Account) bool
+	// RatingsOn reports whether the account's customers can rate runs.
+	RatingsOn(acct state.Account) bool
 	// StoreRunFiles stores an archive as a run's input drive, and
 	// RemoveRunFiles deletes it.
 	StoreRunFiles(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error

@@ -1,6 +1,6 @@
 package main_test
 
-// adr: 20261228090000 — a folder uploads into a volume through a short
+// adr: 20261228093500 — a folder uploads into a volume through a short
 // sandbox: it skips what is there, deletes only when asked, publishes one
 // version and always closes the sandbox.
 

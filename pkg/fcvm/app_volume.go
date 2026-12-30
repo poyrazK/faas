@@ -1,6 +1,6 @@
 package fcvm
 
-// adr: 20261228090000 — the named volume versions an app's VM reads. A wake
+// adr: 20261228093500 — the named volume versions an app's VM reads. A wake
 // takes them from the node's cache before it holds a lease or a network,
 // because a download can outlast the wake, and attaches them after the VM's
 // other drives as a sandbox session's are. The end of the VM ends its reads.

@@ -1,4 +1,4 @@
-// adr: 20261228090000 §2 — a volume version stays while a deployment that may
+// adr: 20261228093500 §2 — a volume version stays while a deployment that may
 // still boot reads it: one not over, or one of its app's newest superseded
 // ones in its scope. A volume such an app reads is not deleted.
 package agents_test
@@ -118,7 +118,7 @@ func TestDeploymentsKeepTheVolumeVersionsTheyRead(t *testing.T) {
 	}
 }
 
-// adr: 20261228090000 §2 — Postgres fixes a deployment's versions as it is
+// adr: 20261228093500 §2 — Postgres fixes a deployment's versions as it is
 // created and refuses one it cannot; a superseded deployment serves again only
 // with the versions it had.
 func TestDeploymentsGetTheirAppsVolumes(t *testing.T) {

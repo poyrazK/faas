@@ -1,6 +1,6 @@
 package fcvm
 
-// adr: 20261228090000 §4 — the named volumes a job's VM attaches. It reads
+// adr: 20261228093500 §4 — the named volumes a job's VM attaches. It reads
 // versions as an app does. The one volume it may write is a private copy of
 // the base version, named after the instance: after a successful exit the copy
 // becomes a new version, and after any other end it is dropped. The copy

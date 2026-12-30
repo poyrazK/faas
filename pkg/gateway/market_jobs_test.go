@@ -23,7 +23,7 @@ func TestMarketCallToAnAsyncRoute(t *testing.T) {
 	enqueuer := &recordingAsyncRouteEnqueuer{}
 	store := &fakeMarket{}
 	h, _, _ := newTestHandler(t)
-	h.WithAppsSuffix(".apps.dom").WithMarket(store).WithAsyncRouteEnqueuer(enqueuer)
+	h.WithMarket(store, ".apps.dom").WithAsyncRouteEnqueuer(enqueuer)
 	app := App{ID: "app_1", AccountID: "acct_1", Plan: api.PlanHobby, RequestInvocationsEnabled: true}
 	rule := &EdgeRuleAsyncResolved{ID: "rule", AccountID: "acct_1", AppID: "app_1"}
 	send := func(id string) *httptest.ResponseRecorder {
@@ -31,7 +31,7 @@ func TestMarketCallToAnAsyncRoute(t *testing.T) {
 		in := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://market.apps.dom/acme/summary", strings.NewReader(`{"url":"https://example.com/doc"}`))
 		in.Header.Set("Idempotency-Key", "report-1")
 		call := &marketCall{h: h, id: id, app: "jane-api", path: "/v1/summarize", subscriptionID: "sub-1", client: t.Context(), w: w}
-		if !h.applyEdgeRuleAsync(call, call.request(in, h.appsSuffix), app, rule) {
+		if !h.applyEdgeRuleAsync(call, call.request(in, h.market.suffix), app, rule) {
 			t.Fatal("the async rule did not answer")
 		}
 		call.returned = true

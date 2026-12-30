@@ -200,9 +200,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228004452100_sandbox_fork_volumes.sql", "20261228004452200_sandbox_fork_volumes_index.sql",
 		// ADR-20261228053000: rollback and file uploads.
 		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
-		// ADR-20261228090000: volumes of apps, deployments and jobs.
-		"20261229141201797_app_volumes.sql", "20261229141201798_deployment_volumes.sql",
-		"20261229141201799_job_volumes.sql", "20261229141201800_job_run_volumes.sql",
+		// ADR-20261228093500: volumes of apps, deployments and jobs.
+		"20261230085322100_app_volumes.sql", "20261230085322200_deployment_volumes.sql",
+		"20261230085322300_job_volumes.sql", "20261230085322400_job_run_volumes.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -254,6 +254,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227072625576_sandbox_job_trigger_changes.sql",
 		"20261227080357100_sandbox_job_trigger_merge_result.sql",
 		"20261227133409100_sandbox_job_failure_emails.sql",
+		"20261230072853100_sandbox_job_trigger_secrets.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -316,6 +317,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
 		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
 		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
+		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -369,6 +374,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
 	"20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+	"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
 	// ADR-20261227160000.
 	"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
 	// ADR-20261228090000.
@@ -730,6 +736,46 @@ func TestRunStateConstraints(t *testing.T) {
 	} {
 		if _, err := pool.Exec(ctx, sql, run.ID); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a trace leads to the run it belongs to
+// and to the runs its requests started, in its own account only.
+func TestRunsOfTrace(t *testing.T) {
+	s := agents.New(open(t))
+	ctx := context.Background()
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	caller := &agents.TraceContext{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	started, plain := admit(t, s, agents.Admission{Caller: caller}), admit(t, s, agents.Admission{})
+	if started.Caller == nil || *started.Caller != *caller || plain.Caller != nil {
+		t.Fatalf("callers %+v and %+v", started.Caller, plain.Caller)
+	}
+	for _, tc := range []struct {
+		name, account, trace string
+		want                 string
+		started              bool
+	}{
+		{"the caller's trace", account, caller.TraceID, started.ID, true},
+		{"the run's own trace", account, strings.ReplaceAll(plain.ID, "-", ""), plain.ID, false},
+		{"another account, caller", other, caller.TraceID, "", false},
+		{"another account, own", other, strings.ReplaceAll(plain.ID, "-", ""), "", false},
+		{"an unknown trace", account, "0af7651916cd43dd8448eb211c80319c", "", false},
+	} {
+		runs, err := s.RunsOfTrace(ctx, tc.account, tc.trace, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.want == "" {
+			if len(runs) != 0 {
+				t.Errorf("%s: found %+v", tc.name, runs)
+			}
+			continue
+		}
+		if len(runs) != 1 || runs[0].ID != tc.want || runs[0].Started != tc.started || runs[0].Agent != "triage" || runs[0].State != agents.StateQueued {
+			t.Errorf("%s: %+v", tc.name, runs)
 		}
 	}
 }

@@ -7,7 +7,7 @@ import (
 )
 
 // VolumeMount is a named volume an app or a function reads
-// (ADR-20261228090000 §1). A deployment keeps the version it started with.
+// (ADR-20261228093500 §1). A deployment keeps the version it started with.
 type VolumeMount struct {
 	// Volume is the volume's name or ID, and Path where its files appear.
 	Volume string `yaml:"volume"`

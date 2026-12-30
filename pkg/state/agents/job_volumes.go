@@ -16,7 +16,7 @@ import (
 // more than one task.
 var ErrJobRunEnded = errors.New("agents: the job run cannot write a volume")
 
-// JobVolume is a named volume a job attaches (ADR-20261228090000 §4).
+// JobVolume is a named volume a job attaches (ADR-20261228093500 §4).
 type JobVolume struct {
 	VolumeID  string
 	Name      string

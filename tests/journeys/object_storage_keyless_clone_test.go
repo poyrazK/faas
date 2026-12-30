@@ -41,7 +41,7 @@ func TestKeylessBucketClone(t *testing.T) {
 	project := tg.slug("kclone")
 	const clone = "kclone"
 	web := tg.app(t, "kcweb")
-	key := tg.scopedKey(t, "keyless-clone-storage")
+	key := tg.scopedKey(t, "keyless-clone-store")
 	bucket := &journeyBucket{app: web}
 	t.Cleanup(func() {
 		if tg.keep && t.Failed() {

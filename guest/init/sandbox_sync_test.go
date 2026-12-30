@@ -487,7 +487,7 @@ func TestSandboxSyncEmptyDirectories(t *testing.T) {
 	}
 }
 
-// adr: 20261228090000 — a sync may write a volume the session writes, and
+// adr: 20261228093500 — a sync may write a volume the session writes, and
 // keeps its chunks out of it.
 func TestSandboxSyncWritesAVolume(t *testing.T) {
 	f := newSandboxFixture(t)

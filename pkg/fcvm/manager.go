@@ -1007,6 +1007,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
 	executionTemplateCaptureActive  atomic.Int32
+	runDisks                        runDiskReservations
 	financialEgressRead             func(string) (uint64, error)
 	computeAuthority                FinancialComputeAuthority
 	computeNode, computeIncarnation string
@@ -1682,7 +1683,7 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}
-	return &Manager{
+	m := &Manager{
 		alloc:                             NewAllocator(),
 		run:                               run,
 		vmm:                               vmm,
@@ -1718,6 +1719,10 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 		conntrackCap:                 api.ConntrackCapProbe(),
 		characterizationWait:         api.CharacterizationHostDeadline,
 	}
+	if jailer, ok := vmm.(*JailerVMM); ok {
+		jailer.countRunDisk(m.reservedRunDisk)
+	}
+	return m
 }
 
 // SetHostRenderer attaches the host renderer seam. The vmmd main
@@ -4286,7 +4291,7 @@ type WakeRequest struct {
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
 	// ReadVolumes are the volume versions an app reads
-	// (ADR-20261228090000), in the order its first boot attached them: a
+	// (ADR-20261228093500), in the order its first boot attached them: a
 	// snapshot knows them by position.
 	ReadVolumes []ReadVolume `json:",omitempty"`
 	// sandboxNamedVolumes are a sandbox session's named volumes
@@ -4300,8 +4305,12 @@ type WakeRequest struct {
 	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it), or an agent run's disk
-	// (WakeAgentRun sets it).
+	// (WakeAgentRun sets it), or a code run's (WakeExecution and
+	// CaptureExecutionTemplate set it).
 	sandboxLayerBytes int64
+	// bootGrownLayer marks a code run, whose guest grows its filesystem only
+	// at boot: a snapshot captured with a smaller drive1 cannot serve it.
+	bootGrownLayer bool
 	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
 	// its own capture or a warm one; its restore tracks dirty pages for
 	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
@@ -4679,6 +4688,9 @@ type ExecutionWakeRequest struct {
 	// StartupCPUBoost gives a Run below one CPU one full CPU while it starts
 	// and shortly after (ADR-171 amendment 14).
 	StartupCPUBoost bool
+	// EphemeralDiskMB is the Run's admitted writable disk (ADR-171 amendment
+	// 15); 0 keeps the runtime layer's own size.
+	EphemeralDiskMB int
 }
 
 // WakeExecution restores or cold-boots one dedicated execution guest,
@@ -4708,6 +4720,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		}
 		network = api.SandboxNetworkWeb
 	}
+	defer m.runDisks.reserve(req.Instance, api.ExecutionDriveBytes(req.EphemeralDiskMB))()
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, AccountID: req.AccountID,
 		sandboxNetwork: network, sandboxEgressAllow: req.EgressAllow,
@@ -4716,6 +4729,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		MemSizeMiB: req.MemSizeMiB, CPUMillicores: req.CPUMillicores,
 		Snapshot: req.Snapshot, Plan: req.Plan, Runtime: req.Runtime,
 		executionCPUBoost: req.StartupCPUBoost,
+		sandboxLayerBytes: api.ExecutionDriveBytes(req.EphemeralDiskMB), bootGrownLayer: true,
 	})
 	if err != nil {
 		return nil, err
@@ -5341,7 +5355,7 @@ type JobBootRequest struct {
 	ProcessUser    string
 	ProcessWorkdir string
 	// Volumes are the job's named volumes, in the order it attaches them
-	// (ADR-20261228090000 §4).
+	// (ADR-20261228093500 §4).
 	Volumes []JobVolume
 }
 
@@ -6627,6 +6641,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			SandboxVolume:       req.sandboxVolume,
 			SandboxNamedVolumes: req.sandboxNamedVolumes,
 			SandboxLayerBytes:   req.sandboxLayerBytes,
+			bootGrownLayer:      req.bootGrownLayer && req.sandboxLayerBytes > 0,
 			sandboxTrackDirty:   req.sandboxTrackDirty,
 		}
 		if timings != nil {

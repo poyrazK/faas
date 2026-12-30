@@ -1,11 +1,11 @@
--- filename: 20261229141201799_job_volumes.sql
+-- filename: 20261230085322300_job_volumes.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- The foreign keys lock the tables they name briefly.
 SET LOCAL lock_timeout = '5s';
 
--- ADR-20261228090000 §4: the named volumes a job attaches. A job writes one
+-- ADR-20261228093500 §4: the named volumes a job attaches. A job writes one
 -- at most.
 CREATE TABLE IF NOT EXISTS job_volume_attachments (
  job_id uuid NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS job_volume_attachments (
 );
 CREATE INDEX IF NOT EXISTS job_volume_attachments_volume ON job_volume_attachments (volume_id);
 CREATE UNIQUE INDEX IF NOT EXISTS job_volume_attachments_writer ON job_volume_attachments (job_id) WHERE mode='rw';
-COMMENT ON TABLE job_volume_attachments IS 'ADR-20261228090000 §4: named volumes a job attaches.';
+COMMENT ON TABLE job_volume_attachments IS 'ADR-20261228093500 §4: named volumes a job attaches.';
 
 -- The run that holds a volume's writer lease, beside writer_session_id. No
 -- foreign key: a trigger on job_runs ends a lease with its run.

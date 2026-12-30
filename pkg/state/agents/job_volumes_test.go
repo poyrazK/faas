@@ -1,4 +1,4 @@
-// adr: 20261228090000 §4 — Postgres fixes what a job run reads as it is
+// adr: 20261228093500 §4 — Postgres fixes what a job run reads as it is
 // created. A run that writes has the volume's one writer lease from its first
 // attempt until it ends, and only the attempt holding the task makes a version.
 package agents_test

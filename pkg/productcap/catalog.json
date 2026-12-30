@@ -191,9 +191,13 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-score",
         "/v1/agent-telemetry",
         "/v1/agent-tool-calls",
         "/v1/agent-tools",
+        "/v1/agent-trace-settings",
+        "/v1/agent-trace-stats",
+        "/v1/agent-traces",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
@@ -806,7 +810,7 @@
       "description": "Apps and functions read stored versions of named volumes, fixed at each deploy; jobs read them and write new ones. Needs apid's FAAS_APP_VOLUMES switch as well as this flag.",
       "maturity": "internal",
       "plans": [],
-      "docs_url": "/docs/adr/20261228090000-volumes-for-functions-and-jobs",
+      "docs_url": "/docs/adr/20261228093500-volumes-for-functions-and-jobs",
       "acceptance_test": "pkg/state/agents/app_volumes_test.go::TestDeploymentsKeepTheVolumeVersionsTheyRead",
       "routes": [
         "/v1/apps/{}/volumes",
@@ -2184,11 +2188,15 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/desktop-run-batches",
+        "/v1/desktop-run-schedules",
         "=/v1/desktop-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
-        "sandbox-desktop run"
+        "sandbox-desktop batches",
+        "sandbox-desktop run",
+        "sandbox-desktop schedules"
       ]
     },
     {
@@ -2242,6 +2250,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"

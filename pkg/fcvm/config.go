@@ -541,7 +541,7 @@ type JobColdBootSpec struct {
 	ProcessUser    string
 	ProcessWorkdir string
 	// Volumes are the job's named volumes, files on this node
-	// (ADR-20261228090000 §4).
+	// (ADR-20261228093500 §4).
 	Volumes []SandboxNamedVolumeDrive
 }
 

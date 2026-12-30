@@ -2,7 +2,7 @@
 
 package fcvm
 
-// adr: 20261228090000 §2–§3 — an app's VM mounts the volume versions its
+// adr: 20261228093500 §2–§3 — an app's VM mounts the volume versions its
 // deployment reads before the app starts, from a node copy that outlives it.
 // Its snapshot restores with the same version, as several VMs at once and on a
 // node that has to download the copy first. A version that is gone fails the

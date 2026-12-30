@@ -749,9 +749,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAdmissionRefusal(w, decision.Reason, retry)
 		return
 	}
-	if call, ok := r.Context().Value(rolloutKey{}).(*rolloutCall); ok {
-		call.admitted++
-	}
 	if integration.Supplied != nil {
 		// Cooldown and breaker state belong to the integration, whose models
 		// can have different suppliers: one failing must not stop the others.
@@ -803,6 +800,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.releaseLease(ctx, integration.ID, decision.LeaseID)
 	}()
 	if isAgentRun {
+		if !h.checkAgentRunLoop(ctx, w, agentRun, agentRunGrant, aiReq, metricIntegrationID) {
+			return
+		}
 		if !h.reserveAgentRunSpend(ctx, w, r, admittedAgentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
 			ai: aiReq, lost: spec.lost, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
 			return
@@ -1109,6 +1109,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			maxRetries, keys = 0, nil
 			trial.sent = true
 		}
+		// Every return above refused the call before the provider saw it.
+		expectRolloutCharge(ctx, 1)
 		resp, attempts, err = h.doWithRetries(dependencyCtx, client, upstreamReq, integration.ID, metricIntegrationID,
 			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil, integration.Supplied == nil)
 		if breaker != nil {
@@ -1140,6 +1142,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if cacheHit {
+		expectRolloutCharge(ctx, 1)
+	}
 	dependencySpan.SetAttributes(attribute.Int("gregale.outbound.attempt_count", attempts))
 	if aiCall != nil {
 		aiCall.headersArrived()
@@ -1170,6 +1175,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		dependencySpan.SetStatus(codes.Error, "upstream request failed")
 		if status, unanswered := unansweredAIStatus(err); aiCall != nil && unanswered && requestSent.Load() {
 			h.settleUnansweredAICall(ctx, integration, appID, aiSettlementFor(status, nil), dependencySpan, metricIntegrationID)
+		}
+		if aiCall != nil && !requestSent.Load() {
+			// The provider never got it, so nothing settles.
+			expectRolloutCharge(ctx, -1)
 		}
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {

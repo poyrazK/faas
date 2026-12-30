@@ -17,7 +17,7 @@ import (
 )
 
 // appVolumesCapability is the product flag of volumes apps read
-// (ADR-20261228090000).
+// (ADR-20261228093500).
 const appVolumesCapability = "app-volumes"
 
 // appVolumesOn reports whether apps may read named volumes: apid's switch,

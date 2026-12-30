@@ -3,7 +3,7 @@ package state
 import "fmt"
 
 // DeploymentVolumeError refuses a deployment whose named volume has no
-// version to read (ADR-20261228090000 §2). The database raises it as the
+// version to read (ADR-20261228093500 §2). The database raises it as the
 // deployment is created, or as a replaced one is served again.
 type DeploymentVolumeError struct {
 	Volume string
@@ -19,7 +19,7 @@ func (e *DeploymentVolumeError) Error() string {
 }
 
 // JobVolumeError refuses a job run for a named volume its job attaches
-// (ADR-20261228090000 §4). The database raises it as the run is created.
+// (ADR-20261228093500 §4). The database raises it as the run is created.
 type JobVolumeError struct {
 	Volume string
 	// OneTask: the job writes the volume and the run has several tasks.

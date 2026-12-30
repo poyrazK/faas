@@ -99,7 +99,7 @@ type JobManifest struct {
 	User         string `json:"user,omitempty"`
 	Workdir      string `json:"workdir,omitempty"`
 	// Volumes is how many named volumes the kernel command line lists for
-	// the job (ADR-20261228090000 §4). Mirrors pkg/fcvm/job_vmm.go.
+	// the job (ADR-20261228093500 §4). Mirrors pkg/fcvm/job_vmm.go.
 	Volumes int `json:"volumes,omitempty"`
 }
 

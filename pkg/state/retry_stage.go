@@ -43,7 +43,7 @@ func retryDeploymentInput(src Deployment, now time.Time, legacyServiceMode ...bo
 		return Deployment{}, ErrInvalidArgument
 	}
 	// A live source is deployed again to read newer volume versions
-	// (ADR-20261228090000 §2). apid offers a retry only for a failed one.
+	// (ADR-20261228093500 §2). apid offers a retry only for a failed one.
 	if src.Status != DeployFailed && src.Status != DeployLive {
 		return Deployment{}, fmt.Errorf("%w: deployment %s has status %s", ErrConflict, src.ID, src.Status)
 	}

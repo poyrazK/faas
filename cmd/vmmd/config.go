@@ -118,7 +118,7 @@ type Config struct {
 	// backed up (FAAS_SANDBOX_VOLUME_BACKUP_SEC, which agentd takes too).
 	SandboxVolumeBackupEvery time.Duration `toml:"-"`
 	// VolumeReadCacheGB bounds the volume versions kept for the node's apps
-	// (FAAS_VMMD_VOLUME_READ_CACHE_GB, ADR-20261228090000 §3); 0 boots no app
+	// (FAAS_VMMD_VOLUME_READ_CACHE_GB, ADR-20261228093500 §3); 0 boots no app
 	// with volumes.
 	VolumeReadCacheGB int `toml:"-"`
 	// AdoptionDriveBase writes each guest's drive layer key into its

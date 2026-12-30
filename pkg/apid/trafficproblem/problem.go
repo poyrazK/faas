@@ -106,7 +106,7 @@ func DomainRemoval(err error) *api.Problem {
 }
 
 // DeploymentVolume is the refusal of a deployment, or of a rollback to one,
-// whose named volume has no version for it (ADR-20261228090000 §2), or nil.
+// whose named volume has no version for it (ADR-20261228093500 §2), or nil.
 func DeploymentVolume(err error) *api.Problem {
 	var volume *state.DeploymentVolumeError
 	switch {
@@ -120,7 +120,7 @@ func DeploymentVolume(err error) *api.Problem {
 }
 
 // JobVolume is the refusal of a job run whose named volume it cannot attach
-// (ADR-20261228090000 §4), or nil.
+// (ADR-20261228093500 §4), or nil.
 func JobVolume(err error) *api.Problem {
 	var volume *state.JobVolumeError
 	switch {

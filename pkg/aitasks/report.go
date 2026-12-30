@@ -72,7 +72,9 @@ func (s *sample) add(t Task, cutoff time.Time) {
 	s.Calls += t.Calls
 	s.Attempts += t.Attempts
 	s.FailedCalls += t.FailedCalls
-	if t.Calls == 0 {
+	// A refused task that did not complete cost nothing. One the app still
+	// completed was served by something the gateway did not see.
+	if t.Calls == 0 && (!t.Refused || t.Completed) {
 		s.Unobserved++
 	}
 	if t.Uncertain {

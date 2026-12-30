@@ -1,6 +1,6 @@
 package sched_test
 
-// adr: 20261228090000 §4 — a job starts where its volumes are, and one that
+// adr: 20261228093500 §4 — a job starts where its volumes are, and one that
 // writes succeeds only once its output is the volume's newest version.
 
 import (

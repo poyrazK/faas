@@ -7,7 +7,7 @@ import (
 	"net/url"
 )
 
-// Named volumes that jobs attach (ADR-20261228090000 §4).
+// Named volumes that jobs attach (ADR-20261228093500 §4).
 
 // CodeJobVolumeOneTask: a run of a job that writes a volume has several tasks.
 const CodeJobVolumeOneTask = "job_volume_one_task"

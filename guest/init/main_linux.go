@@ -237,7 +237,7 @@ func boot() error {
 		guestStage("before-sandbox")
 		return runSandboxGuest(slog.Default())
 	}
-	// The named volumes an app reads (ADR-20261228090000). Without them it
+	// The named volumes an app reads (ADR-20261228093500). Without them it
 	// must not start: it would serve without its data.
 	if mode == modeApp || mode == modeAppTask {
 		if err := mountNamedVolumes(slog.Default()); err != nil {

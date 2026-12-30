@@ -1,6 +1,6 @@
 package main
 
-// `gregale job volume` (ADR-20261228090000 §4): the named volumes a job
+// `gregale job volume` (ADR-20261228093500 §4): the named volumes a job
 // reads, and the one it writes.
 
 import (

@@ -1,5 +1,5 @@
 // Package appvolumes serves the named volumes an app reads
-// (ADR-20261228090000 §1). A change applies from the app's next deployment:
+// (ADR-20261228093500 §1). A change applies from the app's next deployment:
 // Postgres fixes each deployment's versions when it is created.
 package appvolumes
 

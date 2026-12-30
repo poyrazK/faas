@@ -287,14 +287,14 @@ service Vmmd {
   rpc SnapshotBackingCurrent(SnapshotBackingCurrentRequest) returns (SnapshotBackingCurrentResponse);
 
   // PrepareAppVolumes makes volume versions files on this node, before a
-  // deployment that reads them boots here (ADR-20261228090000 §3). It returns
+  // deployment that reads them boots here (ADR-20261228093500 §3). It returns
   // once they are all here; a caller that gives up leaves the downloads
   // running and asks again. ResourceExhausted: the node has no room for them.
   // Unimplemented: this vmmd boots no app with volumes.
   rpc PrepareAppVolumes(PrepareAppVolumesRequest) returns (PrepareAppVolumesResponse);
 
   // PublishJobVolume stores what a finished job wrote to its volume as a new
-  // version (ADR-20261228090000 §4). The job's VM has ended. Asking again
+  // version (ADR-20261228093500 §4). The job's VM has ended. Asking again
   // joins the upload or returns the stored version. NotFound: this node has
   // no such copy. FailedPrecondition: the VM still runs.
   rpc PublishJobVolume(PublishJobVolumeRequest) returns (PublishJobVolumeResponse);
@@ -1091,7 +1091,7 @@ message AppSpec {
   // sends the instance address. An older vmmd ignores the field.
   string probe_host = 46;
   // volumes are the versions the deployment reads, mounted read-only
-  // (ADR-20261228090000), always in the same order: a snapshot knows them by
+  // (ADR-20261228093500), always in the same order: a snapshot knows them by
   // position. An older vmmd ignores the field, so schedd asks
   // PingResponse.supports_app_volumes first.
   repeated AppVolume volumes = 47;
@@ -3021,7 +3021,7 @@ message DeleteWarmSnapshotResponse {
 }
 
 // AppVolume is a stored version of a named volume that an app reads
-// (ADR-20261228090000).
+// (ADR-20261228093500).
 message AppVolume {
   string volume_id = 1;
   string version_id = 2;
@@ -3035,7 +3035,7 @@ message PrepareAppVolumesRequest {
 
 message PrepareAppVolumesResponse {}
 
-// JobVolume is a named volume a job attaches (ADR-20261228090000 §4). With
+// JobVolume is a named volume a job attaches (ADR-20261228093500 §4). With
 // write it is the job's own copy of version_id, or empty, at size_gb.
 message JobVolume {
   string volume_id = 1;
@@ -3425,6 +3425,10 @@ message RestoreExecutionRequest {
   // starts and shortly after (ADR-171 amendment 14). A vmmd from before the
   // field ignores it and the Run keeps its own quota throughout.
   bool startup_cpu_boost = 15;
+  // ephemeral_disk_mb is the Run's admitted writable disk (ADR-171 amendment
+  // 15). Zero, from a schedd without the field, keeps the runtime layer's own
+  // size; a vmmd from before the field ignores it, with the same effect.
+  int32 ephemeral_disk_mb = 16;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network

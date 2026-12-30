@@ -1,11 +1,11 @@
--- filename: 20261229141201798_deployment_volumes.sql
+-- filename: 20261230085322200_deployment_volumes.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- The foreign keys lock the tables they name briefly.
 SET LOCAL lock_timeout = '5s';
 
--- ADR-20261228090000 §2: the versions a deployment reads, fixed when it was
+-- ADR-20261228093500 §2: the versions a deployment reads, fixed when it was
 -- created. The volume and version have no foreign key: a deployment too old
 -- to be rolled back to outlives them.
 CREATE TABLE IF NOT EXISTS deployment_volume_attachments (
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS deployment_volume_attachments (
 );
 CREATE INDEX IF NOT EXISTS deployment_volume_attachments_version ON deployment_volume_attachments (version_id);
 CREATE INDEX IF NOT EXISTS deployment_volume_attachments_volume ON deployment_volume_attachments (volume_id);
-COMMENT ON TABLE deployment_volume_attachments IS 'ADR-20261228090000 §2: the volume versions a deployment reads, fixed at its creation.';
+COMMENT ON TABLE deployment_volume_attachments IS 'ADR-20261228093500 §2: the volume versions a deployment reads, fixed at its creation.';
 
 -- §2: every path that makes a deployment (a deploy, a retry, a runtime
 -- upgrade, a promotion) resolves its versions here, in the transaction that

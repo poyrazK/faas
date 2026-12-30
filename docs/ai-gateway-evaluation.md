@@ -168,6 +168,11 @@ cost is unknown. The review leaves such tasks out, up to 2% of each half, and
 shows how many. You still pay for their calls. Above 2% it keeps them and says
 `incomplete_spend`, and you cannot promote the candidate.
 
+A call that Gregale refuses before it reaches your provider, for example at a
+rate limit, costs nothing and does not stop a promotion. If every call of a task
+was refused and your app still reports it completed, the review says
+`incomplete_spend`: something it cannot see did the work.
+
 Gregale stops a canary by itself when 3 of the last 10 candidate calls fail,
 are slower than your limit or have no known cost. After a stop, new tasks use
 the control route. Evidence that arrives after a promotion also stops it.

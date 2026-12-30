@@ -112,7 +112,7 @@ vmmd_adopt_sandbox_sessions: false
 vmmd_sandbox_volume_lazy_load: false
 
 # vmmd_volume_read_cache_gb bounds the disk the named volume versions a node's
-# apps read may take (ADR-20261228090000). Empty is 200 GB; 0 boots no app with
+# apps read may take (ADR-20261228093500). Empty is 200 GB; 0 boots no app with
 # volumes on the node. The cache always leaves a tenth of the disk free.
 vmmd_volume_read_cache_gb: ""
 

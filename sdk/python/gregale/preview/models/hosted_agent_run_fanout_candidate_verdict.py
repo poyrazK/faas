@@ -1,10 +1,11 @@
 from typing import Literal
 
-HostedAgentRunFanoutCandidateVerdict = Literal["failed", "passed"]
+HostedAgentRunFanoutCandidateVerdict = Literal["failed", "passed", "stopped"]
 
 HOSTED_AGENT_RUN_FANOUT_CANDIDATE_VERDICT_VALUES: set[HostedAgentRunFanoutCandidateVerdict] = {
     "failed",
     "passed",
+    "stopped",
 }
 
 

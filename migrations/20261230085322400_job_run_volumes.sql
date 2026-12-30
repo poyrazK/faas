@@ -1,4 +1,4 @@
--- filename: 20261229141201800_job_run_volumes.sql
+-- filename: 20261230085322400_job_run_volumes.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS job_run_volume_attachments (
 CREATE INDEX IF NOT EXISTS job_run_volume_attachments_version ON job_run_volume_attachments (version_id);
 CREATE INDEX IF NOT EXISTS job_run_volume_attachments_volume ON job_run_volume_attachments (volume_id);
 CREATE INDEX IF NOT EXISTS job_run_volume_attachments_publishing ON job_run_volume_attachments (run_id) WHERE publishing_instance_id IS NOT NULL;
-COMMENT ON TABLE job_run_volume_attachments IS 'ADR-20261228090000 §4: the volume versions a job run reads or writes over.';
+COMMENT ON TABLE job_run_volume_attachments IS 'ADR-20261228093500 §4: the volume versions a job run reads or writes over.';
 
 -- The run that wrote a version. No foreign key: the version outlives the run.
 ALTER TABLE sandbox_named_volume_versions ADD COLUMN IF NOT EXISTS job_run_id uuid;

@@ -233,6 +233,7 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 		LayerKey: req.LayerKey, VcpuCount: int32(req.VcpuCount),
 		MemSizeMib: int32(req.MemSizeMiB), CpuMillicores: int32(req.CPUMillicores),
 		StartupCpuBoost: req.StartupCPUBoost,
+		EphemeralDiskMb: int32(req.Limits.EphemeralDiskMB),
 	}
 	if len(integrationIDs) > 0 {
 		wireReq.LeaseToken = req.LeaseToken
@@ -670,7 +671,7 @@ type AppSpec struct {
 	StaticEgressIP       string
 	StaticEgressExcluded bool
 	// Volumes are the named volume versions the deployment reads, in drive
-	// order (ADR-20261228090000).
+	// order (ADR-20261228093500).
 	Volumes []agentstore.DeploymentVolume
 }
 

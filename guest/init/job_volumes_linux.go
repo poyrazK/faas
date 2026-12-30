@@ -2,7 +2,7 @@
 
 package main
 
-// adr: 20261228090000 §4 — a job's named volumes: the versions it reads and
+// adr: 20261228093500 §4 — a job's named volumes: the versions it reads and
 // the private copy it writes. vmmd stores that copy as a new version once the
 // host has a successful exit, so the copy is whole and unmounted before the
 // exit is sent.

@@ -1,7 +1,7 @@
 package main
 
 // `gregale sandbox volume file upload <name> <folder> [path]`
-// (ADR-20261228090000 §5): a folder into a volume, by way of a short sandbox
+// (ADR-20261228093500 §5): a folder into a volume, by way of a short sandbox
 // that writes the volume. Files already there are skipped, and the volume
 // gets one new version once every change is in.
 

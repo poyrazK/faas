@@ -1,6 +1,6 @@
 package fcvm
 
-// adr: 20261228090000 §3 — the named volume versions this node's apps and
+// adr: 20261228093500 §3 — the named volume versions this node's apps and
 // jobs read. A version is made a file once, whole, and stays after its last
 // reader ends, so an app that scaled to zero wakes without downloading it
 // again. The cache has a byte budget: a new version drops the least recently

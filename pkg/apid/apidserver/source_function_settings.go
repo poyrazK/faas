@@ -136,7 +136,7 @@ func (s *server) applySourceFunctionAppSettings(ctx context.Context, acct state.
 	fields := []string{}
 	if req.RAMMB != nil {
 		if prob := api.ValidateAppConfig(limits, *req.RAMMB, app.MaxConcurrency); prob != nil {
-			return app, prob
+			return app, acct.NamePlanOwner(prob)
 		}
 		params.RAMMB = req.RAMMB
 		fields = append(fields, "ram_mb")

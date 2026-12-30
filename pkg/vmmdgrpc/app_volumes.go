@@ -1,6 +1,6 @@
 package vmmdgrpc
 
-// adr: 20261228090000 §3 — the volume versions an app's VM reads.
+// adr: 20261228093500 §3 — the volume versions an app's VM reads.
 
 import (
 	"context"

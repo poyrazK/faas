@@ -14,7 +14,7 @@ import (
 // account when a teammate asks.
 var ErrAppVolumeNotShared = errors.New("agents: the volume belongs to the app creator's account")
 
-// AppVolume is a named volume an app attaches (ADR-20261228090000 §1).
+// AppVolume is a named volume an app attaches (ADR-20261228093500 §1).
 type AppVolume struct {
 	VolumeID  string
 	Name      string
@@ -123,7 +123,7 @@ func (s *Store) lockAppVolume(ctx context.Context, tx pgx.Tx, accountID string, 
 }
 
 // DeploymentVolume is a volume version a deployment reads
-// (ADR-20261228090000 §2).
+// (ADR-20261228093500 §2).
 type DeploymentVolume struct {
 	VolumeID  string
 	VersionID string

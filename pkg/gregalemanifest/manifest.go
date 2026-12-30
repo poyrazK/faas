@@ -1646,7 +1646,7 @@ type Manifest struct {
 	// Caches binds managed Redis caches (ADR-20261116192126 amendment 3).
 	Caches []CacheDependency `yaml:"caches,omitempty"`
 	Worker *WorkerSpec       `yaml:"worker,omitempty"`
-	// Volumes are the named volumes the app reads (ADR-20261228090000). An
+	// Volumes are the named volumes the app reads (ADR-20261228093500). An
 	// omitted key leaves the app's volumes alone and an empty list removes
 	// them.
 	Volumes []VolumeMount `yaml:"volumes,omitempty"`

@@ -166,6 +166,7 @@ CREATE TABLE agent_versions (
  keep_workspace boolean NOT NULL DEFAULT false,
  memory jsonb,
  checkpoints boolean NOT NULL DEFAULT false,
+ loop_limit integer,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
@@ -951,6 +952,7 @@ CREATE TABLE sandbox_desktop_runs (
  files_left_out integer NOT NULL DEFAULT 0,
  files_error text,
  files_deleted_at timestamptz,
+ input_files jsonb,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (
@@ -983,6 +985,7 @@ CREATE TABLE sandbox_browser_run_schedules (
  next_at timestamptz,
  try_at timestamptz,
  last_error text NOT NULL DEFAULT '',
+ kind text NOT NULL DEFAULT 'browser',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, name)
@@ -995,6 +998,7 @@ CREATE TABLE sandbox_browser_run_batches (
  key_account_id uuid,
  key_id uuid,
  next_at timestamptz DEFAULT now(),
+ kind text NOT NULL DEFAULT 'browser',
  created_at timestamptz NOT NULL DEFAULT now(),
  cancelled_at timestamptz
 );
@@ -1399,6 +1403,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
     merge_result boolean NOT NULL DEFAULT false,
     skip_failure_email boolean NOT NULL DEFAULT false,
+    allow_secrets boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -2811,6 +2816,51 @@ CREATE TABLE agent_run_ai_spend (
  refused_at timestamptz,
  mission_refusal text
 );
+CREATE TABLE agent_run_ai_reservations (
+ lease_id text PRIMARY KEY,
+ run_id uuid NOT NULL,
+ reserved_millicents bigint NOT NULL,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_callers (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ trace_id text NOT NULL,
+ span_id text NOT NULL
+);
+CREATE TABLE agent_run_loops (
+ run_id uuid NOT NULL,
+ tool text NOT NULL,
+ account_id uuid NOT NULL,
+ repeats integer NOT NULL,
+ calls integer NOT NULL,
+ first_at timestamptz NOT NULL DEFAULT now(),
+ last_at timestamptz NOT NULL DEFAULT now(),
+ stopped_at timestamptz,
+ PRIMARY KEY (run_id, tool)
+);
+CREATE TABLE agent_run_scores (
+ run_id uuid NOT NULL,
+ name text NOT NULL,
+ source text NOT NULL,
+ rater text NOT NULL DEFAULT '',
+ account_id uuid NOT NULL,
+ value double precision NOT NULL,
+ comment text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (run_id, name, source, rater)
+);
+CREATE TABLE agent_run_score_tokens (
+ token_hash bytea PRIMARY KEY,
+ run_id uuid NOT NULL,
+ name text NOT NULL,
+ rater text NOT NULL,
+ allowed_origins text[] NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL
+);
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -3290,6 +3340,7 @@ CREATE TABLE agent_public_pages (
  signup_plan_id uuid,
  signups_per_day integer NOT NULL,
  auth_app text,
+ show_ratings boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_signup_links (
@@ -3321,4 +3372,65 @@ CREATE TABLE agent_customer_standing (
  stripe_customer text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_trace_accounts (
+    account_id     uuid PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+    record_content boolean NOT NULL DEFAULT false,
+    usage_month    date NOT NULL,
+    spans          bigint NOT NULL DEFAULT 0 CHECK (spans >= 0),
+    refused_spans  bigint NOT NULL DEFAULT 0 CHECK (refused_spans >= 0),
+    content_bytes  bigint NOT NULL DEFAULT 0 CHECK (content_bytes >= 0)
+);
+CREATE TABLE agent_traces (
+    account_id    uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    trace_id      uuid NOT NULL,
+    agent         text NOT NULL DEFAULT '' CHECK (octet_length(agent) <= 256),
+    service       text NOT NULL DEFAULT '' CHECK (octet_length(service) <= 256),
+    name          text NOT NULL DEFAULT '' CHECK (octet_length(name) <= 256),
+    conversation  text NOT NULL DEFAULT '' CHECK (octet_length(conversation) <= 256),
+    failed        boolean NOT NULL DEFAULT false,
+    started_at    timestamptz NOT NULL,
+    ended_at      timestamptz NOT NULL,
+    spans         integer NOT NULL DEFAULT 0,
+    model_calls   integer NOT NULL DEFAULT 0,
+    tool_calls    integer NOT NULL DEFAULT 0,
+    errors        integer NOT NULL DEFAULT 0,
+    input_tokens  bigint NOT NULL DEFAULT 0,
+    output_tokens bigint NOT NULL DEFAULT 0,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, trace_id)
+);
+CREATE TABLE agent_trace_spans (
+    account_id    uuid NOT NULL,
+    trace_id      uuid NOT NULL,
+    span_id       text NOT NULL CHECK (span_id ~ '^[0-9a-f]{16}$'),
+    parent_id     text NOT NULL DEFAULT '' CHECK (parent_id ~ '^([0-9a-f]{16})?$'),
+    name          text NOT NULL CHECK (octet_length(name) <= 256),
+    kind          text NOT NULL CHECK (kind IN ('agent', 'model', 'tool', 'step')),
+    agent         text NOT NULL DEFAULT '' CHECK (octet_length(agent) <= 256),
+    provider      text NOT NULL DEFAULT '' CHECK (octet_length(provider) <= 256),
+    model         text NOT NULL DEFAULT '' CHECK (octet_length(model) <= 256),
+    tool          text NOT NULL DEFAULT '' CHECK (octet_length(tool) <= 256),
+    failed        boolean NOT NULL DEFAULT false,
+    error_type    text NOT NULL DEFAULT '' CHECK (octet_length(error_type) <= 256),
+    started_at    timestamptz NOT NULL,
+    ended_at      timestamptz NOT NULL,
+    input_tokens  bigint NOT NULL DEFAULT 0,
+    output_tokens bigint NOT NULL DEFAULT 0,
+    cached_tokens bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, trace_id, span_id),
+    FOREIGN KEY (account_id, trace_id) REFERENCES agent_traces (account_id, trace_id) ON DELETE CASCADE
+);
+CREATE TABLE agent_trace_span_contents (
+    account_id       uuid NOT NULL,
+    trace_id         uuid NOT NULL,
+    span_id          text NOT NULL,
+    input            text NOT NULL DEFAULT '' CHECK (octet_length(input) <= 32768),
+    input_truncated  boolean NOT NULL DEFAULT false,
+    output           text NOT NULL DEFAULT '' CHECK (octet_length(output) <= 32768),
+    output_truncated boolean NOT NULL DEFAULT false,
+    error            text NOT NULL DEFAULT '' CHECK (octet_length(error) <= 32768),
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, trace_id, span_id),
+    FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
 );
