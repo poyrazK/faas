@@ -827,6 +827,7 @@
     clearTimeout(timer);
     fail("");
     $("events").replaceChildren();
+    $("dispute-reason").value = "";
     $("approvals").replaceChildren();
     for (const part of ["result-section", "approvals-section", "inputs-section", "rating-section", "dispute-section", "cancel"]) $(part).hidden = true;
     let after = 0;
