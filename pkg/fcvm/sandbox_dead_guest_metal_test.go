@@ -426,7 +426,7 @@ kill $pids; exit 0`
 			if got := on.log.lines(t, guestIsDeadLine, s.instance); len(got) != 0 {
 				t.Fatalf("a busy guest was taken for dead: %v", got)
 			}
-			t.Logf("the busy guest needed %d last checks", len(on.log.lines(t, guestIsAliveLine, s.instance)))
+			t.Logf("last checks the busy guest needed: %v", on.log.lines(t, guestIsAliveLine, s.instance))
 			// The guest still writes out what it buffered: a call may have to
 			// be retried, but the session comes back.
 			begun := time.Now()
