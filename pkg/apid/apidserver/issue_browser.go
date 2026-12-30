@@ -16,10 +16,9 @@ import (
 )
 
 func (s *server) registerIssueBrowserRoutes(mux *http.ServeMux) {
-	const base = "/v1/apps/{slug}/issue-browser-keys"
-	mux.HandleFunc("GET "+base, s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listIssueBrowserKeys))))
-	mux.HandleFunc("POST "+base, s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createIssueBrowserKey))))
-	mux.HandleFunc("DELETE "+base+"/{key_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeIssueBrowserKey))))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-browser-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listIssueBrowserKeys))))
+	mux.HandleFunc("POST /v1/apps/{slug}/issue-browser-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createIssueBrowserKey))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeIssueBrowserKey))))
 	// Browser-key authenticated; no account token. The preflight cannot see
 	// the key, so it allows any origin and the POST checks the key's.
 	mux.HandleFunc("OPTIONS /v1/issue-events/browser", ingestAnalyticsEventsPreflight)
