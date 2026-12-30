@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/onebox-faas/faas/pkg/dbguest"
 )
 
@@ -146,8 +148,10 @@ func (r *Runtime) deleteFailures(id string) error {
 	return nil
 }
 
+// readTail reads the end of a regular file. vmmd writes the console itself,
+// above the jail; refusing links and pipes keeps that from mattering.
 func readTail(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // the VM's own jail
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0) //nolint:gosec // vmmd's own file
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +159,9 @@ func readTail(path string, limit int64) ([]byte, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Base(path))
 	}
 	if _, err := f.Seek(max(0, info.Size()-limit), io.SeekStart); err != nil {
 		return nil, err

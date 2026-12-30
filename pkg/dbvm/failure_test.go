@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func deadVM(t *testing.T, rt *Runtime, console string) *databaseVM {
@@ -83,5 +85,30 @@ func TestACleanVMKeepsNothing(t *testing.T) {
 	rt.teardown(testID, vm)
 	if kept, _ := rt.failures(testID); len(kept) != 0 {
 		t.Fatalf("kept %v", kept)
+	}
+}
+
+// Only a regular console is kept: a link must not copy another file and a
+// pipe must not block vmmd (spec §11).
+func TestReadTailRefusesAReplacedConsole(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secret, []byte("host secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link, fifo := filepath.Join(dir, "link.log"), filepath.Join(dir, "fifo.log")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, fifo} {
+		if got, err := readTail(path, failureTailBytes); err == nil || len(got) != 0 {
+			t.Errorf("%s = %q, %v; want a refusal", filepath.Base(path), got, err)
+		}
+	}
+	if got, err := readTail(secret, 6); err != nil || string(got) != "secret" {
+		t.Errorf("a plain file = %q, %v", got, err)
 	}
 }

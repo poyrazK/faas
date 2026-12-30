@@ -32,6 +32,7 @@ func openHostClock() (*hostClock, error) {
 		if err != nil || strings.TrimSpace(string(name)) != kvmPTPClockName {
 			continue
 		}
+		//nolint:forbidigo // a fixed device name from sysfs, in the guest
 		dev, err := os.Open(filepath.Join("/dev", filepath.Base(filepath.Dir(path))))
 		if err != nil {
 			return nil, err
