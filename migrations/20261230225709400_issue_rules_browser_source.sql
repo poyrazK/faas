@@ -1,4 +1,4 @@
--- filename: 20261230163043400_issue_rules_browser_source.sql
+-- filename: 20261230225709400_issue_rules_browser_source.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- ADR-20261230093736: ownership and split rules can match browser errors. Each

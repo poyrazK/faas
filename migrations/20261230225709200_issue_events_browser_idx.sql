@@ -1,4 +1,4 @@
--- filename: 20261230163043200_issue_events_browser_idx.sql
+-- filename: 20261230225709200_issue_events_browser_idx.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up
