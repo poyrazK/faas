@@ -177,4 +177,8 @@ has not been able to read the payment status for a day.
 An input is at most 256 KiB, a result 1 MiB, a schema 64 KiB, and a version
 has at most 5 examples. Each version's stored disk is billed as checkpoint
 storage. Delete versions you no longer need with
-`gregale sandbox tool delete analyze-report@1`.
+`gregale sandbox tool delete analyze-report@1`; without `@1` it deletes the
+tool, all its versions and its grants. An agent deletes with
+`gregale_delete_sandbox_tool`: without `confirm` it deletes nothing and says
+which versions, grantees and running calls it would affect. Calls already
+running finish; queued and later calls fail.

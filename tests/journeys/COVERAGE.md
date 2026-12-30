@@ -747,8 +747,10 @@ downloads as an archive. An agent key lists the tool under its own name on
 `/mcp` (toolset `sandbox-tools`) and calls it. With a second account
 (`GREGALE_E2E_OTHER_TOKEN`) it grants the tool, calls it there as `OWNER.NAME`
 for the version's price, sees one charge on the owner's open statement and none
-for a failed call, and a call after the revoke is refused. Then it deletes the
-tool. It skips where the capability is hidden or the plan has none
+for a failed call, and a call after the revoke is refused. An agent also
+publishes a tool over MCP, calls it and deletes it with
+`gregale_delete_sandbox_tool`: unconfirmed it deletes nothing, confirmed the
+tool is gone or a person is asked. Then the journey deletes the first tool. It skips where the capability is hidden or the plan has none
 (`SandboxToolsMax`); it has not run against production yet, where the switch is
 off.
 

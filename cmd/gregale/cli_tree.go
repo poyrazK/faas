@@ -222,6 +222,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox volume file list", "sandbox-volumes files"},
 	{"sandbox volume file download", "sandbox-volumes download"},
 	{"sandbox volume file upload", "sandbox-volumes upload"},
+	{"sandbox volume file delete", "sandbox-volumes delete-file"},
+	{"sandbox volume file move", "sandbox-volumes move-file"},
+	{"sandbox volume directory create", "sandbox-volumes mkdir"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -608,6 +611,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission task release", "agents missions task release"},
 	{"agent mission task reopen", "agents missions task reopen"},
 	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task accept", "agents missions task accept"},
 	{"agent mission task attach", "agents missions task attach"},
 	{"agent mission task download", "agents missions task download"},
 	{"agent mission task detach", "agents missions task detach"},
@@ -695,6 +699,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
+	{"agent team list", "agents team list"}, // ADR-20261229103500
+	{"agent team run", "agents team run"},
 	{"agent adopt", "agents adopt"},
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
@@ -1020,6 +1026,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},
 	{"api tenant ranking list", "platform-tenants ranking"},
+	{"api tenant outreach get", "platform-tenants outreach"},
+	{"api tenant outreach set", "platform-tenants outreach-set"},
+	{"api tenant outreach connect", "platform-tenants outreach-connect"},
+	{"api tenant outreach disconnect", "platform-tenants outreach-disconnect"},
+	{"api tenant outreach list", "platform-tenants outreach-messages"},
+	{"api tenant outreach read", "platform-tenants outreach-message"},
+	{"api tenant outreach approve", "platform-tenants outreach-approve"},
+	{"api tenant outreach dismiss", "platform-tenants outreach-dismiss"},
+	{"api tenant outreach stop", "platform-tenants outreach-stop"},
+	{"api tenant outreach allow", "platform-tenants outreach-allow"},
 	{"api tenant activation wait", "platform-tenants activation"},
 	{"workflow stored recovery-policy get", "stored-workflows recovery-policy"},
 	{"workflow stored recovery-policy set", "stored-workflows recovery-policy"},

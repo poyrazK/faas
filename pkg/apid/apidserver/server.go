@@ -3152,6 +3152,17 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/feature-grants/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.RevokeFeature))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.ListAssignments))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/upgrade-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.MintUpgradeLink))))
+	// ADR-20261224150000: the internal customer-outreach capability.
+	mux.HandleFunc("GET /v1/account/customer-outreach", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outreach.Get))))
+	mux.HandleFunc("PUT /v1/account/customer-outreach/triggers/{trigger}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.PutTrigger))))
+	mux.HandleFunc("PUT /v1/account/customer-outreach/keys/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.PutKey))))
+	mux.HandleFunc("DELETE /v1/account/customer-outreach/keys/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.DeleteKey))))
+	mux.HandleFunc("GET /v1/account/customer-outreach/messages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outreach.ListMessages))))
+	mux.HandleFunc("GET /v1/account/customer-outreach/messages/{message_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outreach.GetMessage))))
+	mux.HandleFunc("POST /v1/account/customer-outreach/messages/{message_id}/approve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.Approve))))
+	mux.HandleFunc("POST /v1/account/customer-outreach/messages/{message_id}/dismiss", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.Dismiss))))
+	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/outreach-stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.PutStop))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/outreach-stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.DeleteStop))))
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	mux.HandleFunc("GET /v1/agent-offers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListOffers))))
 	mux.HandleFunc("GET /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetOffer))))
@@ -4549,6 +4560,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/files:list", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumeFiles)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).DownloadVolumeFile)))))
 	mux.HandleFunc("PUT /v1/sandbox-volumes/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).UploadVolumeFile))))))
+	mux.HandleFunc("DELETE /v1/sandbox-volumes/{id}/files", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteVolumeFile)))))
+	mux.HandleFunc("POST /v1/sandbox-volumes/{id}/files:move", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).MoveVolumeFile))))))
+	mux.HandleFunc("POST /v1/sandbox-volumes/{id}/files:mkdir", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).MakeVolumeDirectory))))))
+	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/files:diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).DiffVolume)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}/uploads/{upload_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolumeUpload)))))
 	mux.HandleFunc("PATCH /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).GrowVolume)))))
 	mux.HandleFunc("DELETE /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteVolume)))))
@@ -4912,6 +4927,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).GetMissionFile)))))
 	mux.HandleFunc("DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionTaskRoute((*agents.Handler).DeleteMissionFile)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}/feed", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionTaskRoute((*agents.Handler).MissionFeed)))))
+	// ADR-20261229103500: agent teams of an app's gregale.yaml.
+	mux.HandleFunc("GET /v1/apps/{slug}/agent-teams", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTeamRoute((*agents.Handler).ListTeams)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/agent-teams/{name}/missions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentTeamRoute(startAgentTeam)))))
 	// ADR-20261218143724 slice 5a: A2A 1.0 servers for listed agents.
 	mux.HandleFunc("/v1/a2a/agents/{slug}", s.serveA2A)
 	mux.HandleFunc("/v1/a2a/agents/{slug}/{rest...}", s.serveA2A)

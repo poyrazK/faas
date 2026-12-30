@@ -1,6 +1,6 @@
--- filename: 20261230092924300_agent_charge_disputes_validate.sql
+-- filename: 20261230224500300_agent_charge_disputes_validate.sql
 -- migration-compat: expand
--- Validates the CHECK 20261230092924200 widened, in a later transaction, so
+-- Validates the CHECK 20261230224500200 widened, in a later transaction, so
 -- the scan does not hold the ADD's lock.
 
 -- +goose Up

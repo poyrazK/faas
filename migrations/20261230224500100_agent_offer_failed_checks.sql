@@ -1,4 +1,4 @@
--- filename: 20261230092924100_agent_offer_failed_checks.sql
+-- filename: 20261230224500100_agent_offer_failed_checks.sql
 -- migration-compat: expand
 -- ADR-20261230092924: a seller says for each offer whether a run that fails
 -- its outcome checks is charged for what it used. NULL is an offer from

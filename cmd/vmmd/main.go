@@ -29,6 +29,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -1408,6 +1409,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return err
 		}
 		cfg.Dedicated = dedicated
+		withAgentEdge(&cfg, hostPolicy.AgentEdgeAddrs())
+		if !slices.ContainsFunc(hostPolicy.PublicEntryAddrs, netip.Addr.Is4) {
+			log.Warn("vmmd: no IPv4 public entry address; sandboxes cannot reach apps served by this node's own edge (ADR-20261230090000)",
+				"event", "agent_edge_unreachable")
+		}
 		if err := mgr.SetAgentEgress(cfg); err != nil {
 			return fmt.Errorf("vmmd: %w", err)
 		}
@@ -1416,6 +1422,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// for them is stale.
 		if err := mgr.CleanupAgentDedicatedEgress(ctx); err != nil {
 			log.Warn("vmmd: could not clear dedicated egress addresses a previous vmmd left", "err", err)
+		}
+		if err := mgr.SyncAgentEdgeSources(ctx); err != nil {
+			log.Warn("vmmd: sandboxes share one address at this node's edge until the next renewal", "err", err)
 		}
 		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
 			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
