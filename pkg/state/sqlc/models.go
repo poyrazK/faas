@@ -16931,6 +16931,19 @@ type OutboundAiAccessToken struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type OutboundAiAgentAllowanceLease struct {
+	LeaseID   pgtype.UUID
+	AccountID pgtype.UUID
+	UsageDate pgtype.Date
+	ExpiresAt pgtype.Timestamptz
+}
+
+type OutboundAiAgentAllowanceUsage struct {
+	AccountID    pgtype.UUID
+	UsageDate    pgtype.Date
+	RequestCount int64
+}
+
 type OutboundAiAgentTrial struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID

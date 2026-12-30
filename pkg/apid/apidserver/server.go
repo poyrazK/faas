@@ -3152,6 +3152,17 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/feature-grants/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.RevokeFeature))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.ListAssignments))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/upgrade-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.MintUpgradeLink))))
+	// ADR-20261224150000: the internal customer-outreach capability.
+	mux.HandleFunc("GET /v1/account/customer-outreach", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outreach.Get))))
+	mux.HandleFunc("PUT /v1/account/customer-outreach/triggers/{trigger}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.PutTrigger))))
+	mux.HandleFunc("PUT /v1/account/customer-outreach/keys/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.PutKey))))
+	mux.HandleFunc("DELETE /v1/account/customer-outreach/keys/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.DeleteKey))))
+	mux.HandleFunc("GET /v1/account/customer-outreach/messages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outreach.ListMessages))))
+	mux.HandleFunc("GET /v1/account/customer-outreach/messages/{message_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outreach.GetMessage))))
+	mux.HandleFunc("POST /v1/account/customer-outreach/messages/{message_id}/approve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.Approve))))
+	mux.HandleFunc("POST /v1/account/customer-outreach/messages/{message_id}/dismiss", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.Dismiss))))
+	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/outreach-stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.PutStop))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/outreach-stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outreach.DeleteStop))))
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	mux.HandleFunc("GET /v1/agent-offers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListOffers))))
 	mux.HandleFunc("GET /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetOffer))))
