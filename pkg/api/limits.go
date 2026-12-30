@@ -13611,6 +13611,10 @@ var (
 	// (ADR-20261223120000).
 	AgentsPerManifest = [4]int{0, 5, 20, 50}
 
+	// AgentTeamsPerManifest caps the agent teams one gregale.yaml declares
+	// (ADR-20261229103500).
+	AgentTeamsPerManifest = [4]int{0, 3, 10, 25}
+
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
@@ -14584,7 +14588,9 @@ var (
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
 	// A volume's files without a session (ADR-20261228053000). A listing
-	// returns SandboxVolumeListMax entries at most, a download
+	// returns SandboxVolumeListMax entries at most, a comparison of two
+	// versions SandboxVolumeDiffChangesMax changes among
+	// SandboxVolumeDiffEntriesMax entries in SandboxVolumeDiffSec, a download
 	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
 	// larger files go through a session that attaches the volume.
 	// SandboxVolumeReadsMax bounds the reads of chunks one apid makes at
@@ -14596,17 +14602,20 @@ var (
 	// uploads an apid receives at once: each is a file on its disk.
 	SandboxVolumeListMax          = 1000
 	SandboxVolumeDownloadMaxBytes = 1 << 30
-	SandboxVolumeUploadMaxBytes   = 16 << 20
+	SandboxVolumeUploadMaxBytes   = 64 << 20
+	SandboxVolumeDiffChangesMax   = 1000
+	SandboxVolumeDiffEntriesMax   = 100_000
+	SandboxVolumeDiffSec          = 20
 	SandboxVolumeReadsMax         = 8
 	SandboxVolumeReadsPerAccount  = 2
 	SandboxVolumeOpensMax         = 64
 	SandboxVolumeOpensPerAccount  = 4
 	SandboxVolumeReadCacheChunks  = 16
 
-	SandboxVolumeReceivesMax        = 64
+	SandboxVolumeReceivesMax        = 32
 	SandboxVolumeReceivesPerAccount = 4
-	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
-	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to
+	// SandboxVolumeUploadsPendingMax bounds a volume's uploads, deletes, moves
+	// and new directories waiting to be written. One version takes SandboxVolumeUploadBatchFiles of them, up to
 	// SandboxVolumeUploadBatchBytes, from a node that has
 	// SandboxVolumeUploadLeaseSec to write them. After
 	// SandboxVolumeUploadBatchTries tries together each is tried alone, so a
@@ -15749,6 +15758,16 @@ const (
 	AgentMissionWorkerRunBatch     = 64
 	// What a run is told of its task, within AgentRunPromptMaxBytes.
 	AgentMissionWorkerPromptBytes = 60 << 10
+	// Agent teams (ADR-20261229103500). A team's tasks share the limits of
+	// the mission it starts.
+	AgentTeamNameMaxLen     = 63
+	AgentTeamMembersMax     = 16
+	AgentTeamTasksMax       = 30
+	AgentTeamPlannedMax     = 20 // tasks one planner may add
+	AgentTeamRoundsMax      = 10
+	AgentTeamDefaultRounds  = 3
+	AgentTeamInputsMaxBytes = 16 << 10
+	AgentTeamKeyMaxLen      = 255 // an Idempotency-Key
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act
