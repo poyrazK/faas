@@ -525,6 +525,17 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND cmd/sdk-coverage/main.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261224150000: the internal customer-outreach capability.
+	"GET /v1/account/customer-outreach":                                true,
+	"PUT /v1/account/customer-outreach/triggers/{trigger}":             true,
+	"PUT /v1/account/customer-outreach/keys/{app}":                     true,
+	"DELETE /v1/account/customer-outreach/keys/{app}":                  true,
+	"GET /v1/account/customer-outreach/messages":                       true,
+	"GET /v1/account/customer-outreach/messages/{message_id}":          true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/approve": true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/dismiss": true,
+	"PUT /v1/account/platform-tenants/{id}/outreach-stop":              true,
+	"DELETE /v1/account/platform-tenants/{id}/outreach-stop":           true,
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	"GET /v1/agent-offers":                                                  true,
 	"GET /v1/agent-offers/{agent}":                                          true,

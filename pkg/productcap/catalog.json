@@ -1695,7 +1695,23 @@
       "plans": [],
       "docs_url": "/docs/platform-tenants",
       "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
-      "parent": "customer-360"
+      "parent": "customer-360",
+      "routes": [
+        "/v1/account/customer-outreach",
+        "/v1/account/platform-tenants/{}/outreach-stop"
+      ],
+      "cli": [
+        "platform-tenants outreach",
+        "platform-tenants outreach-set",
+        "platform-tenants outreach-connect",
+        "platform-tenants outreach-disconnect",
+        "platform-tenants outreach-messages",
+        "platform-tenants outreach-message",
+        "platform-tenants outreach-approve",
+        "platform-tenants outreach-dismiss",
+        "platform-tenants outreach-stop",
+        "platform-tenants outreach-allow"
+      ]
     },
     {
       "id": "customer-support",

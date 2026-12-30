@@ -128,6 +128,20 @@ settings, the pass and the sender. Turning it off stops queued messages too.
 The stop page always works: its route belongs to `notification-emails`,
 which is generally available, and not to this capability.
 
+### 9. What the owner works with
+
+`/v1/account/customer-outreach` lists the triggers and connected Auth apps,
+changes a trigger, saves or removes an app's key, and lists, previews,
+approves and dismisses messages. `gregale api tenant outreach` does the same.
+A key is written, never returned. Only an app with a linked organization
+takes one.
+
+A preview is the text as it would be sent now, with placeholders for the two
+links: a real link would work for whoever reads the preview. When the message
+would not go out, the preview gives the reason instead (`cause_gone`,
+`no_organization` or `no_key`). Customer 360 shows a customer's latest
+messages, whether it stopped them, and what blocks one.
+
 ## Consequences
 
 - The signals reach the person who can act on them, in the owner's name.
