@@ -177,7 +177,8 @@ agents:
   gradual rollout (faas#9337), so a version that stopped doing the work goes back
   by itself.
 - In a fan-out only the parent is checked, once, with the winner's `run.id` and
-  start time. This comes with faas#9371; until then a run has no parent.
+  start time: that is the run whose agent did the work. While it is checked it
+  has no VM, so it holds none of the account's memory.
 
 ### 5. The owner is told
 

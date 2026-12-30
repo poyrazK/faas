@@ -382,6 +382,10 @@ until it holds or `within` ends. Only then does it send the `deliver` entries.
   can read its ID from `GREGALE_RUN_ID`. `gregale agent validate` warns about
   checks that use neither.
 
+With `fanout`, only the winning candidate is checked, and `run.id` and
+`run.started_at` are its own. If a check does not hold, no other candidate takes
+its place.
+
 `agent dev`, tests, conversations, requests in pull request comments and versions
 that are not live in production skip the checks. The run then shows `skipped`.
 
