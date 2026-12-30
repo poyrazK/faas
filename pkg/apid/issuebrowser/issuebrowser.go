@@ -137,7 +137,7 @@ func (h *Ingest) record(r *http.Request, target state.IssueCredential, acct stat
 	}
 	if err != nil || target.DeploymentID == "" {
 		out.Dropped.Invalid++
-		return nil
+		return nil //nolint:nilerr // a bad event is counted; the rest of the batch is kept
 	}
 	result, err := h.Store.RecordIssue(r.Context(), state.RecordIssueParams{Credential: target, Event: event, Fingerprint: fingerprint, Title: title,
 		PayloadHash: payloadDigest(in), GroupingVersion: issues.GroupingVersionFor(event), Limits: limits, Now: now, EnforceResourcePolicy: true})
@@ -168,7 +168,7 @@ func (h *Ingest) deployment(ctx context.Context, named, appID, live string) (str
 		return live, nil
 	}
 	if _, err := uuid.Parse(named); err != nil {
-		return "", nil
+		return "", nil //nolint:nilerr // not an ID: the event cannot be filed
 	}
 	d, err := h.Deployments.DeploymentByID(ctx, named)
 	if errors.Is(err, state.ErrNotFound) || err == nil && d.AppID != appID {

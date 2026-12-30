@@ -4,6 +4,7 @@
 package apidserver_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -173,7 +174,8 @@ func TestIssueBrowserEventsUseHalfTheLimits(t *testing.T) {
 		return server, browser, counted
 	}
 	limitOf := func(err error) string {
-		if limit, ok := err.(*state.IssueLimitError); ok {
+		var limit *state.IssueLimitError
+		if errors.As(err, &limit) {
 			return limit.Resource
 		}
 		return fmt.Sprint(err)
