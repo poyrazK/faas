@@ -159,3 +159,13 @@ Thirteen sandbox tool sessions that restored a snapshot since the day before too
 1. **The production group_vars turn warm snapshots on** and list the default shapes: `agent:1024:2:registries`, `agent:1024:1:registries`, `agent:1024:2:web`, `browser:1024:2:web` and `docker:1024:2:registries`. They also turn on prepared networks for sessions (ADR-149 amendment 2026-12-21).
 2. **A desktop is captured only when the prewarm list names its shape**, and production's list does not. This changes amendment 2 §5, where any cold session's capture filled its slot, and ADR-20261124075005 amendment 5 §2, which listed the desktop. That ADR's amendment 21 later measured a warm desktop slower than a cold one on a node whose page cache holds the desktop's files (3.5-4.1 s against 3.0-3.3 s).
 3. **After the switch,** compare `sandbox_session_start_seconds{source="preset",method="restore"}` with the table above. Turning both settings off brings cold boots back; a missing or failed snapshot already falls back to one (ADR-005).
+
+## Amendment 6 (2026-12-26): sessions prefer a node that holds their warm snapshot
+
+Warm snapshots are per node, and placement did not look at them: a session went to the node with the most free CPU, and cold-booted there when only a peer held its shape. In production, 45 of 68 session starts between 12:09 and 13:35 UTC on 2026-12-26 cold-booted (438 ms p50) and 23 restored a warm snapshot (108 ms p50). The reads do not say how many of the 45 had a snapshot on the other node.
+
+1. **schedd passes placement the nodes holding a snapshot the session can restore** (its shape and exact drive1) as the locality hint app wakes already use. A Docker session whose shape no node holds hints the same machine's snapshot without Docker.
+2. **It stays a bias.** A node without room is never chosen for it, and a holder yields to a peer with more than twice its CPU headroom. The session then cold-boots on the peer, which captures the shape when it ends cleanly, so a busy shape still spreads.
+3. **Unchanged:** sessions with volumes, pinned template builds and resumes, which take no warm snapshot. A static egress pin still limits the nodes first.
+
+A template's first session on a node, and every one until a cold session there ends, still cold-boots.

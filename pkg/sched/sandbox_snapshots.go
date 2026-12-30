@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -140,6 +141,57 @@ func (r *AgentRunner) sessionSandboxSnapshot(ctx context.Context, shape sandboxS
 		snap = r.useSandboxSnapshot(ctx, shape, spec)
 	}
 	return snap, shape
+}
+
+// takesWarmSnapshot reports whether a new session may restore its shape's warm
+// snapshot, which has no volume drives and is never a pinned build's proof. A
+// resumed session restores its own capture instead.
+func (a SandboxAdmission) takesWarmSnapshot() bool {
+	return a.Resume == nil && !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0
+}
+
+// placeWarmSnapshot has placement prefer the nodes that hold a warm snapshot
+// the session can restore. It is a bias: a node without room is never chosen
+// for it, and one whose CPU is much busier than a peer's yields to the peer,
+// where the session cold-boots and earns that node its own capture.
+func (r *AgentRunner) placeWarmSnapshot(a SandboxAdmission, baseKey string, req *Request) {
+	if !a.takesWarmSnapshot() || len(req.PreferredNodeIDs) > 0 {
+		return
+	}
+	spec := SandboxSpec{AccountID: a.AccountID, BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, ImageKey: a.ImageKey,
+		VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Network: a.network(), Browser: a.Browser, Docker: a.Docker}
+	req.PreferredNodeIDs = r.sandboxSnapshotNodes(spec)
+}
+
+// sandboxSnapshotNodes are the nodes holding a warm snapshot of spec's shape
+// and exact drive1, in order. A Docker session whose shape no node holds takes
+// the same machine's without Docker, as sessionSandboxSnapshot does.
+func (r *AgentRunner) sandboxSnapshotNodes(spec SandboxSpec) []string {
+	if !r.cfg.SandboxSnapshots {
+		return nil
+	}
+	want, key := r.sandboxShape("", spec), sandboxDriveKey(spec)
+	plain := want
+	plain.docker = false
+	var exact, fallback []string
+	r.snapMu.Lock()
+	for shape, s := range r.sandboxSnaps {
+		if s.driveKey != key {
+			continue
+		}
+		switch anyNode(shape) {
+		case want:
+			exact = append(exact, shape.node)
+		case plain:
+			fallback = append(fallback, shape.node)
+		}
+	}
+	r.snapMu.Unlock()
+	if len(exact) == 0 {
+		exact = fallback
+	}
+	slices.Sort(exact)
+	return exact
 }
 
 // dropSandboxSnapshot empties the slot if it still holds snap, and retires
