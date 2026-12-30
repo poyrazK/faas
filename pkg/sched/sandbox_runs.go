@@ -129,6 +129,9 @@ type SandboxAdmission struct {
 	// WebDomainLog asks vmmd for the session's domain log
 	// (ADR-20261117091026 §4), relayed to the WebDomains hook.
 	WebDomainLog bool
+	// TrafficLog asks vmmd for the session's traffic (ADR-20261228185458
+	// §4), relayed to the Traffic hook.
+	TrafficLog bool
 	// Browser boots a preset session with the sandbox browser running
 	// (ADR-20261116182615 §1).
 	Browser bool
@@ -535,6 +538,7 @@ type SandboxSpec struct {
 	EgressAllow  []string
 	EgressDeny   []string
 	WebDomainLog bool
+	TrafficLog   bool
 	// Snapshot restores the session from a warm snapshot of the same drives,
 	// machine and network mode (ADR-20261027090013 §12).
 	Snapshot *AgentRunSnapshot
@@ -746,6 +750,8 @@ type SandboxHooks struct {
 	ActionDone func(ctx context.Context, d SandboxActionDone) error
 	// WebDomains relays vmmd's domain log (ADR-20261117091026 §4).
 	WebDomains func(ctx context.Context, d []SandboxWebDomain) error
+	// Traffic relays the session's traffic as vmmd sent it.
+	Traffic func(ctx context.Context, t *vmmdpb.RunSandboxTraffic) error
 	// Paused and PauseRefused relay vmmd's answers to a pause
 	// (ADR-20261122132055 §2); the stream ends cleanly after Paused.
 	Paused       func(ctx context.Context, p SandboxPaused) error
@@ -918,7 +924,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
-		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
+		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, TrafficLog: a.TrafficLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
 		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
@@ -1263,7 +1269,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Docker:                spec.Docker,
 		PrivateDomains:        spec.PrivateDomains,
 		Task:                  sandboxTaskToProto(spec.Task),
-		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog, TrafficLog: spec.TrafficLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -1399,6 +1405,10 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 		case event.GetWebDomains() != nil:
 			if hooks.WebDomains != nil {
 				err = hooks.WebDomains(ctx, sandboxWebDomainsFromProto(event.GetWebDomains()))
+			}
+		case event.GetTraffic() != nil:
+			if hooks.Traffic != nil {
+				err = hooks.Traffic(ctx, event.GetTraffic())
 			}
 		case event.GetPaused() != nil:
 			if hooks.Paused != nil {
