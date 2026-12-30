@@ -374,6 +374,9 @@ type Handler struct {
 	// rules with a port or an address range (ADR-20261211105334 §4), on
 	// once vmmd, schedd and agentd enforce them.
 	EgressAddressRules bool
+	// TrafficLog is FAAS_SANDBOX_TRAFFIC_LOG: sessions' traffic logs can be
+	// read (ADR-20261228185458), on once agentd keeps them.
+	TrafficLog bool
 	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
 	// one UDP port of one address (ADR-20261226104500), once every vmmd
 	// renders them.
@@ -1060,8 +1063,10 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
+	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
+	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, EgressProxy: sb.EgressProxy, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
+		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,

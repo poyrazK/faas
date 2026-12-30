@@ -5951,39 +5951,19 @@ Prints the resolved commit SHA and the new workspace directory. The imported arc
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
-| `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
-| `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
-| `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
-| `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
-| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
-| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
-| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
-| `--clear-credentials` | remove every brokered credential |  |
-
-Examples:
-
-```sh
-gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org
-gregale sandbox session network update $SANDBOX_ID --clear-credentials
-```
-
-A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account&#39;s policy still bounds every rule.
+`gregale sandbox session network <update|suggest>`
 
 ##### sandbox session network update
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--report-only] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
 | `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
+| `--report-only` | do not enforce --allow and --deny: the traffic log marks what they would have refused; the account&#39;s policy stays enforced |  |
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
@@ -5996,10 +5976,67 @@ Examples:
 
 ```sh
 gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network update $SANDBOX_ID --allow github.com --report-only
 gregale sandbox session network update $SANDBOX_ID --clear-credentials
 ```
 
 A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account&#39;s policy still bounds every rule.
+
+##### sandbox session network suggest
+
+Suggest allow rules that cover what a session reached
+
+`gregale sandbox session network suggest <id>`
+
+Examples:
+
+```sh
+gregale sandbox session network suggest $SANDBOX_ID
+```
+
+The hosts are the names the session&#39;s own code gave, so read the list before you use it. It is never applied for you.
+
+#### sandbox session traffic
+
+List what a session connected to by minute, or each connection it was refused
+
+`gregale sandbox session traffic [list] [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused connection and lookup with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session traffic list $SANDBOX_ID
+gregale sandbox session traffic list $SANDBOX_ID --refusals
+```
+
+Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan&#39;s days.
+
+##### sandbox session traffic list
+
+List what a session connected to by minute, or each connection it was refused
+
+`gregale sandbox session traffic list [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused connection and lookup with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session traffic list $SANDBOX_ID
+gregale sandbox session traffic list $SANDBOX_ID --refusals
+```
+
+Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan&#39;s days.
 
 #### sandbox session stack
 
