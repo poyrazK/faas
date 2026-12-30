@@ -1655,6 +1655,9 @@ type Manifest struct {
 	// Agents are the hosted agents released with this app
 	// (ADR-20261223120000).
 	Agents []AgentConfig `yaml:"agents,omitempty"`
+	// Teams are hosted agents that work on one mission together
+	// (ADR-20261229103500).
+	Teams []TeamConfig `yaml:"teams,omitempty"`
 	// AgentSource is set by the deploy that read this manifest. Never parsed.
 	AgentSource AgentSource `yaml:"-" json:"-"`
 	// AgentsOnly marks a source that holds agents and no app: it is not
@@ -2437,6 +2440,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		return err
 	}
 	if err := m.validateAgents(plan); err != nil {
+		return err
+	}
+	if err := m.validateTeams(plan); err != nil {
 		return err
 	}
 	if m.Protection != "" && m.Protection != api.AppProtectionStateOn && m.Protection != api.AppProtectionStateOff {

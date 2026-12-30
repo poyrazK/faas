@@ -196,12 +196,14 @@ storage); delete them by hand if the rollback is for good. Republish the
 
 ## Files and rollback
 
-Rolling a volume back, and listing, downloading and uploading its files without
-a session (ADR-20261228053000). One switch, off:
+Rolling a volume back, and listing, comparing, downloading, uploading, moving and
+deleting its files without a session (ADR-20261228053000). One switch, off:
 
 1. Wait until every agentd, schedd and compute node's vmmd runs the release. An
    older agentd stores a rollback that a node with a newer copy ignores, and
-   never finishes an upload, so the volume refuses writers.
+   never finishes an upload, so the volume refuses writers. An older vmmd fails
+   deletes, moves and new directories. On compute nodes with
+   `faas_storage_grants`, secretd must run the release too.
 2. Set `faas_sandbox_volume_files: true` and converge the control plane.
 3. On the owner account, run `TestSandboxes/named_volume_files` of the
    journeys. By hand once: roll back a volume whose last writer ran on another
@@ -209,5 +211,5 @@ a session (ADR-20261228053000). One switch, off:
 4. Watch agentd's log for "write volume uploads" warnings, and vmmd's
    `SandboxVolumeWriteFiles` operation and its errors.
 
-**Back off:** set it to false and converge. Rollbacks and uploads already
-accepted still finish.
+**Back off:** set it to false and converge. Rollbacks, uploads and
+other changes already accepted still finish.

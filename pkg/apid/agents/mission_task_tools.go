@@ -87,7 +87,7 @@ func missionTaskTools() []rapTool {
 			"lease_seconds": map[string]any{"type": "integer", "minimum": api.AgentMissionTaskMinLease, "maximum": api.AgentMissionTaskMaxLease, "default": api.AgentMissionTaskDefaultLease},
 		}),
 		objectTool(toolTaskUpdate, "Change a task. With the claim's token: renew, complete, fail, block (ask a question and let go) or release. Without it: comment, progress, answer, reopen, cancel, or attach (put a saved artifact on the task as a file; the same name replaces it). Never include secrets.", map[string]any{
-			"mission_id": mission, "task": number, "action": map[string]any{"type": "string", "enum": append(slices.Clone(agentstore.TaskActions), taskAttach)},
+			"mission_id": mission, "task": number, "action": map[string]any{"type": "string", "enum": append(slices.DeleteFunc(slices.Clone(agentstore.TaskActions), func(a string) bool { return a == agentstore.TaskDoAccept }), taskAttach)},
 			"token": map[string]any{"type": "string"}, "text": map[string]any{"type": "string", "description": "Message, question, answer or reason"},
 			"result":        map[string]any{"description": "For complete: any JSON value; it must match the task's schema"},
 			"artifact_id":   map[string]any{"type": "string", "format": "uuid", "description": "For attach: a file this thread can read"},

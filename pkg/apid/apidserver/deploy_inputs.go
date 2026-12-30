@@ -529,7 +529,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 	manifestApp := app
 	manifestApp.RootDir = sourceRoot
-	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct))
+	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct, app.OrgID))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -645,6 +645,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			ActorFromIP:               middleware.ClientIP(r),
 			Workflows:                 append(json.RawMessage(nil), rollout.Workflows...),
 			AgentVersions:             rollout.AgentVersions,
+			AgentTeams:                rollout.AgentTeams,
 			Sidecars:                  append(json.RawMessage(nil), rollout.Sidecars...),
 			Reason:                    ann.Reason,
 			Tag:                       ann.Tag,

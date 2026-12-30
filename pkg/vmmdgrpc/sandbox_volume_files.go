@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -44,7 +45,8 @@ func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteS
 	w := fcvm.SandboxVolumeWrite{AccountID: req.GetAccountId(), VolumeID: req.GetVolumeId(), BaseID: req.GetBaseVersionId(),
 		VersionID: req.GetVersionId(), SizeGB: int(req.GetSizeGb())}
 	for _, f := range req.GetFiles() {
-		w.Files = append(w.Files, fcvm.SandboxVolumeFile{UploadID: f.GetUploadId(), Path: f.GetPath(), Mode: f.GetMode(),
+		w.Files = append(w.Files, fcvm.SandboxVolumeFile{UploadID: f.GetUploadId(), Operation: f.GetOperation(), Path: f.GetPath(), ToPath: f.GetToPath(),
+			Recursive: f.GetRecursive(), Mode: f.GetMode(),
 			Read: func(ctx context.Context) ([]byte, error) { return s.readVolumeUpload(ctx, req.GetAccountId(), f) }})
 	}
 	// The volume is made whole beside the live sessions' ones while its
@@ -112,12 +114,25 @@ func checkVolumeFiles(req *vmmdpb.WriteSandboxVolumeFilesRequest) error {
 			return errors.New("each file needs an upload_id of its own")
 		}
 		seen[f.GetUploadId()] = true
-		if err := guestdisk.CheckPath(f.GetPath()); err != nil {
+		if err := checkVolumeOperation(f); err != nil {
 			return err
 		}
 		if f.GetSizeBytes() < 0 || f.GetSizeBytes() > int64(api.SandboxVolumeUploadMaxBytes) {
 			return errors.New("a file's size is out of range")
 		}
+	}
+	return nil
+}
+
+func checkVolumeOperation(f *vmmdpb.SandboxVolumeFile) error {
+	if op := f.GetOperation(); op != "" && !slices.Contains(api.SandboxVolumeOperations, op) {
+		return fmt.Errorf("unknown operation %q", op)
+	}
+	if err := guestdisk.CheckPath(f.GetPath()); err != nil {
+		return err
+	}
+	if f.GetOperation() == api.SandboxVolumeMoveFile {
+		return guestdisk.CheckPath(f.GetToPath())
 	}
 	return nil
 }

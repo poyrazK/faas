@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/netip"
 	"slices"
 	"strings"
@@ -1122,7 +1123,10 @@ var ErrNoVolumeWriteNode = errors.New("sched: no agent-pool node takes volume wr
 type SandboxVolumeWrite struct {
 	// PreferredNodeID held the volume last.
 	PreferredNodeID string
-	Request         *vmmdpb.WriteSandboxVolumeFilesRequest
+	// NodeIDs, when set, are the only nodes asked, in this order
+	// (PlaceSandboxVolumeWrite).
+	NodeIDs []string
+	Request *vmmdpb.WriteSandboxVolumeFilesRequest
 }
 
 type sandboxVolumeWriteRouter interface {
@@ -1136,6 +1140,56 @@ type sandboxVolumeWriteClient interface {
 // ErrVolumeWriteBusy: the node writes another volume's files now.
 var ErrVolumeWriteBusy = errors.New("sched: the node is writing another volume's files")
 
+// volumeWriteNodesMax is how many nodes a placed volume write may ask: each
+// may reach the account's volumes meanwhile.
+const volumeWriteNodesMax = 3
+
+// PlaceSandboxVolumeWrite is the nodes a volume write is to ask: the preferred
+// one while it takes work, then others of the pool, picked anew each time so
+// that a write tried again reaches nodes the last try did not.
+func (r *AgentRunner) PlaceSandboxVolumeWrite(ctx context.Context, preferred string) ([]string, error) {
+	nodes := r.volumeWriteNodes(ctx, preferred)
+	if len(nodes) == 0 {
+		return nil, ErrNoVolumeWriteNode
+	}
+	others := nodes
+	if nodes[0].ID == preferred {
+		others = nodes[1:]
+	}
+	rand.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
+	var ids []string
+	for _, n := range nodes[:min(len(nodes), volumeWriteNodesMax)] {
+		ids = append(ids, n.ID)
+	}
+	return ids, nil
+}
+
+// volumeWriteNodes is the agent pool, the preferred node first.
+func (r *AgentRunner) volumeWriteNodes(ctx context.Context, preferred string) []state.ComputeNode {
+	nodes := agentPoolNodes(r.engine.activeNodesForCPU(ctx), r.pool)
+	slices.SortStableFunc(nodes, func(a, b state.ComputeNode) int {
+		switch preferred {
+		case a.ID:
+			return -1
+		case b.ID:
+			return 1
+		}
+		return 0
+	})
+	return nodes
+}
+
+// placedVolumeNodes is those of the pool a write was placed on.
+func placedVolumeNodes(pool []state.ComputeNode, ids []string) []state.ComputeNode {
+	var out []state.ComputeNode
+	for _, id := range ids {
+		if i := slices.IndexFunc(pool, func(n state.ComputeNode) bool { return n.ID == id }); i >= 0 {
+			out = append(out, pool[i])
+		}
+	}
+	return out
+}
+
 // WriteSandboxVolumeFiles has the preferred node store the version, or the
 // first of the pool's that can. A busy one is passed over, and one that does
 // not answer has at most half the time left while others are untried. When
@@ -1145,16 +1199,10 @@ func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolu
 	if !ok {
 		return "", nil, api.NewProblem(501, api.CodeNotImplemented, "Sandbox volumes unavailable", "the vmmd router does not support sandbox volumes")
 	}
-	nodes := agentPoolNodes(r.engine.activeNodesForCPU(ctx), r.pool)
-	slices.SortStableFunc(nodes, func(a, b state.ComputeNode) int {
-		switch w.PreferredNodeID {
-		case a.ID:
-			return -1
-		case b.ID:
-			return 1
-		}
-		return 0
-	})
+	nodes := r.volumeWriteNodes(ctx, w.PreferredNodeID)
+	if len(w.NodeIDs) > 0 {
+		nodes = placedVolumeNodes(nodes, w.NodeIDs)
+	}
 	err := ErrNoVolumeWriteNode
 	for {
 		var busy []state.ComputeNode
