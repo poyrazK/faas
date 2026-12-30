@@ -45,6 +45,8 @@ type IssueEvent struct {
 	HTTPStatus            int                       `json:"http_status,omitempty"`
 	SourceKind            string                    `json:"source_kind,omitempty"`
 	Redactions            []string                  `json:"redactions,omitempty"`
+	// Browser is set only on events a page reported with a browser key.
+	Browser *IssueBrowserContext `json:"browser,omitempty"`
 }
 
 // IssueCause describes one linear cause, ordered from immediate to deepest.

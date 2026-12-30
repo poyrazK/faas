@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/onebox-faas/faas/pkg/apid/issuebrowser"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 
 	"log/slog"
@@ -312,6 +313,9 @@ type server struct {
 	// reader for the post-release watch (ADR-20261019071734; tests).
 	releaseGateEvidence   state.ReleaseGateEvidenceStore
 	flagsWorkloadVerifier *workloadidentity.Verifier
+	// issueBrowserLimit rate-limits POST /v1/issue-events/browser per key.
+	issueBrowserLimit issuebrowser.Limiter
+
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter
 	statementInvoices    statementinvoices.Service // ADR-1502; Host wired in newServer

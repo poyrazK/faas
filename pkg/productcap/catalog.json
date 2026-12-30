@@ -3686,6 +3686,24 @@
       ]
     },
     {
+      "id": "issue-browser-errors",
+      "name": "Browser errors",
+      "category": "observability",
+      "description": "Report the errors of a web page to Issues with a public key limited to the site's addresses.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261230093736-browser-issue-capture",
+      "acceptance_test": "pkg/apid/apidserver/issue_browser_test.go::TestIssueBrowserErrors",
+      "parent": "issue-ingest",
+      "routes": [
+        "/v1/apps/{}/issue-browser-keys",
+        "/v1/issue-events/browser"
+      ],
+      "cli": [
+        "issues browser-key"
+      ]
+    },
+    {
       "id": "issue-fixes",
       "name": "Issue fixes",
       "category": "observability",

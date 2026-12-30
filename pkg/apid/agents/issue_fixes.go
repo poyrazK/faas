@@ -57,6 +57,8 @@ type IssueToFix struct {
 	// goes to production; both may be empty.
 	Repository, Branch string
 	InstallationID     int64
+	// Browser is true when a page reported any of the issue.
+	Browser bool
 }
 
 // installation reads run's repository: the one the app uses now, because

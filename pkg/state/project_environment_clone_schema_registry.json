@@ -11021,6 +11021,31 @@
     "kind": "operational"
   },
   {
+    "table": "issue_browser_keys",
+    "columns": [
+      "allowed_origins",
+      "app_id",
+      "created_at",
+      "environment",
+      "id",
+      "last_used_at",
+      "name",
+      "public_key",
+      "revoked_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "live": [
+        {
+          "column": "revoked_at",
+          "null": true
+        }
+      ]
+    }
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",
@@ -11035,6 +11060,7 @@
     "table": "issue_event_usage",
     "columns": [
       "app_id",
+      "browser_count",
       "initialized",
       "retained_count"
     ],
@@ -11046,6 +11072,7 @@
       "app_id",
       "attribution_checked_at",
       "attribution_version",
+      "browser",
       "deployment_id",
       "event_id",
       "http_time_buckets",

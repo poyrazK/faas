@@ -32,12 +32,18 @@ func (s *server) issueToFix(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	h, ok := s.agentHandlers(w)
 	repo := s.issueRepository(r.Context(), acct, app)
-	return agents.IssueToFix{AppID: app.ID, AppSlug: app.Slug, IDs: issueGroupIDs(detail),
+	return agents.IssueToFix{AppID: app.ID, AppSlug: app.Slug, IDs: issueGroupIDs(detail), Browser: issueHasBrowserEvidence(detail),
 		Repository: repo.name, InstallationID: repo.installationID, Branch: repo.branch}, h, ok
 }
 
 func (s *server) createIssueFix(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if issue, h, ok := s.issueToFix(w, r, acct); ok {
+	issue, h, ok := s.issueToFix(w, r, acct)
+	if ok && issue.Browser {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "issue_fix_browser_evidence", "No draft fix for browser errors",
+			"anyone who opens the page can send a browser error, so an agent does not change code because of one"))
+		return
+	}
+	if ok {
 		h.CreateIssueFix(w, r, acct, issue)
 	}
 }

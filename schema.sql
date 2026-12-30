@@ -24639,11 +24639,15 @@ CREATE FUNCTION public.issue_event_usage_delete() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+ -- An app without a usage row has never stored a browser event: the insert
+ -- trigger above creates the row with the first one.
  INSERT INTO issue_event_usage (app_id, retained_count, initialized)
  SELECT d.app_id, count(*)::bigint, false FROM deleted_issue_events d JOIN apps a ON a.id=d.app_id
  GROUP BY d.app_id ORDER BY d.app_id
  ON CONFLICT (app_id) DO UPDATE SET retained_count=CASE WHEN issue_event_usage.initialized
-  THEN issue_event_usage.retained_count-EXCLUDED.retained_count ELSE issue_event_usage.retained_count END;
+  THEN issue_event_usage.retained_count-EXCLUDED.retained_count ELSE issue_event_usage.retained_count END,
+  browser_count=issue_event_usage.browser_count
+   -(SELECT count(*) FROM deleted_issue_events d WHERE d.app_id=issue_event_usage.app_id AND d.browser);
  RETURN NULL;
 END $$;
 
@@ -24656,11 +24660,12 @@ CREATE FUNCTION public.issue_event_usage_insert() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- INSERT INTO issue_event_usage (app_id, retained_count, initialized)
- SELECT n.app_id, count(*)::bigint, false FROM inserted_issue_events n JOIN apps a ON a.id=n.app_id
+ INSERT INTO issue_event_usage (app_id, retained_count, initialized, browser_count)
+ SELECT n.app_id, count(*)::bigint, false, count(*) FILTER (WHERE n.browser) FROM inserted_issue_events n JOIN apps a ON a.id=n.app_id
  GROUP BY n.app_id ORDER BY n.app_id
  ON CONFLICT (app_id) DO UPDATE SET retained_count=CASE WHEN issue_event_usage.initialized
-  THEN issue_event_usage.retained_count+EXCLUDED.retained_count ELSE issue_event_usage.retained_count END;
+  THEN issue_event_usage.retained_count+EXCLUDED.retained_count ELSE issue_event_usage.retained_count END,
+  browser_count=issue_event_usage.browser_count+EXCLUDED.browser_count;
  RETURN NULL;
 END $$;
 
@@ -62213,6 +62218,27 @@ CREATE TABLE public.issue_application_triage_activity (
 
 
 --
+-- Name: issue_browser_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_keys (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    name text NOT NULL,
+    public_key text NOT NULL,
+    allowed_origins text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT issue_browser_keys_allowed_origins_check CHECK (((cardinality(allowed_origins) >= 1) AND (cardinality(allowed_origins) <= 10))),
+    CONSTRAINT issue_browser_keys_environment_check CHECK ((environment ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT issue_browser_keys_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
+    CONSTRAINT issue_browser_keys_public_key_check CHECK ((public_key ~ '^gib_[A-Za-z0-9_-]{43}$'::text))
+);
+
+
+--
 -- Name: issue_compound_alert_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62258,6 +62284,8 @@ CREATE TABLE public.issue_event_usage (
     app_id uuid NOT NULL,
     retained_count bigint DEFAULT 0 NOT NULL,
     initialized boolean DEFAULT false NOT NULL,
+    browser_count bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT issue_event_usage_browser_count_check CHECK ((browser_count >= 0)),
     CONSTRAINT issue_event_usage_retained_count_check CHECK ((retained_count >= 0))
 );
 
@@ -62285,6 +62313,7 @@ CREATE TABLE public.issue_events (
     occurrence_weight_known boolean DEFAULT false NOT NULL,
     http_time_buckets jsonb DEFAULT '[]'::jsonb NOT NULL,
     verified_subject_digest bytea,
+    browser boolean DEFAULT false NOT NULL,
     CONSTRAINT issue_events_payload_hash_check CHECK ((payload_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT issue_events_payload_v2_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 1048576)))
 );
@@ -98007,6 +98036,22 @@ ALTER TABLE ONLY public.issue_application_triage
 
 
 --
+-- Name: issue_browser_keys issue_browser_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_keys
+    ADD CONSTRAINT issue_browser_keys_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: issue_browser_keys issue_browser_keys_public_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_keys
+    ADD CONSTRAINT issue_browser_keys_public_key_key UNIQUE (public_key);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -118066,6 +118111,13 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 
 
 --
+-- Name: issue_browser_keys_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_keys_app_idx ON public.issue_browser_keys USING btree (app_id, created_at DESC);
+
+
+--
 -- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118091,6 +118143,13 @@ CREATE INDEX issue_events_attribution_idx ON public.issue_events USING btree (at
 --
 
 CREATE INDEX issue_events_attribution_review_idx ON public.issue_events USING btree (id) WHERE ((attribution_version < 2) AND ((verified_consumer_id IS NOT NULL) OR (verified_platform_tenant_id IS NOT NULL)));
+
+
+--
+-- Name: issue_events_browser_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_events_browser_idx ON public.issue_events USING btree (app_id, received_at) WHERE browser;
 
 
 --
@@ -148306,6 +148365,14 @@ ALTER TABLE ONLY public.issue_application_triage
 
 ALTER TABLE ONLY public.issue_application_triage
     ADD CONSTRAINT issue_application_triage_snoozed_by_fkey FOREIGN KEY (snoozed_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: issue_browser_keys issue_browser_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_keys
+    ADD CONSTRAINT issue_browser_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
