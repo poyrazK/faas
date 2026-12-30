@@ -71,6 +71,9 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 		if err := h.queueMissionBudgetNotices(ctx); err != nil {
 			h.warn("queue mission budget notices", "err", err)
 		}
+		if err := h.queueTeamNotices(ctx); err != nil {
+			h.warn("queue mission team notices", "err", err)
+		}
 	}
 	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
 	failures := []error{err}

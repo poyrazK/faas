@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +32,38 @@ type detachedFill struct {
 	done    chan struct{}
 	err     error
 	started time.Time
+	// spool is the temp file the fill writes, once it has one: its state
+	// shows whether the fill still moves.
+	spool atomic.Pointer[string]
+}
+
+type fillKey struct{}
+
+// noteSpool tells the fill ctx belongs to, if any, where its bytes go.
+func noteSpool(ctx context.Context, path string) {
+	if f, ok := ctx.Value(fillKey{}).(*detachedFill); ok {
+		f.spool.Store(&path)
+	}
+}
+
+// spoolState identifies how far a fill has written: it differs between two
+// looks whenever bytes arrived in between.
+type spoolState struct {
+	path            string
+	size, allocated int64
+	modified        int64
+}
+
+func (f *detachedFill) state() spoolState {
+	path := f.spool.Load()
+	if path == nil {
+		return spoolState{}
+	}
+	fi, err := os.Stat(*path)
+	if err != nil {
+		return spoolState{path: *path}
+	}
+	return spoolState{path: *path, size: fi.Size(), allocated: cacheDiskUsage(fi), modified: fi.ModTime().UnixNano()}
 }
 
 // detachedFillKey reports whether a cache miss of key is filled in the
@@ -48,7 +82,9 @@ func detachedFillKey(key string) bool {
 // the entry, and the caller's retry joins the same fill or hits the cache
 // instead of starting the download again.
 func (c *LocalCacheBackend) fetchDetached(ctx context.Context, key, parentKey string) (io.ReadCloser, error) {
-	fill := c.joinDetachedFill(ctx, key, parentKey)
+	// WithoutCancel keeps the caller's values (trace, logging) but not its
+	// deadline or cancellation; the timeout is the fill's own bound.
+	fill := c.joinFill(context.WithoutCancel(ctx), key, func(ctx context.Context) error { return c.fillFromParent(ctx, key, parentKey) })
 	select {
 	case <-fill.done:
 	case <-ctx.Done():
@@ -74,9 +110,9 @@ func (c *LocalCacheBackend) fetchDetached(ctx context.Context, key, parentKey st
 	return c.fetchFromParent(ctx, key, parentKey, false)
 }
 
-// joinDetachedFill returns key's in-flight fill, starting one if there is
-// none.
-func (c *LocalCacheBackend) joinDetachedFill(ctx context.Context, key, parentKey string) *detachedFill {
+// joinFill returns key's in-flight fill, starting run in the background if
+// there is none. The fill ends with ctx.
+func (c *LocalCacheBackend) joinFill(ctx context.Context, key string, run func(context.Context) error) *detachedFill {
 	c.fillsMu.Lock()
 	defer c.fillsMu.Unlock()
 	if fill, ok := c.fills[key]; ok {
@@ -91,14 +127,12 @@ func (c *LocalCacheBackend) joinDetachedFill(ctx context.Context, key, parentKey
 	if timeout <= 0 {
 		timeout = DefaultDetachedFillTimeout
 	}
-	// WithoutCancel keeps the caller's values (trace, logging) but not its
-	// deadline or cancellation; the timeout is the fill's own bound.
-	fillCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	fillCtx, cancel := context.WithTimeout(context.WithValue(ctx, fillKey{}, fill), timeout)
 	c.publishes.Add(1)
 	go func() {
 		defer c.publishes.Done()
 		defer cancel()
-		err := c.fillFromParent(fillCtx, key, parentKey)
+		err := run(fillCtx)
 		c.fillsMu.Lock()
 		delete(c.fills, key)
 		fill.err = err
