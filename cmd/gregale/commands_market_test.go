@@ -126,3 +126,32 @@ func TestMarketCallWaitSurvivesAFailedStatusRead(t *testing.T) {
 		})
 	}
 }
+
+func TestMarketProfit(t *testing.T) {
+	loss, each := int64(-250), int64(1950)
+	services := []api.MarketServiceProfit{
+		{Name: "doc-summary", Calls: 3, Failed: 1, Sold: 1, SalesMillicents: 2000, FeesMillicents: 300, EarnedMillicents: 1700, Unmetered: 2,
+			Price: api.MarketPrice{Model: "call", Millicents: 2000}, CostEachMillicents: &each, ProfitMillicents: &loss,
+			Costs: &api.MarketServiceCosts{TotalMillicents: 1950, GregaleMillicents: 400, AIMillicents: 1550, AIBasis: api.MarketAIShared, FailedMillicents: 350}},
+		{Name: "gone", Price: api.MarketPrice{Model: "unit", Unit: "page", Millicents: 100}},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/market/profit", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("month") != "2026-12" {
+			t.Errorf("month %q", r.URL.RawQuery)
+		}
+		_ = json.NewEncoder(w).Encode(api.MarketProfit{Month: "2026-12", Services: services})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	clearCapabilityReleaseAll(t)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
+	code, out, errOut := runCLI(t, "market", "profit", "--month", "2026-12")
+	for _, want := range []string{"-$0.00250", "$0.01950", "$0.02000/call", "$0.00100/page", "market-service=SERVICE", "2 successful calls reported no units", "A dash means"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("%d, no %q in:\n%s%s", code, want, out, errOut)
+		}
+	}
+}

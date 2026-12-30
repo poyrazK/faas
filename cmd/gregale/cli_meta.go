@@ -1692,6 +1692,9 @@ var cliCommands = []cliCommand{
 			{Name: "earnings", Short: "Show a month's earnings, net of refunds", Flags: []cliFlag{
 				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
 			}},
+			{Name: "profit", Short: "Show what each service earned and cost in a month", Flags: []cliFlag{
+				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
+			}},
 			{Name: "refund", Short: "Return the whole price of a call to your service", Positionals: []string{"<call-id>"}, Flags: []cliFlag{
 				{Name: "reason", Short: "why the call is refunded", Value: "TEXT", Req: true},
 			}},
@@ -6652,6 +6655,7 @@ var cliCommands = []cliCommand{
 					{Name: "diff", Short: "review: print what the sandbox would change here, as a diff, without changing anything", Bool: true},
 					{Name: "only", Short: "sync only this file or directory (repeatable); every other change stays on its side for a later sync. With the VERSION that --diff --json reports, the sync stops if the sandbox changed the file since", Value: "[VERSION=]PATH"},
 					{Name: "git", Short: "let the sandbox fetch a repository's commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree)", Bool: true},
+					{Name: "commits", Short: "bring commits made in the sandbox to a branch here, gregale/<id>, and send your last commit, without older history, when the sandbox cannot fetch origin (a private repository)", Bool: true},
 					{Name: "merge", Short: "merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict)", Bool: true},
 					{Name: "show-conflicts", Short: "print the conflicting lines of each path both sides changed, without changing anything", Bool: true},
 					{Name: "resolved", Short: "the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict", Value: "VERSION=PATH"},
@@ -6659,7 +6663,7 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Short: "with a program: stop it after this long, up to 1h (default: the plan's longest)", Value: "DURATION"},
 				},
 				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
-				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test"}},
+				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test", "gregale sandbox session sync $SANDBOX_ID . --commits"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
 					{Name: "from", Short: "restore the files this sync replaced or deleted: an ID from the list, or latest", Value: "ID"},
@@ -7074,6 +7078,7 @@ var cliCommands = []cliCommand{
 			{Name: "port", Short: "forward this local port to the same port in the sandbox (repeatable)", Value: "N"},
 			{Name: "on-conflict", Short: "what a path changed on both sides does: fail (default), local, remote or keep-both", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
 			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
+			{Name: "commits", Short: "bring commits made in the sandbox to a branch here, gregale/<id>, and send your last commit, without older history, when the sandbox cannot fetch origin (a private repository)", Bool: true},
 			{Name: "keep", Short: "leave the session this command starts running", Bool: true},
 			{Name: "sync-only", Short: "run no program, not even the one gregale.yaml names", Bool: true},
 		},

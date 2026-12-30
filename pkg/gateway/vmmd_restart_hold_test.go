@@ -161,3 +161,53 @@ func TestNodeClientCacheHoldsOnlyWithNotices(t *testing.T) {
 		t.Fatal("a nil reader installed notices")
 	}
 }
+
+// flakyResolverClient fails its first calls as a stopping vmmd does.
+type flakyResolverClient struct {
+	vmmdpb.VmmdClient
+	failures, calls int
+}
+
+func (c *flakyResolverClient) fail() error {
+	c.calls++
+	if c.calls <= c.failures {
+		return status.Error(codes.Unavailable, "connect: connection refused")
+	}
+	return nil
+}
+
+func (c *flakyResolverClient) ResolveServiceCaller(context.Context, *vmmdpb.ResolveServiceCallerRequest, ...grpc.CallOption) (*vmmdpb.ResolveServiceCallerResponse, error) {
+	return &vmmdpb.ResolveServiceCallerResponse{Matched: true}, c.fail()
+}
+
+func (c *flakyResolverClient) AllowResolvedEgress(context.Context, *vmmdpb.AllowResolvedEgressRequest, ...grpc.CallOption) (*vmmdpb.AllowResolvedEgressAck, error) {
+	return &vmmdpb.AllowResolvedEgressAck{Matched: true}, c.fail()
+}
+
+// A guest's lookup during a planned vmmd restart waits for the successor: on
+// production one was refused while vmmd's listener was closed.
+func TestGuestLookupWaitsOutAPlannedVMMDRestart(t *testing.T) {
+	const node = "node-1"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	notices := &restartNotices{store: &noticeTable{until: map[string]time.Time{node: time.Now().Add(time.Minute)}}, now: time.Now}
+	for name, call := range map[string]func(vmmdpb.VmmdClient) error{
+		"owner": func(c vmmdpb.VmmdClient) error {
+			_, err := c.ResolveServiceCaller(ctx, &vmmdpb.ResolveServiceCallerRequest{})
+			return err
+		},
+		"grant": func(c vmmdpb.VmmdClient) error {
+			_, err := c.AllowResolvedEgress(ctx, &vmmdpb.AllowResolvedEgressRequest{})
+			return err
+		},
+	} {
+		inner := &flakyResolverClient{failures: 3}
+		if err := call(restartHoldClient{VmmdClient: inner, node: node, notices: notices}); err != nil || inner.calls != 4 {
+			t.Errorf("%s under a notice: %v after %d calls, want success on the fourth", name, err, inner.calls)
+		}
+		inner = &flakyResolverClient{failures: 1000}
+		if err := call(restartHoldClient{VmmdClient: inner, node: "other", notices: notices}); status.Code(err) != codes.Unavailable || inner.calls != 2 {
+			t.Errorf("%s without a notice: %v after %d calls, want a failure after one retry", name, err, inner.calls)
+		}
+	}
+}
