@@ -7645,6 +7645,7 @@ var cliCommands = []cliCommand{
 					{Name: "checkout", Short: "start from a GitHub commit instead of local files", Value: "OWNER/REPO@COMMIT"},
 					{Name: "no-files", Short: "start without working files", Bool: true},
 					{Name: "github", Short: "issue or pull request for GitHub deliveries", Value: "OWNER/REPO#NUMBER"},
+					{Name: "allow-tool", Short: "let the run use this tool in the agent's code, which acts; repeat it for more", Value: "TOOL"},
 					{Name: "deliver", Short: "make the agent's deliveries", Bool: true},
 					{Name: "local", Short: "run on this machine, with your own model key", Bool: true},
 					{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},

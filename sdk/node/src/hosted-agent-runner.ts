@@ -12,12 +12,19 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import path from 'node:path';
-import { runAgentLocally } from './hosted-agent-run.js';
+import { guardTool, runAgentLocally, runAgentLoop, type ToolGate } from './hosted-agent-run.js';
 import { agentDefinition, isHostedAgent, platformPolicy, type HostedAgent } from './hosted-agents.js';
 import { NonRetryableError, type Tool } from './workflows.js';
 
 const TOOLS_URL_ENV = 'GREGALE_CAPABILITY_MCP_URL';
 const CONTINUED_ENV = 'GREGALE_CONTINUED_FROM';
+const RUN_ID_ENV = 'GREGALE_RUN_ID';
+/** Set by gregale agent dev --local, never in a run on Gregale. */
+const LOCAL_INPUT_ENV = 'GREGALE_AGENT_INPUT_DIR';
+/** The gateway's calls about the agent's own tools; it does not list them. */
+const ADMIT_TOOL = 'gregale_admit';
+const REPORT_TOOL = 'gregale_report';
+const REPORT_MAX_CHARS = 64 << 10;
 const PROTOCOL_VERSION = '2025-06-18';
 
 export interface RunnerPaths { input: string; work: string }
@@ -30,12 +37,16 @@ export async function runHosted(agent: HostedAgent, paths: RunnerPaths = GUEST, 
   const provider = agent.options.model.name;
   const state = path.join(paths.work, '.gregale', 'messages.json');
   const save = (messages: unknown[]) => writeWhole(state, JSON.stringify({ version: 1, provider, messages }));
-  const result = await runAgentLocally(agent, {
-    inputs, ...(prompt ? { prompt } : {}),
+  const options = {
+    inputs, ...(prompt ? { prompt } : {}), ...(env[RUN_ID_ENV] ? { runId: env[RUN_ID_ENV] } : {}),
     messages: env[CONTINUED_ENV] ? await savedMessages(state, provider) : [],
     tools: await platformTools(agent, env[TOOLS_URL_ENV]),
     onMessages: save,
-  });
+  };
+  const gate = gatewayGate(env[TOOLS_URL_ENV], agent.options.recordContent === true);
+  const result = env[LOCAL_INPUT_ENV]
+    ? await runAgentLocally(agent, options)
+    : await runAgentLoop(agent, options, (tool) => guardTool(tool, gate));
   await save(result.messages);
   const value = agent.options.output ? result.output : { reply: result.text };
   await writeWhole(path.join(paths.work, 'output', 'result.json'), JSON.stringify(value));
@@ -63,6 +74,25 @@ async function savedMessages(file: string, provider: string): Promise<unknown[]>
   return [];
 }
 
+/** Asks the gateway about the agent's own tools; without a gateway none runs. */
+function gatewayGate(url: string | undefined, recordContent: boolean): ToolGate {
+  return async (tool, input) => {
+    if (!url) throw new Error(`${tool} is not allowed in this run`);
+    const { call_id } = JSON.parse(await callTool(url, ADMIT_TOOL, { tool, input: input ?? {} })) as { call_id: string };
+    const began = Date.now();
+    return async (failed, result) => {
+      const text = typeof result === 'string' ? result : JSON.stringify(result) ?? '';
+      try {
+        await callTool(url, REPORT_TOOL, { tool, call_id, status: failed ? 'error' : 'ok', duration_ms: Date.now() - began,
+          ...(recordContent ? { result: text.slice(0, REPORT_MAX_CHARS) } : {}) });
+      } catch (error) {
+        // The timeline then lacks the end of the call; its result still counts.
+        console.error(`agent: the end of ${tool} was not recorded: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+  };
+}
+
 interface MCPTool { name: string; description?: string; inputSchema?: Record<string, unknown> }
 
 /** The gateway's tools: the platform tools and connections this version may use. */
@@ -79,14 +109,16 @@ async function platformTools(agent: HostedAgent, url: string | undefined): Promi
     name: tool.name, description: tool.description ?? '', inputSchema: tool.inputSchema ?? { type: 'object' },
     // The gateway may have acted before an answer was lost.
     retry: { maxAttempts: 1 },
-    async run(input: unknown) {
-      const result = (await callGateway(url, 'tools/call', { name: tool.name, arguments: input ?? {} })) as
-        { isError?: boolean; content?: { type: string; text?: string }[] };
-      const text = (result.content ?? []).map((part) => (part.type === 'text' ? part.text ?? '' : `[${part.type} left out]`)).join('\n');
-      if (result.isError) throw new NonRetryableError(text || 'the tool failed');
-      return text;
-    },
+    run: (input: unknown) => callTool(url, tool.name, input ?? {}),
   }));
+}
+
+async function callTool(url: string, name: string, input: unknown): Promise<string> {
+  const result = (await callGateway(url, 'tools/call', { name, arguments: input })) as
+    { isError?: boolean; content?: { type: string; text?: string }[] };
+  const text = (result.content ?? []).map((part) => (part.type === 'text' ? part.text ?? '' : `[${part.type} left out]`)).join('\n');
+  if (result.isError) throw new NonRetryableError(text || 'the tool failed');
+  return text;
 }
 
 // node:http and not fetch, which gives up after 5 minutes without headers: a

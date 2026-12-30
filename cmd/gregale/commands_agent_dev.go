@@ -25,11 +25,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentDevUsage = "usage: gregale agent dev <name> [--path DIR] [--app SLUG] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT | --no-files] [--github OWNER/REPO#NUMBER] [--deliver] [--local] [--json]"
+const agentDevUsage = "usage: gregale agent dev <name> [--path DIR] [--app SLUG] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT | --no-files] [--github OWNER/REPO#NUMBER] [--allow-tool TOOL ...] [--deliver] [--local] [--json]"
 
 type agentDevOptions struct {
 	name, dir, app, input, checkout, github string
 	noFiles, deliver, local                 bool
+	allowTools                              repeatedFlag
 }
 
 // cmdAgentDev runs one agent of the local gregale.yaml on Gregale without
@@ -105,19 +106,20 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 	fs.StringVar(&o.github, "github", "", "issue or pull request for GitHub deliveries, as OWNER/REPO#NUMBER")
 	fs.BoolVar(&o.noFiles, "no-files", false, "start without working files")
 	fs.BoolVar(&o.deliver, "deliver", false, "make the agent's deliveries")
+	fs.Var(&o.allowTools, "allow-tool", "let the run use this tool in the agent's code, which acts (repeatable)")
 	fs.BoolVar(&o.local, "local", false, "run on this machine with your own model key, in a container unless the agent is written in TypeScript")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || fs.Arg(0) == "" || o.noFiles && o.checkout != "" {
 		return o, false
 	}
 	o.name = fs.Arg(0)
 	// These need Gregale.
-	return o, !o.local || !o.deliver && o.app == "" && o.checkout == "" && o.github == ""
+	return o, !o.local || !o.deliver && len(o.allowTools) == 0 && o.app == "" && o.checkout == "" && o.github == ""
 }
 
 // agentDevRequest reads the manifest, the agent's prompt and the run's
 // inputs, with the offline checks of `gregale agent validate`.
 func agentDevRequest(ctx context.Context, o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
-	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver}
+	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver, AllowTools: o.allowTools}
 	_, inCode := localCodeAgent(o)
 	if !inCode {
 		if _, err := validateAgentSource(ctx, o.dir, api.PlanScale); err != nil {

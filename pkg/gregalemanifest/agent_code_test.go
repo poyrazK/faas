@@ -1,6 +1,7 @@
 package gregalemanifest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,8 +60,15 @@ func TestParseAgentDefinition(t *testing.T) {
 		`{` + model + `,"code":"x.ts"}`:                "field code not found",
 		`{` + model + `} hello`:                        "followed by other output",
 		`{` + model + "}\n---\nhello":                  "followed by other output",
-		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`:              "another @gregale/sdk-node version",
-		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:                 "provider \"custom\"",
+		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`:                                                         "another @gregale/sdk-node version",
+		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:                                                            "provider \"custom\"",
+		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"web_fetch","description":""}]}`:                       "name of a Gregale tool",
+		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"gregale_admit","description":""}]}`:                   "name of a Gregale tool",
+		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"a b","description":""}]}`:                             "letters, digits",
+		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"a","description":""},{"name":"a","description":""}]}`: "named twice",
+		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"a","description":"","mode":"allow"}]}`:                "field mode not found",
+		`{` + model + `,"tests":[{"name":"one","allow_tools":["refund"]}]}`:                                                                   "not a tool the agent may use",
+		`{` + model + `,"taint_mode":"allow"}`:                                                     "taint_mode must be",
 		`{` + model + `,"timeout":"9h"}`:                                                           "exceeds the pro plan's limit",
 		`{` + model + `,"tools":{"shell":"allow"}}`:                                                "is not one of",
 		`{` + model + `,"tests":[{"name":"one","inputs":"a.json"}]}`:                               "must be an object",
@@ -69,5 +77,20 @@ func TestParseAgentDefinition(t *testing.T) {
 		if _, _, err := ParseAgentDefinition("support", "agents/support.ts", []byte(raw), api.PlanPro); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.120s: error %v, want %q", raw, err, want)
 		}
+	}
+}
+
+// adr: 20261226200000 §5 — what the code says about its tools decides what a
+// call needs, and a test case can name one.
+func TestAgentDefinitionTools(t *testing.T) {
+	a, _, err := ParseAgentDefinition("support", "agents/support.ts", []byte(`{"version":1,"model":{"provider":"openai","model":"m"},"taint_mode":"deny",
+		"agent_tools":[{"name":"find","description":"d","read_only":true,"untrusted":true},{"name":"refund","description":"d","requires_approval":true}],
+		"tests":[{"name":"one","allow_tools":["refund"]}]}`), api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []api.AgentCodeTool{{Name: "find", ReadOnly: true, Untrusted: true}, {Name: "refund", Mode: api.AgentCapabilityApprove}}
+	if !slices.Equal(a.CodeTools, want) || a.TaintMode != api.AgentCapabilityDeny {
+		t.Fatalf("tools %+v, taint_mode %q", a.CodeTools, a.TaintMode)
 	}
 }

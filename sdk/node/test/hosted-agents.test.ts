@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  agentDefinition, anthropic, customModel, defineAgent, defineTool, runAgentLocally,
+  agentDefinition, anthropic, customModel, defineAgent, defineTool, NonRetryableError, runAgentLocally,
   type ModelRequest, type ModelTurn, type StandardSchema,
 } from '../src/hosted-agents.js';
 import { runHosted } from '../src/hosted-agent-runner.js';
@@ -38,7 +38,9 @@ const last = (request: ModelRequest) => (request.messages.at(-1) as { content: s
 test('the settings are written with the names of gregale.yaml', () => {
   const agent = defineAgent({
     model: anthropic({ model: 'claude-sonnet-5-5' }), system: 'be brief', timeout: '5m', budgetUsd: '0.50', ramMb: 1024,
-    tools: [defineTool({ name: 'lookup', description: 'Looks up.', inputSchema: idSchema(), run: () => 'x' })],
+    tools: [defineTool({ name: 'lookup', description: 'Looks up.', inputSchema: idSchema(), readOnly: true, run: () => 'x' }),
+      defineTool({ name: 'refund', description: 'Pays back.', inputSchema: schema, requiresApproval: true, untrusted: true, run: () => 'x' })],
+    taintMode: 'deny',
     platformTools: ['sandbox', 'browse'], output: idSchema(),
     triggers: [{ schedule: '0 7 * * 1' }],
     tests: [{ name: 'one', inputs: { q: 1 }, allowTools: ['lookup'], expect: [{ pointer: '/id', equals: '7' }] }],
@@ -46,7 +48,9 @@ test('the settings are written with the names of gregale.yaml', () => {
   });
   assert.deepEqual(agentDefinition(agent), {
     version: 1, model: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
-    agent_tools: [{ name: 'lookup', description: 'Looks up.' }],
+    agent_tools: [{ name: 'lookup', description: 'Looks up.', read_only: true },
+      { name: 'refund', description: 'Pays back.', untrusted: true, requires_approval: true }],
+    taint_mode: 'deny',
     tools: { gregale_sandbox: 'allow', gregale_browse: 'allow' },
     result_schema: schema, ram_mb: 1024, timeout: '5m', budget_usd: '0.50',
     triggers: [{ schedule: '0 7 * * 1' }],
@@ -67,7 +71,8 @@ test('mistakes in a definition are refused by name', () => {
   assert.throws(() => defineAgent({ model, tools: [tool('a'), tool('a')] }), /must be unique/);
   assert.throws(() => defineAgent({ model, output: { type: 'string' } }), /output must describe an object/);
   assert.throws(() => agentDefinition(defineAgent({ model: scripted().model })), /runs only locally/);
-  assert.throws(() => agentDefinition(defineAgent({ model, tools: [tool('refund', { requiresApproval: true })] })), /refund.*not available/);
+  assert.throws(() => defineAgent({ model, tools: [tool('gregale_admit')] }), /taken by Gregale/);
+  assert.throws(() => defineAgent({ model, taintMode: 'allow' } as any), /taintMode must be/);
 });
 
 test('the run ends when the model submits a valid result', async () => {
@@ -169,4 +174,92 @@ test('platform tools are called through the gateway', async () => {
   } finally {
     server.close();
   }
+});
+
+/** A gateway that answers gregale_admit and gregale_report with `answer`. */
+async function withGateway(answer: (name: string, args: any) => { isError?: boolean; text: string } | undefined,
+  use: (env: NodeJS.ProcessEnv, calls: { name: string; args: any }[]) => Promise<void>) {
+  const calls: { name: string; args: any }[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    if (method === 'tools/list') { res.end(JSON.stringify({ jsonrpc: '2.0', id, result: { tools: [] } })); return; }
+    calls.push({ name: params.name, args: params.arguments });
+    const said = answer(params.name, params.arguments);
+    if (!said) { res.statusCode = 503; res.end('down'); return; }
+    res.end(JSON.stringify({ jsonrpc: '2.0', id, result: { isError: said.isError ?? false, content: [{ type: 'text', text: said.text }] } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await use({ GREGALE_RUN_ID: 'r1', GREGALE_CAPABILITY_MCP_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` }, calls);
+  } finally {
+    server.close();
+  }
+}
+
+function refundAgent(run: (key: string) => unknown, more = {}) {
+  const { model, seen } = scripted({ toolCalls: [call('1', 'refund', { id: '7' })] }, { text: 'end' });
+  const agent = defineAgent({ model, tools: [defineTool({ name: 'refund', description: '', inputSchema: idSchema(), requiresApproval: true,
+    retry: { maxAttempts: 2 }, run: (_, { idempotencyKey }) => run(idempotencyKey) })], ...more });
+  return { agent, answer: () => seen[1]!.messages.at(-1) as { content: string; is_error: boolean } };
+}
+
+test('Gregale admits a tool call before the tool runs, and learns how it ended', async () => {
+  for (const recordContent of [false, true]) {
+    await withGateway(() => ({ text: '{"call_id":"c1"}' }), async (env, calls) => {
+      const keys: string[] = [];
+      // The first try fails: a retry is the same call, with the same key.
+      const { agent, answer } = refundAgent((key) => { keys.push(key); if (keys.length === 1) throw new Error('busy'); return { ok: true }; }, { recordContent });
+      await runHosted(agent, (await guest('', {})).paths, env);
+      assert.deepEqual(keys, Array(2).fill('run/r1/agent.agent-0.tool.1.0'));
+      assert.equal(answer().content, '{"ok":true}');
+      assert.deepEqual(calls.map((c) => c.name), ['gregale_admit', 'gregale_report']);
+      assert.deepEqual(calls[0]!.args, { tool: 'refund', input: { id: '7' } });
+      const { duration_ms, ...report } = calls[1]!.args;
+      assert.equal(typeof duration_ms, 'number');
+      assert.deepEqual(report, { tool: 'refund', call_id: 'c1', status: 'ok', ...(recordContent ? { result: '{"ok":true}' } : {}) });
+    });
+  }
+});
+
+test('a tool does not run without the answer of the gateway', async () => {
+  const refused = (name: string) => name === 'gregale_admit' ? { isError: true, text: 'the seller denied this refund call' } : { text: '' };
+  for (const [answerWith, want] of [[refused, /seller denied/], [() => undefined, /503/], [() => ({ text: 'ok' }), /JSON/]] as const) {
+    await withGateway(answerWith, async (env, calls) => {
+      const { agent, answer } = refundAgent(() => assert.fail('the tool ran'));
+      await runHosted(agent, (await guest('', {})).paths, env);
+      assert.match(answer().content, want);
+      assert.match(answer().content, /the tool did not run/);
+      assert.equal(answer().is_error, true);
+      assert.equal(calls.length, 1, 'asked once');
+    });
+  }
+  const { agent, answer } = refundAgent(() => assert.fail('the tool ran'));
+  await runHosted(agent, (await guest('', {})).paths, {});
+  assert.match(answer().content, /refund is not allowed in this run/);
+});
+
+test('a failed tool is reported, and a lost report keeps the result', async () => {
+  await withGateway((name) => name === 'gregale_admit' ? { text: '{"call_id":"c1"}' } : { text: '' }, async (env, calls) => {
+    const { agent, answer } = refundAgent(() => { throw new NonRetryableError('card expired'); });
+    await runHosted(agent, (await guest('', {})).paths, env);
+    assert.match(answer().content, /card expired/);
+    assert.equal(calls[1]!.args.status, 'error');
+  });
+  await withGateway((name) => name === 'gregale_admit' ? { text: '{"call_id":"c1"}' } : undefined, async (env) => {
+    const { agent, answer } = refundAgent(() => 'paid');
+    await runHosted(agent, (await guest('', {})).paths, env);
+    assert.equal(answer().content, 'paid');
+  });
+});
+
+test('input the tool would refuse asks nobody', async () => {
+  await withGateway(() => ({ text: '{"call_id":"c1"}' }), async (env, calls) => {
+    const { model, seen } = scripted({ toolCalls: [call('1', 'lookup', { id: 7 })] }, { text: 'end' });
+    const lookup = defineTool({ name: 'lookup', description: '', inputSchema: idSchema(), run: () => assert.fail('the tool ran') });
+    await runHosted(defineAgent({ model, tools: [lookup] }), (await guest('', {})).paths, env);
+    assert.match(last(seen[1]!), /invalid input: id: expected text/);
+    assert.equal(calls.length, 0);
+  });
 });

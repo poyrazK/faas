@@ -113,7 +113,23 @@ func TestDefineCodeVersions(t *testing.T) {
 		t.Fatalf("in code %s\nin yaml %s", a, b)
 	}
 
+	// The agent's own tools go into the policy, beside other tools or alone.
 	const model = `{"version":1,"model":{"provider":"openai","model":"m"}`
+	for _, more := range []string{`,"tools":{"web_fetch":"allow"}`, `,"taint_mode":"deny"`} {
+		store := &fakeCodeStore{}
+		run(model+more+`,"agent_tools":[{"name":"refund","description":"d","requires_approval":true}]}`, store, state.App{})
+		if len(store.defined) != 1 {
+			t.Fatalf("%s: refused %v", more, store.refused)
+		}
+		p := store.defined[0].Spec.CapabilityPolicy
+		if p.Mode("refund") != api.AgentCapabilityApprove {
+			t.Fatalf("%s: policy %+v", more, p)
+		}
+		if strings.Contains(more, "web_fetch") != p.Allows("web_fetch") || strings.Contains(more, "deny") != (p.TaintMode == api.AgentCapabilityDeny) {
+			t.Fatalf("%s: policy %+v", more, p)
+		}
+	}
+
 	for name, tc := range map[string]struct {
 		definition string
 		err        error

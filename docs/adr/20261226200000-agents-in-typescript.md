@@ -195,8 +195,10 @@ agents:
 ### 5. The gateway admits every tool call
 
 Before a tool of the agent runs, the runner asks the gateway, over the relay it
-already has: `admit(tool, call id, digest and summary of the input)`. The answer
-is to run it, to wait for a person, or to refuse it. After the tool, the runner
+already has: `admit(tool, input)`. The gateway answers with an ID for the call,
+after a person's decision when one is needed, or refuses with the reason. It
+gets the input and not only a digest, because a person reads it before deciding.
+Input the tool's schema refuses is never sent, and retries of a tool are one call. After the tool, the runner
 reports how it ended. One call therefore gives these agents what gateway tools
 have:
 
@@ -204,8 +206,8 @@ have:
 |---|---|
 | Budget | counts toward `tool_calls` |
 | Approval | `requiresApproval` uses the existing approvals, notifications and decision route, and the run waits as it does now |
-| Taint | once the run has read untrusted content, a tool that is not `readOnly` follows `taint_mode`. A tool marks its own result with `untrusted: true` |
-| Test, dev and replay runs | a tool that is not `readOnly` is refused unless allowed by name |
+| Taint | once the run has read untrusted content, a tool that is not `readOnly` follows `taint_mode` (`taintMode` in the code). A tool whose results an outsider may have written says `untrusted: true`, and the gateway marks the run when it admits the call, so a lost report changes nothing |
+| Test, dev and replay runs | a tool that is not `readOnly` is refused unless allowed by name (`allowTools` in a test case, `--allow-tool` for `agent dev` and `agent replay`). In a dev run a tool with `requiresApproval` also runs when a person agrees |
 | Timeline | `tool_started`, `tool_finished`, `tool_refused` |
 
 - Tools are not `readOnly` unless they say so.

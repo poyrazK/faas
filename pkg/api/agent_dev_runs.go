@@ -78,6 +78,10 @@ type CreateAgentDevRunRequest struct {
 	// package.json, and CodeFile is the agent's file in that folder.
 	Definition json.RawMessage `json:"definition,omitempty"`
 	CodeFile   string          `json:"code_file,omitempty"`
+	// AllowTools names tools in the agent's own code that act and that this
+	// run may call. Without its name such a tool is refused, unless its code
+	// asks a person before each call (ADR-20261226200000 §5).
+	AllowTools []string `json:"allow_tools,omitempty"`
 	// Test runs one test case: the run has only the tools a release's test
 	// run has, and makes no deliveries.
 	Test *AgentDevTest `json:"test,omitempty"`

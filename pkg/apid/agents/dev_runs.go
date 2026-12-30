@@ -123,6 +123,11 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 			}
 			declared.Spec.CapabilityPolicy = agenttests.Policy(declared.Spec.CapabilityPolicy, body.Test.AllowTools)
 		}
+		if body.Test == nil || len(body.AllowTools) > 0 {
+			if prob := allowDevTools(&declared.Spec, body); prob != nil {
+				return agentstore.DeployedAgent{}, prob
+			}
+		}
 		if !body.Deliver {
 			declared.Spec.Deliveries = nil
 		}
@@ -130,6 +135,20 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 	}
 	return agentstore.DeployedAgent{}, api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found",
 		fmt.Sprintf("gregale.yaml declares no agent named %q", name))
+}
+
+// allowDevTools leaves a dev run the agent's own tools that it may use.
+func allowDevTools(spec *agentstore.VersionSpec, body api.CreateAgentDevRunRequest) *api.Problem {
+	if body.Test != nil {
+		return api.ErrValidation("a test run names its tools in test.allow_tools")
+	}
+	for _, name := range body.AllowTools {
+		if _, ok := spec.CapabilityPolicy.CodeTool(name); !ok {
+			return api.ErrValidation(fmt.Sprintf("allow_tools: the agent's code has no tool %q", name))
+		}
+	}
+	spec.CapabilityPolicy = agenttests.DevPolicy(spec.CapabilityPolicy, body.AllowTools)
+	return nil
 }
 
 // devDeclared reads the agent's settings: from the manifest, or for an agent

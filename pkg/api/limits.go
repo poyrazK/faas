@@ -13673,10 +13673,12 @@ var (
 
 	// An agent written in code (ADR-20261226200000): how long its file may
 	// take to be imported for its settings, how large those may be, and how
-	// many tools of its own it may have.
-	AgentDefinitionReadSec  = 10
-	AgentDefinitionMaxBytes = 256 << 10
-	AgentCodeToolsMax       = 64
+	// many tools of its own it may have. AgentToolAdmitTimeoutSec bounds
+	// what the gateway does to admit one call, besides a person's wait (§5).
+	AgentDefinitionReadSec   = 10
+	AgentDefinitionMaxBytes  = 256 << 10
+	AgentCodeToolsMax        = 64
+	AgentToolAdmitTimeoutSec = 5
 
 	// AgentImagesPerAccount caps the images Gregale keeps for an account's
 	// agents that are built from their repositories (ADR-20261223120000 §6).

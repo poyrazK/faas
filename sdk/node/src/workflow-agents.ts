@@ -83,6 +83,17 @@ export interface Tool<I = any> {
   run: (input: I, context: StepContext) => unknown;
   /** The tool does not run until a person sends `{ "approved": true }`. */
   requiresApproval?: boolean;
+  /**
+   * The tool changes nothing outside the run. Only agents hosted by Gregale
+   * use it: every other tool counts as one that acts, so it asks a person once
+   * the run has read outside content, and tests do not run it by default.
+   */
+  readOnly?: boolean;
+  /**
+   * An outsider may have written what the tool returns, such as a web page or
+   * an email. Only agents hosted by Gregale use it.
+   */
+  untrusted?: boolean;
   /** Longer results are cut before they are recorded (default 16 KiB). */
   maxResultBytes?: number;
   retry?: RetryPolicy;
@@ -149,22 +160,30 @@ const runNames = new WeakMap<WorkflowContext, Set<string>>();
 /** A tool whose input is described by a schema library, such as Zod 4.2. */
 export type SchemaTool<I> = Omit<Tool<I>, 'inputSchema'> & { inputSchema: StandardSchema<I> };
 
+const inputChecks = new WeakMap<object, (input: unknown) => Promise<unknown>>();
+
+/** Fails when the tool's schema library refuses the input, without running the tool. */
+export async function checkToolInput(tool: Tool, input: unknown): Promise<void> {
+  await inputChecks.get(tool)?.(input);
+}
+
 export function defineTool<I>(tool: SchemaTool<I>): Tool<I>;
 export function defineTool<I = any>(tool: Tool<I>): Tool<I>;
 export function defineTool<I>(tool: Tool<I> | SchemaTool<I>): Tool<I> {
   const schema = tool.inputSchema;
   if (isStandardSchema(schema)) {
     const { run } = tool;
-    return defineTool<I>({ ...tool, inputSchema: toJSONSchema(schema, `inputSchema of tool "${tool.name}"`),
-      async run(input, context) {
-        let parsed: I;
-        try {
-          parsed = await parseWith(schema as StandardSchema<I>, input);
-        } catch (error) {
-          throw new NonRetryableError(error instanceof Error ? error.message : String(error));
-        }
-        return run(parsed, context);
-      } });
+    const parse = async (input: unknown): Promise<I> => {
+      try {
+        return await parseWith(schema as StandardSchema<I>, input);
+      } catch (error) {
+        throw new NonRetryableError(error instanceof Error ? error.message : String(error));
+      }
+    };
+    const defined = defineTool<I>({ ...tool, inputSchema: toJSONSchema(schema, `inputSchema of tool "${tool.name}"`),
+      run: async (input, context) => run(await parse(input), context) });
+    inputChecks.set(defined, parse);
+    return defined;
   }
   return checkTool(tool as Tool<I>);
 }

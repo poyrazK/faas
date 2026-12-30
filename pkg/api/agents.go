@@ -436,6 +436,10 @@ type AgentCapabilityPolicy struct {
 	// or a limit would hold is refused. The platform sets it; a version that
 	// carries it is refused.
 	Unattended bool `json:"unattended,omitempty"`
+	// CodeTools are the tools of an agent written in code, which run in its
+	// own microVM (ADR-20261226200000 §5). The build says what they are; a
+	// version sent to the API that carries them is refused.
+	CodeTools []AgentCodeTool `json:"code_tools,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -487,6 +491,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		return t.EffectiveMode()
 	}
 	if t, ok := p.CallerTool(tool); ok {
+		return t.EffectiveMode()
+	}
+	if t, ok := p.CodeTool(tool); ok {
 		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny

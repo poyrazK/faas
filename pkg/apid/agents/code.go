@@ -56,8 +56,17 @@ func (h *Handler) definedAgent(name, file, digest string, definition []byte, pla
 	declared, prob := h.deployedAgent(&a, plan)
 	if prob != nil {
 		prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
+		return declared, prob
 	}
-	return declared, prob
+	if len(a.CodeTools) > 0 {
+		policy := api.AgentCapabilityPolicy{TaintMode: a.TaintMode}
+		if declared.Spec.CapabilityPolicy != nil {
+			policy = *declared.Spec.CapabilityPolicy
+		}
+		policy.CodeTools = a.CodeTools
+		declared.Spec.CapabilityPolicy = &policy
+	}
+	return declared, nil
 }
 
 // packCode writes the build context of an agent in code to path.

@@ -86,8 +86,13 @@ export interface HostedAgentOptions<Inputs = Record<string, unknown>, Output = u
   platformTools?: PlatformTool[] | Partial<Record<PlatformTool, 'allow' | 'approve'>>;
   /** Most model calls in one run. Default 20. */
   maxTurns?: number;
-  /** Most calls of platform tools in one run. */
+  /** Most tool calls in one run, the agent's own included. */
   toolCalls?: number;
+  /**
+   * What happens to a tool that acts once the run has read outside content:
+   * a person is asked (`approve`, the default), or the call is refused.
+   */
+  taintMode?: 'approve' | 'deny';
   /** What a run's result must look like. The model answers through a tool of this shape. */
   output?: JSONSchema | StandardSchema<Output>;
   /** Turns a run's inputs into the first message. Without it, the run's prompt or its inputs as JSON are used. */
@@ -115,7 +120,7 @@ export interface HostedAgent<Inputs = any, Output = any> {
 
 const OPTION_NAMES: Record<keyof HostedAgentOptions, true> = {
   description: true, model: true, integration: true, system: true, tools: true, platformTools: true, maxTurns: true,
-  toolCalls: true, output: true, prompt: true, ramMb: true, timeout: true, budgetUsd: true, triggers: true, tests: true,
+  toolCalls: true, taintMode: true, output: true, prompt: true, ramMb: true, timeout: true, budgetUsd: true, triggers: true, tests: true,
   rollout: true, deliver: true, recordContent: true, keepWorkspace: true,
 };
 
@@ -130,8 +135,9 @@ export function defineAgent<Inputs = Record<string, unknown>, Output = unknown>(
   const platform = new Set<string>(Object.values(PLATFORM_TOOLS));
   for (const tool of options.tools ?? []) {
     if ('kind' in tool) throw new Error(`tool "${tool.name}" works only in workflows; use platformTools: ['sandbox']`);
-    if (tool.name === RESULT_TOOL || platform.has(tool.name)) throw new Error(`tool name "${tool.name}" is taken by Gregale`);
+    if (tool.name === RESULT_TOOL || platform.has(tool.name) || tool.name.startsWith('gregale_')) throw new Error(`tool name "${tool.name}" is taken by Gregale`);
   }
+  if (options.taintMode !== undefined && options.taintMode !== 'approve' && options.taintMode !== 'deny') throw new Error("taintMode must be 'approve' or 'deny'");
   if (options.output !== undefined) toJSONSchema(options.output, 'output');
   platformPolicy(options.platformTools);
   // The loop's own checks of tool names, limits and duplicates.
@@ -162,15 +168,15 @@ export function agentDefinition(agent: HostedAgent): Record<string, unknown> {
   const o = agent.options;
   const { provider, model } = o.model as Partial<HostedModel>;
   if (!provider || !model) throw new Error('model: a hosted agent needs anthropic(...) or openai(...); a custom model runs only locally');
-  const gated = (o.tools ?? []).filter((tool) => tool.requiresApproval).map((tool) => tool.name);
-  if (gated.length) throw new Error(`requiresApproval (${gated.join(', ')}) is not available for hosted agents yet`);
   const definition = {
     version: 1,
     description: o.description,
     model: { provider, model, integration: o.integration },
-    agent_tools: (o.tools ?? []).map(({ name, description }) => ({ name, description })),
+    agent_tools: (o.tools ?? []).map(({ name, description, readOnly, untrusted, requiresApproval }) => (
+      { name, description, read_only: readOnly || undefined, untrusted: untrusted || undefined, requires_approval: requiresApproval || undefined })),
     tools: platformPolicy(o.platformTools),
     tool_calls: o.toolCalls,
+    taint_mode: o.taintMode,
     result_schema: o.output && toJSONSchema(o.output, 'output'),
     ram_mb: o.ramMb,
     timeout: o.timeout,

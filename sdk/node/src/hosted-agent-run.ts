@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isStandardSchema, parseWith, toJSONSchema } from './agent-schema.js';
 import { RESULT_TOOL, type HostedAgent } from './hosted-agents.js';
+import { checkToolInput } from './workflow-agents.js';
 import {
   defineTool, NonRetryableError, runAgent, WorkflowStepError,
   type ModelAdapter, type ModelTurn, type ModelUsage, type RetryPolicy, type StepContext, type Tool, type WorkflowContext,
@@ -15,7 +16,13 @@ const RETRY_MAX_MS = 30_000;
 const DEFAULT_MAX_TURNS = 20;
 /** How often a model that stops without a result is asked for one. */
 const RESULT_REMINDERS = 2;
-const APPROVALS_UNAVAILABLE = 'Gregale cannot ask a person for a hosted agent yet';
+const APPROVALS_UNAVAILABLE = 'no one can be asked in a run outside Gregale';
+
+/**
+ * Asks Gregale before a tool of the agent runs (ADR-20261226200000 §5). It
+ * throws when the tool must not run, and returns what reports how it ended.
+ */
+export type ToolGate = (tool: string, input: unknown) => Promise<(failed: boolean, result: unknown) => Promise<void>>;
 
 export interface HostedAgentResult<Output = unknown> {
   /** What the model submitted, for an agent with `output`. */
@@ -45,12 +52,17 @@ export interface LocalAgentOptions {
 }
 
 /** Runs an agent in this process, for tests and for `gregale agent dev --local`. */
-export async function runAgentLocally<I, O>(agent: HostedAgent<I, O>, options: LocalAgentOptions = {}): Promise<HostedAgentResult<O>> {
+export function runAgentLocally<I, O>(agent: HostedAgent<I, O>, options: LocalAgentOptions = {}): Promise<HostedAgentResult<O>> {
+  return runAgentLoop(agent, options, (tool) => askLocally(tool, options.approve));
+}
+
+/** The loop of one run. `guard` wraps each tool of the agent's own. */
+export async function runAgentLoop<I, O>(agent: HostedAgent<I, O>, options: LocalAgentOptions, guard: (tool: Tool<any>) => Tool<any>): Promise<HostedAgentResult<O>> {
   const o = agent.options;
   const adapter = options.model ?? o.model;
   const wf = processContext(options.runId ?? randomUUID());
   const result: { value?: O; submitted: boolean } = { submitted: false };
-  const tools = [...(o.tools ?? []), ...(options.tools ?? [])].map((tool) => gate(tool, options.approve));
+  const tools = [...(o.tools ?? []).map(guard), ...(options.tools ?? []).map((tool) => askLocally(tool, options.approve))];
   if (o.output) tools.push(resultTool(o.output, result));
 
   // The loop ends when the model stops calling tools. A submitted result
@@ -122,12 +134,34 @@ function resultTool<O>(schema: NonNullable<HostedAgent<any, O>['options']['outpu
 
 // An approval is asked and answered here, because the loop's own way waits
 // for a workflow event.
-function gate(tool: Tool<any>, approve: LocalAgentOptions['approve']): Tool<any> {
+function askLocally(tool: Tool<any>, approve: LocalAgentOptions['approve']): Tool<any> {
   if (!tool.requiresApproval) return tool;
   return { ...tool, requiresApproval: false, async run(input, context) {
     if (!approve) throw new NonRetryableError(`not approved: ${APPROVALS_UNAVAILABLE}; the tool did not run`);
     if (!(await approve(tool.name, input))) throw new NonRetryableError('not approved by a person; the tool did not run');
     return tool.run(input, context);
+  } };
+}
+
+/** Runs `tool` only after Gregale admitted the call. Its retries are one call. */
+export function guardTool(tool: Tool<any>, gate: ToolGate): Tool<any> {
+  return { ...tool, requiresApproval: false, retry: { maxAttempts: 1 }, async run(input, context) {
+    await checkToolInput(tool, input);
+    let report: Awaited<ReturnType<ToolGate>>;
+    try {
+      report = await gate(tool.name, input);
+    } catch (error) {
+      throw new NonRetryableError(`${error instanceof Error ? error.message : String(error)}; the tool did not run`);
+    }
+    try {
+      const value = await attempt(context.idempotencyKey, tool.name, (step) => tool.run(input, step), tool.retry);
+      await report(false, value);
+      return value;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await report(true, message);
+      throw new NonRetryableError(message);
+    }
   } };
 }
 

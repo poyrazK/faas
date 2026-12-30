@@ -46,9 +46,13 @@ func connectionWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
 }
 
 // callerWrites is connectionWrites for a tool the account's own code runs
-// (ADR-20261227160000 §2).
+// (ADR-20261227160000 §2), outside Gregale or in the agent's own microVM
+// (ADR-20261226200000 §5).
 func callerWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
-	t, ok := policy.CallerTool(tool)
+	if t, ok := policy.CallerTool(tool); ok {
+		return !t.ReadOnly
+	}
+	t, ok := policy.CodeTool(tool)
 	return ok && !t.ReadOnly
 }
 
@@ -107,6 +111,9 @@ func ReadsOnly(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessa
 	if _, ok := policy.CallerTool(tool); ok {
 		return !Sensitive(policy, tool)
 	}
+	if _, ok := policy.CodeTool(tool); ok {
+		return !Sensitive(policy, tool)
+	}
 	switch tool {
 	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse, NameBrowser, NameDesktop, NameSandbox:
 		return !acts(policy, tool, raw)
@@ -155,13 +162,16 @@ func DecideCall(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMess
 // wrote: a web result, a browser's or a desktop's screen, or a sandbox on
 // the open web, whose later output may hold anything it fetched. A
 // connection's results, and a caller tool's, taint unless the seller marked
-// them trusted.
+// them trusted. Those of the agent's own tools taint when its code says so.
 func Taints(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
 	if connection, _, ok := policy.ConnectionTool(tool); ok {
 		return !connection.Trusted
 	}
 	if t, ok := policy.CallerTool(tool); ok {
 		return !t.Trusted
+	}
+	if t, ok := policy.CodeTool(tool); ok {
+		return t.Untrusted
 	}
 	a, ok := parseTaintArguments(raw)
 	switch tool {

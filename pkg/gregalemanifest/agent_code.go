@@ -7,7 +7,9 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -32,6 +34,11 @@ type AgentCodeModel struct {
 type AgentCodeTool struct {
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
+	// ReadOnly, Untrusted and RequiresApproval decide what a call needs
+	// before it runs (ADR-20261226200000 §5).
+	ReadOnly         bool `yaml:"read_only,omitempty"`
+	Untrusted        bool `yaml:"untrusted,omitempty"`
+	RequiresApproval bool `yaml:"requires_approval,omitempty"`
 }
 
 // AgentDefinition is what an agent's code says about it
@@ -48,6 +55,7 @@ type AgentDefinition struct {
 	BudgetUSD     string                `yaml:"budget_usd,omitempty"`
 	Tools         map[string]string     `yaml:"tools,omitempty"`
 	ToolCalls     int                   `yaml:"tool_calls,omitempty"`
+	TaintMode     string                `yaml:"taint_mode,omitempty"`
 	Deliver       []AgentDeliveryConfig `yaml:"deliver,omitempty"`
 	RecordContent bool                  `yaml:"record_content,omitempty"`
 	KeepWorkspace bool                  `yaml:"keep_workspace,omitempty"`
@@ -143,8 +151,9 @@ func (d *AgentDefinition) config(name string) (AgentConfig, error) {
 	if !ok {
 		return AgentConfig{}, fmt.Errorf("model: provider %q is not one of %v", d.Model.Provider, slices.Sorted(maps.Keys(agentCodeModelVars)))
 	}
-	if len(d.AgentTools) > api.AgentCodeToolsMax {
-		return AgentConfig{}, fmt.Errorf("tools: %d exceed the limit of %d", len(d.AgentTools), api.AgentCodeToolsMax)
+	tools, err := d.codeTools()
+	if err != nil {
+		return AgentConfig{}, err
 	}
 	for i, t := range d.Tests {
 		if _, file := t.Inputs.(string); file {
@@ -153,7 +162,35 @@ func (d *AgentDefinition) config(name string) (AgentConfig, error) {
 	}
 	return AgentConfig{Name: name, Description: d.Description,
 		Harness: AgentHarnessConfig{Run: agentcode.RunCommand(), Models: map[string]string{d.Model.Provider: variable}},
-		RAMMB:   d.RAMMB, Timeout: d.Timeout, BudgetUSD: d.BudgetUSD, Tools: d.Tools, ToolCalls: d.ToolCalls, Deliver: d.Deliver,
+		RAMMB:   d.RAMMB, Timeout: d.Timeout, BudgetUSD: d.BudgetUSD, Tools: d.Tools, ToolCalls: d.ToolCalls, TaintMode: d.TaintMode, CodeTools: tools, Deliver: d.Deliver,
 		RecordContent: d.RecordContent, KeepWorkspace: d.KeepWorkspace, ResultSchema: d.ResultSchema,
 		Triggers: d.Triggers, Tests: d.Tests, Rollout: d.Rollout}, nil
+}
+
+// agentCodeToolName is what the SDK and the model providers accept.
+var agentCodeToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// codeTools checks the agent's own tools. A name that Gregale uses would let
+// one tool pass for another.
+func (d *AgentDefinition) codeTools() ([]api.AgentCodeTool, error) {
+	if len(d.AgentTools) > api.AgentCodeToolsMax {
+		return nil, fmt.Errorf("tools: %d exceed the limit of %d", len(d.AgentTools), api.AgentCodeToolsMax)
+	}
+	var out []api.AgentCodeTool
+	for i, t := range d.AgentTools {
+		switch {
+		case !agentCodeToolName.MatchString(t.Name):
+			return nil, fmt.Errorf("tools[%d]: the name must be 1 to 64 letters, digits, _ or -", i)
+		case strings.HasPrefix(t.Name, "gregale_") || t.Name == api.AgentCapabilityWebSearch || slices.Contains(api.AgentCapabilityTools, t.Name):
+			return nil, fmt.Errorf("tools[%d]: %s is the name of a Gregale tool", i, t.Name)
+		case slices.ContainsFunc(out, func(have api.AgentCodeTool) bool { return have.Name == t.Name }):
+			return nil, fmt.Errorf("tools[%d]: %s is named twice", i, t.Name)
+		}
+		tool := api.AgentCodeTool{Name: t.Name, ReadOnly: t.ReadOnly, Untrusted: t.Untrusted}
+		if t.RequiresApproval {
+			tool.Mode = api.AgentCapabilityApprove
+		}
+		out = append(out, tool)
+	}
+	return out, nil
 }
