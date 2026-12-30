@@ -303,6 +303,18 @@ const IssueRoutesMax = 20
 type ListIssuesResponse struct {
 	Items      []Issue `json:"items"`
 	NextCursor string  `json:"next_cursor,omitempty"`
+	// AutomaticCapture is absent where the account cannot use it.
+	AutomaticCapture *IssueAutomaticCapture `json:"automatic_capture,omitempty"`
+}
+
+// IssueAutomaticCapture is the app's issue_capture setting beside its issues
+// (ADR-20261223211542).
+type IssueAutomaticCapture struct {
+	// Setting is auto or off; empty means the owner never chose, which is off.
+	Setting string `json:"setting,omitempty"`
+	// Suggested is true when nobody chose and this page has an open HTTP 5xx
+	// issue, whose exception and stack trace capture could have recorded.
+	Suggested bool `json:"suggested"`
 }
 
 type IssueEventResponse struct {

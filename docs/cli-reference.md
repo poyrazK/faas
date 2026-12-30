@@ -20001,7 +20001,7 @@ An x-faas-request-id works too: request ids have the same 32-hex shape, so when 
 
 Group failures into issues and track ownership and resolution
 
-`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
+`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|capture|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20578,6 +20578,52 @@ Manage and apply shared saved issue inbox filters
 | `--min-customers <N>` |  |  |
 | `--tag <KEY=VALUE>` |  |  |
 | `--cursor <CURSOR>` |  |  |
+
+#### debug issue capture
+
+Show or change automatic capture of unhandled errors
+
+`gregale debug issue capture [get|enable|disable] --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+Examples:
+
+```sh
+gregale debug issue capture enable --app my-api
+```
+
+##### debug issue capture get
+
+Show whether automatic capture is on
+
+`gregale debug issue capture get --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue capture enable
+
+Capture unhandled errors from the next deployment
+
+`gregale debug issue capture enable --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue capture disable
+
+Stop capturing errors now
+
+`gregale debug issue capture disable --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
 
 #### debug issue delete
 
