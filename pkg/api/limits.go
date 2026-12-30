@@ -1033,6 +1033,14 @@ const (
 	// Longer than the request may run, so nothing can still be executing it.
 	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
 
+	// PromotionReviewTTLDefault, Min and Max bound how long a person can
+	// open and approve the review link of a protected promotion (ADR-1242
+	// amendment 3). The default suits an agent's conversation; a CI job asks
+	// for longer.
+	PromotionReviewTTLDefault = 5 * time.Minute
+	PromotionReviewTTLMin     = time.Minute
+	PromotionReviewTTLMax     = 24 * time.Hour
+
 	// ProjectEnvironmentsMax bounds the named environments of one project,
 	// environment branches included.
 	ProjectEnvironmentsMax = 50
@@ -14569,6 +14577,14 @@ var (
 	// node caches likely still hold the capture (ADR-20261218142233 §8).
 	SandboxCheckpointWarmNodesMax  = 3
 	SandboxCheckpointWarmWindowSec = 3600
+	// A new sandbox tool version's ready checkpoint is copied to at most
+	// SandboxCaptureCopyNodesMax other agent nodes once the shared store
+	// holds it, so a first burst of calls finds it on each. A node takes
+	// SandboxCaptureCopiesMax copies at a time, and one gets
+	// SandboxCaptureCopySec (ADR-20261218142233 §8).
+	SandboxCaptureCopyNodesMax = 3
+	SandboxCaptureCopiesMax    = 2
+	SandboxCaptureCopySec      = 300
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by

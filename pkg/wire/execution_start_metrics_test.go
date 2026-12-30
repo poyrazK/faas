@@ -16,6 +16,7 @@ func TestOpsMetrics_ExecutionStartPathAndTemplateReady(t *testing.T) {
 	m.ObserveExecutionRestore("node24", wire.ExecutionStartTemplate, -time.Second)
 	m.SetExecutionTemplateReady("node24", true)
 	m.SetExecutionTemplateReady("python313", false)
+	m.SetExecutionNetworkedTemplateReady("node24", false)
 
 	body := render(t, m)
 	for _, want := range []string{
@@ -25,6 +26,7 @@ func TestOpsMetrics_ExecutionStartPathAndTemplateReady(t *testing.T) {
 		`schedd_execution_restore_seconds_count{path="cold_boot",runtime="python312"} 0`,
 		`schedd_execution_template_ready{runtime="node24"} 1`,
 		`schedd_execution_template_ready{runtime="python313"} 0`,
+		`schedd_execution_networked_template_ready{runtime="node24"} 0`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing execution start metric %q in:\n%s", want, body)

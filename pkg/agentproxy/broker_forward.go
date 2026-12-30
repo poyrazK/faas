@@ -79,7 +79,8 @@ func rewriteForward(pr *httputil.ProxyRequest, c *BrokerCredential, host, sandbo
 // forwardTransport reaches forwards' services from egress, or through the
 // customer's proxy when the session has one. The name is resolved at each
 // dial and must be a public address, so a service cannot point inside.
-func (p *Proxy) forwardTransport(egress netip.Addr, up *Upstream) *http.Transport {
+func (p *Proxy) forwardTransport(reg Registration) *http.Transport {
+	egress, up := p.egress4For(reg), reg.Upstream
 	return &http.Transport{
 		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.UpstreamRoots},
@@ -108,7 +109,7 @@ func (p *Proxy) forwardTransport(egress netip.Addr, up *Upstream) *http.Transpor
 			if !ok {
 				return nil, errors.New("the forward's host has no public address")
 			}
-			return p.Dial(dialCtx, egress, netip.AddrPortFrom(addr, 443))
+			return p.dialDirect(dialCtx, reg, reg.sourceFor(egress, addr), netip.AddrPortFrom(addr, 443))
 		},
 	}
 }
