@@ -1051,6 +1051,7 @@ type AgentPublicPage struct {
 	SignupPlanID  pgtype.UUID
 	SignupsPerDay int32
 	AuthApp       pgtype.Text
+	ShowRatings   bool
 	UpdatedAt     pgtype.Timestamptz
 }
 
@@ -1174,6 +1175,14 @@ type AgentRun struct {
 	VersionFixed                bool
 	OfferRevision               pgtype.Int4
 	CustomerStarted             bool
+}
+
+type AgentRunAiReservation struct {
+	LeaseID            string
+	RunID              pgtype.UUID
+	ReservedMillicents int64
+	ExpiresAt          pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
 }
 
 type AgentRunAiSpend struct {
@@ -2161,6 +2170,7 @@ type SandboxBrowserRunBatch struct {
 	KeyAccountID pgtype.UUID
 	KeyID        pgtype.UUID
 	NextAt       pgtype.Timestamptz
+	Kind         string
 	CreatedAt    pgtype.Timestamptz
 	CancelledAt  pgtype.Timestamptz
 }
@@ -2188,6 +2198,7 @@ type SandboxBrowserRunSchedule struct {
 	NextAt       pgtype.Timestamptz
 	TryAt        pgtype.Timestamptz
 	LastError    string
+	Kind         string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
 }
@@ -2300,6 +2311,7 @@ type SandboxDesktopRun struct {
 	FilesLeftOut     int32
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
+	InputFiles       []byte
 }
 
 type SandboxDesktopRunStep struct {
@@ -2508,6 +2520,7 @@ type SandboxJobPullRequestTrigger struct {
 	Changes          []byte
 	MergeResult      bool
 	SkipFailureEmail bool
+	AllowSecrets     bool
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }

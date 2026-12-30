@@ -69,6 +69,13 @@ type browserRunsJourney struct {
 type browserRunView struct {
 	desktopRunView
 	SandboxID string `json:"sandbox_id"`
+	// Recipe is how a repeat went (TestSandboxBrowserRecipes).
+	Recipe *struct {
+		Revision      int    `json:"revision"`
+		State         string `json:"state"`
+		StoppedAtStep int    `json:"stopped_at_step"`
+		Reason        string `json:"reason"`
+	} `json:"recipe"`
 }
 
 func (j *browserRunsJourney) connectBrowserModel(t *testing.T) {

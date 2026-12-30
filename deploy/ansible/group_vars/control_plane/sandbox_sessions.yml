@@ -1,6 +1,11 @@
 # ADR-20261122132055. The apid deployment environment gates this production rollout.
 # The agents platform capability and plan limits still control account access.
 faas_sandbox_persistent: true
+# ADR-20261224185300 (filesystem pause) and ADR-20261227171500 (a session's own
+# paused retention), on since 2026-12-29. Turn both off before a rollback below
+# v0.1.18-rc.425; the ADRs' Rollout sections say why.
+faas_sandbox_filesystem_pause: true
+faas_sandbox_paused_retention: true
 
 # Production ran these from hand drop-ins on bhs-1 since 2026-12-06 (owner):
 # 60-sandbox-web.conf and 60-sandbox-browser.conf. apid's environment drop-in
@@ -173,6 +178,11 @@ faas_sandbox_job_templates: true
 # hand on bhs-1 since 2026-12-26 (owner OK), checked the same day against a real
 # repository. Runbook section 14.
 faas_sandbox_job_pull_requests: true
+# ADR-20261223224611 amendment 12: triggers with allow_secrets give a saved job's
+# secrets to its runs on named push branches and schedules, never to pull
+# requests. FAAS_SANDBOX_JOB_TRIGGER_SECRETS on apid. Off until checked on
+# production; needs faas_sandbox_job_secrets.
+faas_sandbox_job_trigger_secrets: false
 # ADR-20261027090010 §9: githubd forwards pull_request deliveries to apid
 # (FAAS_GITHUBD_AUTOMATION_EVENTS). Pull request runs of sandbox jobs need it. It
 # also feeds agent automations and Postgres rehearsals, for accounts that have

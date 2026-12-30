@@ -71,7 +71,7 @@ func (h *Handler) acceptMarketJob(w http.ResponseWriter, r *http.Request, call *
 	call.pending = owner == call.id
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(api.MarketCallAccepted{ID: owner, StatusURL: "https://" + api.MarketHostLabel + h.appsSuffix + marketCallsPath + owner})
+	_ = json.NewEncoder(w).Encode(api.MarketCallAccepted{ID: owner, StatusURL: "https://" + api.MarketHostLabel + h.market.suffix + marketCallsPath + owner})
 }
 
 // serveMarketStatus answers GET /calls/{id} on the market host.

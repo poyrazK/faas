@@ -41,6 +41,11 @@ type publicExtras struct {
 	cards     fakeCards
 
 	authOrigin string
+
+	ratingsOff bool
+	rating     *agentstore.Rating
+	rateErr    error
+	sums       map[string]agentstore.RatingSummary
 }
 
 func (s fakeStore) PublicPage(context.Context, string) (agentstore.PublicPage, error) {

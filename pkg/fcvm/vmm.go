@@ -2417,9 +2417,9 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		if err != nil {
 			return fmt.Errorf("vmm: grow layer for %s: %w", l.Instance, err)
 		}
-		if spec.AgentInput {
-			if err := checkRestoredAgentDisk(root, grown, v.sandboxMinFreeDisk.bytes()); err != nil {
-				return fmt.Errorf("vmm: agent run disk for %s: %w", l.Instance, err)
+		if spec.AgentInput || spec.bootGrownLayer {
+			if err := checkRestoredRunDisk(root, grown, v.sandboxMinFreeDisk.bytes()); err != nil {
+				return fmt.Errorf("vmm: run disk for %s: %w", l.Instance, err)
 			}
 		}
 	}

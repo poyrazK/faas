@@ -125,6 +125,9 @@ func (b *Builder) RepublishWithManifest(ctx context.Context, be storage.StorageB
 	if err != nil {
 		return ArtifactIdentity{}, 0, fmt.Errorf("rootfs: publish patched app layer %q: %w", key, err)
 	}
+	if err := runBeforeSign(ctx, p.Source.BeforeSign, key); err != nil {
+		return ArtifactIdentity{}, 0, err
+	}
 	if err := b.signPublished(ctx, key, identity); err != nil {
 		return ArtifactIdentity{}, 0, fmt.Errorf("rootfs: sign %q: %w", key, err)
 	}

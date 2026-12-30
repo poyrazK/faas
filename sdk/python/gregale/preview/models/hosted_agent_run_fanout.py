@@ -27,6 +27,8 @@ class HostedAgentRunFanout:
 
     pick: HostedAgentRunFanoutPick
     candidates: list[HostedAgentRunFanoutCandidate]
+    count: int | Unset = UNSET
+    """How many candidates it may run. Under `escalate`, `candidates` lists only those that were started."""
     ai_budget_millicents: int | Unset = UNSET
     """Model spend cap for all the runs together."""
     judge_run_id: UUID | Unset = UNSET
@@ -43,6 +45,8 @@ class HostedAgentRunFanout:
         for candidates_item_data in self.candidates:
             candidates_item = candidates_item_data.to_dict()
             candidates.append(candidates_item)
+
+        count = self.count
 
         ai_budget_millicents = self.ai_budget_millicents
 
@@ -68,6 +72,8 @@ class HostedAgentRunFanout:
                 "candidates": candidates,
             }
         )
+        if count is not UNSET:
+            field_dict["count"] = count
         if ai_budget_millicents is not UNSET:
             field_dict["ai_budget_millicents"] = ai_budget_millicents
         if judge_run_id is not UNSET:
@@ -94,6 +100,8 @@ class HostedAgentRunFanout:
             candidates_item = HostedAgentRunFanoutCandidate.from_dict(candidates_item_data)
 
             candidates.append(candidates_item)
+
+        count = d.pop("count", UNSET)
 
         ai_budget_millicents = d.pop("ai_budget_millicents", UNSET)
 
@@ -123,6 +131,7 @@ class HostedAgentRunFanout:
         hosted_agent_run_fanout = cls(
             pick=pick,
             candidates=candidates,
+            count=count,
             ai_budget_millicents=ai_budget_millicents,
             judge_run_id=judge_run_id,
             winner_run_id=winner_run_id,

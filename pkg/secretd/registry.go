@@ -425,6 +425,26 @@ func (s *Server) authorizeJobRegistryFetch(ctx context.Context, jobID string) (n
 // past it pulls nothing.
 const buildRunWindow = 2*time.Duration(api.BuildTimeoutSeconds)*time.Second + 10*time.Minute
 
+// runningBuild returns buildID's run when the node name claimed it, it is
+// running, and it is within buildRunWindow of its start.
+func (s *Server) runningBuild(ctx context.Context, rpc, buildID, name string) (BuildRun, error) {
+	run, err := s.store.BuildRunner(ctx, buildID)
+	if errors.Is(err, ErrUnknownBuild) {
+		return BuildRun{}, rpcErr(codes.NotFound, "secretd found no such build")
+	}
+	if err != nil {
+		s.log.Error("secretd: build lookup", "build_id", logsanitize.Field(buildID), "err", err)
+		return BuildRun{}, rpcErr(codes.Unavailable, "secretd could not look up the build")
+	}
+	if !run.Running || run.Node == "" || run.Node != name || !s.now().Before(run.StartedAt.Add(buildRunWindow)) {
+		s.log.Warn("secretd: refused a build's request", "rpc", rpc, "node", logsanitize.Field(name), "build_id", logsanitize.Field(buildID),
+			"running", run.Running, "claimed_by", logsanitize.Field(run.Node))
+		s.metrics.refuse(rpc, ReasonNotAuthorized)
+		return BuildRun{}, rpcErr(codes.PermissionDenied, "secretd refused: the caller is not running that build")
+	}
+	return run, nil
+}
+
 // authorizeBuildRegistryFetch admits the node that claimed a running build
 // (builds.builder_node_name, recorded at the claim; slice 3j-3) while the
 // build is within buildRunWindow of its start, within the node's
@@ -437,19 +457,9 @@ func (s *Server) authorizeBuildRegistryFetch(ctx context.Context, buildID string
 	if err != nil {
 		return "", "", "", "", err
 	}
-	run, err := s.store.BuildRunner(ctx, buildID)
-	if errors.Is(err, ErrUnknownBuild) {
-		return "", "", "", "", rpcErr(codes.NotFound, "secretd found no such build")
-	}
+	run, err := s.runningBuild(ctx, rpcRegistryFetch, buildID, name)
 	if err != nil {
-		s.log.Error("secretd: build lookup", "build_id", logsanitize.Field(buildID), "err", err)
-		return "", "", "", "", rpcErr(codes.Unavailable, "secretd could not look up the build")
-	}
-	if !run.Running || run.Node == "" || run.Node != name || !s.now().Before(run.StartedAt.Add(buildRunWindow)) {
-		s.log.Warn("secretd: refused build registry fetch", "node", logsanitize.Field(name), "build_id", logsanitize.Field(buildID),
-			"running", run.Running, "claimed_by", logsanitize.Field(run.Node))
-		s.metrics.refuse(rpcRegistryFetch, ReasonNotAuthorized)
-		return "", "", "", "", rpcErr(codes.PermissionDenied, "secretd refused: the caller is not running that build")
+		return "", "", "", "", err
 	}
 	if err := s.checkBuildRegistryScope(buildID, name, run, target); err != nil {
 		return "", "", "", "", err
