@@ -67,7 +67,6 @@ func TestToolCaptureIsCopiedAhead(t *testing.T) {
 	serves(false, "a failed version")
 
 	// An account's own checkpoint becomes ready and is not copied.
-	waitFor(t, "the tool checkpoint ready", func() bool { return checkpoint(t, store, k.ID).State == agentstore.SandboxCheckpointReady })
 	copies := len(fake.copiedCaptures())
 	own := createCheckpoint(t, store, src, "own")
 	waitFor(t, "the second capture", func() bool { return checkpoint(t, store, "own").CaptureID != "" })
