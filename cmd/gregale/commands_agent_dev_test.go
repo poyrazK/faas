@@ -177,7 +177,7 @@ func TestAgentDevRequestKeepsAnInlineScript(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("load: %t %v", ok, err)
 	}
-	req, err := agentDevRequest(agentDevOptions{name: "check", dir: dir})
+	req, err := agentDevRequest(t.Context(), agentDevOptions{name: "check", dir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

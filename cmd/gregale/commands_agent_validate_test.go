@@ -73,7 +73,7 @@ func TestValidateReportsOutcomeChecks(t *testing.T) {
 	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	report, err := validateAgentSource(dir, api.PlanPro)
+	report, err := validateAgentSource(t.Context(), dir, api.PlanPro)
 	if err != nil || len(report.Agents) != 1 || report.Agents[0].OutcomeChecks != 2 || len(report.Agents[0].Warnings) != 1 ||
 		!strings.HasPrefix(report.Agents[0].Warnings[0], "outcome_checks.any-row: ") {
 		t.Fatalf("report %+v, %v", report, err)
@@ -81,7 +81,7 @@ func TestValidateReportsOutcomeChecks(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(manifest, "run_id = $1", "run_id = $2", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := validateAgentSource(dir, api.PlanPro); err == nil || !strings.Contains(err.Error(), "written") {
+	if _, err := validateAgentSource(t.Context(), dir, api.PlanPro); err == nil || !strings.Contains(err.Error(), "written") {
 		t.Fatalf("a value the check does not declare passed: %v", err)
 	}
 }
