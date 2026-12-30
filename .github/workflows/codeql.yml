@@ -68,17 +68,24 @@ jobs:
       # The Go extractor loads the whole program. On a standard 16 GB hosted
       # runner it ran out of memory during Autobuild and the runner lost
       # contact mid-step: no Go result was uploaded after 2026-11-19, so the
-      # Go alerts stayed frozen at that commit. A swapfile on the larger /mnt
-      # disk gives it room to finish (cve-check.yml does the same for
-      # govulncheck). With memory to spare the extractor then filled the root
-      # disk at 70% of the files (run 52573762168), so the CodeQL database
-      # goes on /mnt too and the toolchains this job never uses are removed.
+      # Go alerts stayed frozen at that commit. A swapfile gives extraction
+      # room to finish (cve-check.yml does the same for govulncheck).
+      #
+      # With memory to spare the job then filled the disk instead: 94 GB free
+      # was not enough for the extracted files plus the database built from
+      # them (run 52703581787). So the tools this job never uses are removed,
+      # the swapfile is dropped once extraction is over, and a watchdog stops
+      # CodeQL before the disk is full. A full disk kills the runner and its
+      # log with it; a stopped CodeQL leaves a failed step and the disk record.
       - name: Make room for the Go extractor
         if: matrix.language == 'go'
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift
-          free -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /usr/local/share/boost /opt/microsoft /opt/google /usr/lib/jvm /opt/az /usr/share/miniconda \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/lib/google-cloud-sdk \
+            /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk
+          docker image prune -af >/dev/null 2>&1 || true
           sudo fallocate -l 16G /mnt/codeql.swap
           sudo chmod 600 /mnt/codeql.swap
           sudo mkswap /mnt/codeql.swap
@@ -87,6 +94,23 @@ jobs:
           sudo chown "$(id -u):$(id -g)" /mnt/codeql-db
           free -h
           df -h / /mnt
+          cat > "$RUNNER_TEMP/codeql-disk-watch.sh" <<'WATCH'
+          #!/usr/bin/env bash
+          # Records disk use every minute; stops CodeQL below 4 GB free.
+          log=$1
+          while sleep 60; do
+            avail=$(df --output=avail -BG /mnt/codeql-db | tail -1 | tr -dc 0-9)
+            echo "$(date -u +%T) free=${avail}G db=$(du -s -BG /mnt/codeql-db 2>/dev/null | cut -f1) swap_used=$(free -g | awk '/Swap/{print $3}')G" >> "$log"
+            if [ "$avail" -lt 4 ]; then
+              echo "$(date -u +%T) below 4 GB free: stopping CodeQL" >> "$log"
+              du -BG -d 3 /mnt/codeql-db 2>/dev/null | sort -rn | head -15 >> "$log"
+              pkill -9 -f '/codeql/' || true
+              exit 0
+            fi
+          done
+          WATCH
+          chmod +x "$RUNNER_TEMP/codeql-disk-watch.sh"
+          nohup setsid "$RUNNER_TEMP/codeql-disk-watch.sh" "$RUNNER_TEMP/codeql-disk.log" >/dev/null 2>&1 &
 
       # Initializes the CodeQL CLI, runs autobuild, and uploads SARIF.
       # Pin the major version (v3) — CodeQL ships breaking changes between
@@ -115,6 +139,17 @@ jobs:
           # runner's memory; 8 keeps the 4 cores busy.
           CODEQL_EXTRACTOR_GO_MAX_GOROUTINES: "8"
 
+      # Extraction is what needs the extra memory. Building the database and
+      # running the queries need the disk more.
+      - name: Drop the swapfile after extraction
+        if: matrix.language == 'go'
+        run: |
+          set -euo pipefail
+          df -h /mnt/codeql-db; du -sh /mnt/codeql-db
+          sudo swapoff /mnt/codeql.swap
+          sudo rm -f /mnt/codeql.swap
+          df -h /mnt/codeql-db; free -h
+
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
         with:
@@ -123,9 +158,14 @@ jobs:
           output: codeql-results
           upload: ${{ matrix.upload }}
 
-      - name: Disk left after the Go analysis
+      - name: Disk record of the Go job
         if: always() && matrix.language == 'go'
-        run: df -h / /mnt; sudo du -sh /mnt/codeql-db 2>/dev/null || true; free -h
+        run: |
+          df -h /mnt/codeql-db || true
+          sudo du -sh /mnt/codeql-db 2>/dev/null || true
+          # One line in ten, then the last ones: the whole record is a line a minute.
+          awk 'NR % 10 == 1' "$RUNNER_TEMP/codeql-disk.log" 2>/dev/null || true
+          tail -25 "$RUNNER_TEMP/codeql-disk.log" 2>/dev/null || true
 
       - name: Filter source-suppressed Go results
         if: matrix.language == 'go'
