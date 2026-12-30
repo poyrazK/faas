@@ -56,11 +56,6 @@ Environment=FAAS_EDGE_PUBLIC_HTTP_REDIRECT_ADDR=:{{ faas_edge_public_http_port |
 # limits skip them.
 Environment=FAAS_EDGE_PROXY_CIDRS={{ (faas_edge_cloudflare_ipv4_cidrs + faas_edge_cloudflare_ipv6_cidrs) | join(',') }}
 {% endif %}
-{% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
-# ADR-20261230090000: every sandbox on this node calls apps through its agent
-# gateway, from the gateway's one uplink address. agentproxyd caps each VM.
-Environment=FAAS_EDGE_LOCAL_PROXY_CIDRS={{ faas_agent_egress_node_uplink_network | default('10.79.255.4/30', true) }}
-{% endif %}
 {% endif %}
 {% endif %}
 {% if (faas_internal_keepalive_per_node | default(false) | string | lower) in ["true", "yes", "on", "1"] %}

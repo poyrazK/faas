@@ -120,17 +120,17 @@ func TestRegistry(t *testing.T) {
 func TestLimiterCaps(t *testing.T) {
 	l := newLimiter(Caps{PerVM: 2, PerAccountDomain: 2, PerDomainFleet: 3})
 	a, b := netip.MustParseAddr("10.78.8.2"), netip.MustParseAddr("10.78.8.3")
-	r1, _ := l.acquire(a, "acct", "example.com")
-	r2, _ := l.acquire(a, "acct", "example.org")
-	if _, why := l.acquire(a, "acct", "example.net"); why != OutcomeCapVM {
+	r1, _ := l.acquire(a, "acct", "example.com", false)
+	r2, _ := l.acquire(a, "acct", "example.org", false)
+	if _, why := l.acquire(a, "acct", "example.net", false); why != OutcomeCapVM {
 		t.Fatalf("third from one VM = %q", why)
 	}
-	r3, _ := l.acquire(b, "acct", "example.com")
-	if _, why := l.acquire(b, "acct", "example.com"); why != OutcomeCapAccountDomain {
+	r3, _ := l.acquire(b, "acct", "example.com", false)
+	if _, why := l.acquire(b, "acct", "example.com", false); why != OutcomeCapAccountDomain {
 		t.Fatalf("third for one account and domain = %q", why)
 	}
-	r4, _ := l.acquire(b, "other", "example.com")
-	if _, why := l.acquire(netip.MustParseAddr("10.78.8.4"), "third", "example.com"); why != OutcomeCapDomainFleet {
+	r4, _ := l.acquire(b, "other", "example.com", false)
+	if _, why := l.acquire(netip.MustParseAddr("10.78.8.4"), "third", "example.com", false); why != OutcomeCapDomainFleet {
 		t.Fatalf("fourth for one domain = %q", why)
 	}
 	for _, r := range []func(){r1, r2, r3, r4, r4} {

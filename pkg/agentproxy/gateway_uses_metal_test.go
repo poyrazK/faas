@@ -47,10 +47,12 @@ srv.serve_forever()
 const usesClient = `
 import http.client, json, socket, ssl, sys
 ip, ca, method, host, path, auth, body = sys.argv[1:8]
+src = sys.argv[8] if len(sys.argv) > 8 else ""
+wait = sys.argv[9] if len(sys.argv) > 9 else "20"
 try:
     ctx = ssl.create_default_context(cafile=ca)
     c = http.client.HTTPSConnection(host, timeout=20, context=ctx)
-    c.sock = ctx.wrap_socket(socket.create_connection((ip, 443), timeout=20), server_hostname=host)
+    c.sock = ctx.wrap_socket(socket.create_connection((ip, 443), timeout=int(wait), source_address=(src, 0) if src else None), server_hostname=host)
     c.request(method, path, body=body or None, headers={"Authorization": auth} if auth else {})
     r = c.getresponse()
     print(json.dumps({"status": r.status, "body": r.read().decode()}))

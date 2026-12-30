@@ -864,9 +864,10 @@ func (h HostPolicy) Render() string {
 	}
 	detour := h.agentEdgeDetour()
 	if detour != nil && h.AgentGatewayUplink != nil {
-		// agentproxyd's calls to this node's edge, before the per-source
-		// backstop: they come from one address for every agent VM on the
-		// node, and the proxy caps each VM's connections itself.
+		// agentproxyd's calls to this node's edge. Like the bridge's they
+		// skip the public entry's rules, and the edge's own per-address
+		// limits apply: the proxy gives each agent VM its own source
+		// (agentproxy.EdgeSources).
 		fmt.Fprintf(&b, "    iifname %q ip daddr { %s } tcp dport { %s } accept comment %q\n", h.AgentGatewayUplink.Iface,
 			joinAddrs(detour.own), joinInts(tenantHairpinTCPPorts, ","), "faas agent gateway to the local edge")
 	}
@@ -1208,6 +1209,25 @@ func (h HostPolicy) agentEdgeDetour() *agentEdge {
 		e.standIn = agentEdgeStandIn
 	}
 	return e
+}
+
+// AgentEdgeAddrs are the edges' IPv4 addresses as a node-placed gateway's
+// proxy sees them: this node's entry addresses, its peers' and the stand-in.
+// Empty without an entry address, or with the gateway on another host.
+func (h HostPolicy) AgentEdgeAddrs() []netip.Addr {
+	if h.AgentGatewayUplink == nil {
+		return nil
+	}
+	h.AgentEgressRules = []AgentEgressRule{{}} // the answer holds for any live agent VM
+	e := h.agentEdgeDetour()
+	if e == nil {
+		return nil
+	}
+	out := slices.Concat(e.own, e.peers)
+	if !slices.Contains(out, e.standIn) {
+		out = append(out, e.standIn)
+	}
+	return out
 }
 
 // write renders the detour's nat rules. The kernel delivers a packet for one

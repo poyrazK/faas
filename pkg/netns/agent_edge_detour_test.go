@@ -81,3 +81,26 @@ func TestHostPolicyAgentEdgeDetour(t *testing.T) {
 		t.Error("the detour rendered without an agent VM")
 	}
 }
+
+func TestAgentEdgeAddrs(t *testing.T) {
+	elsewhere := detourPolicy("51.1.1.2")
+	elsewhere.AgentGatewayUplink = nil
+	noEntry := detourPolicy()
+	noEntry.PublicEntryAddrs = nil
+	idle := detourPolicy("51.1.1.2")
+	idle.AgentEgressRules = nil
+	for name, tc := range map[string]struct {
+		policy HostPolicy
+		want   string
+	}{
+		"with a peer":             {detourPolicy("51.1.1.2"), "51.1.1.1, 51.1.1.2"},
+		"one compute node":        {detourPolicy(), "51.1.1.1, 192.88.99.1"},
+		"before any agent VM":     {idle, "51.1.1.1, 51.1.1.2"},
+		"gateway on another host": {elsewhere, ""},
+		"no entry address":        {noEntry, ""},
+	} {
+		if got := joinAddrs(tc.policy.AgentEdgeAddrs()); got != tc.want {
+			t.Errorf("%s = %q, want %q", name, got, tc.want)
+		}
+	}
+}

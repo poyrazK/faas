@@ -37,29 +37,46 @@ VMs' calls are unchanged.
    and is rewritten to this node's entry address, so it stays on the node.
 4. **Fail closed.** An agent VM reaches ports 80 and 443 on no address of the host
    directly.
-5. **Limits.** All agent VMs on a node now reach the edge from the gateway's one
-   address. The host's per-source backstop and the edge's per-address connection
-   limits skip that address (`FAAS_EDGE_LOCAL_PROXY_CIDRS`, private ranges only).
-   `agentproxyd` caps each VM instead.
+5. **Limits.** Each agent VM reaches the edge from an address of its own in
+   `10.79.248.0/22`, taken from the low bits of its tunnel address, so the edge's
+   per-address limits (connections, handshakes, requests, uploads, the overload
+   cut-off) count each sandbox apart, as they did before. vmmd routes the range
+   between the host and the gateway's namespace and names the VM's address in its
+   registration. The range exists only on that link, so every node uses the same
+   one. No address is exempt from any edge limit.
+6. **Domain cap.** `agentproxyd`'s cap of 512 connections to one domain across all
+   agents keeps the fleet polite to other people's sites. It does not count calls
+   to Gregale's own edge, where every app would share it. The caps per VM and per
+   account and domain still apply.
 
 ## Consequences
 
 - Request rules, credentials and forwards hold on `*.gregale.app` and on custom
   domains.
-- An app sees `10.79.255.6` for a sandbox on its own node, where it saw the
-  sandbox's bridge address. Both are private and neither named the sandbox.
-  Rules an app keys on the client address now treat a node's sandboxes as one
-  client, and they share the edge's request rate for one address.
+- An app sees an address in `10.79.248.0/22` for a sandbox on its own node, where
+  it saw the sandbox's bridge address. A session with a dedicated egress address
+  arrives from that address.
+- An `agentproxyd` or vmmd from before this, or a namespace rebuilt since vmmd's
+  last renewal (100 s), sends a node's sandboxes from the gateway's one address.
+  They then share the edge's limits for one address until it is repaired.
 - `agentproxyd`'s caps now count these calls: 64 open connections to
   `gregale.app` per account on a node.
 - The connection log names the stand-in as the address of a call to this node.
 - An agent VM's IPv6 call to the node's own address is refused. No app host
   publishes AAAA records.
+- With the gateway on a dedicated host (no node has one today), a call to this
+  node's edge goes to the first peer's edge instead, so it fails while that peer is
+  down, and every sandbox behind one gateway address shares the edge's limits for
+  one client. Before moving a fleet to a dedicated gateway, give it a way to choose
+  a serving peer and to tell its sandboxes apart.
 - With the gateway on another host and no peer, there is no way back to the edge,
   so the call is refused.
 
 ## Rejected alternatives
 
+- **Exempting the gateway's address from the edge's limits.** `agentproxyd` caps
+  open connections only, so one sandbox could spend the node's CPU on handshakes or
+  hold the shares of handshakes and uploads its neighbors need.
 - **Moving the kernel's local rule behind the agent rule.** systemd-networkd may
   remove rules it did not create, and a host that loses that rule loses all its
   networking.

@@ -307,28 +307,3 @@ func TestEdgeClientLimitsHostCeiling(t *testing.T) {
 		}
 	}
 }
-
-// The node's own agent gateway skips the connection limits without a
-// certificate (ADR-20261230090000); only a private range may.
-func TestEdgeClientLimitsLocalProxy(t *testing.T) {
-	env := func(local string) func(string) string {
-		return func(name string) string {
-			return map[string]string{edgeClientLimitsEnv: "1", edgeLocalProxyCIDRsEnv: local}[name]
-		}
-	}
-	l, err := edgeClientLimitsFromEnv(edgeModeCompute, env("10.79.255.4/30"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for addr, want := range map[string]bool{"10.79.255.6": true, "10.79.255.8": false, "8.8.8.8": false} {
-		if got := l.isLocal(&net.TCPAddr{IP: net.ParseIP(addr), Port: 4000}); got != want {
-			t.Errorf("isLocal(%s) = %v, want %v", addr, got, want)
-		}
-	}
-	if len(l.proxies) != 1 {
-		t.Errorf("the listener exempts %v", l.proxies)
-	}
-	if _, err := edgeClientLimitsFromEnv(edgeModeCompute, env("51.1.1.0/24")); err == nil {
-		t.Error("a public range was accepted as the node's own proxy")
-	}
-}
