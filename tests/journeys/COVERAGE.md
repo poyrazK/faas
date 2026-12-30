@@ -120,7 +120,7 @@ spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
-with an Auth app, uses its free run, is refused another, is approved, uses the
+with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
 plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
 that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost

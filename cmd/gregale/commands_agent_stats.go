@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -57,6 +58,7 @@ func printAgentStats(stats api.AgentStats) {
 		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%d\t%d\t%s\t%s\t%s\n", v.Version, v.Runs, success, v.Failed, v.Looped, spend, agentStatsTime(v.P50MS), agentStatsTime(v.P95MS))
 	}
 	_ = tw.Flush()
+	printAgentPresetStats(stats.Presets)
 	printAgentScoreStats(stats.Scores)
 	if len(stats.Tools) == 0 {
 		return
@@ -66,6 +68,27 @@ func printAgentStats(stats api.AgentStats) {
 	_, _ = fmt.Fprintln(tw, "TOOL\tWHERE\tCALLS\tFAILED")
 	for _, tool := range stats.Tools {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\n", terminalSafe(terminalSafeLine(tool.Name, 60)), terminalSafe(tool.Where), tool.Calls, tool.Failed)
+	}
+	_ = tw.Flush()
+}
+
+// printAgentPresetStats compares the presets that fan-outs tried.
+func printAgentPresetStats(presets []api.AgentPresetStats) {
+	if len(presets) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout, "\nPresets in runs with several tries")
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "PRESET\tTRIES\tPASSED\tWON\tSPEND PER PASS\tMEDIAN")
+	for _, p := range presets {
+		passed, spend := "-", "-"
+		if percent, ok := p.PassPercent(); ok {
+			passed = fmt.Sprintf("%d%%", percent)
+		}
+		if each, ok := p.SpendPerPass(); ok {
+			spend = financialMoney(each)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%d of %d runs\t%s\t%s\n", terminalSafe(cmp.Or(p.Preset, "own image")), p.Tries, passed, p.Won, p.Runs, spend, agentStatsTime(p.P50MS))
 	}
 	_ = tw.Flush()
 }
