@@ -148,6 +148,9 @@ policies on) from `faas_sandbox_egress_address_rules`;
 `FAAS_SANDBOX_EGRESS_UDP_RULES` (UDP to a listed address, needs address rules
 on; only after every vmmd runs a release with ADR-20261226104500 and the
 sessions started before it have ended) from `faas_sandbox_egress_udp_rules`;
+`FAAS_SANDBOX_TRAFFIC_LOG` (sessions' traffic logs, on agentd and apid; only
+after agentproxyd, vmmd, schedd and agentd run a release with
+ADR-20261228185458) from `faas_sandbox_traffic_log`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web

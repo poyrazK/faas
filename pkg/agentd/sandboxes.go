@@ -67,6 +67,9 @@ type SandboxStore interface {
 	RecordSandboxTelemetry(ctx context.Context, id, token string, r agentstore.SandboxReading) (int, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
+	// The traffic log (ADR-20261228185458 §4).
+	RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r agentstore.SandboxTrafficReport, now time.Time) error
+	PruneSandboxTraffic(ctx context.Context, limit int) (int64, error)
 	// WarnSandboxExpiring publishes sandbox.expiring once per end
 	// (ADR-20261224200000 §2).
 	WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error
@@ -205,6 +208,10 @@ type SandboxConfig struct {
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS). Every agent-run node's
 	// vmmd must know the step first.
 	DesktopRunWaitSteps bool
+	// TrafficLog keeps web-mode sessions' connections by minute and their
+	// refusals (ADR-20261228185458; FAAS_SANDBOX_TRAFFIC_LOG). A node whose vmmd
+	// does not know the log reports none.
+	TrafficLog bool
 	// VolumeBackupEvery is how often a running persistent session's volume
 	// is backed up; api.SandboxVolumeBackupSec unless set, a minute at least
 	// (ADR-20261227150000 §2; FAAS_SANDBOX_VOLUME_BACKUP_SEC).
@@ -420,7 +427,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
 	return errors.Join(err, s.sweepRunSessions(ctx), s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepDesktopRunFiles(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
-		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
+		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx), s.sweepTraffic(ctx))
 }
 
 // sweepRunSessions ends the sessions that agent runs opened through the
@@ -646,6 +653,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		ImageKey: claim.ImageKey, PinnedTemplateBuild: claim.TemplateBuildID != "", StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
+		TrafficLog: s.scfg.TrafficLog && claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
@@ -1101,6 +1109,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			s.actionDone(ctx, ss, ev.GetActionDone())
 		case ev.GetWebDomains() != nil:
 			s.recordDomains(ctx, ss, ev.GetWebDomains())
+		case ev.GetTraffic() != nil:
+			s.recordTraffic(ctx, ss, ev.GetTraffic())
 		case ev.GetPaused() != nil:
 			if err := s.markPaused(ctx, ss, ev.GetPaused()); err != nil {
 				return err
