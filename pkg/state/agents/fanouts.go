@@ -548,11 +548,6 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	if err := s.q.ExpireFanoutCheckpoints(ctx, tx, runID); err != nil {
 		return nil, fmt.Errorf("expire the checkpoints of the losers: %w", err)
 	}
-	if w != nil {
-		if err := s.q.InsertAgentRunMemoryJob(ctx, tx, w.RunID); err != nil {
-			return nil, fmt.Errorf("queue the winner's memory: %w", err)
-		}
-	}
 	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {
 		return nil, err

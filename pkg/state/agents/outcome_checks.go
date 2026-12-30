@@ -28,6 +28,9 @@ func (s *Store) checkSkip(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	switch {
 	case len(v.OutcomeChecks) == 0:
 		return "", nil
+	case a.member != nil:
+		// Only its fan-out is checked; a follow-up of the member reads this.
+		return s.skipOf(ctx, tx, a.AccountID, a.member.fanoutRunID)
 	case a.Trigger == api.AgentRunTriggerDev:
 		return api.AgentOutcomeSkipDevRun, nil
 	case a.Trigger == api.AgentRunTriggerTest:
@@ -38,17 +41,22 @@ func (s *Store) checkSkip(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		return api.AgentOutcomeSkipCommentRequest, nil
 	case a.ContinueFrom != "":
 		// It does the same work as the run it continues.
-		reason, err := s.q.AgentRunCheckSkip(ctx, tx, sqlc.AgentRunCheckSkipParams{RunID: a.ContinueFrom, AccountID: a.AccountID})
-		if err != nil {
-			return "", fmt.Errorf("read the continued run's checks: %w", err)
-		}
-		return reason, nil
+		return s.skipOf(ctx, tx, a.AccountID, a.ContinueFrom)
 	}
 	released, err := s.runsRelease(ctx, tx, a, agentID, v.Version, offer)
 	if err != nil || released {
 		return "", err
 	}
 	return api.AgentOutcomeSkipNotReleased, nil
+}
+
+// skipOf is why another run skips its checks.
+func (s *Store) skipOf(ctx context.Context, tx pgx.Tx, accountID, runID string) (string, error) {
+	reason, err := s.q.AgentRunCheckSkip(ctx, tx, sqlc.AgentRunCheckSkipParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return "", fmt.Errorf("read the checks of run %s: %w", runID, err)
+	}
+	return reason, nil
 }
 
 // runsRelease reports whether the run's version is one its app has released

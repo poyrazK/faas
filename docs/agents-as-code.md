@@ -384,7 +384,9 @@ until it holds or `within` ends. Only then does it send the `deliver` entries.
 
 With `fanout`, only the winning candidate is checked, and `run.id` and
 `run.started_at` are its own. If a check does not hold, no other candidate takes
-its place.
+its place. Use `run.id` in the query, not only `run.started_at`: candidates can
+run at the same time, so a losing one's row could pass the check or break
+`rows: 1`.
 
 `agent dev`, tests, conversations, requests in pull request comments and versions
 that are not live in production skip the checks. The run then shows `skipped`.

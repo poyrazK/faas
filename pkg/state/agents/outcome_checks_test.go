@@ -16,6 +16,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 func rowCheck(name string, params ...string) api.AgentOutcomeCheck {
@@ -570,5 +571,75 @@ func TestFanoutIsCheckedOnce(t *testing.T) {
 				t.Fatalf("ended %+v with %d deliveries", got, count(t, pool, deliveriesOfRun, run.ID))
 			}
 		})
+	}
+}
+
+// What the checks of a fan-out say decides whether its version failed and
+// whether the winner teaches the agent, as for any run.
+func TestCheckedFanoutJudgesItsVersion(t *testing.T) {
+	unavailable := agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckUnavailable, Code: api.AgentOutcomeCodeDatabaseUnavailable}
+	for name, c := range map[string]struct {
+		verdict                agents.OutcomeCheckVerdict
+		finished, failed, jobs int
+	}{
+		"holds":       {holds, 1, 0, 1},
+		"fails":       {broken, 1, 1, 0},
+		"unavailable": {unavailable, 0, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newFanoutRig(t)
+			ctx := context.Background()
+			_, latest, err := r.s.Agent(ctx, account, "triage")
+			if err != nil {
+				t.Fatal(err)
+			}
+			latest.RecordContent, latest.Memory = true, &api.AgentMemory{Provider: "openai", Model: "gpt-5-mini"}
+			latest.OutcomeChecks = []api.AgentOutcomeCheck{rowCheck("written", "{{run.id}}")}
+			version := r.addVersion("triage", latest.VersionSpec)
+			run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 2, Pick: "cheapest"}})
+			r.finish(r.claim(), 500, `{"n":1}`)
+			r.finish(r.claim(), 200, `{"n":2}`)
+			r.advance()
+			const jobs = `SELECT count(*) FROM agent_run_memory_jobs`
+			if n := count(t, r.pool, jobs); n != 0 {
+				t.Fatalf("%d runs to remember before the checks", n)
+			}
+			claims := claimChecks(t, r.s, 10, 10)
+			if len(claims) != 1 || claims[0].RunID != run.ID {
+				t.Fatalf("claims %+v", claims)
+			}
+			endTry(t, r.s, claims[0], c.verdict)
+			settle(t, r.s)
+			if n := count(t, r.pool, jobs); n != c.jobs {
+				t.Errorf("%d runs to remember, want %d", n, c.jobs)
+			}
+			stats, err := sqlc.New().AgentVersionRunStats(ctx, r.pool, sqlc.AgentVersionRunStatsParams{AgentID: run.AgentID, Version: int32(version.Version),
+				MaxRows: 100, JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+			if err != nil || int(stats.Finished) != c.finished || int(stats.Failed) != c.failed {
+				t.Errorf("a rollout sees %+v %v", stats, err)
+			}
+			compared, err := r.s.Stats(ctx, account, "triage", time.Now().Add(-time.Hour))
+			if err != nil || len(compared.Versions) != 1 || compared.Versions[0].Failed != c.failed {
+				t.Errorf("the stats see %+v %v", compared, err)
+			}
+		})
+	}
+}
+
+// A candidate started later skips its checks for the reason its fan-out does,
+// so a follow-up of it does too.
+func TestLaterCandidateKeepsTheSkipReason(t *testing.T) {
+	r := newFanoutRig(t)
+	_, latest, err := r.s.Agent(context.Background(), account, "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest.OutcomeChecks = []api.AgentOutcomeCheck{rowCheck("written", "{{run.id}}")}
+	version := r.addVersion("triage", latest.VersionSpec)
+	admit(t, r.s, agents.Admission{Version: version.Version, Fanout: &api.AgentFanout{Count: 2, Pick: "escalate"}})
+	r.finish(r.claim(), 100, "")
+	r.advance()
+	if n := count(t, r.pool, `SELECT count(*) FROM agent_runs WHERE outcome_checks_skip = $1`, api.AgentOutcomeSkipNotReleased); n != 3 {
+		t.Fatalf("%d of the fan-out and its 2 candidates skip their checks", n)
 	}
 }
