@@ -51,7 +51,7 @@ for `claude-code` sandboxes and names the `ubuntu` preset.
 
 ### Remote Control
 
-`gregale sandbox session remote-control ID --spend-limit USD` runs
+`gregale sandbox session remote-control start ID --spend-limit USD` runs
 `claude remote-control` in a persistent `claude-code` session.
 
 1. **`keep_awake` without a quiet time.** A paused machine drops out of the

@@ -96,6 +96,26 @@ func TestStopSandboxRemoteControl(t *testing.T) {
 	}
 }
 
+func TestParseSandboxRemoteControl(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"start", sessionID, "--spend-limit", "5", "--folder", "/workspace/app"}, true},
+		{[]string{"start", sessionID}, true}, // goes back to a running one
+		{[]string{"stop", sessionID}, true},
+		{[]string{sessionID}, false},
+		{[]string{"stop", sessionID, "--spend-limit", "5"}, false},
+		{[]string{"start", sessionID, "--folder", "/etc"}, false},
+		{[]string{"start", "x"}, false},
+		{nil, false},
+	} {
+		if err := main.ParseSandboxRemoteControl(tc.args); (err == nil) != tc.ok {
+			t.Errorf("%v: %v", tc.args, err)
+		}
+	}
+}
+
 // The preset's traffic setting and an API key both keep Remote Control from
 // starting, so the shell must clear them before it runs Claude Code.
 func TestSandboxRemoteControlShell(t *testing.T) {

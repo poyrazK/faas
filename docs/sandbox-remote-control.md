@@ -16,7 +16,7 @@ This command is not open to customers yet.
 
 ```sh
 gregale sandbox session create --kind persistent --preset claude-code --network web --name my-machine
-gregale sandbox session remote-control SANDBOX_ID --spend-limit 5
+gregale sandbox session remote-control start SANDBOX_ID --spend-limit 5
 ```
 
 1. Sign in to Claude when Claude Code asks. Gregale does not see or store your
@@ -37,7 +37,7 @@ the most it may cost, in dollars, before Remote Control stops. Your plan also
 stops it after 1 day on Hobby, 3 days on Pro and 7 days on Scale.
 
 ```sh
-gregale sandbox session remote-control SANDBOX_ID --stop
+gregale sandbox session remote-control stop SANDBOX_ID
 ```
 
 ## If something goes wrong

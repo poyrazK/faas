@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	sandboxRemoteControlUsage = "usage: gregale sandbox session remote-control <id> --spend-limit USD [--folder DIR]\n       gregale sandbox session remote-control <id> --stop"
+	sandboxRemoteControlUsage = "usage: gregale sandbox session remote-control start <id> --spend-limit USD [--folder DIR]\n       gregale sandbox session remote-control stop <id>"
 	// sandboxRemoteControlName is the command's $0, by which any computer
 	// finds it among the session's commands.
 	sandboxRemoteControlName = "gregale-remote-control"
@@ -56,12 +56,15 @@ type sandboxRemoteControlOptions struct {
 
 func parseSandboxRemoteControl(args []string) (sandboxRemoteControlOptions, error) {
 	o := sandboxRemoteControlOptions{}
+	if len(args) == 0 || (args[0] != "start" && args[0] != "stop") {
+		return o, errSandboxHandoffUsage
+	}
+	o.stop, args = args[0] == "stop", args[1:]
 	fs := newFlagSet("sandbox session remote-control", flag.ContinueOnError)
 	spend := fs.String("spend-limit", "", "the most the sandbox may cost while Remote Control runs, in dollars")
 	fs.StringVar(&o.folder, "folder", "/workspace", "the directory Claude Code works in")
-	fs.BoolVar(&o.stop, "stop", false, "stop Remote Control")
-	flags, positional := splitArgsForFlags(args, "stop")
-	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || (o.stop && *spend != "") {
+	flags, positional := splitArgsForFlags(args)
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || (o.stop && len(flags) != 0) {
 		return o, errSandboxHandoffUsage
 	}
 	id, err := uuid.Parse(positional[0])
@@ -110,8 +113,7 @@ func cmdSandboxSessionRemoteControl(args []string) int {
 		_, _ = fmt.Fprintln(osStderr, sandboxKeepAwakePrice(terminal.session.RAMMB, o.spendCents))
 		_, _ = fmt.Fprintln(osStderr, "Sign in and answer Claude Code's questions here. When it shows a link, press Ctrl+] to leave it running.")
 	}
-	code := attachSandboxTerminal(ctx, terminal, input, running)
-	return code
+	return attachSandboxTerminal(ctx, terminal, input, running)
 }
 
 // openSandboxRemoteControl answers the terminal of the running server, or
@@ -145,8 +147,8 @@ func openSandboxRemoteControl(ctx context.Context, client *Client, o sandboxRemo
 	} else if terminal, err = startSandboxRemoteControl(ctx, client, session, o, size); err != nil {
 		return nil, false, err
 	}
-	terminal.reconnect = "gregale sandbox session remote-control " + o.id
-	terminal.detached = "Remote Control goes on, and the sandbox stays awake and billed until its limit. Stop it with: " + terminal.reconnect + " --stop"
+	terminal.reconnect = "gregale sandbox session remote-control start " + o.id
+	terminal.detached = "Remote Control goes on, and the sandbox stays awake and billed until its limit. Stop it with: gregale sandbox session remote-control stop " + o.id
 	return terminal, handle != "", nil
 }
 

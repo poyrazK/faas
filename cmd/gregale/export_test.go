@@ -4026,3 +4026,8 @@ func OpenSandboxRemoteControl(ctx context.Context, apiURL, id string, spendCents
 func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
 	return stopSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), id)
 }
+
+func ParseSandboxRemoteControl(args []string) error {
+	_, err := parseSandboxRemoteControl(args)
+	return err
+}

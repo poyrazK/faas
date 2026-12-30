@@ -6692,17 +6692,20 @@ var cliCommands = []cliCommand{
 					"The first connection installs an SSH server if the sandbox's image has none, which needs internet access.",
 				},
 				Examples: []string{"gregale sandbox session ssh $SANDBOX_ID", "gregale sandbox session ssh $SANDBOX_ID -- git status", "gregale sandbox session ssh $SANDBOX_ID --editor code --folder /workspace/app"}},
-			{Name: "remote-control", Short: "Run Claude Code's Remote Control in a session, to use it from the Claude app", Positionals: []string{"<id>"},
-				Flags: []cliFlag{
-					{Name: "spend-limit", Short: "the most the sandbox may cost while Remote Control runs, in dollars (required to start)", Value: "USD", Capability: "sandbox-handoff"},
-					{Name: "folder", Short: "the directory Claude Code works in (default /workspace)", Value: "DIR"},
-					{Name: "stop", Short: "stop Remote Control, so the sandbox can pause again", Bool: true},
-				},
-				Notes: []string{
-					"Needs a persistent sandbox with --preset claude-code and --network web, and a Claude subscription: Remote Control does not work with an API key. You sign in to Claude in the sandbox once; Gregale does not store the login.",
-					"The sandbox stays awake, and billed, until you stop it or it reaches the limit, also while nobody uses it.",
-				},
-				Examples: []string{"gregale sandbox session remote-control $SANDBOX_ID --spend-limit 5", "gregale sandbox session remote-control $SANDBOX_ID --stop"}},
+			{Name: "remote-control", Short: "Use Claude Code in a session from the Claude app", Subcommands: []cliSub{
+				{Name: "start", Short: "Run Claude Code's Remote Control, or go back to its terminal", Positionals: []string{"<id>"},
+					Flags: []cliFlag{
+						{Name: "spend-limit", Short: "the most the sandbox may cost while Remote Control runs, in dollars (required to start)", Value: "USD", Capability: "sandbox-handoff"},
+						{Name: "folder", Short: "the directory Claude Code works in (default /workspace)", Value: "DIR"},
+					},
+					Notes: []string{
+						"Needs a persistent sandbox with --preset claude-code and --network web, and a Claude subscription: Remote Control does not work with an API key. You sign in to Claude in the sandbox once; Gregale does not store the login.",
+						"The sandbox stays awake, and billed, until you stop it or it reaches the limit, also while nobody uses it.",
+					},
+					Examples: []string{"gregale sandbox session remote-control start $SANDBOX_ID --spend-limit 5"}},
+				{Name: "stop", Short: "Stop Remote Control, so the sandbox can pause again", Positionals: []string{"<id>"},
+					Examples: []string{"gregale sandbox session remote-control stop $SANDBOX_ID"}},
+			}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
 		},
 	},
