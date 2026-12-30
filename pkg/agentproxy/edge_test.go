@@ -135,7 +135,7 @@ func TestEdgeRouteReachesTheRegistryAndASuccessor(t *testing.T) {
 	slices22 := Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}
 	node, vm := netip.MustParseAddr("10.78.8.1"), netip.MustParseAddr("10.78.8.2")
 	reg := NewRegistry(slices22, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = node.String() + ":4000"
 		h.ServeHTTP(w, r)
