@@ -124,7 +124,7 @@ func openSandboxRemoteControl(ctx context.Context, client *Client, o sandboxRemo
 		return nil, false, err
 	}
 	if session.Kind != api.SandboxKindPersistent {
-		return nil, false, errors.New("Remote Control needs a persistent sandbox: any other is deleted, with the work in it, when its lifetime ends. Create one with --kind persistent")
+		return nil, false, errors.New("this sandbox is not persistent, which Remote Control needs: it is deleted, with the work in it, when its lifetime ends. Create one with --kind persistent")
 	}
 	if session.Preset != api.AgentPresetClaudeCode {
 		return nil, false, errors.New("this sandbox does not have Claude Code. Create one with --preset claude-code")
