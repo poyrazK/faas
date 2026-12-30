@@ -485,7 +485,8 @@ func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsR
 	}
 	var out []string
 	for _, f := range res.Files {
-		if !(injected && f.Pinned) && !read[f.Package+"/"+f.Path] {
+		reached := read[f.Package+"/"+f.Path] || injected && f.Pinned
+		if !reached {
 			out = append(out, fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path))
 		}
 	}
