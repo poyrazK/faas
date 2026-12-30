@@ -70,7 +70,9 @@ func TestTeamDefinition(t *testing.T) {
 }
 
 func TestTeamRefusals(t *testing.T) {
-	task := func(extra string) string { return "      - {key: more, agent: writer, brief: teams/more.md, " + extra + "}\n" }
+	task := func(extra string) string {
+		return "      - {key: more, agent: writer, brief: teams/more.md, " + extra + "}\n"
+	}
 	replace := func(old, with string) string {
 		if !strings.Contains(teamYAML, old) {
 			t.Fatalf("the sample has no %q", old)
