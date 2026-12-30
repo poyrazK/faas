@@ -2135,6 +2135,8 @@ type AgentRun struct {
 	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
 	WorkflowWaitUntil pgtype.Timestamptz
 	VersionFixed      bool
+	// ADR-20261225110748: why the run skips its version's outcome checks, decided when it is admitted; NULL runs them.
+	OutcomeChecksSkip pgtype.Text
 }
 
 type AgentRunAiReservation struct {
@@ -2457,6 +2459,33 @@ type AgentRunNotice struct {
 	Attempts  int32
 	NextAt    pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261225110748 the outcome checks of agent runs: agentd inserts a finished run's checks and moves the run, apid runs due checks under a lease and writes only their verdict.
+type AgentRunOutcomeCheck struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	Ordinal   int16
+	Name      string
+	Kind      string
+	Advisory  bool
+	AppID     pgtype.UUID
+	Target    string
+	// ADR-20261225110748: the run's values bound to the check's statement; dropped when the check ends.
+	Params         []byte
+	State          string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	DeadlineAt     pgtype.Timestamptz
+	GiveUpAt       pgtype.Timestamptz
+	LeaseToken     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+	Code           pgtype.Text
+	Message        pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
@@ -2796,7 +2825,8 @@ type AgentVersion struct {
 	Offer            []byte
 	Fanout           []byte
 	// ADR-20261222121500 amendment 5: repeats after which a looping run's model calls are refused; null never stops one.
-	LoopLimit pgtype.Int4
+	LoopLimit     pgtype.Int4
+	OutcomeChecks []byte
 }
 
 type AgentWebhookReceipt struct {
