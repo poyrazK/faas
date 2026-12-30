@@ -161,12 +161,12 @@ func (c *converter) assemble(p scriptParts) string {
 }
 
 // sources adds to a script the values of the job's variables that it names.
-// The job's matrix values always count, because a program can read a variable
-// that the script does not name.
+// The matrix values and secrets always count, because a program can read a
+// variable that the script does not name.
 func (c *converter) sources(p scriptParts, script string) string {
 	text := script
 	for _, v := range p.env {
-		if names(script, v.name) || strings.Contains(v.value, "${MATRIX_") {
+		if names(script, v.name) || strings.Contains(v.value, "${MATRIX_") || strings.Contains(v.value, "${"+secretPrefix) {
 			text += "\n" + v.value
 		}
 	}
@@ -249,6 +249,11 @@ func (c *converter) guards(p scriptParts, all string) string {
 		if strings.Contains(all, "${"+name+"}") {
 			fmt.Fprintf(&out, ": \"${%s:?only a trigger sets the matrix values}\"\n", name)
 			c.NeedsTrigger = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.secrets)) {
+		if strings.Contains(all, "${"+secretPrefix+name+"}") {
+			fmt.Fprintf(&out, ": \"${%s:?the job has no such secret}\"\n", secretPrefix+name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Values(githubVariables)) {

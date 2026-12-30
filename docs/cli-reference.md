@@ -7105,13 +7105,14 @@ gregale sandbox job definition set ci --file sandbox-job.json
 
 Turn a GitHub Actions job into a job file, and list what does not carry over
 
-`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--out <PATH>]`
+`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--secrets <PROJECT/ENVIRONMENT>] [--out <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--file <PATH>` | GitHub Actions workflow file | required |
 | `--job <ID>` | job to convert (default the only one) |  |
 | `--repo <OWNER/REPO>` | GitHub repository for the printed trigger command |  |
+| `--secrets <PROJECT/ENVIRONMENT>` | keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT |  |
 | `--out <PATH>` | new job file to write (default sandbox-job.json) |  |
 
 Examples:

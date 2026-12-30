@@ -22,7 +22,7 @@ type event struct {
 // convertTrigger maps the workflow's events. It leaves the trigger nil when
 // none of them can start a saved job.
 func (c *converter) convertTrigger(on *yaml.Node, matrix api.SandboxJobMatrix) {
-	trigger := api.SandboxJobTrigger{Matrix: matrix, SkipPullRequests: true}
+	trigger := api.SandboxJobTrigger{Matrix: matrix, SkipPullRequests: true, AllowSecrets: len(c.Spec.Secrets) > 0}
 	var filters []*api.SandboxChanges
 	for _, e := range eventsOf(on) {
 		var spec event
@@ -32,6 +32,10 @@ func (c *converter) convertTrigger(on *yaml.Node, matrix api.SandboxJobMatrix) {
 		}
 		switch e.name {
 		case "pull_request":
+			if trigger.AllowSecrets {
+				c.note("Pull requests do not start this job, because they never get secrets. To test them, import the job a second time under another name and without --secrets. The steps that need a secret are then left out")
+				continue
+			}
 			trigger.SkipPullRequests = false
 			// GitHub runs a pull request's workflow on its merge result.
 			trigger.MergeResult = true

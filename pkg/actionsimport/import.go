@@ -110,8 +110,9 @@ func (l *stringList) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // Convert reads the workflow in raw and converts the named job, or its only
-// job when name is empty.
-func Convert(raw []byte, name string) (Result, error) {
+// job when name is empty. Steps that use a secret are left out, unless secrets
+// says as PROJECT/ENVIRONMENT where the job finds them.
+func Convert(raw []byte, name, secrets string) (Result, error) {
 	var w workflow
 	if err := yaml.Unmarshal(raw, &w); err != nil {
 		return Result{}, fmt.Errorf("read the workflow: %w", err)
@@ -133,6 +134,9 @@ func Convert(raw []byte, name string) (Result, error) {
 	}
 	if c.defaults.Run.WorkingDirectory == "" {
 		c.defaults.Run.WorkingDirectory = w.Defaults.Run.WorkingDirectory
+	}
+	if err := c.readSecrets(raw, secrets); err != nil {
+		return Result{}, err
 	}
 	matrix := c.convertMatrix(&j.Strategy.Matrix)
 	if err := c.convertRunner(&j); err != nil {
@@ -158,6 +162,9 @@ func Convert(raw []byte, name string) (Result, error) {
 	}
 	if len(j.Needs) > 0 && slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return namesEvent(s.Command[len(s.Command)-1]) }) {
 		c.note("Steps use the event or the branch. As a stage of a pipeline they have these only when GitHub or a schedule starts it, and not with reuse")
+	}
+	if err := c.addSecrets(); err != nil {
+		return Result{}, err
 	}
 	c.convertTrigger(&w.On, matrix)
 	return c.Result, nil
@@ -191,6 +198,10 @@ type converter struct {
 	// matrix maps a GitHub matrix key to the job's environment variable.
 	matrix map[string]string
 	names  map[string]bool
+	// secrets has the names of the workflow's secrets, and secretsFrom the
+	// project and environment that hold them.
+	secrets     map[string]bool
+	secretsFrom string
 
 	jobCondition test
 	// matrixTypes has the YAML types of each matrix key's values.
@@ -336,7 +347,7 @@ func (c *converter) addEnv(where string, env map[string]scalar) {
 			err = fmt.Errorf("it is not a valid variable name")
 		}
 		if err == nil {
-			err = c.matrixClash(name, value)
+			err = c.clash(name, value)
 		}
 		// The job's variable replaces the workflow's, also when it has no value.
 		c.env = slices.DeleteFunc(c.env, func(v variable) bool { return v.name == name })
@@ -350,12 +361,15 @@ func (c *converter) addEnv(where string, env map[string]scalar) {
 	}
 }
 
-// matrixClash refuses a variable that would replace a matrix value.
-func (c *converter) matrixClash(name, value string) error {
+// clash refuses a variable that would replace a matrix value or a secret.
+func (c *converter) clash(name, value string) error {
 	for _, taken := range c.matrix {
 		if name == taken && value != `"${`+name+`}"` {
 			return fmt.Errorf("the matrix uses the name %s", name)
 		}
+	}
+	if secret, ok := strings.CutPrefix(name, secretPrefix); ok && c.secrets[secret] {
+		return fmt.Errorf("the secret %s uses the name %s", secret, name)
 	}
 	return nil
 }

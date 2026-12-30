@@ -153,7 +153,7 @@ func (c *converter) stepEnv(s step) ([]variable, error) {
 				return nil, fmt.Errorf("its variables %s and %s use each other", v.name, name)
 			}
 		}
-		if err := c.matrixClash(name, value); err != nil {
+		if err := c.clash(name, value); err != nil {
 			return nil, err
 		}
 		env = append(env, variable{name, value})
