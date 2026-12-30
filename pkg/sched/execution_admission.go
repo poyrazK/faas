@@ -87,6 +87,31 @@ func (c *ExecutionCoordinator) admitExecution(ctx context.Context, request Execu
 	}
 }
 
+// executionDiskRetryInterval spaces the restore attempts of a Run whose node
+// is short of disk.
+const executionDiskRetryInterval = 2 * time.Second
+
+// restoreExecution starts the Run's VM. A node below its free-disk floor
+// refuses before anything runs, so the Run waits for room until ctx ends, as
+// it does for memory (ADR-171 amendment 15).
+func (c *ExecutionCoordinator) restoreExecution(ctx context.Context, request ExecutionRestoreRequest) (ExecutionSession, error) {
+	waiting := false
+	for {
+		session, err := c.backend.Restore(ctx, request)
+		var problem *api.Problem
+		if err == nil || !errors.As(err, &problem) || problem.Code != api.CodeCapacity {
+			return session, err
+		}
+		if !waiting {
+			waiting = true
+			c.log.Warn("schedd: execution waits for node disk", "execution_id", request.ID, "disk_mb", request.Limits.EphemeralDiskMB)
+		}
+		if !waitExecutionInterval(ctx, executionDiskRetryInterval) {
+			return nil, errors.Join(err, ctx.Err())
+		}
+	}
+}
+
 // claimTurn lets one idle worker per class poll the queue at a time. Without
 // it every idle worker polls, so the pool's size would multiply the store's
 // idle query rate.

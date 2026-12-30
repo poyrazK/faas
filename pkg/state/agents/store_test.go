@@ -247,6 +247,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227072625576_sandbox_job_trigger_changes.sql",
 		"20261227080357100_sandbox_job_trigger_merge_result.sql",
 		"20261227133409100_sandbox_job_failure_emails.sql",
+		"20261230072853100_sandbox_job_trigger_secrets.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -311,6 +312,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
+		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
+		// ADR-20261225110748: outcome checks.
+		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -364,6 +369,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
 	"20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+	"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
 	// ADR-20261227160000.
 	"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
 	// ADR-20261228090000.

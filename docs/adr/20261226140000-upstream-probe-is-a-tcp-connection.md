@@ -61,6 +61,11 @@ databases, and that turning it on would affect every app on a node:
     existing upstream does not count as a new one.
 11. **The host hash salt is `/var/lib/faas/host_hash_salt`**, created once by
     Ansible and part of the control plane's backed-up state.
+12. **An env change records an upstream only for an account the `data-upstreams`
+    capability is released to** (added 2026-12-29). `data_placement_enabled` is
+    node-wide: without this rule, turning it on to try the capability on one
+    account recorded and probed the database hosts of every paid account, and
+    those accounts could not see or delete the rows.
 
 ## Consequences
 

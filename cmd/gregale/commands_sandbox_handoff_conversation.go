@@ -272,10 +272,7 @@ func sandboxHasClaudeConversation(ctx context.Context, client *Client, session a
 // where Claude Code looks for conversation id. It answers their hash.
 func sendClaudeConversation(ctx context.Context, client *Client, session api.Sandbox, f *os.File, size int64, id, workdir string) (string, error) {
 	staging := path.Join("/workspace", wsync.StagingPrefix+"handoff-"+uuid.NewString())
-	parts := &sandboxHandoffParts{send: func(n int, data []byte) error {
-		_, err := client.WriteSandboxFile(ctx, session.ID, session.Token, path.Join(staging, fmt.Sprintf("part-%05d", n)), data, true)
-		return err
-	}}
+	parts := newSandboxHandoffParts(ctx, client, session, staging)
 	hash := sha256.New()
 	packed := gzip.NewWriter(parts)
 	_, err := io.Copy(io.MultiWriter(hash, packed), io.NewSectionReader(f, 0, size))
@@ -299,6 +296,14 @@ type sandboxHandoffParts struct {
 	send    func(n int, data []byte) error
 	pending []byte
 	sent    int
+}
+
+// newSandboxHandoffParts sends its parts to the directory staging.
+func newSandboxHandoffParts(ctx context.Context, client *Client, session api.Sandbox, staging string) *sandboxHandoffParts {
+	return &sandboxHandoffParts{send: func(n int, data []byte) error {
+		_, err := client.WriteSandboxFile(ctx, session.ID, session.Token, path.Join(staging, fmt.Sprintf("part-%05d", n)), data, true)
+		return err
+	}}
 }
 
 func (p *sandboxHandoffParts) Write(data []byte) (int, error) {

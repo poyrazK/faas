@@ -1,6 +1,11 @@
 # ADR-20261122132055. The apid deployment environment gates this production rollout.
 # The agents platform capability and plan limits still control account access.
 faas_sandbox_persistent: true
+# ADR-20261224185300 (filesystem pause) and ADR-20261227171500 (a session's own
+# paused retention), on since 2026-12-29. Turn both off before a rollback below
+# v0.1.18-rc.425; the ADRs' Rollout sections say why.
+faas_sandbox_filesystem_pause: true
+faas_sandbox_paused_retention: true
 
 # Production ran these from hand drop-ins on bhs-1 since 2026-12-06 (owner):
 # 60-sandbox-web.conf and 60-sandbox-browser.conf. apid's environment drop-in
@@ -124,8 +129,11 @@ faas_sandbox_credentials: true
 # ADR-20261224200000 §7: request rules on credentials, and the npm, model,
 # forward and rules uses. An agentproxyd or vmmd from before them refuses such a session
 # (credential_broker_unsupported), so turn this on only once every node runs
-# the release that carries them and metal has passed.
-faas_sandbox_credential_rules: false
+# the release that carries them and metal has passed. On in production since
+# 2026-12-29: apid, vmmd and agentproxyd on every node run rc.425, whose
+# agentproxyd passed TestMetalAgentEgressGatewayCredentialUses (npm, model,
+# forward) and TestMetalAgentEgressGatewayBrokersCredentials (rules).
+faas_sandbox_credential_rules: true
 # apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
 # secret-group values as session credentials, and the seals behind a Docker
 # session's registry credentials (ADR-20261207161113 §12). On by hand on
@@ -173,6 +181,11 @@ faas_sandbox_job_templates: true
 # hand on bhs-1 since 2026-12-26 (owner OK), checked the same day against a real
 # repository. Runbook section 14.
 faas_sandbox_job_pull_requests: true
+# ADR-20261223224611 amendment 12: triggers with allow_secrets give a saved job's
+# secrets to its runs on named push branches and schedules, never to pull
+# requests. FAAS_SANDBOX_JOB_TRIGGER_SECRETS on apid. Off until checked on
+# production; needs faas_sandbox_job_secrets.
+faas_sandbox_job_trigger_secrets: false
 # ADR-20261027090010 §9: githubd forwards pull_request deliveries to apid
 # (FAAS_GITHUBD_AUTOMATION_EVENTS). Pull request runs of sandbox jobs need it. It
 # also feeds agent automations and Postgres rehearsals, for accounts that have

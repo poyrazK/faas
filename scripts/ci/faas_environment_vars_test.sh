@@ -41,4 +41,9 @@ grep -qx 'am_fleet_name: "operator-fleet"' "$work/operator.yml" || fail "overrod
 count=$(grep -c 'bash scripts/ci/faas_environment_vars.sh "\$work/vars.yml"' "$repo_root/.github/workflows/cd-controlplane.yml")
 [[ "$count" == 2 ]] || fail "cd-controlplane.yml runs the script $count times, want 2"
 
+# So does the certificate renewal, whose control-plane plays read the same
+# group_vars.
+grep -qF 'bash scripts/ci/faas_environment_vars.sh "$control_vars"' "$repo_root/.github/workflows/pki-renew.yml" ||
+  fail "pki-renew.yml does not stage faas_environment"
+
 echo "faas_environment_vars: ok"

@@ -288,7 +288,7 @@ jobs:
 `, "")
 	for _, note := range [][]string{
 		{"Step 2 is left out", "VERSION"}, {"::set-output"}, {"Step 4 is left out", "step v"}, {"Step 5 is left out", "another type"},
-		{"Step 6 is left out", "different types"}, {"Step 8", "left out"}, {"Step 9", "is not converted", "saves the directory"}, {"A pipeline does not pass these on"},
+		{"Step 6 is left out", "different types"}, {"Step 8", "left out"}, {"Step 9", "is not converted", "saves the directory"}, {"As a stage of a pipeline", "not with reuse"},
 	} {
 		if !hasNote(r, note...) {
 			t.Errorf("no note about %v in %q", note, r.Notes)

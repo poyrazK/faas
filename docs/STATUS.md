@@ -12,7 +12,8 @@ historical.
 `gregale run` with source code
 ([ADR-171](adr/171-disposable-one-shot-executions.md)) is a preview capability
 for Hobby, Pro and Scale. `faas_code_runs_enabled` is on for the control plane
-and the compute nodes (#8966). Free is not entitled.
+and the compute nodes (#8966). Free gets plain runs from the first release that
+sets `faas_code_runs_free` (ADR-20261224120000).
 
 - **Live since:** v0.1.18-rc.411/412 on 2026-12-18, cold boot only. Snapshot
   templates came on with rc.414 on 2026-12-19, after the vmmd `openat2` fix
@@ -56,7 +57,7 @@ defaults to true and the `image_runs` platform flag defaults on. Interactive
   `busybox` shell received a pseudo-terminal (`/dev/pts/0`), ran typed
   commands, and passed `exit 3` through as the CLI's exit code.
 - Journeys `TestImageRunsPrivateRegistry` (needs the private-image fixture)
-  and `TestRunsFreePlanRefused` (daily in `free-plan-journeys`) cover
+  and `TestRunsFreePlan` (daily in `free-plan-journeys`) cover
   registry credentials and the Free refusal.
 
 ## Object storage GA on OVH — 2026-11-21 (live: v0.1.18-rc.369, flags on 2026-11-22)

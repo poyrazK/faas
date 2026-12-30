@@ -647,6 +647,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
 	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
 	{"agent offer signup approve", "agents offers signup-approve"},
 	{"agent offer signup hold", "agents offers signup-hold"},
@@ -880,6 +881,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connection approval set", "mcp connections approvals"},
 	{"mcp connection limit get", "mcp connections limits"},
 	{"mcp connection limit set", "mcp connections limits"},
+	{"mcp connection mandate get", "mcp connections plan-mandate"},
+	{"mcp connection mandate set", "mcp connections plan-mandate"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},

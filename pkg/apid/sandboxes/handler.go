@@ -76,6 +76,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobTriggerSecrets lets triggers with allow_secrets give a definition's
+	// secrets to runs on named branches (ADR-20261223224611 amendment 12).
+	JobTriggerSecrets bool
 	// JobSchedulesAllowed reports whether the account may still use sandbox
 	// jobs when a schedule is due. Nil allows every account.
 	JobSchedulesAllowed func(state.Account) bool
@@ -116,10 +119,13 @@ type Handler struct {
 	// TriggerRepository resolves a repository the account can read to GitHub's
 	// spelling, its installation and GitHub's repository ID.
 	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
-	PublishCheckout   func(context.Context, string, string, string, io.Reader) error
-	Store             Store
-	Tokens            *sandboxtoken.Issuer
-	Audit             func(ctx context.Context, action, accountID string, fields map[string]any)
+	// BranchProtection reports whether GitHub protects a branch of an account's
+	// repository, and whether the branch exists.
+	BranchProtection func(ctx context.Context, account string, installation int64, repository, branch string) (protected, found bool, err error)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
@@ -208,6 +214,12 @@ type Handler struct {
 	// BrowserRunsAllowed reports whether the account may still use browser
 	// runs when one of a batch or schedule is due. Nil allows every account.
 	BrowserRunsAllowed func(state.Account) bool
+	// DesktopBatches is FAAS_SANDBOX_DESKTOP_BATCHES: batches and schedules of
+	// one-call desktop runs (ADR-20261215080439 amendment 10). It needs
+	// DesktopRuns.
+	DesktopBatches bool
+	// DesktopRunsAllowed is BrowserRunsAllowed for desktop runs.
+	DesktopRunsAllowed func(state.Account) bool
 	// BrowserRunCaller is ctx for a request by the stored API key keyID of
 	// keyAccountID, or ErrBrowserRunKeyEnded once the key may not start runs.
 	BrowserRunCaller func(ctx context.Context, keyAccountID, keyID string) (context.Context, error)

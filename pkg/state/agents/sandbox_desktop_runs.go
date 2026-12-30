@@ -219,9 +219,14 @@ func desktopRunParams(accountID, sessionID, key string, req api.SandboxDesktopRu
 	if err != nil {
 		return sqlc.InsertSandboxDesktopRunParams{}, fmt.Errorf("encode typed credentials: %w", err)
 	}
-	var schema []byte
+	var schema, inputFiles []byte
 	if len(req.Schema) > 0 {
 		schema = req.Schema
+	}
+	if req.InputFiles != nil {
+		if inputFiles, err = json.Marshal(req.InputFiles); err != nil {
+			return sqlc.InsertSandboxDesktopRunParams{}, fmt.Errorf("encode input files: %w", err)
+		}
 	}
 	return sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
 		IntegrationID: req.IntegrationID, Model: req.Model, Schema: schema, MaxSteps: int32(req.MaxSteps), //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
@@ -229,6 +234,7 @@ func desktopRunParams(accountID, sessionID, key string, req api.SandboxDesktopRu
 		Recipe:         pgtype.Text{String: req.Recipe, Valid: req.Recipe != ""},
 		RecipeRevision: pgtype.Int4{Int32: int32(req.RecipeRevision), Valid: req.Recipe != ""}, //nolint:gosec // one per save
 		Replay:         req.Replay, SkipAnswer: req.SkipAnswer, FilesMode: pgtype.Text{String: req.FilesMode, Valid: req.FilesMode != ""},
+		InputFiles:       inputFiles,
 		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)}, nil //nolint:gosec // a small limit
 }
 
@@ -464,7 +470,10 @@ type ClaimedSandboxDesktopRun struct {
 	SkipAnswer       bool
 	// FilesMode is where the run leaves files (amendment 8), empty for none.
 	FilesMode string
-	ClaimedAt time.Time
+	// InputFiles are the files the run's desktop started with, as its model
+	// is told of them (amendment 9): nil for none, empty for unnamed ones.
+	InputFiles []string
+	ClaimedAt  time.Time
 }
 
 // ClaimSandboxDesktopRun claims the run that has waited longest for the
@@ -483,6 +492,9 @@ func (s *Store) ClaimSandboxDesktopRun(ctx context.Context, stale time.Duration)
 		Replay: row.Replay, ReplayStopStep: int(row.ReplayStopStep), ReplayStopReason: row.ReplayStopReason, SkipAnswer: row.SkipAnswer,
 		FilesMode: row.FilesMode}
 	_ = json.Unmarshal(row.TypedCredentials, &c.TypedCredentials)
+	if len(row.InputFiles) > 0 {
+		_ = json.Unmarshal(row.InputFiles, &c.InputFiles)
+	}
 	return c, true, nil
 }
 

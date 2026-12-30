@@ -11,7 +11,7 @@ func (m *MemStore) orgResourceAccountLocked(org Org) Account {
 	out := m.orgResourcePolicies[org.ID]
 	base := organizationAccount(org)
 	out.ID, out.ResourceOrgID, out.Plan, out.Status = base.ID, base.ResourceOrgID, base.Plan, base.Status
-	out.ResourceOwnershipEnabled = org.ResourceOwnershipEnabled
+	out.ResourceOrgSlug, out.ResourceOwnershipEnabled = base.ResourceOrgSlug, org.ResourceOwnershipEnabled
 	out.AbuseHoldAt = org.AbuseHoldAt
 	out.AbuseHoldReason = org.AbuseHoldReason
 	out.ProviderCustomerID, out.StripeSubscriptionItem, out.CreatedAt = base.ProviderCustomerID, base.StripeSubscriptionItem, base.CreatedAt

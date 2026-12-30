@@ -53,6 +53,7 @@ const (
 	Githubd_WritePostgresMigrationCheck_FullMethodName = "/onebox.faas.githubd.v1.Githubd/WritePostgresMigrationCheck"
 	Githubd_GetCIChangedFiles_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
 	Githubd_GetMergeBase_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/GetMergeBase"
+	Githubd_GetBranchProtection_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/GetBranchProtection"
 	Githubd_GetPullRequestDiff_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetPullRequestDiff"
 	Githubd_GetProtectedBranchEvidence_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
 	Githubd_GetReleaseJob_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetReleaseJob"
@@ -241,6 +242,10 @@ type GithubdClient interface {
 	// GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
 	// Local socket only.
 	GetMergeBase(ctx context.Context, in *GetMergeBaseRequest, opts ...grpc.CallOption) (*GetMergeBaseResponse, error)
+	// GetBranchProtection says whether a branch protection rule or a ruleset
+	// covers a branch (ADR-20261223224611 amendment 12). It does not say what the
+	// rule allows. NOT_FOUND when the branch does not exist. Local socket only.
+	GetBranchProtection(ctx context.Context, in *GetBranchHeadRequest, opts ...grpc.CallOption) (*GetBranchProtectionResponse, error)
 	// GetPullRequestDiff reads a pull request's text and its diff at one commit
 	// for an agent run (ADR-20261027090010 amendment 2). Served on the local
 	// control-plane socket.
@@ -566,6 +571,16 @@ func (c *githubdClient) GetMergeBase(ctx context.Context, in *GetMergeBaseReques
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetMergeBaseResponse)
 	err := c.cc.Invoke(ctx, Githubd_GetMergeBase_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) GetBranchProtection(ctx context.Context, in *GetBranchHeadRequest, opts ...grpc.CallOption) (*GetBranchProtectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBranchProtectionResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetBranchProtection_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -920,6 +935,10 @@ type GithubdServer interface {
 	// GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
 	// Local socket only.
 	GetMergeBase(context.Context, *GetMergeBaseRequest) (*GetMergeBaseResponse, error)
+	// GetBranchProtection says whether a branch protection rule or a ruleset
+	// covers a branch (ADR-20261223224611 amendment 12). It does not say what the
+	// rule allows. NOT_FOUND when the branch does not exist. Local socket only.
+	GetBranchProtection(context.Context, *GetBranchHeadRequest) (*GetBranchProtectionResponse, error)
 	// GetPullRequestDiff reads a pull request's text and its diff at one commit
 	// for an agent run (ADR-20261027090010 amendment 2). Served on the local
 	// control-plane socket.
@@ -1085,6 +1104,9 @@ func (UnimplementedGithubdServer) GetCIChangedFiles(context.Context, *GetCIChang
 }
 func (UnimplementedGithubdServer) GetMergeBase(context.Context, *GetMergeBaseRequest) (*GetMergeBaseResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMergeBase not implemented")
+}
+func (UnimplementedGithubdServer) GetBranchProtection(context.Context, *GetBranchHeadRequest) (*GetBranchProtectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBranchProtection not implemented")
 }
 func (UnimplementedGithubdServer) GetPullRequestDiff(context.Context, *GetPullRequestDiffRequest) (*GetPullRequestDiffResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPullRequestDiff not implemented")
@@ -1525,6 +1547,24 @@ func _Githubd_GetMergeBase_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_GetBranchProtection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBranchHeadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetBranchProtection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetBranchProtection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetBranchProtection(ctx, req.(*GetBranchHeadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_GetPullRequestDiff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetPullRequestDiffRequest)
 	if err := dec(in); err != nil {
@@ -1931,6 +1971,10 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMergeBase",
 			Handler:    _Githubd_GetMergeBase_Handler,
+		},
+		{
+			MethodName: "GetBranchProtection",
+			Handler:    _Githubd_GetBranchProtection_Handler,
 		},
 		{
 			MethodName: "GetPullRequestDiff",
