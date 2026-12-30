@@ -83,8 +83,7 @@ func (n *restartNotices) active(ctx context.Context, nodeID string) bool {
 }
 
 // restartHoldClient is a node's VmmdClient whose stream opens and guest
-// resolver calls wait out a
-// planned restart of that node's vmmd.
+// resolver calls wait out a planned restart of that node's vmmd.
 type restartHoldClient struct {
 	vmmdpb.VmmdClient
 	conn    *grpc.ClientConn

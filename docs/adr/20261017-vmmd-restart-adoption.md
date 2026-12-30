@@ -1418,5 +1418,11 @@ found on production through a code run that named a host.
 Both calls are now held like the forwards (`restartHoldClient`): retried while
 the node's notice is active, with one retry after it. Asking for the owner has
 3 s of its own, apart from the upstream's 2 s, so the hold leaves the lookup its
-full time and both stay within the 5 s a guest's resolver waits. A crash sets no
-notice and fails after one retry.
+full time. A lookup that uses up both takes 5 s, when a guest's resolver asks
+again. A crash sets no notice and fails after one retry.
+
+The successor gives every adopted guest a new network generation
+(ADR-20261104160000), so it refuses the answer of a lookup that began before the
+restart. gatewayd-internal then asks for the owner once more and grants to the
+new generation if the same instance and app still hold the address. Any other
+owner stays refused, and vmmd checks its egress policy again on that grant.

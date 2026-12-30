@@ -35,8 +35,8 @@ const (
 	serviceDiscoveryTimeout = 2 * time.Second
 	// dnsOwnerCaptureTimeout bounds asking vmmd who owns a query. It is separate
 	// from the upstream's budget and longer than a planned vmmd restart
-	// (1.5 s on production), which the call waits out. Together they stay
-	// within the 5 s a guest's resolver waits.
+	// (1.5 s on production), which the call waits out. A lookup that uses up
+	// both budgets takes 5 s, when a guest's resolver asks again.
 	dnsOwnerCaptureTimeout = 3 * time.Second
 )
 
