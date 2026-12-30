@@ -161,9 +161,10 @@
       Environment=FAAS_S3_GATEWAY_ROLE=compute-only
 
 # Release activation restarts gatewayd-internal on every compute release. The
-# gateway follows it both ways, as the app edge does: PartOf= carries stop and
-# restart, and Wants= on gatewayd-internal carries start, so the gateway
-# always runs the active release's binary.
+# gateway follows it both ways: PartOf= carries stop and restart, and Wants=
+# on gatewayd-internal carries start, so the gateway always runs the active
+# release's binary. (The app edge has no such tie: it owns the node's public
+# ports and is handed over instead, ADR-1343 amendment 2026-12-29.)
 - name: s3_gateway_compute_service — tie the gateway to gatewayd-internal
   notify: restart faas-s3-gatewayd-compute
   ansible.builtin.copy:

@@ -2,6 +2,8 @@ package outbound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -192,9 +194,9 @@ func lastToolCalls(items []json.RawMessage, limit int) []loopCall {
 		}
 		for j := len(part.calls) - 1; j >= 0; j-- {
 			c := part.calls[j]
-			if c.id != "" {
-				c.result = results[c.id]
-			} else if len(unnamed) > 0 {
+			if r, ok := results[c.id]; ok && c.id != "" {
+				c.result = r
+			} else if c.id == "" && c.result == "" && len(unnamed) > 0 {
 				c.result, unnamed = unnamed[0], unnamed[1:]
 			}
 			calls = append(calls, c)
@@ -239,6 +241,7 @@ type loopBlock struct {
 	FunctionResponse *struct {
 		ID       string          `json:"id"`
 		Response json.RawMessage `json:"response"`
+		Parts    json.RawMessage `json:"parts"`
 	} `json:"functionResponse"`
 }
 
@@ -288,6 +291,7 @@ func readLoopItem(raw json.RawMessage) loopItem {
 		return out
 	case strings.HasSuffix(item.Type, "_call"):
 		name, args := item.Name, item.Arguments
+		rest, itemResult := builtInCall(raw)
 		if name == "" {
 			name = strings.TrimSuffix(item.Type, "_call") // a built-in tool, such as local_shell
 		}
@@ -296,7 +300,13 @@ func readLoopItem(raw json.RawMessage) loopItem {
 				args = other
 			}
 		}
+		if len(args) == 0 {
+			args = rest
+		}
 		call(item.CallID, name, args)
+		if len(out.calls) == 1 {
+			out.calls[0].result = itemResult
+		}
 		return out
 	}
 	for _, c := range item.ToolCalls {
@@ -325,6 +335,9 @@ func readLoopItem(raw json.RawMessage) loopItem {
 				result(b.ToolResult.ID, b.ToolResult.Content)
 			case b.FunctionResponse != nil:
 				result(b.FunctionResponse.ID, b.FunctionResponse.Response)
+				if len(b.FunctionResponse.Parts) > 0 {
+					out.results[len(out.results)-1].result += resultText(b.FunctionResponse.Parts)
+				}
 			}
 		}
 	}
@@ -356,10 +369,49 @@ func canonicalArguments(raw json.RawMessage) string {
 	return string(out)
 }
 
-// resultText is a result's text, or its JSON when it has none.
-func resultText(raw json.RawMessage) string {
-	if text := messageText(raw); text != "" {
-		return text
+// builtInCall reads a Responses item of a tool that OpenAI runs itself. Each
+// such tool names its arguments in its own way and may carry its result, so
+// everything else that the item says is the arguments.
+func builtInCall(raw json.RawMessage) (args json.RawMessage, result string) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, ""
 	}
-	return string(raw)
+	for _, name := range []string{"output", "outputs", "result", "results", "error"} {
+		if v := fields[name]; len(v) > 0 && string(v) != "null" {
+			result += resultText(v)
+		}
+		delete(fields, name)
+	}
+	for _, name := range []string{"id", "call_id", "status", "type"} {
+		delete(fields, name)
+	}
+	args, _ = json.Marshal(fields)
+	return args, result
+}
+
+// resultText is a result's text, or its JSON when it has none. A part that is
+// not text, such as a screenshot, stands as its hash: it is long, and a run
+// that sees another image makes progress.
+func resultText(raw json.RawMessage) string {
+	var parts []map[string]json.RawMessage
+	if json.Unmarshal(raw, &parts) != nil {
+		if text := messageText(raw); text != "" {
+			return text
+		}
+		return string(raw)
+	}
+	var out strings.Builder
+	for _, part := range parts {
+		var text string
+		if json.Unmarshal(part["text"], &text) == nil {
+			out.WriteString(text)
+			continue
+		}
+		delete(part, "cache_control") // a harness moves it to its last message
+		encoded, _ := json.Marshal(part)
+		sum := sha256.Sum256(encoded)
+		out.WriteString("\x00" + hex.EncodeToString(sum[:]))
+	}
+	return out.String()
 }

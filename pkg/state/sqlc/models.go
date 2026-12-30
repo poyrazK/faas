@@ -1848,6 +1848,14 @@ type AgentPauseNotification struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentPlanMandate struct {
+	KeyID     pgtype.UUID
+	MaxPlan   string
+	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	CreatedBy pgtype.UUID
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1964,6 +1972,7 @@ type AgentPublicPage struct {
 	SignupsPerDay int32
 	AuthApp       pgtype.Text
 	UpdatedAt     pgtype.Timestamptz
+	ShowRatings   bool
 }
 
 type AgentQueueCall struct {
