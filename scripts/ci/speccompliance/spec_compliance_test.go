@@ -748,6 +748,9 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"GET /v1/sandboxes/{id}/egress/suggestion":                            true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/traffic":                                      true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/traffic/refusals":                             true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -816,6 +819,7 @@ var routeExclude = map[string]bool{
 	"PUT /v1/market/listings/{name}":                                      true, // ADR-20261224104108, internal capability service-marketplace
 	"DELETE /v1/market/listings/{name}":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/earnings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/profit":                                               true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/market/calls/{id}/refund":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services/{publisher}/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services":                                             true, // ADR-20261224104108, internal capability service-marketplace

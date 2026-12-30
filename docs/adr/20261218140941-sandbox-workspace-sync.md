@@ -641,6 +641,32 @@ file.
 - The CLI and MCP tools keep running the transfer themselves: the CLI has
   larger limits, and both work with gateways from before this route.
 
+### Commits, both ways (amendment 21, owner 2026-12-30)
+
+A handoff brings the sandbox's commits back and works for repositories the
+sandbox cannot fetch (ADR-20261227143703 amendments 3 and 4). `--commits` on
+`session sync` and `sandbox dev` does the same.
+
+- **Off by default.** It sends a commit from this computer and makes a branch
+  in the local repository, which nobody who runs a sync today asked for.
+- **When.** After the files of every whole sync, so a watch brings a commit
+  with the next change; `sandbox dev` also at its end, and with a program once,
+  after it. A commit that changes no file raises no event and waits for the
+  next sync. Commits that fail to come make the command fail; the files stay.
+- **Taking them over.** The HEAD move used to refuse any HEAD but the one the
+  last sync left, so after `git reset gregale/<id>` the sandbox never followed
+  again. It now also moves on from a HEAD that is part of the local history,
+  which drops nothing. A sandbox branch with commits of its own is not moved.
+- **An agent's index and branch.** The move ran after every sync and reset the
+  index even with nothing to move, which unstaged what an agent had just added
+  and put it back on the local branch. It now does nothing when HEAD is at the
+  local commit already. Both changes apply without `--commits` too.
+- **Closing.** `sandbox dev` leaves its session running when commits stay
+  there (another branch, no shared history).
+- `--commits` does not go with `--only`, `--diff`, `--dry-run`,
+  `--show-conflicts`, `--direction push` or `--git=false`. Not in the MCP tool
+  or the SDKs.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

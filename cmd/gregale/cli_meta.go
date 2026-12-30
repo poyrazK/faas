@@ -471,7 +471,7 @@ func projectsCLICompletionPositions() []cliCompletionPosition {
 	for _, path := range []string{
 		"environments list", "environments create", "environments preflight",
 		"environments diff", "environments preview", "environments writer-evidence", "environments promote",
-		"environments status", "environments rollback", "environments abort", "environments recover",
+		"environments status", "environments resume", "environments rollback", "environments abort", "environments recover",
 	} {
 		project(path)
 	}
@@ -1690,6 +1690,9 @@ var cliCommands = []cliCommand{
 			{Name: "unpublish", Short: "Stop new calls to your service", Positionals: []string{"<service>"}},
 			{Name: "listings", Short: "List the services you sell"},
 			{Name: "earnings", Short: "Show a month's earnings, net of refunds", Flags: []cliFlag{
+				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
+			}},
+			{Name: "profit", Short: "Show what each service earned and cost in a month", Flags: []cliFlag{
 				{Name: "month", Short: "UTC month (default: this one)", Value: "YYYY-MM"},
 			}},
 			{Name: "refund", Short: "Return the whole price of a call to your service", Positionals: []string{"<call-id>"}, Flags: []cliFlag{
@@ -6617,6 +6620,7 @@ var cliCommands = []cliCommand{
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
+				{Name: "report-only", Short: "do not enforce --allow and --deny: the traffic log marks what they would have refused; the account's policy stays enforced", Bool: true},
 				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
@@ -6627,7 +6631,16 @@ var cliCommands = []cliCommand{
 				{Name: "credentials-file", Short: "credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin", Value: "FILE"},
 				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
 			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
-				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --clear-credentials"}},
+				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --allow github.com --report-only", "gregale sandbox session network update $SANDBOX_ID --clear-credentials"}},
+			{Name: "network-suggestion", Short: "Suggest allow rules that cover what a session reached", Positionals: []string{"<id>"},
+				Notes:    []string{"The hosts are the names the session's own code gave, so read the list before you use it. It is never applied for you."},
+				Examples: []string{"gregale sandbox session network suggest $SANDBOX_ID"}},
+			{Name: "traffic", Short: "List what a session connected to by minute, or each connection it was refused", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "refusals", Short: "list each refused connection and lookup with its reason", Bool: true},
+				{Name: "limit", Short: "the most entries in the page", Value: "N"},
+				{Name: "cursor", Short: "the page after this cursor", Value: "CURSOR"},
+			}, Notes: []string{"Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan's days."},
+				Examples: []string{"gregale sandbox session traffic list $SANDBOX_ID", "gregale sandbox session traffic list $SANDBOX_ID --refusals"}},
 			{Name: "watch", Short: "Print a desktop session's live view link to watch or take over", Positionals: []string{"<id>"},
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
@@ -6642,6 +6655,7 @@ var cliCommands = []cliCommand{
 					{Name: "diff", Short: "review: print what the sandbox would change here, as a diff, without changing anything", Bool: true},
 					{Name: "only", Short: "sync only this file or directory (repeatable); every other change stays on its side for a later sync. With the VERSION that --diff --json reports, the sync stops if the sandbox changed the file since", Value: "[VERSION=]PATH"},
 					{Name: "git", Short: "let the sandbox fetch a repository's commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree)", Bool: true},
+					{Name: "commits", Short: "bring commits made in the sandbox to a branch here, gregale/<id>, and send your last commit, without older history, when the sandbox cannot fetch origin (a private repository)", Bool: true},
 					{Name: "merge", Short: "merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict)", Bool: true},
 					{Name: "show-conflicts", Short: "print the conflicting lines of each path both sides changed, without changing anything", Bool: true},
 					{Name: "resolved", Short: "the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict", Value: "VERSION=PATH"},
@@ -6649,7 +6663,7 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Short: "with a program: stop it after this long, up to 1h (default: the plan's longest)", Value: "DURATION"},
 				},
 				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
-				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test"}},
+				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test", "gregale sandbox session sync $SANDBOX_ID . --commits"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
 					{Name: "from", Short: "restore the files this sync replaced or deleted: an ID from the list, or latest", Value: "ID"},
@@ -7046,6 +7060,7 @@ var cliCommands = []cliCommand{
 			{Name: "port", Short: "forward this local port to the same port in the sandbox (repeatable)", Value: "N"},
 			{Name: "on-conflict", Short: "what a path changed on both sides does: fail (default), local, remote or keep-both", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
 			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
+			{Name: "commits", Short: "bring commits made in the sandbox to a branch here, gregale/<id>, and send your last commit, without older history, when the sandbox cannot fetch origin (a private repository)", Bool: true},
 			{Name: "keep", Short: "leave the session this command starts running", Bool: true},
 			{Name: "sync-only", Short: "run no program, not even the one gregale.yaml names", Bool: true},
 		},
@@ -12012,8 +12027,12 @@ var cliCommands = []cliCommand{
 					{Name: "wait", Short: "wait for the promotion to reach a terminal status"},
 					{Name: "progress", Short: "print promotion transitions while waiting (human output only)"},
 					{Name: "timeout", Short: "maximum wait for promotion completion (seconds, or a duration such as 10m)", Value: "SECONDS|DURATION"},
+					{Name: "approval-timeout", Short: "with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h)", Value: "SECONDS|DURATION"},
 				}},
 				{Name: "status", Short: "Inspect a promotion"},
+				{Name: "resume", Short: "Finish a promotion that stopped part way", Positionals: []string{"<project>", "<promotion-id>"}, Notes: []string{"The releases and configuration it started with must be unchanged; otherwise roll it back and promote again."}, Examples: []string{"gregale environment resume shop PROMOTION_ID --to production"}, Flags: []cliFlag{
+					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
+				}},
 				{Name: "rollback", Short: "Roll back a promotion", Positionals: []string{"<project>", "<promotion-id>"}, Flags: []cliFlag{
 					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
 					{Name: "yes", Short: "confirm the rollback", Bool: true},

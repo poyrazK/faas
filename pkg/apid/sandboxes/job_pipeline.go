@@ -208,7 +208,15 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		if err != nil {
 			return pending, err
 		}
-		candidate, err := h.planPipeline(r, acct, store, stage.AppID, spec, source) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
+		refuseSecrets, err := h.pipelineSecretsRefused(ctx, stage.AccountID, spec.Name, source)
+		if err != nil {
+			return pending, err
+		}
+		planning := r
+		if refuseSecrets == "" {
+			planning = r.WithContext(allowTriggerSecrets(ctx))
+		}
+		candidate, err := h.planPipeline(planning, acct, store, stage.AppID, spec, source, refuseSecrets) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
 		if err != nil {
 			if ctx.Err() != nil {
 				return pending, ctx.Err()
@@ -216,8 +224,8 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 			if errors.Is(err, agentstore.ErrSandboxPipelineBudget) {
 				return failedStage("sandbox_pipeline_budget_exceeded"), nil
 			}
-			if api.AsProblem(err) != nil {
-				return failedStage("sandbox_preflight_failed"), nil //nolint:nilerr // A customer preflight problem fails the stage; it is not a worker error.
+			if prob := api.AsProblem(err); prob != nil {
+				return failedStage(stageProblemCode(prob, "sandbox_preflight_failed")), nil //nolint:nilerr // A customer preflight problem fails the stage; it is not a worker error.
 			}
 			return pending, err
 		}
@@ -265,6 +273,16 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	binding := def.Spec.Workflow
 	if def.SandboxJobDefinitionRef != locked.Definition || binding == nil || binding.AppID != stage.AppID || def.Spec.ValidateDefinition() != nil {
 		return failedStage("sandbox_definition_unavailable"), nil //nolint:nilerr // An invalid stored definition fails the stage.
+	}
+	if len(def.Spec.Secrets) > 0 {
+		code, err := h.checkStageSecrets(ctx, store, stage, spec.Name, locked)
+		if err != nil {
+			return pending, err
+		}
+		if code != "" {
+			return failedStage(code), nil
+		}
+		r = r.WithContext(allowTriggerSecrets(ctx))
 	}
 	source := binding.Source()
 	if binding.Repository != "" {
@@ -375,5 +393,5 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	if errors.Is(err, agentstore.ErrSandboxPipelineBudget) {
 		return failedStage("sandbox_pipeline_budget_exceeded"), nil
 	}
-	return failedStage("sandbox_admission_failed"), nil
+	return failedStage(stageProblemCode(api.AsProblem(err), "sandbox_admission_failed")), nil
 }

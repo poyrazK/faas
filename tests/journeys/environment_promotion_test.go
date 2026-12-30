@@ -232,6 +232,14 @@ func TestEnvironmentPromotion(t *testing.T) {
 			}
 			expect(t, production, "v1", "production")
 		})
+		s.check("api_key_asks_a_person_to_approve", func(t *testing.T) {
+			res := tg.run(t, 3*time.Minute, "--wait-for-approval", "environment", "promote", project,
+				"--from", "staging", "--to", "production", "--yes", "--wait", "--approval-timeout", "1m")
+			if stderr := string(res.stderr); res.exit == 0 || !strings.Contains(stderr, "https://") || !strings.Contains(stderr, "nobody approved") {
+				t.Fatalf("a review nobody answered: exit %d, %s; want its link, then a refusal", res.exit, tg.redact(tail(stderr, 1500)))
+			}
+			expect(t, production, "v1", "production")
+		})
 		s.step("copy_production_to_live", func(t *testing.T) {
 			tg.ok(t, 2*time.Minute, "environment", "create", project, target, "--from", "production")
 			tg.ok(t, time.Minute, "environment", "env", "set", project, target, "JOURNEY_SETTING="+target, "--plain")

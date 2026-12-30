@@ -51,8 +51,12 @@ func TestServiceDiscoveryDNSCapturesOwnerBeforeUpstream(t *testing.T) {
 				}
 				return func(finishCtx context.Context, finishRemote, finishName string, addrs []netip.Addr, _ time.Duration) error {
 					granted.Add(1)
-					if finishCtx != ctx || original != "original-owner" || finishRemote != remote || finishName != name || len(addrs) != 1 {
-						t.Error("completed answer changed its original owner or context")
+					// The capture has a budget of its own, so the grant's is separate.
+					if _, bounded := finishCtx.Deadline(); !bounded || finishCtx.Err() != nil {
+						t.Error("the grant has no live deadline")
+					}
+					if original != "original-owner" || finishRemote != remote || finishName != name || len(addrs) != 1 {
+						t.Error("completed answer changed its original owner")
 					}
 					return nil
 				}, false, nil
