@@ -934,3 +934,65 @@ type AgentContextCanary struct {
 	Live            *AgentContextCanaryArm `json:"live,omitempty"`
 	Candidate       *AgentContextCanaryArm `json:"candidate,omitempty"`
 }
+
+// Findings of a usage report's file (amendment 14).
+const (
+	// AgentContextUsageUnused: no run read the file or got it injected.
+	AgentContextUsageUnused = "unused"
+	// AgentContextUsagePin: most runs read the file themselves.
+	AgentContextUsagePin = "pin"
+	// AgentContextUsageLarge: a large file sent with every injected call.
+	AgentContextUsageLarge = "large"
+)
+
+// AgentContextUsage answers GET /v1/agent-context-packages/{name}/usage: how
+// the runs of one version used its files.
+type AgentContextUsage struct {
+	Package string    `json:"package"`
+	Version int       `json:"version"`
+	Since   time.Time `json:"since"`
+	Runs    int64     `json:"runs"`
+	// RunsTruncated says that the report reached its run limit: older runs
+	// in the window may be missing.
+	RunsTruncated   bool  `json:"runs_truncated,omitempty"`
+	RunsWithOutcome int64 `json:"runs_with_outcome"`
+	Successes       int64 `json:"successes"`
+	// SuccessRate is 0 to 1, absent without a run that posted an outcome.
+	SuccessRate    *float64                `json:"success_rate,omitempty"`
+	Tokens         int64                   `json:"tokens"`
+	CostMillicents int64                   `json:"cost_millicents"`
+	Files          []AgentContextFileUsage `json:"files"`
+	// Unanswered are the open needs of these runs, most asked first.
+	Unanswered []AgentContextUsageNeed `json:"unanswered"`
+}
+
+// AgentContextFileUsage is one file of a usage report.
+type AgentContextFileUsage struct {
+	Package string `json:"package"`
+	Version int    `json:"version"`
+	Path    string `json:"path"`
+	Tokens  int    `json:"tokens"`
+	Pinned  bool   `json:"pinned"`
+	// Runs is how many runs had the file in their context.
+	Runs          int64 `json:"runs"`
+	RunsInjected  int64 `json:"runs_injected"`
+	CallsInjected int64 `json:"calls_injected"`
+	// TokensSent is Tokens times CallsInjected, cached or not.
+	TokensSent int64 `json:"tokens_sent"`
+	RunsRead   int64 `json:"runs_read"`
+	// SuccessRateUsed and SuccessRateUnused compare the runs that read the
+	// file or got it injected with the runs that did not. Each is absent
+	// without a run that posted an outcome.
+	SuccessRateUsed   *float64   `json:"success_rate_used,omitempty"`
+	SuccessRateUnused *float64   `json:"success_rate_unused,omitempty"`
+	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
+	// Finding is unused, pin or large, or empty.
+	Finding string `json:"finding,omitempty"`
+}
+
+// AgentContextUsageNeed is a topic agents asked about and nobody answered.
+type AgentContextUsageNeed struct {
+	Topic string `json:"topic"`
+	Count int64  `json:"count"`
+	Runs  int64  `json:"runs"`
+}

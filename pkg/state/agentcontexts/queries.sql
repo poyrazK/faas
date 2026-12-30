@@ -1159,3 +1159,64 @@ DELETE FROM agent_context_embeddings e USING (
   WHERE used_at < CASE kind WHEN 'query' THEN @query_cutoff::timestamptz ELSE @file_cutoff::timestamptz END
   ORDER BY used_at LIMIT @batch FOR UPDATE SKIP LOCKED) old
 WHERE e.integration_id = old.integration_id AND e.model = old.model AND e.kind = old.kind AND e.sha256 = old.sha256;
+
+-- name: UsageRuns :many
+-- The newest runs of one root version, grouped by the resolution they pinned:
+-- a version has several once a dependency it follows moved.
+WITH picked AS MATERIALIZED (
+  SELECT r.id, r.resolution_id, r.input_tokens + r.output_tokens AS tokens, r.cost_millicents
+  FROM agent_context_resolutions res JOIN agent_context_runs r ON r.resolution_id = res.id
+  WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
+    AND r.created_at >= @since::timestamptz
+  ORDER BY r.created_at DESC, r.id DESC LIMIT @lim)
+SELECT res.id AS resolution_id, res.body, count(*)::bigint AS runs, count(o.run_id)::bigint AS runs_with_outcome,
+  (count(o.run_id) FILTER (WHERE o.result = 'success'))::bigint AS successes,
+  coalesce(sum(p.tokens), 0)::bigint AS tokens, coalesce(sum(p.cost_millicents), 0)::bigint AS cost_millicents
+FROM picked p
+JOIN agent_context_resolutions res ON res.id = p.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = p.id
+GROUP BY res.id;
+
+-- name: UsageFiles :many
+-- What the runs UsageRuns counts read and got injected, by pinned resolution
+-- and file. An inject event names a resolution: it sent every pinned file.
+WITH picked AS MATERIALIZED (
+  SELECT r.id, r.resolution_id
+  FROM agent_context_resolutions res JOIN agent_context_runs r ON r.resolution_id = res.id
+  WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
+    AND r.created_at >= @since::timestamptz
+  ORDER BY r.created_at DESC, r.id DESC LIMIT @lim),
+events AS MATERIALIZED (
+  SELECT e.run_id, e.kind, e.resolution_id, e.package, e.version, e.path, count(*) AS n, max(e.created_at) AS last_at
+  FROM picked p JOIN agent_context_run_events e ON e.run_id = p.id
+  WHERE e.kind IN ('read', 'inject')
+  GROUP BY e.run_id, e.kind, e.resolution_id, e.package, e.version, e.path),
+used AS (
+  SELECT e.run_id, e.package, e.version, e.path, 0::bigint AS injected, e.n AS reads, e.last_at
+  FROM events e WHERE e.kind = 'read'
+  UNION ALL
+  SELECT e.run_id, (f.value->>'package')::text, (f.value->>'version')::integer, (f.value->>'path')::text, e.n, 0::bigint, e.last_at
+  FROM events e
+  JOIN agent_context_resolutions res ON res.id = e.resolution_id
+  CROSS JOIN LATERAL jsonb_array_elements(res.body->'files') f
+  WHERE e.kind = 'inject' AND (f.value->>'pinned')::boolean),
+per_run AS (
+  SELECT run_id, package, version, path, sum(injected) AS injected, sum(reads) AS reads, max(last_at) AS last_at
+  FROM used GROUP BY run_id, package, version, path)
+SELECT p.resolution_id::uuid AS resolution_id, u.package::text AS package, u.version::integer AS version, u.path::text AS path,
+  count(*)::bigint AS runs, count(o.run_id)::bigint AS runs_with_outcome,
+  (count(o.run_id) FILTER (WHERE o.result = 'success'))::bigint AS successes,
+  (count(*) FILTER (WHERE u.injected > 0))::bigint AS runs_injected, sum(u.injected)::bigint AS calls_injected,
+  (count(*) FILTER (WHERE u.reads > 0))::bigint AS runs_read, max(u.last_at)::timestamptz AS last_at
+FROM per_run u
+JOIN picked p ON p.id = u.run_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = u.run_id
+GROUP BY p.resolution_id, u.package, u.version, u.path;
+
+-- name: UsageNeeds :many
+-- The open needs of a root version's runs, by topic.
+SELECT n.topic_key, max(n.topic)::text AS topic, count(*)::bigint AS needs, count(DISTINCT n.run_key)::bigint AS runs
+FROM agent_context_needs n JOIN agent_context_resolutions res ON res.id = n.resolution_id
+WHERE n.account_id = @account_id AND n.status = 'open' AND n.created_at >= @since::timestamptz
+  AND res.root_package_id = @package_id AND res.root_version = @version
+GROUP BY n.topic_key ORDER BY count(*) DESC, n.topic_key LIMIT @lim;

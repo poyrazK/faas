@@ -249,6 +249,29 @@ recorded when the run ends: a run that succeeded is a `success`, a cancelled
 one is `abandoned`, and any other end is a `failure`. An outcome you record
 yourself wins.
 
+## See which files help
+
+```sh
+gregale agent package usage shop
+gregale agent package usage shop --version 3 --days 7
+```
+
+For each file of the version you see how many runs had it, how many got it
+injected or read it, the tokens it added to calls, and how often runs
+succeeded with it and without it. Below that are the topics your agents asked
+about and nobody answered. After 20 runs the report also points out:
+
+- files that no run used. Remove them, or give them a title that says when
+  they matter;
+- files that most runs read themselves. Pin them to save the extra step;
+- large files that are sent with every call. Shorten them, or move the
+  details to a file that is not pinned.
+
+Success rates count only runs that reported an outcome. A lower rate with a
+file does not prove that the file is bad: agents may open it only for hard
+tasks. Files read from a `/context` drive are not counted, so they can show as
+unused.
+
 ## Improve it
 
 ```sh

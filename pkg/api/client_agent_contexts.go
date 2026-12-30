@@ -383,3 +383,21 @@ func (c *Client) GetAgentContextSemanticSearch(ctx context.Context, name string)
 func (c *Client) DeleteAgentContextSemanticSearch(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, agentContextPath(name, "semantic-search"), nil, nil)
 }
+
+// GetAgentContextUsage reports how the runs of a package version used its
+// files. Version 0 is the live one; days 0 is as long as runs are kept.
+func (c *Client) GetAgentContextUsage(ctx context.Context, name string, version, days int) (AgentContextUsage, error) {
+	q := url.Values{}
+	if version > 0 {
+		q.Set("version", strconv.Itoa(version))
+	}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	path := agentContextPath(name, "usage")
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AgentContextUsage
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
