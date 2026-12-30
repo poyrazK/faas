@@ -311,7 +311,7 @@ func (c Contract) Validate() error {
 		case check.MCP != nil:
 			err = check.MCP.validate()
 		case check.SQL != nil:
-			err = check.SQL.validate()
+			err = check.SQL.Validate()
 		}
 		if err != nil {
 			return invalidf("check %q: %v", check.Name, err)
@@ -478,7 +478,8 @@ func (m MCPCheck) validate() error {
 
 var databaseNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-func (s SQLCheck) validate() error {
+// Validate checks the database name, the statement and what it must return.
+func (s SQLCheck) Validate() error {
 	if !databaseNamePattern.MatchString(s.Database) {
 		return errors.New("database must name a managed Postgres database of the account")
 	}
