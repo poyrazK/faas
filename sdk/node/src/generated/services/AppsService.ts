@@ -8018,7 +8018,7 @@ export class AppsService {
   }
   /**
    * CORS preflight for browser errors.
-   * Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser key's allowed origins.
+   * Allows POST with Authorization and Content-Type from any origin; the POST then refuses pages outside the key's allowed origins.
    * @returns void
    * @throws ApiError
    */

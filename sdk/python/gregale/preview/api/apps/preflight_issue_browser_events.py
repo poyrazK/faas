@@ -43,8 +43,8 @@ def sync_detailed(
 ) -> Response[Any]:
     """CORS preflight for browser errors.
 
-     Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser
-    key's allowed origins.
+     Allows POST with Authorization and Content-Type from any origin; the POST then refuses pages outside
+    the key's allowed origins.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -69,8 +69,8 @@ async def asyncio_detailed(
 ) -> Response[Any]:
     """CORS preflight for browser errors.
 
-     Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser
-    key's allowed origins.
+     Allows POST with Authorization and Content-Type from any origin; the POST then refuses pages outside
+    the key's allowed origins.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

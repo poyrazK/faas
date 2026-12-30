@@ -108,6 +108,13 @@ func TestIssueBrowserErrors(t *testing.T) {
 		t.Fatal("browser evidence is not recognized")
 	}
 
+	// An account the capability is not released to cannot use a key it has.
+	if err := (*e.S()).InstallCapabilityGate(); err != nil {
+		t.Fatal(err)
+	}
+	send(http.StatusForbidden, site, browserError("not released"))
+	(*e.S()).WithCapabilityGate(nil)
+
 	keys := apidserver.IssueDecode[api.ListIssueBrowserKeysResponse](t, e.Do(t, "GET", base+"/issue-browser-keys", nil, nil), http.StatusOK)
 	if len(keys.Items) != 1 || keys.Items[0].Key != key.Key || keys.Items[0].LastUsedAt == nil {
 		t.Fatalf("keys = %+v", keys.Items)
@@ -211,21 +218,18 @@ func TestIssueBrowserEventsUseHalfTheLimits(t *testing.T) {
 	}
 }
 
-// Without its own capability the routes answer like unregistered ones, to a
-// page that holds no account token too.
+// Without the capability the key routes answer like unregistered ones. A page
+// has no account to decide by before its key is read, so ingest is hidden only
+// by the kill switch and TestIssueBrowserErrors covers its refusal.
 func TestIssueBrowserErrorsNeedTheirCapability(t *testing.T) {
 	e := entityAPISetup(t)
 	if err := e.s.InstallCapabilityGate(); err != nil {
 		t.Fatal(err)
 	}
 	const keys = "/v1/apps/shop/issue-browser-keys"
-	for _, route := range [][2]string{{http.MethodGet, keys}, {http.MethodPost, keys}, {http.MethodDelete, keys + "/" + uuid.NewString()}, {http.MethodPost, browserIngestPath}} {
+	for _, route := range [][2]string{{http.MethodGet, keys}, {http.MethodPost, keys}, {http.MethodDelete, keys + "/" + uuid.NewString()}} {
 		assertUnregisteredRoute(t, e.do(t, route[0], route[1], nil, nil))
 	}
-	allow := true
-	e.s.SeedPlatformFlag(capabilityFlag(t, issuebrowser.Capability), platformflags.Definition{Enabled: true,
-		Rules: []platformflags.Rule{{ID: "browser-test", Accounts: []string{e.acct.ID}, Value: &allow}}})
-	if res := e.do(t, http.MethodPost, browserIngestPath, nil, nil); res.Code == http.StatusNotFound {
-		t.Fatalf("released ingest = %d %s", res.Code, res.Body)
-	}
+	e.s.SeedPlatformFlag(capabilityFlag(t, issuebrowser.Capability), platformflags.Definition{Enabled: false})
+	assertUnregisteredRoute(t, e.do(t, http.MethodPost, browserIngestPath, nil, nil))
 }
