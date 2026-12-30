@@ -75,6 +75,7 @@ type Metrics struct {
 	sessionsBehind prometheus.Gauge
 	// ADR-20261218142233 §8: how checkpoint starts found their capture.
 	checkpointStarts *prometheus.CounterVec
+	captureCopies    *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -297,6 +298,13 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, checkpointStartDiskOnly, forkCold} {
 		m.checkpointStarts.WithLabelValues(o)
 	}
+	m.captureCopies = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_capture_copies_total",
+		Help: "Nodes asked to copy a new tool version's capture ahead of its calls, by outcome: copied, held (it had the capture already) or failed (calls there read the shared store) (ADR-20261218142233 §8).",
+	}, []string{"outcome"})
+	for _, o := range []string{captureCopied, captureHeld, captureCopyFailed} {
+		m.captureCopies.WithLabelValues(o)
+	}
 	m.resumeRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_resume_refusals_total",
 		Help: "Sandbox resumes agentd refused at the claim, leaving the session paused with the refusal as its outcome, by code (ADR-20261209094558 amendment 1). apid's refusals at the request are not counted here; sandbox_sessions_volume_behind counts the sessions waiting.",
@@ -315,7 +323,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.restarts, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit, m.handovers,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.volumeChunks, m.volumeCollections, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
+		m.forkSeconds, m.forks, m.volumeChunks, m.volumeCollections, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts, m.captureCopies} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -572,6 +580,14 @@ func (m *Metrics) checkpointStarted(outcome string) {
 		return
 	}
 	m.checkpointStarts.WithLabelValues(outcome).Inc()
+}
+
+// captureCopy counts n nodes' answers to a capture copy.
+func (m *Metrics) captureCopy(outcome string, n int) {
+	if m == nil || n <= 0 {
+		return
+	}
+	m.captureCopies.WithLabelValues(outcome).Add(float64(n))
 }
 
 // forkOutcome counts n fork starts with outcome.

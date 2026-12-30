@@ -63,6 +63,7 @@ const (
 	Vmmd_RunSandbox_FullMethodName                              = "/onebox.faas.vmmd.v1.Vmmd/RunSandbox"
 	Vmmd_DeleteSandboxVolume_FullMethodName                     = "/onebox.faas.vmmd.v1.Vmmd/DeleteSandboxVolume"
 	Vmmd_WriteSandboxVolumeFiles_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/WriteSandboxVolumeFiles"
+	Vmmd_CopySandboxCapture_FullMethodName                      = "/onebox.faas.vmmd.v1.Vmmd/CopySandboxCapture"
 	Vmmd_PersistSandboxWorkspace_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/PersistSandboxWorkspace"
 	Vmmd_SaveSandboxBrowserProfile_FullMethodName               = "/onebox.faas.vmmd.v1.Vmmd/SaveSandboxBrowserProfile"
 	Vmmd_SandboxStats_FullMethodName                            = "/onebox.faas.vmmd.v1.Vmmd/SandboxStats"
@@ -292,6 +293,10 @@ type VmmdClient interface {
 	// stored version and stores the result as a new one (ADR-20261228053000
 	// §3). It works on a copy of its own: no session's volume changes.
 	WriteSandboxVolumeFiles(ctx context.Context, in *WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*WriteSandboxVolumeFilesResponse, error)
+	// CopySandboxCapture fetches a session capture from the shared store into
+	// this node's cache, starting no VM, so a later start from it reads local
+	// files (ADR-20261218142233 §8). It waits while the node copies others.
+	CopySandboxCapture(ctx context.Context, in *CopySandboxCaptureRequest, opts ...grpc.CallOption) (*CopySandboxCaptureResponse, error)
 	// PersistSandboxWorkspace archives a session's workspace to the artifact
 	// store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
 	// RunSandbox stream, for a reservation within the account's snapshot
@@ -1303,6 +1308,16 @@ func (c *vmmdClient) WriteSandboxVolumeFiles(ctx context.Context, in *WriteSandb
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WriteSandboxVolumeFilesResponse)
 	err := c.cc.Invoke(ctx, Vmmd_WriteSandboxVolumeFiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) CopySandboxCapture(ctx context.Context, in *CopySandboxCaptureRequest, opts ...grpc.CallOption) (*CopySandboxCaptureResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopySandboxCaptureResponse)
+	err := c.cc.Invoke(ctx, Vmmd_CopySandboxCapture_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2337,6 +2352,10 @@ type VmmdServer interface {
 	// stored version and stores the result as a new one (ADR-20261228053000
 	// §3). It works on a copy of its own: no session's volume changes.
 	WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error)
+	// CopySandboxCapture fetches a session capture from the shared store into
+	// this node's cache, starting no VM, so a later start from it reads local
+	// files (ADR-20261218142233 §8). It waits while the node copies others.
+	CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error)
 	// PersistSandboxWorkspace archives a session's workspace to the artifact
 	// store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
 	// RunSandbox stream, for a reservation within the account's snapshot
@@ -3035,6 +3054,9 @@ func (UnimplementedVmmdServer) DeleteSandboxVolume(context.Context, *DeleteSandb
 }
 func (UnimplementedVmmdServer) WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WriteSandboxVolumeFiles not implemented")
+}
+func (UnimplementedVmmdServer) CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopySandboxCapture not implemented")
 }
 func (UnimplementedVmmdServer) PersistSandboxWorkspace(context.Context, *PersistSandboxWorkspaceRequest) (*PersistSandboxWorkspaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PersistSandboxWorkspace not implemented")
@@ -3917,6 +3939,24 @@ func _Vmmd_WriteSandboxVolumeFiles_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).WriteSandboxVolumeFiles(ctx, req.(*WriteSandboxVolumeFilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_CopySandboxCapture_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopySandboxCaptureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).CopySandboxCapture(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_CopySandboxCapture_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).CopySandboxCapture(ctx, req.(*CopySandboxCaptureRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5421,6 +5461,10 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "WriteSandboxVolumeFiles",
 			Handler:    _Vmmd_WriteSandboxVolumeFiles_Handler,
+		},
+		{
+			MethodName: "CopySandboxCapture",
+			Handler:    _Vmmd_CopySandboxCapture_Handler,
 		},
 		{
 			MethodName: "PersistSandboxWorkspace",
