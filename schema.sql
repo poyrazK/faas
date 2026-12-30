@@ -24930,6 +24930,22 @@ END $$;
 
 
 --
+-- Name: keep_orphaned_visual_check_pictures(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_orphaned_visual_check_pictures() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO visual_check_orphaned_pictures (deployment_id, account_id, pages)
+    VALUES (OLD.deployment_id, OLD.account_id, OLD.pages)
+    ON CONFLICT (deployment_id) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: keep_private_preview_internal(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -87743,6 +87759,18 @@ COMMENT ON COLUMN public.usage_statement_invoice_exports.payment_status IS 'Stri
 
 
 --
+-- Name: visual_check_orphaned_pictures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.visual_check_orphaned_pictures (
+    deployment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    pages jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: warm_hint; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -109204,6 +109232,14 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.usage_statement_invoice_exports
     ADD CONSTRAINT usage_statement_invoice_exports_statement_uniq UNIQUE (source_kind, statement_id);
+
+
+--
+-- Name: visual_check_orphaned_pictures visual_check_orphaned_pictures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visual_check_orphaned_pictures
+    ADD CONSTRAINT visual_check_orphaned_pictures_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -135338,6 +135374,13 @@ CREATE TRIGGER release_secret_snapshot_owned BEFORE INSERT OR DELETE OR UPDATE O
 --
 
 CREATE TRIGGER release_secret_suppression_presence AFTER INSERT OR DELETE OR UPDATE ON public.app_environment_secret_ref_suppressions FOR EACH ROW EXECUTE FUNCTION public.record_release_secret_intent_presence();
+
+
+--
+-- Name: release_visual_checks release_visual_checks_orphaned_pictures; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_visual_checks_orphaned_pictures AFTER DELETE ON public.release_visual_checks FOR EACH ROW WHEN (((old.pictures_deleted_at IS NULL) AND (old.pages <> '[]'::jsonb))) EXECUTE FUNCTION public.keep_orphaned_visual_check_pictures();
 
 
 --

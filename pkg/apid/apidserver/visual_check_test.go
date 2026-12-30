@@ -69,7 +69,7 @@ func (f visualFixture) finish(ctx context.Context, t *testing.T, result string, 
 	if n, err := f.store.RecordReleaseVisualChecks(ctx, now, now.Add(-time.Hour), 5); err != nil || n != 1 {
 		t.Fatalf("recorded %d checks, %v", n, err)
 	}
-	claimed, err := f.store.ClaimReleaseVisualChecks(ctx, now, now.Add(time.Minute), 5)
+	claimed, err := f.store.ClaimReleaseVisualChecks(ctx, now, now.Add(time.Minute), 5, nil)
 	if err != nil || len(claimed) != 1 || claimed[0].DeploymentID != f.canary.ID || claimed[0].BaseDeploymentID != f.prior.ID {
 		t.Fatalf("claimed %+v, %v", claimed, err)
 	}
@@ -157,12 +157,22 @@ func TestVisualCheckHoldEndsWhenTheCheckCannotRun(t *testing.T) {
 				t.Fatalf("no hold = %d %s", rec.Code, rec.Body)
 			}
 		},
+		"needs a key": func(t *testing.T, f visualFixture) {
+			require := true
+			if _, err := (*f.e.Store()).UpdateApp(ctx, f.app.ID, state.UpdateAppParams{RequireAuthn: &require, SetRequireAuthn: true}); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"no browser": func(t *testing.T, f visualFixture) { apidserver.SetVisualCheckFiles(f.e, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newVisualFixture(ctx, t, "visual-off")
 			stop(t, f)
-			if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, f.app, f.canary); p != nil {
+			app, err := (*f.e.Store()).AppByID(ctx, f.app.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, app, f.canary); p != nil {
 				t.Fatalf("still held: %+v", p)
 			}
 		})
@@ -195,10 +205,84 @@ func TestVisualCheckSettingsAreValidated(t *testing.T) {
 		t.Fatalf("report only = %d %+v", rec.Code, got)
 	}
 
+	require := true
+	closed, err := (*f.e.Store()).CreateApp(ctx, state.App{AccountID: (*f.e.Acct()).ID, Slug: "visual-closed", RequireAuthn: require})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.e.Do(t, http.MethodPut, "/v1/apps/"+closed.Slug+"/visual-check", api.SetVisualCheckRequest{Paths: []string{"/"}}, nil)
+	apidserver.AssertProblem(t, rec, http.StatusConflict, api.CodeConflict)
+	if !strings.Contains(rec.Body.String(), "--no-require-authn") {
+		t.Errorf("the refusal does not say what to do: %s", rec.Body)
+	}
+
 	free := apidserver.Setup(t, api.PlanFree)
 	if _, err := (*free.Store()).CreateApp(ctx, state.App{AccountID: (*free.Acct()).ID, Slug: "visual-free"}); err != nil {
 		t.Fatal(err)
 	}
 	apidserver.AssertProblem(t, free.Do(t, http.MethodPut, "/v1/apps/visual-free/visual-check", api.SetVisualCheckRequest{Paths: []string{"/"}}, nil),
 		http.StatusPaymentRequired, api.CodePlanVisualChecksNotAllowed)
+}
+
+// Releases deployed without traffic, or with a share of it, wait as a canary
+// does. Their rollout is complete from the moment they are live.
+func TestVisualCheckHoldsAReleaseStagedByHand(t *testing.T) {
+	ctx := context.Background()
+	for name, percent := range map[string]int{"no traffic": 0, "a split": 10} {
+		t.Run(name, func(t *testing.T) {
+			f := newVisualFixture(ctx, t, "visual-staged")
+			store := *f.e.Store()
+			if err := store.MarkDeploymentSuperseded(ctx, f.canary.ID); err != nil {
+				t.Fatal(err)
+			}
+			d, err := store.CreateDeployment(ctx, state.Deployment{AppID: f.app.ID, ImageDigest: "sha256:staged", TrafficPercent: percent, TrafficPercentExplicit: true,
+				CreatedAt: time.Now().UTC().Add(2 * time.Second)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+				t.Fatal(err)
+			}
+			held := func() string {
+				t.Helper()
+				got, err := store.DeploymentByID(ctx, d.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, f.app, got); p != nil {
+					return p.Code
+				}
+				return ""
+			}
+			if got := held(); got != api.CodeVisualCheckRequired {
+				t.Fatalf("staged release: %q, want it held", got)
+			}
+			apidserver.AssertProblem(t, f.e.Do(t, http.MethodPatch, "/v1/deployments/"+d.ID+"/traffic", api.UpdateDeploymentTrafficRequest{TrafficPercent: 100}, nil),
+				http.StatusConflict, api.CodeVisualCheckRequired)
+			f.canary = d
+			f.finish(ctx, t, api.VisualCheckChanged)
+			if rec := f.e.Do(t, http.MethodPost, "/v1/deployments/"+d.ID+"/visual-check/accept", nil, nil); rec.Code != http.StatusOK {
+				t.Fatalf("accept = %d %s", rec.Code, rec.Body)
+			}
+			if got := held(); got != "" {
+				t.Fatalf("accepted release: %q", got)
+			}
+		})
+	}
+}
+
+// A release that served is one to go back to, and going back never waits.
+func TestVisualCheckDoesNotHoldGoingBack(t *testing.T) {
+	ctx := context.Background()
+	f := newVisualFixture(ctx, t, "visual-back")
+	d := f.canary
+	d.CanaryTotalSteps, d.CanaryPreset, d.RolloutState, d.TrafficPercentExplicit = 0, "none", "complete", true
+	done := time.Now()
+	d.RolloutCompletedAt, d.PromotedAt = &done, &done
+	for _, percent := range []int{0, 50} {
+		d.TrafficPercent = percent
+		if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, f.app, d); p != nil {
+			t.Fatalf("at %d%%: %+v", percent, p)
+		}
+	}
 }

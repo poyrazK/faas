@@ -4,6 +4,7 @@ package state_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -72,9 +73,10 @@ func TestVisualChecks(t *testing.T) {
 			if _, err := s.AcceptReleaseVisualCheck(ctx, d.ID, "me", "", now); !errors.Is(err, state.ErrVisualCheckPending) {
 				t.Fatalf("accepted a check that still runs: %v", err)
 			}
+			var busy []string
 			claim := func(at time.Time) (state.ReleaseVisualCheck, bool) {
 				t.Helper()
-				all, err := s.ClaimReleaseVisualChecks(ctx, at, at.Add(time.Minute), 100)
+				all, err := s.ClaimReleaseVisualChecks(ctx, at, at.Add(time.Minute), 100, busy)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -85,6 +87,11 @@ func TestVisualChecks(t *testing.T) {
 				}
 				return state.ReleaseVisualCheck{}, false
 			}
+			busy = []string{account.ID}
+			if _, ok := claim(now); ok {
+				t.Fatal("claimed a check of a busy account")
+			}
+			busy = nil
 			stale, ok := claim(now)
 			if !ok || stale.Attempts != 1 || len(stale.Paths) != 2 {
 				t.Fatalf("claimed %+v, %t", stale, ok)
@@ -151,5 +158,94 @@ func TestVisualChecks(t *testing.T) {
 				t.Fatalf("turned off twice: %v", err)
 			}
 		})
+	}
+}
+
+// Deleting a release, with its app or account, leaves its pictures to be
+// deleted from storage.
+func TestVisualCheckPicturesOutliveTheirRelease(t *testing.T) {
+	s, ctx, pool := pgWithPool(t)
+	account, err := s.CreateAccount(ctx, "orphans-"+uuid.NewString()+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "orphans-" + uuid.NewString()[:8], Type: state.AppTypeApp, RAMMB: 128, MaxConcurrency: 1, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := time.Now().Add(-time.Second)
+	if _, err := s.SetVisualCheck(ctx, state.VisualCheck{AppID: app.ID, AccountID: account.ID, Paths: []string{"/"}, Width: 1280, UpdatedBy: "me"}, false, on); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 3)
+	for i := range ids {
+		d, err := s.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + uuid.NewString(), Status: state.DeployPending,
+			Scope: "default", TrafficPercentExplicit: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkDeploymentLive(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = d.ID
+	}
+	now := time.Now().Add(time.Second)
+	if _, err := s.RecordReleaseVisualChecks(ctx, now, now.Add(-time.Hour), 1000); err != nil {
+		t.Fatal(err)
+	}
+	// One at a time for an account; the last one stays unfinished.
+	for i := range 2 {
+		claimed, err := s.ClaimReleaseVisualChecks(ctx, now, now.Add(time.Hour), 1000, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mine := 0
+		for _, c := range claimed {
+			if c.AppID != app.ID {
+				continue
+			}
+			mine++
+			c.State, c.Pages = api.VisualCheckFirst, []api.VisualCheckPage{{Path: "/", State: api.VisualCheckFirst, Pictures: []string{"after"}}}
+			if err := s.FinishReleaseVisualCheck(ctx, c, now); err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 { // The first one's pictures were deleted before.
+				if err := s.MarkVisualCheckPicturesDeleted(ctx, c.DeploymentID, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if mine != 1 {
+			t.Fatalf("claimed %d checks of one account at once", mine)
+		}
+	}
+	orphaned := func() (out []state.ReleaseVisualCheck) {
+		t.Helper()
+		all, err := s.OrphanedVisualCheckPictures(ctx, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range all {
+			if slices.Contains(ids, c.DeploymentID) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	if left := orphaned(); len(left) != 0 {
+		t.Fatalf("orphaned while the release exists: %+v", left)
+	}
+	if _, err := pool.Exec(ctx, "delete from deployments where app_id = $1", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	left := orphaned()
+	if len(left) != 1 || left[0].AccountID != account.ID || len(left[0].Pages) != 1 || !slices.Equal(left[0].Pages[0].Pictures, []string{"after"}) {
+		t.Fatalf("orphaned = %+v; want the one check whose pictures were kept", left)
+	}
+	if err := s.ForgetOrphanedVisualCheckPictures(ctx, left[0].DeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	if left := orphaned(); len(left) != 0 {
+		t.Fatalf("still there: %+v", left)
 	}
 }

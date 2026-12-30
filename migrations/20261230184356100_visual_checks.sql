@@ -59,7 +59,34 @@ CREATE INDEX IF NOT EXISTS release_visual_checks_account_idx ON release_visual_c
 CREATE INDEX IF NOT EXISTS release_visual_checks_base_idx ON release_visual_checks (base_deployment_id) WHERE base_deployment_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS release_visual_checks_pictures_idx ON release_visual_checks (finished_at) WHERE finished_at IS NOT NULL AND pictures_deleted_at IS NULL;
 
+-- Pictures whose check is gone, because its release, app or account was
+-- deleted. The files are still to be deleted from storage. No foreign keys:
+-- the rows outlive what they name.
+CREATE TABLE IF NOT EXISTS visual_check_orphaned_pictures (
+    deployment_id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    pages jsonb NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION keep_orphaned_visual_check_pictures() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO visual_check_orphaned_pictures (deployment_id, account_id, pages)
+    VALUES (OLD.deployment_id, OLD.account_id, OLD.pages)
+    ON CONFLICT (deployment_id) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER release_visual_checks_orphaned_pictures AFTER DELETE ON release_visual_checks
+    FOR EACH ROW WHEN (OLD.pictures_deleted_at IS NULL AND OLD.pages <> '[]'::jsonb)
+    EXECUTE FUNCTION keep_orphaned_visual_check_pictures();
+
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 DROP TABLE IF EXISTS release_visual_checks;
+DROP FUNCTION IF EXISTS keep_orphaned_visual_check_pictures();
+DROP TABLE IF EXISTS visual_check_orphaned_pictures;
 DROP TABLE IF EXISTS app_visual_checks;

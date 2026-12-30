@@ -65,22 +65,34 @@ SET attempts = v.attempts + 1, next_attempt_at = $1::timestamptz
 WHERE v.deployment_id IN (
     SELECT due.deployment_id FROM release_visual_checks due
     WHERE due.state = 'pending' AND due.next_attempt_at <= $2::timestamptz
+      AND due.deployment_id IN (
+          SELECT DISTINCT ON (oldest.account_id) oldest.deployment_id FROM release_visual_checks oldest
+          WHERE oldest.state = 'pending' AND oldest.next_attempt_at <= $2::timestamptz
+            AND NOT oldest.account_id = ANY($3::uuid[])
+          ORDER BY oldest.account_id, oldest.next_attempt_at, oldest.deployment_id)
     ORDER BY due.next_attempt_at, due.deployment_id
-    LIMIT $3::integer
+    LIMIT $4::integer
     FOR UPDATE SKIP LOCKED)
 RETURNING deployment_id, app_id, account_id, base_deployment_id, paths, width, max_difference, state, detail, pages, attempts, next_attempt_at, created_at, finished_at, accepted_at, accepted_by, accept_comment, pictures_deleted_at
 `
 
 type ClaimReleaseVisualChecksParams struct {
-	LeasedUntil pgtype.Timestamptz
-	Now         pgtype.Timestamptz
-	MaxRows     int32
+	LeasedUntil  pgtype.Timestamptz
+	Now          pgtype.Timestamptz
+	BusyAccounts []pgtype.UUID
+	MaxRows      int32
 }
 
 // Moving next_attempt_at forward is the lease; attempts tells a late worker
-// that another one took over.
+// that another one took over. An account gets one check at a time, and none
+// while one of its checks runs here, so its slow pages delay nobody else.
 func (q *Queries) ClaimReleaseVisualChecks(ctx context.Context, db DBTX, arg ClaimReleaseVisualChecksParams) ([]ReleaseVisualCheck, error) {
-	rows, err := db.Query(ctx, claimReleaseVisualChecks, arg.LeasedUntil, arg.Now, arg.MaxRows)
+	rows, err := db.Query(ctx, claimReleaseVisualChecks,
+		arg.LeasedUntil,
+		arg.Now,
+		arg.BusyAccounts,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +171,18 @@ func (q *Queries) FinishReleaseVisualCheck(ctx context.Context, db DBTX, arg Fin
 	return result.RowsAffected(), nil
 }
 
+const forgetOrphanedVisualCheckPictures = `-- name: ForgetOrphanedVisualCheckPictures :execrows
+DELETE FROM visual_check_orphaned_pictures WHERE deployment_id = $1
+`
+
+func (q *Queries) ForgetOrphanedVisualCheckPictures(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, forgetOrphanedVisualCheckPictures, deploymentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getReleaseVisualCheck = `-- name: GetReleaseVisualCheck :one
 SELECT deployment_id, app_id, account_id, base_deployment_id, paths, width, max_difference, state, detail, pages, attempts, next_attempt_at, created_at, finished_at, accepted_at, accepted_by, accept_comment, pictures_deleted_at FROM release_visual_checks WHERE deployment_id = $1
 `
@@ -208,6 +232,37 @@ func (q *Queries) GetVisualCheck(ctx context.Context, db DBTX, appID pgtype.UUID
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listOrphanedVisualCheckPictures = `-- name: ListOrphanedVisualCheckPictures :many
+SELECT deployment_id, account_id, pages FROM visual_check_orphaned_pictures
+ORDER BY created_at, deployment_id LIMIT $1::integer
+`
+
+type ListOrphanedVisualCheckPicturesRow struct {
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	Pages        []byte
+}
+
+func (q *Queries) ListOrphanedVisualCheckPictures(ctx context.Context, db DBTX, maxRows int32) ([]ListOrphanedVisualCheckPicturesRow, error) {
+	rows, err := db.Query(ctx, listOrphanedVisualCheckPictures, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrphanedVisualCheckPicturesRow{}
+	for rows.Next() {
+		var i ListOrphanedVisualCheckPicturesRow
+		if err := rows.Scan(&i.DeploymentID, &i.AccountID, &i.Pages); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markVisualCheckPicturesDeleted = `-- name: MarkVisualCheckPicturesDeleted :execrows

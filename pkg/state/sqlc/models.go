@@ -26070,6 +26070,13 @@ type UsageStatementInvoiceExport struct {
 	NextRefundCheckAt    pgtype.Timestamptz
 }
 
+type VisualCheckOrphanedPicture struct {
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	Pages        []byte
+	CreatedAt    pgtype.Timestamptz
+}
+
 type WarmHint struct {
 	AppID     pgtype.UUID
 	NodeID    pgtype.UUID

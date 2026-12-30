@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -136,9 +137,14 @@ func (f *fixture) release(t *testing.T, traffic int, shots map[string]sandboxes.
 	return d
 }
 
+func (f *fixture) tick() {
+	f.worker.Tick(context.Background())
+	f.worker.Wait()
+}
+
 func (f *fixture) check(t *testing.T, d state.Deployment) state.ReleaseVisualCheck {
 	t.Helper()
-	f.worker.Tick(context.Background())
+	f.tick()
 	c, err := f.store.ReleaseVisualCheck(context.Background(), d.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +204,7 @@ func TestCheckUsesKeptPicturesWhenTheOldReleaseIsGone(t *testing.T) {
 	}
 	// The pictures of the release that is gone are deleted after a while.
 	f.now = f.now.AddDate(0, 0, api.VisualCheckPictureDays+1)
-	f.worker.Tick(context.Background())
+	f.tick()
 	if _, kept := f.files.kept[visualcheck.PictureKey(c.AccountID, first.ID, 1, "after")]; kept {
 		t.Error("the old release's pictures are still kept")
 	}
@@ -242,5 +248,130 @@ func TestCheckFailsAPageThatDoesNotOpen(t *testing.T) {
 	f.now = f.now.Add(time.Hour)
 	if c := f.check(t, d); c.State != api.VisualCheckFailed || !strings.Contains(c.Detail, "/: in the new release, the page did not open") {
 		t.Fatalf("second miss = %+v", c)
+	}
+}
+
+// A release with nothing to compare with does not pass with an error page.
+func TestFirstCheckFailsOnAnErrorPage(t *testing.T) {
+	f := setup(t, "/")
+	d := f.release(t, 100, map[string]sandboxes.PageShot{"/": {Status: 500, Picture: page(t, color.Black)}})
+	if c := f.check(t, d); c.State != api.VisualCheckFailed || c.Detail != "/: answers 500" {
+		t.Fatalf("first release with an error page = %+v", c)
+	}
+}
+
+func TestCheckOpensNoPagesOfAClosedApp(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t, "/")
+	require := true
+	if _, err := f.store.UpdateApp(ctx, f.app.ID, state.UpdateAppParams{RequireAuthn: &require, SetRequireAuthn: true}); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.check(t, f.release(t, 100, nil)); c.State != api.VisualCheckFailed || c.Attempts != 1 || !strings.Contains(c.Detail, "sign in") || len(f.asked) != 0 {
+		t.Fatalf("app that needs a key = %+v, opened %v", c, f.asked)
+	}
+	for name, app := range map[string]state.App{"key": {RequireAuthn: true}, "tenant": {PlatformTenantRequired: true}, "bearer": {PublicAuthMode: api.AppPublicAuthModeBearer},
+		"addresses": {PublicAuthMode: api.AppPublicAuthModeIPAllowlist}, "internal": {Visibility: api.AppVisibilityInternal}} {
+		if visualcheck.Closed(app) == "" {
+			t.Errorf("%s: want closed", name)
+		}
+	}
+	if why := visualcheck.Closed(state.App{PublicAuthMode: api.AppPublicAuthModeOpen}); why != "" {
+		t.Errorf("open app: %s", why)
+	}
+}
+
+// One account's slow pages must not delay another account's releases.
+func TestSlowChecksDelayOnlyTheirAccount(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t, "/")
+	slow := f.release(t, 100, nil)
+	other, err := f.store.CreateAccount(ctx, "other@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blue, first := page(t, color.RGBA{B: 255, A: 255}), f.app
+	started, release := make(chan string, 10), make(chan struct{})
+	f.worker.Account = func(_ context.Context, app state.App) (state.Account, error) {
+		return f.store.AccountByID(ctx, app.AccountID)
+	}
+	f.worker.Shoot = func(_ context.Context, acct state.Account, _ int, urls []string) ([]sandboxes.PageShot, *api.Problem) {
+		started <- acct.ID
+		if acct.ID == first.AccountID {
+			<-release
+		}
+		shots := make([]sandboxes.PageShot, len(urls))
+		for i := range shots {
+			shots[i] = sandboxes.PageShot{URL: urls[i], Status: 200, Picture: blue}
+		}
+		return shots, nil
+	}
+	f.worker.Tick(ctx)
+	if id := <-started; id != first.AccountID {
+		t.Fatalf("started %s first", id)
+	}
+	waiting := f.release(t, 100, nil) // Of the busy account.
+	if f.app, err = f.store.CreateApp(ctx, state.App{AccountID: other.ID, Slug: "cafe", RAMMB: 128, MaxConcurrency: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SetVisualCheck(ctx, state.VisualCheck{AppID: f.app.ID, AccountID: other.ID, Paths: []string{"/"}, Width: 320}, true, f.now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	quick := f.release(t, 100, nil)
+	f.worker.Tick(ctx)
+	if id := <-started; id != other.ID {
+		t.Fatalf("started %s next, want the other account", id)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		c, err := f.store.ReleaseVisualCheck(ctx, quick.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.State == api.VisualCheckFirst {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the other account still waits: %+v", c)
+		}
+	}
+	if c, err := f.store.ReleaseVisualCheck(ctx, waiting.ID); err != nil || c.Attempts != 0 {
+		t.Fatalf("the busy account's next check = %+v, %v", c, err)
+	}
+	close(release)
+	f.worker.Wait()
+	if c, err := f.store.ReleaseVisualCheck(ctx, slow.ID); err != nil || c.State != api.VisualCheckFirst {
+		t.Fatalf("slow check = %+v, %v", c, err)
+	}
+	if c := f.check(t, waiting); c.Attempts != 1 {
+		t.Fatalf("the check after it = %+v", c)
+	}
+}
+
+// orphans is a store whose cascade deleted a check.
+type orphans struct {
+	visualcheck.Store
+	left map[string]state.ReleaseVisualCheck
+}
+
+func (o orphans) OrphanedVisualCheckPictures(context.Context, int) ([]state.ReleaseVisualCheck, error) {
+	return slices.Collect(maps.Values(o.left)), nil
+}
+
+func (o orphans) ForgetOrphanedVisualCheckPictures(_ context.Context, id string) error {
+	delete(o.left, id)
+	return nil
+}
+
+func TestPicturesOfDeletedReleasesAreDeleted(t *testing.T) {
+	f := setup(t, "/")
+	c := state.ReleaseVisualCheck{DeploymentID: "d", AccountID: "a", Pages: []api.VisualCheckPage{{Path: "/", Pictures: []string{"before", "after"}}}}
+	for _, picture := range c.Pages[0].Pictures {
+		f.files.kept[visualcheck.PictureKey("a", "d", 1, picture)] = []byte("jpeg")
+	}
+	left := map[string]state.ReleaseVisualCheck{"d": c}
+	f.worker.Store = orphans{f.store, left}
+	f.tick()
+	if len(f.files.kept) != 0 || len(left) != 0 {
+		t.Fatalf("kept %v, rows %v", f.files.kept, left)
 	}
 }

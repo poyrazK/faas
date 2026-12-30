@@ -45,13 +45,14 @@ gregale release visual v42 --app my-api --accept --comment "new pricing page"
 ```
 
 - A release that did not change goes on by itself.
-- A check that failed also waits, because nobody has seen the pages.
+- A check that failed also waits, because nobody has seen the pages. A page
+  that answers an error fails when there is no earlier release to compare with.
 - After 24 hours without an answer the rollout is aborted and traffic goes back
-  to the release before it.
+  to the release before it. A release you gave traffic by hand keeps its share.
 - Anyone who may deploy the app may accept. To require named people, use
   [release approvals](release-controls.md#release-approvals).
-- Only a release that rolls out in stages, or was deployed without traffic, can
-  wait. A release that takes all traffic at once is only reported, and an app
+- Only a release that rolls out in stages, or was deployed with no traffic or a
+  share of it, can wait. A release that takes all traffic at once is only reported, and an app
   with the `immediate` release policy cannot use `--hold`.
 - `gregale release visual-check --app my-api --off` turns the check off and lets
   a held release go on.
@@ -70,13 +71,15 @@ gregale release visual v42 --app my-api --accept --comment "new pricing page"
 ## Limits
 
 - Up to 5 pages for each app.
-- The browser is not signed in, so pages behind a login show the login page.
+- The browser is not signed in, so pages behind a login show the login page. An
+  app that needs an API key for every request cannot use visual checks.
 - It opens the release at its own address, `<number>-<app>` on the deployment
   preview domain, so code that reads the host name sees that one.
 - A visit runs your page's scripts: it can show up in your own analytics.
 - Production releases only. Previews and other environments are not checked.
 - Pictures are deleted 30 days after the check once the release no longer
-  serves.
+  serves, and soon after the app or your account is deleted for good.
+- An account's checks run one after another.
 
 ## Related
 

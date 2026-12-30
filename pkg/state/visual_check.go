@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -52,7 +55,9 @@ type VisualCheckStore interface {
 	// RecordReleaseVisualChecks adds the production releases that went live
 	// and were created since both since and the app's EnabledAt.
 	RecordReleaseVisualChecks(ctx context.Context, now, since time.Time, limit int) (int, error)
-	ClaimReleaseVisualChecks(ctx context.Context, now, leasedUntil time.Time, limit int) ([]ReleaseVisualCheck, error)
+	// ClaimReleaseVisualChecks claims at most one check of each account, and
+	// none of busyAccounts.
+	ClaimReleaseVisualChecks(ctx context.Context, now, leasedUntil time.Time, limit int, busyAccounts []string) ([]ReleaseVisualCheck, error)
 	RetryReleaseVisualCheck(ctx context.Context, c ReleaseVisualCheck, at time.Time, detail string) error
 	// FinishReleaseVisualCheck records c's State, Detail and Pages.
 	FinishReleaseVisualCheck(ctx context.Context, c ReleaseVisualCheck, now time.Time) error
@@ -65,6 +70,11 @@ type VisualCheckStore interface {
 	// whose release no longer serves and whose pictures are still kept.
 	ReleaseVisualChecksWithOldPictures(ctx context.Context, before time.Time, limit int) ([]ReleaseVisualCheck, error)
 	MarkVisualCheckPicturesDeleted(ctx context.Context, deploymentID string, now time.Time) error
+	// OrphanedVisualCheckPictures lists checks whose row was deleted with its
+	// release, app or account while pictures were kept. Only DeploymentID,
+	// AccountID and Pages are set.
+	OrphanedVisualCheckPictures(ctx context.Context, limit int) ([]ReleaseVisualCheck, error)
+	ForgetOrphanedVisualCheckPictures(ctx context.Context, deploymentID string) error
 }
 
 var (
@@ -160,8 +170,17 @@ func releaseVisualChecks(rows []sqlc.ReleaseVisualCheck) ([]ReleaseVisualCheck, 
 	return out, nil
 }
 
-func (s *PgStore) ClaimReleaseVisualChecks(ctx context.Context, now, leasedUntil time.Time, limit int) ([]ReleaseVisualCheck, error) {
-	rows, err := sqlc.New().ClaimReleaseVisualChecks(ctx, s.pool, sqlc.ClaimReleaseVisualChecksParams{LeasedUntil: pgTime(leasedUntil), Now: pgTime(now), MaxRows: int32(limit)})
+func (s *PgStore) ClaimReleaseVisualChecks(ctx context.Context, now, leasedUntil time.Time, limit int, busyAccounts []string) ([]ReleaseVisualCheck, error) {
+	busy := make([]pgtype.UUID, 0, len(busyAccounts))
+	for _, raw := range busyAccounts {
+		id, err := parsePgUUID(raw)
+		if err != nil {
+			return nil, fmt.Errorf("state: claim release visual checks: %w", err)
+		}
+		busy = append(busy, id)
+	}
+	rows, err := sqlc.New().ClaimReleaseVisualChecks(ctx, s.pool, sqlc.ClaimReleaseVisualChecksParams{LeasedUntil: pgTime(leasedUntil), Now: pgTime(now),
+		BusyAccounts: busy, MaxRows: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("state: claim release visual checks: %w", err)
 	}
@@ -234,6 +253,30 @@ func (s *PgStore) MarkVisualCheckPicturesDeleted(ctx context.Context, deployment
 		return ErrNotFound
 	}
 	return visualCheckRow(sqlc.New().MarkVisualCheckPicturesDeleted(ctx, s.pool, sqlc.MarkVisualCheckPicturesDeletedParams{Now: pgTime(now), DeploymentID: id}))
+}
+
+func (s *PgStore) OrphanedVisualCheckPictures(ctx context.Context, limit int) ([]ReleaseVisualCheck, error) {
+	rows, err := sqlc.New().ListOrphanedVisualCheckPictures(ctx, s.pool, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("state: list orphaned visual check pictures: %w", err)
+	}
+	out := make([]ReleaseVisualCheck, 0, len(rows))
+	for _, row := range rows {
+		c := ReleaseVisualCheck{DeploymentID: pgUUIDString(row.DeploymentID), AccountID: pgUUIDString(row.AccountID)}
+		if err := json.Unmarshal(row.Pages, &c.Pages); err != nil {
+			return nil, fmt.Errorf("state: decode orphaned visual check pages: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (s *PgStore) ForgetOrphanedVisualCheckPictures(ctx context.Context, deploymentID string) error {
+	id, err := parsePgUUID(deploymentID)
+	if err != nil {
+		return ErrNotFound
+	}
+	return visualCheckRow(sqlc.New().ForgetOrphanedVisualCheckPictures(ctx, s.pool, id))
 }
 
 type memReleaseVisualCheck struct {
@@ -329,14 +372,22 @@ func (m *MemStore) visualCheckBaseLocked(d Deployment) string {
 	return best.ID
 }
 
-func (m *MemStore) ClaimReleaseVisualChecks(_ context.Context, now, leasedUntil time.Time, limit int) ([]ReleaseVisualCheck, error) {
+func (m *MemStore) ClaimReleaseVisualChecks(_ context.Context, now, leasedUntil time.Time, limit int, busyAccounts []string) ([]ReleaseVisualCheck, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	busy := map[string]bool{}
+	for _, id := range busyAccounts {
+		busy[id] = true
+	}
+	due := slices.SortedFunc(maps.Values(m.releaseVisualChecks), func(a, b *memReleaseVisualCheck) int {
+		return cmp.Or(a.nextAttemptAt.Compare(b.nextAttemptAt), cmp.Compare(a.DeploymentID, b.DeploymentID))
+	})
 	out := []ReleaseVisualCheck{}
-	for _, c := range m.releaseVisualChecks {
-		if c.State != api.VisualCheckPending || c.nextAttemptAt.After(now) || len(out) == limit {
+	for _, c := range due {
+		if c.State != api.VisualCheckPending || c.nextAttemptAt.After(now) || len(out) == limit || busy[c.AccountID] || m.deployments[c.DeploymentID].ID == "" {
 			continue
 		}
+		busy[c.AccountID] = true
 		c.Attempts++
 		c.nextAttemptAt = leasedUntil
 		out = append(out, c.copied())
@@ -425,5 +476,29 @@ func (m *MemStore) MarkVisualCheckPicturesDeleted(_ context.Context, deploymentI
 	}
 	at := now.UTC()
 	c.PicturesDeletedAt = &at
+	return nil
+}
+
+// OrphanedVisualCheckPictures finds the checks that outlived their release:
+// MemStore has no cascade.
+func (m *MemStore) OrphanedVisualCheckPictures(_ context.Context, limit int) ([]ReleaseVisualCheck, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []ReleaseVisualCheck{}
+	for id, c := range m.releaseVisualChecks {
+		if _, kept := m.deployments[id]; !kept && len(out) < limit {
+			out = append(out, ReleaseVisualCheck{DeploymentID: id, AccountID: c.AccountID, Pages: slices.Clone(c.Pages)})
+		}
+	}
+	return out, nil
+}
+
+func (m *MemStore) ForgetOrphanedVisualCheckPictures(_ context.Context, deploymentID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, kept := m.deployments[deploymentID]; kept || m.releaseVisualChecks[deploymentID] == nil {
+		return ErrNotFound
+	}
+	delete(m.releaseVisualChecks, deploymentID)
 	return nil
 }

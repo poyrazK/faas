@@ -15,6 +15,7 @@ func TestVisualCheck(t *testing.T) {
 	t.Parallel()
 	skipHidden(t, hiddenCapabilities(t, tg), "visual-checks")
 	slug, _ := tg.deployProbe(t, "visual")
+	tg.ok(t, time.Minute, "app", slug, "--no-require-authn") // The browser has no key.
 	s := newStory(t)
 	result := func(t *testing.T, release string) map[string]any {
 		t.Helper()

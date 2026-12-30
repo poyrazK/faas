@@ -987,7 +987,8 @@ type Querier interface {
 	ClaimReleaseEventRoutingRetryBatchNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchNoticeRow, error)
 	ClaimReleaseEventRoutingRetryHandlerNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryHandlerNoticeRow, error)
 	// Moving next_attempt_at forward is the lease; attempts tells a late worker
-	// that another one took over.
+	// that another one took over. An account gets one check at a time, and none
+	// while one of its checks runs here, so its slow pages delay nobody else.
 	ClaimReleaseVisualChecks(ctx context.Context, db DBTX, arg ClaimReleaseVisualChecksParams) ([]ReleaseVisualCheck, error)
 	// ADR-20261103113952 amendment 5: record a gateway rollup batch in the
 	// transaction that applies it; 0 rows means the batch was applied before.
@@ -3341,6 +3342,7 @@ type Querier interface {
 	// each unit, counting a day when it ends at or after the unit's first
 	// exposure.
 	FoldFlagExperimentValues(ctx context.Context, db DBTX, arg FoldFlagExperimentValuesParams) (int64, error)
+	ForgetOrphanedVisualCheckPictures(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error)
 	// ADR-1740, ADR-1741: read first when a VM freezes, before the rest of its
 	// ticket, so any change after it moves the generation the guarded thaw
 	// compares. selected is true when the thaw a ticket would allow is the one
@@ -5880,6 +5882,7 @@ type Querier interface {
 	ListOrgsForAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListOrgsForAccountRow, error)
 	// ADR-421: keyset paging advances even when a candidate cannot fit.
 	ListOrphanedAppsPage(ctx context.Context, db DBTX, arg ListOrphanedAppsPageParams) ([]ListOrphanedAppsPageRow, error)
+	ListOrphanedVisualCheckPictures(ctx context.Context, db DBTX, maxRows int32) ([]ListOrphanedVisualCheckPicturesRow, error)
 	// An integration's per-customer limits by tenant name.
 	ListOutboundAICustomerLimits(ctx context.Context, db DBTX, arg ListOutboundAICustomerLimitsParams) ([]ListOutboundAICustomerLimitsRow, error)
 	ListOutboundBindingProbeSnapshots(ctx context.Context, db DBTX, arg ListOutboundBindingProbeSnapshotsParams) ([]ListOutboundBindingProbeSnapshotsRow, error)

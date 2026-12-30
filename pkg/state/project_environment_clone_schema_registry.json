@@ -188,6 +188,16 @@
     "kind": "operational"
   },
   {
+    "table": "visual_check_orphaned_pictures",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "pages"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_note_summaries",
     "columns": [
       "account_id",

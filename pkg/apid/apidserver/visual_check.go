@@ -122,6 +122,10 @@ func (s *server) visualCheckProblem(acct state.Account, app state.App, hold bool
 		return api.ErrCapacity("visual checks are not available on this platform yet")
 	case app.PreviewOfSlug != "":
 		return api.ErrValidation("visual checks compare production releases; a preview app has none")
+	case visualcheck.Closed(app) != "":
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Pages cannot be opened",
+			visualcheck.Closed(app)+", and the browser that opens its pages is not signed in.").
+			WithHint("Visual checks are for pages anyone can open. To make this app public: `gregale app " + app.Slug + " --no-require-authn --public-auth open`.")
 	case !approval.RequestMode(app):
 		return api.ErrValidation("visual checks open pages, and this app does not answer web requests through releases with a canary")
 	case hold && app.Manifest.ReleasePolicy == api.ReleasePolicyImmediate:
@@ -280,9 +284,14 @@ func (s *server) visualCheckHold(ctx context.Context, app state.App, d state.Dep
 		return nil, fmt.Errorf("read visual check settings: %w", err)
 	}
 	// A release made before the check was turned on is never checked.
-	if settings.HoldSince == nil || d.CreatedAt.Before(settings.EnabledAt) ||
-		!approval.Gated(&state.ReleaseApprovalPolicy{CreatedAt: *settings.HoldSince}, app, d) {
+	if settings.HoldSince == nil || d.CreatedAt.Before(settings.EnabledAt) || visualcheck.Closed(app) != "" {
 		return nil, nil
+	}
+	if !approval.Gated(&state.ReleaseApprovalPolicy{CreatedAt: *settings.HoldSince}, app, d) {
+		staged, err := s.stagedByHand(ctx, app, d, *settings.HoldSince)
+		if err != nil || !staged {
+			return nil, err
+		}
 	}
 	owner, err := state.AppResourceAccount(ctx, s.store, app)
 	if err != nil {
@@ -302,6 +311,39 @@ func (s *server) visualCheckHold(ctx context.Context, app state.App, d state.Dep
 		return nil, nil
 	}
 	return api.ErrVisualCheckPending(schedule.Ref(d), c.State, c.Detail), nil
+}
+
+// stagedByHand reports whether d, created after since, was deployed with no
+// traffic or a share of it and never had all of it. Its rollout counts as
+// complete once it is live, so approval.Gated does not see it.
+func (s *server) stagedByHand(ctx context.Context, app state.App, d state.Deployment, since time.Time) (bool, error) {
+	if !approval.RequestMode(app) || !state.IsProductionScope(d.Scope) || d.CreatedAt.Before(since) || d.Status != state.DeployLive ||
+		!d.TrafficPercentExplicit || d.TrafficPercent == 100 || d.CanaryTotalSteps > 0 || d.PromotedAt != nil {
+		return false, nil
+	}
+	if d.TrafficPercent == 0 {
+		history, ok := optional.As[state.DeploymentServingHistoryStore](s.store)
+		if !ok {
+			return true, nil
+		}
+		served, err := history.DeploymentServedBefore(ctx, d.ID)
+		if err != nil {
+			return false, fmt.Errorf("read serving history: %w", err)
+		}
+		return !served, nil
+	}
+	traffic, ok := optional.As[state.DeploymentFirstTrafficStore](s.store)
+	if !ok {
+		return true, nil
+	}
+	first, err := traffic.DeploymentFirstTraffic(ctx, d.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read first traffic: %w", err)
+	}
+	return !first.EnteredAtFullTraffic, nil
 }
 
 // visualCheckTrafficProblem refuses more traffic for a held release.
@@ -381,6 +423,7 @@ func (s *server) runVisualChecks(ctx context.Context) {
 		w.Tick(ctx)
 		select {
 		case <-ctx.Done():
+			w.Wait()
 			return
 		case <-tick.C:
 		}

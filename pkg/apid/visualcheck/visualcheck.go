@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -47,6 +48,22 @@ type Worker struct {
 
 	// comparing keeps the decoded pictures of one check in memory at a time.
 	comparing sync.Mutex
+
+	running sync.WaitGroup
+	mu      sync.Mutex
+	busy    map[string]bool // Accounts whose check runs here.
+}
+
+// Closed says why Gregale's browser cannot open the app's pages, or nothing
+// when it can. It has no key and no fixed address.
+func Closed(app state.App) string {
+	switch {
+	case api.NormalizeAppVisibility(app.Visibility) != api.AppVisibilityPublic:
+		return app.Slug + " is not public"
+	case app.RequireAuthn || app.PlatformTenantRequired || app.PublicAuthMode != "" && app.PublicAuthMode != api.AppPublicAuthModeOpen:
+		return app.Slug + " answers only requests that sign in"
+	}
+	return ""
 }
 
 // PictureKey is where one picture of a page is kept; page counts from 1.
@@ -54,24 +71,48 @@ func PictureKey(accountID, deploymentID string, page int, picture string) string
 	return "visual-checks/" + accountID + "/" + deploymentID + "/" + strconv.Itoa(page) + "-" + picture + ".jpg"
 }
 
-// Tick records the releases to check, runs what is due and deletes old
-// pictures.
+// Tick records the releases to check, starts what is due and deletes old
+// pictures. It does not wait for the checks, so slow pages delay only their
+// own account's next check.
 func (w *Worker) Tick(ctx context.Context) {
 	now := w.Now()
 	if _, err := w.Store.RecordReleaseVisualChecks(ctx, now, now.Add(-api.VisualCheckLookbackHours*time.Hour), api.VisualCheckBatch); err != nil {
 		w.warn("record", "", err)
 	}
-	due, err := w.Store.ClaimReleaseVisualChecks(ctx, now, now.Add(api.VisualCheckLeaseSecs*time.Second), api.VisualCheckBatch)
+	w.start(ctx, now)
+	w.deleteOldPictures(ctx)
+	w.deleteOrphanedPictures(ctx)
+}
+
+func (w *Worker) start(ctx context.Context, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	free := api.VisualCheckBatch - len(w.busy)
+	if free <= 0 {
+		return
+	}
+	due, err := w.Store.ClaimReleaseVisualChecks(ctx, now, now.Add(api.VisualCheckLeaseSecs*time.Second), free, slices.Collect(maps.Keys(w.busy)))
 	if err != nil {
 		w.warn("claim", "", err)
 	}
-	var running sync.WaitGroup
-	for _, c := range due {
-		running.Go(func() { w.run(ctx, c) })
+	if w.busy == nil {
+		w.busy = map[string]bool{}
 	}
-	running.Wait()
-	w.deleteOldPictures(ctx)
+	for _, c := range due {
+		w.busy[c.AccountID] = true
+		w.running.Go(func() {
+			defer func() {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				delete(w.busy, c.AccountID)
+			}()
+			w.run(ctx, c)
+		})
+	}
 }
+
+// Wait returns when no check runs.
+func (w *Worker) Wait() { w.running.Wait() }
 
 func (w *Worker) warn(operation, deploymentID string, err error) {
 	w.Log.Warn("visual check: "+operation, "deployment", deploymentID, "err", err)
@@ -113,7 +154,22 @@ func (w *Worker) run(ctx context.Context, c state.ReleaseVisualCheck) {
 		}
 		c.State, c.Detail = api.VisualCheckFailed, detail
 	}
-	w.recorded(c, w.Store.FinishReleaseVisualCheck(record, c, w.Now()))
+	err = w.Store.FinishReleaseVisualCheck(record, c, w.Now())
+	w.recorded(c, err)
+	if errors.Is(err, state.ErrNotFound) {
+		w.dropPicturesOfDeleted(record, c)
+	}
+}
+
+// dropPicturesOfDeleted deletes what a check kept while its release was
+// deleted. When another worker only took the check over, they are that one's.
+func (w *Worker) dropPicturesOfDeleted(ctx context.Context, c state.ReleaseVisualCheck) {
+	if _, err := w.Store.ReleaseVisualCheck(ctx, c.DeploymentID); !errors.Is(err, state.ErrNotFound) {
+		return
+	}
+	if err := w.deletePictures(ctx, c); err != nil {
+		w.warn("delete pictures of a deleted release", c.DeploymentID, err)
+	}
 }
 
 // recorded logs a failed write. ErrNotFound means another worker took the
@@ -138,6 +194,9 @@ func (w *Worker) check(ctx context.Context, c *state.ReleaseVisualCheck) error {
 		return errFinal{"visual checks were turned off"}
 	} else if err != nil {
 		return fmt.Errorf("read settings: %w", err)
+	}
+	if closed := Closed(app); closed != "" {
+		return errFinal{closed + ", so its pages cannot be opened"}
 	}
 	d, err := w.Store.DeploymentByID(ctx, c.DeploymentID)
 	if err != nil {
@@ -347,10 +406,11 @@ func comparePage(path string, before, after, again *view, maxDifference int) (ap
 		return failed("in the new release, " + after.problem)
 	}
 	if before == nil {
-		page.State = api.VisualCheckFirst
+		// Nothing shows whether an error is new, so somebody has to look.
 		if after.status >= http.StatusBadRequest {
-			page.Note = fmt.Sprintf("answers %d", after.status)
+			return failed(fmt.Sprintf("answers %d", after.status))
 		}
+		page.State = api.VisualCheckFirst
 		return page, nil, nil
 	}
 	page.StatusBefore = before.status
@@ -421,6 +481,25 @@ func (w *Worker) deleteOldPictures(ctx context.Context) {
 		}
 		if err := w.Store.MarkVisualCheckPicturesDeleted(ctx, c.DeploymentID, now); err != nil {
 			w.warn("record deleted pictures", c.DeploymentID, err)
+		}
+	}
+}
+
+// deleteOrphanedPictures deletes the pictures of releases, apps and accounts
+// that were deleted.
+func (w *Worker) deleteOrphanedPictures(ctx context.Context) {
+	orphaned, err := w.Store.OrphanedVisualCheckPictures(ctx, api.VisualCheckBatch)
+	if err != nil {
+		w.warn("list orphaned pictures", "", err)
+		return
+	}
+	for _, c := range orphaned {
+		if err := w.deletePictures(ctx, c); err != nil {
+			w.warn("delete orphaned pictures", c.DeploymentID, err)
+			continue
+		}
+		if err := w.Store.ForgetOrphanedVisualCheckPictures(ctx, c.DeploymentID); err != nil && !errors.Is(err, state.ErrNotFound) {
+			w.warn("forget orphaned pictures", c.DeploymentID, err)
 		}
 	}
 }

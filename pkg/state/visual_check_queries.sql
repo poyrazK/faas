@@ -40,12 +40,18 @@ ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: ClaimReleaseVisualChecks :many
 -- Moving next_attempt_at forward is the lease; attempts tells a late worker
--- that another one took over.
+-- that another one took over. An account gets one check at a time, and none
+-- while one of its checks runs here, so its slow pages delay nobody else.
 UPDATE release_visual_checks v
 SET attempts = v.attempts + 1, next_attempt_at = sqlc.arg(leased_until)::timestamptz
 WHERE v.deployment_id IN (
     SELECT due.deployment_id FROM release_visual_checks due
     WHERE due.state = 'pending' AND due.next_attempt_at <= sqlc.arg(now)::timestamptz
+      AND due.deployment_id IN (
+          SELECT DISTINCT ON (oldest.account_id) oldest.deployment_id FROM release_visual_checks oldest
+          WHERE oldest.state = 'pending' AND oldest.next_attempt_at <= sqlc.arg(now)::timestamptz
+            AND NOT oldest.account_id = ANY(sqlc.arg(busy_accounts)::uuid[])
+          ORDER BY oldest.account_id, oldest.next_attempt_at, oldest.deployment_id)
     ORDER BY due.next_attempt_at, due.deployment_id
     LIMIT sqlc.arg(max_rows)::integer
     FOR UPDATE SKIP LOCKED)
@@ -85,3 +91,10 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- name: MarkVisualCheckPicturesDeleted :execrows
 UPDATE release_visual_checks SET pictures_deleted_at = sqlc.arg(now)::timestamptz
 WHERE deployment_id = sqlc.arg(deployment_id) AND pictures_deleted_at IS NULL;
+
+-- name: ListOrphanedVisualCheckPictures :many
+SELECT deployment_id, account_id, pages FROM visual_check_orphaned_pictures
+ORDER BY created_at, deployment_id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ForgetOrphanedVisualCheckPictures :execrows
+DELETE FROM visual_check_orphaned_pictures WHERE deployment_id = sqlc.arg(deployment_id);

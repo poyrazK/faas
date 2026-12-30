@@ -26391,7 +26391,9 @@ const (
 
 	VisualCheckIntervalSecs  = 10
 	VisualCheckLookbackHours = 24 * 30
-	VisualCheckBatch         = 4
+	// VisualCheckBatch is how many checks one apid runs at a time, each of
+	// another account.
+	VisualCheckBatch = 8
 	// VisualCheckTimeoutSecs bounds one check, its browser session included.
 	// The lease is longer, so no check still runs when another starts.
 	VisualCheckTimeoutSecs = 480
