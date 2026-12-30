@@ -1,4 +1,4 @@
--- filename: 20261229194746100_agent_team_versions.sql
+-- filename: 20261230083759100_agent_team_versions.sql
 -- migration-compat: expand
 -- ADR-20261229103500 §3: agent teams released with an app.
 
