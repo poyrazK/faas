@@ -306,6 +306,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
 | `gregale agents offers plan-set` | `gregale agent offer plan set` |
 | `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers ratings` | `gregale agent offer rating list` |
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
@@ -713,6 +714,8 @@ touch them. The tables below map each earlier name.
 | `gregale mcp connections approvals` | `gregale mcp connection approval set` |
 | `gregale mcp connections limits` | `gregale mcp connection limit get` |
 | `gregale mcp connections limits` | `gregale mcp connection limit set` |
+| `gregale mcp connections plan-mandate` | `gregale mcp connection mandate get` |
+| `gregale mcp connections plan-mandate` | `gregale mcp connection mandate set` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |

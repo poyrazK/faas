@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -20,23 +21,63 @@ const (
 	sandboxBrowserBatchesUsage     = "usage: gregale sandbox browser batches <create|list|get|cancel> [args]"
 	sandboxBrowserBatchCreateUsage = "usage: gregale sandbox browser batches create (<url> --goal TEXT --integration ID --model MODEL | --recipe NAME) " +
 		"--inputs JSON|@FILE|- [the flags of sandbox browser run]"
-	sandboxBrowserBatchListUsage   = "usage: gregale sandbox browser batches list [--schedule NAME]"
 	sandboxBrowserSchedulesUsage   = "usage: gregale sandbox browser schedules <set|list|get|rm> [args]"
 	sandboxBrowserScheduleSetUsage = "usage: gregale sandbox browser schedules set <name> (<url> --goal TEXT --integration ID --model MODEL | --recipe NAME [--input K=V]...) " +
 		"--cron EXPR [--timezone ZONE] [--paused] [the flags of sandbox browser run]"
 )
 
+// runBatchCommands is what the batches and schedules of browser runs and of
+// desktop runs differ in; both read and print the same.
+type runBatchCommands struct {
+	// group is their command's group, and command how a caller types it.
+	group, command string
+	list           func(*api.Client, context.Context, string) (api.SandboxBrowserRunBatchList, error)
+	get            func(*api.Client, context.Context, string, int, int) (api.SandboxBrowserRunBatch, error)
+	cancel         func(*api.Client, context.Context, string) (api.SandboxBrowserRunBatch, error)
+	schedules      func(*api.Client, context.Context) (api.SandboxBrowserRunScheduleList, error)
+	schedule       func(*api.Client, context.Context, string) (api.SandboxBrowserRunSchedule, error)
+	deleteSchedule func(*api.Client, context.Context, string) error
+}
+
+var browserRunBatches = runBatchCommands{group: "sandbox-browser", command: "gregale sandbox browser",
+	list: (*api.Client).ListSandboxBrowserRunBatches, get: (*api.Client).GetSandboxBrowserRunBatch, cancel: (*api.Client).CancelSandboxBrowserRunBatch,
+	schedules: (*api.Client).ListSandboxBrowserRunSchedules, schedule: (*api.Client).GetSandboxBrowserRunSchedule,
+	deleteSchedule: (*api.Client).DeleteSandboxBrowserRunSchedule}
+
+// read runs a batches subcommand that reads or cancels; ok is false for any
+// other.
+func (c runBatchCommands) read(args []string) (code int, ok bool) {
+	switch sub, rest := args[0], args[1:]; {
+	case sub == subList:
+		return c.batchList(rest), true
+	case sub == subGet && len(rest) == 1:
+		return c.batchGet(rest[0]), true
+	case sub == "cancel" && len(rest) == 1:
+		return c.batchCancel(rest[0]), true
+	}
+	return 0, false
+}
+
+// readSchedules is read for a schedules subcommand.
+func (c runBatchCommands) readSchedules(args []string) (code int, ok bool) {
+	switch sub, rest := args[0], args[1:]; {
+	case sub == subList && len(rest) == 0:
+		return c.scheduleList(), true
+	case sub == subGet && len(rest) == 1:
+		return c.scheduleGet(rest[0]), true
+	case sub == subRm && len(rest) == 1:
+		return sandboxBrowserDelete("schedule", rest[0], c.deleteSchedule), true
+	}
+	return 0, false
+}
+
 func cmdSandboxBrowserBatches(args []string) int {
 	if len(args) > 0 {
-		switch sub, rest := args[0], args[1:]; {
-		case sub == subCreate:
-			return cmdSandboxBrowserBatchCreate(rest)
-		case sub == subList:
-			return cmdSandboxBrowserBatchList(rest)
-		case sub == subGet && len(rest) == 1:
-			return cmdSandboxBrowserBatchGet(rest[0])
-		case sub == "cancel" && len(rest) == 1:
-			return cmdSandboxBrowserBatchCancel(rest[0])
+		if args[0] == subCreate {
+			return cmdSandboxBrowserBatchCreate(args[1:])
+		}
+		if code, ok := browserRunBatches.read(args); ok {
+			return code
 		}
 	}
 	PrintUsage(os.Stderr, sandboxBrowserBatchesUsage, "sandbox-browser")
@@ -108,29 +149,33 @@ func cmdSandboxBrowserBatchCreate(args []string) int {
 	if err != nil {
 		return printErr("Could not start the batch", err)
 	}
+	return browserRunBatches.started(batch)
+}
+
+func (c runBatchCommands) started(batch api.SandboxBrowserRunBatch) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(batch))
 	}
 	printSandboxBrowserBatch(batch)
-	_, _ = fmt.Fprintf(os.Stderr, "Read its results with: gregale sandbox browser batches get %s\n", batch.ID)
+	_, _ = fmt.Fprintf(os.Stderr, "Read its results with: %s batches get %s\n", c.command, batch.ID)
 	return 0
 }
 
-func cmdSandboxBrowserBatchList(args []string) int {
-	fs := newFlagSet("sandbox browser batches list", flag.ContinueOnError)
+func (c runBatchCommands) batchList(args []string) int {
+	fs := newFlagSet("sandbox batches list", flag.ContinueOnError)
 	schedule := fs.String("schedule", "", "only the runs this schedule started")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) {
-		PrintUsage(os.Stderr, sandboxBrowserBatchListUsage, "sandbox-browser")
+		PrintUsage(os.Stderr, "usage: "+c.command+" batches list [--schedule NAME]", c.group)
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.ListSandboxBrowserRunBatches(context.Background(), *schedule)
+	out, err := c.list(client, context.Background(), *schedule)
 	if err != nil {
 		return printErr("Could not list batches", err)
 	}
@@ -138,7 +183,7 @@ func cmdSandboxBrowserBatchList(args []string) int {
 		return jsonOut(writeNDJSON(out.Batches))
 	}
 	if len(out.Batches) == 0 {
-		printEmptyResult("browser run batches", "", "gregale sandbox browser batches create --help")
+		printEmptyResult("run batches", "", c.command+" batches create --help")
 	}
 	for _, b := range out.Batches {
 		printSandboxBrowserBatch(b)
@@ -150,20 +195,25 @@ func cmdSandboxBrowserBatchList(args []string) int {
 // API client reads at once.
 const sandboxBrowserBatchPage = 20
 
-// cmdSandboxBrowserBatchGet reads a batch with all its items.
-func cmdSandboxBrowserBatchGet(id string) int {
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
-	}
-	batch, err := client.GetSandboxBrowserRunBatch(context.Background(), id, 0, sandboxBrowserBatchPage)
+// readAll reads a batch with all its items.
+func (c runBatchCommands) readAll(ctx context.Context, client *api.Client, id string) (api.SandboxBrowserRunBatch, error) {
+	batch, err := c.get(client, ctx, id, 0, sandboxBrowserBatchPage)
 	for err == nil && batch.NextAfter > 0 {
 		var page api.SandboxBrowserRunBatch
-		if page, err = client.GetSandboxBrowserRunBatch(context.Background(), id, batch.NextAfter, sandboxBrowserBatchPage); err == nil {
+		if page, err = c.get(client, ctx, id, batch.NextAfter, sandboxBrowserBatchPage); err == nil {
 			page.Items = append(batch.Items, page.Items...)
 			batch = page
 		}
 	}
+	return batch, err
+}
+
+func (c runBatchCommands) batchGet(id string) int {
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	batch, err := c.readAll(context.Background(), client, id)
 	if err != nil {
 		return printErr("Could not read the batch", err)
 	}
@@ -186,12 +236,12 @@ func cmdSandboxBrowserBatchGet(id string) int {
 	return 0
 }
 
-func cmdSandboxBrowserBatchCancel(id string) int {
+func (c runBatchCommands) batchCancel(id string) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	batch, err := client.CancelSandboxBrowserRunBatch(context.Background(), id)
+	batch, err := c.cancel(client, context.Background(), id)
 	if err != nil {
 		return printErr("Could not cancel the batch", err)
 	}
@@ -213,15 +263,11 @@ func printSandboxBrowserBatch(b api.SandboxBrowserRunBatch) {
 
 func cmdSandboxBrowserSchedules(args []string) int {
 	if len(args) > 0 {
-		switch sub, rest := args[0], args[1:]; {
-		case sub == "set":
-			return cmdSandboxBrowserScheduleSet(rest)
-		case sub == subList && len(rest) == 0:
-			return cmdSandboxBrowserScheduleList()
-		case sub == subGet && len(rest) == 1:
-			return cmdSandboxBrowserScheduleGet(rest[0])
-		case sub == subRm && len(rest) == 1:
-			return sandboxBrowserDelete("schedule", rest[0], (*api.Client).DeleteSandboxBrowserRunSchedule)
+		if args[0] == "set" {
+			return cmdSandboxBrowserScheduleSet(args[1:])
+		}
+		if code, ok := browserRunBatches.readSchedules(args); ok {
+			return code
 		}
 	}
 	PrintUsage(os.Stderr, sandboxBrowserSchedulesUsage, "sandbox-browser")
@@ -246,8 +292,8 @@ func cmdSandboxBrowserScheduleSet(args []string) int {
 		return 1
 	}
 	name := positional[0]
-	if !api.ValidSandboxBrowserRunScheduleName(name) {
-		printCommandValidation(os.Stderr, "the schedule's name must be 1-63 lowercase letters, digits, - or _, starting with a letter or digit\n")
+	if err := sandboxRunScheduleRefusal(name, req.Cron, req.Timezone); err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
 	if err := sandboxBrowserRunRequest(&req.Run, f, positional[1:]); err != nil {
@@ -258,10 +304,6 @@ func cmdSandboxBrowserScheduleSet(args []string) int {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
-	if problem := api.ValidateSandboxBrowserRunCron(req.Cron, req.Timezone); problem != nil {
-		printCommandValidation(os.Stderr, "%s\n", problem.Detail)
-		return 1
-	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -269,12 +311,23 @@ func cmdSandboxBrowserScheduleSet(args []string) int {
 	return printSandboxBrowserScheduleResult(client.PutSandboxBrowserRunSchedule(context.Background(), name, req))
 }
 
-func cmdSandboxBrowserScheduleGet(name string) int {
+// sandboxRunScheduleRefusal says why no schedule takes the name and time.
+func sandboxRunScheduleRefusal(name, cron, timezone string) error {
+	if !api.ValidSandboxBrowserRunScheduleName(name) {
+		return errors.New("the schedule's name must be 1-63 lowercase letters, digits, - or _, starting with a letter or digit")
+	}
+	if problem := api.ValidateSandboxBrowserRunCron(cron, timezone); problem != nil {
+		return errors.New(problem.Detail)
+	}
+	return nil
+}
+
+func (c runBatchCommands) scheduleGet(name string) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	return printSandboxBrowserScheduleResult(client.GetSandboxBrowserRunSchedule(context.Background(), name))
+	return printSandboxBrowserScheduleResult(c.schedule(client, context.Background(), name))
 }
 
 func printSandboxBrowserScheduleResult(s api.SandboxBrowserRunSchedule, err error) int {
@@ -288,12 +341,12 @@ func printSandboxBrowserScheduleResult(s api.SandboxBrowserRunSchedule, err erro
 	return 0
 }
 
-func cmdSandboxBrowserScheduleList() int {
+func (c runBatchCommands) scheduleList() int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.ListSandboxBrowserRunSchedules(context.Background())
+	out, err := c.schedules(client, context.Background())
 	if err != nil {
 		return printErr("Could not list schedules", err)
 	}
@@ -301,7 +354,7 @@ func cmdSandboxBrowserScheduleList() int {
 		return jsonOut(writeNDJSON(out.Schedules))
 	}
 	if len(out.Schedules) == 0 {
-		printEmptyResult("browser run schedules", "", "gregale sandbox browser schedules set --help")
+		printEmptyResult("run schedules", "", c.command+" schedules set --help")
 	}
 	for _, s := range out.Schedules {
 		printSandboxBrowserSchedule(s)

@@ -1573,6 +1573,9 @@ message JobColdBootRequest {
   bool image_process = 19;
   string process_user = 20;
   string process_workdir = 21;
+  // The app whose secrets sealed_env holds. A vmmd that opens secrets through
+  // secretd is authorized by it (ADR-20261110210000 slice 3c-1).
+  string secrets_app_id = 22;
 }
 
 // JobInteractiveAttach is ADR-1330's per-task attach contract.
@@ -3356,6 +3359,10 @@ message RestoreExecutionRequest {
   // starts and shortly after (ADR-171 amendment 14). A vmmd from before the
   // field ignores it and the Run keeps its own quota throughout.
   bool startup_cpu_boost = 15;
+  // ephemeral_disk_mb is the Run's admitted writable disk (ADR-171 amendment
+  // 15). Zero, from a schedd without the field, keeps the runtime layer's own
+  // size; a vmmd from before the field ignores it, with the same effect.
+  int32 ephemeral_disk_mb = 16;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network

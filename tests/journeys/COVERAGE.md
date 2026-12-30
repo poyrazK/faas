@@ -120,7 +120,7 @@ spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
-with an Auth app, uses its free run, is refused another, is approved, uses the
+with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
 plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
 that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost
@@ -343,6 +343,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 `TestPaidAPISeller`), the URL elicitation form of the plan
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
+
+`TestMCPGatewaySignIn` (full tier, same flag) covers MCP servers that check no
+token themselves, so the gateway is their only access control. It uses
+`TestMCPSeller`'s issuer, plan and sign-up, then covers: a deploy refused until
+the gateway policy is stored (`deploy_needs_policy`), the first
+`mcp server deploy --require-reviewed-tools` of an `oauth-proxy` server promoted
+(`server_deployed`), calls without a token, with a broken signature or with a
+forged gateway header refused with 401 and the issuer named in the resource
+metadata (`strangers_refused`), a strict redeploy promoted while the gateway
+adds the account tools (`redeployed_with_reviewed_tools`), and an `api-key`
+server deployed and called with a consumer key only (`key_server_deployed`,
+`key_callers_only`). Not covered: sign-in through a Gregale Auth app.
 
 The service marketplace is internal. `TestServiceMarketplace` (full tier) skips
 without `GREGALE_E2E_OTHER_TOKEN`, the `service-marketplace` capability on both
@@ -686,6 +698,17 @@ the page proves by length and sum that the value arrived; no answer carries it.
 browser run` on a public page, and `cancel_closes_the_session` a cancel. It
 skips where browser runs are not offered. It does not cover the screenshots
 view, a person's help or a real model, which `TestMetalBrowserRun` does.
+
+`TestSandboxBrowserRecipes` (full tier, ADR-20261226090000 and
+ADR-20261226110000) saves a run on a mocked price page as a recipe and repeats
+it with other inputs: every step runs and the model is called once, for the
+answer. When the page's button has another name, the model takes over at that
+step, and its run is saved over the recipe. A batch answers for three inputs, a
+second batch is cancelled, and a schedule due in two minutes runs the recipe
+with no model call. The model is the shared probe's stand-in. It skips where
+recipes, batches or schedules are not offered. It does not cover a recipe that
+signs in, signed requests or a real model; `TestMetalBrowserRecipes` checks a
+signature inside a VM.
 
 `TestSandboxBrowserRunSites` (full tier) measures how often a real model
 finishes ten known errands on public practice sites (search, tables, forms,

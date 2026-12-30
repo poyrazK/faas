@@ -28,7 +28,7 @@ func TestOutboundRelayTLSPathsMatchTheIssuedLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := os.ReadFile(filepath.Join(roles, "control_plane_service", "tasks", "outbound_relay.yml"))
+	tasks, err := os.ReadFile(filepath.Join(roles, "control_plane_service", "tasks", "outbound_relay_pki.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestOutboundRelayTLSPathsMatchTheIssuedLeaves(t *testing.T) {
 		}
 	}
 	if !strings.Contains(string(tasks), "path: "+serverKey) {
-		t.Errorf("outbound_relay.yml does not grant outboundd read access to %s", serverKey)
+		t.Errorf("outbound_relay_pki.yml does not grant outboundd read access to %s", serverKey)
 	}
 
 	client := pki.FeatureRoles(pki.FeatureOutboundRelay, "compute-only")

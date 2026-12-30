@@ -6,10 +6,12 @@
 package sandboxes_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -271,6 +274,28 @@ type guest struct {
 	files bool
 	// syncs counts the publish's syncs of the source session.
 	syncs int
+	// claims opens a session token, whose plan limits bound each command.
+	claims func(token string) (sandboxtoken.Claims, error)
+	// secrets are the files the search for credentials lists, in order;
+	// search changes its answer.
+	secrets []secretFile
+	search  func(w http.ResponseWriter, res *api.SandboxForegroundExecResult) bool
+}
+
+// refuses answers a command past its session token's limits as the gateway
+// does (pkg/gateway/sandboxdata).
+func (g *guest) refuses(w http.ResponseWriter, r *http.Request, timeoutMillis, maxOutput int64) bool {
+	c, err := g.claims(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	switch {
+	case err != nil:
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", err.Error()))
+	case timeoutMillis > c.ExecTimeoutMaxMillis || maxOutput > c.ExecOutputMaxBytes:
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
+			fmt.Sprintf("timeout_ms %d of %d, max_output_bytes %d of %d", timeoutMillis, c.ExecTimeoutMaxMillis, maxOutput, c.ExecOutputMaxBytes)))
+	default:
+		return false
+	}
+	return true
 }
 
 func (g *guest) serve(t *testing.T) *httptest.Server {
@@ -278,10 +303,16 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Cmd        []string `json:"cmd"`
-			Background bool     `json:"background"`
+			Cmd            []string `json:"cmd"`
+			Background     bool     `json:"background"`
+			RunAs          string   `json:"run_as"`
+			TimeoutMillis  int64    `json:"timeout_ms"`
+			MaxOutputBytes int64    `json:"max_output_bytes"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if g.refuses(w, r, body.TimeoutMillis, body.MaxOutputBytes) {
+			return
+		}
 		if !body.Background {
 			// The publish's sync and the files check run in the foreground.
 			g.mu.Lock()
@@ -289,6 +320,11 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 				g.syncs++
 				g.mu.Unlock()
 				_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{})
+				return
+			}
+			if body.RunAs == sandboxproto.RunAsRoot {
+				g.mu.Unlock()
+				g.secretExec(w, body.Cmd)
 				return
 			}
 			exit := 1
@@ -338,6 +374,13 @@ func toolFixture(t *testing.T, g *guest) (*fixture, *toolStore) {
 	ts := newToolStore(f.store)
 	f.h.Store, f.h.Persistent, f.h.Checkpoints, f.h.Tools = ts, true, true, true
 	f.h.JobAccount = func(context.Context, string) (state.Account, error) { return pro(), nil }
+	if g != nil {
+		// The fixture's sessions carry no expiry, so their tokens are read as
+		// of before any.
+		g.claims = func(token string) (sandboxtoken.Claims, error) {
+			return f.signer.Verify(token, time.Time{}.Add(-time.Hour))
+		}
+	}
 	f.h.JobClient = api.NewClient(g.serve(t).URL, "").SetCompletionCache(nil)
 	ts.guest = g
 	f.store.sessions = append(f.store.sessions, agentstore.Sandbox{ID: toolSource, AccountID: account, State: agentstore.SandboxReady})
@@ -497,6 +540,41 @@ func TestToolPipelinePublishesWhenExamplesPass(t *testing.T) {
 	}
 	if _, ok := ts.checkpoints[v.Progress.ReadyCheckpointID]; !ok || len(ts.checkpoints) != 1 {
 		t.Fatalf("checkpoints kept = %+v, want only the ready one", ts.checkpoints)
+	}
+}
+
+// A run asks for no more than any plan that has tools lets one command use.
+func TestToolRunsFitEveryPlansCommandLimits(t *testing.T) {
+	for _, plan := range api.Plans {
+		if api.SandboxToolsMax[plan.PlanIndex()] == 0 {
+			continue
+		}
+		t.Run(string(plan), func(t *testing.T) {
+			f, ts := toolFixture(t, &guest{stdout: `{"score":0.9}`})
+			f.h.JobAccount = func(context.Context, string) (state.Account, error) {
+				return state.Account{ID: account, Plan: plan}, nil
+			}
+			publishAndBoot(t, f, ts)
+			if v := runExample(t, f, ts); v.State != api.SandboxToolReady {
+				t.Fatalf("version = %s: %s", v.State, v.ErrorMessage)
+			}
+		})
+	}
+}
+
+// The gateway's reason for refusing a command is in the log.
+func TestToolRunLogsWhyACommandWasRefused(t *testing.T) {
+	g := &guest{stdout: `{"score":0.9}`}
+	f, ts := toolFixture(t, g)
+	var log bytes.Buffer
+	f.h.Log = slog.New(slog.NewTextHandler(&log, nil))
+	publishAndBoot(t, f, ts)
+	g.claims = func(string) (sandboxtoken.Claims, error) { return sandboxtoken.Claims{}, nil }
+	if v := runExample(t, f, ts); v.State != api.SandboxToolFailed || !strings.Contains(v.ErrorMessage, "could not start the command") {
+		t.Fatalf("version = %s: %s", v.State, v.ErrorMessage)
+	}
+	if got := log.String(); !strings.Contains(got, "max_output_bytes") || !strings.Contains(got, "sandbox_id=") {
+		t.Fatalf("log = %q, want the refusal and the session", got)
 	}
 }
 

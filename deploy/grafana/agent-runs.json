@@ -1769,7 +1769,7 @@
           "sort": "desc"
         }
       },
-      "description": "ADR-20261218142233: sandbox tool versions that finished publishing, by outcome: ready, or the error code. source_checkpoint_failed and example_failed are usually the publisher's; clean_boot_failed, ready_checkpoint_failed, publish_timeout, start_failed and dispatch_failed (an example we could not run) are ours; plan_limit is the owner's own limit. Runbook FaasSandboxToolsFailing."
+      "description": "ADR-20261218142233: sandbox tool versions that finished publishing, by outcome: ready, or the error code. source_checkpoint_failed, secret_found, secret_check_failed and example_failed are usually the publisher's; clean_boot_failed, ready_checkpoint_failed, publish_timeout, start_failed and dispatch_failed (an example we could not run) are ours; plan_limit is the owner's own limit. Runbook FaasSandboxToolsFailing."
     },
     {
       "type": "timeseries",

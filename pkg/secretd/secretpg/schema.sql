@@ -139,6 +139,7 @@ CREATE TABLE deployments (
     id                   uuid NOT NULL PRIMARY KEY,
     app_id               uuid NOT NULL,
     build_registry_scope text[],
+    inferred_profile     jsonb,
     status               text NOT NULL,
     scope                text NOT NULL
 );
@@ -269,8 +270,9 @@ CREATE TABLE mcp_listings (
 -- project, whether that project's environment is protected, and secretd's
 -- record of every developer open.
 CREATE TABLE apps (
-    id         uuid NOT NULL PRIMARY KEY,
-    project_id uuid
+    id         uuid  NOT NULL PRIMARY KEY,
+    project_id uuid,
+    manifest   jsonb NOT NULL
 );
 
 CREATE TABLE project_environments (

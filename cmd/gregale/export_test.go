@@ -1469,6 +1469,7 @@ func ValidateMCPReviewedToolCatalogForTest(cfg mcphosting.Config, report mcphost
 	return validateMCPReviewedToolCatalog(cfg, report)
 }
 
+var ValidateMCPReviewedServerTools = validateMCPReviewedServerTools
 var RunMCPVerificationJobs = runMCPVerificationJobs
 var FinishPreviewRequestComparison = finishPreviewRequestComparison
 var FinishPreviewSecurityComparison = finishPreviewSecurityComparison
@@ -3922,6 +3923,13 @@ func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
 	old := sandboxHandoffPartBytes
 	sandboxHandoffPartBytes = n
 	t.Cleanup(func() { sandboxHandoffPartBytes = old })
+}
+
+// SetSandboxHandoffSnapshotMaxForTest caps the commit a handoff sends.
+func SetSandboxHandoffSnapshotMaxForTest(t interface{ Cleanup(func()) }, n int64) {
+	old := sandboxHandoffSnapshotMaxBytes
+	sandboxHandoffSnapshotMaxBytes = n
+	t.Cleanup(func() { sandboxHandoffSnapshotMaxBytes = old })
 }
 
 // StartSandboxHandoffTerminal answers the started terminal's handle.

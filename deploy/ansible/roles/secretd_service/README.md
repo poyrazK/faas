@@ -29,4 +29,7 @@ secretd logs in to Postgres as `faas_secretd`, through peer authentication as
 `faas-secretd`. It is the only role that may write `secret_grants` and
 `secret_open_audit`.
 
+`tasks/pki.yml` issues the leaves. The daily renewal (`pki_renew.yml`) runs
+only that file, so it never changes the unit or a drop-in.
+
 Runbook: `docs/runbooks/secretd.md`.

@@ -174,6 +174,7 @@ CREATE TABLE agent_versions (
  result_schema jsonb,
  rollout jsonb,
  offer json,
+ outcome_checks jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -222,7 +223,8 @@ CREATE TABLE agent_runs (
  source_sha256 text,
  source_bytes bigint,
  requested_ai_budget_millicents bigint,
- version_fixed boolean NOT NULL DEFAULT false
+ version_fixed boolean NOT NULL DEFAULT false,
+ outcome_checks_skip text
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -321,6 +323,30 @@ CREATE TABLE agent_deliveries (
  bucket_id uuid,
  bucket_app_id uuid,
  object_prefix text
+);
+CREATE TABLE agent_run_outcome_checks (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ run_id uuid NOT NULL,
+ ordinal smallint NOT NULL,
+ name text NOT NULL,
+ kind text NOT NULL,
+ advisory boolean NOT NULL DEFAULT false,
+ app_id uuid,
+ target text NOT NULL DEFAULT '',
+ params jsonb,
+ state text NOT NULL,
+ attempts integer NOT NULL DEFAULT 0,
+ next_attempt_at timestamptz NOT NULL DEFAULT now(),
+ deadline_at timestamptz NOT NULL,
+ give_up_at timestamptz NOT NULL,
+ lease_token text,
+ lease_expires_at timestamptz,
+ code text,
+ message text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
 );
 CREATE TABLE object_buckets (
  id uuid PRIMARY KEY,
@@ -905,6 +931,7 @@ CREATE TABLE sandbox_desktop_runs (
  files_left_out integer NOT NULL DEFAULT 0,
  files_error text,
  files_deleted_at timestamptz,
+ input_files jsonb,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (
@@ -937,6 +964,7 @@ CREATE TABLE sandbox_browser_run_schedules (
  next_at timestamptz,
  try_at timestamptz,
  last_error text NOT NULL DEFAULT '',
+ kind text NOT NULL DEFAULT 'browser',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, name)
@@ -949,6 +977,7 @@ CREATE TABLE sandbox_browser_run_batches (
  key_account_id uuid,
  key_id uuid,
  next_at timestamptz DEFAULT now(),
+ kind text NOT NULL DEFAULT 'browser',
  created_at timestamptz NOT NULL DEFAULT now(),
  cancelled_at timestamptz
 );
@@ -1337,6 +1366,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
     merge_result boolean NOT NULL DEFAULT false,
     skip_failure_email boolean NOT NULL DEFAULT false,
+    allow_secrets boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -3273,6 +3303,7 @@ CREATE TABLE agent_public_pages (
  signup_plan_id uuid,
  signups_per_day integer NOT NULL,
  auth_app text,
+ show_ratings boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_signup_links (

@@ -191,7 +191,7 @@ func (p *pipelinePlanner) planStage(step api.WorkflowStepSpec, prior *api.Create
 		p.definitions[target] = def
 	}
 	if p.source != nil {
-		if prob := def.Spec.ValidateTrigger(); prob != nil {
+		if prob := def.Spec.ValidateTrigger(false); prob != nil {
 			err = prob
 			return
 		}

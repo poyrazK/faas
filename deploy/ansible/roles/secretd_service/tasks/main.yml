@@ -174,20 +174,9 @@
     group: root
     mode: "0755"
 
-# A fleet-PKI feature leaf (pkg/pki secret-opener) for secretd.faas, issued
-# from the CA on this host. A run keeps a leaf valid for 30 days or more, so
-# this is also its renewal. The key stays root-only: systemd hands it to
-# secretd as a credential.
-- name: secretd_service — issue secretd's server and PostgreSQL verifier leaves
-  ansible.builtin.command:
-    argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, secret-opener, --box-role, control-plane,
-           --ca-dir, /etc/faas/tls, --root-dir, /etc/faas/tls]
-  register: faas_secretd_leaf
-  changed_when: (faas_secretd_leaf.stdout | from_json).issued | length > 0
+- name: secretd_service — issue secretd's server leaf and apid's client leaves
+  ansible.builtin.include_tasks: pki.yml
   when: faas_secretd_listen | length > 0
-  notify:
-    - restart faas-secretd
-    - restart faas-apid postgres verifier
 
 - name: secretd_service — install configuration drop-in
   ansible.builtin.template:
