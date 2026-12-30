@@ -2618,6 +2618,10 @@ HTTP 409 Conflict · Migration recovery blocked
 
 HTTP 422 Unprocessable Entity · Risky migrations
 
+Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).
+
+See [Check SQL migrations before a release](migration-check.md).
+
 ### `mirror_cross_app_mismatch`
 
 HTTP 422 Unprocessable Entity · Source and mirror deployments must belong to the same app
