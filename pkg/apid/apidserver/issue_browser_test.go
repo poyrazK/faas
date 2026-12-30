@@ -68,7 +68,7 @@ func TestIssueBrowserErrors(t *testing.T) {
 	// A release staged in the other production scope has served nobody.
 	dark := apidserver.IssueSeedDeployment(t, e, app, 9)
 	foreign := apidserver.IssueSeedDeployment(t, e, other, 2)
-	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live' WHERE id=$1", live.ID); err != nil {
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=100 WHERE id=$1", live.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=0 WHERE id=$1", dark.ID); err != nil {
@@ -90,7 +90,10 @@ func TestIssueBrowserErrors(t *testing.T) {
 
 	// A retry after another release went live is still the same event.
 	next := apidserver.IssueSeedDeployment(t, e, app, 3)
-	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status=CASE WHEN id=$1 THEN 'live' ELSE 'superseded' END WHERE app_id=$2", next.ID, app.ID); err != nil {
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='superseded', traffic_percent=0 WHERE app_id=$1 AND status='live'", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=100 WHERE id=$1", next.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := send(http.StatusOK, site, first); got.Accepted != 1 {
@@ -127,16 +130,6 @@ func TestIssueBrowserErrors(t *testing.T) {
 		t.Fatalf("ownership rule for browser errors = %d %s", w.Code, w.Body)
 	}
 
-	// Pages with a stale key do not silence a valid one from their address.
-	stale := map[string]string{"Authorization": "Bearer " + api.IssueBrowserKeyPrefix + "stale", "Origin": site}
-	for range 11 {
-		e.Do(t, "POST", browserIngestPath, api.IngestIssueBrowserEventsRequest{}, stale)
-	}
-	if w := e.Do(t, "POST", browserIngestPath, api.IngestIssueBrowserEventsRequest{}, stale); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("stale key after many tries = %d", w.Code)
-	}
-	send(http.StatusOK, site, first)
-
 	// An account the capability is not released to cannot use a key it has.
 	if err := (*e.S()).InstallCapabilityGate(); err != nil {
 		t.Fatal(err)
@@ -155,6 +148,33 @@ func TestIssueBrowserErrors(t *testing.T) {
 		t.Fatalf("revoke = %d %s", w.Code, w.Body)
 	}
 	send(http.StatusUnauthorized, site, browserError("after revoke"))
+}
+
+// Pages open with a revoked key do not silence a valid key from their address.
+func TestIssueBrowserStaleKeysDoNotBlockAnAddress(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanHobby)
+	app := apidserver.SeedPGApp(t, e, "browser-office")
+	const site = "https://shop.example"
+	key := apidserver.IssueDecode[api.IssueBrowserKey](t, e.Do(t, "POST", "/v1/apps/"+app.Slug+"/issue-browser-keys",
+		api.CreateIssueBrowserKeyRequest{Name: "web", AllowedOrigins: []string{site}}, nil), http.StatusCreated)
+	send := func(key string) int {
+		return e.Do(t, "POST", browserIngestPath, api.IngestIssueBrowserEventsRequest{Events: []api.IssueBrowserEvent{browserError("x")}},
+			map[string]string{"Authorization": "Bearer " + key, "Origin": site}).Code
+	}
+	stale := api.IssueBrowserKeyPrefix + "revoked"
+	if got := send(stale); got != http.StatusUnauthorized {
+		t.Fatalf("stale key = %d", got)
+	}
+	for range 11 {
+		send(stale)
+	}
+	if got := send(stale); got != http.StatusTooManyRequests {
+		t.Fatalf("stale key after many tries = %d", got)
+	}
+	// The app has no release yet, which only a request with a valid key learns.
+	if got := send(key.Key); got != http.StatusConflict {
+		t.Fatalf("valid key from the same address = %d", got)
+	}
 }
 
 func TestIssueBrowserKeysAreLimitedPerApp(t *testing.T) {
