@@ -8,7 +8,7 @@
 // notices, logs what the host sees and, with WithSandboxDeadGuestKill, ends
 // the VM and the session. Either way nothing is left on the host. Without
 // the switch the VM stays until the session is closed. A guest that is only
-// busy must keep its VM, even one starved for so long that it is asked a last
+// busy must keep its VM, even one stalled for so long that it is asked a last
 // time.
 package fcvm_test
 
@@ -364,24 +364,24 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 			}
 			wantNothingLeft(t, s.instance)
 		})
-		t.Run("switch on, starved guest", func(t *testing.T) {
+		t.Run("switch on, stalled guest", func(t *testing.T) {
 			t.Parallel()
-			s := on.open(t, "dg-starved", base, false)
+			s := on.open(t, "dg-stalled", base, false)
 			if err := s.call("true", 30*time.Second); err != nil {
-				t.Fatalf("a call before the load: %v", err)
+				t.Fatalf("a call before the stall: %v", err)
 			}
-			// 1 ms of CPU a second for the VM, until vmmd took the guest for
-			// dead and logged its evidence: then the last check begins.
-			full := fcvm.SwapVMCgroupForTest(t, api.PlanPro, s.instance, "cpu.max", "1000 1000000")
+			// Frozen behind vmmd's back, until vmmd took the guest for dead
+			// and logged its evidence: then the last check begins.
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "1")
 			s.awaitLines(t, deadGuestHostLine, 4, deadGuestWithin)
-			fcvm.SwapVMCgroupForTest(t, api.PlanPro, s.instance, "cpu.max", full)
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "0")
 			s.awaitLines(t, guestIsAliveLine, 1, 2*api.SandboxGuestLastCheckSec*time.Second)
 			t.Logf("the last check: %v", on.log.lines(t, guestIsAliveLine, s.instance)[0])
 			if n := len(on.log.lines(t, guestIsDeadLine, s.instance)); n != 0 {
 				t.Fatal("a live guest was found dead")
 			}
 			if err := s.call("true", 30*time.Second); err != nil {
-				t.Fatalf("a call after the load: %v", err)
+				t.Fatalf("a call after the stall: %v", err)
 			}
 		})
 		t.Run("switch on, busy guest", func(t *testing.T) {
