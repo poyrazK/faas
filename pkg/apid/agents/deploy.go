@@ -45,6 +45,9 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 		if prob == nil {
 			prob = h.memoryProblem(acct, agent.Spec.Memory != nil)
 		}
+		if prob == nil {
+			prob = h.outcomeChecksProblem(acct, agent.Spec)
+		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob
@@ -166,6 +169,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	if spec.Tests, err = a.AgentTests(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
+	if spec.OutcomeChecks, err = a.AgentOutcomeChecks(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	if spec.Rollout, err = a.RolloutSettings(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
@@ -173,6 +179,15 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 		spec.Deliveries[i].Bucket = d.Bucket
 	}
 	return agentstore.DeployedAgent{Name: a.Name, Description: a.Description, Spec: spec}, nil
+}
+
+// outcomeChecksProblem refuses outcome checks from an account they are not
+// released to, as an unknown key (ADR-20261225110748).
+func (h *Handler) outcomeChecksProblem(acct state.Account, spec agentstore.VersionSpec) *api.Problem {
+	if len(spec.OutcomeChecks) == 0 || h.OutcomeChecksAllowed != nil && h.OutcomeChecksAllowed(acct) {
+		return nil
+	}
+	return api.ErrValidation(`unknown key "outcome_checks"`)
 }
 
 // deployProblem maps the errors of agents managed by an app; nil for any
