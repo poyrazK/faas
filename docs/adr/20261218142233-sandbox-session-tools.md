@@ -306,3 +306,12 @@ Slice 4 chose no prefetch. A load test on production showed what that costs. The
 - **Best effort.** The publish never waits for a copy or fails with one, and a failed copy is not tried again: the first call on that node reads the store, as before. An older schedd or vmmd answers Unimplemented, and nothing is copied there.
 - **Measure.** `sandbox_capture_copies_total{outcome}` counts nodes: `copied`, `held` (it had the capture) or `failed`. A first start on a copied node still counts as `remote` in `sandbox_checkpoint_starts_total`, which tells where a session started and not how fast; `sandbox_session_start_seconds` with source `tool` shows the gain.
 - **Not covered.** A burst that lands after the copy was evicted, or on a fourth node, still waits for the store.
+
+## Amendment: deleting tools over MCP (2026-12-30)
+
+An agent could publish, share and call tools, but only the CLI and the API could delete one, so an agent that reached `SandboxToolsMax` or `SandboxToolVersionsMax` had to stop. `gregale_delete_sandbox_tool`, in the `sandbox-tools` toolset, deletes a tool with its versions and grants, or one version.
+
+- **Says first what it breaks.** Without `confirm=true` it deletes nothing. It returns the versions, the grantees, the calls still active, and the version that calls naming none would run afterwards. `version` 0 is refused, never read as the whole tool.
+- **Approval.** Both deletes are in the `delete` approval category, like every DELETE, so an agent key asks a person by default. `confirm` is for connections without that rule.
+- **Calls.** As for a delete from the CLI: running calls finish, queued ones fail with `deleted`, and a new call finds no tool or version.
+- **The list.** The connection's next `tools/list` re-reads the tools instead of showing a deleted one for up to a minute. Other connections catch up at their next refresh.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/outreach"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -31,7 +32,25 @@ type passHost struct {
 	audits   []string
 }
 
-func (h *passHost) Store() state.Store                       { return h.store }
+func (h *passHost) Store() state.Store { return h.store }
+func (h *passHost) TenantsAllowed(http.ResponseWriter, state.Account) bool {
+	return true
+}
+func (h *passHost) TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool) {
+	tenant, err := h.store.(state.PlatformTenantStore).GetPlatformTenant(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		httpkit.NotFound(w, "no such platform tenant")
+	}
+	return tenant, err == nil
+}
+func (h *passHost) LoadApp(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool) {
+	app, err := h.store.AppBySlug(r.Context(), slug)
+	if err != nil || app.AccountID != acct.ID {
+		httpkit.NotFound(w, "no such app")
+		return state.App{}, false
+	}
+	return app, true
+}
 func (h *passHost) HealthEnabled(state.Account) bool         { return h.health }
 func (h *passHost) UpgradeSignalsEnabled(state.Account) bool { return h.upgrade }
 func (h *passHost) SuggestPlan(context.Context, state.Account, string, []api.CustomerUpgradeReason) (*api.CustomerUpgradePlan, error) {
