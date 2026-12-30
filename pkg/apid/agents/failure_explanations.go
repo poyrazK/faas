@@ -196,7 +196,7 @@ func failureExplanationJSON(e agentstore.FailureExplanation) api.AgentFailureExp
 		}
 		out.Answer = &answer
 	case api.IssueExplanationFailed:
-		out.Failure = explanationFailure(e.State, e.OutcomeCode, e.OutcomeMessage)
+		out.Failure = explanationFailure(e.State, e.OutcomeCode, e.OutcomeMessage, e.ModelFailed)
 	}
 	return out
 }
