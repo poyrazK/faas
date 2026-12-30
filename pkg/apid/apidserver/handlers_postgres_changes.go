@@ -346,7 +346,29 @@ func (s *server) writePostgresChanges(w http.ResponseWriter, r *http.Request, ac
 		}
 	}
 	resp.CaptureID = cfg.CaptureID
+	if resp.DeliveryIssue, err = postgresChangesDeliveryIssue(r.Context(), store, src, app.ID, cfg); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("read postgres changes consumer"))
+		return
+	}
 	writeJSON(w, status, resp)
+}
+
+// postgresChangesDeliveryIssue reports a source whose app has no consumer for
+// its queue: its changes are captured, but wait in the customer's database.
+// A paused source delivers nothing anyway.
+func postgresChangesDeliveryIssue(ctx context.Context, store state.CommitChangesStore, src state.CommitSource, appID string, cfg state.CommitChangesConfig) (*api.PostgresChangesDeliveryIssue, error) {
+	if !src.Enabled && cfg.PendingInstall == nil {
+		return nil, nil
+	}
+	bound, err := store.CommitChangesQueueBound(ctx, src.AccountID, appID, cfg.QueueName)
+	if err != nil || bound {
+		return nil, err
+	}
+	return &api.PostgresChangesDeliveryIssue{
+		Code: api.PostgresChangesQueueConsumerMissing,
+		Message: "This app has no enabled consumer for queue " + cfg.QueueName + ", so captured changes wait in your database. " +
+			"Add a consumer for the queue to the app and deploy it, or enable the existing one; waiting changes are then delivered.",
+	}, nil
 }
 
 // putPostgresChangesConnection stores the relay login a BYO install created.

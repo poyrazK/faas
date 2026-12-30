@@ -127,6 +127,10 @@ func applyPostgresChanges(ctx context.Context, client postgresChangesClient, slu
 	}
 	if out.Managed {
 		PrintOK(osStdout, "Postgres changes installed on %s; changes go to queue %s.", out.Database, out.QueueName)
+		// During a deploy the consumer may still be on its way.
+		if explicit && out.DeliveryIssue != nil {
+			PrintWarn(os.Stderr, "%s", out.DeliveryIssue.Message)
+		}
 		return nil
 	}
 	if urlEnv == "" {

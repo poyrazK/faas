@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PostgresChangeFeed } from './PostgresChangeFeed.js';
+import type { PostgresChangesDeliveryIssue } from './PostgresChangesDeliveryIssue.js';
 import type { PostgresChangesPendingInstall } from './PostgresChangesPendingInstall.js';
 /**
  * The app's Postgres change capture and its relay health.
@@ -36,5 +37,6 @@ export type PostgresChangesResponse = {
    */
   capture_id?: string;
   pending_install?: PostgresChangesPendingInstall;
+  delivery_issue?: PostgresChangesDeliveryIssue;
 };
 

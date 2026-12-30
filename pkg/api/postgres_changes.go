@@ -189,4 +189,17 @@ type PostgresChangesResponse struct {
 	PendingEvents   *int64     `json:"pending_events,omitempty"`
 	BlockedEvents   *int64     `json:"blocked_events,omitempty"`
 	OldestPendingAt *time.Time `json:"oldest_pending_at,omitempty"`
+	// DeliveryIssue is why captured changes cannot be delivered now, apart
+	// from the relay's own health; nil when nothing stands in the way.
+	DeliveryIssue *PostgresChangesDeliveryIssue `json:"delivery_issue,omitempty"`
+}
+
+// PostgresChangesQueueConsumerMissing: the app has no enabled, app-wide
+// consumer of the source's queue.
+const PostgresChangesQueueConsumerMissing = "queue_consumer_missing"
+
+// PostgresChangesDeliveryIssue is a delivery problem and how to fix it.
+type PostgresChangesDeliveryIssue struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
