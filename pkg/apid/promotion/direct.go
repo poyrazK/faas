@@ -102,8 +102,8 @@ func UnfinishedPromotionBlock(ctx context.Context, store state.Store, accountID,
 	if earlier.Status == "running" && !Interrupted(earlier, time.Now()) {
 		return fmt.Sprintf("promotion %s into %s is still running; wait for it, then preview again", earlier.ID, environment), nil
 	}
-	return fmt.Sprintf("promotion %s into %s did not finish; roll it back with `gregale environment rollback %s %s --to %s --yes`, then promote again",
-		earlier.ID, environment, projectSlug, earlier.ID, environment), nil
+	return fmt.Sprintf("promotion %s into %s did not finish; finish it with `gregale environment resume %s %s --to %s`, or roll it back with `gregale environment rollback %s %s --to %s --yes` and promote again",
+		earlier.ID, environment, projectSlug, earlier.ID, environment, projectSlug, earlier.ID, environment), nil
 }
 
 // SkippedReleaseCommands names the changed workloads whose release command an
@@ -148,4 +148,21 @@ func RolledBackProblem(promotion state.ProjectEnvironmentPromotion) *api.Problem
 // request can no longer be executing it.
 func Interrupted(promotion state.ProjectEnvironmentPromotion, now time.Time) bool {
 	return promotion.Status == "running" && now.Sub(promotion.UpdatedAt) > api.ProjectEnvironmentPromotionInterruptedAfter
+}
+
+// ResumeProblem names why a promotion cannot be resumed from its record, or
+// returns nil for one that stopped part way and has nothing finishing it.
+func ResumeProblem(promotion state.ProjectEnvironmentPromotion, verified bool, now time.Time) *api.Problem {
+	conflict := func(title, detail string) *api.Problem {
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, title, detail)
+	}
+	switch {
+	case promotion.RollbackStatus != "":
+		return conflict("Promotion was rolled back", "this promotion was rolled back and cannot be resumed; preview and start a new one")
+	case verified:
+		return conflict("Promotion is health-verified", "Gregale finishes a promotion with health checks by itself; inspect its status, then abort or recover it there")
+	case promotion.Status == "running" && !Interrupted(promotion, now):
+		return conflict("Promotion is still running", "wait for the promotion to finish; one without progress for two minutes can be resumed")
+	}
+	return nil
 }

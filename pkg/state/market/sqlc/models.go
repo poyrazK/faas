@@ -211,3 +211,22 @@ type OrgMembership struct {
 	AccountID pgtype.UUID
 	RemovedAt pgtype.Timestamptz
 }
+
+type OutboundAiTagUsageDaily struct {
+	IntegrationID  pgtype.UUID
+	UsageDate      pgtype.Date
+	Tag            string
+	CostMillicents int64
+}
+
+type OutboundAiUsageDaily struct {
+	IntegrationID  pgtype.UUID
+	UsageDate      pgtype.Date
+	Caller         string
+	CostMillicents int64
+}
+
+type OutboundIntegration struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}

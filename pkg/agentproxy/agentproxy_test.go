@@ -167,6 +167,12 @@ func proxyHarness(t *testing.T, dst netip.AddrPort, caps Caps, block string) (di
 // proxyHarnessLog is proxyHarness with the connection log's lines.
 func proxyHarnessLog(t *testing.T, dst netip.AddrPort, caps Caps, block string) (dial func() net.Conn, registry *Registry, lines func() []map[string]any) {
 	t.Helper()
+	return proxyHarnessTraffic(t, dst, caps, block, nil)
+}
+
+// proxyHarnessTraffic is proxyHarnessLog counting into traffic.
+func proxyHarnessTraffic(t *testing.T, dst netip.AddrPort, caps Caps, block string, traffic *Traffic) (dial func() net.Conn, registry *Registry, lines func() []map[string]any) {
+	t.Helper()
 	upstream, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +204,7 @@ func proxyHarnessLog(t *testing.T, dst netip.AddrPort, caps Caps, block string) 
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", upstream.Addr().String())
 		},
-		PeekTimeout: 2 * time.Second, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
+		PeekTimeout: 2 * time.Second, Traffic: traffic, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
 	p.Configure(caps)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -342,7 +348,7 @@ func TestProxyRefusesPastACapAndNonPublicDestinations(t *testing.T) {
 func TestRegistrationAPI(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	reg := testRegistry(&now)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	call := func(method, peer, addr, body string) int {
 		r := httptest.NewRequest(method, "/v1/registrations/"+addr, strings.NewReader(body))
 		r.RemoteAddr = peer + ":40000"
@@ -392,7 +398,7 @@ func TestAddressForMatchesTheGatewayNATMap(t *testing.T) {
 // the registration API, and surfaces a refusal.
 func TestClientRegistersThroughTheAPI(t *testing.T) {
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "10.78.8.1:40000" // node fsn-2's tunnel address
 		h.ServeHTTP(w, r)

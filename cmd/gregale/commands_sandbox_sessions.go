@@ -92,6 +92,10 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionCompare(args[1:])
 	case "network":
 		return cmdSandboxSessionNetwork(args[1:])
+	case "network-suggestion":
+		return cmdSandboxSessionNetworkSuggest(args[1:])
+	case "traffic":
+		return cmdSandboxSessionTraffic(args[1:])
 	case "port-forward":
 		return cmdSandboxSessionPortForward(args[1:])
 	case "watch":

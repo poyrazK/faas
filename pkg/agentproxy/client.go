@@ -134,3 +134,37 @@ func egressString(egress netip.Addr) string {
 	}
 	return egress.String()
 }
+
+// trafficBodyMax bounds a traffic batch: a few minutes of groups and every
+// refusal a session keeps, at under 512 bytes each.
+const trafficBodyMax = 4 << 20
+
+// ErrNoTraffic is a gateway that has no traffic for the address: it does not
+// know the registration, or is from before the traffic log.
+var ErrNoTraffic = errors.New("agent proxy has no traffic for the VM")
+
+// Traffic collects addr's traffic since the batch ack names;
+// TrafficAckAll is the first request, which starts the count.
+func (c *Client) Traffic(ctx context.Context, addr netip.Addr, ack int64) (TrafficBatch, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/traffic/%s?ack=%d", c.BaseURL, addr, ack), nil)
+	if err != nil {
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %w", addr, err)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %w", addr, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return TrafficBatch{}, ErrNoTraffic
+	default:
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %s", addr, resp.Status)
+	}
+	var b TrafficBatch
+	if err := json.NewDecoder(io.LimitReader(resp.Body, trafficBodyMax)).Decode(&b); err != nil {
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %w", addr, err)
+	}
+	return b, nil
+}
