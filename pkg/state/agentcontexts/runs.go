@@ -477,21 +477,50 @@ func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsR
 	for _, r := range reads {
 		read[r.Package+"/"+r.Path] = true
 	}
-	// An inject event names the resolution, not its files: injection sends
-	// every pinned one.
-	injected, err := s.q.RunInjected(ctx, s.pool, sqlc.RunInjectedParams{RunID: row.ID, ResolutionID: row.ResolutionID})
+	injected, err := s.injectedFiles(ctx, accountID, row.ID, res)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, f := range res.Files {
-		reached := read[f.Package+"/"+f.Path] || injected && f.Pinned
-		if !reached {
-			out = append(out, fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path))
+		ref := fileRef(f)
+		if !read[f.Package+"/"+f.Path] && !injected[ref] {
+			out = append(out, ref)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// injectedFiles are the files injection sent on the run, by fileRef. An inject
+// event names a resolution, not its files: every pinned one was sent. A run
+// can also inject resolutions other than its own (pinned) that share files with it.
+func (s *Store) injectedFiles(ctx context.Context, accountID string, runID pgtype.UUID, pinned api.AgentContextResolution) (map[string]bool, error) {
+	ids, err := s.q.InjectedResolutions(ctx, s.pool, runID)
+	if err != nil {
+		return nil, err
+	}
+	sent := map[string]bool{}
+	for _, resID := range ids {
+		res := pinned
+		if key := idString(resID); key != pinned.ID {
+			if res, err = s.Resolution(ctx, accountID, key); errors.Is(err, ErrNotFound) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		for _, f := range res.Files {
+			if f.Pinned {
+				sent[fileRef(f)] = true
+			}
+		}
+	}
+	return sent, nil
+}
+
+func fileRef(f api.AgentContextResolvedFile) string {
+	return fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path)
 }
 
 // Turn returns one turn with its segments compared to the turn before.

@@ -227,9 +227,9 @@ SELECT * FROM (
 -- name: ReadPaths :many
 SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = @run_id AND kind = 'read';
 
--- name: RunInjected :one
-SELECT EXISTS (SELECT 1 FROM agent_context_run_events
-  WHERE run_id = @run_id AND kind = 'inject' AND resolution_id = @resolution_id);
+-- name: InjectedResolutions :many
+SELECT DISTINCT resolution_id FROM agent_context_run_events
+ WHERE run_id = @run_id AND kind = 'inject' AND resolution_id IS NOT NULL;
 
 -- name: UpsertOutcome :one
 INSERT INTO agent_context_run_outcomes (run_id, result, score, note) VALUES (@run_id, @result, @score, @note)

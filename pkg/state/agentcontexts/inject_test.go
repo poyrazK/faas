@@ -78,6 +78,14 @@ func TestInjectedFilesAreNotUnread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "base", map[string]string{
+		"instructions/style.md": "Long sentences.\n", "knowledge/go.md": "go\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	newer, err := s.Resolve(ctx, acct, "base", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	inject := func(r api.AgentContextResolution) agentcontexts.ReadEvent {
 		return agentcontexts.ReadEvent{Kind: api.AgentContextEventInject, Resolution: r, Package: r.Root.Name, Version: r.Root.Version}
 	}
@@ -91,7 +99,8 @@ func TestInjectedFilesAreNotUnread(t *testing.T) {
 		{"injected", []agentcontexts.ReadEvent{inject(res), inject(res)}, "base@1/knowledge/go.md frontend@1/knowledge/nav.md"},
 		{"injected-and-read", []agentcontexts.ReadEvent{inject(res), read}, "base@1/knowledge/go.md"},
 		{"read-only", []agentcontexts.ReadEvent{read}, all},
-		{"another-context-injected", []agentcontexts.ReadEvent{read, inject(other)}, all},
+		{"dependency-injected", []agentcontexts.ReadEvent{read, inject(other)}, "base@1/knowledge/go.md frontend@1/instructions/ui.md"},
+		{"newer-dependency-injected", []agentcontexts.ReadEvent{read, inject(newer)}, all},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, ev := range tc.events {
