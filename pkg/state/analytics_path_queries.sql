@@ -6,6 +6,7 @@ WITH anchors AS MATERIALIZED (
            e.at + make_interval(secs => sqlc.arg(window_seconds)::float8) AS closes_at
     FROM analytics_events e
     WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(event)::text
+      AND e.customer_id IS NOT NULL
       AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
     ORDER BY e.customer_id, e.at, e.id
     LIMIT sqlc.arg(anchor_limit)::int

@@ -75,6 +75,15 @@ func TestValidateRealtimeEndpoints(t *testing.T) {
 		{"trigger names endpoint and endpoint_id", func(m *Manifest) {
 			m.Triggers[0].Config["endpoint_id"] = "6f1c2a4e-1d9b-4c7a-9a39-0b8d6f0f4c11"
 		}, "not both"},
+		{"trigger without app names an endpoint without app", func(m *Manifest) {
+			m.Triggers[0].App, m.Realtime.Endpoints[0].App = "", ""
+		}, ""},
+		{"trigger without app names another app's endpoint", func(m *Manifest) {
+			m.Triggers[0].App = ""
+			for i := range m.Realtime.Endpoints {
+				m.Realtime.Endpoints[i].App = "shop"
+			}
+		}, "name the endpoint's app on the trigger too"},
 		{"several functions need app", func(m *Manifest) {
 			m.Functions = []FunctionSpec{{Name: "a"}, {Name: "b"}}
 		}, "app is required"},

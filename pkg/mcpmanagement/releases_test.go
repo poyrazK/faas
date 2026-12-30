@@ -34,6 +34,8 @@ type releaseFixture struct {
 	submissions     map[string]api.DeploymentSubmissionReceipt
 	attempts        []string
 	submissionReads int
+	// summary answers the serving release's summary; nil answers 404.
+	summary *api.DeploymentSummaryResponse
 }
 
 func newReleaseFixture(t *testing.T, writes bool) (*releaseFixture, *mcp.ClientSession, context.Context) {
@@ -105,6 +107,12 @@ func (f *releaseFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/v1/apps/alpha/deployments/" + f.current + "/summary":
+		if f.summary == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(f.summary)
 	case "/v1/account":
 		_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: f.account})
 	case "/v1/apps/alpha":

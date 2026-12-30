@@ -211,8 +211,11 @@ func TestObserveReleaseDecidesSyntheticChecks(t *testing.T) {
 		return state.RunnableSyntheticCheck{SyntheticCheck: state.SyntheticCheck{AccountID: account, AppID: "app"}}
 	}
 	ctx := context.Background()
-	if releaseFor(t, store, nil).Synthetic(ctx, check(proAccount)) {
-		t.Error("a preview capability must stay off until released")
+	if !releaseFor(t, store, nil).Synthetic(ctx, check(proAccount)) {
+		t.Error("a beta capability must be on by default")
+	}
+	if releaseFor(t, store, map[string]platformflags.Definition{"synthetic-checks": {Enabled: false}}).Synthetic(ctx, check(proAccount)) {
+		t.Error("a switched-off capability must stay off")
 	}
 	released := releaseFor(t, store, map[string]platformflags.Definition{"synthetic-checks": on})
 	if !released.Synthetic(ctx, check(proAccount)) {
@@ -237,8 +240,11 @@ func TestObserveReleaseDecidesSLORollups(t *testing.T) {
 	store := observeReleaseFake{accounts: releaseAccounts()}
 	def := func(account string) state.SLO { return state.SLO{AccountID: account, AppID: "app"} }
 	ctx := context.Background()
-	if releaseFor(t, store, nil).SLO(ctx, def(proAccount)) {
-		t.Error("a preview capability must stay off until released")
+	if !releaseFor(t, store, nil).SLO(ctx, def(proAccount)) {
+		t.Error("a beta capability must be on by default")
+	}
+	if releaseFor(t, store, map[string]platformflags.Definition{"custom-slos": {Enabled: false}}).SLO(ctx, def(proAccount)) {
+		t.Error("a switched-off capability must stay off")
 	}
 	released := releaseFor(t, store, map[string]platformflags.Definition{"custom-slos": on})
 	if !released.SLO(ctx, def(proAccount)) || !released.SLO(ctx, def(pastDueAccount)) {
@@ -251,5 +257,26 @@ func TestObserveReleaseDecidesSLORollups(t *testing.T) {
 	}
 	if !releaseFor(t, observeReleaseFake{err: errors.New("connection refused")}, nil).SLO(ctx, def(proAccount)) {
 		t.Error("an unreadable account must keep its rollups")
+	}
+}
+
+// adr: 20261225110748 — the email about a scheduled agent needs a live owner
+// with hosted agents. Unlike an alert, it waits when the owner is unreadable:
+// the next pass sends it.
+func TestObserveReleaseDecidesAgentScheduleEmails(t *testing.T) {
+	store := observeReleaseFake{accounts: releaseAccounts()}
+	written := map[string]platformflags.Definition{"agents": {Enabled: true, Default: true}}
+	ctx := context.Background()
+	if releaseFor(t, store, map[string]platformflags.Definition{"agents": {}}).agentSchedules(ctx, proAccount, "app") {
+		t.Error("an account without hosted agents must get no email")
+	}
+	released := releaseFor(t, store, written)
+	for account, want := range map[string]bool{proAccount: true, freeAccount: true, pastDueAccount: true, suspendedAccount: false, deletingAccount: false, goneAccount: false} {
+		if got := released.agentSchedules(ctx, account, "app"); got != want {
+			t.Errorf("account %s = %v, want %v", account, got, want)
+		}
+	}
+	if releaseFor(t, observeReleaseFake{err: errors.New("connection refused")}, written).agentSchedules(ctx, proAccount, "app") {
+		t.Error("an unreadable owner must wait for the next pass")
 	}
 }

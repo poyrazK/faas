@@ -1,4 +1,4 @@
-import { HTTPError, organizationClaims } from './authz.mjs'
+import { HTTPError, organizationClaims, orgListAllowed } from './authz.mjs'
 import { actClaims } from './impersonation.mjs'
 import { consentPath, limits, oauthAudience } from './config.mjs'
 
@@ -8,7 +8,9 @@ import { consentPath, limits, oauthAudience } from './config.mjs'
 //  - GoTrue sends people to SITE_URL + consentPath to approve a client; the
 //    front redirects them to the hosted consent page on this host instead.
 //  - A client's token reaches only userinfo and its own sign-out here; every
-//    other route on this host is for the application's own sessions.
+//    other route on this host is for the application's own sessions. A
+//    token for a resource in AUTH_OAUTH_ORG_RESOURCES also lists its user's
+//    organizations.
 //  - GoTrue's custom access token hook gives a client's token the audience
 //    of the resource (RFC 8707) it asked for, or oauthAudience, so a verifier
 //    set up for this app's own tokens ("authenticated") never accepts one.
@@ -50,10 +52,12 @@ export function isClientToken(claims) {
 // clientTokenAllowed lists what a client's token may call on this host:
 // the userinfo endpoint, ending its own session (GoTrue's default sign-out
 // scope is every session of the user), and checking a permission of its
-// user, which a resource server such as an MCP server needs.
-export function clientTokenAllowed(method, url) {
+// user, which a resource server such as an MCP server needs. A token for
+// one of orgResources (AUTH_OAUTH_ORG_RESOURCES) may also list its user's
+// organizations; authz checks that again on the verified token.
+export function clientTokenAllowed(method, url, claims = null, orgResources = []) {
   return (method === 'GET' && url === '/auth/v1/oauth/userinfo') || (method === 'POST' && url === '/auth/v1/logout?scope=local') ||
-    (method === 'POST' && url === '/authz/v1/authorize')
+    (method === 'POST' && url === '/authz/v1/authorize') || (method === 'GET' && url === '/authz/v1/orgs' && orgListAllowed(claims, orgResources))
 }
 
 // wellKnownPath maps the RFC 8414 and OIDC discovery URLs for the issuer

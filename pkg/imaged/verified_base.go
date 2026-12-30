@@ -64,6 +64,9 @@ func (h *Handler) ensureVerifiedBaseExt4(ctx context.Context, r verifiedBaseRequ
 	if cached, ok, err := h.reuseVerifiedBase(ctx, r, store, r.ref); err != nil || ok {
 		return cached, err
 	}
+	if reusesBaseOnly(ctx) {
+		return BaseStageResult{}, errBaseNeedsBuild
+	}
 	resolved, err := resolver.ResolveImage(ctx, r.ref, nil)
 	if err != nil {
 		return BaseStageResult{}, fmt.Errorf("imaged: resolve base image: %w", err)
@@ -107,6 +110,12 @@ func (h *Handler) ensureVerifiedBaseExt4(ctx context.Context, r verifiedBaseRequ
 	return result, err
 }
 
+// reuseVerifiedBase finishes staging from the current producer when it is the
+// base r asks for. When another release's image is current instead, it uses
+// the base this release published earlier and makes it current again: during a
+// rollout with new base images each release used to rebuild its own base after
+// the other's deploys, for 30-100 s each time, and every rebuild made the
+// other release do the same (ADR-20261026181418, amendment 2026-12-29).
 func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, store state.BaseImageProducerStore, source string) (BaseStageResult, bool, error) {
 	producer, err := store.GetCurrentBaseImageProducer(ctx, r.key)
 	if errors.Is(err, state.ErrNotFound) {
@@ -115,8 +124,19 @@ func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 	if err != nil {
 		return BaseStageResult{}, false, err
 	}
+	var replaced state.BaseImageProducer
+	if producer.Input.SourceReference != source {
+		replaced = producer
+		producer, err = store.LatestBaseImageProducer(ctx, r.key, source, baseGuestDigest(r.guestDigest))
+		if errors.Is(err, state.ErrNotFound) {
+			return BaseStageResult{}, false, nil
+		}
+		if err != nil {
+			return BaseStageResult{}, false, err
+		}
+	}
 	in := producer.Input
-	if in.SourceReference != source || in.LayoutVersion != baseLayoutVersion || !h.keepsProducerGuestInit(producer, r.guestDigest) {
+	if in.LayoutVersion != baseLayoutVersion || !h.keepsProducerGuestInit(producer, r.guestDigest) {
 		return BaseStageResult{}, false, nil
 	}
 	if !baseCacheParentMatches(ctx, store, in, r) {
@@ -125,6 +145,11 @@ func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 	started := time.Now()
 	if !h.verifiedBaseArtifactReusable(ctx, r, in.Artifact) {
 		return BaseStageResult{}, false, nil
+	}
+	if replaced.ID != "" {
+		if err := h.selectVerifiedBase(ctx, r, store, producer, replaced); err != nil {
+			return BaseStageResult{}, false, err
+		}
 	}
 	checked := time.Now()
 	image, err := imagechain.Validate(in.ImageChain, in.SourceDigest, in.SelectedDigest)
@@ -139,6 +164,86 @@ func (h *Handler) reuseVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 			"check_ms", checked.Sub(started).Milliseconds(), "finish_ms", time.Since(checked).Milliseconds())
 	}
 	return result, err == nil, err
+}
+
+// selectVerifiedBase makes producer, whose bytes this node's cache holds, the
+// current one of its key again. A new producer is only recorded after its
+// bytes were published, and a build whose record was refused leaves its bytes
+// behind, so the shared copy is checked first and replaced when it differs.
+//
+// replaced was the current producer when this one was chosen. Checking the
+// shared copy can take a while, so the store refuses the selection as stale
+// when another node changed the base in between.
+func (h *Handler) selectVerifiedBase(ctx context.Context, r verifiedBaseRequest, store state.BaseImageProducerStore, producer, replaced state.BaseImageProducer) error {
+	republished, err := h.restoreSharedBase(ctx, r, producer.Input.Artifact)
+	if err != nil {
+		// This release's base is still replaced, as after a lost race, so the
+		// deploy or start tries again later instead of failing on one storage
+		// error.
+		return fmt.Errorf("imaged: restore the shared copy of base %q: %w: %w", r.key, state.ErrApplicationStandardRuntimeStale, err)
+	}
+	if err := waitWhileEvidenceBusy(ctx, func() error {
+		_, err := store.SelectBaseImageProducer(ctx, producer.ID, replaced.ID)
+		return err
+	}); err != nil {
+		return fmt.Errorf("imaged: select published base %q: %w", r.key, err)
+	}
+	if h.log != nil {
+		h.log.Info("imaged: this release's published base is current again", "key", r.key, "producer", producer.ID,
+			"source", producer.Input.SourceReference, "replaced_source", replaced.Input.SourceReference, "republished", republished)
+	}
+	return nil
+}
+
+// restoreSharedBase reports whether it had to publish this node's verified
+// copy of artifact, because the shared one was missing or held other bytes. A
+// failed read proves neither, and publishing starts by refusing cold boots on
+// the base, so it is returned instead.
+func (h *Handler) restoreSharedBase(ctx context.Context, r verifiedBaseRequest, artifact imagechain.BaseArtifact) (bool, error) {
+	shared, err := storage.GetCanonical(ctx, r.be, artifact.StorageKey)
+	if err == nil {
+		err = verifyBaseArtifactBytes(ctx, shared, artifact)
+	}
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, errBaseBytesDiffer) {
+		return false, err
+	}
+	cached, err := r.be.Get(ctx, artifact.StorageKey)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = cached.Close() }()
+	// As for a build: no earlier verdict may vouch for the bytes until the
+	// producer's own scan is written again.
+	if err := r.invalidateScan(ctx); err != nil {
+		return false, err
+	}
+	if err := r.be.Put(ctx, artifact.StorageKey, cached); err != nil {
+		return false, err
+	}
+	if err := h.checkCachedBaseArtifact(ctx, r.be, artifact); err != nil {
+		return false, err
+	}
+	return true, h.writeBaseContentSidecar(ctx, r.be, r.key)
+}
+
+// errBaseNeedsBuild answers a reuse-only staging (withReusedBaseOnly) of a
+// base that has to be built.
+var errBaseNeedsBuild = errors.New("imaged: runtime base needs a build")
+
+type reusedBaseOnlyKey struct{}
+
+// withReusedBaseOnly makes base staging return errBaseNeedsBuild where it
+// would build.
+func withReusedBaseOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reusedBaseOnlyKey{}, true)
+}
+
+func reusesBaseOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(reusedBaseOnlyKey{}).(bool)
+	return only
 }
 
 // Invalid or missing cache bytes require a verified rebuild before reuse.
@@ -257,7 +362,9 @@ func (h *Handler) buildVerifiedChildBase(ctx context.Context, r verifiedBaseRequ
 		return build, err
 	}
 	if !parentSourceMatches(parent.Input.SourceReference, r.parentRef) || parent.Input.LayoutVersion != baseLayoutVersion || !h.keepsProducerGuestInit(parent, r.guestDigest) {
-		return build, fmt.Errorf("imaged: selected parent producer does not match base intent")
+		// The parent was staged just before its child, so another node's
+		// release has published its own parent in between.
+		return build, fmt.Errorf("imaged: selected parent producer does not match base intent: %w", state.ErrApplicationStandardRuntimeStale)
 	}
 	base, err := imagechain.Validate(parent.Input.ImageChain, parent.Input.SourceDigest, parent.Input.SelectedDigest)
 	if err != nil {
@@ -282,13 +389,24 @@ func (h *Handler) buildVerifiedChildBase(ctx context.Context, r verifiedBaseRequ
 	expected := imagechain.ParentMaterialization{Artifact: parent.Input.Artifact, TargetDir: staging}
 	actual, err := owner.MaterializeVerifiedParentExt4(ctx, expected)
 	if err != nil {
-		return build, err
+		return build, staleParentError(ctx, store, parent, err)
 	}
 	if actual != expected || ctx.Err() != nil {
 		return build, fmt.Errorf("imaged: parent materialization binding mismatch")
 	}
 	build.parent, build.materialization = parent, &actual
 	return h.applyVerifiedBaseDelta(ctx, r, build, staging, len(base.DiffIDs))
+}
+
+// staleParentError marks err as a stale runtime base when another node has
+// replaced parent since it was selected: vmmd then finds the other node's
+// bytes under the parent's key and refuses them.
+func staleParentError(ctx context.Context, store state.BaseImageProducerStore, parent state.BaseImageProducer, err error) error {
+	current, lookupErr := store.GetCurrentBaseImageProducer(ctx, parent.Input.Artifact.StorageKey)
+	if lookupErr != nil || current.ID == parent.ID {
+		return err
+	}
+	return fmt.Errorf("imaged: materialize superseded parent: %w: %w", state.ErrApplicationStandardRuntimeStale, err)
 }
 
 func (h *Handler) applyVerifiedBaseDelta(ctx context.Context, r verifiedBaseRequest, build verifiedBaseBuild, staging string, start int) (verifiedBaseBuild, error) {

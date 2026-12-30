@@ -1,0 +1,4 @@
+access: public # visitors have no Gregale key; app.js limits and signs instead
+hosting:
+  port: 8080
+  health: /healthz

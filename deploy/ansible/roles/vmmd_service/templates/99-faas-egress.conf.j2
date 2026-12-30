@@ -5,14 +5,26 @@ Environment="FAAS_PUBLIC_IFACE={{ public_iface | default(ansible_default_ipv4.in
 Environment="FAAS_HOST_BRIDGE_CIDR={{ masquerade_cidr | default('10.100.0.0/16', true) }}"
 # vmmd replaces the whole ruleset on every rebuild, so its private ports must
 # be every port the boot policy (nftables role) opens to the control plane:
-# the app edge's control listener and connector metrics (ADR-1343 §5) and
-# Promtail's metrics (ADR-20261023124955) as well as the fixed list.
+# the app edge's control listener and connector metrics (ADR-1343 §5),
+# Promtail's metrics (ADR-20261023124955), the S3 gateway's control listener
+# and connector metrics (ADR-20261031122757), the node agent gateway's proxy
+# metrics (ADR-20261117185346 N6) and forwardd's metrics as well as the fixed
+# list.
 {% set faas_private_ingress_ports = faas_control_plane_allowed_ports | default([]) | list %}
 {% if (faas_edge_on_compute_nodes | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
 {% set faas_private_ingress_ports = faas_private_ingress_ports + [faas_edge_connector_metrics_port | default(20241), faas_edge_control_port | default(9109)] %}
 {% endif %}
 {% if (faas_obs_logs_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
 {% set faas_private_ingress_ports = faas_private_ingress_ports + [9080] %}
+{% endif %}
+{% if (faas_object_gateway_on_compute_nodes | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+{% set faas_private_ingress_ports = faas_private_ingress_ports + [faas_object_gateway_control_port | default(9096), faas_object_gateway_connector_metrics_port | default(20242)] %}
+{% endif %}
+{% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] and (faas_agentproxyd_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+{% set faas_private_ingress_ports = faas_private_ingress_ports + [faas_agentproxyd_node_metrics_port | default(9473)] %}
+{% endif %}
+{% if (forwardd_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] and (forwardd_overlay_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+{% set faas_private_ingress_ports = faas_private_ingress_ports + [forwardd_metrics_port | default(9161)] %}
 {% endif %}
 Environment="FAAS_PRIVATE_INGRESS_CIDRS={{ faas_control_plane_allowed_cidrs | default([]) | join(',') }}"
 Environment="FAAS_PRIVATE_INGRESS_TCP_PORTS={{ faas_private_ingress_ports | join(',') }}"

@@ -28,6 +28,45 @@ until that key is restored or the binding expires. See the
 [admission ADR](../adr/20261113010000-atomic-source-run-admission.md) for cutover and
 rollback requirements.
 
+## The Free plan
+
+`faas_code_runs_free` (`FAAS_EXECUTION_FREE_PLAN_ENABLED` on apid) opens plain
+runs to Free accounts: one unfinished run, 10 s, 256 MB, 200 runs in any 24
+hours (ADR-20261224120000). It is off by default. Deploy schedd first, because schedd keeps Free runs behind
+paid ones and to 8 live runs across the fleet. Turning it off refuses Free at
+once; admitted runs finish.
+
+## A full CPU at the start of small runs
+
+`faas_code_runs_startup_cpu_boost` (`FAAS_EXECUTION_STARTUP_CPU_BOOST` on schedd,
+compute nodes) lets runs below one CPU use one full CPU while they start and
+shortly after (ADR-171 amendment 14). It is off by default. Release vmmd first;
+an older one ignores the request. vmmd logs `startup CPU boost tail complete`
+with the run's id when it puts the run's own quota back. Runs that end sooner log
+nothing.
+
+## Runs that reach named hosts
+
+`faas_code_runs_network_allowlist` (`FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED`
+on apid) admits `network.mode: allowlist` on paid plans (ADR-20261224160000). It
+is off by default. Before turning it on:
+
+- release vmmd, schedd and gatewayd-internal on every node. An older
+  gatewayd-internal forwards lookups of refused names, and nothing reports it;
+- each compute node needs the egress route `web` sandboxes use: an egress
+  gateway, or `egress.sandbox_node_egress` in the manifest.
+
+These runs cold boot unless `faas_execution_networked_template_shapes`
+(compute nodes) captures their shape with a network device. It takes the same
+entries as `faas_execution_template_shapes`, is empty by default, and costs one
+more memory file of the shape's size per entry and node. Set it only after every
+node's schedd and vmmd run a release that has it. A shape removed and added back
+within one release stays cold until the next release changes the runtime.
+
+For an abuse report, search vmmd's log for
+`execution egress`: one line per run with the account and the domains it was
+granted or refused. Turning the switch off refuses new requests at once.
+
 ## Stored files and contracts
 
 Operators apply the additive migrations and upgrade schedd, vmmd, guest images,
@@ -36,7 +75,15 @@ apid and the public/internal API proxies before setting
 writer gate defaults off. Disable it before rollback, drain queued extended
 Runs and retain compatible file readers, keys, storage and GC until all retained
 files expire or are deleted. `extended_admissions` in Runs capabilities reports
-the new admission gate. The feature remains preview.
+the new admission gate. The feature remains preview: only accounts that a rule
+on the `run-extensions` platform flag names can reach its routes, and Runs
+capabilities offers it to those accounts only.
+
+apid and every compute node need the same object store: apid writes input files
+that vmmd reads, and vmmd writes output files that apid serves. Keep
+`FAAS_STORAGE_ACCESS=secretd` off on the nodes while files are on;
+`pkg/storagegrant` does not know the `execution-files/` keys yet and refuses
+them.
 
 ## Dependency profiles
 
@@ -60,6 +107,12 @@ With Ansible, turn it on in two converges:
 2. `faas_code_runs_python_data: true` in
    `group_vars/control_plane/code_runs.yml`. Add a `python-data-v1` template
    shape only after step 1.
+
+A data template is captured with NumPy and pandas already imported (ADR-171
+amendment 12). vmmd logs `execution template captured without its profile
+imported` when the import failed or did not finish within 30 s (`err` says
+which); Runs still work, but
+each one imports the libraries itself.
 
 No release moves this digest. The nightly CVE monitor scans it as
 `execution-python-data-v1-pinned`; when it reports a fixable CRITICAL, pin the
@@ -99,7 +152,7 @@ The schedd `/metrics` registry exposes payload-free execution signals:
 
 * `schedd_execution_active{runtime}` — claimed runs currently in restore or execution.
 * `schedd_execution_total{runtime,status}` — runs durably acknowledged in a terminal state.
-* `schedd_execution_phase_duration_seconds{runtime,phase}` — restore, execute, teardown, and finalize latency.
+* `schedd_execution_phase_duration_seconds{runtime,phase}` — resolve, restore, execute, teardown, and finalize latency. `resolve` is the time schedd spends choosing the template or cold boot before it asks vmmd for the VM.
 * `schedd_execution_failures_total{runtime,reason}` — bounded restore, transport, teardown, finalization, lease, protocol, and output-limit failures.
 * `schedd_execution_output_bytes_total{runtime}` — result/stdout/stderr byte volume, without output content.
 * `schedd_execution_sweeps_total{outcome}` — recovery-sweep success and error counts.
@@ -124,3 +177,15 @@ disabled, it verifies that admission fails closed with the documented 501
 problem. When enabled, it submits a bounded Node 24 run and polls its receipt
 until stdout contains the smoke marker. Set `GREGALE_API_URL` for a non-default
 origin and `FAAS_EXECUTION_SMOKE_TIMEOUT_SECONDS` to change the polling limit.
+
+## Run disks (ADR-171 amendment 15)
+
+vmmd extends each Run's own disk to its `ephemeral_disk_mb` plus 24 MB before
+the VM starts; blocks are used only as the Run writes them. Right after a node
+gets this release, vmmd logs `restore failed, falling back to cold boot` with
+`captured with a smaller run disk` until the new base's templates are captured.
+A lasting stream of that line means the node's templates are not being
+recaptured. schedd logs `execution waits for node disk` while a node is
+below `sandbox_node_min_free_disk_gb` plus the disk promised to its live Runs.
+A dependency environment built before this release keeps the 10 MB; create it
+again to fix that.

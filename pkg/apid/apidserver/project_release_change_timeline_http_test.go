@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // ADR-20261021101117: selected activation history uses one sorted cursor for
@@ -133,7 +134,7 @@ func TestProjectReleaseChangeTimelinePagesAcrossSources(t *testing.T) {
 		ID: 9, AppID: app.ID, RuleID: rule.ID, Operation: "updated", CreatedAt: edited.UpdatedAt,
 		PolicyBatchID: 9, PolicyBeforeVersion: 1, PolicyAfterVersion: 2,
 	}}}
-	*(*e.S()).Store() = fixture
+	*(*e.S()).Store() = statetest.NewMem(fixture)
 	path := "/v1/projects/" + project.Slug + "/environments/production/release-sets/activations"
 	var history api.ProjectReleaseActivationPage
 	if rec := guardDo(t, e, http.MethodGet, path, nil, &history); rec.Code != http.StatusOK || len(history.Items) != 3 {

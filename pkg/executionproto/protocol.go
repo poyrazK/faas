@@ -67,6 +67,12 @@ const (
 	// MaxFailureMessageBytes prevents a language/runtime error from becoming a
 	// second unbounded output channel. The host maps it to a safe public detail.
 	MaxFailureMessageBytes = 512
+
+	// FailureDiskFull is a Run that used up its ephemeral_disk_mb. Hosts from
+	// before the code report it as guest_error.
+	FailureDiskFull = "disk_full"
+	// DiskFullMessage is the caller-safe message for FailureDiskFull.
+	DiskFullMessage = "the execution's disk is full; ask for a larger ephemeral_disk_mb or write less"
 	// Outbound calls have a separate budget from stdout/result/artifacts. The
 	// limits are intentionally much smaller than MaxFrameBytes, which also
 	// carries execution source and bundles.
@@ -355,7 +361,7 @@ func (r Request) Validate() error {
 	if r.MaxOutput < api.ExecutionOutputMinBytes || r.MaxOutput > api.ExecutionOutputHardMaxBytes {
 		return fmt.Errorf("%w: max_output_bytes is outside the hard range", ErrInvalidRequest)
 	}
-	if r.NetworkMode != api.ExecutionNetworkNone {
+	if r.NetworkMode != api.ExecutionNetworkNone && r.NetworkMode != api.ExecutionNetworkAllowlist {
 		return fmt.Errorf("%w: network mode %q is not supported", ErrInvalidRequest, r.NetworkMode)
 	}
 	return nil

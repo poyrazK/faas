@@ -36,13 +36,41 @@ const (
 	// CodeSandboxVolumeCopying: the volume's copy of another volume's
 	// version (from_version) is not stored yet; retry shortly.
 	CodeSandboxVolumeCopying = "sandbox_volume_copying"
+	// CodeSandboxVolumeUploading: files uploaded to the volume are not in a
+	// version yet; retryable.
+	CodeSandboxVolumeUploading = "sandbox_volume_uploading"
+	// CodeSandboxVolumeFileNotFound: the version has no file or directory at
+	// the path, or the volume no such upload.
+	CodeSandboxVolumeFileNotFound = "sandbox_volume_file_not_found"
+	// CodeSandboxVolumeFileUnreadable: the path is not what was asked for (a
+	// directory, a symlink), or the filesystem there cannot be read.
+	CodeSandboxVolumeFileUnreadable = "sandbox_volume_file_unreadable"
+	// CodeSandboxVolumeFileTooLarge: the file is over what is served without
+	// a session.
+	CodeSandboxVolumeFileTooLarge = "sandbox_volume_file_too_large"
 	// CodeSandboxVolumeVersionBehind: a paused session writes a named volume
 	// whose newest copy only its pause's node holds, and that node has not
 	// taken the resume back within SandboxPinnedResumeWaitSec. It resumes
 	// only once the owner accepts booting from the newest stored version
-	// (ADR-20261209094558 amendment 1).
+	// (ADR-20261209094558 amendment 1). Also an upload to a volume whose last
+	// writer ended without storing its last writes.
 	CodeSandboxVolumeVersionBehind = "sandbox_volume_version_behind"
 )
+
+// Pause modes (ADR-20261224185300): full keeps the session's memory and
+// disk, so its processes run on after the resume; filesystem keeps the disk
+// alone, so the pause is quick whatever the memory size and the resume starts
+// the session fresh on the same files.
+const (
+	SandboxPauseFull       = "full"
+	SandboxPauseFilesystem = "filesystem"
+)
+
+// PauseSandboxRequest is POST /v1/sandboxes/{id}/pause's optional body.
+type PauseSandboxRequest struct {
+	// Mode is SandboxPauseFull (the default) or SandboxPauseFilesystem.
+	Mode string `json:"mode,omitempty"`
+}
 
 // ResumeSandboxRequest is POST /v1/sandboxes/{id}/resume's optional body.
 type ResumeSandboxRequest struct {
@@ -105,10 +133,14 @@ type SandboxVolume struct {
 	// (POST /v1/sandbox-volumes/{id}/versions) and not yet stored; the
 	// version that answers it is the first newer than it.
 	VersionRequestedAt *time.Time `json:"version_requested_at,omitempty"`
-	// CopyFromVersion is the version the volume was created from while its
-	// copy is not stored yet; no session attaches it until then.
-	CopyFromVersion string                `json:"copy_from_version,omitempty"`
-	LatestVersion   *SandboxVolumeVersion `json:"latest_version,omitempty"`
+	// CopyFromVersion is the version the volume was created from, or is
+	// being rolled back to, while that is not stored yet; no session
+	// attaches it until then.
+	CopyFromVersion string `json:"copy_from_version,omitempty"`
+	// PendingUploads counts the uploaded files not yet in a version; no
+	// session attaches it read-write until they are.
+	PendingUploads int                   `json:"pending_uploads,omitempty"`
+	LatestVersion  *SandboxVolumeVersion `json:"latest_version,omitempty"`
 	// StoredBytes is what its stored versions keep, billed as sandbox
 	// storage.
 	StoredBytes int64             `json:"stored_bytes"`
@@ -125,6 +157,85 @@ type SandboxVolumeVersion struct {
 	SizeBytes int64      `json:"size_bytes"`
 	CreatedAt time.Time  `json:"created_at"`
 	StoredAt  *time.Time `json:"stored_at,omitempty"`
+}
+
+// RollbackSandboxVolumeRequest is POST /v1/sandbox-volumes/{id}/rollback.
+type RollbackSandboxVolumeRequest struct {
+	// Version is one of the volume's stored versions.
+	Version string `json:"version"`
+}
+
+// SandboxVolumeFile is a file or directory of a volume's stored version.
+type SandboxVolumeFile struct {
+	Name string `json:"name"`
+	// Type is file, dir, symlink or other.
+	Type string `json:"type"`
+	// Mode is the permission bits in octal, such as 0644.
+	Mode       string    `json:"mode"`
+	SizeBytes  int64     `json:"size_bytes"`
+	ModifiedAt time.Time `json:"modified_at"`
+	// Target is where a symlink points.
+	Target string `json:"target,omitempty"`
+}
+
+// SandboxVolumeFileList is GET /v1/sandbox-volumes/{id}/files:list: a
+// directory's entries by name.
+type SandboxVolumeFileList struct {
+	// Version is the stored version listed; empty when the volume has none.
+	Version string              `json:"version,omitempty"`
+	Path    string              `json:"path"`
+	Items   []SandboxVolumeFile `json:"items"`
+	// NextCursor asks for the entries after these.
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// Upload states.
+const (
+	SandboxVolumeUploadPending = "pending"
+	SandboxVolumeUploadApplied = "applied"
+	SandboxVolumeUploadFailed  = "failed"
+)
+
+// SandboxVolumeUpload is a file on its way into a volume.
+type SandboxVolumeUpload struct {
+	ID        string `json:"id"`
+	VolumeID  string `json:"volume_id"`
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+	// State is SandboxVolumeUploadPending, Applied or Failed.
+	State string `json:"state"`
+	// Version holds the file, once applied.
+	Version string `json:"version,omitempty"`
+	// Error says why it failed.
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// SandboxVolumeVersionHeader names the version a download came from.
+const SandboxVolumeVersionHeader = "X-Gregale-Volume-Version"
+
+// SandboxVolumeUploadPathProblem says why an upload's path, from the
+// volume's root, is refused, or "". A node writes it with a tool whose
+// script takes no other characters.
+func SandboxVolumeUploadPathProblem(p string) string {
+	switch {
+	case !strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "/":
+		return "path must name a file from the volume's root, such as /models/weights.bin"
+	case len(p) > 1024 || strings.Count(p, "/") > 32:
+		return "path is longer than 1024 bytes or deeper than 32 directories"
+	}
+	for name := range strings.SplitSeq(p[1:], "/") {
+		if len(name) > 255 {
+			return "a file or directory name is longer than 255 bytes"
+		}
+	}
+	for _, r := range p {
+		if ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._@+-", r); !ok {
+			return "an uploaded path holds letters, digits, . _ @ + - and / only; write other names from a session"
+		}
+	}
+	return ""
 }
 
 // SandboxVolumeList is GET /v1/sandbox-volumes, newest first.
@@ -216,10 +327,29 @@ func ErrSandboxVolumeCheckpointed(volume string, checkpoints int) *Problem {
 // is not stored yet.
 func ErrSandboxVolumeCopying() *Problem {
 	p := NewProblem(http.StatusConflict, CodeSandboxVolumeCopying, "Sandbox volume copy in progress",
-		"the volume's copy of its from_version is not stored yet; retry in a few seconds")
+		"the volume's copy or rollback is not stored yet; retry in a few seconds")
 	retry := true
 	p.Retryable = &retry
 	return p
+}
+
+// ErrSandboxVolumeUploading is a writer, a rollback or another change of a
+// volume whose uploaded files are not in a version yet.
+func ErrSandboxVolumeUploading() *Problem {
+	p := NewProblem(http.StatusConflict, CodeSandboxVolumeUploading, "Sandbox volume upload in progress",
+		"files uploaded to the volume are not stored in a version yet; retry in a few seconds")
+	retry := true
+	p.Retryable = &retry
+	return p
+}
+
+// ErrSandboxVolumeUnsaved is an upload to a volume whose last writer ended
+// before its last writes were stored: the version the file would go into
+// does not have them, and would replace the copy that does.
+func ErrSandboxVolumeUnsaved() *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeVersionBehind, "Sandbox volume has unsaved writes",
+		"the session that wrote the volume last ended before all its writes were stored, and a file uploaded now would replace them. "+
+			"Start a session that attaches the volume read-write and close it, then upload; or roll the volume back to a version to give them up")
 }
 
 // ErrSandboxVolumeRWAttached is a fork or checkpoint of a session holding

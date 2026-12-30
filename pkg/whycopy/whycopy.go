@@ -413,6 +413,21 @@ var catalog = map[string]Render{
 		Why:  "before taking traffic Gregale ran the app's verification contract against the new release; a required check failed or could not run, so the release was not promoted and the previous one keeps serving",
 		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.verification_contract for the failing check\n• fix the app or the check, then deploy again\n• mark a check `advisory: true` to report it without blocking",
 	},
+	api.CodeAgentImageFailed: {
+		Hint: "the image of one of your agents could not be built, so the release was not promoted",
+		Why:  "this release has an agent with harness.build in gregale.yaml; Gregale builds that folder's Dockerfile before the release takes traffic and the build failed, so the previous release and its agents keep running",
+		Fix:  "• read the build error in the deployment's failure message\n• build the folder locally with `docker build`, or run `gregale agent dev <name>`, which builds it too\n• fix the Dockerfile, then deploy again",
+	},
+	api.CodeAgentTestsFailed: {
+		Hint: "a test case of one of your agents did not pass, so the release was not promoted",
+		Why:  "this release changes an agent that declares tests in gregale.yaml; Gregale ran them before the release took traffic and a required case failed, so the previous release and its agents keep running",
+		Fix:  "• run `gregale agent tests <deployment-id>` to see each case and its run\n• fix the prompt or the case, check it with `gregale agent test <name>`, then deploy again\n• mark a case `advisory: true` to report it without blocking",
+	},
+	api.CodeAgentTestsUnavailable: {
+		Hint: "a test case of one of your agents could not run, so the release was not promoted",
+		Why:  "this release changes an agent that declares tests in gregale.yaml; a required case could not be run after several attempts, or not in time, so it says nothing about the agent; the previous release keeps running",
+		Fix:  "• run `gregale agent tests <deployment-id>` to see why the case could not run\n• check the agent's AI integration and your plan's daily run limit, then deploy again",
+	},
 	api.CodeMCPContractBreaking: {
 		Hint: "your new release breaks the MCP tools your paying customers rely on",
 		Why:  "the MCP server has a published listing, so before taking traffic Gregale compared the new release's tools with the contract the listing promised; a tool was removed or its input narrowed, so the release was not promoted and the previous one keeps serving",

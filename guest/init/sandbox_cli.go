@@ -20,7 +20,7 @@ type sandboxCLIConn interface {
 }
 
 func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandboxCLIConn, error)) int {
-	const usage = "usage: gregale [--json] <whoami|status|deployments|logs> [--limit N]"
+	const usage = "usage: gregale [--json] <whoami|status|deployments|logs> [--limit N]\n       gregale [--json] identity-token --audience AUDIENCE\n       gregale [--json] sign-request --authority HOST"
 	globalJSON := len(args) > 0 && args[0] == "--json"
 	if globalJSON {
 		args = args[1:]
@@ -36,6 +36,12 @@ func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandbox
 	jsonOutput := fs.Bool("json", globalJSON, "write JSON")
 	if req.Command == sandboxproto.CLIDeployments || req.Command == sandboxproto.CLILogs {
 		fs.IntVar(&req.Limit, "limit", 20, "maximum rows to return")
+	}
+	if req.Command == sandboxproto.CLIIdentityToken {
+		fs.StringVar(&req.Audience, "audience", "", "who the token is for, such as sts.amazonaws.com")
+	}
+	if req.Command == sandboxproto.CLISignRequest {
+		fs.StringVar(&req.Authority, "authority", "", "the https host the request goes to, such as shop.example.com")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -81,7 +87,7 @@ func requestSandboxCLI(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn,
 	if err := conn.SetDeadline(time.Now().Add(sandboxproto.CLITimeout)); err != nil {
 		return reply, err
 	}
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
+	if err := sandboxproto.WriteCLIRequest(conn, req); err != nil {
 		return reply, err
 	}
 	err = json.NewDecoder(io.LimitReader(conn, sandboxproto.CLIMaxReplyBytes)).Decode(&reply)
@@ -90,6 +96,16 @@ func requestSandboxCLI(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn,
 
 func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply) {
 	switch command {
+	case sandboxproto.CLIIdentityToken:
+		// The token alone, so a script can redirect it to a file.
+		if reply.IdentityToken != nil {
+			_, _ = fmt.Fprintln(out, reply.IdentityToken.AccessToken)
+		}
+	case sandboxproto.CLISignRequest:
+		// As curl -H @- reads them.
+		if h := reply.SignedRequest; h != nil {
+			_, _ = fmt.Fprintf(out, "Signature-Agent: %s\nSignature-Input: %s\nSignature: %s\n", h.Agent, h.Input, h.Signature)
+		}
 	case sandboxproto.CLIWhoami:
 		_, _ = fmt.Fprintf(out, "Sandbox %s\n", reply.SandboxID)
 		if reply.App != nil {

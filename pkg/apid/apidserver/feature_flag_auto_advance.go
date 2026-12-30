@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 const (
@@ -103,7 +104,7 @@ func (s *server) autoAdvanceFeatureFlagRollout(ctx context.Context, candidate st
 	if !ok {
 		return nil
 	}
-	evidenceStore, ok := s.store.(state.FeatureFlagEvidenceStore)
+	evidenceStore, ok := optional.As[state.FeatureFlagEvidenceStore](s.store)
 	if !ok {
 		return nil
 	}

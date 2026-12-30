@@ -432,6 +432,19 @@ discarded. Evacuation retries the move on its next sweep. schedd's
 `dbsched: move failed` log names the failed step: copy, archive handoff or
 switch.
 
+### FaasDatabaseUpgradeWithoutBackup (warn)
+
+A major upgrade ended, but its first base backup on the new major failed three
+times. The database serves. Until a backup is stored, nothing after the upgrade
+can be restored; a restore to a point before it still works, on the old major.
+
+1. `journalctl -u faas-schedd | grep -E 'no base backup on the new major|base backup failed'`
+   names the database and the cause, usually the archive bucket or its
+   credentials. Fix that.
+2. The backup sweep (every 10 minutes) tries again and logs `base backup stored`.
+   The database is kept from idling out for an hour. After that, or after a
+   schedd restart, it may park; wake it so that the sweep reaches it.
+
 ### FaasDatabaseUpgradeFailed (page)
 
 An in-place PostgreSQL major upgrade failed. The database is `failed`, with

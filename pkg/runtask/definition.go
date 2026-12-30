@@ -40,6 +40,9 @@ func Normalize(r api.PublishExecutionTaskRequest, plan api.Plan) (api.PublishExe
 			return r, api.ExecutionTaskVersionResponse{}, api.ErrValidation("task schemas must be bounded local JSON Schema contracts")
 		}
 	}
+	if !plan.ExecutionExtensionsAllowed() {
+		return r, api.ExecutionTaskVersionResponse{}, api.ErrExecutionsNotAllowed(plan)
+	}
 	resolved, problem := d.Resolve(plan)
 	if problem != nil {
 		return r, api.ExecutionTaskVersionResponse{}, problem

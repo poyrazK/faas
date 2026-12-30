@@ -171,7 +171,9 @@ func (s *Store) event(ctx context.Context, tx pgx.Tx, runID pgtype.UUID, kind st
 		Package: truncate(pkg, 64), Version: int32(version), Path: truncate(path, 512)})
 }
 
-// SetOutcome records a run's outcome; a later one replaces it.
+// SetOutcome records a run's outcome; a later one replaces it. A run whose
+// every call failed was never recorded, so its outcome makes it, except under
+// a key the platform gives its own runs.
 func (s *Store) SetOutcome(ctx context.Context, accountID, runKey string, req api.AgentContextOutcomeRequest) (api.AgentContextRun, error) {
 	switch req.Result {
 	case api.AgentContextOutcomeSuccess, api.AgentContextOutcomeFailure, api.AgentContextOutcomeAbandoned:
@@ -182,7 +184,8 @@ func (s *Store) SetOutcome(ctx context.Context, accountID, runKey string, req ap
 		return api.AgentContextRun{}, ErrInvalidRun
 	}
 	acct, row, err := s.runRow(ctx, accountID, runKey)
-	if err != nil {
+	missing := errors.Is(err, ErrNotFound) && agentcontext.ValidRunKey(runKey) && !agentcontext.HostedKey(runKey)
+	if err != nil && !missing {
 		return api.AgentContextRun{}, err
 	}
 	var score pgtype.Float8
@@ -190,6 +193,13 @@ func (s *Store) SetOutcome(ctx context.Context, accountID, runKey string, req ap
 		score = pgtype.Float8{Float64: *req.Score, Valid: true}
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if missing {
+			run, err := s.q.TouchRun(ctx, tx, sqlc.TouchRunParams{AccountID: acct, RunKey: runKey, Source: api.AgentContextRunSourceHeader})
+			if err != nil {
+				return err
+			}
+			row.ID = run.ID
+		}
 		if _, err := s.q.UpsertOutcome(ctx, tx, sqlc.UpsertOutcomeParams{RunID: row.ID, Result: req.Result, Score: score, Note: req.Note}); err != nil {
 			return err
 		}
@@ -446,8 +456,8 @@ func runWarnings(overBudget, unknown int, duplicateTokens int64, row sqlc.ListRu
 	return w
 }
 
-// unread lists the pinned resolution's files the run never read, as
-// package@version/path, sorted.
+// unread lists the files of the run's resolution that it neither read nor got
+// injected, as package@version/path, sorted.
 func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsRow) ([]string, error) {
 	if !row.ResolutionID.Valid {
 		return nil, nil
@@ -467,14 +477,50 @@ func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsR
 	for _, r := range reads {
 		read[r.Package+"/"+r.Path] = true
 	}
+	injected, err := s.injectedFiles(ctx, accountID, row.ID, res)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, f := range res.Files {
-		if !read[f.Package+"/"+f.Path] {
-			out = append(out, fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path))
+		ref := fileRef(f)
+		if !read[f.Package+"/"+f.Path] && !injected[ref] {
+			out = append(out, ref)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// injectedFiles are the files injection sent on the run, by fileRef. An inject
+// event names a resolution, not its files: every pinned one was sent. A run
+// can also inject resolutions other than its own (pinned) that share files with it.
+func (s *Store) injectedFiles(ctx context.Context, accountID string, runID pgtype.UUID, pinned api.AgentContextResolution) (map[string]bool, error) {
+	ids, err := s.q.InjectedResolutions(ctx, s.pool, runID)
+	if err != nil {
+		return nil, err
+	}
+	sent := map[string]bool{}
+	for _, resID := range ids {
+		res := pinned
+		if key := idString(resID); key != pinned.ID {
+			if res, err = s.Resolution(ctx, accountID, key); errors.Is(err, ErrNotFound) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		for _, f := range res.Files {
+			if f.Pinned {
+				sent[fileRef(f)] = true
+			}
+		}
+	}
+	return sent, nil
+}
+
+func fileRef(f api.AgentContextResolvedFile) string {
+	return fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path)
 }
 
 // Turn returns one turn with its segments compared to the turn before.

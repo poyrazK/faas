@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.project_environment_branch_response import ProjectEnvironmentBranchResponse
     from ..models.project_environment_clone_operation_response import ProjectEnvironmentCloneOperationResponse
     from ..models.project_environment_clone_response import ProjectEnvironmentCloneResponse
+    from ..models.project_environment_deletion_plan import ProjectEnvironmentDeletionPlan
     from ..models.project_promotion_backup_policy import ProjectPromotionBackupPolicy
 
 
@@ -46,6 +47,8 @@ class ProjectEnvironmentResponse:
     credentials."""
     branch: ProjectEnvironmentBranchResponse | Unset = UNSET
     """How an environment branches from its parent."""
+    deletion: ProjectEnvironmentDeletionPlan | Unset = UNSET
+    """Managed data that deleting the environment permanently removes. Returned only for include=deletion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -87,6 +90,10 @@ class ProjectEnvironmentResponse:
         if not isinstance(self.branch, Unset):
             branch = self.branch.to_dict()
 
+        deletion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.deletion, Unset):
+            deletion = self.deletion.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -115,6 +122,8 @@ class ProjectEnvironmentResponse:
             field_dict["clone_operation"] = clone_operation
         if branch is not UNSET:
             field_dict["branch"] = branch
+        if deletion is not UNSET:
+            field_dict["deletion"] = deletion
 
         return field_dict
 
@@ -123,6 +132,7 @@ class ProjectEnvironmentResponse:
         from ..models.project_environment_branch_response import ProjectEnvironmentBranchResponse
         from ..models.project_environment_clone_operation_response import ProjectEnvironmentCloneOperationResponse
         from ..models.project_environment_clone_response import ProjectEnvironmentCloneResponse
+        from ..models.project_environment_deletion_plan import ProjectEnvironmentDeletionPlan
         from ..models.project_promotion_backup_policy import ProjectPromotionBackupPolicy
 
         d = dict(src_dict)
@@ -174,6 +184,13 @@ class ProjectEnvironmentResponse:
         else:
             branch = ProjectEnvironmentBranchResponse.from_dict(_branch)
 
+        _deletion = d.pop("deletion", UNSET)
+        deletion: ProjectEnvironmentDeletionPlan | Unset
+        if isinstance(_deletion, Unset):
+            deletion = UNSET
+        else:
+            deletion = ProjectEnvironmentDeletionPlan.from_dict(_deletion)
+
         project_environment_response = cls(
             id=id,
             project_id=project_id,
@@ -189,6 +206,7 @@ class ProjectEnvironmentResponse:
             clone=clone,
             clone_operation=clone_operation,
             branch=branch,
+            deletion=deletion,
         )
 
         project_environment_response.additional_properties = d

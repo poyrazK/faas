@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/releasegate/gather"
 	"github.com/onebox-faas/faas/pkg/releasemetrics"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // postReleaseWatchSweep judges one bounded page of watched releases. Later
@@ -26,7 +27,7 @@ func (s *server) postReleaseWatchSweep(ctx context.Context, now time.Time) error
 	store, ok := s.store.(state.PostReleaseWatchStore)
 	telemetry := s.postReleaseTelemetry
 	if telemetry == nil {
-		telemetry, _ = s.store.(rollbackOn5xxTelemetry)
+		telemetry, _ = optional.As[rollbackOn5xxTelemetry](s.store)
 	}
 	if !ok || telemetry == nil {
 		return nil

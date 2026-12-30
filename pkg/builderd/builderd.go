@@ -204,6 +204,7 @@ type Builderd struct {
 	notif                  Notifier
 	vm                     VM
 	vmmInterruptions       vmmInterruptionTracker
+	baseScanWaits          vmmInterruptionTracker
 	cache                  *Cache
 	detector               *Detector
 	resid                  ResidencyProbe
@@ -1026,6 +1027,14 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	if goCommand != "" {
 		b.emitBuildLog(ctx, build.ID, "building Go command cmd/"+goCommand+"\n")
 	}
+	functionImage, functionImageErr := selectFunctionImage(app, fw)
+	if functionImageErr != nil {
+		b.markFailed(ctx, build, state.FailureUserError, functionImageErr.Error(), buildStart)
+		return BuildResult{}, functionImageErr
+	}
+	if functionImage != nil {
+		b.emitBuildLog(ctx, build.ID, functionImageBuildLog(functionImage))
+	}
 
 	// Railpack must build FROM the same immutable runtime base that imaged
 	// will use when it materialises the deployment layer. Without this handoff
@@ -1166,6 +1175,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		PublicBuildURLs:       publicURLs,
 		DockerfileBuild:       dockerfileBuild,
 		GoCommand:             goCommand,
+		FunctionImage:         functionImage,
 		SourceSHA256:          srcHash, SourceRoot: dep.SourceRoot,
 		DockerfilePath: dockerfilePath,
 		Framework:      fw, Plan: acct.Plan, RuntimeBaseRef: runtimeBaseRef,
@@ -1326,6 +1336,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		PublicBuildURLs:        publicURLs,
 		DockerfileBuild:        dockerfileBuild,
 		GoCommand:              goCommand,
+		FunctionImage:          functionImage,
 		BuildSecrets:           buildSecrets,
 		RegistryCredentials:    registryCreds,
 		BuildID:                build.ID,
@@ -1343,6 +1354,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		Function:               app.Type == state.AppTypeFunction,
 		SharedRuntime:          sharedRuntime != "",
 		NextStandalone:         nextStandaloneBuild(sharedRuntime, os.Getenv),
+		NextDeploymentID:       nextDeploymentID(app, dep.ID),
 		NodeTrace:              nodeTraceBuild(sharedRuntime, os.Getenv),
 		StartCommand:           strings.TrimSpace(app.StartCommand),
 		ReleaseCommand:         sharedruntime.CommandLine(dep.ReleaseCommand),
@@ -1471,6 +1483,16 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			}
 			b.emitBuildLog(ctx, build.ID, "borrowed builder slot unavailable on this node — requeued\n")
 			return BuildResult{}, ErrNoSlot
+		}
+		// imaged is still scanning a builder base it just replaced: the build
+		// waits in the queue, it did not fail.
+		if builderBaseAwaitsScan(err) && ctx.Err() == nil {
+			cancel()
+			if b.requeueForBaseScan(ctx, build, err) {
+				return BuildResult{}, nil
+			}
+			b.markFailed(ctx, build, state.FailureInfra, "vm spawn: "+err.Error(), buildStart)
+			return BuildResult{}, err
 		}
 		// vmmd went away (a release restart or a crash) as the builder VM
 		// started: the build waits in the queue, it did not fail.
@@ -1636,6 +1658,13 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// An older builder guest ignores the selection and builds the
 		// module's default command; refuse that artifact.
 		err := fmt.Errorf("builder guest did not acknowledge the Go command cmd/%s", goCommand)
+		b.markFailed(ctx, build, state.FailureInfra, err.Error(), buildStart)
+		return BuildResult{}, err
+	}
+	if out.ExitCode == 0 && out.FunctionImageSHA256 != functionImage.SHA256() {
+		// An older builder guest ignores the image and builds on the plain
+		// runtime base; refuse that artifact.
+		err := errors.New("builder guest did not acknowledge the function's image")
 		b.markFailed(ctx, build, state.FailureInfra, err.Error(), buildStart)
 		return BuildResult{}, err
 	}

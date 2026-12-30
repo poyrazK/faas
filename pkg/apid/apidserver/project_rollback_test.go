@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/routemonitor"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -388,9 +389,11 @@ func TestProjectRollbackChecksDownstreamBeforeCreatingReceipt(t *testing.T) {
 	}
 }
 
+// projectRollbackHealthTestStore adds the Postgres-only routing evidence of
+// state.ProjectRollbackHealthStore to a MemStore.
 type projectRollbackHealthTestStore struct {
-	*state.MemStore // teststorecheck:allow implements state.ProjectRollbackHealthStore, which statetest.Mem would hide
-	routes          map[string]api.ProjectRollbackTraffic
+	MemStore *state.MemStore
+	routes   map[string]api.ProjectRollbackTraffic
 }
 
 func (s *projectRollbackHealthTestStore) ProjectRollbackHealthRoute(_ context.Context, _, attempt string) (api.ProjectRollbackTraffic, error) {
@@ -399,6 +402,20 @@ func (s *projectRollbackHealthTestStore) ProjectRollbackHealthRoute(_ context.Co
 		return route, state.ErrNotFound
 	}
 	return route, nil
+}
+
+// projectRollbackHealthFake returns the fake behind the server's store.
+func projectRollbackHealthFake(t *testing.T, e testEnv) *projectRollbackHealthTestStore {
+	t.Helper()
+	wrapped, ok := e.s.store.(*statetest.Mem)
+	if !ok {
+		t.Fatalf("server store is %T, want a wrapped fake", e.s.store)
+	}
+	fake, ok := wrapped.Override().(*projectRollbackHealthTestStore)
+	if !ok {
+		t.Fatalf("server store wraps %T, want the health fake", wrapped.Override())
+	}
+	return fake
 }
 
 type projectRollbackHealthTestSender struct {
@@ -449,7 +466,7 @@ func TestProjectRollbackHealthFailureHoldsDownstreamUntilResume(t *testing.T) {
 		targets[1].ID: {Slug: "rollback-shop-api", Method: http.MethodHead, Path: "/ready"},
 	}, outcomes: map[string]routeprobe.Outcome{targets[0].ID: routeprobe.ServerError, targets[1].ID: routeprobe.Success}}
 	newWorker := func() {
-		e.s = newServer(routes, e.s.log, "gregale.dev", noopNotifier{}).
+		e.s = newServer(statetest.NewMem(routes), e.s.log, "gregale.dev", noopNotifier{}).
 			WithRollbackArtifactVerifier(stubRollbackArtifactVerifier{}).WithRouteProbes(sender)
 		e.h = e.s.handler()
 	}
@@ -583,7 +600,7 @@ func TestProjectRollbackVerifiesPreparedTargetsBeforeCutover(t *testing.T) {
 			}
 			routes := &projectRollbackHealthTestStore{MemStore: e.store, routes: make(map[string]api.ProjectRollbackTraffic)}
 			restart := func() {
-				e.s = newServer(routes, e.s.log, "gregale.dev", noopNotifier{}).
+				e.s = newServer(statetest.NewMem(routes), e.s.log, "gregale.dev", noopNotifier{}).
 					WithRollbackArtifactVerifier(stubRollbackArtifactVerifier{}).WithRouteProbes(sender)
 				e.h = e.s.handler()
 			}
@@ -687,6 +704,11 @@ type projectRollbackLiveTrafficTestStore struct {
 	policy state.ProjectRollbackLiveTrafficPolicy
 }
 
+// GetRouteMonitor completes state.ProjectRollbackLiveTrafficStore.
+func (s *projectRollbackLiveTrafficTestStore) GetRouteMonitor(ctx context.Context, account, app string) (api.RouteMonitorConfig, error) {
+	return s.MemStore.GetRouteMonitor(ctx, account, app)
+}
+
 func (s *projectRollbackLiveTrafficTestStore) ProjectRollbackLiveTrafficReport(_ context.Context, _ string, step api.ProjectRollbackStep, policy state.ProjectRollbackLiveTrafficPolicy) (api.RouteMonitorReport, error) {
 	s.policy = policy
 	now := time.Now().UTC()
@@ -730,7 +752,7 @@ func testProjectRollbackLiveTraffic(t *testing.T, scenario string) {
 		web.ID: {Slug: "rollback-shop-web", Method: http.MethodGet, Path: "/ready"},
 	}, outcomes: map[string]routeprobe.Outcome{web.ID: routeprobe.Success}}
 	restart := func() {
-		e.s = newServer(store, e.s.log, "gregale.dev", noopNotifier{}).
+		e.s = newServer(statetest.NewMem(store), e.s.log, "gregale.dev", noopNotifier{}).
 			WithRollbackArtifactVerifier(stubRollbackArtifactVerifier{}).WithRouteProbes(sender)
 		e.h = e.s.handler()
 	}
@@ -958,7 +980,7 @@ func TestProjectRollbackStabilizationRequiresContinuousEvidence(t *testing.T) {
 	}}
 	sender := &projectRollbackHealthTestSender{t: t, probes: map[string]api.ProjectReleaseProbe{target.ID: probe},
 		outcomes: make(map[string]routeprobe.Outcome)}
-	e.s = newServer(routes, e.s.log, "gregale.dev", noopNotifier{}).WithRouteProbes(sender)
+	e.s = newServer(statetest.NewMem(routes), e.s.log, "gregale.dev", noopNotifier{}).WithRouteProbes(sender)
 
 	for _, test := range []struct {
 		name    string
@@ -1035,7 +1057,7 @@ func TestProjectRollbackAutomaticUndoResumesAfterWorkerRestart(t *testing.T) {
 				targets[0].ID: {Slug: "rollback-shop-web", Method: http.MethodGet, Path: "/ready"},
 			}, outcomes: map[string]routeprobe.Outcome{targets[0].ID: routeprobe.ServerError}}
 			restart := func() {
-				e.s = newServer(routes, e.s.log, "gregale.dev", noopNotifier{}).
+				e.s = newServer(statetest.NewMem(routes), e.s.log, "gregale.dev", noopNotifier{}).
 					WithRollbackArtifactVerifier(stubRollbackArtifactVerifier{}).WithRouteProbes(sender)
 				e.h = e.s.handler()
 			}
@@ -1179,7 +1201,7 @@ func pauseProjectRollbackUndoFixture(t *testing.T, e testEnv, p state.Project, t
 	sender := &projectRollbackHealthTestSender{t: t, probes: map[string]api.ProjectReleaseProbe{
 		targets[0].ID: {Slug: "rollback-shop-web", Method: http.MethodGet, Path: "/ready"},
 	}, outcomes: map[string]routeprobe.Outcome{targets[0].ID: routeprobe.ServerError}}
-	e.s.store = routes
+	e.s.store = statetest.NewMem(routes)
 	e.s.WithRouteProbes(sender)
 	e.h = e.s.handler()
 	root := "/v1/projects/" + p.Slug + "/rollbacks"
@@ -1244,9 +1266,9 @@ func TestProjectRollbackReviewedResumeRejectsServingDrift(t *testing.T) {
 			var newer state.Deployment
 			deploy := func() { newer = projectRollbackDeploy(t, e.store, targets[1].AppID, "") }
 			if duringAdmission {
-				e.s.store = &projectRollbackResumeAdmissionTestStore{
-					projectRollbackHealthTestStore: e.s.store.(*projectRollbackHealthTestStore), beforeResume: deploy,
-				}
+				e.s.store = statetest.NewMem(&projectRollbackResumeAdmissionTestStore{
+					projectRollbackHealthTestStore: projectRollbackHealthFake(t, e), beforeResume: deploy,
+				})
 			} else {
 				deploy()
 			}
@@ -1468,10 +1490,10 @@ func TestProjectRollbackReviewedUndoRejectsNewReleaseRuns(t *testing.T) {
 	}
 	req.ExpectedPlanHash = fresh.PlanHash
 	originalStore := e.s.store
-	e.s.store = &projectRollbackUndoAdmissionTestStore{
-		projectRollbackHealthTestStore: originalStore.(*projectRollbackHealthTestStore),
+	e.s.store = statetest.NewMem(&projectRollbackUndoAdmissionTestStore{
+		projectRollbackHealthTestStore: projectRollbackHealthFake(t, e),
 		beforeAdmission:                func() { runProjectRollbackTestRelease(t, e, step.AppID) },
-	}
+	})
 	assertProblem(http.MethodPost, path+"/undo", req, api.CodeProjectRollbackPlanChanged)
 	assertNoUndo()
 	e.s.store = originalStore

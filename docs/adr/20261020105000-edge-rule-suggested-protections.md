@@ -185,3 +185,32 @@ probe half of the WAF suggestion. Production showed no scanner traffic in a
 week of edge-rule events or a day of gateway logs, so a separate probe
 signal is not worth its cost yet. The write half of the WAF suggestion is
 not affected.
+
+## Amendment 4 (2026-12-22): block offers read every app a rule covers
+
+A WAF rule with match host `*` or a host pattern applies to the account's
+other apps in the same scope, and a PR preview applies its production app's
+rules. A detection is stored under the app that served the request, but the
+offer read only the rule owner's events. It could therefore say "no
+detections" about a rule that was flagging a sibling app's real traffic,
+which block would then refuse.
+
+1. The offer reads the candidate rules' detections by rule id, whichever app
+   served the request, within the same bound and window.
+2. Each serving app's detections are reviewed on their own, as that app's
+   review page does, and any app's undecided or likely false-positive group
+   holds the offer back. Pooled, a client flagged on a few paths in each of
+   several apps would count as a scanner, and a scan of one app would hide
+   another app's false positives on the same path.
+3. Only rules that could be offered (enabled, enforced, not in block mode, old
+   enough, unchanged) are read, so a busy blocking rule cannot fill the bound
+   and hide the other rules' offers.
+4. This replaces amendment 3's second point. An app the public edge does not
+   serve still gets no recipes. Its host-pattern rules are offered block only
+   when they have detections in the window: without one, nothing shows that
+   the rule reaches a public app at all. Its app-wide (`@app`) rules match
+   none of its own traffic and are not offered.
+
+The WAF review page and `gregale edge rule waf review` still show one app's
+detections. An offer can be held back by a detection that is visible only in
+the covered app's own review.

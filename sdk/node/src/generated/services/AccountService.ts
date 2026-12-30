@@ -33,6 +33,8 @@ import type { ChangePlanRequest } from '../models/ChangePlanRequest.js';
 import type { ClaimLinkResponse } from '../models/ClaimLinkResponse.js';
 import type { CreateBillingRunRequest } from '../models/CreateBillingRunRequest.js';
 import type { DeadLetterEvent } from '../models/DeadLetterEvent.js';
+import type { DocsFeedbackReceipt } from '../models/DocsFeedbackReceipt.js';
+import type { DocsFeedbackRequest } from '../models/DocsFeedbackRequest.js';
 import type { EgressOverageRequest } from '../models/EgressOverageRequest.js';
 import type { EgressOverageResponse } from '../models/EgressOverageResponse.js';
 import type { LinkBillingRunStripeCustomerRequest } from '../models/LinkBillingRunStripeCustomerRequest.js';
@@ -81,6 +83,32 @@ export class AccountService {
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Capability registry unavailable; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Report a problem with a docs page.
+   * Tells Gregale that a page of the customer docs is wrong, unclear or
+   * incomplete. Do not send secrets, personal data or private code. An
+   * account can send 20 reports in 24 hours; reports are kept 180 days.
+   *
+   * @returns DocsFeedbackReceipt The report was stored.
+   * @throws ApiError
+   */
+  public static submitDocsFeedback({
+    requestBody,
+  }: {
+    requestBody: DocsFeedbackRequest,
+  }): CancelablePromise<DocsFeedbackReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/docs/feedback',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        429: `code: docs_feedback_limit — the account sent its 20 reports for the last 24 hours; or the general request rate limit.`,
       },
     });
   }

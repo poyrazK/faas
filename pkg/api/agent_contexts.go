@@ -136,14 +136,49 @@ type AgentContextIndex struct {
 type AgentContextSearchRequest struct {
 	Query string `json:"query"`
 	Limit int    `json:"limit,omitempty"`
+	// Mode "keyword" leaves search by meaning out for a package that has it.
+	Mode string `json:"mode,omitempty"`
 }
 
-// AgentContextSearchHit is one matching line.
+// How a search was answered (ADR-20261218233807 amendment 13).
+const (
+	AgentContextSearchKeyword = "keyword"
+	AgentContextSearchHybrid  = "hybrid"
+)
+
+// AgentContextSemanticSearchRequest turns search by meaning on for a
+// package: the account's AI integration and the embedding model it calls.
+type AgentContextSemanticSearchRequest struct {
+	IntegrationID string `json:"integration_id"`
+	Model         string `json:"model"`
+}
+
+// AgentContextSemanticSearch is a package's search by meaning. The counts
+// are of the live version's files, each different text once.
+type AgentContextSemanticSearch struct {
+	Package       string `json:"package"`
+	IntegrationID string `json:"integration_id"`
+	Model         string `json:"model"`
+	Files         int    `json:"files"`
+	Indexed       int    `json:"indexed"`
+	Failed        int    `json:"failed"`
+	ErrorCode     string `json:"error_code,omitempty"`
+	// Truncated means the version is larger than what is indexed.
+	Truncated bool      `json:"truncated,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AgentContextSearchHit is one matching line, or a run of lines to EndLine
+// that is near the query in meaning.
 type AgentContextSearchHit struct {
 	Path         string `json:"path"`
 	Line         int    `json:"line"`
 	Text         string `json:"text"`
 	MatchedTerms int    `json:"matched_terms"`
+	EndLine      int    `json:"end_line,omitempty"`
+	// Similarity is the cosine of the hit's text and the query, set on a hit
+	// found by meaning.
+	Similarity float64 `json:"similarity,omitempty"`
 }
 
 // AgentContextSearchResult answers a search.
@@ -153,6 +188,10 @@ type AgentContextSearchResult struct {
 	// Truncated means the resolution's files exceed the search byte bound
 	// and some were not searched.
 	Truncated bool `json:"truncated,omitempty"`
+	// Mode is how the search ran. Indexing means some files have no vector
+	// yet, so only keywords find them.
+	Mode     string `json:"mode,omitempty"`
+	Indexing bool   `json:"indexing,omitempty"`
 }
 
 // AgentContextsCapability is the pkg/productcap capability that releases
@@ -317,7 +356,8 @@ type AgentContextRunDetail struct {
 	// CachedShare is the run's cached share of input tokens, 0 to 1.
 	CachedShare float64  `json:"cached_share"`
 	Warnings    []string `json:"warnings,omitempty"`
-	// Unread lists pinned resolution files the run never read.
+	// Unread lists the files of the run's resolution that it neither read
+	// nor got injected.
 	Unread []string `json:"unread,omitempty"`
 	// TurnsTruncated and EventsTruncated mark lists cut at their bounds.
 	TurnsTruncated  bool `json:"turns_truncated,omitempty"`
@@ -363,10 +403,12 @@ type PutAgentContextBindingRequest struct {
 	Inject  string `json:"inject,omitempty"`
 }
 
-// AgentContextBinding is the context one AI binding injects.
+// AgentContextBinding is the context one AI binding, or one hosted agent,
+// injects. Agent is set instead of App and the integration for an agent.
 type AgentContextBinding struct {
-	App             string `json:"app"`
-	IntegrationID   string `json:"integration_id"`
+	Agent           string `json:"agent,omitempty"`
+	App             string `json:"app,omitempty"`
+	IntegrationID   string `json:"integration_id,omitempty"`
 	IntegrationName string `json:"integration_name,omitempty"`
 	Context         string `json:"context"`
 	Inject          string `json:"inject"`
@@ -459,6 +501,8 @@ type AgentContextNeedAnswerRequest struct {
 type AgentContextNeedAnswerResult struct {
 	Version  AgentContextVersion `json:"version"`
 	Answered int                 `json:"answered"`
+	// Proposal is the ready proposal that holds the draft version.
+	Proposal string `json:"proposal,omitempty"`
 }
 
 // AgentContextNeedDismissRequest dismisses every open need of a topic.
@@ -497,23 +541,31 @@ type AgentContextProposalRequest struct {
 
 // AgentContextProposal is a proposed draft version.
 type AgentContextProposal struct {
-	ID          string    `json:"id"`
-	Package     string    `json:"package"`
-	BaseVersion int       `json:"base_version"`
-	Version     *int      `json:"version,omitempty"`
-	Status      string    `json:"status"`
-	RunKey      string    `json:"run_key,omitempty"`
-	Correction  string    `json:"correction"`
-	Path        string    `json:"path,omitempty"`
-	DraftWith   string    `json:"draft_with,omitempty"`
-	Model       string    `json:"model,omitempty"`
-	ErrorCode   string    `json:"error_code,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	Package     string `json:"package"`
+	BaseVersion int    `json:"base_version"`
+	Version     *int   `json:"version,omitempty"`
+	Status      string `json:"status"`
+	RunKey      string `json:"run_key,omitempty"`
+	Correction  string `json:"correction"`
+	Path        string `json:"path,omitempty"`
+	DraftWith   string `json:"draft_with,omitempty"`
+	Model       string `json:"model,omitempty"`
+	ErrorCode   string `json:"error_code,omitempty"`
+	// PullRequest is the pull request opened with the proposal's changes.
+	PullRequest *AgentContextPullRequest `json:"pull_request,omitempty"`
+	CreatedAt   time.Time                `json:"created_at"`
+	UpdatedAt   time.Time                `json:"updated_at"`
 	// BaseRuns counts the runs that used the base version; BaseRunKeys
 	// are the most recent, for evaluate (§7).
 	BaseRuns    int      `json:"base_runs"`
 	BaseRunKeys []string `json:"base_run_keys,omitempty"`
+}
+
+// AgentContextPullRequest is a pull request on GitHub.
+type AgentContextPullRequest struct {
+	Number int64  `json:"number"`
+	URL    string `json:"url"`
 }
 
 // AgentContextProposalList answers GET …/proposals.

@@ -36,6 +36,7 @@ func TestSandboxJobs(t *testing.T) {
 	s.check("secret_reference", j.secretReference)
 	s.check("pipeline", j.pipeline)
 	s.check("template", j.template)
+	s.check("saved_definition", j.savedDefinition)
 }
 
 type sandboxJobsJourney struct {

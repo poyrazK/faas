@@ -393,7 +393,20 @@ func (c *Config) GetSpansWriterTarget(env func(string) string) string {
 	if c != nil && c.AppErrorsTarget != "" {
 		return c.AppErrorsTarget
 	}
-	return "/run/faas/otel_spans_writer.sock"
+	return defaultSpansWriterSocket
+}
+
+// defaultSpansWriterSocket is where outboundd and the gateways dial the spans
+// writer on apid's own host.
+const defaultSpansWriterSocket = "/run/faas/otel_spans_writer.sock"
+
+// localSpansWriterTarget is the Unix socket apid serves the spans writer on:
+// target when it is one, else the default beside the shared TCP listener.
+func localSpansWriterTarget(target string) string {
+	if isUnixSocketPath(target) {
+		return target
+	}
+	return defaultSpansWriterSocket
 }
 
 // GetGithubdSocket returns the githubd dial target with env-var

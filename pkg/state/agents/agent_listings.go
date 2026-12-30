@@ -34,6 +34,8 @@ var (
 	ErrAllowanceExists = errors.New("this organization already allows the agent; revoke it first")
 	// ErrListingSkill is a handoff to a skill the listing does not offer.
 	ErrListingSkill = errors.New("the listing does not offer this skill to other accounts")
+	// ErrSoldSkill is an A2A task for a skill sold on the marketplace.
+	ErrSoldSkill = errors.New("this skill is sold on the Gregale marketplace and takes handoffs only from Gregale agents")
 	// ErrSkillRequired is a handoff to an agent with paid skills that
 	// names no skill (slice 3c).
 	ErrSkillRequired = errors.New("this agent charges for some skills; name the skill so the price is known")

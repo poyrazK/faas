@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 type cacheDeployPlanStore interface {
@@ -36,7 +37,7 @@ func (s *server) cacheDeployApp(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrPlanFeatureGated("declarative-response-caching", acct.Plan))
 		return app, nil, false
 	}
-	store, ok := s.store.(cacheDeployPlanStore)
+	store, ok := optional.As[cacheDeployPlanStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("automatic cache refresh"))
 	}

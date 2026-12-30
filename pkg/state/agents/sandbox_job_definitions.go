@@ -14,7 +14,7 @@ var ErrSandboxJobDefinitionLimit = errors.New("sandbox job definition limit reac
 var ErrSandboxJobDefinitionConflict = errors.New("sandbox job definition has changed")
 
 // ErrSandboxJobDefinitionInUse refuses to delete a definition that an
-// unfinished job runs or a stored workflow names.
+// unfinished job runs, a stored workflow names or a pull request trigger uses.
 var ErrSandboxJobDefinitionInUse = errors.New("sandbox job definition is in use")
 
 // Keep the existing flat JSONB shape (including workflow paths) readable by
@@ -266,8 +266,8 @@ func (s *Store) RollbackSandboxJobDefinition(ctx context.Context, account, name 
 }
 
 // DeleteSandboxJobDefinition removes every revision, draft and publication of
-// an unprotected definition no unfinished job or stored workflow uses, which
-// frees its name. Finished jobs keep their own copy of the plan they ran.
+// an unprotected definition that no unfinished job, stored workflow or pull
+// request trigger uses, which frees its name. Finished jobs keep their own copy of the plan they ran.
 func (s *Store) DeleteSandboxJobDefinition(ctx context.Context, account, name string) error {
 	return s.locked(ctx, account, func(tx pgx.Tx) error {
 		protection, err := s.jobProtection(ctx, tx, account, name)

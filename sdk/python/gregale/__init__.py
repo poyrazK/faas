@@ -4,7 +4,7 @@ This package covers generally available and beta capabilities
 (ADR-20261023115741): the client generated from `sdk/openapi.yaml` under
 `gregale.api` and `gregale.models`, and the helpers below. Preview and
 internal capabilities (realtime, operations, events, durable entities,
-queues, object storage, managed Postgres, disposable runs, issues, commit,
+object storage, managed Postgres, disposable runs, issues, commit,
 data repair, AI gateway, flags, and more) are in `gregale.preview`, which
 re-exports this package too.
 
@@ -35,6 +35,7 @@ Public surface:
 """
 
 from ._async_request import RequestOptions, RequestTimeoutError, ResponseInfo, ResponseObserver, RetryPolicy
+from ._function_batch import batched
 from ._pagination import AsyncPagination, PaginationError, PaginationOptions, PaginationPage
 from ._project_inspection import (
     ProjectBuild,
@@ -255,6 +256,7 @@ __all__ = (
     "ProjectWorkloadOutcome",
     "ProjectWorkloadStatus",
     "load_project_application_state",
+    "batched",
     "function",
     "FunctionHookContext",
     "FaaSClient",

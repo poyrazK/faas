@@ -9,11 +9,12 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type appRollbackTrafficStore struct {
-	*state.MemStore // teststorecheck:allow adds a gateway observation reader
-	reads           int
+	MemStore *state.MemStore
+	reads    int
 }
 
 func (s *appRollbackTrafficStore) ObserveRollbackTraffic(context.Context, api.RollbackOperation) (state.RollbackTrafficObservation, error) {
@@ -45,7 +46,8 @@ func TestCheckedRollbackLiveTrafficAPI(t *testing.T) {
 	req.VerifyLiveTraffic = true
 	post(503) // no live traffic reader
 	store := &appRollbackTrafficStore{MemStore: e.store}
-	e.s.store = store
+	wrapped := statetest.NewMem(store)
+	e.s.store = wrapped
 	post(503) // the reversal must support zero-traffic probes
 	e.s.WithRouteProbes(preparedRollbackSender{})
 	req.Progressive = true
@@ -56,7 +58,7 @@ func TestCheckedRollbackLiveTrafficAPI(t *testing.T) {
 	cfg := api.SetRouteMonitorRequest{Enabled: true, ExpectedRevision: &rev, Routes: []api.RouteMonitorRoute{{Method: "POST", Path: "/checkout", MaxP95MS: 500}}}
 	set := func() {
 		t.Helper()
-		c, err := store.SetRouteMonitor(ctx, app.AccountID, app.ID, cfg)
+		c, err := store.MemStore.SetRouteMonitor(ctx, app.AccountID, app.ID, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,13 +80,13 @@ func TestCheckedRollbackLiveTrafficAPI(t *testing.T) {
 	if op == nil || op.LiveTraffic == nil || !op.LiveTraffic.VerifyLatency || op.LiveTraffic.MonitorRevision != rev || !op.UndoOnLiveTrafficFailure || op.UndoOnHealthFailure {
 		t.Fatalf("receipt %+v", op)
 	}
-	if err := store.MarkDeploymentLive(ctx, target.ID); err != nil {
+	if err := store.MemStore.MarkDeploymentLive(ctx, target.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.s.checkedRollbackSweep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	claims, err := store.ClaimRollbackHealth(ctx, 1)
+	claims, err := store.MemStore.ClaimRollbackHealth(ctx, 1)
 	if err != nil || len(claims) != 1 {
 		t.Fatalf("claims %+v %v", claims, err)
 	}
@@ -92,13 +94,13 @@ func TestCheckedRollbackLiveTrafficAPI(t *testing.T) {
 	finish := run.StartedAt.Add(time.Minute)
 	run.Status, run.Rounds, run.Successes, run.StableSince, run.FinishedAt = "passed", 3, 3, &run.StartedAt, &finish
 	run.Probes = []api.DatabaseSwitchProbe{{Path: "/ready", CheckedAt: finish, Status: api.PromotionServingVerified, HTTPStatus: 204, ObservedDeploymentID: target.ID}}
-	saved, err := store.FinishRollbackHealth(ctx, claims[0], run)
+	saved, err := store.MemStore.FinishRollbackHealth(ctx, claims[0], run)
 	if err != nil || saved.VerifiedProduction() {
 		t.Fatalf("early success %+v %v", saved, err)
 	}
 	budget++
 	set()
-	e.s.runRollbackHealthPass(ctx, store)
+	e.s.runRollbackHealthPass(ctx, wrapped)
 	status := e.do(t, http.MethodGet, path+"s/"+op.ID, nil, nil)
 	var got api.RollbackOperation
 	if status.Code != 200 || json.Unmarshal(status.Body.Bytes(), &got) != nil || store.reads != 1 || got.LiveTraffic == nil || got.LiveTraffic.Reason != "monitor_changed" || got.AutoUndoStatus != "skipped" || got.UndoOperationID != "" || got.VerifiedProduction() {

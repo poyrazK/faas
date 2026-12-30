@@ -176,6 +176,7 @@ var toolsetOf = map[string]string{
 	"gregale_get_health":                        ToolsetCore,
 	"gregale_search_docs":                       ToolsetCore,
 	"gregale_get_docs_page":                     ToolsetCore,
+	reportDocsProblemTool:                       ToolsetCore,
 	"gregale_list_error_groups":                 ToolsetCore,
 	"gregale_get_request_evidence":              ToolsetCore,
 	"gregale_plan_local_deploy":                 ToolsetCore,
@@ -221,6 +222,12 @@ var toolsetOf = map[string]string{
 	"gregale_list_flag_experiments":       ToolsetRelease,
 	"gregale_get_flag_experiment_results": ToolsetRelease,
 	"gregale_list_flags":                  ToolsetRelease,
+	aiGatewayTool:                         ToolsetRelease,
+	aiComparisonTool:                      ToolsetRelease,
+	planAIComparisonTool:                  ToolsetRelease,
+	aiTaskCanariesTool:                    ToolsetRelease,
+	planAITaskCanaryTool:                  ToolsetRelease,
+	aiTaskStudiesTool:                     ToolsetRelease,
 	"gregale_plan_flag_change":            ToolsetRelease,
 	"gregale_plan_flag_rollback":          ToolsetRelease,
 	"gregale_apply_flag_change":           ToolsetRelease,
@@ -455,10 +462,10 @@ func ParseToolsets(spec string) ([]string, error) {
 		switch name = strings.TrimSpace(name); name {
 		case ToolsetAll:
 			all = true
-		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox, ToolsetSandboxTools:
+		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox, ToolsetSandboxTools, ToolsetMissions:
 			seen[name] = true
 		default:
-			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox, sandbox-tools or all", name)
+			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox, sandbox-tools, missions or all", name)
 		}
 	}
 	if all {

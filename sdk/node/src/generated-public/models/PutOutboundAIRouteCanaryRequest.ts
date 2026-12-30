@@ -7,6 +7,12 @@
  */
 export type PutOutboundAIRouteCanaryRequest = {
   /**
+   * Start a 5% canary for a passing comparison of the current targets.
+   */
+  comparison_id?: string;
+  max_cost_increase_percent?: number;
+  max_flagged_rate_increase?: number;
+  /**
    * The 1-based route position tried first.
    */
   target: number;

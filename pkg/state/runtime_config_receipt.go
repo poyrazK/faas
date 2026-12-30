@@ -165,6 +165,15 @@ func (m *MemStore) runtimeConfigInputsFreshLocked(appID string, inputs RuntimeCo
 	}
 	managed := m.environmentSecretRefsLocked(appID, inputs.Scope)
 	suppressed := m.environmentSecretSuppressionsLocked(appID, inputs.Scope)
+	// A wake leaves the key of a reference that names a build-only secret
+	// unset, the same as a suppressed key (ADR-20261209114649).
+	buildOnly := BuildOnlySecretKeys(scopedSecrets)
+	for key, ref := range managed {
+		if buildOnly[strings.TrimPrefix(ref, api.SecretRefPrefix)] {
+			delete(managed, key)
+			suppressed = append(suppressed, key)
+		}
+	}
 	for _, key := range suppressed {
 		if _, delivered := inputs.SecretRefs[key]; delivered {
 			return false

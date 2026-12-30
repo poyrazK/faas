@@ -55,6 +55,11 @@ type fakeVmmd struct {
 	// paused makes that many calls miss the VM, as a paused session's do,
 	// before it answers again under the same instance name.
 	paused int
+	// trees are more sessions, by ID, whose VMs are vm-<ID> and whose files
+	// are real (transfer_test.go).
+	trees map[string]string
+	// dies ends calls the guest already had, as a VM that dies does.
+	dies bool
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -63,7 +68,9 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 		return err
 	}
 	start := first.GetStart()
-	if start.GetInstance() != "vm-1" || start.GetSandboxId() != "sbx-1" {
+	tree, real := f.trees[start.GetSandboxId()]
+	real = real && start.GetInstance() == "vm-"+start.GetSandboxId()
+	if !real && (start.GetInstance() != "vm-1" || start.GetSandboxId() != "sbx-1") {
 		return status.Error(codes.NotFound, "no such sandbox session")
 	}
 	f.mu.Lock()
@@ -81,9 +88,17 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	f.mu.Lock()
 	f.seen = append(f.seen, req)
+	dies := f.dies
 	f.mu.Unlock()
+	if dies {
+		return status.Error(codes.Aborted, "the session's VM ended while the call ran")
+	}
 	host, guest := net.Pipe()
-	go func() { _ = sandboxproto.Serve(context.Background(), guest, f.guest) }()
+	serve := f.guest
+	if real {
+		serve = treeGuest(tree)
+	}
+	go func() { _ = sandboxproto.Serve(context.Background(), guest, serve) }()
 	conn := sandboxproto.NewConn(host)
 	defer func() { _ = conn.Close() }()
 	ctx := stream.Context()
@@ -686,5 +701,24 @@ func TestCodeRunStreamFallsBackForAnOlderGuest(t *testing.T) {
 	seen := f.vmmd.requests()
 	if len(seen) != 2 || seen[0].Op != sandboxproto.OpCodeRunStream || seen[1].Op != sandboxproto.OpCodeRun || seen[1].Code != "1" {
 		t.Fatalf("guest requests = %+v", seen)
+	}
+}
+
+// The guest applies a command's output cap, but it runs the customer's code
+// as root: the gateway must not buffer whatever a guest sends.
+func TestExecBuffersNoMoreThanTheOutputCap(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, placed()),
+		strings.NewReader(`{"cmd":"echo hi","max_output_bytes":8}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	var got sandboxdata.ExecResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	// The fake guest ignores the cap and sends the whole command line.
+	if got.Stdout != "/bin/sh " || !got.OutputTruncated {
+		t.Fatalf("stdout = %q, truncated %v; want the first 8 bytes, truncated", got.Stdout, got.OutputTruncated)
 	}
 }

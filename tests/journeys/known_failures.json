@@ -35,11 +35,6 @@
     "since": "2026-10-28"
   },
   {
-    "step": "TestQueuePullLeases/queues_enabled",
-    "bug": "queues and pull leases are still preview (GA row 99): gregale feature list reports them disabled until they are released to the e2e account, and the journey's other steps report blocked; remove once the owner releases them",
-    "since": "2026-11-05"
-  },
-  {
     "step": "TestOutboundIntegrations/outbound_enabled",
     "bug": "outbound integrations are still preview (GA row 115): gregale feature list reports outbound-integrations disabled until it is released to the e2e account, and the journey's other steps report blocked; remove once the owner releases it",
     "since": "2026-11-05"
@@ -53,10 +48,5 @@
     "step": "TestProfileCaptures/capture_listed",
     "bug": "on-demand profiling is not enabled on production: gregale debug captures answers 'on-demand profiling is not enabled on this installation', and the pprof_download and delete steps then hit no such API route; remove once the owner enables it",
     "since": "2026-11-15"
-  },
-  {
-    "step": "TestDebugger/regression_detected",
-    "bug": "a platform cold-boot health check reaching the old release after the rollout makes the regression detector compare the two releases side by side, where the old one has no baseline for GET /, so a 24x slowdown is not reported (ADR-127 amendment 2026-11-14); known until that fix is released. Passes when no such request lands",
-    "since": "2026-11-14"
   }
 ]

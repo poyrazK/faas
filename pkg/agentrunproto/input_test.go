@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
@@ -156,5 +158,54 @@ func TestInputDriveHoldsEveryPlansArchive(t *testing.T) {
 		if agentrunproto.InputImageBytes(limit) > agentrunproto.InputDriveBytes {
 			t.Fatalf("a %d-byte archive needs %d bytes; the drive holds %d", limit, agentrunproto.InputImageBytes(limit), agentrunproto.InputDriveBytes)
 		}
+	}
+}
+
+// adr: 20261027090010 amendment 3 — a refused checkout says how large it is
+// and what a run takes.
+func TestExtractCheckoutSaysHowLargeItIs(t *testing.T) {
+	const kib = 1 << 10
+	files := func(n, size int) []entry {
+		out := make([]entry, n)
+		for i := range out {
+			out[i] = entry{name: fmt.Sprintf("r/f%d", i), body: strings.Repeat("x", size), typ: tar.TypeReg, mode: 0o644}
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		entries     []entry
+		maxBytes    int64
+		maxEntries  int
+		wantBytes   int64
+		wantEntries int
+		wantMore    bool
+		wantText    string
+	}{
+		"bytes": {files(3, 1024*kib), 2 << 20, 100, 3 << 20, 3, false,
+			"it has 3 MiB in 3 files and directories; a run takes at most 2 MiB in 100"},
+		"entries": {files(5, 4), 1 << 20, 2, 20, 5, false,
+			"it has 1 MiB in 5 files and directories; a run takes at most 1 MiB in 2"},
+		"counting stops": {files(50, 4), 1 << 20, 2, 48, 12, true,
+			"it has over 1 MiB in over 12 files and directories; a run takes at most 1 MiB in 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			drive, checkout := inputImage(t, commitArchive(t, tc.entries...))
+			checkout.MaxExtractedBytes, checkout.MaxEntries = tc.maxBytes, tc.maxEntries
+			r, err := agentrunproto.OpenInputArchive(drive, checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = agentrunproto.ExtractCheckout(r, filepath.Join(t.TempDir(), "repo"), checkout)
+			var large *agentrunproto.CheckoutTooLargeError
+			if !errors.Is(err, agentrunproto.ErrCheckoutTooLarge) || !errors.As(err, &large) {
+				t.Fatalf("extract = %v, want a CheckoutTooLargeError", err)
+			}
+			if large.Bytes != tc.wantBytes || large.Entries != tc.wantEntries || large.More != tc.wantMore || large.DiskFull {
+				t.Fatalf("measured %+v", large)
+			}
+			if err.Error() != tc.wantText {
+				t.Fatalf("text = %q, want %q", err, tc.wantText)
+			}
+		})
 	}
 }

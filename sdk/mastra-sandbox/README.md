@@ -2,7 +2,7 @@
 
 Gregale sandbox sessions as a [Mastra](https://mastra.ai) workspace sandbox. Your agent's model calls stay in your process. Its commands run in a Firecracker microVM on Gregale.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```ts
 import { Agent } from '@mastra/core/agent';
@@ -14,7 +14,7 @@ const workspace = new Workspace({ sandbox, filesystem: sandbox.filesystem });
 const agent = new Agent({ name: 'coder', instructions: 'Work in /workspace.', model, workspace });
 ```
 
-`sandboxOptions` takes every create option of [`@gregale/sandbox-e2b`](../sandbox-e2b): `apiKey`, `network`, `kind: 'persistent'`, `ports`, `portVisibility`, `credentials`, `timeoutMs`, a checkpoint.
+`sandboxOptions` takes every create option of [`@gregale/sandbox-e2b`](https://github.com/poyrazK/faas/tree/main/sdk/sandbox-e2b): `apiKey`, `network`, `kind: 'persistent'`, `ports`, `portVisibility`, `credentials`, `timeoutMs`, a checkpoint.
 
 ## Mapping
 

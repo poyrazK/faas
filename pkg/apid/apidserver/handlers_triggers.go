@@ -1260,7 +1260,7 @@ func (s *server) batchCreateTrigger(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "app_id is required"))
 		return
 	}
-	m, prob := validateManifestBytes([]byte(req.ManifestYAML), acct.Plan, s.agentStepsAllowed(acct))
+	m, prob := validateManifestBytes([]byte(req.ManifestYAML), acct.Plan, s.manifestAgents(acct))
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

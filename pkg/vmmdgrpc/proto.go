@@ -119,6 +119,7 @@ func jobBootRequestFromProto(req *vmmdpb.JobColdBootRequest) (fcvm.JobBootReques
 		Command:          append([]string(nil), req.GetCommand()...),
 		Env:              cloneStringMap(req.GetEnv()),
 		SealedEnvEntries: sealedFromProto(req.GetSealedEnv()),
+		SecretsAppID:     req.GetSecretsAppId(),
 		VcpuCount:        int(req.GetVcpuCount()),
 		MemSizeMiB:       int(req.GetMemSizeMib()),
 		TaskTimeoutSec:   int(req.GetTaskTimeoutSec()),
@@ -209,6 +210,10 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
 			api.CodeValidation, "Invalid execution restore request", "vcpu_count, mem_size_mib, and cpu_millicores must be positive")
 	}
+	if disk := int(req.GetEphemeralDiskMb()); disk != 0 && !api.ValidExecutionEphemeralDiskMB(disk) {
+		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
+			api.CodeValidation, "Invalid execution restore request", "ephemeral_disk_mb is not a supported size")
+	}
 	integrationIDs, err := api.NormalizeExecutionIntegrationIDs(req.GetOutboundIntegrationIds())
 	if err != nil {
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
@@ -226,16 +231,20 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
 			api.CodeValidation, "Invalid execution restore request", "lease fence requires outbound integration IDs")
 	}
+	egressAllow, err := executionEgressAllowFromProto(req)
+	if err != nil {
+		return fcvm.ExecutionWakeRequest{}, err
+	}
 	var snapshot *fcvm.Snapshot
 	if ref := req.GetSnapshot(); ref != nil {
-		if !ref.GetNetworkless() {
+		if ref.GetNetworkless() == (len(egressAllow) > 0) {
 			return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
-				api.CodeValidation, "Invalid execution restore request", "snapshot is not marked networkless")
+				api.CodeValidation, "Invalid execution restore request", "the snapshot's network device does not match the execution's network")
 		}
 		snapshot = &fcvm.Snapshot{
 			DeploymentID: ref.GetDeploymentId(), VMStatePath: ref.GetVmstatePath(),
 			FCVersion: ref.GetFcVersion(), StorageKey: ref.GetStorageKey(),
-			VMStateStorageKey: ref.GetVmstateStorageKey(), Networkless: true,
+			VMStateStorageKey: ref.GetVmstateStorageKey(), Networkless: ref.GetNetworkless(),
 			MemBytes: ref.GetMemBytes(),
 		}
 	}
@@ -246,7 +255,23 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		VcpuCount: int(req.GetVcpuCount()), MemSizeMiB: int(req.GetMemSizeMib()),
 		CPUMillicores: int(req.GetCpuMillicores()),
 		LeaseToken:    leaseToken, OutboundIntegrationIDs: integrationIDs,
+		EgressAllow: egressAllow, StartupCPUBoost: req.GetStartupCpuBoost(),
+		EphemeralDiskMB: int(req.GetEphemeralDiskMb()),
 	}, nil
+}
+
+// executionEgressAllowFromProto is an allowlist Run's domain names, or nil for
+// a Run without a network (ADR-20261224160000).
+func executionEgressAllowFromProto(req *vmmdpb.RestoreExecutionRequest) ([]string, error) {
+	if len(req.GetEgressAllow()) == 0 {
+		return nil, nil
+	}
+	allow, err := api.NormalizeExecutionNetworkAllow(req.GetEgressAllow())
+	if err != nil {
+		return nil, api.NewProblem(int(codes.InvalidArgument),
+			api.CodeValidation, "Invalid execution restore request", "egress_allow is invalid")
+	}
+	return allow, nil
 }
 
 // executionRequestFromProto lifts the post-restore execution envelope and
@@ -336,6 +361,9 @@ func executionFailureForWire(result executionproto.Result) (string, string) {
 		}
 		if result.FailureCode == "output_limit" {
 			return "output_limit", "execution output exceeded its byte limit"
+		}
+		if result.FailureCode == executionproto.FailureDiskFull {
+			return executionproto.FailureDiskFull, executionproto.DiskFullMessage
 		}
 		return "guest_error", "execution failed inside the isolated guest"
 	}

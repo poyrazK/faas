@@ -42,6 +42,7 @@ type gitHubPullRequestWire struct {
 	Installation InstallationPayload `json:"installation"`
 	Sender       SenderPayload       `json:"sender"`
 	Repository   struct {
+		ID            int64  `json:"id"`
 		FullName      string `json:"full_name"`
 		DefaultBranch string `json:"default_branch"`
 		Private       bool   `json:"private"`
@@ -78,9 +79,13 @@ func PullRequestAutomationEvent(body []byte) (api.GitHubPullRequestEvent, bool, 
 	if !api.GitHubPullRequestEventAction(wire.Action) {
 		return api.GitHubPullRequestEvent{}, false, nil
 	}
+	return wire.event(), true, nil
+}
+
+func (wire gitHubPullRequestWire) event() api.GitHubPullRequestEvent {
 	pr := wire.PullRequest
 	event := api.GitHubPullRequestEvent{Action: wire.Action, InstallationID: wire.Installation.ID, Sender: wire.Sender.Login,
-		Repository: api.GitHubEventRepository{FullName: wire.Repository.FullName, DefaultBranch: wire.Repository.DefaultBranch, Private: wire.Repository.Private},
+		Repository: api.GitHubEventRepository{ID: wire.Repository.ID, FullName: wire.Repository.FullName, DefaultBranch: wire.Repository.DefaultBranch, Private: wire.Repository.Private},
 		PullRequest: api.GitHubEventPullRequest{Number: pr.Number, Title: truncateUTF8(pr.Title, api.GitHubEventTitleMaxBytes),
 			State: pr.State, Draft: pr.Draft, Merged: pr.Merged, URL: pr.HTMLURL, Author: pr.User.Login,
 			Head: api.GitHubEventRef{Ref: pr.Head.Ref, SHA: strings.ToLower(pr.Head.SHA)},
@@ -99,7 +104,7 @@ func PullRequestAutomationEvent(body []byte) (api.GitHubPullRequestEvent, bool, 
 			event.PullRequest.Labels = append(event.PullRequest.Labels, name)
 		}
 	}
-	return event, true, nil
+	return event
 }
 
 // forwardPullRequest publishes a pull_request delivery as an automation

@@ -552,6 +552,10 @@ func (f *fakeVmmdClient) StreamDatabaseArchiveImport(context.Context, ...grpc.Ca
 	panic("StreamDatabaseArchiveImport: not stubbed")
 }
 
+func (f *fakeVmmdClient) WriteSandboxVolumeFiles(context.Context, *vmmdpb.WriteSandboxVolumeFilesRequest, ...grpc.CallOption) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	panic("WriteSandboxVolumeFiles: not stubbed")
+}
+
 func (f *fakeVmmdClient) DeleteSandboxVolume(context.Context, *vmmdpb.DeleteSandboxVolumeRequest, ...grpc.CallOption) (*vmmdpb.DeleteSandboxVolumeResponse, error) {
 	panic("DeleteSandboxVolume: not stubbed")
 }

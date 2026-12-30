@@ -28,6 +28,7 @@ import (
 
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
+	"ClearAgentPlanMandates":                   true,
 	"AnalyticsRequestsByFlag":                  true,
 	"AnalyticsEntriesFromLiveCohorts":          true,
 	"CompareAnalyticsTrendCohorts":             true,
@@ -291,6 +292,7 @@ var memDispatched = map[string]bool{
 	"PublishApplicationStandardSnapshotCapture":               true,
 	"PublishBaseImageProducer":                                true,
 	"PublishBaseImageScan":                                    true,
+	"SetDeploymentRuntimeBase":                                true,
 	"PublishDeploymentRuntimeScan":                            true,
 	"PublishSnapshotIfRuntimeFresh":                           true,
 	"RecordApplicationStandardEgress":                         true,
@@ -347,6 +349,31 @@ var memDispatched = map[string]bool{
 	"ListConsumerKeysForApp":                        true,
 	"GetSLO":                                        true,
 	"CountOpenAPIDocsByAccount":                     true,
+
+	"CreateProjectRollbackUndo":              true,
+	"UpdateCheckedRollback":                  true,
+	"StartScheduledRelease":                  true,
+	"ResumeProjectRollback":                  true,
+	"GetCheckedRollback":                     true,
+	"ListPendingCheckedRollbacks":            true,
+	"ProjectEnvironmentConfigAt":             true,
+	"ProjectEnvironmentSecretReleaseSummary": true,
+	"ProjectReleaseActivationMembers":        true,
+	"AppsForProject":                         true,
+	"ListProjectEnvironmentSecretChanges":    true,
+	"GetEdgeRuleSetVersion":                  true,
+	"FeatureFlagVersionHeldByPromotion":      true,
+	"ListCanaryInFlight":                     true,
+	"GetRouteMonitor":                        true,
+}
+
+func (s *Mem) ClearAgentPlanMandates(ctx context.Context, accountID string) (int64, error) {
+	if override, ok := s.over.(interface {
+		ClearAgentPlanMandates(context.Context, string) (int64, error)
+	}); ok {
+		return override.ClearAgentPlanMandates(ctx, accountID)
+	}
+	return s.MemStore.ClearAgentPlanMandates(ctx, accountID)
 }
 
 func (s *Mem) AnalyticsIngestKeyByHash(ctx context.Context, hash []byte) (state.AnalyticsIngestKey, error) {
@@ -2270,6 +2297,141 @@ func (s *Mem) InstanceListByNodeForRecovery(p0 context.Context, p1 string) ([]st
 		return o.InstanceListByNodeForRecovery(p0, p1)
 	}
 	return s.MemStore.InstanceListByNodeForRecovery(p0, p1)
+}
+
+func (s *Mem) CreateProjectRollbackUndo(ctx context.Context, account string, expected, undo state.ProjectRollbackRecord) (state.ProjectRollbackRecord, error) {
+	if o, ok := s.over.(interface {
+		CreateProjectRollbackUndo(context.Context, string, state.ProjectRollbackRecord, state.ProjectRollbackRecord) (state.ProjectRollbackRecord, error)
+	}); ok {
+		return o.CreateProjectRollbackUndo(ctx, account, expected, undo)
+	}
+	return s.MemStore.CreateProjectRollbackUndo(ctx, account, expected, undo)
+}
+
+func (s *Mem) UpdateCheckedRollback(ctx context.Context, snapshot api.RollbackOperation, status, code string, blockers []api.BindingCheckFinding) error {
+	if o, ok := s.over.(interface {
+		UpdateCheckedRollback(context.Context, api.RollbackOperation, string, string, []api.BindingCheckFinding) error
+	}); ok {
+		return o.UpdateCheckedRollback(ctx, snapshot, status, code, blockers)
+	}
+	return s.MemStore.UpdateCheckedRollback(ctx, snapshot, status, code, blockers)
+}
+
+func (s *Mem) StartScheduledRelease(ctx context.Context, start state.ScheduledReleaseStart) (state.Deployment, error) {
+	if o, ok := s.over.(interface {
+		StartScheduledRelease(context.Context, state.ScheduledReleaseStart) (state.Deployment, error)
+	}); ok {
+		return o.StartScheduledRelease(ctx, start)
+	}
+	return s.MemStore.StartScheduledRelease(ctx, start)
+}
+
+func (s *Mem) ResumeProjectRollback(ctx context.Context, account string, r state.ProjectRollbackRecord) error {
+	if o, ok := s.over.(interface {
+		ResumeProjectRollback(context.Context, string, state.ProjectRollbackRecord) error
+	}); ok {
+		return o.ResumeProjectRollback(ctx, account, r)
+	}
+	return s.MemStore.ResumeProjectRollback(ctx, account, r)
+}
+
+func (s *Mem) GetCheckedRollback(ctx context.Context, acct, app, id string) (api.RollbackOperation, error) {
+	if o, ok := s.over.(interface {
+		GetCheckedRollback(context.Context, string, string, string) (api.RollbackOperation, error)
+	}); ok {
+		return o.GetCheckedRollback(ctx, acct, app, id)
+	}
+	return s.MemStore.GetCheckedRollback(ctx, acct, app, id)
+}
+
+func (s *Mem) ListPendingCheckedRollbacks(ctx context.Context) ([]api.RollbackOperation, error) {
+	if o, ok := s.over.(interface {
+		ListPendingCheckedRollbacks(context.Context) ([]api.RollbackOperation, error)
+	}); ok {
+		return o.ListPendingCheckedRollbacks(ctx)
+	}
+	return s.MemStore.ListPendingCheckedRollbacks(ctx)
+}
+
+func (s *Mem) ProjectEnvironmentConfigAt(ctx context.Context, env state.ProjectEnvironment, at time.Time) (state.ProjectEnvironmentConfig, error) {
+	if o, ok := s.over.(interface {
+		ProjectEnvironmentConfigAt(context.Context, state.ProjectEnvironment, time.Time) (state.ProjectEnvironmentConfig, error)
+	}); ok {
+		return o.ProjectEnvironmentConfigAt(ctx, env, at)
+	}
+	return s.MemStore.ProjectEnvironmentConfigAt(ctx, env, at)
+}
+
+func (s *Mem) ProjectEnvironmentSecretReleaseSummary(ctx context.Context, env state.ProjectEnvironment, after, through time.Time) (api.ProjectReleaseSealedVariableSummary, error) {
+	if o, ok := s.over.(interface {
+		ProjectEnvironmentSecretReleaseSummary(context.Context, state.ProjectEnvironment, time.Time, time.Time) (api.ProjectReleaseSealedVariableSummary, error)
+	}); ok {
+		return o.ProjectEnvironmentSecretReleaseSummary(ctx, env, after, through)
+	}
+	return s.MemStore.ProjectEnvironmentSecretReleaseSummary(ctx, env, after, through)
+}
+
+func (s *Mem) ProjectReleaseActivationMembers(ctx context.Context, accountID, projectID, environment, activationID string) (map[string]string, error) {
+	if o, ok := s.over.(interface {
+		ProjectReleaseActivationMembers(context.Context, string, string, string, string) (map[string]string, error)
+	}); ok {
+		return o.ProjectReleaseActivationMembers(ctx, accountID, projectID, environment, activationID)
+	}
+	return s.MemStore.ProjectReleaseActivationMembers(ctx, accountID, projectID, environment, activationID)
+}
+
+func (s *Mem) AppsForProject(ctx context.Context, accountID, projectID string) ([]state.App, error) {
+	if o, ok := s.over.(interface {
+		AppsForProject(context.Context, string, string) ([]state.App, error)
+	}); ok {
+		return o.AppsForProject(ctx, accountID, projectID)
+	}
+	return s.MemStore.AppsForProject(ctx, accountID, projectID)
+}
+
+func (s *Mem) ListProjectEnvironmentSecretChanges(ctx context.Context, env state.ProjectEnvironment, after, through time.Time, before cursor.Key, limit int) (time.Time, []api.ProjectReleaseSealedVariableChange, error) {
+	if o, ok := s.over.(interface {
+		ListProjectEnvironmentSecretChanges(context.Context, state.ProjectEnvironment, time.Time, time.Time, cursor.Key, int) (time.Time, []api.ProjectReleaseSealedVariableChange, error)
+	}); ok {
+		return o.ListProjectEnvironmentSecretChanges(ctx, env, after, through, before, limit)
+	}
+	return s.MemStore.ListProjectEnvironmentSecretChanges(ctx, env, after, through, before, limit)
+}
+
+func (s *Mem) GetEdgeRuleSetVersion(ctx context.Context, appID string, version int) (state.EdgeRuleSetVersion, error) {
+	if o, ok := s.over.(interface {
+		GetEdgeRuleSetVersion(context.Context, string, int) (state.EdgeRuleSetVersion, error)
+	}); ok {
+		return o.GetEdgeRuleSetVersion(ctx, appID, version)
+	}
+	return s.MemStore.GetEdgeRuleSetVersion(ctx, appID, version)
+}
+
+func (s *Mem) FeatureFlagVersionHeldByPromotion(ctx context.Context, scope state.FeatureFlagScope, version int64) (bool, error) {
+	if o, ok := s.over.(interface {
+		FeatureFlagVersionHeldByPromotion(context.Context, state.FeatureFlagScope, int64) (bool, error)
+	}); ok {
+		return o.FeatureFlagVersionHeldByPromotion(ctx, scope, version)
+	}
+	return s.MemStore.FeatureFlagVersionHeldByPromotion(ctx, scope, version)
+}
+
+func (s *Mem) ListCanaryInFlight(ctx context.Context) ([]state.Deployment, error) {
+	if o, ok := s.over.(interface {
+		ListCanaryInFlight(context.Context) ([]state.Deployment, error)
+	}); ok {
+		return o.ListCanaryInFlight(ctx)
+	}
+	return s.MemStore.ListCanaryInFlight(ctx)
+}
+
+func (s *Mem) GetRouteMonitor(ctx context.Context, accountID, appID string) (api.RouteMonitorConfig, error) {
+	if o, ok := s.over.(interface {
+		GetRouteMonitor(context.Context, string, string) (api.RouteMonitorConfig, error)
+	}); ok {
+		return o.GetRouteMonitor(ctx, accountID, appID)
+	}
+	return s.MemStore.GetRouteMonitor(ctx, accountID, appID)
 }
 
 // pgDispatched lists the methods Pg forwards to its override.
@@ -4983,6 +5145,15 @@ func (s *Mem) PublishBaseImageProducer(p0 context.Context, p1 state.BaseImagePro
 		return o.PublishBaseImageProducer(p0, p1)
 	}
 	return s.MemStore.PublishBaseImageProducer(p0, p1)
+}
+
+func (s *Mem) SetDeploymentRuntimeBase(ctx context.Context, deploymentID, runtime string) error {
+	if o, ok := s.over.(interface {
+		SetDeploymentRuntimeBase(context.Context, string, string) error
+	}); ok {
+		return o.SetDeploymentRuntimeBase(ctx, deploymentID, runtime)
+	}
+	return s.MemStore.SetDeploymentRuntimeBase(ctx, deploymentID, runtime)
 }
 
 func (s *Mem) PublishBaseImageScan(p0 context.Context, p1 state.BaseImageScanInput) (state.BaseImageScan, error) {

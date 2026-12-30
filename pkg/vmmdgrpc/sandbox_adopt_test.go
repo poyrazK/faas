@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -67,6 +69,11 @@ func (v *adoptingVMM) record(instance string) (fcvm.AdoptedSandbox, bool) {
 }
 
 func newAdoptingServer(t *testing.T, vmm *adoptingVMM) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
+	t.Helper()
+	return serveAdopting(t, vmm)
+}
+
+func serveAdopting(t *testing.T, vmm vmmdgrpc.VmmdAPI) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
 	t.Helper()
 	srv := grpc.NewServer()
 	impl := vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_adopt_test"), "1.0.0", nil).WithAgentRuns(true).
@@ -245,5 +252,50 @@ func TestAdoptedSandboxUsageContinues(t *testing.T) {
 	if got.Samples != 12 || got.ExpectedSamples != 13 || got.MeasuredMillis != 12_000 || got.PausedMillis != 500 ||
 		got.BillableMBMillis != 5_700_000 || got.PeakPrivateMB != 300 || got.Method != 2 || !got.ColdBoot {
 		t.Fatalf("continued usage = %+v", got)
+	}
+}
+
+// adr: 20261227150000 §1 — a VM with a named volume that still lacks data is
+// not adopted: only the vmmd that loads it answers its reads.
+func TestSuccessorDestroysSandboxWithALoadingNamedVolume(t *testing.T) {
+	vmm := newAdoptingVMM()
+	cli, _ := newAdoptingServer(t, vmm)
+	if _, _, ev, err := openSandbox(t, cli, detachableStart()); err != nil || ev.GetBooted() == nil {
+		t.Fatalf("boot = %v %v", ev, err)
+	}
+	waitUntil(t, func() bool { _, ok := vmm.record("sbx-vm"); return ok })
+	a, _ := vmm.record("sbx-vm")
+	var session map[string]json.RawMessage
+	var wake fcvm.SandboxWakeRequest
+	if err := json.Unmarshal(a.Session, &session); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(session["wake"], &wake); err != nil {
+		t.Fatal(err)
+	}
+	volume := filepath.Join(t.TempDir(), "data.ext4")
+	wake.NamedVolumes = []fcvm.SandboxNamedVolumeDrive{{Path: volume, MountPath: "/data"}}
+	raw, err := json.Marshal(wake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session["wake"] = raw
+	if raw, err = json.Marshal(session); err != nil {
+		t.Fatal(err)
+	}
+	for _, loading := range []bool{false, true} {
+		if loading {
+			if err := os.WriteFile(volume+".loading", []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		next := newAdoptingVMM()
+		if _, err := next.SetSandboxAdoptable("sbx-vm", "sbx-1", raw); err != nil {
+			t.Fatal(err)
+		}
+		_, srv := newAdoptingServer(t, next)
+		if kept := srv.AdoptSandboxes(context.Background()) == 1; kept == loading {
+			t.Fatalf("volume loading %v: session kept %v", loading, kept)
+		}
 	}
 }

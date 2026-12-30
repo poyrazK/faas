@@ -143,6 +143,7 @@ can. Common scopes:
 | `usage:read` | Read usage and cost. |
 | `runs:read` / `runs:write` | Inspect, or submit and cancel, disposable runs. |
 | `sandboxes:read` / `sandboxes:write` | Inspect, or create, drive and close, sandbox sessions and their snapshots, profiles, recordings and egress proxies. |
+| `sandboxes:identity` | With `sandboxes:write`: start and enter sandbox sessions that have an [OIDC identity](workload-identity.md#sandbox-sessions). |
 | `agent` | Open the hosted MCP server; see [headless agents](mcp.md#headless-agents-with-an-agent-key). |
 
 Scopes limit what a key can do through the Gregale API, not traffic to your

@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func projectRollbackAutoUndoBlocked(detail string) *api.Problem {
@@ -80,7 +81,7 @@ func (s *server) advanceProjectRollbackAutoUndo(ctx context.Context, op *state.P
 }
 
 func (s *server) checkProjectRollbackAutoUndoServing(ctx context.Context, project state.Project, op state.ProjectRollbackRecord) *api.Problem {
-	routes, ok := s.store.(state.ProjectRollbackHealthStore)
+	routes, ok := optional.As[state.ProjectRollbackHealthStore](s.store)
 	trigger := slices.IndexFunc(op.Steps, func(step api.ProjectRollbackStep) bool {
 		return step.AppID == op.AutoUndo.TriggerAppID && step.Status == "rolled_back"
 	})
@@ -119,7 +120,7 @@ func (s *server) checkProjectRollbackAutoUndoServing(ctx context.Context, projec
 }
 
 func (s *server) confirmProjectRollbackLiveTrafficUndo(ctx context.Context, routes state.ProjectRollbackHealthStore, op state.ProjectRollbackRecord, step api.ProjectRollbackStep) *api.Problem {
-	store, ok := s.store.(state.ProjectRollbackLiveTrafficStore)
+	store, ok := optional.As[state.ProjectRollbackLiveTrafficStore](s.store)
 	if !ok || !op.VerifyLiveTraffic || !op.UndoOnLiveTrafficFailure || !op.AutoUndo.MatchesLiveTrafficFailure(step) {
 		return projectRollbackAutoUndoBlocked("The saved production 5xx breach could not be confirmed.")
 	}

@@ -123,6 +123,26 @@ test('failure-site reporting preserves bounded grouping controls across retries'
   await reporter.close();
 });
 
+test('anonymous async frames keep a clean file name and Node internals stay out of the app', async () => {
+  let frames: unknown;
+  const reporter = createIssueReporter({
+    baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test',
+    fetch: (async (_url, options) => {
+      frames = JSON.parse(String(options?.body)).frames;
+      return new Response('{}', { status: 202 });
+    }) as typeof fetch,
+  });
+  const error = new Error('boom');
+  error.stack = 'Error: boom\n    at async file:///app/report.mjs:9:3\n    at async run (file:///app/run.mjs:4:1)\n    at async node:internal/modules/esm/loader:650:26';
+  reporter.captureException(error);
+  assert.equal(await reporter.close(3000), true);
+  assert.deepEqual(frames, [
+    { file: 'file:///app/report.mjs', function: '<anonymous>', line: 9, in_app: true },
+    { file: 'file:///app/run.mjs', function: 'async run', line: 4, in_app: true },
+    { file: 'node:internal/modules/esm/loader', function: '<anonymous>', line: 650, in_app: false },
+  ]);
+});
+
 test('invalid grouping strategy fails before starting a reporter', () => {
   assert.throws(() => createIssueReporter({
     baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test',
@@ -297,5 +317,34 @@ test('issue reporter defaults to cause grouping, and legacy opts out', async () 
     await reporter.close();
     assert.equal(sent[0]?.grouping_strategy, groupingStrategy === 'legacy' ? undefined : 'cause-chain-v1');
     assert.equal(sent[0]?.causes?.length, wantCauses);
+  }
+});
+
+test('a reported error is claimed from the automatic capture hook', async () => {
+  const marker = Symbol.for('gregale.issueCapture');
+  const claimed: unknown[] = [];
+  const fatal = new Error('fatal'), id = '0191d3a0-0000-7000-8000-000000000001', sent: string[] = [];
+  (globalThis as any)[marker] = {claim: (error: unknown) => { claimed.push(error); }, fatalEventID: (error: unknown) => error === fatal ? id : undefined};
+  try {
+    const reporter = createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',token:'g_issue_test',maxQueue:1,
+      fetch:(async (_url: unknown, init: RequestInit) => { sent.push(JSON.parse(String(init.body)).event_id); return new Response('{}',{status:202}); }) as typeof fetch});
+    const first = new Error('first');
+    assert.ok(reporter.captureException(first));
+    assert.equal(reporter.captureException(new Error('dropped')), undefined);
+    assert.deepEqual(claimed, [first]);
+    const before = process.listeners('uncaughtExceptionMonitor').length;
+    const uninstall = reporter.install();
+    const monitor = process.listeners('uncaughtExceptionMonitor')[before] as (error: Error) => void;
+    await reporter.flush();
+    monitor(fatal);
+    await reporter.flush();
+    monitor(new Error('not stored by the hook'));
+    uninstall();
+    await reporter.close();
+    assert.equal(sent.length, 3);
+    assert.equal(sent[1], id);
+    assert.notEqual(sent[2], id);
+  } finally {
+    delete (globalThis as any)[marker];
   }
 });

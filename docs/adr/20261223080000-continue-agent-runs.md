@@ -59,7 +59,7 @@ because they need persistent disks, reattach and longer caps.
 ## Rollout
 
 Deploy every agentd, schedd, vmmd and agent guest first, then set
-`FAAS_AGENTD_RUN_WORKSPACES=1`, then turn on the `agent_run_workspaces` platform
+`FAAS_AGENTD_RUN_WORKSPACES=1` (`faas_agentd_run_workspaces`), then turn on the `agent_run_workspaces` platform
 flag. An older schedd or vmmd drops the request's `keep_workspace`, so nothing is kept;
 an older guest refuses the request, which is why agentd has its own switch.
 
@@ -71,9 +71,11 @@ an older guest refuses the request, which is why agentd has its own switch.
 - The archive crosses schedd on the control plane, at most 128 MiB a run.
 - An agent node that ran a follow-up may hold the archive in its artifact cache
   after the store's copy is deleted, until the cache evicts it, as for checkouts.
-- A harness update must keep `continue` and `session_paths` working. On
-  2026-12-23 all three pinned versions resumed on a fresh home holding only those
-  paths, against a stand-in model server on macOS.
+- A harness update must keep `continue` and `session_paths` working.
+  `TestMetalAgentRunWorkspace` runs all three pinned versions in two VMs each,
+  against a stand-in model server; `TestMetalAgentRunContinues` covers the path
+  from the API to the VM and back. Both passed on 2026-12-24 with production's
+  Firecracker and guest kernel versions.
 - Runs with an agent context keep no workspace: their working directory is an
   overlay over the context's drives.
 

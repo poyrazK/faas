@@ -201,7 +201,22 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		if len(spec.Steps) == 0 || spec.Steps[0].Name != stage.StepName {
 			return failedStage("sandbox_plan_unavailable"), nil
 		}
-		candidate, err := h.planPipeline(r, acct, store, stage.AppID, spec) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
+		source, err := h.pipelineSource(ctx, store, stage)
+		if errors.Is(err, agentstore.ErrSandboxPipelineSourceGone) {
+			return failedStage("sandbox_source_unavailable"), nil
+		}
+		if err != nil {
+			return pending, err
+		}
+		refuseSecrets, err := h.pipelineSecretsRefused(ctx, stage.AccountID, spec.Name, source)
+		if err != nil {
+			return pending, err
+		}
+		planning := r
+		if refuseSecrets == "" {
+			planning = r.WithContext(allowTriggerSecrets(ctx))
+		}
+		candidate, err := h.planPipeline(planning, acct, store, stage.AppID, spec, source, refuseSecrets) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
 		if err != nil {
 			if ctx.Err() != nil {
 				return pending, ctx.Err()
@@ -209,8 +224,8 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 			if errors.Is(err, agentstore.ErrSandboxPipelineBudget) {
 				return failedStage("sandbox_pipeline_budget_exceeded"), nil
 			}
-			if api.AsProblem(err) != nil {
-				return failedStage("sandbox_preflight_failed"), nil //nolint:nilerr // A customer preflight problem fails the stage; it is not a worker error.
+			if prob := api.AsProblem(err); prob != nil {
+				return failedStage(stageProblemCode(prob, "sandbox_preflight_failed")), nil //nolint:nilerr // A customer preflight problem fails the stage; it is not a worker error.
 			}
 			return pending, err
 		}
@@ -224,9 +239,10 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	}
 	var locked api.SandboxPipelineStage
 	var predecessor string
+	var upTo []api.SandboxPipelineStage // The stage and those before it.
 	for i, item := range plan.Check.Stages {
 		if item.Name == stage.StepName {
-			locked = item
+			locked, upTo = item, plan.Check.Stages[:i+1]
 			if i > 0 {
 				predecessor = plan.Check.Stages[i-1].Name
 			}
@@ -257,6 +273,16 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	binding := def.Spec.Workflow
 	if def.SandboxJobDefinitionRef != locked.Definition || binding == nil || binding.AppID != stage.AppID || def.Spec.ValidateDefinition() != nil {
 		return failedStage("sandbox_definition_unavailable"), nil //nolint:nilerr // An invalid stored definition fails the stage.
+	}
+	if len(def.Spec.Secrets) > 0 {
+		code, err := h.checkStageSecrets(ctx, store, stage, spec.Name, locked)
+		if err != nil {
+			return pending, err
+		}
+		if code != "" {
+			return failedStage(code), nil
+		}
+		r = r.WithContext(allowTriggerSecrets(ctx))
 	}
 	source := binding.Source()
 	if binding.Repository != "" {
@@ -328,6 +354,15 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	input := agentstore.SandboxJobInput{CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef,
 		PipelineDecision: &locked.Decision, SourceSnapshot: pin.Snapshot, TemplateID: pin.TemplateID, TemplateBuild: pin.TemplateBuild,
 		RequestedRevision: stage.Target.Revision, WorkflowStage: &stage.SandboxJobStageLink, PreviousOutputs: outputs}
+	if from := plan.Source; from != nil {
+		input.Concurrency = pullRequestConcurrency(input.Concurrency, from.PullRequestRun())
+		// The link names the stage's dependency cache. A pull request's own
+		// covers every stage, because its files can reach the later ones.
+		if from.Number > 0 || req.Ref == from.HeadSHA {
+			input.PullRequest = &from.SandboxJobPullRequestLink
+		}
+		input.GitHubEvent = stageGitHubEvent(from, upTo)
+	}
 	_, err = h.admitJob(r, acct, stage.Key(), input)
 	if err == nil || errors.Is(err, agentstore.ErrWorkflowStageInactive) || errors.Is(err, agentstore.ErrSandboxPipelineWaiting) {
 		return pending, nil
@@ -358,5 +393,5 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	if errors.Is(err, agentstore.ErrSandboxPipelineBudget) {
 		return failedStage("sandbox_pipeline_budget_exceeded"), nil
 	}
-	return failedStage("sandbox_admission_failed"), nil
+	return failedStage(stageProblemCode(api.AsProblem(err), "sandbox_admission_failed")), nil
 }

@@ -230,3 +230,40 @@ func TestCheckoutReferralNeverCreditsAnOlderInvoiceOrLaterRenewal(t *testing.T) 
 		t.Fatalf("retroactive conversion: %+v %v", rows, err)
 	}
 }
+
+// A credit pack is neither the first payment a referral waits for nor a
+// payment that makes the account too late for one.
+func TestCheckoutReferralIgnoresAICreditPacks(t *testing.T) {
+	pool, store, link, account := checkoutFixture(t)
+	ctx := t.Context()
+	pack, plan := uuid.NewString(), uuid.NewString()
+	insert := `INSERT INTO invoices(id,account_id,status,currency,amount_paid_cents,subtotal_cents,tax_cents,details) VALUES ($1,$2,'paid','usd',1000,1000,0,$3)`
+	if _, err := pool.Exec(ctx, insert, uuid.NewString(), account, `{"ai_credit_pack":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := store.AttributeCheckout(ctx, account, checkoutTerms(link.Code), []string{"rep@example.com"}); err != nil || !created {
+		t.Fatalf("attribution after a pack = %t %v", created, err)
+	}
+	paid := func() bool {
+		t.Helper()
+		rows, err := store.List(ctx, referrals.Scope{OwnerID: link.OwnerID}, "", 25)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows = %+v %v", rows, err)
+		}
+		return rows[0].Paid
+	}
+	for _, step := range []struct {
+		invoice, details string
+		paid             bool
+	}{{pack, `{"ai_credit_pack":true}`, false}, {plan, `{}`, true}} {
+		if _, err := pool.Exec(ctx, insert, step.invoice, account, step.details); err != nil {
+			t.Fatal(err)
+		}
+		if err := referrals.RecordPayment(ctx, pool, step.invoice); err != nil {
+			t.Fatal(err)
+		}
+		if paid() != step.paid {
+			t.Fatalf("paid after %s = %t", step.details, !step.paid)
+		}
+	}
+}

@@ -1344,7 +1344,11 @@ The upgrade boots the new major with `UpgradeFrom` and waits for the guest:
   the 2 h guest-init gives pg_upgrade) the upgrade is failed.
 
 `schedd_database_upgrades_total{result=ok|refused|failed}` counts upgrades,
-and `FaasDatabaseUpgradeFailed` pages on a failure.
+and `FaasDatabaseUpgradeFailed` pages on a failure. When the first base backup
+on the new major still fails after three tries, the upgrade ends ok, the
+database runs on for up to an hour so that the backup sweep reaches it, and
+`schedd_database_upgrades_without_backup_total` raises
+`FaasDatabaseUpgradeWithoutBackup`.
 
 **Restores across an upgrade.** `VM.MajorAt(t)` reads `major_history`: a
 restore to a point before `until` recovers on the old major, from that

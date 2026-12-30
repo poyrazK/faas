@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Dispatch ci-light on main when the day's caches are missing.
+"""Run ci-light on main when the day's caches are missing.
 
 Pull requests restore the Go caches ci-light saves on main. Merges to main
 run no CI (docs/adr/20261029121500-light-pull-request-ci.md, amendment 2),
-so cancel-conflicted-pr-runs.yml, which runs on every merge, calls this. A
+so cancel-conflicted-pr-runs.yml, which runs on every merge, calls this. It
+dispatches main-caches.yml, which calls ci-light on main only. A
 missing cache is a new UTC day, a go.sum change, a failed run or an evicted
 entry. One run saves every family.
 
-Nothing is dispatched while a ci-light run on main is active, or within
+Nothing is dispatched while a main-caches run is active, or within
 COOLDOWN of the last one, so a red main or a full cache budget costs at most
 one run per COOLDOWN.
 
@@ -26,7 +27,8 @@ import sys
 import urllib.parse
 import urllib.request
 
-WORKFLOW = "ci-light.yml"
+LIGHT = "ci-light.yml"         # saves the caches, sets the Go version
+WORKFLOW = "main-caches.yml"   # calls it on main
 FAMILIES = ("go-lint", "go-light-checks", "go-light-test-1", "go-light-test-2", "go-light-test-3", "go-light-boot")
 COOLDOWN = dt.timedelta(hours=3)
 MAIN = "refs/heads/main"
@@ -61,7 +63,7 @@ def hash_files(content: bytes) -> str:
 def go_version(workflow: str) -> str:
     match = re.search(r'^  GO_VERSION: "([^"]+)"', workflow, re.M)
     if not match:
-        raise ValueError(f"{WORKFLOW} sets no GO_VERSION")
+        raise ValueError(f"{LIGHT} sets no GO_VERSION")
     return match.group(1)
 
 
@@ -104,7 +106,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--repo", required=True)
     args = ap.parse_args(argv)
     root = pathlib.Path(__file__).resolve().parents[2]
-    version = go_version((root / ".github/workflows" / WORKFLOW).read_text(encoding="utf-8"))
+    version = go_version((root / ".github/workflows" / LIGHT).read_text(encoding="utf-8"))
     sums = hash_files((root / "go.sum").read_bytes())
     print(warm(GitHub(args.repo, os.environ["GH_TOKEN"]), version, sums, dt.datetime.now(dt.timezone.utc)))
     return 0

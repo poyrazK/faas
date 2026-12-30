@@ -321,6 +321,18 @@ Split routes by weight, latency or cost, evaluate a new model with a judge,
 canary it, and gate releases on AI cost and errors. See
 [Model canaries, evaluations and replay](ai-gateway-model-canaries.md).
 
+### Compare models and promote the better one
+
+Compare two models on your own examples, then send a measured share of real
+tasks to the new one and promote it on quality, time and cost. See
+[Compare AI models and promote the better one](ai-gateway-evaluation.md).
+
+### Credentials and checks for CI
+
+Give a laptop or CI job an expiring credential with its own budget, and pin the
+test file your team approved. See
+[AI credentials and checks for CI](ai-gateway-ci.md).
+
 ### Replay a call on other models
 
 Resend one captured call to up to five other models and compare status,
@@ -365,7 +377,7 @@ refusals into a clear error.
 | `403 outbound_stage_not_allowed` | The caller is a preview or staging environment. The gateway serves production deployments; previews inherit the SDK settings `gregale add ai` writes, so give a stage its own provider key (a scoped secret) instead. |
 | `403 outbound_ai_model_not_allowed` | The app's guardrails do not allow this model. |
 | `400 outbound_ai_max_tokens_exceeded` | The request asks for more output tokens than the app's guardrails allow. |
-| `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
+| `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. Under a cost cap, a larger body must name its `model` in the first 64 KiB, so put `model` before the messages. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
 | `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
 | `429 outbound_ai_customer_limit` | The customer reached its daily AI limit on this integration. `Retry-After` points at the next UTC midnight. |
@@ -404,7 +416,20 @@ days, the request log, traces and batches 7 days, captured content and replays
 
 ## Plans
 
-The AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
+**Free** includes the gateway for one agent, as it becomes available to your
+account: one Claude integration on your own Anthropic key, called by your app
+at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. Cost
+and token limits, usage, traces and budget alerts work as on paid plans.
+Content guardrails that run inside the gateway work too. Other providers,
+routes, prompts, content capture, moderation checks, access tokens and
+evaluations need a paid plan. See
+[Put an agent on your website](deploy-ai-agent.md#put-an-agent-on-your-website).
+If you move down to Free with several AI integrations, only the oldest one
+keeps working. If it has a moderation check that blocks on error, its calls
+stay blocked until you turn the check off with
+`gregale ai content-policy <integration-id> --moderation off`.
+
+The whole AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
 outbound request policy (rate, burst and concurrency per integration) applies
 to AI calls too, and each account may make at most 40 (Hobby), 200 (Pro) or
 1,000 (Scale) AI calls per second across all its integrations, with bursts
@@ -418,7 +443,8 @@ cost more than five-minute ones. Estimates include both: `gregale ai catalog`
 shows each model's long-context tier and one-hour cache-write price, and
 your own price list can set them per model, for example
 `--price model=claude,input=3,output=15,cache-write-1h=6,long-context=200000:200:150`
-(above 200,000 input tokens, input costs 2x and output 1.5x).
+(above 200,000 input tokens, input costs 2x and output 1.5x). Claude Haiku 5.5
+costs 5x for prompts above 100,000 tokens.
 
 ## Beta notes
 

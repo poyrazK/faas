@@ -34,6 +34,28 @@ func (c *Client) SandboxUsage(ctx context.Context, id string) (SandboxUsage, err
 	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/usage", nil, &out)
 }
 
+// SandboxUsageReport reads the account's billed sandbox running time, grouped
+// by a label's values when groupBy is set. A zero from or to takes the
+// server's default, the current UTC month so far.
+func (c *Client) SandboxUsageReport(ctx context.Context, groupBy string, from, to time.Time) (SandboxUsageReport, error) {
+	q := url.Values{}
+	if groupBy != "" {
+		q.Set("group_by", groupBy)
+	}
+	if !from.IsZero() {
+		q.Set("from", from.UTC().Format(time.RFC3339))
+	}
+	if !to.IsZero() {
+		q.Set("to", to.UTC().Format(time.RFC3339))
+	}
+	path := "/v1/sandbox-usage"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out SandboxUsageReport
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // SandboxStats reads a running session's live CPU, memory, network and disk
 // with its session token (ADR-20261214155209 §2).
 func (c *Client) SandboxStats(ctx context.Context, id, token string) (SandboxStats, error) {
@@ -63,6 +85,13 @@ func (c *Client) ListSandboxPorts(ctx context.Context, id string) (SandboxPortLi
 func (c *Client) GetSandboxPort(ctx context.Context, id string, port int) (SandboxPort, error) {
 	var out SandboxPort
 	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, &out)
+}
+
+// CreateSandboxPreviewToken mints a private port's preview token carrying
+// user data for the app on that port.
+func (c *Client) CreateSandboxPreviewToken(ctx context.Context, id string, port int, req CreateSandboxPreviewTokenRequest) (SandboxPreviewToken, error) {
+	var out SandboxPreviewToken
+	return out, c.do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port)+"/tokens", req, &out)
 }
 
 // CloseSandboxPort stops a port's preview URL answering.

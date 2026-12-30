@@ -36,6 +36,10 @@ type PublicRoutingView struct {
 	// is false when api.TrafficPublicRoutingMaxLiveDeployments cut the list.
 	Live         []PublicRoutingLiveDeployment
 	LiveComplete bool
+	// Audiences are the in-flight canaries of the roster's scope that start
+	// with chosen customers (ADR-20261224150000), as PublicCanaryAudiences
+	// reads them. The bounded live list names them first.
+	Audiences []CanaryAudienceTarget
 	// RevisionPins is the app's revision_pin_ttl_seconds > 0.
 	// RevisionPinsKnown is false when the stored value is not an integer.
 	RevisionPins, RevisionPinsKnown bool
@@ -281,6 +285,9 @@ func (v publicRoutingViewRows) result(key PublicRoutingViewKey) PublicRoutingVie
 		return PublicRoutingViewResult{Err: err}
 	}
 	view.Live, view.LiveComplete = v.liveDeployments(key.AppID)
+	if view.Audiences, err = v.audiences(key.AppID, publicRoutingRosterScope(key.Scope, view.Lane)); err != nil {
+		return PublicRoutingViewResult{Err: err}
+	}
 	if key.ProjectID != "" {
 		if view.Release, err = v.release(key); err != nil {
 			return PublicRoutingViewResult{Err: err}

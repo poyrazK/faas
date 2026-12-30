@@ -261,6 +261,9 @@ type EnqueueParams struct {
 	// Workflows is the validated definition set carried by a multipart source
 	// deploy and stored with the deployment for run snapshotting.
 	Workflows json.RawMessage
+	// AgentVersions pins the source's hosted agents (ADR-20261223120000 §2);
+	// nil carries forward the released pins.
+	AgentVersions json.RawMessage
 	// Sidecars is the envelope-sealed sidecar set produced by apid's
 	// deployment validator. Source builds use the same immutable deployment
 	// shape as image deploys.
@@ -493,6 +496,11 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 		}
 		p.ReleaseCommand = resolved.Command
 		p.ReleaseCommandShell = resolved.CommandShell
+	}
+	if agents, ok, err := agentsOnlyRelease(ctx, store, p.AppID); err != nil {
+		return EnqueueResult{}, err
+	} else if ok {
+		return enqueueAgentsOnly(ctx, store, agents, notif, p)
 	}
 	if p.ImageRef != "" {
 		return enqueueProjectImage(ctx, store, notif, p)
@@ -777,6 +785,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		DeployedBy:               p.DeployedBy,
 		PRNumber:                 p.PRNumber,
 		Workflows:                append(json.RawMessage(nil), p.Workflows...),
+		AgentVersions:            p.AgentVersions,
 		Sidecars:                 append(json.RawMessage(nil), p.Sidecars...),
 		OverrideEnv:              append(json.RawMessage(nil), p.OverrideEnv...),
 		MCPTaskMigrationOverride: p.MCPTaskMigrationOverride,

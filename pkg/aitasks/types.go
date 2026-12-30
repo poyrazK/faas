@@ -78,5 +78,11 @@ type Task struct {
 	Completed, Quality                 bool
 	Calls, Attempts, FailedCalls, Cost int64
 	Uncertain, OffRoute                bool
-	Model, Prompt, Deployment          string
+	// Lost: the spend is uncertain only because a gateway host died during
+	// one of the task's calls.
+	Lost bool
+	// Refused: every call of the task was refused before it reached a
+	// provider, so its spend is known to be zero.
+	Refused                   bool
+	Model, Prompt, Deployment string
 }

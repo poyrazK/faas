@@ -394,7 +394,8 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 	// An archive of the workspace leaves out sync state, and only that: a
 	// user's directory that merely starts with the prefix is kept.
 	staging := wsync.StagingPrefix + "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"
-	for _, name := range []string{wsync.ChunkStoreDir + "/abc", staging + "/0", "app/" + staging + "/1", "app/" + wsync.StagingPrefix + "notes/n"} {
+	folder := wsync.FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e")
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", folder + "/half", staging + "/0", "app/" + staging + "/1", "app/" + wsync.StagingPrefix + "notes/n"} {
 		p := filepath.Join(f.workspace, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -417,7 +418,7 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 		if err != nil {
 			break
 		}
-		if strings.Contains(hdr.Name, wsync.ChunkStoreDir) || strings.Contains(hdr.Name, staging) {
+		if strings.Contains(hdr.Name, wsync.ChunkStoreDir) || strings.Contains(hdr.Name, staging) || strings.Contains(hdr.Name, folder) {
 			t.Errorf("the archive holds %s", hdr.Name)
 		}
 		sawApp = sawApp || strings.Contains(hdr.Name, "app/a.txt")
@@ -435,12 +436,53 @@ func TestWorkspaceTrackingSkipsSyncState(t *testing.T) {
 	writeSearchFile(t, f, "app/a.txt", "a")
 	base := captureWorkspace(t, f, api.SandboxWorkspaceBaselineRequest{Path: "."})
 	staging := wsync.StagingPrefix + "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"
-	for _, name := range []string{wsync.ChunkStoreDir + "/abc", "app/" + staging + "/0", "app/new.txt", "app/" + wsync.StagingPrefix + "notes/n"} {
+	folder := wsync.FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e")
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", folder + "/half", "app/" + staging + "/0", "app/new.txt", "app/" + wsync.StagingPrefix + "notes/n"} {
 		writeSearchFile(t, f, name, "x")
 	}
 	page := compareWorkspace(t, f, trackingDiff(base.BaselineID, false))
 	added := slices.Sorted(slices.Values(page.Added))
 	if want := []string{"app/" + wsync.StagingPrefix + "notes/n", "app/new.txt"}; !slices.Equal(added, want) {
 		t.Fatalf("added = %v, want %v", added, want)
+	}
+}
+
+// adr: 20261218140941 amendment 12 — a manifest asked for directories lists
+// those that hold nothing synced, and an apply makes and removes them; one
+// that was not asked lists none.
+func TestSandboxSyncEmptyDirectories(t *testing.T) {
+	f := newSandboxFixture(t)
+	for _, d := range []string{"app/empty", "app/logs", "app/old"} {
+		if err := os.MkdirAll(filepath.Join(f.workspace, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.workspace, "app/logs/x.log"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m := f.manifest(t, "app", "*.log"); len(m) != 0 {
+		t.Fatalf("a manifest not asked for directories = %+v", m)
+	}
+	var buf bytes.Buffer
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := wsync.WriteStream(&buf, root, wsync.DirPlan{PushMake: []string{"new/deep"}, PushRemove: []string{"logs", "old"}}.PushOps(), false); err != nil {
+		t.Fatal(err)
+	}
+	applied := f.call(t, sandboxproto.Request{Op: sandboxproto.OpFileApply, Path: "app", MaxEntries: 100, MaxBytes: 1 << 20}, &buf, nil)
+	var done wsync.ApplyResult
+	applied.decode(t, &done)
+	got := f.call(t, sandboxproto.Request{Op: sandboxproto.OpFileManifest, Path: "app", Ignore: []string{"*.log"}, MaxEntries: 100, Dirs: true}, nil, nil)
+	var res sandboxproto.ManifestResult
+	got.decode(t, &res)
+	want := `{"path":"empty","type":"dir","hash":""}
+{"path":"logs","type":"dir","size":1,"hash":""}
+{"path":"new/deep","type":"dir","hash":""}
+`
+	if !done.Applied || !res.Dirs || res.Entries != 0 || got.data.String() != want {
+		t.Fatalf("applied %+v, result %+v, manifest %s", done, res, got.data.String())
 	}
 }

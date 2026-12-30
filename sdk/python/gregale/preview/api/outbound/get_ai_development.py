@@ -75,10 +75,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AIDevelopmentOverview | Problem]:
-    """Read this app's scoped usage and the account's pilot totals.
+    """List this app's development credentials and their usage.
 
-     Read this app's scoped usage and the account's pilot totals. Private pilot. Requires MFA and read
-    scope.
+     List this app's development credentials and their usage. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -107,10 +106,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AIDevelopmentOverview | Problem | None:
-    """Read this app's scoped usage and the account's pilot totals.
+    """List this app's development credentials and their usage.
 
-     Read this app's scoped usage and the account's pilot totals. Private pilot. Requires MFA and read
-    scope.
+     List this app's development credentials and their usage. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -134,10 +132,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AIDevelopmentOverview | Problem]:
-    """Read this app's scoped usage and the account's pilot totals.
+    """List this app's development credentials and their usage.
 
-     Read this app's scoped usage and the account's pilot totals. Private pilot. Requires MFA and read
-    scope.
+     List this app's development credentials and their usage. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -164,10 +161,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AIDevelopmentOverview | Problem | None:
-    """Read this app's scoped usage and the account's pilot totals.
+    """List this app's development credentials and their usage.
 
-     Read this app's scoped usage and the account's pilot totals. Private pilot. Requires MFA and read
-    scope.
+     List this app's development credentials and their usage. Requires MFA and read scope.
 
     Args:
         slug (str):

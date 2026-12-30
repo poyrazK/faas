@@ -14,18 +14,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // MemStore retains rule set versions. The mutation ledger used by this
 // endpoint is a PostgreSQL capability.
 type projectGatewayLedgerFixture struct {
-	*state.MemStore // teststorecheck:allow exposes optional release history and gateway evidence readers
-	edits           []state.EdgeRuleChange
-	last            state.ProjectReleaseGatewayEditQuery
-	prunedVersion   int
-	gateways        []state.ServingGatewayControlPlaneState
-	gatewayReads    int
-	coverage        api.ProjectReleaseImpactEvidence
+	MemStore      *state.MemStore
+	edits         []state.EdgeRuleChange
+	last          state.ProjectReleaseGatewayEditQuery
+	prunedVersion int
+	gateways      []state.ServingGatewayControlPlaneState
+	gatewayReads  int
+	coverage      api.ProjectReleaseImpactEvidence
 }
 
 func (f *projectGatewayLedgerFixture) ListProjectReleaseGatewayEdits(_ context.Context, q state.ProjectReleaseGatewayEditQuery) (state.ProjectReleaseGatewayEditHistory, error) {
@@ -150,7 +151,7 @@ func TestProjectReleaseTimelineReviewsGatewayEditsWithoutWorkloadChanges(t *test
 	if unsupported == nil || unsupported.GatewayEdits == nil || unsupported.GatewayEdits.Coverage != api.ProjectReleaseImpactUnavailable {
 		t.Fatalf("unsupported history = %+v", unsupported)
 	}
-	*(*e.S()).Store() = fixture
+	*(*e.S()).Store() = statetest.NewMem(fixture)
 	if plain := read(""); plain.ImpactTimeline != nil {
 		t.Fatalf("plain activation diff includes opt-in history: %+v", plain)
 	}

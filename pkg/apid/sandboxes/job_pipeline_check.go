@@ -42,7 +42,13 @@ func (h *Handler) CheckPipeline(w http.ResponseWriter, r *http.Request, acct sta
 	if !h.pipelineAppAvailable(w, r, acct, body.AppID) {
 		return
 	}
-	plan, err := h.planPipeline(r, acct, store, body.AppID, body.Workflow) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
+	// A check may name stages with secrets if its credential can read them. Only
+	// a trigger can start them.
+	refuseSecrets := ""
+	if !h.JobTriggerSecrets {
+		refuseSecrets = agentstore.SandboxJobPullRequestDefinitionSecrets
+	}
+	plan, err := h.planPipeline(r, acct, store, body.AppID, body.Workflow, nil, refuseSecrets) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
 	if err != nil {
 		if errors.Is(err, agentstore.ErrSandboxPipelineBudget) {
 			api.WriteProblem(w, api.ErrValidation(err.Error()))
@@ -79,9 +85,16 @@ type pipelinePlanner struct {
 	checkouts   map[api.SandboxCheckoutRequest]api.SandboxCheckoutRequest
 	heads       map[api.SandboxCheckoutRequest]string
 	templates   map[string]agentstore.SandboxPipelinePin
+	// source is the commit GitHub started the run for, or nil. sourceUsed
+	// reports whether a stage tests it, and base caches its merge base.
+	source     *agentstore.SandboxPipelineSource
+	sourceUsed bool
+	base       *string
+	// refuseSecrets says why no stage may have secrets, or is empty.
+	refuseSecrets string
 }
 
-func (h *Handler) planPipeline(r *http.Request, acct state.Account, store sandboxWorkflowStore, app string, spec api.WorkflowSpec) (*agentstore.SandboxPipelinePlan, error) {
+func (h *Handler) planPipeline(r *http.Request, acct state.Account, store sandboxWorkflowStore, app string, spec api.WorkflowSpec, source *agentstore.SandboxPipelineSource, refuseSecrets string) (*agentstore.SandboxPipelinePlan, error) {
 	if !acct.MayDeploy() || !h.JobSteps || !h.JobPipelines {
 		return nil, api.ErrValidation("sandbox pipelines are unavailable for this account")
 	}
@@ -91,8 +104,8 @@ func (h *Handler) planPipeline(r *http.Request, acct state.Account, store sandbo
 	if _, err := api.ValidateWorkflowDAG(spec, acct.Plan); err != nil {
 		return nil, api.ErrValidation(err.Error())
 	}
-	p := pipelinePlanner{h: h, store: store, req: r, acct: acct, app: app, definitions: make(map[api.WorkflowSandboxStep]api.SandboxJobDefinition), checkouts: make(map[api.SandboxCheckoutRequest]api.SandboxCheckoutRequest), heads: make(map[api.SandboxCheckoutRequest]string), templates: make(map[string]agentstore.SandboxPipelinePin)}
-	plan := &agentstore.SandboxPipelinePlan{Pins: map[string]agentstore.SandboxPipelinePin{}}
+	p := pipelinePlanner{source: source, refuseSecrets: refuseSecrets, h: h, store: store, req: r, acct: acct, app: app, definitions: make(map[api.WorkflowSandboxStep]api.SandboxJobDefinition), checkouts: make(map[api.SandboxCheckoutRequest]api.SandboxCheckoutRequest), heads: make(map[api.SandboxCheckoutRequest]string), templates: make(map[string]agentstore.SandboxPipelinePin)}
+	plan := &agentstore.SandboxPipelinePlan{Source: source, Pins: map[string]agentstore.SandboxPipelinePin{}}
 	plan.Check.StorageQuotaBytes = api.SandboxSnapshotBytesPerAccount[acct.Plan.PlanIndex()]
 	plan.Check.Budget = spec.Budget
 	plan.Check.Supersession = spec.Supersession
@@ -114,7 +127,12 @@ func (h *Handler) planPipeline(r *http.Request, acct state.Account, store sandbo
 		previous = &def.Spec
 		hasFilters = hasFilters || step.Changes != nil
 	}
-	if spec.Supersession != nil {
+	if source != nil && !p.sourceUsed {
+		return nil, api.ErrValidation("no stage checks out a branch of the trigger's repository")
+	}
+	// Supersession orders runs of app events. A trigger's runs are replaced
+	// by their own record.
+	if spec.Supersession != nil && source == nil {
 		first := plan.Check.Stages[0]
 		branch := strings.TrimPrefix(first.Ref, "refs/heads/")
 		if first.Repository == "" || branch == "" || canonicalSandboxSHA(first.Ref) || strings.HasPrefix(branch, "refs/") {
@@ -180,6 +198,16 @@ func (p *pipelinePlanner) planStage(step api.WorkflowStepSpec, prior *api.Create
 		}
 		p.definitions[target] = def
 	}
+	if p.source != nil {
+		if prob := def.Spec.ValidateTrigger(true); prob != nil {
+			err = prob
+			return
+		}
+	}
+	if prob := p.stageSecrets(def.Spec, prior); prob != nil {
+		err = prob
+		return
+	}
 	b := def.Spec.Workflow
 	if b.Artifact != "" && (prior == nil || (prior.Artifact != b.Artifact && !slices.Contains(prior.Artifacts, b.Artifact))) {
 		err = api.ErrValidation("the preceding stage must export the requested artifact directory")
@@ -201,6 +229,10 @@ func (p *pipelinePlanner) planStage(step api.WorkflowStepSpec, prior *api.Create
 		checkout, sha, resolveErr := p.resolve(b.Source().SandboxCheckoutRequest)
 		if resolveErr != nil {
 			err = resolveErr
+			return
+		}
+		if len(def.Spec.Secrets) > 0 && p.source != nil && (sha != p.source.HeadSHA || !p.fromSource(checkout.Repository, checkout.InstallationID)) {
+			err = api.ErrValidation("a stage with secrets must check out the trigger's repository at the branch it runs for")
 			return
 		}
 		out.Repository, out.Ref, out.CommitSHA = checkout.Repository, checkout.Ref, sha
@@ -270,6 +302,9 @@ func (p *pipelinePlanner) resolve(source api.SandboxCheckoutRequest) (api.Sandbo
 	if checkout.InstallationID <= 0 || checkout.Repository == "" || checkout.Ref == "" {
 		return source, "", api.ErrValidation("repository checkout unavailable")
 	}
+	if pinned, ok := p.pinSource(checkout); ok {
+		return pinned, p.source.HeadSHA, nil
+	}
 	if canonicalSandboxSHA(checkout.Ref) {
 		if checkout.Ref == strings.Repeat("0", 40) {
 			return source, "", api.ErrValidation("invalid commit SHA")
@@ -315,6 +350,10 @@ func (p *pipelinePlanner) decideChanges(spec api.WorkflowSpec, plan *agentstore.
 	}
 	plan.Signature = fmt.Sprintf("%x", sha256.Sum256(raw))
 	if !hasFilters {
+		return nil
+	}
+	if p.source != nil && p.source.Number > 0 {
+		p.decidePullRequestChanges(ctx, spec, plan)
 		return nil
 	}
 	previous, err := p.store.LastSuccessfulSandboxPipelinePlan(ctx, p.acct.ID, p.app, spec.Name)

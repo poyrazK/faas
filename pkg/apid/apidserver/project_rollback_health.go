@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/routehealth"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 const (
@@ -22,7 +23,7 @@ const (
 
 func (s *server) projectRollbackHealthAvailable() bool {
 	sender, canProbe := s.routeProbes.(deploystaging.ProjectCriticalProbeSender)
-	_, hasRoutes := s.store.(state.ProjectRollbackHealthStore)
+	_, hasRoutes := optional.As[state.ProjectRollbackHealthStore](s.store)
 	return canProbe && sender.Configured() && hasRoutes && s.notif != nil
 }
 
@@ -87,7 +88,7 @@ func (s *server) verifyProjectRollbackStep(ctx context.Context, op *state.Projec
 			return false
 		}
 	}
-	routes, ok := s.store.(state.ProjectRollbackHealthStore)
+	routes, ok := optional.As[state.ProjectRollbackHealthStore](s.store)
 	if !ok {
 		return false
 	}

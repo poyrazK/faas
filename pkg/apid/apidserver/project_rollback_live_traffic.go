@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 const (
@@ -63,7 +64,7 @@ func (s *server) verifyProjectRollbackLiveTraffic(ctx context.Context, op *state
 			return false
 		}
 	}
-	routes, ok := s.store.(state.ProjectRollbackHealthStore)
+	routes, ok := optional.As[state.ProjectRollbackHealthStore](s.store)
 	if !ok {
 		return false
 	}
@@ -89,7 +90,7 @@ func (s *server) verifyProjectRollbackLiveTraffic(ctx context.Context, op *state
 		return false
 	}
 	gate.CheckedAt = &now
-	store, ok := s.store.(state.ProjectRollbackLiveTrafficStore)
+	store, ok := optional.As[state.ProjectRollbackLiveTrafficStore](s.store)
 	if !ok {
 		gate.Status, gate.Reason = "evidence_unavailable", "monitor_unavailable"
 		return false

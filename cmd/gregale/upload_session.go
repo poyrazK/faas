@@ -54,6 +54,7 @@ func canUseResumableUpload(sh shape, runtime, handler string, dockerfile bool, s
 		ann.ReadinessProbe == nil && // nor a readiness probe
 		!ann.MCPTaskMigrationOverride &&
 		trafficPercent < 0 &&
+		ann.Canary == nil && // a customer stage with no preset flag
 		canaryPreset == "" &&
 		canaryStages == ""
 }

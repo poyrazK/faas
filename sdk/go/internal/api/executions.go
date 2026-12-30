@@ -35,11 +35,20 @@ const (
 // ExecutionNetworkMode is the network policy for a disposable execution.
 type ExecutionNetworkMode string
 
-const ExecutionNetworkNone ExecutionNetworkMode = "none"
+const (
+	// ExecutionNetworkNone is loopback only. It is the default.
+	ExecutionNetworkNone ExecutionNetworkMode = "none"
+	// ExecutionNetworkAllowlist reaches only the domains in Allow, on TCP 80
+	// and 443. Check NetworkModes in the capabilities before using it.
+	ExecutionNetworkAllowlist ExecutionNetworkMode = "allowlist"
+)
 
-// ExecutionNetworkPolicy requests the v1 loopback-only network policy.
+// ExecutionNetworkPolicy selects what a disposable execution may reach.
 type ExecutionNetworkPolicy struct {
 	Mode ExecutionNetworkMode `json:"mode"`
+	// Allow holds 1 to 20 public domain names for ExecutionNetworkAllowlist.
+	// A name covers every name below it.
+	Allow []string `json:"allow,omitempty"`
 }
 
 // ExecutionLimitRequest contains optional caller-selected resource limits.
@@ -251,6 +260,7 @@ type ExecutionResponse struct {
 	ID                 string                     `json:"id"`
 	Status             ExecutionStatus            `json:"status"`
 	Runtime            ExecutionRuntime           `json:"runtime"`
+	Network            *ExecutionNetworkPolicy    `json:"network,omitempty"`
 	Limits             ResolvedExecutionLimits    `json:"limits"`
 	Artifacts          []ExecutionArtifact        `json:"artifacts,omitempty"`
 	Result             json.RawMessage            `json:"result,omitempty"`

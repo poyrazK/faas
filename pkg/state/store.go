@@ -582,6 +582,10 @@ const (
 	// api.ExemptAuthAppsPerAccount (ADR-20261206194000). Creation never
 	// reports it: an Auth app past the allowance is created as a plain app.
 	QuotaErrorKindAuthApps QuotaErrorKind = "auth_apps"
+	// QuotaErrorKindAgentImages trips when an account would hold more agent
+	// images (their build apps) than api.AgentImagesPerAccount
+	// (ADR-20261223120000 §6).
+	QuotaErrorKindAgentImages QuotaErrorKind = "agent_images"
 	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
 	// more than api.ConsumerCredentialFieldsMax consumer credential fields
 	// (ADR-20261206150000).
@@ -597,6 +601,17 @@ type QuotaError struct {
 	// TooFrequent marks a crons error for a schedule that fires more often
 	// than Limits.CronMaxRunsPerHour; Limit and Observed are runs per hour.
 	TooFrequent bool
+	// Scope says which limit a crons error is about: one app's
+	// (CronQuotaScopeApp) or, when empty, the whole account's.
+	Scope CronQuotaScope
+}
+
+// CronScope is the limit a crons error is about.
+func (e *QuotaError) CronScope() CronQuotaScope {
+	if e.Scope == "" {
+		return CronQuotaScopeAccount
+	}
+	return e.Scope
 }
 
 func (e *QuotaError) Error() string {
@@ -6917,6 +6932,10 @@ type Store interface {
 	// deployment_scope; the caller threads
 	// arg.DeploymentScope alongside scope, kind, host, port.
 	InsertDataUpstream(ctx context.Context, arg sqlc.InsertDataUpstreamParams) (uuid.UUID, error)
+
+	// InsertDataUpstreamWithinLimit is InsertDataUpstream under the per-app
+	// cap; a full app gets *DataUpstreamQuotaError.
+	InsertDataUpstreamWithinLimit(ctx context.Context, arg sqlc.InsertDataUpstreamParams, limit int) (uuid.UUID, error)
 
 	// ListDataUpstreamsByApp backs
 	// GET /v1/apps/{slug}/upstreams (PR-B). Cursor-paginated via

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 
@@ -70,7 +71,9 @@ func cmdProjectsEnvironmentInspect(args []string) int {
 	}
 	inspection := buildProjectEnvironmentInspection(snapshot)
 	history, err := client.ListProjectEnvironmentPromotions(context.Background(), project, environment, "", 1, "", "")
-	if err != nil {
+	// The environment was just read, so a 404 here means the account's plan
+	// has no promotions: there is no history to miss.
+	if err != nil && problemStatus(err) != http.StatusNotFound {
 		inspection.Issues = append(inspection.Issues, projectInspectionIssue{Code: "promotion_history_unavailable", Message: "Last promotion could not be read; retry inspection."})
 	} else if len(history.Items) > 0 {
 		last := history.Items[0]

@@ -21,7 +21,7 @@ import (
 
 // Template warmup is an explicit release rollout switch. Cold Run admission
 // never waits for it; absence of a ready catalog row remains a cold boot.
-func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state.PgStore, backend storage.StorageBackend, router *sched.VMMRouter, nodeID string, artifacts sched.ExecutionRuntimeArtifactsResolver, ops *wire.OpsMetrics) error {
+func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state.PgStore, backend storage.StorageBackend, checks *sched.RuntimeSnapshotVerificationCache, router *sched.VMMRouter, nodeID string, artifacts sched.ExecutionRuntimeArtifactsResolver, ops *wire.OpsMetrics) error {
 	if os.Getenv("FAAS_EXECUTION_TEMPLATE_CAPTURE") != "1" {
 		return nil
 	}
@@ -39,6 +39,11 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 	if err != nil {
 		return err
 	}
+	networked, err := networkedExecutionTemplateShapes(os.Getenv("FAAS_EXECUTION_NETWORKED_TEMPLATE_SHAPES"), len(shapes))
+	if err != nil {
+		return err
+	}
+	shapes = append(shapes, networked...)
 	if account, err := store.AccountByID(ctx, accountID); err != nil || !account.Active() || account.Plan != api.PlanScale {
 		return errors.New("schedd: execution template account must be an active platform Scale account")
 	}
@@ -54,7 +59,7 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 				log.Warn("schedd: execution template release unresolved", "runtime", shape.Runtime, "err", err)
 				continue
 			}
-			identity := sched.RuntimeSnapshotRequest{FCVersion: a.FCVersion, Shape: shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest, GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion, NodeID: nodeID}.Identity()
+			identity := sched.RuntimeSnapshotRequest{FCVersion: a.FCVersion, Shape: shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest, GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest, FormatVersion: sched.RuntimeSnapshotFormat(shape), NodeID: nodeID}.Identity()
 			if err := identity.Validate(); err != nil {
 				log.Warn("schedd: execution template identity invalid", "runtime", shape.Runtime, "err", err)
 				continue
@@ -63,7 +68,7 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 		}
 		return specs
 	}
-	publisher := sched.NewExecutionTemplatePublisher(store, backend, router)
+	publisher := sched.NewExecutionTemplatePublisher(store, backend, router).WithVerificationCache(checks)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -72,10 +77,9 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 			// A runtime is ready when one of its shapes holds a ready
 			// template after this tick; unresolved or failed shapes and an
 			// unavailable account leave it at 0 (FaasExecutionTemplate*).
-			ready := map[string]bool{}
-			for _, shape := range shapes {
-				ready[string(shape.Runtime)] = false
-			}
+			// Networked templates have a gauge of their own: plain Runs cannot
+			// use them.
+			ready := map[bool]map[string]bool{false: unreadyTemplateRuntimes(shapes, false), true: unreadyTemplateRuntimes(shapes, true)}
 			for _, spec := range resolveSpecs() {
 				if ctx.Err() != nil {
 					return
@@ -87,17 +91,20 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 				}
 				entry, err := publisher.Ensure(ctx, spec)
 				if err != nil {
-					log.Warn("schedd: execution template publication failed", "runtime", spec.Identity.Runtime, "err", err)
+					log.Warn("schedd: execution template publication failed", "runtime", spec.Identity.Runtime, "networked", spec.Identity.Networked(), "err", err)
 					continue
 				}
-				ready[string(spec.Identity.Runtime)] = true
+				ready[spec.Identity.Networked()][string(spec.Identity.Runtime)] = true
 				log.Debug("schedd: execution template ready", "runtime", entry.Identity.Runtime, "snapshot_digest", entry.SnapshotDigest, "storage_key", entry.StorageKey)
 				if key, err := entry.Identity.Key(); err == nil {
 					current[key] = true
 				}
 			}
-			for runtime, ok := range ready {
+			for runtime, ok := range ready[false] {
 				ops.SetExecutionTemplateReady(runtime, ok)
+			}
+			for runtime, ok := range ready[true] {
+				ops.SetExecutionNetworkedTemplateReady(runtime, ok)
 			}
 			if retired, err := retireSupersededTemplates(ctx, store, nodeID, shapes, current, time.Now().UTC()); err != nil {
 				log.Warn("schedd: retire superseded execution templates", "err", err)
@@ -112,6 +119,18 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 		}
 	}()
 	return nil
+}
+
+// unreadyTemplateRuntimes starts a tick's readiness at false for each runtime
+// with a shape of that kind: networked, or plain.
+func unreadyTemplateRuntimes(shapes []api.ExecutionSnapshotShape, networked bool) map[string]bool {
+	ready := map[string]bool{}
+	for _, shape := range shapes {
+		if shape.Networked == networked {
+			ready[string(shape.Runtime)] = false
+		}
+	}
+	return ready
 }
 
 func executionTemplateShapes(raw string) ([]api.ExecutionSnapshotShape, error) {
@@ -145,6 +164,27 @@ func executionTemplateShapes(raw string) ([]api.ExecutionSnapshotShape, error) {
 	return shapes, nil
 }
 
+// networkedExecutionTemplateShapes are the shapes also captured with a network
+// device, for Runs that name hosts (ADR-20261224160000 amendment 1); unset is
+// none. They have a variable of their own because a schedd from before them
+// refuses to start on a shape field it does not know.
+func networkedExecutionTemplateShapes(raw string, plain int) ([]api.ExecutionSnapshotShape, error) {
+	if raw == "" || raw == "[]" {
+		return nil, nil
+	}
+	shapes, err := executionTemplateShapes(raw)
+	if err != nil {
+		return nil, fmt.Errorf("schedd: networked templates: %w", err)
+	}
+	if plain+len(shapes) > api.ExecutionTemplateShapesMax {
+		return nil, errors.New("schedd: template shape count is invalid")
+	}
+	for i := range shapes {
+		shapes[i].Networked = true
+	}
+	return shapes, nil
+}
+
 type templateCatalog interface {
 	RuntimeSnapshotRecords(context.Context) ([]state.RuntimeSnapshotRecord, error)
 	RetireRuntimeSnapshot(context.Context, string, time.Time) error
@@ -168,18 +208,22 @@ func retireSupersededTemplates(ctx context.Context, store templateCatalog, nodeI
 		profile      api.ExecutionProfile
 		runtime      api.ExecutionRuntime
 		memory, disk int
+		networked    bool
 	}
-	key := func(p api.ExecutionProfile, r api.ExecutionRuntime, m, d int) shapeKey {
-		return shapeKey{p.Normalized(), r, m, d}
+	key := func(p api.ExecutionProfile, r api.ExecutionRuntime, m, d int, networked bool) shapeKey {
+		return shapeKey{p.Normalized(), r, m, d, networked}
+	}
+	rowKey := func(row state.RuntimeSnapshotRecord) shapeKey {
+		return key(row.Profile, row.Runtime, row.MemoryMB, row.EphemeralDiskMB, row.FormatVersion == sched.NetworkedRuntimeSnapshotFormatVersion)
 	}
 	configured := map[shapeKey]bool{}
 	for _, shape := range shapes {
-		configured[key(shape.Profile, shape.Runtime, shape.MemoryMB, shape.EphemeralDiskMB)] = true
+		configured[key(shape.Profile, shape.Runtime, shape.MemoryMB, shape.EphemeralDiskMB, shape.Networked)] = true
 	}
 	replaced := map[shapeKey]bool{}
 	for _, row := range rows {
 		if current[row.CatalogKey] && row.NodeID == nodeID && row.State == state.RuntimeSnapshotStateReady {
-			replaced[key(row.Profile, row.Runtime, row.MemoryMB, row.EphemeralDiskMB)] = true
+			replaced[rowKey(row)] = true
 		}
 	}
 	var retired []string
@@ -188,7 +232,7 @@ func retireSupersededTemplates(ctx context.Context, store templateCatalog, nodeI
 		if row.NodeID != nodeID || row.State != state.RuntimeSnapshotStateReady || current[row.CatalogKey] {
 			continue
 		}
-		k := key(row.Profile, row.Runtime, row.MemoryMB, row.EphemeralDiskMB)
+		k := rowKey(row)
 		if configured[k] && !replaced[k] {
 			continue
 		}

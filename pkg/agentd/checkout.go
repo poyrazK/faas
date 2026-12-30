@@ -70,11 +70,17 @@ type checkoutRef struct {
 func (c *Checkouts) Prepare(ctx context.Context, claim agentstore.Claim) (string, agentrunproto.Checkout, error) {
 	co := claim.Checkout
 	plan := api.Plan(claim.Plan)
-	if co == nil || !plan.Valid() {
+	if co == nil && claim.Source == nil || !plan.Valid() {
 		return "", agentrunproto.Checkout{}, errors.New("agentd: checkout: the run names none")
 	}
 	idx := plan.PlanIndex()
 	limits := agentrunproto.Checkout{MaxExtractedBytes: api.AgentCheckoutExtractedMaxBytes[idx], MaxEntries: api.AgentCheckoutEntriesMax}
+	if src := claim.Source; src != nil {
+		// apid stored a dev run's working files as an input image already
+		// (ADR-20261223120000 §7).
+		limits.SHA256, limits.Bytes = src.SHA256, src.Bytes
+		return inputImageKey(claim.AccountID, src.SHA256), limits, nil
+	}
 	refKey := checkoutRefKey(claim.AccountID, co)
 	if ref, ok, err := c.readRef(ctx, refKey); err != nil {
 		return "", agentrunproto.Checkout{}, err

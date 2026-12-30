@@ -263,6 +263,11 @@ func TestPreviewLinksUseDashboardRoutes(t *testing.T) {
 	if !strings.Contains(body, "(https://gregale.dev/dashboard/apps/pr-42-api)") || strings.Contains(body, "/destroy") {
 		t.Errorf("comment body = %q, want the preview's dashboard page and no dead destroy route", body)
 	}
+	// A preview of agents only has nothing to open (ADR-20261223120000 §9).
+	body = previewCommentBody(previewCommentMarker("pr-42-agents"), "pr-42-agents", "", strings.Repeat("a", 40), "live", "Ready.")
+	if strings.Contains(body, "Open preview") || !strings.Contains(body, "(https://gregale.dev/dashboard/apps/pr-42-agents)") {
+		t.Errorf("agents-only comment body = %q", body)
+	}
 	// The dashboard follows the platform domain when it differs from the
 	// apps domain (ADR-20261026100000); preview hosts stay on the apps domain.
 	t.Setenv("FAAS_PLATFORM_DOMAIN", "console.example.test")

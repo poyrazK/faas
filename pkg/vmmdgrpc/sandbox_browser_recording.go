@@ -5,13 +5,14 @@ package vmmdgrpc
 // uploads its closed segments while the session runs and once more at
 // close. Each segment is reserved by agentd (a browser_recording persist
 // carrying the segment), archived from the guest's recording area into the
-// sandbox store unsealed, recorded, and then acknowledged so the guest
-// frees it.
+// sandbox store (encrypted to the grant's public key when it names one,
+// amendment 1), recorded, and then acknowledged so the guest frees it.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -21,7 +22,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -155,7 +158,11 @@ func (s *Server) uploadRecording(ctx context.Context, runner sandboxTaskRunner, 
 // uploadRecordingSegment stores one segment. stored reports whether the
 // guest may free it: it was recorded, or agentd refused it for good.
 func (s *Server) uploadRecordingSegment(ctx context.Context, wake fcvm.SandboxWakeRequest, act *sandboxActivity, seg recordingSegmentMeta) (bool, error) {
-	if seg.N < 1 || seg.N > 999_999 || seg.Bytes < 0 {
+	// The store refuses these for good, but agentd would report it as
+	// retryable and hold up every later segment.
+	if seg.N < 1 || seg.N > 999_999 || seg.Bytes < 0 || seg.Bytes > sandboxproto.MaxArchiveBytes ||
+		seg.Frames < 0 || seg.Frames > math.MaxInt32 || seg.StartMS < 0 || seg.EndMS < seg.StartMS {
+		s.log.Warn("sandbox: impossible recording segment; dropped", "instance", wake.Instance, "segment", seg.N)
 		return true, nil
 	}
 	requestID := uuid.NewString()
@@ -174,9 +181,19 @@ func (s *Server) uploadRecordingSegment(ctx context.Context, wake fcvm.SandboxWa
 		}
 		return false, err
 	}
+	store := s.sandboxStorage
+	sealed := grant.GetSealRecipient() != ""
+	if sealed {
+		recipient, err := agekey.ParseRecipient(grant.GetSealRecipient())
+		if err != nil {
+			s.persistFailed(ctx, act, grant)
+			return false, fmt.Errorf("recording key: %w", err)
+		}
+		store = crashcrypt.Sealer{Inner: s.sandboxStorage, Recipient: recipient}
+	}
 	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserRecording,
 		Path: fmt.Sprintf("segments/%06d", seg.N), MaxBytes: grant.GetMaxBytes()}
-	result, err := s.writeGuestArchive(ctx, wake.Instance, wake.SandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	result, err := s.writeGuestArchive(ctx, wake.Instance, wake.SandboxID, req, store, grant.GetStorageKey())
 	if err != nil {
 		s.persistFailed(ctx, act, grant)
 		// An archive over its reservation is over what the recording's cap
@@ -188,7 +205,7 @@ func (s *Server) uploadRecordingSegment(ctx context.Context, wake fcvm.SandboxWa
 		}
 		return false, err
 	}
-	if err := s.persistRecord(ctx, act, grant, result); err != nil {
+	if err := s.persistRecordIn(ctx, act, grant, result, store, sealed); err != nil {
 		return false, err
 	}
 	return true, nil

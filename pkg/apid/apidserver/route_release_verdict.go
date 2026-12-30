@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -82,7 +83,7 @@ func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, 
 	if until.Sub(from) < api.RouteHealthWindows*time.Minute {
 		return grouped, "insufficient_shared_minutes", nil
 	}
-	store, ok := s.store.(routeReleaseOverlapReader)
+	store, ok := optional.As[routeReleaseOverlapReader](s.store)
 	if !ok {
 		return nil, "", api.ErrCapacity("route release evidence is unavailable")
 	}

@@ -1,6 +1,8 @@
 package journeys
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,14 +43,8 @@ func TestProjectAddApp(t *testing.T) {
 		tg.ok(t, time.Minute, "app", j.core, "--no-require-authn", "--revision-pin-ttl", "1h")
 		j.serves(t, tg.appURL(j.core), "one")
 	})
-	s.step("publish_first_release", func(t *testing.T) {
-		r := tg.apiCall(http.MethodPost, "/v1/projects/"+j.project+"/environments/production/release-sets",
-			map[string]any{"ttl_seconds": 3600, "deployments": map[string]string{j.core: j.liveDeployment(t, j.core)}},
-			tg.scopedKey(t, "join-release"))
-		if r.status != http.StatusCreated {
-			t.Fatalf("publish the project's first release: %s", tg.redact(r.String()))
-		}
-	})
+	started := false
+	s.step("publish_first_release", func(t *testing.T) { started = j.firstRelease(t) })
 	s.step("deploy_standalone_app", func(t *testing.T) {
 		tg.deployVersion(t, j.added, "own-one")
 		j.serves(t, tg.appURL(j.added), "own-one")
@@ -85,6 +81,9 @@ func TestProjectAddApp(t *testing.T) {
 		j.deployProject(t, "two", []string{j.core}, "--atomic")
 		j.serves(t, tg.appURL(j.core), "two")
 		j.serves(t, tg.appURL(j.added), "own-two")
+		if started {
+			j.hasVariable(t, "after")
+		}
 	})
 
 	s.check("full_clone_copies_added_app", func(t *testing.T) { j.cloned(t, stage) })
@@ -93,6 +92,52 @@ func TestProjectAddApp(t *testing.T) {
 		j.deployProject(t, "three", []string{j.core, j.added}, "--atomic")
 		j.serves(t, tg.appURL(j.core), "three")
 		j.serves(t, tg.appURL(j.added), "three")
+	})
+}
+
+// firstRelease starts the project's releases from its running deployment
+// (ADR-20261223170000) and checks that core keeps its version and variable,
+// and that a variable saved later reaches the release. Where the target does
+// not offer that yet it deploys core for production by name and publishes
+// through the API, and returns false.
+func (j *joinedApp) firstRelease(t *testing.T) bool {
+	t.Helper()
+	tg := j.tg
+	tg.ok(t, 5*time.Minute, "env", "set", "--app", j.core, joinVariable+"=before", "--restart")
+	j.hasVariable(t, "before")
+	res := tg.run(t, 5*time.Minute, "environment", "release-sets", "start", j.project, "--yes")
+	if res.exit == 0 {
+		j.serves(t, tg.appURL(j.core), "one")
+		j.hasVariable(t, "before")
+		tg.ok(t, 5*time.Minute, "env", "set", "--app", j.core, joinVariable+"=after", "--restart")
+		j.hasVariable(t, "after")
+		return true
+	}
+	if res.problemCode() != "project_release_start_not_enabled" {
+		t.Fatalf("start the project's first release (exit %d): %s", res.exit, tg.redact(res.problem()))
+	}
+	t.Logf("the target does not start releases from running deployments yet: %s", tg.redact(res.problem()))
+	tg.deployVersion(t, j.core, "first", "--env", "production")
+	j.serves(t, tg.appURL(j.core), "first")
+	r := tg.apiCall(http.MethodPost, "/v1/projects/"+j.project+"/environments/production/release-sets",
+		map[string]any{"ttl_seconds": 3600, "deployments": map[string]string{j.core: j.liveDeployment(t, j.core)}},
+		tg.scopedKey(t, "join-release"))
+	if r.status != http.StatusCreated {
+		t.Fatalf("publish the project's first release: %s", tg.redact(r.String()))
+	}
+	return false
+}
+
+const joinVariable = "E2E_JOIN"
+
+// hasVariable waits until core sees value in joinVariable.
+func (j *joinedApp) hasVariable(t *testing.T, value string) {
+	t.Helper()
+	sum := sha256.Sum256([]byte(value))
+	want := hex.EncodeToString(sum[:])
+	eventually(t, j.core+" sees "+joinVariable+"="+value, 3*time.Minute, 3*time.Second, func() (bool, string) {
+		r := get(j.tg.appURL(j.core) + "/env?key=" + joinVariable)
+		return r.status == http.StatusOK && strings.Contains(string(r.body), want), r.String()
 	})
 }
 

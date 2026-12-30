@@ -32,7 +32,8 @@ WHERE (org_id = sqlc.narg(org_id)::uuid OR
        (org_id IS NULL AND account_id = sqlc.arg(account_id)::uuid AND sqlc.arg(personal)::boolean))
   AND status IN ('active', 'evicted_cold')
   AND CASE sqlc.arg(kind)::text
-      WHEN 'sandbox_templates' THEN sandbox_template
+      WHEN 'sandbox_templates' THEN sandbox_template AND managed_kind IS DISTINCT FROM 'agent_image'
+      WHEN 'agent_images' THEN managed_kind = 'agent_image'
       WHEN 'redis_caches' THEN EXISTS (SELECT 1 FROM managed_valkey_caches c WHERE c.app_id = apps.id)
       WHEN 'developer_apps' THEN NOT sandbox_template AND preview_of_slug IS NOT NULL AND coalesce(preview_pr_number, 0) = 0
       WHEN 'preview_apps' THEN NOT sandbox_template AND preview_of_slug IS NOT NULL AND preview_pr_number > 0
@@ -73,7 +74,8 @@ WHERE account_id = sqlc.arg(account_id)::uuid
        WHERE personal_org AND personal_owner_account_id = sqlc.arg(account_id)::uuid))
   AND status IN ('active', 'evicted_cold')
   AND CASE sqlc.arg(kind)::text
-      WHEN 'sandbox_templates' THEN sandbox_template
+      WHEN 'sandbox_templates' THEN sandbox_template AND managed_kind IS DISTINCT FROM 'agent_image'
+      WHEN 'agent_images' THEN managed_kind = 'agent_image'
       WHEN 'redis_caches' THEN EXISTS (SELECT 1 FROM managed_valkey_caches c WHERE c.app_id = apps.id)
       WHEN 'developer_apps' THEN NOT sandbox_template AND preview_of_slug IS NOT NULL AND coalesce(preview_pr_number, 0) = 0
       WHEN 'auth_apps' THEN managed_kind = 'auth'

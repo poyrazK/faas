@@ -87,7 +87,7 @@ def sync_detailed(
 ) -> Response[AITaskRolloutList | Problem]:
     """List task canaries for the app.
 
-     List task canaries for the app. Private pilot. Requires MFA and read scope.
+     List task canaries for the app. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -118,7 +118,7 @@ def sync(
 ) -> AITaskRolloutList | Problem | None:
     """List task canaries for the app.
 
-     List task canaries for the app. Private pilot. Requires MFA and read scope.
+     List task canaries for the app. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -144,7 +144,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskRolloutList | Problem]:
     """List task canaries for the app.
 
-     List task canaries for the app. Private pilot. Requires MFA and read scope.
+     List task canaries for the app. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -173,7 +173,7 @@ async def asyncio(
 ) -> AITaskRolloutList | Problem | None:
     """List task canaries for the app.
 
-     List task canaries for the app. Private pilot. Requires MFA and read scope.
+     List task canaries for the app. Requires MFA and read scope.
 
     Args:
         slug (str):

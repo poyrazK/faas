@@ -144,3 +144,51 @@ func TestColdBootLayerDriveCarriesGrowHintButFirecrackerNeverSeesIt(t *testing.T
 		t.Fatalf("drive JSON for Firecracker carries the grow hint: %s", body)
 	}
 }
+
+// adr: 20261027090010 amendment 3 — the disk holds every plan's largest
+// checkout twice over, with an inode (one per 16 KiB) for each entry.
+func TestAgentRunDiskHoldsEveryPlansCheckout(t *testing.T) {
+	for _, plan := range []api.Plan{api.PlanHobby, api.PlanPro, api.PlanScale} {
+		disk := agentRunDiskBytes(plan, false)
+		if tree := api.AgentCheckoutExtractedMaxBytes[plan.PlanIndex()] + api.AgentCheckoutEntriesMax*4096; disk < 2*tree {
+			t.Errorf("%s: a %d-byte disk for a tree of up to %d", plan, disk, tree)
+		}
+		if inodes := disk / (16 << 10); inodes < api.AgentCheckoutEntriesMax {
+			t.Errorf("%s: %d inodes for %d entries", plan, inodes, api.AgentCheckoutEntriesMax)
+		}
+		image := int64(api.AgentImageLayerMaxMB[plan.PlanIndex()]) << 20
+		if got := agentRunDiskBytes(plan, true); got != disk+image {
+			t.Errorf("%s with its own image: %d, want %d on top of %d", plan, got, image, disk)
+		}
+	}
+}
+
+func TestCheckRestoredRunDisk(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, layerImageName), []byte("ext4"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRestoredRunDisk(root, false, 1); err != nil {
+		t.Fatalf("a full-size drive above the floor: %v", err)
+	}
+	if err := checkRestoredRunDisk(root, false, 1<<60); !errors.Is(err, ErrSandboxDiskLow) {
+		t.Fatalf("below the floor = %v, want ErrSandboxDiskLow", err)
+	}
+	// Not ErrSandboxDiskLow: this one falls back to a cold boot.
+	if err := checkRestoredRunDisk(root, true, 1); !errors.Is(err, errRunDiskOutdated) || errors.Is(err, ErrSandboxDiskLow) {
+		t.Fatalf("a drive staging grew = %v, want errRunDiskOutdated", err)
+	}
+}
+
+func TestWakeAgentRunAsksForItsDisk(t *testing.T) {
+	for name, image := range map[string]string{"platform layer": "", "own image": "apps/sbt-a/x.ext4"} {
+		vmm := &fakeVMM{}
+		m := newTestManager(&fakeRunner{}, vmm)
+		// The fake is no agent VM, so only the boot it was asked for counts.
+		_, _ = m.WakeAgentRun(context.Background(), AgentRunWakeRequest{Instance: "a", AccountID: "acct", Plan: api.PlanPro,
+			BaseKey: "base/agent-base-amd64.ext4", LayerKey: "layer/agent.ext4", ImageKey: image, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000})
+		if len(vmm.coldBootSpecs) != 1 || vmm.coldBootSpecs[0].SandboxLayerBytes != agentRunDiskBytes(api.PlanPro, image != "") {
+			t.Errorf("%s: boots %+v", name, vmm.coldBootSpecs)
+		}
+	}
+}

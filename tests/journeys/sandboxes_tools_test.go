@@ -97,6 +97,7 @@ func TestSandboxTools(t *testing.T) {
 	s.check("cli_call", j.cliCall)
 	s.check("call_returns_files", j.callFiles)
 	s.check("mcp_call", j.mcpCall)
+	s.check("agent_builds_and_publishes", j.mcpPublish)
 	s.check("granted_call_is_charged", j.grantedCall)
 	s.step("delete", j.deleteTool)
 }
@@ -234,17 +235,73 @@ func (j *sandboxToolJourney) callFiles(t *testing.T) {
 	}
 }
 
-// mcpCall has an agent list the tool under its own name and call it.
-func (j *sandboxToolJourney) mcpCall(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
-	defer cancel()
-	client := &http.Client{Transport: journeyAgentBearer{token: j.key, toolsets: sandboxToolsCapability}}
+// mcpSession connects an agent to the hosted MCP server with toolsets.
+func (j *sandboxToolJourney) mcpSession(ctx context.Context, t *testing.T, toolsets string) *mcp.ClientSession {
+	t.Helper()
+	client := &http.Client{Transport: journeyAgentBearer{token: j.key, toolsets: toolsets}}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "sandbox-tools-journey", Version: "1"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: j.tg.api + "/mcp", HTTPClient: client, DisableStandaloneSSE: true}, nil)
 	if err != nil {
 		t.Fatalf("MCP connect: %v", err)
 	}
-	defer func() { _ = session.Close() }()
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+// mcpPublish has an agent do the whole job over MCP: write a program into a
+// session, try it, publish it as its own tool and call that.
+func (j *sandboxToolJourney) mcpPublish(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), sandboxToolPublishWait+2*time.Minute)
+	defer cancel()
+	session := j.mcpSession(ctx, t, "sandbox,"+sandboxToolsCapability)
+	tool := j.tg.slug("sbxm")
+	created := j.mcpResult(ctx, t, session, "gregale_create_sandbox", map[string]any{"preset": "codex", "labels": map[string]any{"e2ej": j.label}})
+	id := str(created, "id")
+	if id == "" {
+		t.Fatalf("gregale_create_sandbox answered no session id: %v", created["state"])
+	}
+	j.top.Cleanup(func() {
+		j.tg.apiCall(http.MethodDelete, "/v1/sandbox-tools/"+tool, nil, j.key)
+		j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
+	})
+	j.mcpResult(ctx, t, session, "gregale_write_sandbox_file", map[string]any{"sandbox_id": id, "path": "tool.js", "content": sandboxToolProgram})
+	ran := j.mcpResult(ctx, t, session, "gregale_run_sandbox_command",
+		map[string]any{"sandbox_id": id, "shell": `echo '{"text":"tried"}' | node tool.js`})
+	if !strings.Contains(str(ran, "stdout"), "TRIED") {
+		t.Fatalf("the command answered %v, want TRIED on stdout", ran)
+	}
+	j.mcpResult(ctx, t, session, "gregale_publish_sandbox_tool", map[string]any{"sandbox_id": id, "name": tool, "entrypoint": "tool.js",
+		"description": "Upper-cases text (end-to-end journey, over MCP)", "input_schema": json.RawMessage(sandboxToolInput),
+		"output_schema": json.RawMessage(sandboxToolOutput),
+		"examples":      []any{map[string]any{"name": "hello", "input": map[string]any{"text": "hello"}}}})
+	for state := "publishing"; state != "ready"; {
+		described := j.mcpResult(ctx, t, session, "gregale_describe_sandbox_tool", map[string]any{"name": tool})
+		versions, _ := described["versions"].([]any)
+		if len(versions) != 1 {
+			t.Fatalf("the published tool has %d versions, want 1", len(versions))
+		}
+		version, _ := versions[0].(map[string]any)
+		if state = str(version, "state"); state == "failed" {
+			t.Fatalf("the version failed: %v", version["error"])
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the version is still %s", state)
+		case <-time.After(time.Second):
+		}
+	}
+	out := j.mcpFinished(ctx, t, session, tool, j.mcpResult(ctx, t, session, "gregale_call_sandbox_tool",
+		map[string]any{"name": tool, "input": map[string]any{"text": "built by an agent"}}))
+	if str(out, "output.upper") != "BUILT BY AN AGENT" {
+		t.Errorf("the published tool answered %v", out)
+	}
+}
+
+// mcpCall has an agent list the tool under its own name and call it.
+func (j *sandboxToolJourney) mcpCall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	session := j.mcpSession(ctx, t, sandboxToolsCapability)
 	listed := false
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
@@ -255,17 +312,23 @@ func (j *sandboxToolJourney) mcpCall(t *testing.T) {
 	if !listed {
 		t.Fatalf("tools/list has no tool named %s", j.tool)
 	}
-	out := j.mcpResult(ctx, t, session, j.tool, map[string]any{"text": "agent"})
+	out := j.mcpFinished(ctx, t, session, j.tool, j.mcpResult(ctx, t, session, j.tool, map[string]any{"text": "agent"}))
+	if str(out, "output.upper") != "AGENT" {
+		t.Errorf("the MCP call answered %v, want upper AGENT", out)
+	}
+}
+
+// mcpFinished reads a call until it is done.
+func (j *sandboxToolJourney) mcpFinished(ctx context.Context, t *testing.T, session *mcp.ClientSession, tool string, out map[string]any) map[string]any {
+	t.Helper()
 	for deadline := time.Now().Add(5 * time.Minute); out["done"] != true; {
 		if time.Now().After(deadline) {
 			t.Fatalf("the call still runs: %v", out)
 		}
 		out = j.mcpResult(ctx, t, session, "gregale_get_sandbox_tool_call",
-			map[string]any{"name": j.tool, "call_id": out["call_id"], "wait_seconds": 20})
+			map[string]any{"name": tool, "call_id": out["call_id"], "wait_seconds": 20})
 	}
-	if str(out, "output.upper") != "AGENT" {
-		t.Errorf("the MCP call answered %v, want upper AGENT", out)
-	}
+	return out
 }
 
 func (j *sandboxToolJourney) mcpResult(ctx context.Context, t *testing.T, session *mcp.ClientSession, name string,

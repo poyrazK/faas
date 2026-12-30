@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -14,10 +15,11 @@ import (
 const capabilityServerName = "gregale"
 
 // capabilityToolTimeoutSec is how long a preset harness lets one gateway
-// tool call run: the longest approval wait (ADR-20261027090016 amendment 2)
+// tool call run: the longest approval wait (ADR-20261027090016 amendment 2),
+// then the longest wait for a caller tool's answer (ADR-20261227160000 §2),
 // plus room for the tool itself. Harnesses default to about a minute,
 // which would abandon every approval.
-const capabilityToolTimeoutSec = api.AgentRunApprovalTimeoutSec + 120
+const capabilityToolTimeoutSec = api.AgentRunApprovalTimeoutSec + api.AgentCallerToolTimeoutMaxSec + 120
 
 // presetCapabilityWiring registers the gateway with a preset harness, using
 // each harness's documented runtime configuration so the read-only
@@ -90,6 +92,6 @@ func wireCapabilities(env map[string]string, command []string, preset agentprese
 		return command
 	}
 	prepend, appendArgs := wiring.args(url)
-	out := prependArgs(command, prepend)
+	out := agentharness.PrependArgs(command, prepend)
 	return append(out[:len(out):len(out)], appendArgs...)
 }

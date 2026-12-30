@@ -547,6 +547,7 @@ var AuthAdminHTTPClient = &authAdminHTTPClient
 var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
+var GithubAPIBase = &githubAPIBase
 var AuthKeyChangePoll = &authKeyChangePoll
 var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
@@ -797,6 +798,15 @@ var CmdAccountReleaseWebhooks = cmdAccountReleaseWebhooks
 var CmdAccountRestore = cmdAccountRestore
 var CmdAccountStatus = cmdAccountStatus
 var CmdAdd = cmdAdd
+
+var (
+	CmdWebAgents       = cmdWebAgents
+	DeployWebAgent     = &deployWebAgent
+	WebAgentSiteOrigin = webAgentSiteOrigin
+	ReadWebAgentSite   = &readWebAgentSite
+	WebAgentPlaces     = &webAgentPlaces
+	PrintOneDocument   = printOneDocument
+)
 var CmdAddBucket = cmdAddBucket
 var CmdAddPostgres = cmdAddPostgres
 var CmdAppCopy = cmdAppCopy
@@ -1459,6 +1469,7 @@ func ValidateMCPReviewedToolCatalogForTest(cfg mcphosting.Config, report mcphost
 	return validateMCPReviewedToolCatalog(cfg, report)
 }
 
+var ValidateMCPReviewedServerTools = validateMCPReviewedServerTools
 var RunMCPVerificationJobs = runMCPVerificationJobs
 var FinishPreviewRequestComparison = finishPreviewRequestComparison
 var FinishPreviewSecurityComparison = finishPreviewSecurityComparison
@@ -3791,8 +3802,8 @@ func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, gete
 }
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
-func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
+func SandboxNetworkRequest(allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, reportOnly, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3858,3 +3869,111 @@ var HumanControlProblem = humanControlProblem
 // PrintSandboxSession exposes the session get text printer.
 var PrintSandboxSession = printSandboxSession
 var PrintSandboxBrowserPage = printSandboxBrowserPage
+
+// SandboxExtraCredentials exposes sandboxExtraCredentials (ADR-20261224200000).
+func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader) ([]api.SandboxCredential, error) {
+	return sandboxExtraCredentials(npm, models, file, stdin)
+}
+
+// SandboxPausedRetentionFlag exposes sandboxPausedRetentionFlag (ADR-20261227171500).
+func SandboxPausedRetentionFlag(raw string) (int64, error) { return sandboxPausedRetentionFlag(raw) }
+
+// SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
+func SandboxNameProblem(name string, getOrCreate bool, count int) string {
+	return sandboxNameProblem(name, getOrCreate, count)
+}
+
+// CanaryAudienceFlags builds deploy's customer stage flags.
+func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
+	return canaryAudienceFlags{who: who, duration: duration}
+}
+
+var ApplyCanaryAudience = canaryAudienceFlags.apply
+var AddCanaryAudience = canaryAudienceFlags.addTo
+
+// SetMarketPoll sets how often market call --wait reads a call's status, and
+// returns what restores it.
+func SetMarketPoll(d time.Duration) (restore func()) {
+	prev := marketPoll
+	marketPoll = d
+	return func() { marketPoll = prev }
+}
+
+// MCPAppGatewayDecides runs the status gateway check for one role.
+func MCPAppGatewayDecides(ctx context.Context, client *Client, slug string, authorization bool) bool {
+	role := mcpReleaseRole{Name: "reader"}
+	if authorization {
+		role.Authorization = &mcpReleaseAuthorization{}
+	}
+	return mcpAppGatewayDecides(ctx, client, slug, []mcpReleaseRole{role})
+}
+
+// Sandbox handoff (ADR-20261227143703).
+type SandboxHandoffRecord = sandboxHandoffRecord
+
+var (
+	ClaudeProjectKey       = claudeProjectKey
+	FindClaudeConversation = findClaudeConversation
+	LoadSandboxHandoff     = loadSandboxHandoff
+	CmdSandboxHandoff      = cmdSandboxHandoff
+)
+
+// SetSandboxHandoffPartBytesForTest makes uploads parts of n bytes.
+func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
+	old := sandboxHandoffPartBytes
+	sandboxHandoffPartBytes = n
+	t.Cleanup(func() { sandboxHandoffPartBytes = old })
+}
+
+// SetSandboxHandoffSnapshotMaxForTest caps the commit a handoff sends.
+func SetSandboxHandoffSnapshotMaxForTest(t interface{ Cleanup(func()) }, n int64) {
+	old := sandboxHandoffSnapshotMaxBytes
+	sandboxHandoffSnapshotMaxBytes = n
+	t.Cleanup(func() { sandboxHandoffSnapshotMaxBytes = old })
+}
+
+// StartSandboxHandoffTerminal answers the started terminal's handle.
+func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, 0)
+	if err != nil {
+		return "", err
+	}
+	return terminal.handle, nil
+}
+
+// StartUnattendedSandboxHandoffTerminal answers whether the terminal keeps
+// the sandbox running.
+func StartUnattendedSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord, spendCents int64) (bool, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, spendCents)
+	return err == nil && terminal.awake, err
+}
+
+var (
+	ParseSandboxSpendLimit      = parseSandboxSpendLimit
+	SandboxKeepAwakePrice       = sandboxKeepAwakePrice
+	CreateSandboxHandoffSession = createSandboxHandoffSession
+	OpenSandboxHandoff          = openSandboxHandoff
+)
+
+// ParseSandboxExecKeepAwake answers the keep_awake part and the timeout.
+func ParseSandboxExecKeepAwake(args []string) (*api.SandboxKeepAwake, int64, error) {
+	_, req, err := parseSandboxExec(args)
+	return req.KeepAwake, req.TimeoutMillis, err
+}
+
+// EnsureSandboxHandoffConversation is what attach does before it starts
+// Claude Code again; agree answers its question.
+func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffRecord, agree bool) int {
+	return ensureSandboxHandoffConversation(context.Background(), client, record, func() int {
+		if agree {
+			return 0
+		}
+		return 1
+	})
+}
+
+// RunningSandboxHandoffTerminal answers whether attach would reconnect.
+func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
+	return terminal != nil, err
+}

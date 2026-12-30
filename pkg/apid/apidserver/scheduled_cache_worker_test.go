@@ -9,10 +9,11 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type scheduledCacheWorkerTestStore struct {
-	*state.MemStore // teststorecheck:allow implements optional scheduled cache worker stores, which the store wrapper would hide
+	MemStore        *state.MemStore
 	onCapture       func(context.Context)
 	start           *state.ScheduledReleaseCacheStart
 	candidateClaims int
@@ -45,7 +46,7 @@ func (s *scheduledCacheWorkerTestStore) StartScheduledRelease(ctx context.Contex
 		return state.Deployment{}, state.ErrPreparedCachePromotion
 	}
 	s.start = start.Cache
-	return s.DeploymentByID(ctx, start.DeploymentID)
+	return s.MemStore.DeploymentByID(ctx, start.DeploymentID)
 }
 
 func (s *scheduledCacheWorkerTestStore) ListScheduledCacheCandidateStarts(context.Context, time.Time, int) ([]state.ScheduledRelease, error) {
@@ -84,23 +85,23 @@ func TestScheduledCacheWorkerFailurePolicies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, now := t.Context(), time.Now().UTC()
 			store := &scheduledCacheWorkerTestStore{MemStore: state.NewMemStore()}
-			account, err := store.CreateAccount(ctx, "cache-schedule@example.com", api.PlanPro)
+			account, err := store.MemStore.CreateAccount(ctx, "cache-schedule@example.com", api.PlanPro)
 			if err != nil {
 				t.Fatal(err)
 			}
-			app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "cache-schedule", Type: state.AppTypeApp, Status: state.AppActive})
+			app, err := store.MemStore.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "cache-schedule", Type: state.AppTypeApp, Status: state.AppActive})
 			if err != nil {
 				t.Fatal(err)
 			}
-			d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
+			d, err := store.MemStore.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
 				ImageDigest: "sha256:" + strings.Repeat("a", 64), Status: state.DeployPending, TrafficPercentExplicit: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+			if err := store.MemStore.MarkDeploymentLive(ctx, d.ID); err != nil {
 				t.Fatal(err)
 			}
-			sr, _, err := store.ScheduleRelease(ctx, state.ScheduledRelease{AccountID: account.ID, AppID: app.ID,
+			sr, _, err := store.MemStore.ScheduleRelease(ctx, state.ScheduledRelease{AccountID: account.ID, AppID: app.ID,
 				DeploymentID: d.ID, ReleaseAt: now, CachePreparation: api.ScheduledCachePreparation{
 					PlanVersion: now.Format(time.RFC3339Nano), FailurePolicy: tc.policy,
 				}}, "", "", now)
@@ -129,15 +130,16 @@ func TestScheduledCacheWorkerFailurePolicies(t *testing.T) {
 					t.Fatal("a failed start must use the selected fallback policy")
 				}
 				if tc.freezeDuringCapture {
-					_, err := store.CreateReleaseFreeze(ctx, state.ReleaseFreeze{AccountID: account.ID, AppID: app.ID,
+					_, err := store.MemStore.CreateReleaseFreeze(ctx, state.ReleaseFreeze{AccountID: account.ID, AppID: app.ID,
 						Kind: state.ReleaseFreezeWindow, StartsAt: &now, Reason: "hold production"}, 1, now)
 					if err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			s := &server{store: store, log: slog.Default()}
-			if err := s.runScheduledRelease(ctx, store, sr, now); err != nil {
+			wrapped := statetest.NewMem(store)
+			s := &server{store: wrapped, log: slog.Default()}
+			if err := s.runScheduledRelease(ctx, wrapped, sr, now); err != nil {
 				t.Fatal(err)
 			}
 			if tc.prestaged && !tc.invalidated {
@@ -149,7 +151,7 @@ func TestScheduledCacheWorkerFailurePolicies(t *testing.T) {
 			if tc.invalidated && (captures != 1 || store.startCalls != 2 || store.start == nil || !store.start.PreparedAtCutover) {
 				t.Fatalf("invalid stage should be retried once before fallback: %d captures, %d starts, %+v", captures, store.startCalls, store.start)
 			}
-			sr, err = store.ScheduledRelease(ctx, sr.ID)
+			sr, err = store.MemStore.ScheduledRelease(ctx, sr.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,25 +180,25 @@ func TestScheduledCacheCandidateWorkerRespectsOptInAndCutoverGates(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, now := t.Context(), time.Now().UTC()
 			store := &scheduledCacheWorkerTestStore{MemStore: state.NewMemStore(), onCapture: func(context.Context) {}}
-			account, err := store.CreateAccount(ctx, "candidate-schedule@example.com", api.PlanPro)
+			account, err := store.MemStore.CreateAccount(ctx, "candidate-schedule@example.com", api.PlanPro)
 			if err != nil {
 				t.Fatal(err)
 			}
-			app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "candidate-schedule", Type: state.AppTypeApp,
+			app, err := store.MemStore.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "candidate-schedule", Type: state.AppTypeApp,
 				Status: state.AppActive, IdleTimeoutS: tc.idleTimeout})
 			if err != nil {
 				t.Fatal(err)
 			}
-			d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
+			d, err := store.MemStore.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
 				ImageDigest: "sha256:" + strings.Repeat("a", 64), Status: state.DeployPending, TrafficPercentExplicit: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+			if err := store.MemStore.MarkDeploymentLive(ctx, d.ID); err != nil {
 				t.Fatal(err)
 			}
 			releaseAt := now.Add(30 * time.Second)
-			sr, _, err := store.ScheduleRelease(ctx, state.ScheduledRelease{AccountID: account.ID, AppID: app.ID,
+			sr, _, err := store.MemStore.ScheduleRelease(ctx, state.ScheduledRelease{AccountID: account.ID, AppID: app.ID,
 				DeploymentID: d.ID, ReleaseAt: releaseAt, CachePreparation: api.ScheduledCachePreparation{
 					PlanVersion: now.Format(time.RFC3339Nano), FailurePolicy: api.ScheduledCacheHold, StartCandidate: tc.optedIn,
 				}}, "", "", now)
@@ -205,16 +207,17 @@ func TestScheduledCacheCandidateWorkerRespectsOptInAndCutoverGates(t *testing.T)
 			}
 			if tc.futureFreeze {
 				freezeAt := now.Add(10 * time.Second)
-				if _, err := store.CreateReleaseFreeze(ctx, state.ReleaseFreeze{AccountID: account.ID, AppID: app.ID,
+				if _, err := store.MemStore.CreateReleaseFreeze(ctx, state.ReleaseFreeze{AccountID: account.ID, AppID: app.ID,
 					Kind: state.ReleaseFreezeWindow, StartsAt: &freezeAt, Reason: "hold at cutover"}, 1, now); err != nil {
 					t.Fatal(err)
 				}
 			}
-			s := &server{store: store, log: slog.Default()}
-			if err := s.runScheduledRelease(ctx, store, sr, now); err != nil || store.candidateClaims != 0 || store.start != nil {
+			wrapped := statetest.NewMem(store)
+			s := &server{store: wrapped, log: slog.Default()}
+			if err := s.runScheduledRelease(ctx, wrapped, sr, now); err != nil || store.candidateClaims != 0 || store.start != nil {
 				t.Fatalf("normal worker ran before cutover: %v, %d claims, %+v start", err, store.candidateClaims, store.start)
 			}
-			if err := s.runScheduledReleaseAttempt(ctx, store, sr, now, nil, scheduledCacheCandidate); err != nil {
+			if err := s.runScheduledReleaseAttempt(ctx, wrapped, sr, now, nil, scheduledCacheCandidate); err != nil {
 				t.Fatal(err)
 			}
 			if (store.candidateClaims == 1) != tc.wantClaim || store.start != nil {

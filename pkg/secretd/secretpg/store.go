@@ -3,6 +3,7 @@ package secretpg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/secretd/secretpg/sqlc"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -363,6 +365,10 @@ func (s *Store) BuildRunner(ctx context.Context, buildID string) (secretd.BuildR
 	if err != nil {
 		return secretd.BuildRun{}, fmt.Errorf("secretpg: build runner: %w", err)
 	}
+	var options *api.DockerfileBuildOptions
+	if err := json.Unmarshal(row.DockerfileBuild, &options); err != nil {
+		return secretd.BuildRun{}, fmt.Errorf("secretpg: build options: %w", err)
+	}
 	return secretd.BuildRun{
 		AppID:         uuid.UUID(row.AppID.Bytes).String(),
 		Running:       row.Status == "running",
@@ -370,6 +376,7 @@ func (s *Store) BuildRunner(ctx context.Context, buildID string) (secretd.BuildR
 		Node:          row.BuilderNodeName,
 		ScopeRecorded: row.ScopeRecorded,
 		Scope:         row.BuildRegistryScope,
+		Secrets:       options.SecretNames(),
 	}, nil
 }
 
@@ -456,6 +463,19 @@ func (s *Store) NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey s
 	ok, err := s.q.NodeRunsJob(ctx, s.db, sqlc.NodeRunsJobParams{JobID: job, NodeID: node, SandboxBootKey: sandboxBootKey})
 	if err != nil {
 		return false, fmt.Errorf("secretpg: node runs job: %w", err)
+	}
+	return ok, nil
+}
+
+// NodeBuildsSharedImage implements secretd.StorageGrantStore.
+func (s *Store) NodeBuildsSharedImage(ctx context.Context, layerID, nodeName string) (bool, error) {
+	id, err := pgUUID(layerID)
+	if err != nil || nodeName == "" {
+		return false, nil //nolint:nilerr // a malformed id is built by no node
+	}
+	ok, err := s.q.NodeBuildsSharedImage(ctx, s.db, sqlc.NodeBuildsSharedImageParams{ID: id, NodeName: nodeName})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node builds shared image: %w", err)
 	}
 	return ok, nil
 }

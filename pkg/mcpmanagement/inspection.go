@@ -11,7 +11,7 @@ import (
 )
 
 func registerInspection(s *mcp.Server, m *management) {
-	register(s, m, "gregale_list_app_deployments", "List deployments by app slug. Combine commit, status, environment and creation time filters. Copy next_arguments even on empty pages, else use next_before. Count distinct IDs. Stop on repeated cursors.", m.listAppDeployments)
+	register(s, m, "gregale_list_app_deployments", "List deployments by app slug. Copy next_arguments even on empty pages, else use next_before. Count distinct IDs. Stop on repeated cursors.", m.listAppDeployments)
 	register(s, m, "gregale_list_instances", "Inspect a bounded page of app instances. Host addresses are excluded.", m.listInstances)
 	register(s, m, "gregale_get_health", "Read health, serving releases and key finding. Set routes to rank 5xx with app diagnostic consent.", m.getHealth)
 	register(s, m, "gregale_get_routes", "Read observed app routes and telemetry coverage. An unavailable source is not evidence that there are no routes.", m.getRoutes)
@@ -23,7 +23,7 @@ type appDeploymentsArgs struct {
 	App         string `json:"app"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
 	Before      string `json:"before,omitempty"`
-	CommitSHA   string `json:"commit_sha,omitempty" jsonschema:"40 lowercase Git hex digits"`
+	CommitSHA   string `json:"commit_sha,omitempty" jsonschema:"Full lowercase SHA"`
 	Status      string `json:"status,omitempty" jsonschema:"Exact, e.g. failed"`
 	Environment string `json:"environment,omitempty" jsonschema:"Slug or default"`
 	Since       string `json:"since,omitempty" jsonschema:"RFC3339 inclusive"`

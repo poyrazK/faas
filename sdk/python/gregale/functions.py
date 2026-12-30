@@ -32,6 +32,7 @@ FUNCTION_CONFIG_KEYS = frozenset(
         "idle_timeout_s",
         "min_instances",
         "concurrency",
+        "image",
         "env",
         "prune_env",
         "secrets_from_env",

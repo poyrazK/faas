@@ -24,6 +24,30 @@ def main(input, context):
     return {"totals": totals, "numpy": np.__version__, "pandas": pd.__version__, "uid": os.getuid()}
 `
 
+// pythonDataDraws also reports what the interpreter's own generators draw, which
+// two Runs restored from one template must never share (invariant 5).
+const pythonDataDraws = pythonDataSource + `
+def draws():
+    import random, tempfile
+    with tempfile.NamedTemporaryFile() as f:
+        name = os.path.basename(f.name)
+    return {"random": str(random.getrandbits(128)), "numpy": str(np.random.randint(0, 2**62)), "default_rng": str(np.random.default_rng().integers(2**62)), "tempfile": name}
+def spent():
+    import resource, time
+    u = resource.getrusage(resource.RUSAGE_SELF)
+    return {"cpu_ms": round(time.process_time() * 1000), "clock_ms": round(time.monotonic() * 1000), "minor_faults": u.ru_minflt, "major_faults": u.ru_majflt}
+_loaded, _totals = spent(), main
+def main(input, context):
+    got = {**_totals(input, context), "draws": draws()}
+    with open("/proc/self/stat") as f: ticks = f.read().rsplit(")", 1)[1].split()[11:13]
+    return {**got, "loaded": _loaded, "finished": spent(), "stat_ticks": ticks}
+`
+
+// pythonDataWarmCPUMS is the most CPU a small Run may use after a template
+// restore. On the AWS test host it uses 200–300 ms; tearing the libraries
+// down at exit makes that 800 ms, and importing them in the Run 1,700 ms.
+const pythonDataWarmCPUMS = 600
+
 // TestSourcePythonDataMetal runs the python-data-v1 profile (ADR-383) on the
 // published profile image with this source's guest init: a cold boot at the
 // default limits, template restores and the closed network. It logs each run's
@@ -113,10 +137,29 @@ func TestSourcePythonDataMetal(t *testing.T) {
 				t.Fatal("no ready python-data-v1 template")
 			}
 		}
-		for i := range 2 {
-			row := run(t, fmt.Sprintf("data-restore-%d", i), pythonDataSource, memoryMB, api.ExecutionStatusSucceeded)
+		drawn := map[string]bool{}
+		for i := range 3 {
+			row := run(t, fmt.Sprintf("data-restore-%d", i), pythonDataDraws, memoryMB, api.ExecutionStatusSucceeded)
 			f.requireWakeMethod(t, row.ID, "restore")
 			requireTotals(t, row)
+			if row.Usage == nil || row.Usage.CPUTimeMS >= pythonDataWarmCPUMS {
+				t.Errorf("usage %+v: the Run paid for importing or tearing down NumPy and pandas", row.Usage)
+			}
+			// Process totals, which include the template's import: they say where
+			// a slow Run spent its time.
+			t.Logf("data-restore-%d: %s", i, row.Result)
+			var got struct {
+				Draws map[string]string `json:"draws"`
+			}
+			if err := json.Unmarshal(row.Result, &got); err != nil || len(got.Draws) != 4 {
+				t.Fatalf("draws %s: %v", row.Result, err)
+			}
+			for source, value := range got.Draws {
+				if drawn[source+value] {
+					t.Errorf("two Runs from one template drew the same %s value %s", source, value)
+				}
+				drawn[source+value] = true
+			}
 		}
 	})
 	t.Run("no_network", func(t *testing.T) {

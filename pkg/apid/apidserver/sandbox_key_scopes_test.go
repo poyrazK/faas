@@ -26,10 +26,12 @@ func TestSandboxKeyScopes(t *testing.T) {
 		return plaintext
 	}
 	admin := keyWith("protection-admin", api.ScopeAdmin)
+	const trigger = "/v1/sandbox-job-definitions/ci/trigger"
 	const protection = "/v1/sandbox-job-definitions/ci/protection"
 	writer := keyWith("sandbox-writer", api.ScopeSandboxesWrite)
 	reader := keyWith("sandbox-reader", api.ScopeSandboxesRead)
 	deployer := keyWith("sandbox-deployer", api.ScopeDeployWrite)
+	identity := keyWith("sandbox-identity", api.ScopeSandboxesIdentity)
 	const daily = "/v1/sandbox-pipelines/apps/00000000-0000-4000-8000-0000000000dd/daily-usage"
 	const sandbox = "/v1/sandboxes/00000000-0000-4000-8000-0000000000bb"
 	for _, tc := range []struct {
@@ -37,6 +39,8 @@ func TestSandboxKeyScopes(t *testing.T) {
 		allowed           bool
 	}{
 		{writer, http.MethodPost, "/v1/sandboxes", true},
+		{identity, http.MethodPost, "/v1/sandboxes", false},
+		{identity, http.MethodGet, sandbox, false},
 		{writer, http.MethodGet, sandbox, true},
 		{writer, http.MethodDelete, sandbox, true},
 		{writer, http.MethodPost, sandbox + "/ports", true},
@@ -44,6 +48,18 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{writer, http.MethodDelete, "/v1/sandbox-snapshots/00000000-0000-4000-8000-0000000000cc", true},
 		{writer, http.MethodDelete, "/v1/browser-profiles/work", true},
 		{writer, http.MethodPost, "/v1/sandbox-egress-proxies", true},
+		{writer, http.MethodPost, "/v1/sandbox-connectors", true},
+		{reader, http.MethodGet, sandbox + "/egress/suggestion", true},
+		{reader, http.MethodGet, sandbox + "/traffic", true},
+		{reader, http.MethodGet, sandbox + "/traffic/refusals", true},
+		{deployer, http.MethodGet, sandbox + "/traffic", false},
+		{identity, http.MethodGet, sandbox + "/traffic", false},
+		{reader, http.MethodGet, "/v1/sandbox-telemetry", true},
+		{reader, http.MethodPost, "/v1/sandbox-telemetry", false},
+		{writer, http.MethodPost, "/v1/sandbox-telemetry", true},
+		{reader, http.MethodPatch, "/v1/sandbox-telemetry/grafana", false},
+		{writer, http.MethodPatch, "/v1/sandbox-telemetry/grafana", true},
+		{writer, http.MethodDelete, "/v1/sandbox-telemetry/grafana", true},
 		{writer, http.MethodPost, "/v1/sandbox-jobs", true},
 		{writer, http.MethodPost, "/v1/sandbox-pipelines/check", true},
 		{reader, http.MethodPost, "/v1/sandbox-pipelines/check", false},
@@ -70,6 +86,11 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{admin, http.MethodPut, protection, true},
 		{admin, http.MethodDelete, protection, true},
 		{writer, http.MethodPut, "/v1/sandbox-job-definitions/ci", true},
+		{reader, http.MethodGet, trigger, true},
+		{reader, http.MethodPut, trigger, false},
+		{reader, http.MethodDelete, trigger, false},
+		{writer, http.MethodPut, trigger, true},
+		{writer, http.MethodDelete, trigger, true},
 		{writer, http.MethodPut, "/v1/sandbox-job-definitions/ci/draft", true},
 		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/preview-promotion", true},
 		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/promote", true},
@@ -121,6 +142,14 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{reader, http.MethodPost, sandbox + "/checkpoints", false},
 		{reader, http.MethodPost, "/v1/sandbox-volumes", false},
 		{reader, http.MethodDelete, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff", false},
+		// ADR-20261228053000: rollbacks and files without a session.
+		{writer, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/rollback", true},
+		{writer, http.MethodPut, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files:list", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/uploads/00000000-0000-4000-8000-0000000000fe", true},
+		{reader, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/rollback", false},
+		{reader, http.MethodPut, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/files", false},
 	} {
 		r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + tc.key})
 		refused := r.Code == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body.String()), "scope")

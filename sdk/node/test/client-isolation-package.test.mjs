@@ -124,7 +124,7 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     await Promise.all([a.apps.getApp({ slug: 'a' }), b.apps.getApp({ slug: 'b' })]);
     assert.deepEqual(seen, [['https://a.test/v1/apps/a', 'Bearer a'], ['https://b.test/v1/apps/b', 'Bearer b']]);
     assert.equal(globalThis.fetch, original);
-    assert.equal('queues' in a, false);
+    assert.equal('email' in a, false);
     assert.equal(typeof a.flags.getProjectFlags, 'function');
     // Object storage is GA, application files stay preview (ADR-20261121230052).
     assert.equal(typeof a.storage, 'object'); assert.equal('files' in a.storage, false);
@@ -333,7 +333,7 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     void client.account.getAccount(undefined, options);
     void client.apps.listApps(undefined, options);
     const preview: PreviewClient = createPreviewClient('https://api.test');
-    void preview.queues;
+    void preview.email;
     const previewOptions: PreviewOptions = options;
     void preview.runs.getExecution({ id: 'run' }, previewOptions);
     const pagination: DeploymentPagination = client.deployments;
@@ -505,7 +505,7 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     // @ts-expect-error generated execution inputs remain checked
     preview.runExecution({ runtime: 'unsupported' });
     // @ts-expect-error preview APIs are not exposed by the public factory
-    void client.queues;
+    void client.email;
     void client.flags.getProjectFlags;
     // @ts-expect-error generated method arguments remain checked
     client.apps.getApp({});

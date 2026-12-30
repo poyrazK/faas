@@ -228,8 +228,11 @@ func (o Operations) resolve(ctx context.Context, ip netip.Addr, req api.ObsPutSt
 
 // resolveKind checks an address's kind (ADR-20261220090000 §2): a pool
 // address is a node's own and shared, so it takes no account and a node has
-// at most one; a dedicated sandbox address belongs to an account.
+// at most one IPv4 and one IPv6; a dedicated sandbox address belongs to an account.
 func (o Operations) resolveKind(ctx context.Context, ip netip.Addr, nodeID, account, kind string) (string, *api.Problem) {
+	if !ip.Is4() && kind != state.StaticEgressKindSandboxPool {
+		return "", api.ErrValidation("an IPv6 address is only for kind sandbox_pool: a compute node's own address")
+	}
 	switch kind {
 	case "", state.StaticEgressKindApp:
 		return state.StaticEgressKindApp, nil
@@ -250,7 +253,7 @@ func (o Operations) resolveKind(ctx context.Context, ip netip.Addr, nodeID, acco
 		return "", api.ErrCapacity("could not read the static egress addresses")
 	}
 	for _, a := range all {
-		if a.IP != ip && a.NodeID == nodeID && a.Kind == state.StaticEgressKindSandboxPool {
+		if a.IP != ip && a.IP.Is4() == ip.Is4() && a.NodeID == nodeID && a.Kind == state.StaticEgressKindSandboxPool {
 			return "", api.NewProblem(http.StatusConflict, api.CodeConflict, "Node already in the sandbox pool",
 				fmt.Sprintf("node already has pool address %s; a pool address is the node's own", a.IP))
 		}
@@ -300,11 +303,11 @@ func (o Operations) logf(op string, err error) {
 func pathIP(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
 	raw := r.PathValue("ip")
 	ip, err := netip.ParseAddr(raw)
-	if err != nil || !ip.Is4() {
-		api.WriteProblem(w, api.ErrAppStaticEgressIPInvalid(raw, "must be a dotted-quad IPv4 address"))
+	if err != nil {
+		api.WriteProblem(w, api.ErrAppStaticEgressIPInvalid(raw, "must be an IPv4 address, or a node's own IPv6 address"))
 		return netip.Addr{}, false
 	}
-	if err := api.ValidateStaticEgressIP(ip); err != nil {
+	if err := api.ValidateStaticEgressInventoryIP(ip); err != nil {
 		api.WriteProblem(w, api.ErrAppStaticEgressIPInvalid(raw, err.Error()))
 		return netip.Addr{}, false
 	}

@@ -162,7 +162,7 @@ func TestDesktopActionRefusals(t *testing.T) {
 		wake fcvm.SandboxWakeRequest
 		want string
 	}{
-		{"desktop kind in a browser", desktopAction("desktop_screenshot", "", "", &vmmdpb.RunSandboxDesktopAction{}), browser, "no desktop actions"},
+		{"desktop kind in a browser", desktopAction("desktop_screenshot", "", "", &vmmdpb.RunSandboxDesktopAction{}), browser, "takes no desktop_screenshot"},
 		{"browser kind on a desktop", &vmmdpb.RunSandboxAction{ActionId: desktopActionID, Kind: "snapshot", TimeoutMs: 1000, MaxOutputBytes: 1, MaxChars: 1},
 			desktopWake(), "no browser actions"},
 		{"no fields", desktopAction("desktop_screenshot", "", "", nil), desktopWake(), "desktop fields"},

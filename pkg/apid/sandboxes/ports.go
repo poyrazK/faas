@@ -44,6 +44,15 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, prob)
 		return
 	}
+	var prob *api.Problem
+	if body.AllowedIPs, prob = h.allowedIPs(acct, body.AllowedIPs); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if body.Hostname, prob = h.portHostname(acct, body.Hostname); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	sb, ok := h.executionSandbox(w, r, acct, "sandbox.port.expose")
 	if !ok {
 		return
@@ -64,21 +73,21 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	if h.Audit != nil {
 		h.Audit(r.Context(), "sandbox.port.exposed", acct.ID, map[string]any{"sandbox_id": r.PathValue("id"), "port": port.Port,
-			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort})
+			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort, "allowed_ips": len(port.AllowedIPs), "hostname": port.Hostname})
 	}
-	h.writePort(w, acct, sb, http.StatusCreated, port)
+	h.writePort(w, r, acct, sb, http.StatusCreated, port)
 }
 
 func (h *Handler) expose(r *http.Request, acct state.Account, body api.ExposeSandboxPortRequest) (agentstore.SandboxPort, error) {
 	idx := acct.Plan.PlanIndex()
 	if body.WantsTCP() {
-		return h.Store.ExposeSandboxTCPPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility,
-			api.SandboxExposedPortsMax[idx], api.SandboxTCPPublicPortsMax[idx])
+		return h.Store.ExposeSandboxTCPPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, body.AllowedIPs,
+			api.SandboxExposedPortsMax[idx], api.SandboxTCPPublicPortsMax[idx], agentstore.WithPortHostname(body.Hostname))
 	}
 	// tcp left out keeps a TCP port the port holds (the SDKs' expose
 	// helpers send none); only tcp: false gives it up.
-	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, api.SandboxExposedPortsMax[idx],
-		body.TCP != nil)
+	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, body.AllowedIPs, api.SandboxExposedPortsMax[idx],
+		body.TCP != nil, agentstore.WithPortHostname(body.Hostname))
 }
 
 // tcpProblem refuses tcp: true where the operator serves no public TCP
@@ -101,6 +110,14 @@ func (h *Handler) exposeProblem(acct state.Account, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	if errors.As(err, &limit) && limit.Limit == "SandboxTCPPublicPortRange" {
 		return api.ErrCapacity("every public sandbox TCP port is taken; retry later")
+	}
+	var taken *agentstore.PreviewNameTakenError
+	if errors.As(err, &taken) {
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxPreviewHostnameTaken, "Preview hostname in use",
+			fmt.Sprintf("port %d of sandbox %s has %s; release it there with hostname: \"\", or close that session", taken.Port, taken.SandboxID, taken.Hostname))
+	}
+	if errors.Is(err, agentstore.ErrPreviewDomainUnverified) {
+		return api.ErrValidation("hostname must be one label under a verified preview domain of the account; see gregale sandbox preview domain list")
 	}
 	return h.problem(acct, "sandbox.port.expose", err)
 }
@@ -147,8 +164,11 @@ func (h *Handler) ListPorts(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	out := api.SandboxPortList{Items: make([]api.SandboxPort, 0, len(ports))}
+	custom := h.previewURLs(r.Context(), acct, sb.ID)
 	for _, p := range ports {
-		out.Items = append(out.Items, h.portView(sb.ID, p))
+		view := h.portView(sb.ID, p)
+		view.CustomURLs = custom(p)
+		out.Items = append(out.Items, view)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -174,7 +194,7 @@ func (h *Handler) GetPort(w http.ResponseWriter, r *http.Request, acct state.Acc
 	}
 	for _, p := range ports {
 		if p.Port == n {
-			h.writePort(w, acct, sb, http.StatusOK, p)
+			h.writePort(w, r, acct, sb, http.StatusOK, p)
 			return
 		}
 	}
@@ -230,7 +250,7 @@ func (h *Handler) previewsConfigured(w http.ResponseWriter) bool {
 }
 
 func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.SandboxPort {
-	out := api.SandboxPort{Port: p.Port, Visibility: p.Visibility, CreatedAt: p.CreatedAt,
+	out := api.SandboxPort{Port: p.Port, Visibility: p.Visibility, CreatedAt: p.CreatedAt, AllowedIPs: p.AllowedIPs, Hostname: p.Hostname,
 		URL: "https://" + api.SandboxPreviewHost(p.Port, sandboxID, h.PreviewDomain)}
 	if p.TCPPublicPort != 0 && h.TCPHost != "" {
 		out.TCPPublicPort, out.TCPAddress = p.TCPPublicPort, net.JoinHostPort(h.TCPHost, strconv.Itoa(p.TCPPublicPort))
@@ -242,8 +262,9 @@ func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.Sandb
 // session; the token ends with the session at the latest. The browser's
 // live view port gets none: its token carries a view or control mode, and
 // only POST …/live (flag, plan gate, audit) mints one (ADR-20261128180713 §1).
-func (h *Handler) writePort(w http.ResponseWriter, acct state.Account, sb agentstore.Sandbox, status int, p agentstore.SandboxPort) {
+func (h *Handler) writePort(w http.ResponseWriter, r *http.Request, acct state.Account, sb agentstore.Sandbox, status int, p agentstore.SandboxPort) {
 	out := h.portView(sb.ID, p)
+	out.CustomURLs = h.previewURLs(r.Context(), acct, sb.ID)(p)
 	if p.Visibility == api.SandboxPortPrivate && p.Port != api.SandboxBrowserLivePort &&
 		!agentstore.SandboxTerminal(sb.State) && sb.CloseRequestedAt == nil {
 		now := h.now().UTC()

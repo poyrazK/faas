@@ -87,7 +87,7 @@ func (s *sandboxServer) fileManifest(ctx context.Context, req sandboxproto.Reque
 	if reserved := s.syncReserved(rel); reserved != "" {
 		m.Reserve(reserved)
 	}
-	res, err := wsync.Scan(ctx, root, rel, wsync.ScanOptions{Matcher: m, Cache: s.syncCache,
+	res, err := wsync.Scan(ctx, root, rel, wsync.ScanOptions{Matcher: m, Cache: s.syncCache, Dirs: req.Dirs,
 		Limits: wsync.ScanLimits{MaxEntries: req.MaxEntries}})
 	if errors.Is(err, wsync.ErrScanLimit) {
 		return nil, sandboxError(sandboxproto.CodeTooLarge, "%s holds more than %d files to sync; ignore more of it or sync a subdirectory", rel, req.MaxEntries)
@@ -102,10 +102,19 @@ func (s *sandboxServer) fileManifest(ctx context.Context, req sandboxproto.Reque
 			return nil, err
 		}
 	}
+	for _, p := range res.Dirs.List() {
+		e := wsync.Entry{Path: p, Type: wsync.TypeDir}
+		if res.Dirs[p] {
+			e.Size = 1
+		}
+		if err := enc.Encode(&e); err != nil {
+			return nil, err
+		}
+	}
 	if err := out.Flush(); err != nil {
 		return nil, err
 	}
-	return sandboxproto.ManifestResult{Entries: len(res.Entries), Bytes: res.Bytes}, nil
+	return sandboxproto.ManifestResult{Entries: len(res.Entries), Bytes: res.Bytes, Dirs: req.Dirs}, nil
 }
 
 // fileApply applies the uploaded apply stream to rel.

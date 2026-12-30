@@ -1,0 +1,4 @@
+# The versions the adapters were written against. A published result names the
+# versions it used.
+daytona==2.19.0
+e2b==2.68.1

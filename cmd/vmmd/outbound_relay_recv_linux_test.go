@@ -7,39 +7,17 @@ package main
 import (
 	"io"
 	"net"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-func unixConnPair(t *testing.T) (net.Conn, net.Conn) {
-	t.Helper()
-	ln, err := net.Listen("unix", filepath.Join(shortSocketDir(t), "pair.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		conn, _ := ln.Accept()
-		accepted <- conn
-	}()
-	client, err := net.Dial("unix", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := <-accepted
-	t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
-	return client, server
-}
 
 func TestSpliceOutboundRelayPropagatesBytesAndHalfClose(t *testing.T) {
 	guestApp, guestHost := unixConnPair(t)
 	outboundd, upstream := unixConnPair(t)
 	done := make(chan struct{})
 	go func() {
-		spliceOutboundRelay(guestHost, upstream)
+		spliceOutboundRelayReaders(guestHost, upstream, guestHost, upstream)
 		close(done)
 	}()
 	request := "POST /i/llm/v1/messages HTTP/1.1\r\n\r\n"
@@ -74,7 +52,7 @@ func TestOutboundRelayUnconfiguredAnswers503(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		writeOutboundRelayUnavailable(host, true)
+		writeOutboundRelayUnavailable(host, host, outboundRelayNoIdentity)
 		_ = host.Close()
 	}()
 	if _, err := io.WriteString(app, "POST /v1/outbound/x HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\n\r\n{}"); err != nil {

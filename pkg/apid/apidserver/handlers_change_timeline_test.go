@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func changeTimelineEnv(t *testing.T) testEnv {
@@ -152,7 +153,7 @@ func TestGetChangeTimeline_MergesSources(t *testing.T) {
 	}
 }
 
-type failingDeploymentAuditStore struct{ *state.MemStore }
+type failingDeploymentAuditStore struct{ MemStore *state.MemStore }
 
 func (failingDeploymentAuditStore) ListAppDeploymentAuditBetween(context.Context, string, string, time.Time, time.Time, int) ([]state.AppChangeRow, error) {
 	return nil, errors.New("database unavailable")
@@ -164,7 +165,7 @@ func TestGetChangeTimeline_ReportsUnavailableSource(t *testing.T) {
 	if err := e.store.MarkAppRuntimeConfigChanged(context.Background(), app.ID); err != nil {
 		t.Fatalf("mark runtime config: %v", err)
 	}
-	e.s.store = failingDeploymentAuditStore{e.store}
+	e.s.store = statetest.NewMem(failingDeploymentAuditStore{e.store})
 
 	out := decodeChangeTimeline(t, e.do(t, http.MethodGet, "/v1/apps/shop/changes", nil, nil))
 	if len(out.UnavailableSources) != 1 || out.UnavailableSources[0] != api.ChangeSourceDeployment {

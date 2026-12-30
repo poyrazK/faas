@@ -19,6 +19,12 @@ faas_code_runs_enabled: true
 # execution-python-data-v1-pinned, pin the current linux/amd64 child digest
 # here, or vmmd refuses data runs 72 h after a fixable CRITICAL is found.
 faas_code_runs_python_data_image: "ghcr.io/poyrazk/execution-python-data-v1@sha256:fafb5a7bf321ff87b1b4bea883928e21a32855beb9e88cb82da2c6b60afcf697"
+# Runs below one CPU get one full CPU while they start and for one second after
+# (ADR-171 amendment 14). The default run went from about 2.3 s to 1.2 s on the
+# test box (2026-12-27). Both nodes have 16 CPUs and were nearly idle
+# (checked 2026-12-28). A vmmd older than the switch ignores it.
+# Rollback: set to false and converge; it restarts schedd.
+faas_code_runs_startup_cpu_boost: true
 # The dedicated active Scale platform account that owns template captures.
 # Empty leaves templates off: every run cold boots.
 #
@@ -50,3 +56,32 @@ faas_execution_template_shapes:
   - runtime: node24
     memory_mb: 512
     ephemeral_disk_mb: 512
+  # NumPy and pandas, captured already imported (ADR-171 amendment 12): the
+  # default Run shape and the 256 MB one docs/run-extensions.md shows.
+  - profile: python-data-v1
+    runtime: python313
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - profile: python-data-v1
+    runtime: python313
+    memory_mb: 256
+    ephemeral_disk_mb: 64
+# The default Run shape in every offered runtime, captured a second time with a
+# network device, for Runs that name the hosts they reach (ADR-20261224160000
+# amendment 1). Without these such a Run cold boots, and its code starts about
+# 0.3 s after its VM (rc.425, 2026-12-29). Both nodes run rc.425, whose schedd
+# and vmmd have it. About 0.5 GB more disk per node.
+# Rollback: set to [] and release; those Runs cold boot again.
+faas_execution_networked_template_shapes:
+  - runtime: node22
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: node24
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python312
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python313
+    memory_mb: 128
+    ephemeral_disk_mb: 64

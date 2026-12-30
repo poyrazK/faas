@@ -89,6 +89,9 @@ func (s *Service) publishPreviewSetupFailure(ctx context.Context, ev PullRequest
 	head := state.PRPreviewHead{InstallationID: target.install.InstallationID, RepoFullName: ev.Repository.FullName,
 		PRNumber: ev.Number, CommitSHA: ev.PullRequest.HeadSHA}
 	previewURL := "https://" + previewHostnameForSlug(slug)
+	if target.parent.Type == state.AppTypeAgents {
+		previewURL = "" // nothing answers (ADR-20261223120000 §9)
+	}
 	if err := s.writePreviewCheck(ctx, head.InstallationID, head.RepoFullName, head.CommitSHA,
 		githubdgrpc.CheckPhaseFailed, previewURL, "Preview failed: "+reason); err != nil {
 		s.Log.Warn("githubd: write failed preview check", "err", err,

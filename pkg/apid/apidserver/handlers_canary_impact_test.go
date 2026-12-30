@@ -10,10 +10,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type canaryImpactTestStore struct {
-	*state.MemStore               // teststorecheck:allow implements the optional canary impact reader the handler type-asserts
+	MemStore                      *state.MemStore
 	accountID, appID, candidateID uuid.UUID
 	budget, calls                 int
 }
@@ -28,7 +29,7 @@ func TestCanaryImpactScopeAndBudget(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	app := seedApp(t, e, "canary-impact")
 	store := &canaryImpactTestStore{MemStore: e.store}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	e.h = e.s.handler()
 	id := uuid.New()
 	path := "/v1/apps/canary-impact/route-health/deployments/" + id.String() + "/impact"

@@ -67,8 +67,10 @@ const buildRunner = `-- name: BuildRunner :one
 SELECT d.app_id, b.status, coalesce(b.started_at, '-infinity'::timestamptz)::timestamptz AS started_at,
        coalesce(b.builder_node_name, '')::text AS builder_node_name,
        (d.build_registry_scope IS NOT NULL)::boolean AS scope_recorded,
-       coalesce(d.build_registry_scope, '{}'::text[])::text[] AS build_registry_scope
-  FROM builds b JOIN deployments d ON d.id = b.deployment_id
+       coalesce(d.build_registry_scope, '{}'::text[])::text[] AS build_registry_scope,
+       coalesce(nullif(d.inferred_profile->'dockerfile_build', 'null'::jsonb),
+                a.manifest->'dockerfile_build', 'null'::jsonb)::jsonb AS dockerfile_build
+  FROM builds b JOIN deployments d ON d.id = b.deployment_id JOIN apps a ON a.id = d.app_id
  WHERE b.id = $1::uuid
 `
 
@@ -79,11 +81,13 @@ type BuildRunnerRow struct {
 	BuilderNodeName    string
 	ScopeRecorded      bool
 	BuildRegistryScope []string
+	DockerfileBuild    []byte
 }
 
 // The build's app, status, start and claiming node (slice 3j-3), and the
 // registry repositories its deployment may pull (slice 3j-4; not recorded
-// when NULL).
+// when NULL). The Dockerfile options declare its build secrets: the ones the
+// deployment froze win over the app's, as builderd selects them.
 func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (BuildRunnerRow, error) {
 	row := db.QueryRow(ctx, buildRunner, id)
 	var i BuildRunnerRow
@@ -94,6 +98,7 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 		&i.BuilderNodeName,
 		&i.ScopeRecorded,
 		&i.BuildRegistryScope,
+		&i.DockerfileBuild,
 	)
 	return i, err
 }
@@ -471,6 +476,26 @@ type NodeBuildsDeploymentParams struct {
 // A running build of the deployment the node claimed, started since since.
 func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBuildsDeploymentParams) (bool, error) {
 	row := db.QueryRow(ctx, nodeBuildsDeployment, arg.DeploymentID, arg.NodeName, arg.Since)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
+}
+
+const nodeBuildsSharedImage = `-- name: NodeBuildsSharedImage :one
+SELECT EXISTS (
+    SELECT 1 FROM shared_image_layers
+     WHERE id = $1::uuid AND builder_node = $2::text AND ready_at IS NULL
+) AS builds
+`
+
+type NodeBuildsSharedImageParams struct {
+	ID       pgtype.UUID
+	NodeName string
+}
+
+// The node reserved the shared image copy and has not published it.
+func (q *Queries) NodeBuildsSharedImage(ctx context.Context, db DBTX, arg NodeBuildsSharedImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsSharedImage, arg.ID, arg.NodeName)
 	var builds bool
 	err := row.Scan(&builds)
 	return builds, err

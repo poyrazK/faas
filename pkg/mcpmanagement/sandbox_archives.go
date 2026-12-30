@@ -24,7 +24,7 @@ func (m *management) createSandboxArchiveLink(ctx context.Context, a sandboxArch
 		return nil, err
 	}
 	// Workspace calls run on the compute gateway just like app log streams.
-	snap, err := m.logsClient().PersistSandboxWorkspace(ctx, a.SandboxID, token, rel)
+	snap, err := m.edgeClient().PersistSandboxWorkspace(ctx, a.SandboxID, token, rel)
 	if err != nil {
 		return nil, m.sandboxDataError(a.SandboxID, err)
 	}

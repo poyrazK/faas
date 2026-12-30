@@ -33,9 +33,9 @@ const SandboxDesktopBaseRefEnv = "FAAS_SANDBOX_DESKTOP_BASE_REF"
 
 const (
 	agentLayerLabel = "agent-layer"
-	// agentLayerMB sizes drive1. The marker is its only file; the rest is the
-	// run's scratch (the checkout's tree and outputs) until runs get a
-	// plan-sized scratch drive (ADR-20261027090010 §3).
+	// agentLayerMB sizes the stored drive1. The marker is its only file. vmmd
+	// extends each VM's own copy to the run's disk or the session's workspace
+	// (AgentRunDiskMB, SandboxWorkspaceMaxMB).
 	agentLayerMB = 512
 	// agentManifestJSON selects guest-init's agent mode (guest/init/agent_run.go).
 	agentManifestJSON = `{"kind":"agent","version":1}`
@@ -93,7 +93,11 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 		return nil, errors.New("imaged: the agent base image requires amd64")
 	}
 	refs := []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}
-	bases, err := h.EnsureBases(ctx, arch, refs, envLookup)
+	var bases []EnsureBasesResult
+	err := h.RetryStaleBase(ctx, storagekey.AgentRunBaseRuntime, func() (err error) {
+		bases, err = h.EnsureBases(ctx, arch, refs, envLookup)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

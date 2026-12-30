@@ -524,6 +524,10 @@ func (h *cliAuthHandlers) postCliAuthPage(w http.ResponseWriter, r *http.Request
 		h.postAgentMissionPage(w, r)
 		return
 	}
+	if r.PostForm.Has("mission") {
+		h.postMissionPage(w, r)
+		return
+	}
 	if r.PostForm.Has("secret") {
 		h.postSecretEntryPage(w, r)
 		return

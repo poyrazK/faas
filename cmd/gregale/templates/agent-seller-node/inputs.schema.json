@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["contract", "side"],
+  "additionalProperties": false,
+  "properties": {
+    "contract": { "type": "string", "title": "Contract text", "maxLength": 40000 },
+    "side": { "type": "string", "title": "Your side", "enum": ["buyer", "supplier"] }
+  }
+}

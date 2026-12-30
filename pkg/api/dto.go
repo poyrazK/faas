@@ -580,6 +580,17 @@ type CreateAppRequest struct {
 	// AllowedServiceCallers restricts internal callers to these logical app
 	// names. Omitted/null preserves same-account access; [] denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Omitted or empty accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
+	// sessions of platform tenants (ADR-20261225075804 §2).
+	TenantSandboxCallerEnvironments *[]string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// SandboxTargetEnvironments are the environments whose code may connect
+	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
+	// Omitted or empty allows none.
+	SandboxTargetEnvironments *[]string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes grants named callers a narrower method/path
 	// policy. When present, callers absent from the map are denied.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -617,7 +628,11 @@ type CreateAppRequest struct {
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never. Empty selects the default for
 	// the app's type.
-	Pause            string           `json:"pause,omitempty"`
+	Pause string `json:"pause,omitempty"`
+	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
+	// for new deployments. Omitted, new apps on a plan with Issues get auto
+	// while the feature is released (ADR-20261223211542).
+	IssueCapture     string           `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS int              `json:"startup_deadline_s,omitempty"`
@@ -1122,6 +1137,17 @@ type UpdateAppRequest struct {
 	// omitted (unchanged), null (same-account access), array (replace, with
 	// [] denying all). The handler validates and normalizes the array.
 	AllowedServiceCallers json.RawMessage `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Nil leaves them unchanged; [] accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
+	// sessions of platform tenants (ADR-20261225075804 §2).
+	TenantSandboxCallerEnvironments *[]string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// SandboxTargetEnvironments are the environments whose code may connect
+	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
+	// Nil leaves them unchanged; [] allows none.
+	SandboxTargetEnvironments *[]string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is raw JSON so omitted leaves the current policy,
 	// null clears it, and an object (including {}) replaces it.
 	AllowedServiceCallScopes json.RawMessage `json:"allowed_service_call_scopes,omitempty"`
@@ -1155,7 +1181,11 @@ type UpdateAppRequest struct {
 	// readiness path (ADR-20261114153000). An empty path clears it.
 	Warmup *WarmupHook `json:"warmup,omitempty"`
 	// Pause replaces the declared pause value; "" restores the default.
-	Pause            *string          `json:"pause,omitempty"`
+	Pause *string `json:"pause,omitempty"`
+	// IssueCapture replaces the automatic issue capture setting: "auto" or
+	// "off" (ADR-20261223211542). It applies from the next deployment;
+	// "off" also refuses events from running instances at once.
+	IssueCapture     *string          `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS *int             `json:"startup_deadline_s,omitempty"`
@@ -1170,6 +1200,9 @@ type UpdateAppRequest struct {
 	// worker serves at once (ADR-1342). It takes effect on the next deploy;
 	// an explicit 0 restores one request per worker.
 	FunctionConcurrency *int `json:"function_concurrency,omitempty"`
+	// FunctionImage replaces what a function adds to its runtime's base image
+	// (ADR-20261225170000); {} clears it. It takes effect on the next deploy.
+	FunctionImage *FunctionImage `json:"function_image,omitempty"`
 	// FunctionCallables replaces the names a function's typed client may
 	// call and their app slugs (ADR-20261111150000); {} clears them. It takes
 	// effect on the next deploy, as GREGALE_FUNCTIONS.
@@ -1217,6 +1250,10 @@ type UpdateAppRequest struct {
 	VersionAffinityCookie        *string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie *bool   `json:"version_affinity_managed_cookie,omitempty"`
 	RevisionPinTTLSeconds        *int    `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded. Turning it on sets a 24 h revision pin window when
+	// the app has none.
+	OldTabProtection *bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy (ADR-1446) replaces the app's default rollout for
 	// production releases: "safe" or "immediate".
 	ReleasePolicy *string `json:"release_policy,omitempty"`
@@ -1991,6 +2028,10 @@ type ScalingPolicy struct {
 	// many to an instance and scales out on the next one. Zero uses the
 	// plan's concurrency_per_vm; the handler bounds positive values to it.
 	PerInstanceConcurrency int `json:"per_instance_concurrency,omitempty"`
+	// SpareInstances is how many ready instances the app keeps above what its
+	// current requests need (ADR-20261225153000). It applies only while the
+	// app is serving, so it never stops an app from parking. Zero is off.
+	SpareInstances int `json:"spare_instances,omitempty"`
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-195). Empty means UTC.
 	Timezone string `json:"timezone,omitempty"`
@@ -2086,6 +2127,7 @@ func (s *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		"wake_max_queue_depth":        {},
 		"wake_max_queue_wait_seconds": {},
 		"per_instance_concurrency":    {},
+		"spare_instances":             {},
 		"timezone":                    {},
 		"schedules":                   {},
 	}
@@ -2169,6 +2211,9 @@ type AppEffectiveLimits struct {
 	// value, or the default for the app's type. Apps attached to a private
 	// network are never paused whatever they declare.
 	Pause string `json:"pause,omitempty"`
+	// IssueCapture is "auto" when unhandled framework errors become Gregale
+	// Issues without code (ADR-20261223211542).
+	IssueCapture string `json:"issue_capture,omitempty"`
 }
 
 // AppConfiguredResources is the resource shape selected for an app. It is
@@ -2247,6 +2292,9 @@ type AppResponse struct {
 	// FunctionConcurrency is the requests one function worker serves at
 	// once (ADR-1342); omitted means one.
 	FunctionConcurrency int `json:"function_concurrency,omitempty"`
+	// FunctionImage is what the function adds to its runtime's base image
+	// (ADR-20261225170000).
+	FunctionImage *FunctionImage `json:"function_image,omitempty"`
 	// FunctionCallables are the names the function's typed client may call
 	// and their app slugs (ADR-20261111150000).
 	FunctionCallables map[string]string `json:"function_callables,omitempty"`
@@ -2314,6 +2362,17 @@ type AppResponse struct {
 	// AllowedServiceCallers is the target-side internal-service policy. Nil
 	// permits same-account callers; an empty non-nil list denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Absent accepts none.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
+	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
+	// sessions of platform tenants (ADR-20261225075804 §2).
+	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// SandboxTargetEnvironments are the environments whose code may connect
+	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
+	// Absent allows none.
+	SandboxTargetEnvironments []string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is the optional method/path policy for internal
 	// callers. When present, only callers with a matching scope are permitted.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2364,6 +2423,7 @@ type AppResponse struct {
 	VersionAffinityCookie        string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds"`
+	OldTabProtection             bool   `json:"old_tab_protection"`
 	// ReleasePolicy is the effective default rollout for production
 	// releases (ADR-1446): "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy"`
@@ -2972,6 +3032,9 @@ func (r *CreateDeploymentRequest) NormalizeCompanions() *Problem {
 type CanaryPresetSpec struct {
 	Preset string               `json:"preset"`
 	Stages []canary.CustomStage `json:"stages,omitempty"`
+	// Audience puts a stage for chosen customers before the ladder
+	// (ADR-20261224150000).
+	Audience *canary.AudienceRequest `json:"audience,omitempty"`
 }
 
 // CreateDeploymentOverrides is the optional override object on
@@ -3953,6 +4016,9 @@ type DeploymentResponse struct {
 	CanaryStep          int        `json:"canary_step"`
 	CanaryTotalSteps    int        `json:"canary_total_steps,omitempty"`
 	CanaryStepStartedAt *time.Time `json:"canary_step_started_at,omitempty"`
+	// CanaryAudience is who the customer stage serves
+	// (ADR-20261224150000); absent without one. Its stage is step 0.
+	CanaryAudience *canary.AudienceRequest `json:"canary_audience,omitempty"`
 	// Rollout state machine echo (issue #976 / ADR-122 /
 	// SAFE-RELEASES-F). One of pending/rolling_out/complete/
 	// aborted (closed set at deployments_rollout_state_chk).
@@ -6534,11 +6600,31 @@ type AccountTraceLookupResponse struct {
 	// Logs contains metadata-only HTTP access events within trace retention.
 	Logs []LogQueryEvent `json:"logs"`
 	// LogsTruncated indicates that the bounded per-trace log result omitted rows.
-	LogsTruncated  bool                      `json:"logs_truncated"`
-	Spans          []DebugTelemetrySpan      `json:"spans"`
-	SpansTruncated bool                      `json:"spans_truncated"`
-	Partial        bool                      `json:"partial,omitempty"`
-	Errors         []AccountTraceLookupError `json:"errors,omitempty"`
+	LogsTruncated  bool                 `json:"logs_truncated"`
+	Spans          []DebugTelemetrySpan `json:"spans"`
+	SpansTruncated bool                 `json:"spans_truncated"`
+	// AgentRuns are the hosted agent runs of the trace.
+	AgentRuns []AccountTraceAgentRun    `json:"agent_runs,omitempty"`
+	Partial   bool                      `json:"partial,omitempty"`
+	Errors    []AccountTraceLookupError `json:"errors,omitempty"`
+}
+
+// How an agent run belongs to a trace: the trace is the run's own, or one of
+// its requests started the run.
+const (
+	AccountTraceAgentRunOwn     = "own"
+	AccountTraceAgentRunStarted = "started"
+)
+
+// AccountTraceAgentRun is one hosted agent run of the trace.
+type AccountTraceAgentRun struct {
+	ID           string     `json:"id"`
+	Agent        string     `json:"agent"`
+	AgentVersion int        `json:"agent_version"`
+	State        string     `json:"state"`
+	Relation     string     `json:"relation"`
+	QueuedAt     time.Time  `json:"queued_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 }
 
 // AccountTraceMatch is one retained request-telemetry match for the trace.

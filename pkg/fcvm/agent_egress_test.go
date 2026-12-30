@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -156,6 +157,42 @@ func TestAgentEgressFailsClosed(t *testing.T) {
 	}
 }
 
+// meetingProbe holds each capture until n of them run at once.
+type meetingProbe struct {
+	*agentProbe
+	n       int
+	mu      sync.Mutex
+	running int
+	met     chan struct{}
+}
+
+func (p *meetingProbe) RunCapture(ctx context.Context, argv []string) ([]byte, error) {
+	p.mu.Lock()
+	p.running++
+	if p.running == p.n {
+		close(p.met)
+	}
+	p.mu.Unlock()
+	select {
+	case <-p.met:
+	case <-time.After(5 * time.Second):
+		return nil, fmt.Errorf("%v ran alone", argv)
+	}
+	return p.agentProbe.RunCapture(ctx, argv)
+}
+
+// Every session start waits for the tunnel and routing checks, so they run
+// side by side: the handshake and both families' rules.
+func TestAgentEgressChecksRunTogether(t *testing.T) {
+	m, _, probe, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	m.agentEgress.cfg.IPv6 = true
+	m.WithCaptureRunner(&meetingProbe{agentProbe: probe, n: 3, met: make(chan struct{})})
+	req, lease := agentWake("vm-9")
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentEgressLeavesOtherVMsAlone(t *testing.T) {
 	m, runner, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
 	for name, req := range map[string]WakeRequest{
@@ -200,6 +237,8 @@ func TestAgentEgressConfigAndHandshakeParsing(t *testing.T) {
 
 // fakeAgentProxy records registration calls; failRegister refuses them.
 type fakeAgentProxy struct {
+	// restarting is how many registrations a restarting proxy refuses.
+	restarting   int
 	mu           sync.Mutex
 	calls        []string
 	failRegister bool
@@ -223,6 +262,10 @@ func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID,
 	p.calls = append(p.calls, call)
 	if p.failRegister {
 		return errors.New("proxy unreachable")
+	}
+	if p.restarting > 0 {
+		p.restarting--
+		return fmt.Errorf("agent proxy PUT: %w", syscall.ECONNREFUSED)
 	}
 	return nil
 }
@@ -342,6 +385,33 @@ func TestAgentEgressRefusesBootTheProxyCannotRegister(t *testing.T) {
 	case <-proxy.unregistered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the refused VM's address was never cleared at the proxy")
+	}
+}
+
+// adr: 20261117185346 amendment 2026-12-29 — a boot during a proxy restart
+// waits for it. One that outlasts the wait is a lost tunnel, which queues the
+// session again, never a node that cannot broker credentials, which fails it.
+func TestAgentEgressBootWaitsOutAProxyRestart(t *testing.T) {
+	broker := &agentproxy.BrokerSpec{Credentials: []agentproxy.BrokerCredential{{}}}
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &fakeAgentProxy{restarting: 2}
+	withAgentProxy(t, m, proxy)
+	req, lease := agentWake("vm-9")
+	req.sandboxBroker = broker
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatalf("a boot during a restart: %v", err)
+	}
+	if got := len(proxy.log()); got != 3 {
+		t.Fatalf("%d registration calls, want 3", got)
+	}
+
+	proxy.restarting = 1 << 20
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	req, lease = agentWake("vm-10")
+	req.sandboxBroker = broker
+	if _, err := m.prepareAgentEgressWake(ctx, req, lease); !errors.Is(err, errAgentEgressUnavailable) || errors.Is(err, ErrCredentialBrokerUnsupported) {
+		t.Fatalf("err = %v, want only errAgentEgressUnavailable", err)
 	}
 }
 

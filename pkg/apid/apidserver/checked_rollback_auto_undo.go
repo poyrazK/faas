@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // This is a second, leased job. No probe or preflight runs under the routing
@@ -69,7 +70,7 @@ func (s *server) runRollbackAutoUndo(ctx context.Context, store state.RollbackHe
 	switch {
 	case run.Code == "live_traffic_violated" && source.UndoOnLiveTrafficFailure,
 		run.Code == "live_latency_violated" && source.UndoOnLatencyFailure:
-		reader, ok := s.store.(state.RollbackTrafficReader)
+		reader, ok := optional.As[state.RollbackTrafficReader](s.store)
 		if !ok {
 			stop("auto_undo_traffic_unavailable")
 			return

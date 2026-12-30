@@ -227,11 +227,16 @@ ROOT_WRAPPER_MODULES = (
     "workflow_desktop.py",
     "functions.py",
     "functions_runtime.py",
+    "_function_map.py",
+    "_function_batch.py",
     "_binding_client_runtime.py",
     "_async_binding_client_runtime.py",
     # The runtime flags client's stable path (ADR-20261210122852 §3);
     # gregale/preview/flags.py is its deprecated alias.
     "flags.py",
+    # The queue consumer's stable path (ADR-20261224183000);
+    # gregale/preview/queue_consumer.py is its deprecated alias.
+    "queue_consumer.py",
 )
 
 # Hand-written modules of preview and internal capabilities,
@@ -330,6 +335,7 @@ PREVIEW_WRAPPER_MODULES = (
     "crash_snapshots.py",
     "dev_bridge.py",
     "auth.py",
+    "agent_context.py",
     "ai_gateway.py",
     "issues.py",
     "flags.py",
@@ -504,6 +510,15 @@ def _generate(spec: Path, output: Path, overwrite: bool) -> None:
         sys.stderr.write(result.stdout)
         sys.stderr.write(result.stderr)
         sys.exit(f"gen: openapi-python-client exited {result.returncode}")
+    # The generator only warns when it cannot model a schema, and then drops
+    # it with every operation and response that uses it. The public package
+    # must carry them all (ADR-20261223121730).
+    log = (result.stdout + result.stderr).splitlines()
+    dropped = sorted({line.strip() for line in log if line.startswith("/components/schemas/")})
+    if dropped and spec.resolve() == PUBLIC_SPEC.resolve():
+        sys.exit(
+            "gen: the generator dropped public schemas, name their inline objects as components: " + ", ".join(dropped)
+        )
 
 
 def regen(overwrite: bool = True) -> None:
@@ -1033,7 +1048,7 @@ This package covers generally available and beta capabilities
 (ADR-20261023115741): the client generated from `sdk/openapi.yaml` under
 `gregale.api` and `gregale.models`, and the helpers below. Preview and
 internal capabilities (realtime, operations, events, durable entities,
-queues, object storage, managed Postgres, disposable runs, issues, commit,
+object storage, managed Postgres, disposable runs, issues, commit,
 data repair, AI gateway, flags, and more) are in `gregale.preview`, which
 re-exports this package too.
 
@@ -1179,6 +1194,7 @@ from ._source_preparation import (
     PreparedSource,
 )
 from ._source_upload import SourceUploadCheckpoint, SourceUploadCode, SourceUploadError, SourceUploadOptions, SourceUploadProgress, SourceUploadStage, SourceUploadTimeoutError, load_source_upload_checkpoint, save_source_upload_checkpoint
+from ._function_batch import batched
 from ._pagination import AsyncPagination, PaginationError, PaginationOptions, PaginationPage
 from ._waiters import BuildWaitOptions, DeploymentWaitOptions, WaiterError, WaiterFailureCode, WaiterOptions, WaiterProgress, WaiterTimeoutError
 from ._async_request import RequestOptions, RequestTimeoutError, ResponseInfo, ResponseObserver, RetryPolicy
@@ -1274,6 +1290,7 @@ __all__ = (
     "ProjectWorkloadOutcome",
     "ProjectWorkloadStatus",
     "load_project_application_state",
+    "batched",
     "function",
     "FunctionHookContext",
     "FaaSClient",
@@ -1771,6 +1788,20 @@ from .operations import (
     with_operation_transaction,
 )
 from .operations_runtime import GregaleOperations, OperationExecutionContext, OperationHTTPError
+from .agent_context import (
+    AGENT_CONTEXT_HEADER,
+    AGENT_CONTEXT_RUN_HEADER,
+    AddedAgentContext,
+    AgentContext,
+    AgentContextError,
+    AgentContextHit,
+    AgentContextNeed,
+    AgentContextTool,
+    added_agent_context,
+    agent_context,
+    is_valid_agent_context,
+    is_valid_context_run,
+)
 from .ai_gateway import (
     AI_CALL_HEADER,
     AI_CUSTOMER_HEADER,
@@ -2294,6 +2325,18 @@ __all__ = (
     "AI_TRACE_HEADER",
     "AI_USER_HEADER",
     "AIGatewayError",
+    "AGENT_CONTEXT_HEADER",
+    "AGENT_CONTEXT_RUN_HEADER",
+    "AddedAgentContext",
+    "AgentContext",
+    "AgentContextError",
+    "AgentContextHit",
+    "AgentContextNeed",
+    "AgentContextTool",
+    "added_agent_context",
+    "agent_context",
+    "is_valid_agent_context",
+    "is_valid_context_run",
     "ai_gateway_feedback",
     "ai_gateway_headers",
     "ai_gateway_url",

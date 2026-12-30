@@ -233,15 +233,39 @@ func (h *Handler) ensureRuntimeRelease(ctx context.Context, releases state.Runti
 	if err := candidate.Validate(); err != nil {
 		return state.RuntimeRelease{}, fmt.Errorf("immutable runtime input: %w", err)
 	}
-	h.runtimeBaseMu.Lock()
-	defer h.runtimeBaseMu.Unlock()
+	// A published release needs no lock: its bytes never change. Only staging
+	// the same input waits, so a deploy never waits for another runtime.
+	if existing, found, err := h.findRuntimeRelease(ctx, releases, candidate); found || err != nil {
+		return existing, err
+	}
+	unlock, err := h.runtimeReleaseLocks.lock(ctx, candidate.ID)
+	if err != nil {
+		return state.RuntimeRelease{}, fmt.Errorf("wait for runtime release staging: %w", err)
+	}
+	defer unlock()
+	if existing, found, err := h.findRuntimeRelease(ctx, releases, candidate); found || err != nil {
+		return existing, err
+	}
+	return h.stageRuntimeRelease(ctx, releases, candidate, guest)
+}
+
+// findRuntimeRelease returns the canonical release published for candidate's
+// inputs, verified on this node.
+func (h *Handler) findRuntimeRelease(ctx context.Context, releases state.RuntimeReleaseStore, candidate state.RuntimeRelease) (state.RuntimeRelease, bool, error) {
 	existing, err := releases.FindRuntimeRelease(ctx, candidate)
-	if err == nil {
-		return existing, h.verifyRuntimeRelease(ctx, existing)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.RuntimeRelease{}, false, nil
 	}
-	if !errors.Is(err, state.ErrNotFound) {
-		return state.RuntimeRelease{}, err
+	if err != nil {
+		return state.RuntimeRelease{}, false, err
 	}
+	return existing, true, h.verifyRuntimeRelease(ctx, existing)
+}
+
+// stageRuntimeRelease builds candidate's base under a private key and
+// publishes it. The caller holds the lock of candidate's inputs.
+func (h *Handler) stageRuntimeRelease(ctx context.Context, releases state.RuntimeReleaseStore, candidate state.RuntimeRelease, guest string) (state.RuntimeRelease, error) {
+	runtime, arch, ref := candidate.Runtime, candidate.Architecture, candidate.SourceRef
 	be, err := h.storageFor()
 	if err != nil {
 		return state.RuntimeRelease{}, err
@@ -272,6 +296,12 @@ func (h *Handler) ensureRuntimeRelease(ctx context.Context, releases state.Runti
 	content, err := h.publishedBytesIdentity(ctx, be, staging)
 	if err != nil {
 		return state.RuntimeRelease{}, err
+	}
+	// Nodes that restart together pre-stage together. Another node may have
+	// published this input meanwhile; its release is canonical, and copying
+	// ours would only leave an object nothing references.
+	if existing, found, err := h.findRuntimeRelease(ctx, releases, candidate); found || err != nil {
+		return existing, err
 	}
 	candidate.BaseSHA256 = strings.TrimPrefix(content.SHA256, "sha256:")
 	candidate.ID = candidate.Identity()

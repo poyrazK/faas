@@ -139,6 +139,7 @@ CREATE TABLE deployments (
     id                   uuid NOT NULL PRIMARY KEY,
     app_id               uuid NOT NULL,
     build_registry_scope text[],
+    inferred_profile     jsonb,
     status               text NOT NULL,
     scope                text NOT NULL
 );
@@ -223,6 +224,14 @@ CREATE TABLE sandbox_templates (
     app_id uuid NOT NULL
 );
 
+-- Projection of shared_image_layers: the node building a shared image copy
+-- (ADR-20261225133000).
+CREATE TABLE shared_image_layers (
+    id           uuid NOT NULL PRIMARY KEY,
+    builder_node text NOT NULL,
+    ready_at     timestamptz
+);
+
 CREATE TABLE storage_grant_audit (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     node_id       uuid        NOT NULL,
@@ -261,8 +270,9 @@ CREATE TABLE mcp_listings (
 -- project, whether that project's environment is protected, and secretd's
 -- record of every developer open.
 CREATE TABLE apps (
-    id         uuid NOT NULL PRIMARY KEY,
-    project_id uuid
+    id         uuid  NOT NULL PRIMARY KEY,
+    project_id uuid,
+    manifest   jsonb NOT NULL
 );
 
 CREATE TABLE project_environments (

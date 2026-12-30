@@ -29,7 +29,7 @@ func gitHubPullRequestDelivery(t *testing.T, action string, edit func(map[string
 			"head":   map[string]any{"ref": "fix", "sha": strings.Repeat("A", 40), "repo": map[string]any{"full_name": "octo/api"}},
 			"base":   map[string]any{"ref": "main", "sha": strings.Repeat("b", 40), "repo": map[string]any{"full_name": "octo/api"}},
 		},
-		"repository":   map[string]any{"full_name": "octo/api", "default_branch": "main", "private": true},
+		"repository":   map[string]any{"id": 42, "full_name": "octo/api", "default_branch": "main", "private": true},
 		"installation": map[string]any{"id": 7},
 		"sender":       map[string]any{"login": "hubot"},
 	}
@@ -55,7 +55,7 @@ func TestPullRequestAutomationEvent(t *testing.T) {
 	}
 	pr := event.PullRequest
 	if event.Type() != "pull_request.opened" || event.InstallationID != 7 || event.Sender != "hubot" ||
-		event.Repository != (api.GitHubEventRepository{FullName: "octo/api", DefaultBranch: "main", Private: true}) {
+		event.Repository != (api.GitHubEventRepository{ID: 42, FullName: "octo/api", DefaultBranch: "main", Private: true}) {
 		t.Fatalf("event = %+v", event)
 	}
 	if pr.Number != 42 || pr.Head.SHA != strings.Repeat("a", 40) || pr.Base.SHA != strings.Repeat("b", 40) ||

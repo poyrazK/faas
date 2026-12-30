@@ -39,12 +39,19 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	if problem := validateWorkflowDefinitionsAgainstPlan(req.Workflows, acct.Plan, s.agentStepsAllowed(acct)); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
-	app, problem := s.sourceDeploymentApp(r, acct, app, manifest)
+	app, problem := settleAgentsOnlyApp(r.Context(), s.store, app, manifest)
+	if problem != nil {
+		return state.Deployment{}, nil, problem
+	}
+	app, problem = s.sourceDeploymentApp(r, acct, app, manifest)
 	if problem != nil {
 		return state.Deployment{}, nil, problem
 	}
 	sched, problem := s.releaseFreezeOrSchedule(r, acct, app, req)
 	if problem != nil {
+		return state.Deployment{}, nil, problem
+	}
+	if problem := s.prepareCanaryAudience(r.Context(), acct, app, req); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
 	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, req)
@@ -69,7 +76,13 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	} else if problem := s.validateAndPlanSidecars(req, acct, limits); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
+	if problem := s.deployIngressProblem(r.Context(), app, req); problem != nil {
+		return state.Deployment{}, nil, problem
+	}
 	sched.park(req)
 	rollout, problem := buildDeploymentForInsert(app, req, overrides, limits, acct.Plan)
+	if problem == nil {
+		rollout.AgentVersions, problem = s.deploymentAgents(r.Context(), acct, app, rollout.Scope, manifest)
+	}
 	return rollout, sched, problem
 }

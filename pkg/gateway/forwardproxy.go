@@ -115,6 +115,8 @@ type guestFaasHeaderPolicy struct {
 	callerAssertion bool // trustedServiceCallerAssertionContextKey
 	callerEnv       bool // trustedServiceCallerEnvContextKey
 	synthetic       bool // syntheticInvocationContextKey
+	market          bool // marketHeadersKey
+	sandboxCaller   bool // trustedSandboxCallerContextKey
 }
 
 func guestFaasHeaderPolicyFrom(ctx context.Context) guestFaasHeaderPolicy {
@@ -122,13 +124,17 @@ func guestFaasHeaderPolicyFrom(ctx context.Context) guestFaasHeaderPolicy {
 	p.callerAssertion, _ = ctx.Value(trustedServiceCallerAssertionContextKey{}).(bool)
 	p.callerEnv, _ = ctx.Value(trustedServiceCallerEnvContextKey{}).(bool)
 	p.synthetic = isSyntheticInvocation(ctx)
+	p.market, _ = ctx.Value(marketHeadersKey{}).(bool)
+	p.sandboxCaller, _ = ctx.Value(trustedSandboxCallerContextKey{}).(bool)
 	return p
 }
 
 func (p guestFaasHeaderPolicy) receives(name string) bool {
 	return (p.callerAssertion && strings.EqualFold(name, ServiceCallerAssertionHeader)) ||
 		(p.callerEnv && (strings.EqualFold(name, ServiceCallerEnvHeader) || strings.EqualFold(name, ServiceCallerPreviewOfHeader))) ||
+		(p.sandboxCaller && strings.EqualFold(name, api.SandboxCallerHeader)) ||
 		strings.EqualFold(name, api.InvocationIDHeader) ||
+		(p.market && (strings.EqualFold(name, api.MarketSubscriptionHeader) || strings.EqualFold(name, api.MarketCallHeader))) ||
 		(p.synthetic && (strings.EqualFold(name, api.InvocationSourceHeader) || api.IsInvocationAttemptHeader(name) || api.IsWorkflowStepHeader(name))) ||
 		api.IsGuestIdentityHeader(name) ||
 		api.IsOutboundWebhookHeader(name) ||

@@ -84,7 +84,8 @@ func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.San
 	}
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, SessionID: ss.claim.ID, AccountID: ss.claim.AccountID,
 		StorageKey: f.GetStorageKey(), VMStateStorageKey: f.GetVmstateStorageKey(), FCVersion: f.GetFcVersion(), MemBytes: f.GetMemBytes(),
-		VMStateBytes: f.GetVmstateBytes(), HasBacking: f.GetHasBacking(), VolumeBackupID: f.GetVolumeBackupId()}
+		VMStateBytes: f.GetVmstateBytes(), HasBacking: f.GetHasBacking(), VolumeBackupID: f.GetVolumeBackupId(),
+		NamedVersions: forkedVersions(ss.claim.AccountID, f)}
 	forks, err := s.store.RecordSandboxFork(ctx, ss.claim.ID, ss.claim.LeaseToken, capture)
 	if err != nil {
 		return err
@@ -103,6 +104,16 @@ func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.San
 	return nil
 }
 
+// forkedVersions are the versions a fork capture took of the named volumes
+// its session writes (ADR-20261227150000 §4).
+func forkedVersions(accountID string, f *scheddpb.SandboxRunForked) []agentstore.SandboxNamedVolumeVersionRef {
+	var out []agentstore.SandboxNamedVolumeVersionRef
+	for _, v := range f.GetNamedVersions() {
+		out = append(out, agentstore.SandboxNamedVolumeVersionRef{AccountID: accountID, VolumeID: v.GetVolumeId(), VersionID: v.GetVersionId()})
+	}
+	return out
+}
+
 // abandonLateFork records a capture vmmd took after agentd stopped waiting
 // for it, and its volume backup, as abandoned: the sweeps delete them. The
 // request it answered is asked for again.
@@ -110,6 +121,12 @@ func (s *Sandboxes) abandonLateFork(ctx context.Context, ss *session, node, capt
 	if id := f.GetVolumeBackupId(); id != "" {
 		if _, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
 			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true, Abandoned: true}); err != nil {
+			return err
+		}
+	}
+	if named := forkedVersions(ss.claim.AccountID, f); len(named) > 0 {
+		if err := s.store.RecordSandboxForkVolumeVersions(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxCapture{ID: captureID,
+			NodeID: node, NamedVersions: named}); err != nil {
 			return err
 		}
 	}

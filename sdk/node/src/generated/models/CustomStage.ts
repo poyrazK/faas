@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanaryAudience } from './CanaryAudience.js';
 import type { MirrorCleanCondition } from './MirrorCleanCondition.js';
 /**
  * One stage of a customer-supplied canary ladder
@@ -25,5 +26,13 @@ export type CustomStage = {
    * Require a clean traffic-mirror window before advancing out of this stage. Any status, schema, body, or crash diff aborts the rollout.
    */
   mirror_clean?: (MirrorCleanCondition | null);
+  /**
+   * Shortest dwell of an evidence-paced stage. Gregale sets it on the ladder it stores for a canary with an audience; a request that sets it is refused.
+   */
+  readonly min_duration?: string;
+  /**
+   * Who a customer stage serves. Gregale sets it on the ladder it stores; ask for a customer stage with the audience beside preset.
+   */
+  readonly audience?: CanaryAudience;
 };
 

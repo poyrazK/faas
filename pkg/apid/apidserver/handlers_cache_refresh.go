@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 type cachePublicationStore interface {
@@ -132,7 +133,7 @@ func (s *server) createCacheRefresh(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, prob)
 		return
 	}
-	store, ok := s.store.(cachePublicationStore)
+	store, ok := optional.As[cachePublicationStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("cache refresh on publish"))
 		return
@@ -198,7 +199,7 @@ func (s *server) undoCacheRefresh(w http.ResponseWriter, r *http.Request, app st
 		api.WriteProblem(w, api.ErrValidation("undo_receipt_id must be a UUID"))
 		return
 	}
-	store, ok := s.store.(cachePublicationStore)
+	store, ok := optional.As[cachePublicationStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("cache publish undo"))
 		return
@@ -283,7 +284,7 @@ func (s *server) getCacheRefresh(w http.ResponseWriter, r *http.Request, acct st
 		}
 		id = parsed.String()
 	}
-	store, ok := s.store.(cachePublicationStore)
+	store, ok := optional.As[cachePublicationStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("cache refresh receipt"))
 		return

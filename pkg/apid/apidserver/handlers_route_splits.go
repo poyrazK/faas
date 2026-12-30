@@ -112,6 +112,12 @@ func (h routeSplitHost) CreateApp(ctx context.Context, acct state.Account, sourc
 	req := api.CreateAppRequest{
 		Slug: slug, Type: string(source.Type), Runtime: source.Runtime, RAMMB: ramMB,
 		CPUMillicores: source.CPUMillicores, IdleTimeoutS: source.IdleTimeoutS, Visibility: string(source.Visibility),
+		IssueCapture: source.Manifest.IssueCapture,
+	}
+	if req.IssueCapture == "" {
+		// The route keeps its app's choice; never chosen means off, and must
+		// not become a new app's default (ADR-20261223211542).
+		req.IssueCapture = api.IssueCaptureOff
 	}
 	rec := h.serve(ctx, http.MethodPost, "/v1/apps", req, nil, func(w http.ResponseWriter, r *http.Request) {
 		h.s.createAppInOrg(w, r, acct, source.OrgID)

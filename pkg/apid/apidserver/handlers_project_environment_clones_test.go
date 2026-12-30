@@ -19,6 +19,7 @@ import (
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestFullProjectEnvironmentCloneAdmissionDoesNotCreatePartialTarget(t *testing.T) {
@@ -33,7 +34,7 @@ func TestFullProjectEnvironmentCloneAdmissionDoesNotCreatePartialTarget(t *testi
 				srv.CreateProjectEnvironment(rec, req, acct)
 			}
 			var problem api.Problem
-			if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusConflict || problem.Code != api.CodeFullEnvironmentCloneUnavailable || len(problem.Errors) != 4 {
+			if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusConflict || problem.Code != api.CodeFullEnvironmentCloneUnavailable || len(problem.Errors) != 0 || !strings.Contains(problem.Hint, "without the full option") {
 				t.Fatalf("response = %d %s, %v", rec.Code, rec.Body.String(), err)
 			}
 			if _, err := store.ProjectEnvironmentBySlug(context.Background(), acct.ID, project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {
@@ -93,7 +94,7 @@ func TestProjectEnvironmentCloneStatusIsScopedAndExcludesPrivateCapture(t *testi
 }
 
 type cloneSchemaCoverageTestStore struct {
-	*state.MemStore
+	MemStore             *state.MemStore
 	report               state.ProjectEnvironmentCloneSchemaCoverage
 	err                  error
 	accountID, projectID string
@@ -121,7 +122,7 @@ func TestFullProjectEnvironmentCloneNamesSchemaBlockersAndFailsClosed(t *testing
 				if failed {
 					coverageStore.err = errors.New("private-state-reader-error")
 				}
-				(*srv.Store()) = coverageStore
+				(*srv.Store()) = statetest.NewMem(coverageStore)
 				req, rec := apidserver.ProjectRequest(http.MethodPost, "/v1/projects/shop/environment-clones", project.Slug,
 					[]byte(`{"slug":"stage","from_environment":"production","full":true}`))
 				if dedicated {
@@ -138,11 +139,11 @@ func TestFullProjectEnvironmentCloneNamesSchemaBlockersAndFailsClosed(t *testing
 					}
 				} else {
 					var problem api.Problem
-					if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusConflict || problem.Code != api.CodeFullEnvironmentCloneUnavailable || len(problem.Errors) != 6 {
+					if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusConflict || problem.Code != api.CodeFullEnvironmentCloneUnavailable || len(problem.Errors) != 2 {
 						t.Fatalf("named coverage response = %d %s, %v", rec.Code, rec.Body.String(), err)
 					}
-					if problem.Errors[4].Field != "resource_coverage.queue_bindings" || problem.Errors[4].Got != "isolated_strategy_unavailable" ||
-						problem.Errors[5].Field != "resource_coverage.app_envs.new_setting" || problem.Errors[5].Got != "unregistered_column" {
+					if problem.Errors[0].Field != "resource_coverage.queue_bindings" || problem.Errors[0].Got != "isolated_strategy_unavailable" ||
+						problem.Errors[1].Field != "resource_coverage.app_envs.new_setting" || problem.Errors[1].Got != "unregistered_column" {
 						t.Fatalf("coverage blockers were dropped: %+v", problem.Errors)
 					}
 				}
@@ -172,11 +173,11 @@ func TestFullProjectEnvironmentCloneHidesInternalHostingBlockers(t *testing.T) {
 					if operator {
 						srv.WithAdminAllowlist(acct.Email)
 					}
-					(*srv.Store()) = &cloneSchemaCoverageTestStore{MemStore: store, report: state.ProjectEnvironmentCloneSchemaCoverage{Blockers: []state.ProjectEnvironmentCloneCoverageBlocker{
+					(*srv.Store()) = statetest.NewMem(&cloneSchemaCoverageTestStore{MemStore: store, report: state.ProjectEnvironmentCloneSchemaCoverage{Blockers: []state.ProjectEnvironmentCloneCoverageBlocker{
 						{Table: "queue_bindings", Code: "isolated_strategy_unavailable"},
 						{Table: "hosting_sites", Code: "isolated_strategy_unavailable"},
 						{Table: "hosting_releases", Column: "artifact_bytes", Code: "isolated_data_strategy_unavailable"},
-					}}}
+					}}})
 					req, rec := apidserver.ProjectRequest(http.MethodPost, "/v1/projects/shop/environment-clones", project.Slug,
 						[]byte(`{"slug":"stage","from_environment":"production","full":true}`))
 					if dedicated {
@@ -193,9 +194,9 @@ func TestFullProjectEnvironmentCloneHidesInternalHostingBlockers(t *testing.T) {
 							t.Fatalf("unexpected internal table visibility: %s", rec.Body.String())
 						}
 					}
-					// The registry gap is the platform's: operators see it, customers
-					// get only the four resource categories.
-					if strings.Contains(rec.Body.String(), "resource_coverage.queue_bindings") != operator || len(problem.Errors) < 4 {
+					// The registry gap is the platform's: only operators
+					// see it.
+					if strings.Contains(rec.Body.String(), "resource_coverage.queue_bindings") != operator || !operator && len(problem.Errors) != 0 {
 						t.Fatalf("registry blockers shown to the wrong caller (operator=%v): %s", operator, rec.Body.String())
 					}
 					if _, err := store.ProjectEnvironmentBySlug(context.Background(), acct.ID, project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {

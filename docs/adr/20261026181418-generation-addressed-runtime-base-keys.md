@@ -377,3 +377,101 @@ change apart from an image change, or every release would drain.
 `TestVerifiedBaseServingReleaseKeepsANewerReleasesGuestInit` covers the three
 cases: the older serving release keeps the newer base, a release started after
 the publication rebuilds, and the pre-stage ships its own guest-init.
+
+## Amendment 2026-12-24 · A starting imaged stages a base again when another release changed it
+
+**Incident.** production-us, 2026-12-24, rc.421 rollout. bhs-2 had switched to
+rc.421 and bhs-3 still served rc.420. The two releases pin different images for
+the Debian parent and for node24. bhs-2's imaged published its parent at 11:30:27
+and started to build node24 on it. A deploy on bhs-3 then published rc.420's
+parent, at 11:30:53. At 11:31:23 the catalogue refused bhs-2's node24, whose
+parent was no longer current (`runtime inputs changed after admission`). The
+deploy path has waited out this conflict since 2026-11-27, but imaged's start
+treated it as fatal: imaged exited, the activation failed, and the rollout
+stopped with the fleet on two releases, which is what keeps the conflict going.
+systemd's next start succeeded.
+
+**Cause.** The October 31 amendment covers releases that differ only in their
+guest-init. When a release also ships new base images, both releases still
+share the catalogue's current pointer (follow-up 3), and each node's staging
+moves it.
+
+**Decision.** During its start, and in the release pre-stage, imaged stages a
+boot-critical base again when it fails on this conflict: the builder base, the
+assigned and release runtime bases, and the agent run base. It waits 5 s
+between attempts, and one 20-minute window, opened by the first conflict,
+covers the whole start. That stays inside the unit's 45-minute
+`TimeoutStartSec`. After the window, or on any other error, the start fails as
+before. One attempt that the other node does not interrupt is enough. Serving
+is unaffected meanwhile: vmmd and schedd already run.
+
+Two failures of the same race were not marked as this conflict, so the deploy
+path failed on them too. One is a parent replaced between the parent's and the
+child's stage. The other is a vmmd refusal because the parent's key already
+holds the other release's bytes. Both now carry
+`state.ErrApplicationStandardRuntimeStale`.
+
+**Residual risk.** A node that takes deploys without a pause can keep winning
+for 20 minutes. Follow-up 3 remains the fix that removes the shared pointer.
+
+`TestStartupStagesAChildAgainAfterAnotherReleaseReplacedItsParent` replays the
+incident with the real staging code and catalogue rules.
+
+## Amendment 2026-12-29 · A release selects its published base again instead of building it once more
+
+**Incident.** production-us, 2026-12-29, rc.425 rollout. bhs-2 ran rc.425 and
+bhs-3 still served rc.423, which pins other images for the Debian parent and
+the function runtimes. Between 08:35 and 09:24 UTC the two nodes published the
+Debian parent eight times, in turns. Every deploy on either node staged the
+parent and the runtime base again, found the other release's producer current,
+and built its own once more, for 30 to 100 seconds each. A build that lost
+the race failed its deploy attempt as stale. The first activation of rc.425
+stopped on this.
+
+**Cause.** The December 24 amendment lets imaged's start outlast the conflict.
+It does not remove what keeps the conflict going: a release whose base was
+replaced could only get it back by building it, although its own bytes and
+their evidence were still there. Deploys also staged the parent every time,
+although only building a child reads it.
+
+**Decision.**
+
+1. When another image's producer is current, imaged looks up the newest
+   producer this release published for the key: the same source reference and
+   guest-init. If this node's cache holds those bytes, imaged makes that
+   producer current again, together with its newest scan, in one transaction.
+   The newest scan counts even when it failed, so an older pass never comes
+   back. A base without a scan, or with an expired one, is scanned as before.
+2. Before it selects a producer, imaged compares the shared copy with the
+   producer's digest and publishes this node's verified copy when they differ.
+   A build whose record was refused leaves its bytes in shared storage. A read
+   that fails says nothing about the bytes, so it changes nothing: publishing
+   starts by refusing cold boots on the base. The deploy or start tries again
+   later, as after a lost race.
+3. The selection names the producer it replaces. Under the key's lock, the
+   catalogue refuses it as stale when, since the shared copy was checked, a
+   third producer became current or a newer one was published from the same
+   image and guest-init.
+4. A deploy stages the parent only when its runtime base has to be built.
+5. An image preparation attempt no longer stages its runtime base a second time
+   because the parent changed. A base is a whole filesystem.
+
+`PublishBaseImageProducer` keeps ADR-435's rule that repeating a publication
+never reactivates an old one. Selection is a separate operation that names an
+existing producer and needs no migration. A current producer with the same
+image and another guest-init still follows the October 31 amendment.
+
+**Residual risk.** The catalogue still has one current pointer per key, and two
+releases still move it in turns. That is now one short transaction instead of a
+build, and it can still end the other node's deploy attempt as stale, which the
+deploy path retries. A node that never cached its release's bytes still builds
+once. The rule protects a rollout only on nodes that run it, so the rollout
+that ships it is protected on the new release's nodes and the next one on all
+of them. Follow-up 3 remains the fix that removes the shared pointer.
+
+`TestRolloutNodesSelectTheirPublishedBaseAgain` replays the turns with the real
+staging code and catalogue rules.
+`TestReselectedBaseIsTheOneInSharedStorage` covers the shared copy,
+`TestReselectingABaseOutlastsAStorageError` a storage error,
+`TestReselectingABaseKeepsANewerPublication` the race with another node, and
+`TestReselectedBaseIsScannedAgainAfterAFailedScan` the scan.

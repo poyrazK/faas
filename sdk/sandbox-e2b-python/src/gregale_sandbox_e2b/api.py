@@ -9,10 +9,12 @@ from __future__ import annotations
 import json
 import os
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Protocol
+from email.utils import parsedate_to_datetime
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Protocol, Tuple
 
 from .errors import (
     AuthenticationException,
@@ -29,6 +31,17 @@ from .errors import (
 )
 
 DEFAULT_API_BASE = "https://api.gregale.dev"
+
+
+def clock_offset(sent: float, received: float, date: Optional[str]) -> float:
+    """How many seconds a server's clock is ahead of this one, from an answer's
+    Date header and when its request was sent and answered: 0 when the header,
+    which counts whole seconds, does not contradict this clock."""
+    try:
+        at = parsedate_to_datetime(date or "").timestamp()
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+    return at - received if at > received else min(0.0, at + 1 - sent)
 
 
 class Response(Protocol):
@@ -137,6 +150,16 @@ class Api:
             if res.status == 204:
                 return None
             return json.loads(res.read() or b"null")
+        finally:
+            res.close()
+
+    def control_at(self, method: str, path: str, **args: Any) -> Tuple[Any, float]:
+        """control, with how many seconds the server's clock is ahead of this one."""
+        sent = time.time()
+        res = self.send(method, path, self._api_key, **args)
+        try:
+            date = next((v for k, v in (res.headers or {}).items() if k.lower() == "date"), None)
+            return json.loads(res.read() or b"null"), clock_offset(sent, time.time(), date)
         finally:
             res.close()
 

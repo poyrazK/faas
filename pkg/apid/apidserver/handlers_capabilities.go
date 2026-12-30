@@ -45,7 +45,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case "openapi-contract-preview":
 			available = api.ApiContractDiffEnabled()
 		case disposableRunsCapabilityKey:
-			available = s.executionAPIEnabled
+			available = s.executionAPIEnabled && s.executionsEntitled(acct.Plan)
 		case "object-storage":
 			available = s.object.ObjectStorageProvisioningReady()
 		case "github-deploys", "pr-previews":
@@ -103,7 +103,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case desktopRunsCapability:
 			// A beta, so it is listed, unlike the internal sandbox
 			// switches: the list has to say what the routes do.
-			available = s.sandboxAPI != nil && s.sandboxAPI.DesktopRuns
+			available = s.sandboxAPI != nil && (s.sandboxAPI.DesktopRuns || s.sandboxAPI.BrowserRuns)
 			if flagKey, ok := platformflags.FlagForCapability(capabilities.Capabilities[i].Key); ok {
 				available = available && s.platformFlagFor(flagKey, flagSubject(r, acct))
 			}
@@ -157,12 +157,14 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 // capabilities with flags of their own, and their routes also answer
 // sandbox_unsupported while apid's switch is off. Desktop runs
 // (ADR-20261215080439 amendment 4) answer sandbox_desktop_run_unavailable
-// while FAAS_SANDBOX_DESKTOP_RUNS is off. The view hides them then too, so
+// while FAAS_SANDBOX_DESKTOP_RUNS is off, and one-call browser runs
+// (ADR-20261223230500 §6) while FAAS_SANDBOX_BROWSER_RUNS is. The view hides them then too, so
 // the CLI and the MCP server drop their commands and tools.
 const (
 	sandboxCheckpointsCapability  = "sandbox-checkpoints"
 	sandboxNamedVolumesCapability = "sandbox-named-volumes"
 	desktopRunsCapability         = "desktop-runs"
+	browserRunsCapability         = "browser-runs"
 	sandboxToolsCapability        = "sandbox-tools"
 )
 
@@ -175,8 +177,11 @@ func (s *server) sandboxSwitchesHidden() []string {
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
 	}
-	if h == nil || !h.DesktopRuns {
+	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
+	}
+	if h == nil || !h.BrowserRuns {
+		hidden = append(hidden, browserRunsCapability)
 	}
 	// ADR-20261218142233: tools ride on checkpoints.
 	if h == nil || !h.Persistent || !h.Checkpoints || !h.Tools {

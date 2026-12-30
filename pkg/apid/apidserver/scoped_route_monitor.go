@@ -4,11 +4,12 @@ import (
 	"context"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) scopedRouteMonitoring(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string) api.AppOperationalMonitoring {
 	out := api.AppOperationalMonitoring{Status: "unknown", Reason: "environment_monitor_unavailable", Coverage: "deployment_attributed_current_windows"}
-	store, ok := s.store.(state.ScopedRouteMonitorStore)
+	store, ok := optional.As[state.ScopedRouteMonitorStore](s.store)
 	if !ok {
 		return out
 	}

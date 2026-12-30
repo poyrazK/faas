@@ -15,7 +15,7 @@ func serviceTCPHostPolicy(httpsEnabled bool) HostPolicy {
 
 func TestHostPolicyServiceTCPIsOptIn(t *testing.T) {
 	out := DefaultHostPolicy.Render()
-	for _, fragment := range []string{"prerouting", "198.19.", "10082"} {
+	for _, fragment := range []string{"prerouting", "198.19.", ":10082"} {
 		if strings.Contains(out, fragment) {
 			t.Fatalf("default host policy rendered %q", fragment)
 		}

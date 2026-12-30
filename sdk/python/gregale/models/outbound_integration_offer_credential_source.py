@@ -1,9 +1,10 @@
 from typing import Literal
 
-OutboundIntegrationOfferCredentialSource = Literal["customer_sealed", "operator_env"]
+OutboundIntegrationOfferCredentialSource = Literal["customer_sealed", "gregale", "operator_env"]
 
 OUTBOUND_INTEGRATION_OFFER_CREDENTIAL_SOURCE_VALUES: set[OutboundIntegrationOfferCredentialSource] = {
     "customer_sealed",
+    "gregale",
     "operator_env",
 }
 

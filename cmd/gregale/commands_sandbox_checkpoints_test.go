@@ -22,6 +22,8 @@ type fakeCheckpointAPI struct {
 	polls   int
 	vpolls  int
 	copying bool
+	// latest is the volume's newest version when a rollback starts.
+	latest  string
 	failure *api.SandboxCheckpointError
 }
 
@@ -69,6 +71,18 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 		case "PATCH /v1/sandbox-volumes/data":
 			vol.SizeGB = 20
 			_ = json.NewEncoder(w).Encode(vol)
+		case "POST /v1/sandbox-volumes/data/rollback":
+			f.copying, vol.CopyFromVersion = true, "ver-1"
+			if f.latest != "" {
+				vol.LatestVersion = &api.SandboxVolumeVersion{ID: f.latest, State: "stored"}
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(vol)
+		case "GET /v1/sandbox-volumes/data/files:list":
+			f.volumeFiles(w, r)
+		case "GET /v1/sandbox-volumes/data/files":
+			w.Header().Set(api.SandboxVolumeVersionHeader, "ver-9")
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader("contents of "+r.URL.Query().Get("path")))
 		case "POST /v1/sandbox-volumes/data/versions":
 			at := time.Unix(1_800_000_000, 0).UTC()
 			vol.WriterSandboxID, vol.VersionRequestedAt = "sbx-1", &at
@@ -179,14 +193,14 @@ func TestSandboxCheckpointCreateWaits(t *testing.T) {
 // `start` sends the count and never prints the sessions' tokens.
 func TestSandboxCheckpointStart(t *testing.T) {
 	f := &fakeCheckpointAPI{}
-	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "checkpoint", "start", "warm", "--count", "2", "--json")
+	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "checkpoint", "start", "warm", "--count", "2", "--name", "run", "--json")
 	if code != 0 {
 		t.Fatalf("code = %d; out %q", code, out)
 	}
 	var req api.StartSandboxCheckpointRequest
 	_ = json.Unmarshal(f.bodies["POST /v1/sandbox-checkpoints/warm/start"], &req)
-	if req.Count != 2 {
-		t.Fatalf("count = %d", req.Count)
+	if req.Count != 2 || req.Name != "run" {
+		t.Fatalf("request = %+v", req)
 	}
 	if !strings.Contains(out, "sbx-2") || !strings.Contains(out, "sbx-3") || strings.Contains(out, "secret") {
 		t.Fatalf("out = %q", out)

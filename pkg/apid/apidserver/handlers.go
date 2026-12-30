@@ -354,6 +354,9 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	// PlacementClaimSubscriber stamps the owner (see emitAppCreated
 	// for the full architectural rationale + docs/adr/055).
 	app.NodeID = ""
+	if app.ManagedKind == "" {
+		s.defaultIssueCapture(&app, appFlagSubject(acct, app), acct.Plan)
+	}
 	// ADR-20261111114059: a service or worker an agent creates runs its
 	// replicas from the start, so their standing cost is charged here.
 	commitBudget, answered := s.chargeAppCreate(w, r, acct, app)
@@ -372,7 +375,7 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 		case state.ServiceCapacityProblem(err) != nil:
 			api.WriteProblem(w, state.ServiceCapacityProblem(err))
 		case errors.As(err, &qe):
-			api.WriteProblem(w, appaccess.QuotaProblem(qe, limits))
+			api.WriteProblem(w, acct.NamePlanOwner(appaccess.QuotaProblem(qe, limits)))
 		case errors.Is(err, state.ErrProjectAppManaged):
 			api.WriteProblem(w, projectapps.Problem(err, app.Slug, projectSlug))
 		case req.ProjectID != "" && errors.Is(err, state.ErrNotFound):
@@ -523,7 +526,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 		mc = lifecycle.ServiceReplicas.Desired
 	}
 	if prob := api.ValidateAppConfig(limits, ram, mc, req.VCPU); prob != nil {
-		return state.App{}, prob
+		return state.App{}, acct.NamePlanOwner(prob)
 	}
 	if prob := lifecycleProblem(acct.Plan, lifecycle, mc); prob != nil {
 		return state.App{}, prob
@@ -728,6 +731,10 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	if callersProblem != nil {
 		return state.App{}, callersProblem
 	}
+	setSandboxEnvironments, sandboxProblem := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}.normalized("")
+	if sandboxProblem != nil {
+		return state.App{}, sandboxProblem
+	}
 	allowedCallScopes, callScopesProblem := serviceCallScopesForCreate(req.AllowedServiceCallScopes)
 	if callScopesProblem != nil {
 		return state.App{}, callScopesProblem
@@ -753,6 +760,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	}
 	appManifest := stateManifestFromAPI(lifecycle)
 	appManifest.AllowedServiceCallers = allowedCallers
+	setSandboxEnvironments(&appManifest)
 	appManifest.AllowedServiceCallScopes = allowedCallScopes
 	appManifest.ServiceBindings = bindings
 	appManifest.ServiceReliability = serviceReliability
@@ -906,6 +914,10 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, p)
 		return
 	}
+	if p := s.prepareCanaryAudience(r.Context(), acct, app, &req); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, &req)
 	if ap := s.releaseApprovalCanaryProblem(r.Context(), app, &req); ap != nil {
 		api.WriteProblem(w, ap)
@@ -927,6 +939,10 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 	// Pre-CreateDeployment validation gates (#472 / #460 / #463).
 	// Gate order matters (signature → override → sidecar); each
 	// helper short-circuits only on its own failure.
+	if _, p := settleAgentsOnlyApp(r.Context(), s.store, app, nil); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	if p := enforceSignatureGate(r.Context(), s, acct, app, &req); p != nil {
 		api.WriteProblem(w, p)
 		return
@@ -971,6 +987,10 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 		PRNumber:   intFromPtr(req.PRNumber),
 	}
 	if p := validateAnnotationForm(jsonAnn); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
+	if p := s.deployIngressProblem(r.Context(), app, &req); p != nil {
 		api.WriteProblem(w, p)
 		return
 	}
@@ -1216,6 +1236,9 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		defaultDomain = domain
 		canonicalURL = "https://" + domain
 	}
+	if a.Type == state.AppTypeAgents {
+		platformURL, canonicalURL = "", "" // nothing answers (ADR-20261223120000 §9)
+	}
 	// EgressAllowlist is materialised as a non-nil empty slice so
 	// the JSON shape is `[]` (never `null`) regardless of plan /
 	// pre-PATCH state. prefix.String() is the canonical form
@@ -1235,6 +1258,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		RequestTimeoutS:     a.Manifest.RequestTimeoutS,
 		FunctionConcurrency: a.Manifest.FunctionConcurrency,
 		FunctionCallables:   a.Manifest.FunctionCallables,
+		FunctionImage:       a.Manifest.FunctionImage,
 		FunctionInputSchema: a.Manifest.FunctionInputSchema,
 		// Issue #559: platform-advertised per-VM concurrency cap
 		// for the customer's plan. Distinct from MaxConcurrency
@@ -1276,6 +1300,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 			BeforeCheckpoint:             a.Manifest.BeforeCheckpoint,
 			Warmup:                       a.Manifest.Warmup,
 			Pause:                        a.Manifest.Pause,
+			IssueCapture:                 a.Manifest.IssueCapture,
 			Profiling:                    a.Manifest.Profiling,
 			Tracing:                      a.Manifest.Tracing,
 			StartupDeadlineS:             a.Manifest.StartupDeadlineS,
@@ -1294,6 +1319,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 			VersionAffinityCookie:        a.Manifest.VersionAffinityCookie,
 			VersionAffinityManagedCookie: a.Manifest.VersionAffinityManagedCookie,
 			RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
+			OldTabProtection:             a.Manifest.OldTabProtection,
 			ReleasePolicy:                a.Manifest.ReleasePolicy,
 			ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		},
@@ -1304,8 +1330,13 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		PreviewServiceCallsPolicy: a.Manifest.EffectivePreviewServiceCallsPolicy(),
 		AllowedServiceCallers:     allowedCallers,
 		AllowedServiceCallScopes:  allowedCallScopes,
-		EgressAllowlist:           ea,
-		EgressPorts:               append([]int{}, a.EgressPorts...),
+		SandboxCallerEnvironments: sandboxCallersView(a.Manifest.SandboxCallerEnvironments),
+
+		TenantSandboxCallerEnvironments: sandboxCallersView(a.Manifest.TenantSandboxCallerEnvironments),
+		SandboxTargetEnvironments:       sandboxCallersView(a.Manifest.SandboxTargetEnvironments),
+
+		EgressAllowlist: ea,
+		EgressPorts:     append([]int{}, a.EgressPorts...),
 		// Issue #169 / #172: per-app reactive scale-up trigger
 		// targets. 0 = "disabled" (no autoscale rule). Reactive
 		// scale-up runs in pkg/sched/scaleup; the trigger reads
@@ -1324,6 +1355,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		VersionAffinityCookie:        a.Manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: a.Manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             a.Manifest.OldTabProtection,
 		ReleasePolicy:                api.EffectiveReleasePolicy(a.Manifest.ReleasePolicy),
 		ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		// ADR-093: per-route observability opt-in (DB round-trip).
@@ -1504,6 +1536,7 @@ func appEffectiveLimits(a state.App, plan api.Plan) api.AppEffectiveLimits {
 		ResponseWriteTimeoutS: int64(plan.ResponseWriteTimeout().Seconds()),
 		RequestBodyMaxBytes:   plan.MaxRequestBodyBytes(),
 		IdleTimeoutS:          limits.EffectiveIdleTimeoutS(string(a.Type), a.IdleTimeoutS),
+		IssueCapture:          a.Manifest.IssueCapture,
 		Pause:                 api.EffectivePause(a.Manifest.Pause, a.Type == state.AppTypeFunction),
 	}
 }
@@ -1601,6 +1634,7 @@ func statePolicyToDTO(p *state.ScalingPolicy) *api.ScalingPolicy {
 		WakeMaxQueueDepth:       p.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: p.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  p.PerInstanceConcurrency,
+		SpareInstances:          p.SpareInstances,
 	}
 	if p.Target != nil {
 		out.Target = &api.ScalingTarget{

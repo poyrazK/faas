@@ -273,6 +273,7 @@ const (
 	ExecutionProfileStandard     = api.ExecutionProfileStandard
 	ExecutionProfilePythonDataV1 = api.ExecutionProfilePythonDataV1
 	ExecutionNetworkNone         = api.ExecutionNetworkNone
+	ExecutionNetworkAllowlist    = api.ExecutionNetworkAllowlist
 
 	ExecutionStatusQueued      = api.ExecutionStatusQueued
 	ExecutionStatusRestoring   = api.ExecutionStatusRestoring

@@ -22,6 +22,11 @@
 //
 // Methods the fake defines go to the fake (see dispatch.go); all others go to
 // the store in its MemStore, PgStore or Store field, read once when wrapping.
+//
+// A fake may also define methods the store lacks. Code that looks for them with
+// optional.As finds the fake behind the wrapper; a plain type assertion does
+// not. The fake must then implement the whole optional interface, forwarding to
+// the store any method it does not change.
 package statetest
 
 import (
@@ -71,6 +76,12 @@ func NewStore(over any) *Store {
 func (s *Mem) Override() any   { return s.over }
 func (s *Pg) Override() any    { return s.over }
 func (s *Store) Override() any { return s.over }
+
+// OptionalStore returns the fake to optional.As, for the capabilities the fake
+// has and the wrapped store lacks.
+func (s *Mem) OptionalStore() any   { return s.over }
+func (s *Pg) OptionalStore() any    { return s.over }
+func (s *Store) OptionalStore() any { return s.over }
 
 // field reads over's named store field. over is a struct or a pointer to one.
 func field[T any](over any, name string) T {

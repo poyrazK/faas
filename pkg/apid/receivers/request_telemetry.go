@@ -116,9 +116,11 @@ type requestTelemetryReceiver struct {
 	ops     *wire.OpsMetrics
 	limiter *telemetryRateLimiter
 	// plans resolves the plan of a row's app from its resource owner.
-	plans   *telemetryPlans
-	enabled bool
-	gate    IngestGate
+	plans *telemetryPlans
+	// customerStages admits rows of a customer stage on plans that keep none.
+	customerStages *customerStages
+	enabled        bool
+	gate           IngestGate
 	// rollups, when set, counts every row a plan keeps into the analytics
 	// rollups before the ingest cap (ADR-20261103113952).
 	rollups *RequestAnalyticsRollups
@@ -147,7 +149,8 @@ func NewRequestTelemetryReceiver(store RequestTelemetryStore, ops *wire.OpsMetri
 	if limiter == nil {
 		limiter = peraccount.NewLimiter()
 	}
-	return &requestTelemetryReceiver{store: store, ops: ops, limiter: limiter, plans: newTelemetryPlans(store, limiter), enabled: enabled}
+	return &requestTelemetryReceiver{store: store, ops: ops, limiter: limiter, plans: newTelemetryPlans(store, limiter),
+		customerStages: newCustomerStages(), enabled: enabled}
 }
 
 // RecordConsumerUsage acknowledges only after the idempotent event and both
@@ -611,7 +614,17 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		return out, nil
 	}
 	limits := plan.Limits
+	// A customer stage is judged on its rows, so they are kept while it runs
+	// even where the plan keeps none (ADR-20261224150000).
+	stageOnly := false
 	if !limits.DebugTelemetryEnabled {
+		if stageOnly, err = r.customerStages.active(ctx, r.store, appID); err != nil {
+			r.observe(rtOutcomeDBError)
+			out.Outcome = rtOutcomeDBError
+			return out, nil
+		}
+	}
+	if !limits.DebugTelemetryEnabled && !stageOnly {
 		// The plan keeps no request telemetry. Usage is already durable
 		// above, so the row is done; rate_limited here made every gateway
 		// retry Free-plan rows with backoff and count them as lost.
@@ -624,7 +637,7 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 	// Every row the plan keeps counts toward analytics, including the rows
 	// the debugger's ingest cap below turns away (ADR-20261103113952),
 	// unless its gateway counted it into its own rollups (amendment 5).
-	if !req.GetAnalyticsCounted() {
+	if !req.GetAnalyticsCounted() && !stageOnly {
 		if err := r.addRollup(ctx, req, accountID, appID, deploymentID, eventID, count, consumerID); err != nil {
 			if errors.Is(err, state.ErrNotFound) {
 				// The app was purged after the gateway served this row; no
@@ -650,7 +663,11 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 	// ---- 4. Per-account token bucket check ----
 	// Each row is charged to its app as well, so one busy app cannot use
 	// up its siblings' rows (ADR-20261026143210 amendment 1).
-	taken, retryAfter := r.limiter.TakeForApp(plan.Subject, appID, limits.DebugTelemetryRequestsPerMinute)
+	limiter, subject, rowsPerMinute := r.limiter, plan.Subject, limits.DebugTelemetryRequestsPerMinute
+	if stageOnly {
+		limiter, subject, rowsPerMinute = r.customerStages.limiter, appID, api.CanaryAudienceTelemetryRowsPerMinute
+	}
+	taken, retryAfter := limiter.TakeForApp(subject, appID, rowsPerMinute)
 	if !taken {
 		out.Outcome = rtOutcomeRateLimited
 		out.RetryAfterMs = retryAfter

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestCheckedRollbackControlAPI(t *testing.T) {
@@ -115,7 +116,7 @@ func TestCheckedRollbackCancellationUsesRestorationLease(t *testing.T) {
 	// and its failed attempt leaves the split cooling down.
 	due, attempts, finishes := false, 0, 0
 	claim := state.CheckedRollbackRestorationClaim{Operation: op, LeaseUntil: time.Now().Add(time.Minute)}
-	e.s.store = &leasedRollbackCancellationStore{
+	e.s.store = statetest.NewMem(&leasedRollbackCancellationStore{
 		op: op,
 		leasedStagedRollbackStore: &leasedStagedRollbackStore{
 			pagedStagedRollbackStore: &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
@@ -145,7 +146,7 @@ func TestCheckedRollbackCancellationUsesRestorationLease(t *testing.T) {
 				}
 			},
 		},
-	}
+	})
 	cancel := func() {
 		t.Helper()
 		result := e.do(t, http.MethodPost, "/v1/apps/"+app.Slug+"/rollbacks/"+op.ID+"/cancel", nil, nil)

@@ -249,6 +249,29 @@ func TestRunAgentBindsTheRelay(t *testing.T) {
 	}
 }
 
+// adr: 20261223120000 §6 — image_key names an image Gregale built, nothing else.
+func TestRunAgentBootsItsImage(t *testing.T) {
+	const built = "apps/sbt-0123456789ab/11111111-1111-4111-8111-111111111111.ext4"
+	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
+	cli := newAgentRunServer(t, fake, true)
+	for key, want := range map[string]codes.Code{built: codes.OK, "layer/app.ext4": codes.InvalidArgument} {
+		stream, err := cli.RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := agentRunStart(t, "codex")
+		req.GetStart().ImageKey = key
+		_ = stream.Send(req)
+		_ = stream.CloseSend()
+		if _, err := collect(t, stream); status.Code(err) != want {
+			t.Errorf("%s: %v, want %v", key, err, want)
+		}
+	}
+	if len(fake.woke) != 1 || fake.woke[0].ImageKey != built {
+		t.Fatalf("wake %+v", fake.woke)
+	}
+}
+
 func TestRunAgentAttachesTheInputDrive(t *testing.T) {
 	start := func(key string, checkout bool) *vmmdpb.RunAgentRequest {
 		req := agentRunStart(t, "codex")

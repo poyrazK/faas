@@ -28,9 +28,12 @@ class HostedAgentApproval:
     state: HostedAgentApprovalState
     created_at: datetime.datetime
     expires_at: datetime.datetime
+    arguments_incomplete: bool | Unset = UNSET
+    """True when the call sends more than arguments_summary shows. Absent otherwise."""
     reason: HostedAgentApprovalReason | Unset = UNSET
-    """Why the request waits: the agent version asks for approval (policy), or the run has read outside content
-    (taint)."""
+    """What holds the call: the tool's mode (policy), outside content (taint), a rule or a limit."""
+    detail: str | Unset = UNSET
+    """What the rule or limit says. Also names a limit the call passes while it waits for another reason."""
     note: str | Unset = UNSET
     decided_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -52,9 +55,13 @@ class HostedAgentApproval:
 
         expires_at = self.expires_at.isoformat()
 
+        arguments_incomplete = self.arguments_incomplete
+
         reason: str | Unset = UNSET
         if not isinstance(self.reason, Unset):
             reason = self.reason
+
+        detail = self.detail
 
         note = self.note
 
@@ -76,8 +83,12 @@ class HostedAgentApproval:
                 "expires_at": expires_at,
             }
         )
+        if arguments_incomplete is not UNSET:
+            field_dict["arguments_incomplete"] = arguments_incomplete
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if detail is not UNSET:
+            field_dict["detail"] = detail
         if note is not UNSET:
             field_dict["note"] = note
         if decided_at is not UNSET:
@@ -104,12 +115,16 @@ class HostedAgentApproval:
 
         expires_at = datetime.datetime.fromisoformat(d.pop("expires_at"))
 
+        arguments_incomplete = d.pop("arguments_incomplete", UNSET)
+
         _reason = d.pop("reason", UNSET)
         reason: HostedAgentApprovalReason | Unset
         if isinstance(_reason, Unset):
             reason = UNSET
         else:
             reason = check_hosted_agent_approval_reason(_reason)
+
+        detail = d.pop("detail", UNSET)
 
         note = d.pop("note", UNSET)
 
@@ -129,7 +144,9 @@ class HostedAgentApproval:
             state=state,
             created_at=created_at,
             expires_at=expires_at,
+            arguments_incomplete=arguments_incomplete,
             reason=reason,
+            detail=detail,
             note=note,
             decided_at=decided_at,
         )

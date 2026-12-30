@@ -40,7 +40,7 @@ func cmdAIContentPolicy(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	current, err := findOutboundIntegration(client, fs.Arg(0))
+	current, err := findOutboundIntegration(context.Background(), client, fs.Arg(0))
 	if err != nil {
 		return printErr("Could not read integration", err)
 	}

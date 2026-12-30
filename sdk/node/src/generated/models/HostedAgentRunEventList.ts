@@ -17,6 +17,10 @@ export type HostedAgentRunEventList = {
    */
   dropped: number;
   /**
+   * Events kept without their content because a content limit was reached.
+   */
+  content_dropped?: number;
+  /**
    * The run has ended and this page reaches the end of its timeline.
    */
   finished: boolean;

@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apphealth"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // An absent selector retains existing account-wide CLI/dashboard behavior.
@@ -67,7 +68,7 @@ func (s *server) scopedRoutes(ctx context.Context, acct state.Account, app state
 	end := time.Now().UTC()
 	start := end.Add(-api.AppHealthMetricsWindow)
 	out := api.AppRoutesResponse{AppID: app.ID, Slug: app.Slug, Scope: scope, ProjectID: env.ProjectID, EnvironmentID: env.ID, Routes: []string{}, Source: api.AppRoutesSourceUnavailable, Coverage: "deployment_attributed_history", WindowStart: &start, WindowEnd: &end}
-	store, ok := s.store.(state.ScopedRouteStore)
+	store, ok := optional.As[state.ScopedRouteStore](s.store)
 	if !ok || !acct.Plan.DebugTelemetryEnabled() {
 		return out
 	}

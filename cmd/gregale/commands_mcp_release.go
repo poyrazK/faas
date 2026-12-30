@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,18 @@ type mcpReleaseRole struct {
 	Authorization *mcpReleaseAuthorization `json:"authorization,omitempty"`
 	contract      mcphosting.Contract
 	token         string
+	// gatewayDecides: the gateway refuses bad tokens for this server, not the
+	// server itself, so exact-instance probes cannot check rejections.
+	gatewayDecides bool
+}
+
+// mcpGatewayDecidedRoles marks a copy of roles as decided by the gateway.
+func mcpGatewayDecidedRoles(roles []mcpReleaseRole) []mcpReleaseRole {
+	marked := slices.Clone(roles)
+	for i := range marked {
+		marked[i].gatewayDecides = true
+	}
+	return marked
 }
 
 type mcpCatalogPinReceipt struct {
@@ -360,7 +373,7 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 	if err != nil {
 		return printErr("MCP endpoint", err)
 	}
-	if cfg.Auth.Mode == "external-oauth" {
+	if cfg.Auth.Mode != "open" {
 		probe.ExpectedAuth = &cfg.Auth
 	}
 	report := mcpReleaseDoctor(ctx, probe, cfg.Legacy)
@@ -368,6 +381,9 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 	protocolRoles := roles
 	if len(protocolRoles) == 0 {
 		protocolRoles = []mcpReleaseRole{{Name: "default", token: token}}
+	}
+	if cfg.Auth.GatewayOnly() {
+		protocolRoles = mcpGatewayDecidedRoles(protocolRoles)
 	}
 	protocolQualification := qualifyMCPProtocolDeployment(ctx, c, slug, id, candidate, cfg.Endpoint, protocolRoles, 2*time.Second)
 	catalogIntegrity := map[string]any{"deployment_id": id, "health": catalogHealth}
@@ -377,7 +393,7 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 		catalogIntegrity["pin"] = pin[0]
 		pinErr = validateMCPDeploymentCatalogFleetPin(pin[0], catalogHealth)
 		if pin[0].requireReviewedTools {
-			pinErr = errors.Join(pinErr, validateMCPReviewedToolCatalog(cfg, report))
+			pinErr = errors.Join(pinErr, validateMCPReviewedServerTools(ctx, c, slug, cfg, report))
 		}
 	}
 	receipt := map[string]any{

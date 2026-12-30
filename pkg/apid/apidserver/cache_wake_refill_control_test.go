@@ -13,10 +13,11 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type wakeRefillControlTestStore struct {
-	*state.MemStore // teststorecheck:allow implements cacheDeployPlanStore, which the store wrapper would hide
+	MemStore *state.MemStore
 	cacheDeployPlanStore
 	appID string
 	plan  api.CacheDeployPlan
@@ -60,7 +61,7 @@ func TestCacheWakeRefillPauseHandlerReturnsControlWithoutChangingPlan(t *testing
 		MemStore: memory, appID: app.ID,
 		plan: api.CacheDeployPlan{Enabled: true, RefillAfterWake: true, Version: "saved-version", RuleIDs: []string{wakeRefillTestRule, "second"}},
 	}
-	s := newServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "apps.example.com", nil)
+	s := newServer(statetest.NewMem(store), slog.New(slog.NewTextHandler(io.Discard, nil)), "apps.example.com", nil)
 	for _, tc := range []struct {
 		name, body string
 		status     int

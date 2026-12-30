@@ -27,8 +27,8 @@ function fakePool(respond) {
   }
 }
 
-async function serve(t, pool, { authenticate = async () => ({ sub: member, session_id: 'session' }), origins = ['https://app.example.test'], invitations, storage, workflows, teamEnabled = false, deleteAccount = null, orgClaims = false, sessions = null } = {}) {
-  const server = createServer({ upstreamPort: 1, authz: createAuthzHandler({ pool, authenticate, origins, invitations, storage, workflows, teamEnabled, deleteAccount, orgClaims, sessions }) })
+async function serve(t, pool, { authenticate = async () => ({ sub: member, session_id: 'session' }), origins = ['https://app.example.test'], invitations, storage, workflows, teamEnabled = false, deleteAccount = null, orgClaims = false, sessions = null, oauthOrgResources = [] } = {}) {
+  const server = createServer({ upstreamPort: 1, authz: createAuthzHandler({ pool, authenticate, origins, invitations, storage, workflows, teamEnabled, deleteAccount, orgClaims, sessions, oauthOrgResources }) })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
@@ -365,4 +365,21 @@ test('with one session per user, lists only the most recently active session and
   const pool = fakePool(sql => sql.includes('list_sessions') ? { rows: [newest, older, { ...oldest, current: true }] } : { rows: [] })
   const call = await serve(t, pool, { sessions: single })
   assert.deepEqual((await call('GET', '/sessions')).body.sessions.map(s => s.id), ['n', 'x'])
+})
+
+test('a client token lists organizations only for a resource the owner named', async t => {
+  const resource = 'https://shop.example.com/mcp'
+  const pool = fakePool(sql => sql.includes('list_organizations') ? { rows: [{ id: org, slug: 'acme', name: 'Acme', role: 'member' }] } : { rows: [] })
+  const as = aud => ({ authenticate: async () => ({ sub: member, session_id: 'session', client_id: 'c1', aud }), oauthOrgResources: [resource] })
+  const allowed = await (await serve(t, pool, as(resource)))('GET', '/orgs')
+  assert.equal(allowed.status, 200)
+  assert.equal(allowed.body.organizations[0].id, org)
+  for (const aud of ['oauth-client', 'https://other.example.com/mcp', [resource, 'oauth-client'], undefined]) {
+    assert.equal((await (await serve(t, pool, as(aud)))('GET', '/orgs')).body.code, 'oauth_client_token', JSON.stringify(aud))
+  }
+  // Creating an organization, and every other route, stays closed.
+  assert.equal((await (await serve(t, pool, as(resource)))('POST', '/orgs', { body: { slug: 'x', name: 'X' } })).body.code, 'oauth_client_token')
+  assert.equal((await (await serve(t, pool, as(resource)))('GET', `/orgs/${org}/members`)).body.code, 'oauth_client_token')
+  // Without the setting no client token lists organizations.
+  assert.equal((await (await serve(t, pool, { authenticate: as(resource).authenticate }))('GET', '/orgs')).body.code, 'oauth_client_token')
 })
