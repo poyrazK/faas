@@ -20,25 +20,24 @@ const (
 	sandboxNetworkPolicyGetUsage  = "usage: gregale sandbox network policy get <name>"
 	sandboxNetworkPolicySetUsage  = "usage: gregale sandbox network policy set <name> [--allow RULE]... [--deny RULE]... [--report-only]"
 	sandboxNetworkPolicyRmUsage   = "usage: gregale sandbox network policy rm <name>"
-	sandboxNetworkPolicyDoc       = "sandbox-network-policy"
 )
 
 func cmdSandboxNetworkPolicy(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, sandboxNetworkPolicyUsage, sandboxNetworkPolicyDoc)
+		PrintUsage(os.Stderr, sandboxNetworkPolicyUsage, "sandbox-network-policy")
 		return 1
 	}
 	rest := args[1:]
 	switch args[0] {
 	case subList:
 		if len(rest) != 0 {
-			PrintUsage(os.Stderr, sandboxNetworkPolicyListUsage, sandboxNetworkPolicyDoc)
+			PrintUsage(os.Stderr, sandboxNetworkPolicyListUsage, "sandbox-network-policy")
 			return 1
 		}
 		return sandboxNetworkPolicyList()
 	case subGet:
 		if len(rest) != 1 {
-			PrintUsage(os.Stderr, sandboxNetworkPolicyGetUsage, sandboxNetworkPolicyDoc)
+			PrintUsage(os.Stderr, sandboxNetworkPolicyGetUsage, "sandbox-network-policy")
 			return 1
 		}
 		return sandboxNetworkPolicyGet(rest[0])
@@ -46,12 +45,12 @@ func cmdSandboxNetworkPolicy(args []string) int {
 		return sandboxNetworkPolicySet(rest)
 	case subRm:
 		if len(rest) != 1 {
-			PrintUsage(os.Stderr, sandboxNetworkPolicyRmUsage, sandboxNetworkPolicyDoc)
+			PrintUsage(os.Stderr, sandboxNetworkPolicyRmUsage, "sandbox-network-policy")
 			return 1
 		}
 		return sandboxNetworkPolicyRm(rest[0])
 	}
-	PrintUsage(os.Stderr, sandboxNetworkPolicyUsage, sandboxNetworkPolicyDoc)
+	PrintUsage(os.Stderr, sandboxNetworkPolicyUsage, "sandbox-network-policy")
 	return 1
 }
 
@@ -104,7 +103,7 @@ func sandboxNetworkPolicySet(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
-		PrintUsage(os.Stderr, sandboxNetworkPolicySetUsage, sandboxNetworkPolicyDoc)
+		PrintUsage(os.Stderr, sandboxNetworkPolicySetUsage, "sandbox-network-policy")
 		return 1
 	}
 	name := positional[0]
