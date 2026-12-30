@@ -927,6 +927,10 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeMCPProbeSecretMissing,
 		// The settings of an agent written in code (ADR-20261226200000).
 		api.CodeAgentDefinitionInvalid,
+		// Agents in gregale.yaml (#9278).
+		api.CodeAgentImageFailed,
+		api.CodeAgentTestsFailed,
+		api.CodeAgentTestsUnavailable,
 	}
 
 	// Forward direction: every cluster-owned Code must have a
