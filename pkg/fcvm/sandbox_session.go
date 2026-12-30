@@ -36,6 +36,11 @@ type SandboxDialer interface {
 // DialSandbox connects to a running guest's sandbox port. The connection
 // carries one sandboxproto operation; the VM outlives it.
 func (v *JailerVMM) DialSandbox(ctx context.Context, instance string) (net.Conn, error) {
+	return v.dialSandboxWithin(ctx, instance, appTaskDialTimeout)
+}
+
+// dialSandboxWithin is DialSandbox with the time the guest has to accept.
+func (v *JailerVMM) dialSandboxWithin(ctx context.Context, instance string, within time.Duration) (net.Conn, error) {
 	if v == nil || instance == "" {
 		return nil, errors.New("fcvm: dial sandbox: no vmm or instance")
 	}
@@ -46,7 +51,7 @@ func (v *JailerVMM) DialSandbox(ctx context.Context, instance string) (net.Conn,
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: dial sandbox vsock uds %s: %w", sock, err)
 	}
-	if err := completeVsockConnect(ctx, conn, sandboxproto.VsockPort); err != nil {
+	if err := completeVsockConnectWithin(ctx, conn, sandboxproto.VsockPort, within); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("fcvm: sandbox connect: %w", err)
 	}

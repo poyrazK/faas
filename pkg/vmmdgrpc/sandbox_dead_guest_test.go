@@ -158,3 +158,65 @@ func TestSandboxSilentGuestLogsHostEvidence(t *testing.T) {
 		t.Fatal("waited for more readings of a session that ended")
 	}
 }
+
+// lateVMM is a deadGuestVMM asked one last time: answers says whether the
+// guest then does, onAsk runs meanwhile.
+type lateVMM struct {
+	deadGuestVMM
+	answers bool
+	onAsk   func(ctx context.Context)
+	asked   int
+}
+
+func (v *lateVMM) SandboxGuestAnswers(ctx context.Context, _, _ string) error {
+	v.asked++
+	if v.onAsk != nil {
+		v.onAsk(ctx)
+	}
+	if v.answers {
+		return nil
+	}
+	return errors.New("no ack")
+}
+
+// A guest that is only overloaded misses the short readings but answers the
+// last check: its VM stays, and its misses start again.
+func TestSandboxLastCheckSparesALiveGuest(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	run := func(v *lateVMM, act *sandboxActivity, readings int) *lateVMM {
+		v.err = errors.New("no ack")
+		s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), sandboxDeadGuestKill: true}
+		st := newSandboxStats(1, 512, time.Second)
+		for i := range readings {
+			s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
+				t0.Add(time.Duration(i)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+		}
+		return v
+	}
+	session := func() *sandboxActivity { return newSandboxActivity("sbx-1", api.PlanPro) }
+	if v := run(&lateVMM{answers: true}, session(), 2*api.SandboxGuestProbeMisses); v.asked != 2 || len(v.killed) != 0 {
+		t.Fatalf("a live guest: asked %d times, ended %v, want 2 and none", v.asked, v.killed)
+	}
+	if v := run(&lateVMM{}, session(), 2*api.SandboxGuestProbeMisses); v.asked != 1 || len(v.killed) != 1 {
+		t.Fatalf("a dead guest: asked %d times, ended %v, want once each", v.asked, v.killed)
+	}
+	frozen := &lateVMM{}
+	frozen.onAsk = func(context.Context) { frozen.freezeOnDial = true }
+	if run(frozen, session(), api.SandboxGuestProbeMisses); frozen.asked != 1 || len(frozen.killed) != 0 {
+		t.Fatalf("a guest frozen meanwhile: asked %d times, ended %v", frozen.asked, frozen.killed)
+	}
+	// The session ending cuts the check short, and its owner ends the VM.
+	act := session()
+	closed := &lateVMM{onAsk: func(ctx context.Context) {
+		act.gone.Store(true)
+		close(act.done)
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the last check outlived the session")
+		}
+	}}
+	if run(closed, act, api.SandboxGuestProbeMisses); len(closed.killed) != 0 {
+		t.Fatal("ended the VM of a session that was ending")
+	}
+}

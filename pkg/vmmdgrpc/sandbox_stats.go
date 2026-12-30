@@ -440,7 +440,8 @@ func (s *Server) logSilentGuestEvidence(vmm sandboxStatsVMM, wake fcvm.SandboxWa
 // the session then stays ready, every call answers "unavailable", and it
 // holds its account's concurrency and its node's memory until its lifetime
 // ends (seen on prod, 2026-12-26). Once the guest is taken for dead vmmd
-// logs it and, with WithSandboxDeadGuestKill, ends the VM process; the rest
+// logs it, asks it one last time with more patience, in case it is only
+// overloaded, and, with WithSandboxDeadGuestKill, ends the VM process; the rest
 // is the path of a VM that exited on its own (SandboxVMEnded): the session
 // fails with vm_lost, and a persistent one with a volume pauses to resume
 // cold.
@@ -455,9 +456,52 @@ func (s *Server) sandboxGuestMissed(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 	s.log.Warn("sandbox: the guest stopped answering", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
 		"misses", misses, "since", since, "ends_vm", kill, "err", cause)
 	s.logSilentGuestEvidence(vmm, wake, act)
+	if s.sandboxGuestAnswersLate(vmm, wake, act) {
+		st.guestAnswered()
+		return
+	}
+	if act.gone.Load() || act.closing.Load() {
+		return
+	}
 	if kill && !killer.KillSandboxVM(wake.Instance) {
 		s.log.Warn("sandbox: the dead guest's VM process was not ended", "instance", wake.Instance, "sandbox_id", wake.SandboxID)
 	}
+}
+
+// sandboxGuestLastCheck asks a guest until it answers or ctx ends.
+// *fcvm.Manager implements it.
+type sandboxGuestLastCheck interface {
+	SandboxGuestAnswers(ctx context.Context, instance, sandboxID string) error
+}
+
+// sandboxGuestAnswersLate is the last check of a guest that stopped
+// answering: up to SandboxGuestLastCheckSec, or until the session ends. One
+// that was frozen meanwhile was not asked, so it counts as answering and its
+// misses start again.
+func (s *Server) sandboxGuestAnswersLate(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity) bool {
+	asker, ok := vmm.(sandboxGuestLastCheck)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), api.SandboxGuestLastCheckSec*time.Second)
+	defer cancel()
+	go func() {
+		select {
+		case <-act.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	begun := time.Now()
+	err := asker.SandboxGuestAnswers(ctx, wake.Instance, wake.SandboxID)
+	if err != nil && sandboxGuestAwake(vmm, wake.Instance) {
+		s.log.Warn("sandbox: the guest is dead", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
+			"asked_ms", time.Since(begun).Milliseconds(), "err", err)
+		return false
+	}
+	s.log.Warn("sandbox: the guest is alive", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
+		"asked_ms", time.Since(begun).Milliseconds(), "answered", err == nil)
+	return true
 }
 
 // sandboxGuestAwake reports whether the guest can answer without being
