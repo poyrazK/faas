@@ -113,7 +113,8 @@ def sync_detailed(
 
     Args:
         id (UUID):
-        body (ChooseHostedAgentRunWinnerRequest):
+        body (ChooseHostedAgentRunWinnerRequest): The candidate to make the winner of a run that
+            fanned out.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -153,7 +154,8 @@ def sync(
 
     Args:
         id (UUID):
-        body (ChooseHostedAgentRunWinnerRequest):
+        body (ChooseHostedAgentRunWinnerRequest): The candidate to make the winner of a run that
+            fanned out.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,7 +190,8 @@ async def asyncio_detailed(
 
     Args:
         id (UUID):
-        body (ChooseHostedAgentRunWinnerRequest):
+        body (ChooseHostedAgentRunWinnerRequest): The candidate to make the winner of a run that
+            fanned out.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -226,7 +229,8 @@ async def asyncio(
 
     Args:
         id (UUID):
-        body (ChooseHostedAgentRunWinnerRequest):
+        body (ChooseHostedAgentRunWinnerRequest): The candidate to make the winner of a run that
+            fanned out.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

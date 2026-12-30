@@ -164023,6 +164023,7 @@ components:
         reason: { type: string }
 
     ChooseHostedAgentRunWinnerRequest:
+      description: The candidate to make the winner of a run that fanned out.
       type: object
       required: [run_id]
       properties:

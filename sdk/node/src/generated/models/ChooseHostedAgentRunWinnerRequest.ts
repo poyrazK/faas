@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The candidate to make the winner of a run that fanned out.
+ */
 export type ChooseHostedAgentRunWinnerRequest = {
   /**
    * The candidate to choose.

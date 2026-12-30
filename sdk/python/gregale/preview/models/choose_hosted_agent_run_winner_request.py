@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ChooseHostedAgentRunWinnerRequest")
 
 @_attrs_define
 class ChooseHostedAgentRunWinnerRequest:
+    """The candidate to make the winner of a run that fanned out."""
+
     run_id: UUID
     """The candidate to choose."""
     deliver: bool | Unset = False
