@@ -119,6 +119,7 @@ func TestWithAgentEdge(t *testing.T) {
 		"node gateway":       {true, &fcvm.AgentDedicatedEgress{}, edges, true},
 		"no proxy":           {false, &fcvm.AgentDedicatedEgress{}, edges, false},
 		"gateway elsewhere":  {true, nil, edges, false},
+		"private entry":      {true, &fcvm.AgentDedicatedEgress{}, []netip.Addr{netip.MustParseAddr("172.31.5.10")}, false},
 		"no entry addresses": {true, &fcvm.AgentDedicatedEgress{}, nil, false},
 	} {
 		cfg := fcvm.AgentEgressConfig{Dedicated: tc.dedicated}
