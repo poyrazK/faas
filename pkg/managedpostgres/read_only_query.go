@@ -207,6 +207,13 @@ func (s *Service) QueryReadOnly(ctx context.Context, database Database, sql stri
 	return s.queryReadOnly(ctx, database, ReadOnlyQueryRequest{SQL: sql, MaxRows: maxRows, MaxBytes: QueryMaxValueBytes})
 }
 
+// QueryReadOnlyArguments is QueryReadOnly with a value for each $n of the
+// statement. PostgreSQL binds them as text of the parameter's type, so no
+// value can change the statement.
+func (s *Service) QueryReadOnlyArguments(ctx context.Context, database Database, sql string, arguments []string, maxRows int) (ReadOnlyQueryResult, error) {
+	return s.queryReadOnly(ctx, database, ReadOnlyQueryRequest{SQL: sql, Arguments: arguments, MaxRows: maxRows, MaxBytes: QueryMaxValueBytes})
+}
+
 func (s *Service) queryReadOnly(ctx context.Context, database Database, req ReadOnlyQueryRequest) (ReadOnlyQueryResult, error) {
 	if err := ValidateQuerySQL(req.SQL); err != nil {
 		return ReadOnlyQueryResult{}, err

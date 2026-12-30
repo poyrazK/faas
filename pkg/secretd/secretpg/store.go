@@ -3,6 +3,7 @@ package secretpg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/secretd/secretpg/sqlc"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -363,6 +365,10 @@ func (s *Store) BuildRunner(ctx context.Context, buildID string) (secretd.BuildR
 	if err != nil {
 		return secretd.BuildRun{}, fmt.Errorf("secretpg: build runner: %w", err)
 	}
+	var options *api.DockerfileBuildOptions
+	if err := json.Unmarshal(row.DockerfileBuild, &options); err != nil {
+		return secretd.BuildRun{}, fmt.Errorf("secretpg: build options: %w", err)
+	}
 	return secretd.BuildRun{
 		AppID:         uuid.UUID(row.AppID.Bytes).String(),
 		Running:       row.Status == "running",
@@ -370,6 +376,7 @@ func (s *Store) BuildRunner(ctx context.Context, buildID string) (secretd.BuildR
 		Node:          row.BuilderNodeName,
 		ScopeRecorded: row.ScopeRecorded,
 		Scope:         row.BuildRegistryScope,
+		Secrets:       options.SecretNames(),
 	}, nil
 }
 

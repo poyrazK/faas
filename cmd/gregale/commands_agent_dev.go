@@ -464,6 +464,9 @@ func printAgentDevResult(client *Client, id string) int {
 		_, _ = fmt.Fprintf(osStdout, "model spend %s, %d model call(s), %d tool call(s)\n",
 			financialMoney(run.Usage.ModelSpendMillicents), run.Usage.ModelCalls, run.Usage.ToolCalls)
 	}
+	if n := len(run.OutcomeChecks); n > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%d outcome check(s) not run: only runs of a released agent are checked\n", n)
+	}
 	if code == 0 {
 		PrintOK(osStdout, "Run succeeded")
 		return 0

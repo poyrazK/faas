@@ -19,6 +19,7 @@ type ApiConsumer struct {
 type App struct {
 	ID        pgtype.UUID
 	ProjectID pgtype.UUID
+	Manifest  []byte
 }
 
 type AppLogDrain struct {
@@ -73,6 +74,7 @@ type Deployment struct {
 	ID                 pgtype.UUID
 	AppID              pgtype.UUID
 	BuildRegistryScope []string
+	InferredProfile    []byte
 	Status             string
 	Scope              string
 }

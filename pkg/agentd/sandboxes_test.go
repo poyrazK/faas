@@ -203,6 +203,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				{Domain: "example.com", AtUnixMs: 1_800_000_002_000}}}}}); err != nil {
 			return err
 		}
+		if start.GetTrafficLog() {
+			now := time.Now()
+			if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Traffic{Traffic: &scheddpb.SandboxRunTraffic{
+				Groups: []*scheddpb.SandboxRunTrafficGroup{{MinuteUnix: now.Unix(), Host: "example.com", Port: 443, Protocol: "tcp",
+					Result: "allowed", Connections: 2, BytesUp: 10, BytesDown: 20}},
+				Refusals: []*scheddpb.SandboxRunTrafficRefusal{{AtUnixMs: now.UnixMilli(), Host: "admin.example.com", Port: 443, Reason: "policy"}}}}}); err != nil {
+				return err
+			}
+		}
 	}
 	if start.GetVolumeGb() > 0 {
 		// vmmd backs a running session's volume up (ADR-20261122132055 §4).
@@ -883,7 +892,7 @@ func TestSandboxEgressPolicyFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: tc.script}}
-			done := holdSandbox(t, newSandboxes(t, store, fake, agentd.SandboxConfig{}))
+			done := holdSandbox(t, newSandboxes(t, store, fake, agentd.SandboxConfig{TrafficLog: true}))
 			if tc.state == agentstore.SandboxReady {
 				waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
 				var log []agentstore.SandboxDomain
@@ -894,6 +903,16 @@ func TestSandboxEgressPolicyFailsClosed(t *testing.T) {
 				if log[0].Domain != "example.com" || log[0].Refused != "" || !log[0].FirstSeen.Equal(time.UnixMilli(1_800_000_000_000)) ||
 					log[1].Domain != "admin.example.com" || log[1].Refused != "policy" {
 					t.Fatalf("domain log %+v", log)
+				}
+				var refused []agentstore.SandboxTrafficRefusal
+				var traffic []agentstore.SandboxTrafficGroup
+				waitFor(t, "the traffic log", func() bool {
+					refused, _ = store.SandboxTrafficRefusals(context.Background(), account, sb.ID, 0, 10)
+					traffic, err = store.SandboxTraffic(context.Background(), account, sb.ID, nil, 10)
+					return err == nil && len(refused) == 1 && len(traffic) == 1
+				})
+				if refused[0].Host != "admin.example.com" || traffic[0].Connections != 2 || traffic[0].BytesDown != 20 {
+					t.Fatalf("traffic %+v, refusals %+v", traffic, refused)
 				}
 				if _, err := store.CloseSandbox(context.Background(), account, sb.ID); err != nil {
 					t.Fatal(err)
@@ -908,8 +927,8 @@ func TestSandboxEgressPolicyFailsClosed(t *testing.T) {
 				}
 			}
 			start := fake.starts[0]
-			if !start.GetWebDomainLog() {
-				t.Fatal("agentd did not ask for the domain log")
+			if !start.GetWebDomainLog() || !start.GetTrafficLog() {
+				t.Fatal("agentd did not ask for the domain and traffic logs")
 			}
 			if !slices.Equal(start.GetEgressAllow(), []string{"example.com"}) || !slices.Equal(start.GetEgressDeny(), []string{"admin.example.com"}) {
 				t.Fatalf("start policy %v / %v", start.GetEgressAllow(), start.GetEgressDeny())
