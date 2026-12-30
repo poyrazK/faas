@@ -85,6 +85,8 @@ func scoreRequest(name string, in api.PutAgentRunScoreRequest) (agentstore.Score
 	switch {
 	case !scoreName.MatchString(name):
 		return out, api.ErrValidation("a score's name is 1-64 lowercase letters, digits, dashes and underscores, starting with a letter or digit")
+	case name == api.AgentRatingScoreName:
+		return out, api.ErrValidation("only a customer of a sold agent gives the score " + api.AgentRatingScoreName + "; use another name")
 	case in.Value == nil || !(*in.Value >= 0 && *in.Value <= 1):
 		return out, api.ErrValidation("value must be a number from 0 to 1")
 	case !validRater(in.Rater):

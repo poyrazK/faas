@@ -70,6 +70,8 @@ type AgentConfig struct {
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed.
+	OutcomeChecks []AgentOutcomeCheckConfig `yaml:"outcome_checks,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
@@ -233,6 +235,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	if _, err := a.ResultSchemaJSON(); err != nil {
+		return err
+	}
+	if err := a.validateOutcomeChecks(plan); err != nil {
 		return err
 	}
 	if _, err = a.AgentTriggers(); err != nil {

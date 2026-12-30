@@ -1,6 +1,6 @@
 package vmmdgrpc
 
-// adr: 171 amendment 15, 20261122132055 §7 — what a stopping vmmd does for
+// adr: 171 amendment 16, 20261122132055 §7 — what a stopping vmmd does for
 // its code runs and sandbox sessions before it stops serving.
 
 import (

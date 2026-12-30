@@ -1,6 +1,6 @@
 # ADR-20261223211542 · Automatic issue capture for Node and Python apps
 
-- **Status:** proposed, built dark behind the platform flag `issue_auto_capture`
+- **Status:** accepted; on in production for Hobby, Pro and Scale since 2026-12-29 (platform flag `issue_auto_capture`)
 - **Date:** 2026-12-23
 - **Builds on:** ADR-20261207194149 (Issues beta), ADR-958 (guest tracing bridge), ADR-687 (preload injection), ADR-20261215205834 (runtime failure issues).
 - **Decision:** guest-init loads a small hook into an app's Node and Python processes. The hook notes the errors that web frameworks hand to their own error paths and reports those that end in a 5xx, or that kill the process, to Gregale Issues. The customer writes no code.
@@ -64,3 +64,11 @@
 - **The OpenTelemetry preloads of ADR-958:** they are opt-in and sampled, load a full SDK, and record only errors that instrumentation chose to attach to a span.
 - **Loading the Gregale SDK:** it needs a token or an identity endpoint call, a background queue inside the customer's process, and network access while the process dies.
 - **Turning it on for existing apps:** a deploy that changes nothing would start adding code to their processes and sending error text.
+
+## Amendment 1 (2026-12-29): let existing apps find it
+
+Existing apps still opt in, but the only ways were `gregale.yaml` and a raw API call, and nothing told an owner that capture exists.
+
+- `GET /v1/apps/{slug}/issues` answers `automatic_capture` with the app's `setting` and `suggested`. It is absent where the account cannot use capture.
+- `suggested` is true when nobody chose a setting and the page has an open HTTP 5xx issue. A chosen `off` is never questioned. The platform does not record an app's language reliably, so clients say that capture works in Node and Python apps instead of promising it.
+- `gregale debug issue capture get|enable|disable` reads and changes the setting. `enable` refuses where capture is not available, because `PATCH /v1/apps/{slug}` stores `auto` there without effect.

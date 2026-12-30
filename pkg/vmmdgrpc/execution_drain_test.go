@@ -1,6 +1,6 @@
 package vmmdgrpc_test
 
-// adr: 171 amendment 15 — a stopping vmmd serves its code runs to their end.
+// adr: 171 amendment 16 — a stopping vmmd serves its code runs to their end.
 
 import (
 	"context"

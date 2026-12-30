@@ -175,6 +175,17 @@
       ]
     },
     {
+      "id": "agent-outcome-checks",
+      "name": "Agent outcome checks",
+      "category": "runtime",
+      "description": "Declare what must be true after an agent's run, and let Gregale check it before the run succeeds or delivers.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225110748-agent-outcome-checks",
+      "acceptance_test": "pkg/state/agents/outcome_checks_test.go::TestVerifiedRunDelivers",
+      "parent": "agents-as-code"
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -2167,11 +2178,15 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/desktop-run-batches",
+        "/v1/desktop-run-schedules",
         "=/v1/desktop-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
-        "sandbox-desktop run"
+        "sandbox-desktop batches",
+        "sandbox-desktop run",
+        "sandbox-desktop schedules"
       ]
     },
     {
@@ -2225,6 +2240,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"

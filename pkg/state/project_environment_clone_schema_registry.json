@@ -409,6 +409,34 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_outcome_checks",
+    "columns": [
+      "account_id",
+      "advisory",
+      "app_id",
+      "attempts",
+      "code",
+      "created_at",
+      "deadline_at",
+      "finished_at",
+      "give_up_at",
+      "id",
+      "kind",
+      "lease_expires_at",
+      "lease_token",
+      "message",
+      "name",
+      "next_attempt_at",
+      "ordinal",
+      "params",
+      "run_id",
+      "state",
+      "target",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_schedule_health",
     "columns": [
       "account_id",
@@ -563,6 +591,17 @@
       "updated_at"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "agent_plan_mandates",
+    "columns": [
+      "created_at",
+      "created_by",
+      "expires_at",
+      "key_id",
+      "max_plan"
+    ],
+    "kind": "account_identity"
   },
   {
     "table": "agent_key_budgets",
@@ -21337,6 +21376,7 @@
       "id",
       "key_account_id",
       "key_id",
+      "kind",
       "next_at",
       "request",
       "schedule"
@@ -21351,6 +21391,7 @@
       "cron",
       "key_account_id",
       "key_id",
+      "kind",
       "last_error",
       "name",
       "next_at",
@@ -21733,6 +21774,7 @@
     "table": "sandbox_job_pull_request_triggers",
     "columns": [
       "account_id",
+      "allow_secrets",
       "base_branches",
       "changes",
       "created_at",
@@ -26475,6 +26517,7 @@
       "memory",
       "model_integrations",
       "offer",
+      "outcome_checks",
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
@@ -26519,6 +26562,7 @@
       "lease_token",
       "node_id",
       "offer_revision",
+      "outcome_checks_skip",
       "outcome_code",
       "outcome_message",
       "prompt",
@@ -26724,6 +26768,7 @@
     "columns": [
       "account_id",
       "auth_app",
+      "show_ratings",
       "signup_plan_id",
       "signups_per_day",
       "slug",
@@ -27673,6 +27718,7 @@
       "help_reason",
       "id",
       "idempotency_key",
+      "input_files",
       "input_tokens",
       "integration_id",
       "max_steps",

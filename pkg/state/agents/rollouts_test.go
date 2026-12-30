@@ -51,13 +51,15 @@ type rollout struct {
 	s      *agents.Store
 	live   string
 	lastID string
+	// checks are the outcome checks every version declares.
+	checks []api.AgentOutcomeCheck
 }
 
 // release puts a version of the agent live; settings are its rollout.
 func (r *rollout) release(prompt string, settings *api.AgentRolloutSettings) int {
 	r.t.Helper()
 	d := declared(prompt)
-	d[0].Spec.Rollout = settings
+	d[0].Spec.Rollout, d[0].Spec.OutcomeChecks = settings, r.checks
 	pins, err := r.s.ResolveDeployment(context.Background(), agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10)
 	if err != nil {
 		r.t.Fatal(err)

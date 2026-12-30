@@ -207,7 +207,7 @@ func TestBuildOrReuseAppLayerRepublishesARecordedLayer(t *testing.T) {
 	key := strings.Repeat("c", 64)
 	deploy := func(app state.App, dep string) rootfs.BuildResult {
 		t.Helper()
-		res, err := h.buildOrReuseAppLayer(ctx, key, app, state.Deployment{ID: dep}, rootfs.BuildInput{Storage: be, StorageKey: "apps/a/" + dep + ".ext4"}, nil)
+		res, err := h.buildOrReuseAppLayer(ctx, layerKeys{reuse: key}, app, state.Deployment{ID: dep}, rootfs.BuildInput{Storage: be, StorageKey: "apps/a/" + dep + ".ext4"}, nil)
 		if err != nil {
 			t.Fatalf("deploy %s: %v", dep, err)
 		}
@@ -254,7 +254,7 @@ func TestBuildOrReuseAppLayerRepublishesARecordedLayer(t *testing.T) {
 
 	// With reuse off, nothing is looked up or recorded.
 	h.WithLayerReuse("")
-	if _, err := h.buildOrReuseAppLayer(ctx, "", app, state.Deployment{ID: "dep-5"}, rootfs.BuildInput{Storage: be, StorageKey: "apps/a/dep-5.ext4"}, nil); err != nil {
+	if _, err := h.buildOrReuseAppLayer(ctx, layerKeys{}, app, state.Deployment{ID: "dep-5"}, rootfs.BuildInput{Storage: be, StorageKey: "apps/a/dep-5.ext4"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(builder.calls) != 4 {

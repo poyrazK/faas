@@ -2826,7 +2826,7 @@ heartbeat:
 	// and end the others while vmmd still serves their streams. With
 	// adopt_sandbox_sessions, adoptable ones are handed off first (below).
 	// Code runs end first: no successor adopts them, and a guest's lookups
-	// need this vmmd (ADR-171 amendment 15). The planned-restart notice goes
+	// need this vmmd (ADR-171 amendment 16). The planned-restart notice goes
 	// out before all of it and is kept up until the stop, so wakes meanwhile
 	// are retried.
 	var announce func()

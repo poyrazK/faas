@@ -1,6 +1,6 @@
 package vmmdgrpc_test
 
-// adr: 171 amendment 15 — the order in which a stopping vmmd lets go of its
+// adr: 171 amendment 16 — the order in which a stopping vmmd lets go of its
 // code runs and its sandbox sessions.
 
 import (

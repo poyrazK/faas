@@ -267,7 +267,7 @@ func (v *executionAcrossRestart) RestoreExecution(_ context.Context, req Executi
 	return &ExecutionRestoreOutcome{Instance: req.ID}, nil
 }
 
-// adr: 171 amendment 15 — a run claimed just before the notice starts on the
+// adr: 171 amendment 16 — a run claimed just before the notice starts on the
 // successor.
 func TestExecutionRestoreRetriesThroughARestartNotice(t *testing.T) {
 	store, node, notices := noticeFixture(t)
@@ -289,7 +289,7 @@ func TestExecutionRestoreRetriesThroughARestartNotice(t *testing.T) {
 	}
 }
 
-// adr: 171 amendment 15 — a node whose vmmd is stopping leaves queued runs to
+// adr: 171 amendment 16 — a node whose vmmd is stopping leaves queued runs to
 // another node; the only node there is keeps claiming, as a run's deadline
 // passes in the queue too.
 func TestExecutionClaimsPauseUnderARestartNotice(t *testing.T) {

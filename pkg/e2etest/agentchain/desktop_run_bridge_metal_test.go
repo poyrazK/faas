@@ -28,7 +28,9 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/desktoprun"
+	"github.com/onebox-faas/faas/pkg/sandboxrunfiles"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/workspacearchive"
 )
 
 // addDesktopRunRoutes adds the run eval's routes to the bridge.
@@ -569,12 +571,21 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 
 // runOneCallDesktopRun opens a desktop and its run in one call (amendment
 // 7). The first turn asks for the screen as soon as the session is ready,
-// as a model does. The run leaves a file it wrote in a terminal and one its
+// as a model does. Its desktop starts with a file (amendment 9). The run leaves
+// that one, a file it wrote in a terminal and one its
 // browser downloaded (amendment 8), the session closes with the run, and
-// both files can still be read.
+// the files can still be read.
 func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 	t.Helper()
+	// Amendment 9: a file the desktop starts with, in /workspace.
+	const orders = "id\n41\n"
+	snap, err := sandboxrunfiles.Upload(ctx, api.NewClient(d.h.APIDURL, d.token), []workspacearchive.File{{Name: "in/orders.csv", Size: int64(len(orders)),
+		Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(orders)), nil }}})
+	if err != nil {
+		t.Fatalf("upload the run's file: %v", err)
+	}
 	raw, err := d.http(ctx, http.MethodPost, "/v1/desktop-runs", map[string]any{"goal": "write a file", "model": "scripted",
+		"snapshot_id": snap.ID, "files": []string{"in/orders.csv"},
 		"integration_id": makeOneCallIntegration(t, ctx, d, "one-call-desktop"), "resolution": "1280x800", "network": map[string]any{"mode": "none"}},
 		http.StatusAccepted)
 	var run api.SandboxDesktopRun
@@ -597,7 +608,7 @@ func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 		case 1:
 			return []scriptedCall{call("key", map[string]string{"text": "ctrl+alt+t"}), call("wait", map[string]any{"duration": 4}), look}
 		case 2:
-			return append(append(line("mkdir -p /workspace/outputs/q4 /tmp/site && echo typed > '/workspace/outputs/q4/report 1.txt' && ln -s /etc/passwd /workspace/outputs/link"),
+			return append(append(line("mkdir -p /workspace/outputs/q4 /tmp/site && echo typed > '/workspace/outputs/q4/report 1.txt' && cp /workspace/in/orders.csv /workspace/outputs/ && ln -s /etc/passwd /workspace/outputs/link"),
 				line("cd /tmp/site && echo downloaded > dl.bin && python3 -m http.server 8099 &")...), look)
 		case 3:
 			// The model would start the browser from the desktop; the test does.
@@ -628,7 +639,7 @@ func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 	if closed := waitSandboxClosed(t, ctx, d, run.SandboxID); closed != "run_ended" {
 		t.Errorf("the desktop closed as %q, want run_ended", closed)
 	}
-	checkDesktopRunFiles(t, ctx, d, run, map[string]string{"dl.bin": "downloaded\n", "q4/report 1.txt": "typed\n"})
+	checkDesktopRunFiles(t, ctx, d, run, map[string]string{"dl.bin": "downloaded\n", "q4/report 1.txt": "typed\n", "orders.csv": orders})
 	t.Logf("one-call desktop run: %.1f s with the desktop's start, act per turn %.2v s", res.AgentS, res.ActS)
 }
 

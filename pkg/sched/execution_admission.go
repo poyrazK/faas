@@ -39,7 +39,7 @@ type activeNodeLister interface {
 
 // WithRestartNotices stops claims while nodeID's vmmd restarts under a notice
 // and another node can take the queued runs: the stopping vmmd finishes the
-// ones it has (ADR-171 amendment 15).
+// ones it has (ADR-171 amendment 16).
 func (c *ExecutionCoordinator) WithRestartNotices(notices *RestartNotices, nodeID string, nodes activeNodeLister) *ExecutionCoordinator {
 	if c != nil {
 		c.restartNotices, c.restartNodeID, c.restartNodes = notices, nodeID, nodes
@@ -115,6 +115,31 @@ func (c *ExecutionCoordinator) admitExecution(ctx context.Context, request Execu
 			c.log.Warn("schedd: execution waits for node capacity", "execution_id", request.ID, "memory_mb", request.MemSizeMiB)
 		}
 		if !waitExecutionInterval(ctx, executionCapacityRetryInterval) {
+			return nil, errors.Join(err, ctx.Err())
+		}
+	}
+}
+
+// executionDiskRetryInterval spaces the restore attempts of a Run whose node
+// is short of disk.
+const executionDiskRetryInterval = 2 * time.Second
+
+// restoreExecution starts the Run's VM. A node below its free-disk floor
+// refuses before anything runs, so the Run waits for room until ctx ends, as
+// it does for memory (ADR-171 amendment 15).
+func (c *ExecutionCoordinator) restoreExecution(ctx context.Context, request ExecutionRestoreRequest) (ExecutionSession, error) {
+	waiting := false
+	for {
+		session, err := c.backend.Restore(ctx, request)
+		var problem *api.Problem
+		if err == nil || !errors.As(err, &problem) || problem.Code != api.CodeCapacity {
+			return session, err
+		}
+		if !waiting {
+			waiting = true
+			c.log.Warn("schedd: execution waits for node disk", "execution_id", request.ID, "disk_mb", request.Limits.EphemeralDiskMB)
+		}
+		if !waitExecutionInterval(ctx, executionDiskRetryInterval) {
 			return nil, errors.Join(err, ctx.Err())
 		}
 	}

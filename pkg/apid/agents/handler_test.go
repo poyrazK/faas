@@ -41,6 +41,7 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	checks []api.AgentRunOutcomeCheck
 	// steps are the run's checkpoints; countedAfter is the run and step whose
 	// later tool calls were counted.
 	steps        agentstore.RunSteps
