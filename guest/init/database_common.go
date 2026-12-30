@@ -363,14 +363,14 @@ func lookupPasswdUser(passwd []byte, name string) (uid, gid int, ok bool) {
 		if len(fields) < 4 || fields[0] != name {
 			continue
 		}
-		// IDs are parsed to 31 bits so they fit the int this returns on every
-		// platform: an unbounded Atoi would wrap a larger value to another
-		// user.
-		u, uErr := strconv.ParseUint(fields[2], 10, 31)
-		g, gErr := strconv.ParseUint(fields[3], 10, 31)
+		// IDs are 32-bit: syscall.Credential takes uint32, and an unbounded
+		// Atoi would wrap a larger value to another user.
+		u, uErr := strconv.ParseUint(fields[2], 10, 32)
+		g, gErr := strconv.ParseUint(fields[3], 10, 32)
 		if uErr != nil || gErr != nil || u == 0 || g == 0 {
 			return 0, 0, false
 		}
+		// codeql[go/incorrect-integer-conversion] false-positive: guest-init is built for 64-bit targets only, where int holds every uint32.
 		return int(u), int(g), true
 	}
 	return 0, 0, false

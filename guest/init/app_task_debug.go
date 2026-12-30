@@ -51,23 +51,22 @@ func decodeAppTaskDebugHelperArgs(args []string) (appTaskDebugIdentity, []string
 	if len(args) < 5 || args[3] != "--" {
 		return appTaskDebugIdentity{}, nil, errors.New("debug helper: malformed arguments")
 	}
-	// IDs are parsed to 31 bits: Setuid, Setgid and Setgroups take int, and a
-	// larger value would wrap on a 32-bit int.
-	uid, err := strconv.ParseUint(args[0], 10, 31)
+	uid, err := strconv.ParseUint(args[0], 10, 32)
 	if err != nil {
 		return appTaskDebugIdentity{}, nil, fmt.Errorf("debug helper uid: %w", err)
 	}
-	gid, err := strconv.ParseUint(args[1], 10, 31)
+	gid, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil {
 		return appTaskDebugIdentity{}, nil, fmt.Errorf("debug helper gid: %w", err)
 	}
 	id := appTaskDebugIdentity{UID: uint32(uid), GID: uint32(gid)}
 	if args[2] != "" {
 		for _, raw := range strings.Split(args[2], ",") {
-			g, err := strconv.ParseUint(raw, 10, 31)
+			g, err := strconv.ParseUint(raw, 10, 32)
 			if err != nil {
 				return appTaskDebugIdentity{}, nil, fmt.Errorf("debug helper group: %w", err)
 			}
+			// codeql[go/incorrect-integer-conversion] false-positive: guest-init is built for 64-bit targets only, where int holds every uint32; an image may run as an ID above 2^31.
 			id.Groups = append(id.Groups, int(g))
 		}
 	}
