@@ -144,6 +144,7 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 		want  []uint32
 	}{
 		"app":            {Lease{}, append(slices.Clone(apps), leaseAddedLater)},
+		"agent run":      {Lease{agentRun: true}, append(slices.Clone(apps), leaseAddedLater, sandboxproto.PrivateHostPort)},
 		"session":        {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}},
 		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort}},
 	} {

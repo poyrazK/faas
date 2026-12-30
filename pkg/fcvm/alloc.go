@@ -120,6 +120,9 @@ type Lease struct {
 	// sandboxDocker selects the Docker Hub cache's guest-initiated channel
 	// (ADR-20261207161113 §6).
 	sandboxDocker bool
+	// agentRun marks a hosted agent run with a relay principal: it opens the
+	// private access channel (ADR-20261230130000 §2).
+	agentRun bool
 	Instance      string     // caller's instance id (e.g. a UUID); names the netns
 	Slot          int        // unique while live; the root of every other field
 	UID           int        // jailer --uid

@@ -5574,6 +5574,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
 		lease.sandboxDocker = req.sandboxDocker && !req.networkless()
 	}
+	lease.agentRun = req.agentRunOnly && req.agentRunRelay != nil
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest

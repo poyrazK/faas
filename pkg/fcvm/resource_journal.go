@@ -83,6 +83,8 @@ func resourceLeaseMatches(a, b Lease) bool {
 	// sandboxCLI is private, absent from JSON and remade when a session is
 	// adopted, so the recorded lease never carries the live one's.
 	b.sandboxCLI = a.sandboxCLI
+	// agentRun is private too; no agent run's VM is adopted.
+	b.agentRun = a.agentRun
 	b.CPUMillicores = a.CPUMillicores
 	return a == b
 }
