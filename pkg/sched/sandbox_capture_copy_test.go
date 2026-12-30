@@ -58,7 +58,7 @@ func TestCopySandboxCapturePicksItsNodes(t *testing.T) {
 	if out != (sched.SandboxCaptureCopied{Copied: 1, Held: 1, Failed: 1}) || !slices.Equal(asked, []string{"agents-2", "agents-3", "agents-4"}) {
 		t.Fatalf("copy = %+v on %v", out, asked)
 	}
-	if _, asked := ask(sched.SandboxCaptureCopy{NodeID: id["agents-1"], MemBytes: (api.SandboxLargeShapeRAMMB + 1) << 20}); !slices.Equal(asked, []string{"agents-3"}) {
+	if _, asked := ask(sched.SandboxCaptureCopy{NodeID: id["agents-1"], MemBytes: int64(api.SandboxLargeShapeRAMMB+1) << 20}); !slices.Equal(asked, []string{"agents-3"}) {
 		t.Fatalf("a large capture went to %v", asked)
 	}
 	// Its node left the pool: the rest are still bounded.
