@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"time"
 
@@ -73,7 +74,7 @@ func Run(ctx context.Context, store Store, in Source) (out state.MigrationCheckR
 	case known == nil:
 		out.Status = status
 	default:
-		analyze(files, &out)
+		analyze(ctx, files, &out)
 	}
 	return out, nil
 }
@@ -107,15 +108,15 @@ func baseline(ctx context.Context, store Store, in Source, out *state.MigrationC
 	return known, "", nil
 }
 
-func analyze(files []File, out *state.MigrationCheckRecord) {
+func analyze(ctx context.Context, files []File, out *state.MigrationCheckRecord) {
 	out.Status = api.MigrationCheckClear
-	var release lockrisk.Release
+	release := lockrisk.Release{Exists: func(table string) bool { return olderNames(files, table) }}
 	for _, file := range files {
 		if !file.New {
 			continue
 		}
 		out.NewMigrations = append(out.NewMigrations, file.Path)
-		if file.Unread {
+		if file.Unread || ctx.Err() != nil { // Out of time: say what was not read.
 			out.Unread = append(out.Unread, file.Path)
 			continue
 		}
@@ -135,6 +136,13 @@ func analyze(files []File, out *state.MigrationCheckRecord) {
 	out.NewMigrations, out.Truncated = limit(out.NewMigrations, out.Truncated)
 	out.Unread, out.Truncated = limit(out.Unread, out.Truncated)
 	out.Risks, out.Truncated = limit(out.Risks, out.Truncated)
+}
+
+// olderNames reports whether a migration the serving release has names table,
+// or could not be read.
+func olderNames(files []File, table string) bool {
+	word := regexp.MustCompile(`(?i)(^|[^\pL\pN_])` + regexp.QuoteMeta(table) + `($|[^\pL\pN_])`)
+	return slices.ContainsFunc(files, func(f File) bool { return f.OldUnread || !f.New && word.MatchString(f.Old) })
 }
 
 func rank(risk api.MigrationRisk) int {

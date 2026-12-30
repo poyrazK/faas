@@ -5,6 +5,7 @@ package migrationcheck
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -26,6 +27,10 @@ type File struct {
 	Hash string // of the whole file, shortened
 	New  bool   // the serving release did not have it
 	SQL  string // the statements a deploy runs; only of a new file
+	// Old is the text of a file the serving release has. It is empty when it
+	// was not kept; then OldUnread is set.
+	Old       string
+	OldUnread bool
 	// Unread files are new and too large, or not text.
 	Unread bool
 }
@@ -66,7 +71,7 @@ func flywayUndo(base string) bool {
 var ErrTooManyFiles = errors.New("too many migration files")
 
 // ReadArchive returns the migrations of a .tar.gz source archive in the order
-// tools run them: by path. They are the app root's, or the whole archive's
+// tools run them: by path, with numbers in numeric order. They are the app root's, or the whole archive's
 // when the root holds none, as in a monorepo with a shared database package.
 // Files whose hash is in known are old; a nil known keeps no text.
 func ReadArchive(ctx context.Context, r io.Reader, root string, known map[string]bool) ([]File, error) {
@@ -77,7 +82,7 @@ func ReadArchive(ctx context.Context, r io.Reader, root string, known map[string
 	defer func() { _ = gz.Close() }()
 	prefix := strings.Trim(path.Clean("/"+root), "/")
 	var own, others []File
-	total := 0
+	var size readSize
 	for archive := tar.NewReader(gz); ; {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -103,7 +108,7 @@ func ReadArchive(ctx context.Context, r io.Reader, root string, known map[string
 		if len(own)+len(others) == api.MigrationCheckMaxFiles {
 			return nil, ErrTooManyFiles
 		}
-		file, err := readFile(archive, name, known, &total)
+		file, err := readFile(archive, name, known, &size)
 		if err != nil {
 			return nil, err
 		}
@@ -116,12 +121,40 @@ func ReadArchive(ctx context.Context, r io.Reader, root string, known map[string
 	if len(own) == 0 {
 		own = others
 	}
-	slices.SortFunc(own, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(own, func(a, b File) int { return comparePaths(a.Path, b.Path) })
 	return own, nil
 }
 
-// readFile hashes one file and keeps a new one's text within the limits.
-func readFile(r io.Reader, name string, known map[string]bool, total *int) (File, error) {
+// comparePaths orders 2_x.sql before 10_x.sql, as migration tools do.
+func comparePaths(a, b string) int {
+	for x, y := a, b; x != "" && y != ""; {
+		m, n := digits(x), digits(y)
+		if m > 0 && n > 0 {
+			p, q := strings.TrimLeft(x[:m], "0"), strings.TrimLeft(y[:n], "0")
+			if c := cmp.Or(cmp.Compare(len(p), len(q)), strings.Compare(p, q)); c != 0 {
+				return c
+			}
+			x, y = x[m:], y[n:]
+			continue
+		}
+		if x[0] != y[0] {
+			return cmp.Compare(x[0], y[0])
+		}
+		x, y = x[1:], y[1:]
+	}
+	return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+}
+
+// digits is how many digits s starts with.
+func digits(s string) int {
+	return len(s) - len(strings.TrimLeft(s, "0123456789"))
+}
+
+// readSize is how much text of new and of old files is kept.
+type readSize struct{ added, old int }
+
+// readFile hashes one file and keeps its text within the limits.
+func readFile(r io.Reader, name string, known map[string]bool, size *readSize) (File, error) {
 	hash := sha256.New()
 	raw, err := io.ReadAll(io.LimitReader(io.TeeReader(r, hash), api.MigrationCheckMaxFileBytes+1))
 	if err == nil {
@@ -131,15 +164,23 @@ func readFile(r io.Reader, name string, known map[string]bool, total *int) (File
 		return File{}, fmt.Errorf("read %s: %w", name, err)
 	}
 	file := File{Path: name, Hash: hex.EncodeToString(hash.Sum(nil)[:16])}
-	if known == nil || known[file.Hash] {
+	if known == nil {
 		return file, nil
 	}
-	file.New = true
+	file.New = !known[file.Hash]
+	total := &size.added
+	if !file.New {
+		total = &size.old
+	}
 	if len(raw) > api.MigrationCheckMaxFileBytes || *total+len(raw) > api.MigrationCheckMaxTotalBytes || !utf8.Valid(raw) {
-		file.Unread = true
+		file.Unread, file.OldUnread = file.New, !file.New
 		return file, nil
 	}
 	*total += len(raw)
+	if !file.New {
+		file.Old = string(raw)
+		return file, nil
+	}
 	file.SQL = forwardSQL(string(raw))
 	return file, nil
 }

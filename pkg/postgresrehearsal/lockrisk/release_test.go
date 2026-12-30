@@ -36,13 +36,21 @@ func TestReleaseRisks(t *testing.T) {
 		{"unique constraint on an index", "ALTER TABLE users ADD CONSTRAINT u UNIQUE USING INDEX users_u;", ""},
 		{"index", "CREATE INDEX i ON users (id);", "index_build_blocks_writes users"},
 		{"concurrent index", "CREATE INDEX CONCURRENTLY i ON users (id);", ""},
-		{"new table", "CREATE TABLE IF NOT EXISTS t (id int); SELECT 1; CREATE INDEX i ON public.t (id); ALTER TABLE t DROP COLUMN id; ALTER TABLE t RENAME TO u; DROP TABLE u;", ""},
+		{"new table", "CREATE TABLE t (id int); SELECT 1; CREATE INDEX i ON public.t (id); ALTER TABLE t DROP COLUMN id; ALTER TABLE t RENAME TO u; DROP TABLE u;", ""},
+		{"table that may exist", "CREATE TABLE IF NOT EXISTS users (id int); CREATE INDEX i ON users (id); DROP TABLE users;", "index_build_blocks_writes users|table_dropped users"},
+		{"table no older migration names", "CREATE TABLE IF NOT EXISTS fresh (id int); CREATE INDEX i ON fresh (id); DROP TABLE fresh;", "table_dropped fresh"},
+		{"view that may exist", "CREATE OR REPLACE VIEW v AS SELECT 1; ALTER VIEW v RENAME TO w;", "table_renamed v"},
+		{"column added before", "ALTER TABLE users ADD COLUMN a text; ALTER TABLE users RENAME COLUMN a TO b; ALTER TABLE users DROP COLUMN b; ALTER TABLE users DROP COLUMN a;", "column_dropped users.a"},
+		{"column that may exist", "ALTER TABLE users ADD COLUMN IF NOT EXISTS a text; ALTER TABLE users DROP COLUMN a;", "column_dropped users.a"},
+		{"allowed at the end of the line", "DROP TABLE a; -- gregale:allow-risk\nDROP TABLE b;\nDROP TABLE c /* gregale:allow-risk */;", "table_dropped b"},
+		{"allowed on the line of another statement", "DROP TABLE a; /* gregale:allow-risk */ DROP TABLE b;", "table_dropped a"},
+		{"allowed last statement", "DROP TABLE a;\nDROP TABLE b; -- é gregale:allow-risk", "table_dropped a"},
 		{"temporary table", "CREATE TEMP TABLE t (id int); DROP TABLE t;", ""},
 		{"allowed", "SELECT 1;\n-- gregale:allow-risk: unused since v41\nALTER TABLE users DROP COLUMN email;\nDROP TABLE old;", "table_dropped old"},
 		{"allowed first statement", "/* gregale:allow-risk */ DROP TABLE old;", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var r Release
+			r := Release{Exists: func(table string) bool { return table != "fresh" }}
 			risks, err := r.Analyze("m.sql", tc.sql)
 			if err != nil {
 				t.Fatal(err)

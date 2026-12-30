@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func archive(t *testing.T, files ...string) *bytes.Buffer {
@@ -106,5 +108,40 @@ func TestReadArchive(t *testing.T) {
 	}
 	if _, err := ReadArchive(ctx, strings.NewReader("not gzip"), "", nil); err == nil {
 		t.Fatal("a broken archive was read")
+	}
+}
+
+// adr: 20261227090000
+func TestComparePaths(t *testing.T) {
+	want := []string{"m/1_a.sql", "m/2_b.sql", "m/002_c.sql", "m/10_a.sql", "m/V1_2__a.sql", "m/V1_10__a.sql", "m/V1_10__a.sql.sql"}
+	got := slices.Clone(want)
+	slices.Reverse(got)
+	slices.SortFunc(got, comparePaths)
+	if !slices.Equal(got, want) {
+		t.Fatalf("order = %q, want %q", got, want)
+	}
+}
+
+func TestAnalyzeKnowsOlderTables(t *testing.T) {
+	const sql = "CREATE TABLE IF NOT EXISTS users (id int); CREATE INDEX i ON users (id);"
+	for name, tc := range map[string]struct {
+		old  File
+		want string
+	}{
+		"named before":  {File{Old: "CREATE TABLE Users (id int);"}, api.MigrationCheckRisky},
+		"not named":     {File{Old: "CREATE TABLE users_old (id int);"}, api.MigrationCheckClear},
+		"old file lost": {File{OldUnread: true}, api.MigrationCheckRisky},
+	} {
+		var out state.MigrationCheckRecord
+		analyze(context.Background(), []File{tc.old, {Path: "2.sql", New: true, SQL: sql}}, &out)
+		if out.Status != tc.want {
+			t.Errorf("%s = %s %+v, want %s", name, out.Status, out.Risks, tc.want)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out state.MigrationCheckRecord
+	if analyze(ctx, []File{{Path: "2.sql", New: true, SQL: sql}}, &out); len(out.Unread) != 1 {
+		t.Fatalf("out of time = %+v, want the file listed as unread", out)
 	}
 }

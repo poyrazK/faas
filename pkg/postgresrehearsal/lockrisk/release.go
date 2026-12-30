@@ -3,6 +3,7 @@ package lockrisk
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -17,7 +18,17 @@ const AllowRiskComment = "gregale:allow-risk"
 // release still serving, or lock a table it uses (ADR-20261227090000). Files
 // are read in the order they run: a table an earlier one creates is not in use.
 type Release struct {
+	// Exists reports whether an older migration names the table. Without it,
+	// every table that a statement creates only if it is missing exists.
+	Exists func(table string) bool
+
 	created map[string]bool
+	// maybeCreated are tables of CREATE ... IF NOT EXISTS that no older
+	// migration names. They are most likely new, so only what would break the
+	// serving release is reported.
+	maybeCreated map[string]bool
+	// addedColumns are columns the serving release does not know.
+	addedColumns map[string]bool
 	// recreated are the views the file being read creates: dropping one to
 	// define it again takes nothing away.
 	recreated map[string]bool
@@ -31,7 +42,7 @@ func (r *Release) Analyze(path, sql string) ([]api.MigrationRisk, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if r.created == nil {
-		r.created = map[string]bool{}
+		r.created, r.maybeCreated, r.addedColumns = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	r.recreated = map[string]bool{}
 	for _, statement := range tree.GetStmts() {
@@ -42,9 +53,9 @@ func (r *Release) Analyze(path, sql string) ([]api.MigrationRisk, error) {
 	var tokens []*pgq.ScanToken
 	var lines []int
 	var out []api.MigrationRisk
-	for _, statement := range tree.GetStmts() {
+	for i, statement := range tree.GetStmts() {
 		risks := r.statement(statement.GetStmt())
-		if len(risks) == 0 || strings.Contains(statementText(sql, statement), AllowRiskComment) {
+		if len(risks) == 0 {
 			continue
 		}
 		if tokens == nil {
@@ -58,6 +69,13 @@ func (r *Release) Analyze(path, sql string) ([]api.MigrationRisk, error) {
 					lines = append(lines, i)
 				}
 			}
+		}
+		next := len(sql)
+		if i+1 < len(tree.GetStmts()) {
+			next = int(tree.GetStmts()[i+1].GetStmtLocation())
+		}
+		if strings.Contains(statementText(sql, tokens, int(statement.GetStmtLocation()), next), AllowRiskComment) {
+			continue
 		}
 		line := statementLine(tokens, lines, statement.GetStmtLocation())
 		for _, risk := range risks {
@@ -79,24 +97,42 @@ func createdView(node *pgq.Node) *pgq.RangeVar {
 	return node.GetViewStmt().GetView()
 }
 
-// statementText includes the comments between the previous statement and this one.
-func statementText(sql string, statement *pgq.RawStmt) string {
-	start := min(max(int(statement.GetStmtLocation()), 0), len(sql))
-	end := len(sql)
-	if length := int(statement.GetStmtLen()); length > 0 {
-		end = min(start+length, len(sql))
+// statementText is a statement with its comments: those above it, and those
+// after it on its last line. next is where the next statement's text starts.
+func statementText(sql string, tokens []*pgq.ScanToken, start, next int) string {
+	if start > 0 {
+		start = endOfLineComments(sql, tokens, start)
 	}
-	return sql[start:end]
+	return sql[start:max(start, endOfLineComments(sql, tokens, next))]
+}
+
+// endOfLineComments returns the end of from's line when only comments are left
+// on it, and otherwise from.
+func endOfLineComments(sql string, tokens []*pgq.ScanToken, from int) int {
+	first := sort.Search(len(tokens), func(i int) bool { return int(tokens[i].GetStart()) >= from })
+	end := from
+	for _, token := range tokens[first:] {
+		if strings.Contains(sql[end:token.GetStart()], "\n") {
+			break
+		}
+		switch token.GetToken() {
+		case pgq.Token_SQL_COMMENT, pgq.Token_C_COMMENT, pgq.Token_ASCII_59:
+			end = int(token.GetEnd())
+		default:
+			return from
+		}
+	}
+	return end
 }
 
 func (r *Release) statement(node *pgq.Node) []api.MigrationRisk {
 	switch {
 	case node.GetCreateStmt() != nil:
-		r.add(node.GetCreateStmt().GetRelation())
+		r.add(node.GetCreateStmt().GetRelation(), node.GetCreateStmt().GetIfNotExists())
 	case node.GetCreateTableAsStmt() != nil:
-		r.add(node.GetCreateTableAsStmt().GetInto().GetRel())
+		r.add(node.GetCreateTableAsStmt().GetInto().GetRel(), node.GetCreateTableAsStmt().GetIfNotExists())
 	case node.GetViewStmt() != nil:
-		r.add(node.GetViewStmt().GetView())
+		r.add(node.GetViewStmt().GetView(), node.GetViewStmt().GetReplace())
 	case node.GetIndexStmt() != nil:
 		index := node.GetIndexStmt()
 		if !index.GetConcurrent() {
@@ -109,15 +145,24 @@ func (r *Release) statement(node *pgq.Node) []api.MigrationRisk {
 	case node.GetAlterTableStmt() != nil:
 		alter := node.GetAlterTableStmt()
 		if alter.GetObjtype() == pgq.ObjectType_OBJECT_TABLE {
-			return r.risks(alter.GetRelation(), alterRisks(alter)...)
+			return r.risks(alter.GetRelation(), r.alterRisks(alter)...)
 		}
 	}
 	return nil
 }
 
-func (r *Release) add(relation *pgq.RangeVar) {
-	if relation != nil {
-		r.created[relationKey(relation.GetSchemaname(), relation.GetRelname())] = true
+// add records a created table or view. One that the statement creates only if
+// it is missing may be a table the serving release uses.
+func (r *Release) add(relation *pgq.RangeVar, mayExist bool) {
+	if relation == nil {
+		return
+	}
+	key := relationKey(relation.GetSchemaname(), relation.GetRelname())
+	switch {
+	case !mayExist:
+		r.created[key] = true
+	case r.Exists != nil && !r.Exists(relation.GetRelname()):
+		r.maybeCreated[key] = true
 	}
 }
 
@@ -133,10 +178,16 @@ func (r *Release) risks(relation *pgq.RangeVar, risks ...api.MigrationRisk) []ap
 	if relation == nil || relation.GetRelpersistence() == "t" || r.created[relationKey(relation.GetSchemaname(), relation.GetRelname())] {
 		return nil
 	}
-	for i := range risks {
-		risks[i].Schema, risks[i].Table = relation.GetSchemaname(), relation.GetRelname()
+	maybeNew := r.maybeCreated[relationKey(relation.GetSchemaname(), relation.GetRelname())]
+	var out []api.MigrationRisk
+	for _, risk := range risks {
+		if effect, _ := api.MigrationRiskAdvice(risk.Code); maybeNew && effect != api.MigrationRiskBreaksServing {
+			continue
+		}
+		risk.Schema, risk.Table = relation.GetSchemaname(), relation.GetRelname()
+		out = append(out, risk)
 	}
-	return risks
+	return out
 }
 
 func (r *Release) drop(drop *pgq.DropStmt) []api.MigrationRisk {
@@ -175,18 +226,31 @@ func (r *Release) rename(rename *pgq.RenameStmt) []api.MigrationRisk {
 		}
 		return r.risks(old, api.MigrationRisk{Code: api.MigrationRiskTableRenamed})
 	case pgq.ObjectType_OBJECT_COLUMN:
+		if old := columnKey(rename.GetRelation(), rename.GetSubname()); r.addedColumns[old] {
+			delete(r.addedColumns, old)
+			r.addedColumns[columnKey(rename.GetRelation(), rename.GetNewname())] = true
+			return nil
+		}
 		return r.risks(rename.GetRelation(), api.MigrationRisk{Code: api.MigrationRiskColumnRenamed, Column: rename.GetSubname()})
 	}
 	return nil
 }
 
-func alterRisks(alter *pgq.AlterTableStmt) []api.MigrationRisk {
+func columnKey(table *pgq.RangeVar, column string) string {
+	return relationKey(table.GetSchemaname(), table.GetRelname()) + "\x00" + column
+}
+
+func (r *Release) alterRisks(alter *pgq.AlterTableStmt) []api.MigrationRisk {
 	var out []api.MigrationRisk
 	for _, node := range alter.GetCmds() {
 		command := node.GetAlterTableCmd()
 		code, column := "", command.GetName()
 		switch command.GetSubtype() {
 		case pgq.AlterTableType_AT_DropColumn:
+			if key := columnKey(alter.GetRelation(), column); r.addedColumns[key] {
+				delete(r.addedColumns, key)
+				continue
+			}
 			code = api.MigrationRiskColumnDropped
 		case pgq.AlterTableType_AT_SetNotNull:
 			code = api.MigrationRiskColumnRequired
@@ -197,6 +261,9 @@ func alterRisks(alter *pgq.AlterTableStmt) []api.MigrationRisk {
 		case pgq.AlterTableType_AT_AddColumn:
 			definition := command.GetDef().GetColumnDef()
 			code, column = addedColumnRisk(definition), definition.GetColname()
+			if !command.GetMissingOk() {
+				r.addedColumns[columnKey(alter.GetRelation(), column)] = true
+			}
 		}
 		if code != "" {
 			out = append(out, api.MigrationRisk{Code: code, Column: column})

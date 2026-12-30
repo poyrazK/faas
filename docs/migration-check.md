@@ -50,8 +50,9 @@ The API has the same at `GET /v1/deployments/{id}/migration-check`.
 | `constraint_checks_table` | a foreign key or check without `NOT VALID` | locks the table |
 | `index_build_blocks_writes` | an index without `CONCURRENTLY`, or a new unique or primary key | locks the table |
 
-Tables that the same release creates are not in use yet, so changes to them are
-fine.
+Tables and columns that the same release creates are not in use yet, so changes
+to them are fine. A table created with `IF NOT EXISTS` may already be there, so
+dropping or renaming it is still reported.
 
 ## Which files it reads
 
@@ -75,7 +76,7 @@ Files that are not PostgreSQL are listed as unread. They never block a deploy.
 ## Allow a statement you intend
 
 Dropping a column is right once no serving release uses it. Say so in the
-migration, above the statement:
+migration, above the statement or at the end of its last line:
 
 ```sql
 -- gregale:allow-risk: nothing has read this since v41
