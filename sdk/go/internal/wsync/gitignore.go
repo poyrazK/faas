@@ -23,7 +23,7 @@ import (
 // skips there too: the user's and the repository's own exclude lists and the
 // ignore files of every directory above dir, up to the repository's top. Each
 // later list wins: DefaultIgnore, those, then dir's own ignore files.
-func LocalMatcher(dir string) (*Matcher, error) {
+func LocalMatcher(ctx context.Context, dir string) (*Matcher, error) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, err
@@ -40,8 +40,8 @@ func LocalMatcher(dir string) (*Matcher, error) {
 		return err
 	}
 	if repo.top != "" {
-		fold = gitConfig(dir, "bool", "core.ignorecase") == "true"
-		for _, file := range []string{gitExcludesFile(dir, repo.top), filepath.Join(repo.gitDir, "info", "exclude")} {
+		fold = gitConfig(ctx, dir, "bool", "core.ignorecase") == "true"
+		for _, file := range []string{gitExcludesFile(ctx, dir, repo.top), filepath.Join(repo.gitDir, "info", "exclude")} {
 			if lines, err = appendIgnoreFile(lines, file, inside, fold); err != nil {
 				return nil, err
 			}
@@ -195,8 +195,8 @@ func under(dir, p string) string {
 }
 
 // gitExcludesFile is the user's own ignore file, or "".
-func gitExcludesFile(dir, top string) string {
-	if file := gitConfig(dir, "path", "core.excludesFile"); file != "" {
+func gitExcludesFile(ctx context.Context, dir, top string) string {
+	if file := gitConfig(ctx, dir, "path", "core.excludesFile"); file != "" {
 		return under(top, file)
 	}
 	config := os.Getenv("XDG_CONFIG_HOME")
@@ -211,8 +211,8 @@ func gitExcludesFile(dir, top string) string {
 }
 
 // gitConfig reads one Git setting, or "" when it is not set.
-func gitConfig(dir, kind, key string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func gitConfig(ctx context.Context, dir, kind, key string) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "config", "--type="+kind, "--get", key)
 	cmd.Dir = dir
