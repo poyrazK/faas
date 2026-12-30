@@ -16,6 +16,7 @@ import os
 import queue
 import shutil
 import stat
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -84,7 +85,7 @@ class VectorsTest(unittest.TestCase):
 
     def test_ignore_files(self) -> None:
         for f in V["ignore_files"]:
-            self.assertEqual(w.parse_ignore_file(f["dir"], f["data"]), f["lines"], f)
+            self.assertEqual(w.parse_ignore_file(f["dir"], f["data"], f.get("below", []), f.get("fold", False)), f["lines"], f)
 
     def test_versions(self) -> None:
         for v in V["versions"]:
@@ -120,12 +121,33 @@ class VectorsTest(unittest.TestCase):
                 os.chmod(full, 0o755 if f.get("exec") else 0o644)
             for link in V["scan"]["links"]:
                 os.symlink(link["target"], os.path.join(d, link["path"]))
-            m = w.Matcher(w.root_ignore(d))
+            m = w.local_matcher(d)
             got, _ = w.scan(d, m)
             self.assertEqual([e.to_json() for e in got], [e.to_json() for e in entries(V["scan"]["entries"])])
             self.assertEqual(m.patterns, V["scan"]["patterns"])
         finally:
             shutil.rmtree(d)
+
+    def test_local_matcher(self) -> None:
+        """A directory in a Git repository skips what Git skips there."""
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "XDG_CONFIG_HOME": home}
+        with mock.patch.dict(os.environ, env):
+            for i, c in enumerate(V["local"]):
+                top = os.path.join(home, f"repo{i}")
+                os.mkdir(top)
+                subprocess.run(["git", "init", "-q"], cwd=top, check=True)
+                for k, v in {"core.ignorecase": "false", **c.get("config", {})}.items():
+                    subprocess.run(["git", "config", k, v], cwd=top, check=True)
+                for name, data in c["files"].items():
+                    full = os.path.join(top, name)
+                    os.makedirs(os.path.dirname(full), exist_ok=True)
+                    with open(full, "wb") as fh:
+                        fh.write(data.encode())
+                d = os.path.join(top, c["dir"])
+                got, _ = w.scan(d, w.local_matcher(d))
+                self.assertEqual([e.path for e in got], c["synced"], c["name"])
 
     def test_fetch_stream(self) -> None:
         ops = w.read_stream(base64.b64decode(V["fetch"]["stream"]))

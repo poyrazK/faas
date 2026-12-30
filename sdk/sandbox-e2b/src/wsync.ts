@@ -12,6 +12,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 
+import { canonicalSegment, findRepo, foldSegment, gitConfig, gitExcludesFile, trimPattern } from './gitignore.js';
+
 export const STAGING_PREFIX = '.gregale-sync-';
 export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store', '.gregale-workspace'];
 export const MAX_PATTERNS = 4096;
@@ -22,7 +24,7 @@ export const MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8;
 export const MAX_PATTERN_LIST_BYTES = 448 << 10;
 export const ABSENT = '-';
 export const CONFLICT_COPY_SUFFIX = '.remote-conflict';
-const ROOT_IGNORE_FILES = ['.gitignore', '.gregaleignore'];
+const IGNORE_FILES = ['.gitignore', '.gregaleignore'];
 
 export type EntryType = 'file' | 'symlink';
 /** One file or link of a tree, as pkg/wsync's Entry. */
@@ -250,7 +252,7 @@ function validGlob(segment: string): boolean {
 type Pattern = { segments: string[]; anchored: boolean; dirOnly: boolean; negate: boolean };
 
 function parsePattern(line: string): Pattern | null {
-  line = line.replace(/[ \t]+$/, '');
+  line = trimPattern(line);
   if (line === '' || line.startsWith('#')) return null;
   const p: Pattern = { segments: [], anchored: false, dirOnly: false, negate: false };
   if (line.startsWith('!')) {
@@ -269,7 +271,7 @@ function parsePattern(line: string): Pattern | null {
   }
   if (line === '') return null;
   if (line.includes('/')) p.anchored = true;
-  p.segments = line.split('/');
+  p.segments = line.split('/').map(canonicalSegment);
   for (const s of p.segments) {
     if (s === '') throw new Error(`ignore pattern ${JSON.stringify(line)} has an empty path segment`);
     if (!validGlob(s)) throw new Error(`ignore pattern ${JSON.stringify(line)}: syntax error in pattern`);
@@ -295,6 +297,8 @@ function globSegments(parts: string[], pat: string[]): boolean {
 export class Matcher {
   #patterns: Pattern[] = [];
   #raw: string[] = [];
+  /** Ignore files the scan finds match in any letter case, as Git's core.ignorecase makes them. */
+  fold = false;
 
   constructor(lines: string[] = []) {
     this.add(lines);
@@ -365,13 +369,35 @@ function rebase(dir: string, p: Pattern): string {
   return body;
 }
 
+/**
+ * The patterns that do in the directory below what p does in the one above
+ * it. A pattern that ignores the directory itself, or one between, has none:
+ * the user named that directory to be synced.
+ */
+function beneath(p: Pattern, below: string[]): Pattern[] {
+  if (below.length === 0) return [p];
+  const hits = (parts: string[]) => (p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, parts[parts.length - 1]!));
+  if (!p.negate && below.some((_, i) => hits(below.slice(0, i + 1)))) return [];
+  if (!p.anchored) return [p];
+  return restBeneath(p.segments, below).map((segments) => ({ ...p, segments }));
+}
+
+function restBeneath(pat: string[], dir: string[]): string[][] {
+  if (pat.length === 0) return [];
+  if (dir.length === 0) return [pat];
+  if (pat[0] === '**') return [...restBeneath(pat, dir.slice(1)), ...restBeneath(pat.slice(1), dir)];
+  return pathMatch(pat[0]!, dir[0]!) ? restBeneath(pat.slice(1), dir.slice(1)) : [];
+}
+
+export type IgnoreFileOpts = { /** The segments from the file's directory down to the sync root, for a file above it. */ below?: string[]; fold?: boolean };
+
 /** An ignore file found in dir (root-relative, "." for the root), as root-relative lines. */
-export function parseIgnoreFile(dir: string, data: string): string[] {
+export function parseIgnoreFile(dir: string, data: string, opts: IgnoreFileOpts = {}): string[] {
   const out: string[] = [];
-  const lines = data.split('\n');
+  const lines = data.replace(/^\ufeff/, '').split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
   for (let line of lines) {
-    line = line.replace(/\r$/, '');
+    line = line.replace(/\r+$/, '');
     if (Buffer.byteLength(line) > MAX_PATTERN_BYTES) {
       throw new Error(`${path.posix.join(dir, '.gitignore')}: an ignore line is over ${MAX_PATTERN_BYTES} bytes`);
     }
@@ -381,25 +407,50 @@ export function parseIgnoreFile(dir: string, data: string): string[] {
     } catch {
       continue; // git skips a line it cannot read; so does sync
     }
-    if (p) out.push(rebase(dir, p));
+    if (!p) continue;
+    if (opts.fold) p.segments = p.segments.map(foldSegment);
+    for (const q of beneath(p, opts.below ?? [])) out.push(rebase(dir, q));
   }
   return out;
 }
 
-/** The defaults, then the root's .gitignore and .gregaleignore. */
-export async function rootIgnore(root: string): Promise<string[]> {
-  const lines = [...DEFAULT_IGNORE];
-  for (const name of ROOT_IGNORE_FILES) {
-    let data: string;
-    try {
-      data = await fsp.readFile(path.join(root, name), 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw err;
-    }
-    lines.push(...parseIgnoreFile('.', data));
+/** A missing file, or one that is no regular file, adds none; one that cannot be read is an error, for it may name a secret. */
+async function ignoreFileLines(file: string, opts: IgnoreFileOpts): Promise<string[]> {
+  try {
+    if (!(await fsp.stat(file)).isFile()) return [];
+    return parseIgnoreFile('.', await fsp.readFile(file, 'utf8'), opts);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
   }
-  return lines;
+}
+
+/**
+ * What a sync of the local directory root skips before the scan adds the
+ * nested ignore files. In a Git repository that is what Git skips there too:
+ * the user's and the repository's own exclude lists and the ignore files of
+ * every directory above root, up to the repository's top.
+ */
+export async function localMatcher(root: string): Promise<Matcher> {
+  root = await fsp.realpath(root);
+  const lines = [...DEFAULT_IGNORE];
+  const repo = await findRepo(root);
+  let fold = false;
+  if (repo) {
+    fold = (await gitConfig(root, 'bool', 'core.ignorecase')) === 'true';
+    for (const file of [await gitExcludesFile(root, repo.top), path.join(repo.gitDir, 'info', 'exclude')]) {
+      lines.push(...(await ignoreFileLines(file, { below: repo.inside, fold })));
+    }
+    for (let i = 0; i < repo.inside.length; i++) {
+      for (const name of IGNORE_FILES) {
+        lines.push(...(await ignoreFileLines(path.join(repo.top, ...repo.inside.slice(0, i), name), { below: repo.inside.slice(i), fold })));
+      }
+    }
+  }
+  for (const name of IGNORE_FILES) lines.push(...(await ignoreFileLines(path.join(root, name), { fold })));
+  const m = new Matcher(lines);
+  m.fold = fold;
+  return m;
 }
 
 // ---- Manifests -----------------------------------------------------------
@@ -428,8 +479,8 @@ async function hashFile(file: string): Promise<string> {
 
 /**
  * The manifest of root: every file and link the matcher keeps, links not
- * followed, sorted by path. Each directory's .gitignore joins the matcher
- * as the walk reaches it (the root's own come from rootIgnore). dirs are the
+ * followed, sorted by path. Each directory's ignore files join the matcher
+ * as the walk reaches it (the root's own come from localMatcher). dirs are the
  * directories that hold nothing synced; they count toward maxEntries.
  */
 export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs }> {
@@ -461,13 +512,11 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       if (isDir) {
         dirs.delete(rel);
         dirs.set(r, false);
-        let data: string | undefined;
-        try {
-          data = await fsp.readFile(path.join(full, '.gitignore'), 'utf8');
-        } catch {
-          data = undefined; // missing or unreadable: skipped, as git does
+        for (const name of IGNORE_FILES) {
+          // Missing or unreadable: skipped, as git does.
+          const data = await fsp.readFile(path.join(full, name), 'utf8').catch(() => undefined);
+          if (data !== undefined) matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
         }
-        if (data !== undefined) matcher.add(parseIgnoreFile(r, data));
         await walk(r);
         continue;
       }

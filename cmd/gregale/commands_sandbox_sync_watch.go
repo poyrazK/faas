@@ -115,13 +115,9 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	lines, err := wsync.RootIgnore(root, ".")
+	matcher, err := wsync.LocalMatcher(opts.Local)
 	if err != nil {
 		return printErr("Could not read the ignore files", err)
-	}
-	matcher, err := wsync.NewMatcher(lines)
-	if err != nil {
-		return printErr("Invalid ignore pattern", err)
 	}
 	w := &sandboxSyncWatch{opts: opts, client: client, root: root, rootMatcher: matcher,
 		hashes: openSandboxSyncHashes(opts.Local), echoes: map[string]time.Time{},
