@@ -44,6 +44,9 @@ var sandboxSyncCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 type sandboxSyncGit struct {
 	// Fetched is the commit the sandbox fetched from origin.
 	Fetched string `json:"fetched,omitempty"`
+	// Sent is the commit a handoff sent because the sandbox could not
+	// fetch from origin.
+	Sent string `json:"sent,omitempty"`
 	// Head is the commit the sandbox's HEAD was moved to, Branch its branch.
 	Head   string `json:"head,omitempty"`
 	Branch string `json:"branch,omitempty"`
@@ -148,18 +151,21 @@ func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, sc
 // checkout included. The marker in .git says the directory was empty when
 // the fetch began, so everything in it is the fetch's own:
 // sandboxGitFetchCleanupScript reads it when the script was killed (its
-// timeout) before it could clean up after itself.
+// timeout) before it could clean up after itself. /workspace of a persistent
+// session is a file system of its own, so it always holds lost+found; Git
+// is told to skip that and what sync keeps there.
 const sandboxGitFetchScript = `set -e
 dir=$1 url=$2 commit=$3
 mkdir -p -- "$dir"
 cd -- "$dir"
-if [ -n "$(ls -A)" ]; then echo "the directory is not empty" >&2; exit 3; fi
+if [ -n "$(find . -mindepth 1 -maxdepth 1 ! -name lost+found)" ]; then echo "the directory is not empty" >&2; exit 3; fi
 command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; exit 4; }
 ok=
-cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; }
+cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf -- {} +; }
 trap cleanup EXIT
 git init -q .
 : > .git/gregale-sync-fetch
+printf '%s\n' /lost+found/ '` + wsync.StagingPrefix + `*' >> .git/info/exclude
 if ! { git remote add origin "$url" && GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$commit" &&
        git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; }; then
   exit 5
@@ -174,7 +180,7 @@ ok=1
 const sandboxGitFetchCleanupScript = `dir=$1
 cd -- "$dir" 2>/dev/null || exit 0
 [ -f .git/gregale-sync-fetch ] || exit 0
-find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf -- {} +
 `
 
 // sandboxGitFastPath fetches origin's base commit into the empty sandbox

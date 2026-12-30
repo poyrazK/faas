@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agenttrace/intake"
@@ -41,13 +40,7 @@ type Handler struct {
 	Failed func(ctx context.Context, operation string, err error) *api.Problem
 	Now    func() time.Time // nil is time.Now
 
-	once   sync.Once
-	active chan struct{}
-}
-
-func (h *Handler) slots() chan struct{} {
-	h.once.Do(func() { h.active = make(chan struct{}, api.AgentTraceExportsActive) })
-	return h.active
+	exports exports
 }
 
 func (h *Handler) now() time.Time {

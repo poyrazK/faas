@@ -90,7 +90,7 @@ func (s *Store) AddExternalSpans(ctx context.Context, accountID string, spans []
 		if err != nil {
 			return fmt.Errorf("lock trace account: %w", err)
 		}
-		traces, err := s.admitTraces(ctx, tx, accountID, spans, limits.Spans-used.Spans, &res)
+		traces, err := s.admitTraces(ctx, tx, accountID, spans, limits.Spans-used.Spans, limits.Spans*api.AgentTraceFinishPercent/100, &res)
 		if err != nil {
 			return err
 		}
@@ -118,8 +118,9 @@ func (s *Store) AddExternalSpans(ctx context.Context, accountID string, spans []
 }
 
 // admitTraces returns the spans that may be stored. A trace that is not there
-// yet needs room in the month's quota; one that is may be finished.
-func (s *Store) admitTraces(ctx context.Context, tx pgx.Tx, accountID string, spans []intake.Span, room int64, res *ExternalTraceResult) ([]intake.Span, error) {
+// yet needs room in the month's quota; one that is may be finished, with at
+// most finish spans past the quota.
+func (s *Store) admitTraces(ctx context.Context, tx pgx.Tx, accountID string, spans []intake.Span, room, finish int64, res *ExternalTraceResult) ([]intake.Span, error) {
 	var ids []string
 	for _, span := range spans {
 		if id := intake.UUID(span.TraceID); !slices.Contains(ids, id) {
@@ -139,7 +140,7 @@ func (s *Store) admitTraces(ctx context.Context, tx pgx.Tx, accountID string, sp
 		id := intake.UUID(span.TraceID)
 		n, known := held[id]
 		switch {
-		case !known && room <= 0:
+		case !known && room <= 0, room <= -finish:
 			res.OverQuota++
 			continue
 		case n >= api.AgentTraceSpansMax:
