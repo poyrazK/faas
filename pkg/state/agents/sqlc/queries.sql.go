@@ -2505,6 +2505,50 @@ func (q *Queries) AgentGitHubSubscriptionByCall(ctx context.Context, db DBTX, ar
 	return i, err
 }
 
+const agentGradingOutcomes = `-- name: AgentGradingOutcomes :many
+SELECT state, coalesce(reason,'')::text AS reason, count(*)::integer AS runs, max(created_at)::timestamptz AS last_at FROM agent_run_gradings
+ WHERE agent_id=$1::text::uuid AND created_at>=$2::timestamptz
+ GROUP BY state, reason ORDER BY count(*) DESC, state, reason
+`
+
+type AgentGradingOutcomesParams struct {
+	AgentID string
+	Since   pgtype.Timestamptz
+}
+
+type AgentGradingOutcomesRow struct {
+	State  string
+	Reason string
+	Runs   int32
+	LastAt pgtype.Timestamptz
+}
+
+// What became of the runs queued for grading since a time.
+func (q *Queries) AgentGradingOutcomes(ctx context.Context, db DBTX, arg AgentGradingOutcomesParams) ([]AgentGradingOutcomesRow, error) {
+	rows, err := db.Query(ctx, agentGradingOutcomes, arg.AgentID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentGradingOutcomesRow{}
+	for rows.Next() {
+		var i AgentGradingOutcomesRow
+		if err := rows.Scan(
+			&i.State,
+			&i.Reason,
+			&i.Runs,
+			&i.LastAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentHandoffByCall = `-- name: AgentHandoffByCall :one
 SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
 `
@@ -5115,6 +5159,63 @@ func (q *Queries) AgentRolloutPosition(ctx context.Context, db DBTX, arg AgentRo
 	return i, err
 }
 
+const agentRolloutScores = `-- name: AgentRolloutScores :many
+SELECT r.agent_version AS version, s.name, count(*)::integer AS runs, avg(s.value)::double precision AS average
+ FROM agent_run_gradings g JOIN agent_runs r ON r.id=g.run_id
+  JOIN agent_run_scores s ON s.run_id=g.run_id AND s.source='auto'
+ WHERE g.agent_id=$1::text::uuid AND g.rubric_version=$2::integer AND g.state='done'
+  AND g.created_at>=$3::timestamptz AND NOT r.version_fixed
+  AND r.agent_version IN ($4::integer,$2::integer)
+ GROUP BY r.agent_version, s.name ORDER BY r.agent_version, s.name
+`
+
+type AgentRolloutScoresParams struct {
+	AgentID     string
+	ToVersion   int32
+	Since       pgtype.Timestamptz
+	FromVersion int32
+}
+
+type AgentRolloutScoresRow struct {
+	Version int32
+	Name    string
+	Runs    int32
+	Average float64
+}
+
+// The grades of both sides of a rollout, by version and criterion: only runs
+// that ended since it started and were graded by the new version's scoring,
+// so both sides answer the same rubric.
+func (q *Queries) AgentRolloutScores(ctx context.Context, db DBTX, arg AgentRolloutScoresParams) ([]AgentRolloutScoresRow, error) {
+	rows, err := db.Query(ctx, agentRolloutScores,
+		arg.AgentID,
+		arg.ToVersion,
+		arg.Since,
+		arg.FromVersion,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRolloutScoresRow{}
+	for rows.Next() {
+		var i AgentRolloutScoresRow
+		if err := rows.Scan(
+			&i.Version,
+			&i.Name,
+			&i.Runs,
+			&i.Average,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentRunAccountPlan = `-- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=$1::text::uuid
 `
@@ -5511,6 +5612,32 @@ func (q *Queries) AgentRunResult(ctx context.Context, db DBTX, arg AgentRunResul
 	var result []byte
 	err := row.Scan(&result)
 	return result, err
+}
+
+const agentScoringSpend = `-- name: AgentScoringSpend :one
+SELECT coalesce(sum(d.spent_millicents) FILTER (WHERE d.agent_id=$1::text::uuid),0)::bigint AS spent_millicents,
+  coalesce(sum(d.graded) FILTER (WHERE d.day=(now() AT TIME ZONE 'utc')::date),0)::integer AS account_graded_today
+ FROM agent_scoring_days d
+ WHERE d.account_id=$2::text::uuid AND d.day>=date_trunc('month', now() AT TIME ZONE 'utc')::date
+`
+
+type AgentScoringSpendParams struct {
+	AgentID   string
+	AccountID string
+}
+
+type AgentScoringSpendRow struct {
+	SpentMillicents    int64
+	AccountGradedToday int32
+}
+
+// This UTC month of one agent, and today of the whole account, whose plan
+// limits the graded runs of a day.
+func (q *Queries) AgentScoringSpend(ctx context.Context, db DBTX, arg AgentScoringSpendParams) (AgentScoringSpendRow, error) {
+	row := db.QueryRow(ctx, agentScoringSpend, arg.AgentID, arg.AccountID)
+	var i AgentScoringSpendRow
+	err := row.Scan(&i.SpentMillicents, &i.AccountGradedToday)
+	return i, err
 }
 
 const agentSearchIntegration = `-- name: AgentSearchIntegration :one
@@ -8629,6 +8756,7 @@ UPDATE agent_rollouts o SET notice_at=now()+$1::integer*interval '1 second',noti
   ORDER BY n.notice_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
  RETURNING o.id::text AS id,o.account_id::text AS account_id,g.name AS agent_name,coalesce(a.slug,'')::text AS app_slug,
   o.from_version::integer AS from_version,o.to_version,o.reason,coalesce(o.max_spend_increase,0)::integer AS max_spend_increase,
+  coalesce(o.max_score_drop,0)::integer AS max_score_drop,
   o.evidence,o.notice_attempts
 `
 
@@ -8646,6 +8774,7 @@ type ClaimAgentRolloutNoticesRow struct {
 	ToVersion        int32
 	Reason           pgtype.Text
 	MaxSpendIncrease int32
+	MaxScoreDrop     int32
 	Evidence         []byte
 	NoticeAttempts   int32
 }
@@ -8668,6 +8797,7 @@ func (q *Queries) ClaimAgentRolloutNotices(ctx context.Context, db DBTX, arg Cla
 			&i.ToVersion,
 			&i.Reason,
 			&i.MaxSpendIncrease,
+			&i.MaxScoreDrop,
 			&i.Evidence,
 			&i.NoticeAttempts,
 		); err != nil {
@@ -11904,6 +12034,33 @@ func (q *Queries) CountOtherAgentRunScores(ctx context.Context, db DBTX, arg Cou
 		arg.Name,
 		arg.Source,
 		arg.Rater,
+	)
+	var n int32
+	err := row.Scan(&n)
+	return n, err
+}
+
+const countPendingAgentGradings = `-- name: CountPendingAgentGradings :one
+SELECT count(*)::integer AS n FROM agent_run_gradings
+ WHERE agent_id=$1::text::uuid AND rubric_version=$2::integer AND state='pending'
+  AND created_at>=$3::timestamptz AND created_at>now()-make_interval(secs=>$4::integer)
+`
+
+type CountPendingAgentGradingsParams struct {
+	AgentID    string
+	ToVersion  int32
+	Since      pgtype.Timestamptz
+	MaxSeconds int32
+}
+
+// Runs of a rollout still to be graded. One waiting longer than max_seconds
+// holds nothing up.
+func (q *Queries) CountPendingAgentGradings(ctx context.Context, db DBTX, arg CountPendingAgentGradingsParams) (int32, error) {
+	row := db.QueryRow(ctx, countPendingAgentGradings,
+		arg.AgentID,
+		arg.ToVersion,
+		arg.Since,
+		arg.MaxSeconds,
 	)
 	var n int32
 	err := row.Scan(&n)
@@ -18827,7 +18984,7 @@ func (q *Queries) GetAgentTraceSpanContent(ctx context.Context, db DBTX, arg Get
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -18860,6 +19017,7 @@ type GetAgentVersionRow struct {
 	ResultSchema          []byte
 	Fanout                []byte
 	OutcomeChecks         []byte
+	Scoring               []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -18888,6 +19046,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.ResultSchema,
 		&i.Fanout,
 		&i.OutcomeChecks,
+		&i.Scoring,
 	)
 	return i, err
 }
@@ -23610,6 +23769,26 @@ func (q *Queries) InsertAgentRunFinishedDeliveries(ctx context.Context, db DBTX,
 	return result.RowsAffected(), nil
 }
 
+const insertAgentRunGrading = `-- name: InsertAgentRunGrading :exec
+INSERT INTO agent_run_gradings (run_id, account_id, agent_id, rubric_version)
+SELECT r.id, r.account_id, r.agent_id, coalesce(o.to_version, r.agent_version)
+ FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  LEFT JOIN agent_rollouts o ON o.agent_id=r.agent_id AND o.state='running' AND o.max_score_drop IS NOT NULL
+   AND NOT r.version_fixed AND r.agent_version IN (o.from_version,o.to_version)
+ WHERE r.id=$1::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+  AND (o.id IS NOT NULL OR (v.scoring IS NOT NULL AND random()*100 < (v.scoring->>'sample')::integer))
+ON CONFLICT (run_id) DO NOTHING
+`
+
+// Queues a succeeded run for grading (ADR-20261222121500 amendment 8): a
+// sample of them, and every run that a running rollout with a score rule
+// compares, graded by the new version's scoring. Dev and test runs work with
+// made-up input.
+func (q *Queries) InsertAgentRunGrading(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, insertAgentRunGrading, runID)
+	return err
+}
+
 const insertAgentRunIssue = `-- name: InsertAgentRunIssue :exec
 INSERT INTO agent_run_issues (run_id, account_id, app_id, issue_id, deployment_id, kind, explanation_run_id)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
@@ -23979,15 +24158,15 @@ func (q *Queries) InsertAgentTraceSpans(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,scoring,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::integer,$20::jsonb,
-  $21::text,$22::jsonb,$23::jsonb,$24::jsonb,$25::jsonb,$26::json,$27::jsonb,$28::jsonb)
+  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::integer,$20::jsonb,$21::jsonb,
+  $22::text,$23::jsonb,$24::jsonb,$25::jsonb,$26::jsonb,$27::json,$28::jsonb,$29::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring
 `
 
 type InsertAgentVersionParams struct {
@@ -24011,6 +24190,7 @@ type InsertAgentVersionParams struct {
 	Checkpoints           bool
 	LoopLimit             pgtype.Int4
 	Memory                []byte
+	Scoring               []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
@@ -24044,6 +24224,7 @@ type InsertAgentVersionRow struct {
 	ResultSchema          []byte
 	Fanout                []byte
 	OutcomeChecks         []byte
+	Scoring               []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -24068,6 +24249,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.Checkpoints,
 		arg.LoopLimit,
 		arg.Memory,
+		arg.Scoring,
 		arg.SpecDigest,
 		arg.Triggers,
 		arg.Tests,
@@ -24101,6 +24283,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.ResultSchema,
 		&i.Fanout,
 		&i.OutcomeChecks,
+		&i.Scoring,
 	)
 	return i, err
 }
@@ -26341,7 +26524,7 @@ func (q *Queries) LastSuccessfulSandboxPipelinePlan(ctx context.Context, db DBTX
 const latestAgentRollout = `-- name: LatestAgentRollout :one
 SELECT id::text AS id,agent_id::text AS agent_id,account_id::text AS account_id,from_version::integer AS from_version,to_version,state,reason,
   coalesce(share_percent,0)::integer AS share_percent,coalesce(runs_wanted,0)::integer AS runs_wanted,
-  coalesce(max_spend_increase,0)::integer AS max_spend_increase,evidence,started_at,finished_at
+  coalesce(max_spend_increase,0)::integer AS max_spend_increase,coalesce(max_score_drop,0)::integer AS max_score_drop,evidence,started_at,finished_at
  FROM agent_rollouts WHERE agent_id=$1::text::uuid AND share_percent IS NOT NULL
  ORDER BY started_at DESC LIMIT 1
 `
@@ -26357,6 +26540,7 @@ type LatestAgentRolloutRow struct {
 	SharePercent     int32
 	RunsWanted       int32
 	MaxSpendIncrease int32
+	MaxScoreDrop     int32
 	Evidence         []byte
 	StartedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
@@ -26377,6 +26561,7 @@ func (q *Queries) LatestAgentRollout(ctx context.Context, db DBTX, agentID strin
 		&i.SharePercent,
 		&i.RunsWanted,
 		&i.MaxSpendIncrease,
+		&i.MaxScoreDrop,
 		&i.Evidence,
 		&i.StartedAt,
 		&i.FinishedAt,
@@ -46967,9 +47152,9 @@ func (q *Queries) StartAgentMissionWork(ctx context.Context, db DBTX, arg StartA
 }
 
 const startAgentRollout = `-- name: StartAgentRollout :exec
-INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,share_percent,runs_wanted,max_spend_increase,started_at)
+INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,share_percent,runs_wanted,max_spend_increase,max_score_drop,started_at)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::integer,
-  'running',$5::integer,$6::integer,$7::integer,clock_timestamp())
+  'running',$5::integer,$6::integer,$7::integer,$8::integer,clock_timestamp())
  ON CONFLICT (agent_id) WHERE state='running' DO NOTHING
 `
 
@@ -46981,6 +47166,7 @@ type StartAgentRolloutParams struct {
 	SharePercent     int32
 	RunsWanted       int32
 	MaxSpendIncrease pgtype.Int4
+	MaxScoreDrop     pgtype.Int4
 }
 
 func (q *Queries) StartAgentRollout(ctx context.Context, db DBTX, arg StartAgentRolloutParams) error {
@@ -46992,6 +47178,7 @@ func (q *Queries) StartAgentRollout(ctx context.Context, db DBTX, arg StartAgent
 		arg.SharePercent,
 		arg.RunsWanted,
 		arg.MaxSpendIncrease,
+		arg.MaxScoreDrop,
 	)
 	return err
 }
