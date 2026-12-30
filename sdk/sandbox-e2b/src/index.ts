@@ -2,7 +2,7 @@ export { Sandbox, SandboxPaginator } from './sandbox.js';
 export { Template, TemplateBuilder, TEMPLATE_CONTEXT_MAX_BYTES } from './template.js';
 export type { TemplateBuildOpts, TemplateInfo, TemplateOpts } from './template.js';
 export { Volume } from './volume.js';
-export type { VolumeCreateOpts, VolumeInfo, VolumeVersionInfo } from './volume.js';
+export type { VolumeChangeOpts, VolumeCreateOpts, VolumeDiff, VolumeFileChange, VolumeFileInfo, VolumeInfo, VolumeVersionInfo } from './volume.js';
 export { Desktop, DesktopStream, DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT } from './desktop.js';
 export type { DesktopOpts, MouseButton, ScreenshotFormat, ScrollDirection, StreamUrlOpts } from './desktop.js';
 export type { CheckpointInfo, ConnectionOpts, FolderMount, PauseOpts, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, VolumeAttach } from './sandbox.js';

@@ -110,6 +110,7 @@ type SandboxStore interface {
 	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
 	// Files uploaded to volumes (ADR-20261228053000 §3).
 	ClaimSandboxVolumeUploads(ctx context.Context) (agentstore.SandboxVolumeUploadJob, bool, error)
+	PlaceSandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, nodeIDs []string) error
 	FinishSandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, r agentstore.SandboxVolumeUploadResult) (bool, error)
 	RetrySandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, wait time.Duration, why string) error
 	ExpiredSandboxVolumeUploads(ctx context.Context, limit int) ([]agentstore.SandboxVolumeUploadRef, error)
@@ -152,6 +153,11 @@ type SandboxSchedd interface {
 	// WriteSandboxVolumeFiles has a node write uploaded files into a new
 	// version of a named volume (ADR-20261228053000 §3).
 	WriteSandboxVolumeFiles(ctx context.Context, in *scheddpb.WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*scheddpb.WriteSandboxVolumeFilesResponse, error)
+	// PlaceSandboxVolumeWrite picks the nodes such a write may ask.
+	PlaceSandboxVolumeWrite(ctx context.Context, in *scheddpb.PlaceSandboxVolumeWriteRequest, opts ...grpc.CallOption) (*scheddpb.PlaceSandboxVolumeWriteResponse, error)
+	// CopySandboxCapture has the other agent nodes fetch a session capture
+	// (ADR-20261218142233 §8).
+	CopySandboxCapture(ctx context.Context, in *scheddpb.CopySandboxCaptureRequest, opts ...grpc.CallOption) (*scheddpb.CopySandboxCaptureResponse, error)
 }
 
 // SandboxConfig tunes a replica's sessions.
