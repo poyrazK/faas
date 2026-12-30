@@ -295,7 +295,7 @@ func cloneObjectCredentialPreparationContract(t *testing.T, s cloneCredentialPre
 	}
 	resources[3].TargetID, resources[3].Status = stageDeployment.ID, "ready"
 	if _, err := s.AdvanceProjectEnvironmentCloneOperation(ctx, account.ID, project.ID, op.ID, op.Status, state.CloneOperationPublishing, op.Revision, resources, ""); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
-		t.Fatalf("authentic object envelopes did not reach independent resource publication guard: %v", err)
+		t.Fatalf("published a bucket whose customer credential was never prepared: %v", err)
 	}
 	if _, err := s.ActiveProjectReleaseSet(ctx, account.ID, project.ID, op.TargetEnvironment); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("incomplete object isolation acquired a serving release: %v", err)
