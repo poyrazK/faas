@@ -3028,3 +3028,30 @@ test('actions by position act where the screenshot shows', { skip: !CHROME && 'n
   await assert.rejects(act('keys', '--', 'Tab', 'shift+Tab', '4'), /card field/);
   assert.equal(await ev('n.value'), '');
 });
+
+// A Chromium helper that outlives the browser and keeps writing used to fail
+// the capture's prewarm with ENOTEMPTY.
+test('the prewarm removes the profile while a Chromium helper still writes to it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-prewarm-'));
+  const profile = join(dir, 'profile');
+  const chromium = join(dir, 'chromium');
+  const helper = `const fs = require('fs'), d = process.argv[1]; const end = Date.now() + 1200; let i = 0;
+    fs.mkdirSync(d + '/Default', { recursive: true });
+    while (Date.now() < end) { try { fs.writeFileSync(d + '/Default/' + i++, 'x'); } catch {} }`;
+  writeFileSync(chromium, `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('Chromium 140.0.0.0'); process.exit(0); }
+const arg = (n) => process.argv.find((a) => a.startsWith(n + '=')).slice(n.length + 1);
+require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, arg('--user-data-dir')], { stdio: 'ignore' });
+require('http').createServer((q, r) => r.end('{}')).listen(Number(arg('--remote-debugging-port')), '127.0.0.1');
+process.on('SIGTERM', () => process.exit(0));
+`, { mode: 0o755 });
+  const child = spawn(process.execPath, [new URL('./gregale-browser.mjs', import.meta.url).pathname, '--prewarm'],
+    { env: { ...process.env, GREGALE_BROWSER_CHROMIUM: chromium, GREGALE_BROWSER_PROFILE: profile } });
+  let output = '';
+  child.stdout.on('data', (b) => { output += b; });
+  child.stderr.on('data', (b) => { output += b; });
+  const code = await new Promise((r) => child.on('close', r));
+  assert.equal(code, 0, output);
+  assert.equal(existsSync(profile), false, 'the profile is left behind');
+  rmSync(dir, { recursive: true, force: true });
+});

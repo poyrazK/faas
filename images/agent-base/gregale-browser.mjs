@@ -709,6 +709,23 @@ function withinMs(p, ms) {
   return Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 }
 
+// removeProfile deletes a stopped Chromium's profile. Its helper processes can
+// outlive it for a moment and still write there, which fails one removal with
+// ENOTEMPTY.
+async function removeProfile(profile) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt === 50 || !['ENOTEMPTY', 'EBUSY', 'EEXIST'].includes(err.code)) {
+        throw err;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 // prewarm runs Chromium once and stops it, leaving its files in the page
 // cache and nothing running or written: a snapshot captured afterwards has
 // no Chromium state two restores could share (CLAUDE.md invariant 5).
@@ -721,7 +738,7 @@ async function prewarm() {
   const killer = setTimeout(() => chromium.kill('SIGKILL'), 10_000);
   await exited;
   clearTimeout(killer);
-  rmSync(profile, { recursive: true, force: true });
+  await removeProfile(profile);
   if (!ok) {
     console.error('gregale-browser: Chromium did not answer on its DevTools port within 60 s');
     process.exit(1);

@@ -5,8 +5,12 @@ package fcvm
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
@@ -102,4 +106,51 @@ func TestMetalResourceLinksReplacement(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A burst of starts adds and removes veths all the time. On 2026-12-30 that
+// failed 24 of about 294 production starts, because every lookup dumped the
+// whole link table and the kernel marked the dumps interrupted.
+func TestMetalResourceLinksLookupDuringLinkChurn(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root on dedicated Linux KVM")
+	}
+	ip := func(args ...string) error { return exec.Command("ip", args...).Run() }
+	prefix := "gr" + uuid.NewString()[:4]
+	held := prefix + "held"
+	if err := ip("link", "add", held, "type", "veth", "peer", "name", prefix+"heldp"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ip("link", "del", held) })
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			name := fmt.Sprintf("%sc%d", prefix, i)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = ip("link", "add", name, "type", "veth", "peer", "name", name+"p")
+					_ = ip("link", "del", name)
+				}
+			}
+		})
+	}
+	defer wg.Wait()
+	defer close(stop)
+	lookups, slowest := 0, time.Duration(0)
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); lookups++ {
+		start := time.Now()
+		link, err := resourceNetworkLinkAt(held, 0)
+		if err != nil || link == nil || link.Name != held || link.Kind != "veth" {
+			t.Fatalf("lookup %d: %+v %v", lookups, link, err)
+		}
+		if link, err := resourceNetworkLinkAt(prefix+"none", 0); err != nil || link != nil {
+			t.Fatalf("absent lookup %d: %+v %v", lookups, link, err)
+		}
+		slowest = max(slowest, time.Since(start))
+	}
+	t.Logf("%d lookups during link churn, slowest pair %s", lookups, slowest)
 }
