@@ -15,7 +15,8 @@ import (
 // Assessments of an EdgeWAFReviewGroup.
 const (
 	// EdgeWAFReviewLikelyFalsePositive: a documented false positive
-	// (api.EdgeWAFKnownFalsePositive). Spread across clients alone is not
+	// (api.EdgeWAFKnownFalsePositive) sent as real users send it, and not
+	// shell commands (ADR-831 amendment 29). Spread across clients alone is not
 	// enough (ADR-831 amendment 21).
 	EdgeWAFReviewLikelyFalsePositive = "likely_false_positive"
 	// EdgeWAFReviewLikelyAttack: most detections came from clients flagged
@@ -68,7 +69,7 @@ type EdgeWAFReviewGroup struct {
 	// Networks counts the distinct /24 (IPv6 /48) networks of the group's
 	// clients; OtherSignatureClients how many of them also tripped a CRS
 	// rule outside the catalog, or catalog rules of another kind (SQL text,
-	// HTML, GraphQL), in the window (amendment 25).
+	// HTML, GraphQL, shell commands), in the window (amendment 25).
 	Networks              int       `json:"networks"`
 	OtherSignatureClients int       `json:"other_signature_clients"`
 	FirstSeen             time.Time `json:"first_seen"`
@@ -152,16 +153,18 @@ func EdgeWAFRuleCategory(id int) string {
 func EdgeWAFKnownFalsePositive(id int) string {
 	switch id {
 	case 942190:
-		return "GraphQL query in the URL, or with variables in the body"
-	case 932235, 942290:
+		return "GraphQL query with a field named like a SQL function, such as user(id: 5)"
+	case 942290:
 		return "GraphQL request body"
+	case 932235:
+		return "GraphQL request body, or text with shell commands"
 	case 942350:
 		return "prose with SQL keywords after a semicolon"
 	case 942100:
 		return "content that is SQL, such as a docs search or a snippet"
 	case 941160:
 		return "content that is HTML, such as a CMS editor"
-	case 932230, 932250:
+	case 932125, 932230, 932250, 932260:
 		return "text with shell commands, such as a README or a code snippet"
 	}
 	return ""

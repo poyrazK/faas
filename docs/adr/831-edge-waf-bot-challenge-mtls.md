@@ -1963,15 +1963,21 @@ as sent only. Tests: `TestApplyEdgeRuleWAFInlineBody`,
 ## Amendment 29 (2026-12-29): shell commands in text are a known false positive
 
 A block rule refused two kinds of legitimate request in a live test with 23
-kinds: a GraphQL body whose query takes variables (942190), and a JSON field
-with Markdown that shows shell commands, `npm install && npm run build`
-(932230 and 932250). It refused every attack sent.
+kinds: a GraphQL body with a `user(id: $id)` field (942190), and a JSON field
+with Markdown that shows shell commands. It refused every attack sent.
 
-- 932230 and 932250 join the false-positive catalog (amendment 6) as their
-  own kind, "shell". The review called them a likely attack, which could steer
-  a customer away from the exclusion their users need. The evidence a likely
-  false positive takes (amendment 25) is unchanged, so one client probing with
-  shell commands is still not called one.
-- The catalog said 942190 fires on GraphQL in URLs only. It also fires on a
-  body whose query takes variables. Value scoring (amendment 26) covers both.
-- The benign corpus pins both requests.
+- 932125, 932230, 932250 and 932260 join the false-positive catalog
+  (amendment 6) as their own kind, "shell". A code block with everyday
+  commands trips two to five of these and 932235, depending on the commands.
+  932235 was in the catalog for GraphQL bodies; it now counts as either kind,
+  and a client's other rules tell which. Less common commands trip further
+  932 rules, which stay outside the catalog.
+- The review never calls shell commands a likely false positive, whatever the
+  spread (amendment 25), so it shows no Exclude button. A README and a command
+  injection sent from several networks trip the same rules, and excluding them
+  turns off most command-injection detection. The group stays `review`; its
+  reason names the known cause and the exclude command.
+- The catalog said 942190 fires on GraphQL in URLs. It fires on a field named
+  like a SQL function followed by a parenthesis (`user(`), in a URL or a body.
+  Value scoring (amendment 26) covers both.
+- The benign corpus pins these requests.

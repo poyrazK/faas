@@ -49,12 +49,18 @@ These score as attacks at paranoia level 1:
 
 | Traffic | CRS rule IDs |
 |---|---|
-| A GraphQL query in the URL (`GET /graphql?query={...}`) | 942190 |
-| GraphQL request bodies | 932235, 942290; 942190 when the query takes variables |
+| A GraphQL query in the URL with a field named like a SQL function (`user(id: 5)`) | 942190 |
+| GraphQL request bodies | 932235, 942290; 942190 for a field such as `user(id: 5)` |
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 |
-| Text with shell commands: a README, a code snippet (`npm install && npm run build`) | 932230, 932250 |
+| Text with shell commands: a README, a code snippet (`npm install && npm run build`) | 932125, 932230, 932235, 932250, 932260 |
 | Methods other than GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE, such as WebDAV's `PROPFIND` | 911100 |
+
+Excluding the shell command rules turns off most command-injection detection,
+so do it only on the paths that take such text. The review marks these groups
+`review`, never `likely_false_positive`: a README and a command injection trip
+the same rules. Which of the five fire depends on the commands shown, and
+less common commands can trip other 932 rules.
 
 On `/graphql`, `/api/graphql` and paths you list with
 `--waf-graphql-paths`, the WAF can score a query by its string values instead
