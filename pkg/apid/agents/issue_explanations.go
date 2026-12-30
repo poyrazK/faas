@@ -287,7 +287,7 @@ func explanationJSON(run agentstore.IssueRun) api.IssueExplanation {
 		}
 		out.Answer = &answer
 	case api.IssueExplanationFailed:
-		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage)
+		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage, run.ModelFailed)
 	}
 	return out
 }
@@ -307,7 +307,14 @@ func explanationState(runState string) string {
 	return api.IssueExplanationFailed
 }
 
-func explanationFailure(runState, code, message string) *api.AgentRunOutcome {
+// explanationFailure says why an explanation has no answer. modelFailed: no
+// call to the owner's model integration worked, which its harness reports only
+// in the run's log.
+func explanationFailure(runState, code, message string, modelFailed bool) *api.AgentRunOutcome {
+	if code == "" && modelFailed {
+		return &api.AgentRunOutcome{Code: "model_unavailable",
+			Message: "Every call to the model provider failed. Check that the model integration's key is valid and has credit. The run's log has the provider's error."}
+	}
 	if code == "" {
 		code = runState
 	}
