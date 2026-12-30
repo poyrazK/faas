@@ -551,7 +551,8 @@ The same happens with a preset when the earlier run ended before it called a mod
 - The earlier run must have ended; how does not matter. It can be continued more
   than once, and each new run works on its own copy.
 - If the earlier run had read untrusted content, the new one starts tainted.
-- Files left in `output/` are returned and delivered again.
+- The new run returns and delivers only the files in `output/` that it writes or changes. The
+  others are still on its disk, and stay with the earlier run.
 - Anything outside those directories is lost: installed system packages,
   running processes and caches. So are files whose names are not valid UTF-8.
 - Removing the GitHub App afterwards does not delete kept files, and the run can
