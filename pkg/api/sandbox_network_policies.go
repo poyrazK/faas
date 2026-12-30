@@ -15,8 +15,10 @@ const SandboxNetworkPolicyNone = "none"
 
 // SandboxEgressNothing is the allow rule of a session whose policies have no
 // name or address in common. An empty allow list opens every name, so this
-// name, which never resolves (RFC 2606), stands for nothing.
-const SandboxEgressNothing = "nothing-allowed.invalid"
+// name stands for nothing: whoever computes a session's rules also denies it,
+// and deny wins. Nodes refuse reserved names such as .invalid in a rule and end
+// the session, so it is an ordinary one.
+const SandboxEgressNothing = "nothing-allowed.gregale.dev"
 
 // SandboxNetworkPolicy is a named network policy. Enforcement report only
 // marks in the traffic log what the rules would have refused

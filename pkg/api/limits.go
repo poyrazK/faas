@@ -14205,10 +14205,11 @@ var (
 	SandboxNetworkPoliciesMax = [4]int{1, 5, 20, 100}
 	// SandboxNetworkPolicyDenyRulesMax and SandboxNetworkPolicyOwnDenyRulesMax
 	// bound a named policy's deny rules and those a session adds to it. With the
-	// account's SandboxEgressRulesMax they come to at most twice that, all a
-	// node takes for one session, so an edit never makes a list too long.
+	// account's SandboxEgressRulesMax and one for SandboxEgressNothing they
+	// come to at most twice that, all a node takes for one session, so an edit
+	// never makes a list too long.
 	SandboxNetworkPolicyDenyRulesMax    = 60
-	SandboxNetworkPolicyOwnDenyRulesMax = 40
+	SandboxNetworkPolicyOwnDenyRulesMax = 39
 	// SandboxEgressAddressRules says whether a plan's web-mode sessions may
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.

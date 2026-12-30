@@ -318,6 +318,9 @@ func effectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.Networ
 		allow = slices.DeleteFunc(allow, func(r string) bool { return api.SandboxEgressRulesExtended([]string{r}) })
 	}
 	e.allow = api.SandboxEgressBounded(allow)
+	if slices.Contains(e.allow, api.SandboxEgressNothing) {
+		e.deny = unionRules(e.deny, []string{api.SandboxEgressNothing})
+	}
 	return e
 }
 

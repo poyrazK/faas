@@ -27,7 +27,7 @@ A web session's egress rules come from two places: the account's default policy,
 - **Allow** is what the account's policy, the named policy and the session's own rules *all* open. **Deny** is all their deny rules together.
 - Own allow rules outside the policy are refused at create and in an update.
 - A side that only reports goes to the reported rules instead, and bounds nothing.
-- **Nothing in common is not "everything".** An empty allow list opens every name. When an edit leaves a session with no common rule, its allow list becomes `nothing-allowed.invalid`, a name that never resolves (RFC 2606).
+- **Nothing in common is not "everything".** An empty allow list opens every name. When an edit leaves a session with no common rule, `nothing-allowed.gregale.dev` goes on both its allow and its deny list, and deny wins. A reserved name such as `.invalid` would not do: nodes refuse it in a rule and end the session.
 - Brokered credential hosts join a session's own allow list as before, but only inside the policy.
 - In an update, a missing `network.policy` keeps the policy, so changing a session's own rules never drops the limit by accident. Naming another policy replaces the session's own rules too, since they may not fit it.
 - Any `sandboxes:write` key may move a session to another policy or off it. The account's default policy stays the limit such a key cannot pass.
@@ -49,9 +49,9 @@ A web session's egress rules come from two places: the account's default policy,
 |---|---|
 | `SandboxNetworkPoliciesMax` | 1 / 5 / 20 / 100 |
 | `SandboxNetworkPolicyDenyRulesMax` | 60 |
-| `SandboxNetworkPolicyOwnDenyRulesMax` | 40 |
+| `SandboxNetworkPolicyOwnDenyRulesMax` | 39 |
 
-A node takes at most 200 deny rules for one session and ends a session that has more. The account's 100, the policy's 60 and the session's 40 add up to that, so no edit can end a session this way. Allow rules past a node's 100 are left out, which only closes more.
+A node takes at most 200 deny rules for one session and ends a session that has more. The account's 100, the policy's 60, the session's 39 and one for `nothing-allowed.gregale.dev` add up to that, so no edit can end a session this way. Allow rules past a node's 100 are left out, which only closes more.
 
 - The migration only adds. vmmd, schedd and agentd need no change.
 - The switch goes on after every apid runs the release: an older apid's update would drop a session's policy. It needs `FAAS_SANDBOX_EGRESS_POLICY` and `FAAS_SANDBOX_NETWORK_UPDATE`.

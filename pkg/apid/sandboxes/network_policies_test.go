@@ -166,9 +166,12 @@ func mustPut(t *testing.T, f *fixture, name, body string) api.SandboxNetworkPoli
 
 func createOn(t *testing.T, f *fixture, network string) api.Sandbox {
 	t.Helper()
-	var sb api.Sandbox
-	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","network":`+network+`}`, "", &sb); code >= 300 {
-		t.Fatalf("create on %s = %d", network, code)
+	body := `{"preset":"codex","network":` + network + `}`
+	sb, code := f.create(t, pro(), body)
+	if code >= 300 {
+		var prob api.Problem
+		f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", &prob)
+		t.Fatalf("create on %s = %d %s", network, code, prob.Detail)
 	}
 	return sb
 }
@@ -224,9 +227,9 @@ func TestNetworkPolicyRoutes(t *testing.T) {
 func TestNetworkPolicyRefusals(t *testing.T) {
 	f := policyFixture(t)
 	f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"github.com", "pypi.org"}}
-	many := `"d0.example"`
+	many := `"d0.com"`
 	for i := 1; i <= api.SandboxNetworkPolicyDenyRulesMax; i++ {
-		many += `,"d` + strings.Repeat("x", i) + `.example"`
+		many += `,"d` + strings.Repeat("x", i) + `.com"`
 	}
 	for name, tc := range map[string]struct{ policy, body string }{
 		"no rules":             {"ci", `{}`},
@@ -234,7 +237,7 @@ func TestNetworkPolicyRefusals(t *testing.T) {
 		"bad name":             {"CI", `{"allow":["github.com"]}`},
 		"bad rule":             {"ci", `{"allow":["localhost"]}`},
 		"bad enforcement":      {"ci", `{"allow":["github.com"],"enforcement":"maybe"}`},
-		"outside the account":  {"ci", `{"allow":["evil.example"]}`},
+		"outside the account":  {"ci", `{"allow":["evil-example.com"]}`},
 		"too many deny rules":  {"ci", `{"deny":[` + many + `]}`},
 		"address rules closed": {"ci", `{"allow":["github.com:22"]}`},
 	} {
@@ -277,11 +280,11 @@ func TestNetworkPolicyOffByDefault(t *testing.T) {
 
 func TestSessionOnlyNarrowsItsNetworkPolicy(t *testing.T) {
 	f := policyFixture(t)
-	f.store.egress = agentstore.SandboxEgressPolicy{Deny: []string{"evil.example"}}
+	f.store.egress = agentstore.SandboxEgressPolicy{Deny: []string{"evil-example.com"}}
 	mustPut(t, f, "ci", `{"allow":["github.com","pypi.org"],"deny":["gist.github.com"]}`)
 	sb := createOn(t, f, `{"mode":"web","policy":"ci","allow":["api.github.com"],"deny":["pypi.org"]}`)
 	wantRules(t, "allow", sb.Network.Allow, []string{"api.github.com"})
-	wantRules(t, "deny", sb.Network.Deny, []string{"evil.example", "gist.github.com", "pypi.org"})
+	wantRules(t, "deny", sb.Network.Deny, []string{"evil-example.com", "gist.github.com", "pypi.org"})
 	for name, network := range map[string]string{
 		"wider rule":     `{"mode":"web","policy":"ci","allow":["npmjs.org"]}`,
 		"unknown policy": `{"mode":"web","policy":"nope"}`,
@@ -306,13 +309,14 @@ func TestNetworkPolicyEditReachesRunningSessions(t *testing.T) {
 	}
 	f.setState(t, booting.ID, agentstore.SandboxStarting, false)
 
-	if p := mustPut(t, f, "ci", `{"allow":["api.github.com"],"deny":["evil.example"]}`); p.Sandboxes.Pending != 4 {
+	if p := mustPut(t, f, "ci", `{"allow":["api.github.com"],"deny":["evil-example.com"]}`); p.Sandboxes.Pending != 4 {
 		t.Fatalf("pending before the sweep = %+v", p.Sandboxes)
 	}
 	f.h.SweepNetworkPolicies(context.Background())
 	wantRules(t, "plain session", f.session(t, plain.ID).EgressAllow, []string{"api.github.com"})
-	wantRules(t, "plain session's deny", f.session(t, plain.ID).EgressDeny, []string{"evil.example"})
+	wantRules(t, "plain session's deny", f.session(t, plain.ID).EgressDeny, []string{"evil-example.com"})
 	wantRules(t, "own rules the policy no longer covers", f.session(t, narrowed.ID).EgressAllow, []string{api.SandboxEgressNothing})
+	wantRules(t, "and what closes them", f.session(t, narrowed.ID).EgressDeny, []string{"evil-example.com", api.SandboxEgressNothing})
 	wantRules(t, "own rules wider than the policy", f.session(t, wide.ID).EgressAllow, []string{"api.github.com"})
 	wantRules(t, "a session on no policy", f.session(t, other.ID).EgressAllow, []string{"example.com"})
 	wantRules(t, "a booting session, for now", f.session(t, booting.ID).EgressAllow, []string{"github.com", "pypi.org"})
@@ -347,7 +351,7 @@ func TestNetworkPolicyEditLeavesUnchangedSessionsAlone(t *testing.T) {
 func TestUpdateNetworkKeepsMovesAndDropsThePolicy(t *testing.T) {
 	f := policyFixture(t)
 	mustPut(t, f, "ci", `{"allow":["github.com","pypi.org"]}`)
-	mustPut(t, f, "docs", `{"allow":["docs.example"]}`)
+	mustPut(t, f, "docs", `{"allow":["docs-example.com"]}`)
 	sb := createOn(t, f, `{"mode":"web","policy":"ci"}`)
 	f.setState(t, sb.ID, agentstore.SandboxReady, true)
 	var out api.UpdateSandboxNetworkResponse
@@ -355,14 +359,14 @@ func TestUpdateNetworkKeepsMovesAndDropsThePolicy(t *testing.T) {
 		t.Fatalf("own rules = %d %+v", code, out)
 	}
 	wantRules(t, "own rules", out.Network.Allow, []string{"pypi.org"})
-	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["docs.example"]}}`, nil); code < 400 || code >= 500 {
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["docs-example.com"]}}`, nil); code < 400 || code >= 500 {
 		t.Fatalf("rules past the kept policy = %d", code)
 	}
 	out = api.UpdateSandboxNetworkResponse{}
 	if code := patchNetwork(t, f, sb.ID, `{"network":{"policy":"docs"}}`, &out); code != http.StatusOK || out.Network.Policy != "docs" {
 		t.Fatalf("move = %d %+v", code, out)
 	}
-	wantRules(t, "after the move", out.Network.Allow, []string{"docs.example"})
+	wantRules(t, "after the move", out.Network.Allow, []string{"docs-example.com"})
 	out = api.UpdateSandboxNetworkResponse{}
 	if code := patchNetwork(t, f, sb.ID, `{"network":{"policy":"none"}}`, &out); code != http.StatusOK || out.Network.Policy != "" || len(out.Network.Allow) != 0 {
 		t.Fatalf("drop = %d %+v", code, out)
@@ -372,10 +376,10 @@ func TestUpdateNetworkKeepsMovesAndDropsThePolicy(t *testing.T) {
 func TestReportOnlyNetworkPolicyRefusesNothing(t *testing.T) {
 	f := policyFixture(t)
 	mustPut(t, f, "learn", `{"allow":["github.com"],"enforcement":"report"}`)
-	sb := createOn(t, f, `{"mode":"web","policy":"learn","deny":["evil.example"]}`)
+	sb := createOn(t, f, `{"mode":"web","policy":"learn","deny":["evil-example.com"]}`)
 	s := f.session(t, sb.ID)
 	wantRules(t, "enforced allow", s.EgressAllow, nil)
-	wantRules(t, "enforced deny", s.EgressDeny, []string{"evil.example"})
+	wantRules(t, "enforced deny", s.EgressDeny, []string{"evil-example.com"})
 	wantRules(t, "reported allow", s.EgressReportAllow, []string{"github.com"})
 
 	// Enforcing the learned policy is one edit.
@@ -389,14 +393,14 @@ func TestReportOnlyNetworkPolicyRefusesNothing(t *testing.T) {
 
 func TestNetworkPolicyEditKeepsCredentialHostsInsideIt(t *testing.T) {
 	account := agentstore.SandboxEgressPolicy{}
-	creds := []api.SandboxCredentialView{{Env: "T", Hosts: []string{"api.github.com", "api.other.example"}}}
+	creds := []api.SandboxCredentialView{{Env: "T", Hosts: []string{"api.github.com", "api.other-example.com"}}}
 	own := agentstore.SandboxOwnEgress{Allow: []string{"pypi.org"}}
-	p := agentstore.NetworkPolicy{Allow: []string{"github.com", "pypi.org", "db.example:5432"}}
+	p := agentstore.NetworkPolicy{Allow: []string{"github.com", "pypi.org", "db-example.com:5432"}}
 	allow, _, _, _ := sandboxes.EffectiveEgress(account, p, own, creds, false)
 	wantRules(t, "own rules and a credential host", allow, []string{"api.github.com", "pypi.org"})
 	allow, _, _, _ = sandboxes.EffectiveEgress(account, p, agentstore.SandboxOwnEgress{}, nil, true)
 	wantRules(t, "a proxied session", allow, []string{"github.com", "pypi.org"})
-	p.Allow = []string{"db.example:5432"}
+	p.Allow = []string{"db-example.com:5432"}
 	allow, _, _, _ = sandboxes.EffectiveEgress(account, p, agentstore.SandboxOwnEgress{}, nil, true)
 	wantRules(t, "a proxied session on port rules only", allow, []string{api.SandboxEgressNothing})
 }
