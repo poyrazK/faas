@@ -44,6 +44,23 @@ func TestDeliveryStaysSmall(t *testing.T) {
 	}
 }
 
+func TestDeliveryGivesUp(t *testing.T) {
+	now, total := time.Now(), time.Duration(0)
+	for attempts := 1; ; attempts++ {
+		at, retry := releasenotes.RetryFailedAt(attempts, now)
+		if !retry {
+			if attempts != api.ReleaseNotesSendFailuresMax || total < 10*time.Hour || total > 24*time.Hour {
+				t.Fatalf("gave up after %d tries and %s", attempts, total)
+			}
+			return
+		}
+		if wait := at.Sub(now); wait < time.Minute || wait > time.Hour {
+			t.Fatalf("try %d waits %s", attempts, wait)
+		}
+		total += at.Sub(now)
+	}
+}
+
 func TestDeliveryWaitsForGitHub(t *testing.T) {
 	now := time.Now()
 	down := api.ReleaseNotes{CommitsNote: releasenotes.GitHubUnavailable}

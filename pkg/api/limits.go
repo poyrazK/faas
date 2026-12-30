@@ -15940,11 +15940,14 @@ const (
 	// releases, how many it handles per pass, the lease on one, how far back a
 	// release may have taken over, the tries while GitHub is unavailable, and
 	// what a channel message and a webhook payload hold.
-	ReleaseNotesSendIntervalSecs      = 30
-	ReleaseNotesSendBatch             = 20
-	ReleaseNotesSendLeaseSecs         = 600
-	ReleaseNotesSendLookbackHours     = 168
-	ReleaseNotesSendAttemptsMax       = 5
+	ReleaseNotesSendIntervalSecs  = 30
+	ReleaseNotesSendBatch         = 20
+	ReleaseNotesSendLeaseSecs     = 600
+	ReleaseNotesSendLookbackHours = 168
+	ReleaseNotesSendAttemptsMax   = 5
+	// Notes that cannot be written for another reason are tried this often,
+	// about 13 hours, and then skipped.
+	ReleaseNotesSendFailuresMax       = 18
 	ReleaseNotesNoticeItemsMax        = 12
 	ReleaseNotesNoticeItemMaxBytes    = 140
 	ReleaseNotesNoticeSummaryMaxBytes = 700

@@ -293,15 +293,12 @@ func releaseSlackPayload(n ReleaseNotice) map[string]any {
 		EventScheduleBlocked: ":warning:", EventCacheRefreshFailed: ":warning:", EventCanaryCacheHeld: ":warning:",
 		EventEnvironmentChangeRequested: ":hourglass_flowing_sand:", EventEnvironmentChangeApproved: ":white_check_mark:",
 		EventEnvironmentChangeRejected: ":no_entry:", EventEnvironmentChangeExpired: ":alarm_clock:"}[n.Event]
-	lines := releaseLines(n)
-	escaped := make([]string, 0, len(lines))
-	for _, line := range lines {
-		escaped = append(escaped, slackEscape(line))
-	}
 	headline := releaseHeadline(n)
-	text := fmt.Sprintf("%s *%s*\n%s", icon, slackEscape(headline), strings.Join(escaped, "\n"))
+	text := fmt.Sprintf("%s *%s*\n", icon, slackEscape(headline))
 	if n.Event == EventReleaseNotes {
-		text = safetext.Truncate(text, slackSectionMaxBytes)
+		text += slackReleaseNotes(n, slackSectionMaxBytes-len(text))
+	} else {
+		text += slackLines(releaseLines(n))
 	}
 	blocks := []map[string]any{{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}}}
 	if review := reviewLink(n.ReviewURL, ""); review != "" {
@@ -315,6 +312,40 @@ func releaseSlackPayload(n ReleaseNotice) map[string]any {
 		blocks = append(blocks, map[string]any{"type": "actions", "elements": buttons})
 	}
 	return map[string]any{"text": headline, "blocks": blocks}
+}
+
+func slackLines(lines []string) string {
+	escaped := make([]string, 0, len(lines))
+	for _, line := range lines {
+		escaped = append(escaped, slackEscape(line))
+	}
+	return strings.Join(escaped, "\n")
+}
+
+// slackReleaseNotes fits the notes in limit bytes. Items are left out first and
+// counted, then the summary, so the changes and the compare link stay.
+func slackReleaseNotes(n ReleaseNotice, limit int) string {
+	text := slackLines(releaseNotesLines(n))
+	if n.Notes != nil {
+		notes := *n.Notes
+		n.Notes = &notes
+		for len(text) > limit && len(notes.Items) > 0 {
+			notes.Items, notes.More = notes.Items[:len(notes.Items)-1], notes.More+1
+			text = slackLines(releaseNotesLines(n))
+		}
+		if len(text) > limit {
+			notes.Summary = ""
+			text = slackLines(releaseNotesLines(n))
+		}
+	}
+	if len(text) <= limit {
+		return text
+	}
+	text = safetext.Truncate(text, limit)
+	if at := strings.LastIndexByte(text, '&'); at >= 0 && !strings.Contains(text[at:], ";") {
+		text = text[:at] // Half of an escaped character.
+	}
+	return text
 }
 
 func slackButton(label, link, actionID, style string) map[string]any {

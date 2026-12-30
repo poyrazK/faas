@@ -9877,9 +9877,11 @@ type Querier interface {
 	// Adds one round's probe counts for a gate and revision.
 	RecordReleaseGateProbeResult(ctx context.Context, db DBTX, arg RecordReleaseGateProbeResultParams) error
 	// A release is announced once it took over production: a rollout that
-	// completed, or an activated project release that is not a rollback. One that a
-	// newer release replaced since is announced too; its commits are in no other
-	// notes.
+	// completed and got all traffic, or an activated project release that is not a
+	// rollback. One that a newer release replaced since is announced too; its
+	// commits are in no other notes. A canary takes over when it completes and a
+	// manual split when it reaches 100%, however long after their first traffic. A
+	// rollback also sets promoted_at, but a newer release has served by then.
 	RecordReleaseNotesSends(ctx context.Context, db DBTX, arg RecordReleaseNotesSendsParams) (int64, error)
 	RecordReleaseTaskPostgresBindings(ctx context.Context, db DBTX, arg RecordReleaseTaskPostgresBindingsParams) error
 	RecordRepositoryPreviewVerification(ctx context.Context, db DBTX, arg RecordRepositoryPreviewVerificationParams) (int64, error)

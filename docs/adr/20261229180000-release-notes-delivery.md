@@ -16,8 +16,9 @@ arrive by themselves where they already read about releases.
    email channels and the time delivery was turned on. Releases that took over
    earlier are not announced. Changing the channels keeps that time.
 2. **When:** once per release, after it took over production: a completed
-   rollout that has received traffic, or a project release activation that is
-   not a rollback. A release that a newer one replaced in between is announced
+   rollout that got all traffic, or a project release activation that is not a
+   rollback. The time of a canary is its completion and of a manual split its
+   100%, not their first traffic. A release that a newer one replaced in between is announced
    too, because the newer release's notes start after it. Previews and other
    environments are not announced.
 3. **Once:** `release_notes_sends` has one row per release. apid finds new
@@ -35,7 +36,8 @@ arrive by themselves where they already read about releases.
    own workflow token. The Gregale GitHub App gets no `contents: write`.
 7. **Cost:** none. An AI summary is included only if someone already asked for
    it. When GitHub cannot be read, five tries over about 15 minutes come first;
-   then the notes go out without commits and say so.
+   then the notes go out without commits and say so. Any other error is tried
+   18 times over about 13 hours; then the release is marked `skipped`.
 
 ## Consequences
 

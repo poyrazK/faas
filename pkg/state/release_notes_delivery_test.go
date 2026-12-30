@@ -124,12 +124,80 @@ func TestReleaseNotesDelivery(t *testing.T) {
 			if err != nil || len(got) != 1 || got[0].Event != state.AppWebhookEventReleaseNotesReady {
 				t.Fatalf("webhook deliveries = %+v, %v", got, err)
 			}
+
+			// A canary and a manual split are announced when they take over, also
+			// when delivery was turned on after their first traffic.
+			staged := func(d state.Deployment) string {
+				d.AppID, d.Kind, d.Status, d.Scope = app.ID, state.DeploymentKindImage, state.DeployPending, "default"
+				d, err := s.CreateDeployment(ctx, d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.MarkDeploymentLive(ctx, d.ID); err != nil {
+					t.Fatal(err)
+				}
+				return d.ID
+			}
+			again := func() time.Time {
+				if err := s.DeleteReleaseNotesDelivery(ctx, app.ID); err != nil {
+					t.Fatal(err)
+				}
+				// The clock of a local Postgres and this one may differ a little.
+				time.Sleep(20 * time.Millisecond)
+				at := time.Now().UTC()
+				if _, err := s.SetReleaseNotesDelivery(ctx, state.ReleaseNotesDelivery{AppID: app.ID, AccountID: account.ID, UpdatedBy: "a"}, at); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(20 * time.Millisecond)
+				return at
+			}
+			split := staged(state.Deployment{ImageDigest: "sha256:s", TrafficPercent: 10, TrafficPercentExplicit: true})
+			if early := claim(time.Now().UTC().Add(time.Second)); len(early) != 0 {
+				t.Fatalf("announced at 10%%: %+v", early)
+			}
+			again()
+			if _, err := s.UpdateDeploymentTraffic(ctx, split, 100); err != nil {
+				t.Fatal(err)
+			}
+			if done := claim(time.Now().UTC().Add(time.Second)); len(done) != 1 || done[split].Attempts != 1 {
+				t.Fatalf("a split that reached 100%% = %+v", done)
+			}
+			canary := staged(state.Deployment{ImageDigest: "sha256:r", TrafficPercent: 10, CanaryPreset: "custom", CanaryTotalSteps: 2, CanaryStages: json.RawMessage(`[10,100]`)})
+			again()
+			if early := claim(time.Now().UTC().Add(time.Second)); len(early) != 0 {
+				t.Fatalf("announced a canary on its way: %+v", early)
+			}
+			if _, _, err := s.(state.CanaryAdvancer).AdvanceCanary(ctx, canary, state.CanaryAdvanceParams{ExpectedStep: 0, TrafficPercent: 100,
+				Audit: state.DeploymentAudit{Kind: state.DeployTrafficChanged, Actor: "test:canary"}}); err != nil {
+				t.Fatal(err)
+			}
+			if done := claim(time.Now().UTC().Add(time.Second)); len(done) != 1 || done[canary].Attempts != 1 {
+				t.Fatalf("a completed canary = %+v", done)
+			}
 			if err := s.DeleteReleaseNotesDelivery(ctx, app.ID); err != nil {
 				t.Fatal(err)
 			}
-			release("sha256:e", true)
+			unannounced := release("sha256:e", true)
 			if off := claim(now.Add(5 * time.Minute)); len(off) != 0 {
 				t.Fatalf("claimed while off: %+v", off)
+			}
+			on = time.Now().UTC()
+			if _, err := s.SetReleaseNotesDelivery(ctx, state.ReleaseNotesDelivery{AppID: app.ID, AccountID: account.ID, UpdatedBy: "a"}, on); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(20 * time.Millisecond)
+			newest := release("sha256:f", true)
+			if _, err := s.PrepareDeploymentRollback(ctx, app.ID, unannounced); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.MarkDeploymentLive(ctx, unannounced); err != nil {
+				t.Fatal(err)
+			}
+			if back := claim(time.Now().UTC().Add(time.Second)); len(back) != 1 || back[newest].Attempts != 1 {
+				t.Fatalf("after a rollback = %+v; want only the release that was new", back)
+			}
+			if err := s.DeleteReleaseNotesDelivery(ctx, app.ID); err != nil {
+				t.Fatal(err)
 			}
 			if err := s.DeleteReleaseNotesDelivery(ctx, app.ID); !errors.Is(err, state.ErrNotFound) {
 				t.Fatalf("turned off twice: %v", err)

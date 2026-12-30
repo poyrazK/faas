@@ -63,12 +63,15 @@ gregale release notes-delivery --app my-api --off
 ```
 
 From then on, every production release is announced once, when it has taken
-over production: at the end of its canary, or when it goes live without one.
+over production: at the end of its canary, when it goes live without one, or
+when a manual traffic split reaches 100%.
 The message lists up to 12 pull requests and commits, the changes, and a link
 to the release. A rollback announces nothing, and a preview never does.
 
 - **If GitHub cannot be read,** Gregale tries again for about 15 minutes, then
   sends the notes without commits and says so.
+- **If the notes cannot be written** for another reason, Gregale tries for about
+  half a day and then marks them `skipped`.
 - **AI summary:** the message includes one if you asked for it while the
   release was still rolling out. Sending notes never starts one, so it costs
   nothing.

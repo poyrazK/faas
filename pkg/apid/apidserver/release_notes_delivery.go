@@ -177,14 +177,36 @@ func (s *server) sendDueReleaseNotes(ctx context.Context, store state.ReleaseNot
 		if ctx.Err() != nil {
 			return // The lease ends and another pass sends them.
 		}
-		if err := s.sendReleaseNotes(ctx, store, send, now); err != nil && !errors.Is(err, state.ErrNotFound) {
-			logCustomerFailure(s.log, "send release notes of "+send.DeploymentID, err)
+		if err := s.sendReleaseNotes(ctx, store, send, now); err != nil {
+			s.releaseNotesSendFailed(ctx, store, send, now, err)
 		}
 	}
 }
 
-// sendReleaseNotes writes one release's notes and queues them. An error leaves
-// the send for the pass after its lease.
+// releaseNotesSendFailed tries a send again later, or gives it up when its
+// release is gone or it failed too often.
+func (s *server) releaseNotesSendFailed(ctx context.Context, store state.ReleaseNotesDeliveryStore, send state.ReleaseNotesSend, now time.Time, err error) {
+	// Recorded also when the pass ran out of time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	at, retry := releasenotes.RetryFailedAt(send.Attempts, now)
+	gone := errors.Is(err, state.ErrNotFound)
+	if !gone {
+		logCustomerFailure(s.log, "send release notes of "+send.DeploymentID, err)
+	}
+	if gone || !retry {
+		err = store.SkipReleaseNotesSend(ctx, send, now)
+	} else {
+		err = store.RetryReleaseNotesSend(ctx, send, at)
+	}
+	// ErrNotFound: another worker took the send over, or finished it.
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		logCustomerFailure(s.log, "record failed release notes of "+send.DeploymentID, err)
+	}
+}
+
+// sendReleaseNotes writes one release's notes and queues them. The caller
+// records an error.
 func (s *server) sendReleaseNotes(ctx context.Context, store state.ReleaseNotesDeliveryStore, send state.ReleaseNotesSend, now time.Time) error {
 	app, err := s.store.AppByID(ctx, send.AppID)
 	if err != nil {

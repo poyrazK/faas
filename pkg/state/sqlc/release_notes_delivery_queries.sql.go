@@ -204,7 +204,12 @@ JOIN deployments d ON d.app_id = a.id AND d.scope IN ('', 'default', 'production
 WHERE NOT EXISTS (SELECT 1 FROM release_notes_sends s WHERE s.deployment_id = d.id)
   AND ((d.rollout_state = 'complete' AND d.status IN ('live', 'superseded') AND EXISTS (
             SELECT 1 FROM deployment_first_traffic f WHERE f.deployment_id = d.id
-              AND f.recorded_at >= GREATEST(c.enabled_at, $2::timestamptz)))
+              AND (d.canary_total_steps > 0 OR d.traffic_percent = 100 OR f.entered_at_full_traffic OR d.promoted_at IS NOT NULL)
+              AND (f.recorded_at >= GREATEST(c.enabled_at, $2::timestamptz)
+                   OR (d.canary_total_steps > 0 AND d.rollout_completed_at >= GREATEST(c.enabled_at, $2::timestamptz))
+                   OR (d.promoted_at >= GREATEST(c.enabled_at, $2::timestamptz) AND NOT EXISTS (
+                        SELECT 1 FROM deployments n JOIN deployment_first_traffic nf ON nf.deployment_id = n.id
+                        WHERE n.app_id = d.app_id AND n.scope IN ('', 'default', 'production') AND n.created_at > d.created_at)))))
        OR EXISTS (
             SELECT 1 FROM project_release_activation_receipts p
             LEFT JOIN project_release_sets r ON r.id = p.release_id
@@ -222,9 +227,11 @@ type RecordReleaseNotesSendsParams struct {
 }
 
 // A release is announced once it took over production: a rollout that
-// completed, or an activated project release that is not a rollback. One that a
-// newer release replaced since is announced too; its commits are in no other
-// notes.
+// completed and got all traffic, or an activated project release that is not a
+// rollback. One that a newer release replaced since is announced too; its
+// commits are in no other notes. A canary takes over when it completes and a
+// manual split when it reaches 100%, however long after their first traffic. A
+// rollback also sets promoted_at, but a newer release has served by then.
 func (q *Queries) RecordReleaseNotesSends(ctx context.Context, db DBTX, arg RecordReleaseNotesSendsParams) (int64, error) {
 	result, err := db.Exec(ctx, recordReleaseNotesSends, arg.Now, arg.Since, arg.MaxRows)
 	if err != nil {

@@ -322,13 +322,27 @@ func (m *MemStore) RecordReleaseNotesSends(_ context.Context, now, since time.Ti
 
 func (m *MemStore) releaseTookOverLocked(d Deployment, enabledAt, since time.Time) bool {
 	recent := func(at time.Time) bool { return !at.IsZero() && !at.Before(enabledAt) && !at.Before(since) }
-	if d.RolloutState == "complete" && (d.Status == DeployLive || d.Status == DeploySuperseded) && recent(m.deploymentFirstTraffic[d.ID].recordedAt) {
-		return true
+	if first, served := m.deploymentFirstTraffic[d.ID]; served && d.RolloutState == "complete" && (d.Status == DeployLive || d.Status == DeploySuperseded) &&
+		(d.CanaryTotalSteps > 0 || d.TrafficPercent == 100 || first.baseline.EnteredAtFullTraffic || d.PromotedAt != nil) {
+		if recent(first.recordedAt) || d.CanaryTotalSteps > 0 && d.RolloutCompletedAt != nil && recent(*d.RolloutCompletedAt) ||
+			d.PromotedAt != nil && recent(*d.PromotedAt) && !m.newerReleaseServedLocked(d) {
+			return true
+		}
 	}
 	return slices.ContainsFunc(m.projectReleaseActivations[d.ID], func(r deploymentReleaseReceipt) bool {
 		a := r.baseline.ProjectActivation
 		return IsProductionScope(a.Environment) && m.projectReleaseSets[a.ReleaseID].RollbackSourceReleaseID == "" && recent(r.recordedAt)
 	})
+}
+
+// newerReleaseServedLocked tells a rollback to d from d's own takeover.
+func (m *MemStore) newerReleaseServedLocked(d Deployment) bool {
+	for _, other := range m.deployments {
+		if _, served := m.deploymentFirstTraffic[other.ID]; served && other.AppID == d.AppID && IsProductionScope(other.Scope) && other.CreatedAt.After(d.CreatedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *MemStore) ClaimReleaseNotesSends(_ context.Context, now, leasedUntil time.Time, limit int) ([]ReleaseNotesSend, error) {

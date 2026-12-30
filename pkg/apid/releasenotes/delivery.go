@@ -34,6 +34,15 @@ func RetryAt(notes api.ReleaseNotes, attempts int, now time.Time) (time.Time, bo
 	return now.Add(time.Minute << max(attempts-1, 0)), true
 }
 
+// RetryFailedAt is when notes that could not be written are tried again, and
+// false after the last try.
+func RetryFailedAt(attempts int, now time.Time) (time.Time, bool) {
+	if attempts >= api.ReleaseNotesSendFailuresMax {
+		return time.Time{}, false
+	}
+	return now.Add(min(time.Minute<<max(attempts-1, 0), time.Hour)), true
+}
+
 // Notice is the notes for a Slack or email channel.
 func Notice(notes api.ReleaseNotes, app state.App, d state.Deployment, link string) alertchannels.ReleaseNotice {
 	out := alertchannels.ReleaseNoticeNotes{Removed: len(notes.RemovedCommits), CompareURL: notes.Changes.Code.CompareURL}

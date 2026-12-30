@@ -174,4 +174,15 @@ func TestReleaseNotesMessage(t *testing.T) {
 	if len(block) > 3000 {
 		t.Errorf("a section of %d bytes is over Slack's limit", len(block))
 	}
+	if !strings.Contains(block, "and 4 more") || !strings.Contains(block, "Buy gift cards.") || !strings.HasSuffix(block, "compare/a...b") {
+		t.Errorf("a long message lost its last lines:\n%s", block)
+	}
+	if len(n.Notes.Items) != 1 || n.Notes.More != 3 {
+		t.Errorf("the notice was changed: %+v", n.Notes)
+	}
+	n.Changes = strings.Repeat("&", 3000)
+	block = SlackPayload(ReleaseMessage(n, time.Now()))["blocks"].([]map[string]any)[0]["text"].(map[string]any)["text"].(string)
+	if len(block) > 3000 || !strings.HasSuffix(block, "&amp;") {
+		t.Errorf("a section of %d bytes ends in %q", len(block), block[len(block)-10:])
+	}
 }
