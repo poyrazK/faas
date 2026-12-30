@@ -21746,6 +21746,7 @@
     "table": "sandbox_job_pull_request_triggers",
     "columns": [
       "account_id",
+      "allow_secrets",
       "base_branches",
       "changes",
       "created_at",

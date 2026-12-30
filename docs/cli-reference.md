@@ -7166,7 +7166,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--allow-secrets] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7179,6 +7179,7 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--no-pull-requests` | do not run on pull requests |  |
 | `--merge-result` | test pull requests as merged into their base branch |  |
 | `--no-failure-email` | send no email when a push branch or the schedule starts to fail |  |
+| `--allow-secrets` | give the job&#39;s secrets to its runs; needs --no-pull-requests, and whoever can push to the branches can read them |  |
 | `--paths <PATTERN>` | run only when a pull request or push changes a file that matches |  |
 | `--paths-ignore <PATTERN>` | do not count changes to files that match |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
