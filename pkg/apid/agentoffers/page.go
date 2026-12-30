@@ -70,6 +70,7 @@ var pageRoutes = []pageRoute{
 	{http.MethodDelete, "/agent-runs/{id}", api.ScopePlatformTenantAgentsRun, (*Service).CancelSelfRun},
 	{http.MethodPut, "/agent-runs/{id}/rating", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfRating},
 	{http.MethodDelete, "/agent-runs/{id}/rating", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfRating},
+	{http.MethodPost, "/agent-runs/{id}/dispute", api.ScopePlatformTenantAgentsRun, (*Service).OpenSelfDispute},
 	{http.MethodGet, "/agent-runs/{id}/approvals", api.ScopePlatformTenantAgentsApprove, (*Service).ListSelfApprovals},
 	{http.MethodPost, "/agent-runs/{id}/approvals/{approval_id}", api.ScopePlatformTenantAgentsApprove, (*Service).DecideSelfApproval},
 	{http.MethodGet, "/agent-model-keys", api.ScopePlatformTenantAgentKeysManage, (*Service).ListSelfModelKeys},

@@ -79,6 +79,9 @@ type CustomerAgentPricing struct {
 	// ChargeFailedRuns: a run that fails, times out or is cancelled is
 	// charged for what it used, unless Gregale caused the failure.
 	ChargeFailedRuns bool `json:"charge_failed_runs"`
+	// ChargeFailedChecks: a run whose result did not pass the seller's checks
+	// is charged for what it used, at most the price above.
+	ChargeFailedChecks bool `json:"charge_failed_checks"`
 }
 
 type CustomerAgentList struct {
@@ -148,6 +151,9 @@ type CustomerAgentRun struct {
 	StartedAt         *time.Time              `json:"started_at,omitempty"`
 	FinishedAt        *time.Time              `json:"finished_at,omitempty"`
 	Charge            *CustomerAgentRunCharge `json:"charge,omitempty"`
+	// OutcomeCheckStatus is passed, failed or unavailable when the seller has
+	// the results of this agent checked.
+	OutcomeCheckStatus string `json:"outcome_check_status,omitempty"`
 	// CanRate and Rating are set only when one finished run is read.
 	CanRate bool                 `json:"can_rate,omitempty"`
 	Rating  *CustomerAgentRating `json:"rating,omitempty"`
@@ -159,6 +165,9 @@ type CustomerAgentRunCharge struct {
 	AmountMillicents int64  `json:"amount_millicents"`
 	Reason           string `json:"reason"`
 	Waived           bool   `json:"waived"`
+	// CanDispute: the customer may dispute the charge now, once.
+	CanDispute bool                   `json:"can_dispute,omitempty"`
+	Dispute    *AgentRunChargeDispute `json:"dispute,omitempty"`
 }
 
 type CustomerAgentRunList struct {

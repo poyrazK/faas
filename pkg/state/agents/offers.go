@@ -46,6 +46,10 @@ type OfferSpec struct {
 	AIMarkupBasisPoints        int64
 	ComputeMillicentsPerGBHour int64
 	ChargeFailedRuns           bool
+	// ChargeFailedChecks decides alone for a run whose outcome checks failed
+	// (ADR-20261230092924). With it a per-run price has usage prices too, for
+	// those runs, and is the most one costs.
+	ChargeFailedChecks bool
 	// ModelKey is whose provider key a tenant's run uses: the seller's or
 	// the customer's own.
 	ModelKey string
@@ -184,7 +188,7 @@ func (s *Store) putOffer(ctx context.Context, tx pgx.Tx, accountID string, agent
 		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
 			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
 			PriceMillicents: spec.PriceMillicents, AiMarkupBasisPoints: int32(spec.AIMarkupBasisPoints), //nolint:gosec // G115: at most api.PlatformTenantAIMarkupMaxBasisPoints.
-			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ModelKey: spec.ModelKey,
+			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ChargeFailedChecks: spec.ChargeFailedChecks, ModelKey: spec.ModelKey,
 			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart,
 			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections), Files: spec.Files, Chat: spec.Chat,
 			ChatPricing: spec.ChatPricing, ChatMessagesMax: optInt(spec.ChatMessagesMax)}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
@@ -463,7 +467,7 @@ func (s *Store) planCurrency(ctx context.Context, db sqlc.DBTX, accountID, planI
 func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
 		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, AIMarkupBasisPoints: int64(row.AiMarkupBasisPoints),
-		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, ModelKey: row.ModelKey,
+		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, ChargeFailedChecks: row.ChargeFailedChecks, ModelKey: row.ModelKey,
 		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart, TrialRuns: int(row.TrialRuns), Connections: string(row.Connections),
 		Files: row.Files, Chat: row.Chat, ChatPricing: row.ChatPricing, ChatMessagesMax: int(row.ChatMessagesMax)}, ManagedVersion: int(row.ManagedVersion),
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}

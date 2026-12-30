@@ -25,7 +25,7 @@ const (
 	AgentRunChargeConversation = "conversation"
 	AgentRunChargeNotSucceeded = "not_succeeded"
 	// AgentRunChargeUnsuccessful: the offer charges what a run used although
-	// it did not succeed.
+	// it did not succeed, or its outcome checks failed.
 	AgentRunChargeUnsuccessful = "unsuccessful"
 	// AgentRunChargePlatformFault: Gregale ended the run, which is free.
 	AgentRunChargePlatformFault = "platform_fault"
@@ -49,6 +49,7 @@ type AgentChargeStore interface {
 	// the tenant gets prepaid credit for the amount. Waiving again returns
 	// the first waiver and false.
 	WaiveAgentRunCharge(ctx context.Context, accountID, tenantID, runID, reason string) (AgentRunCharge, bool, error)
+	AgentChargeDisputeStore
 }
 
 var _ AgentChargeStore = (*PgStore)(nil)
@@ -60,13 +61,14 @@ type AgentRunCharge struct {
 	AgentName        string
 	OfferRevision    int
 	AmountMillicents int64
-	// Usage is set for a usage-priced run.
+	// Usage is set for a run charged for what it used.
 	Usage      *AgentRunChargeUsage
 	Reason     string
 	FinishedAt time.Time
 	// StatementID is the finalized statement that bills the run, if any.
 	StatementID string
 	Waiver      *AgentRunChargeWaiver
+	Dispute     *AgentRunChargeDispute
 }
 
 // AgentRunChargeUsage is what a usage-priced run used: what its model calls
@@ -129,10 +131,19 @@ func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.Li
 		}
 	}
 	charge.AmountMillicents, charge.Reason = run.PriceMillicents, AgentRunChargeSucceeded
-	if run.PricingModel == api.AgentPricingUsage {
+	chargeFailure := run.ChargeFailedRuns
+	perRunUsage := false
+	if run.OutcomeCode == api.AgentOutcomeCheckFailedCode {
+		chargeFailure = run.ChargeFailedChecks
+		perRunUsage = chargeFailure && run.PricingModel == api.AgentPricingPerRun
+	}
+	if run.PricingModel == api.AgentPricingUsage || perRunUsage {
 		price := api.AgentUsagePrice{AIMarkupBasisPoints: int64(run.AiMarkupBasisPoints), ComputeMillicentsPerGBHour: run.ComputeMillicentsPerGbHour}
 		used := price.Amount(run.AiCostMillicents, run.ComputeMbMs)
 		most := run.MaxMillicents
+		if perRunUsage {
+			most = min(most, run.PriceMillicents) // a failure never costs more than a success
+		}
 		if run.Trial {
 			most = used // it charges nothing, so nothing is cut
 		}
@@ -143,7 +154,7 @@ func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.Li
 		switch {
 		case api.AgentRunPlatformFault(run.OutcomeCode, run.Reported):
 			charge.AmountMillicents, charge.Capped, charge.Reason = 0, false, AgentRunChargePlatformFault
-		case run.ChargeFailedRuns && charge.AmountMillicents > 0:
+		case chargeFailure && charge.AmountMillicents > 0:
 			charge.Reason = AgentRunChargeUnsuccessful
 		default:
 			charge.AmountMillicents, charge.Capped, charge.Reason = 0, false, AgentRunChargeNotSucceeded
@@ -193,14 +204,41 @@ func (s *PgStore) ListPlatformTenantAgentCharges(ctx context.Context, accountID,
 }
 
 func (s *PgStore) WaiveAgentRunCharge(ctx context.Context, accountID, tenantID, runID, reason string) (out AgentRunCharge, created bool, err error) {
+	err = s.changeAgentRunCharge(ctx, accountID, tenantID, runID, &out, func(c agentChargeChange) error {
+		if c.row.Waived {
+			return nil
+		}
+		created = true
+		if err := c.waive(ctx, reason); err != nil {
+			return err
+		}
+		// Waiving gives a customer that disputed the charge what it asked for.
+		return c.decide(ctx, AgentChargeDisputeAccepted, "")
+	})
+	if err != nil {
+		return AgentRunCharge{}, false, err
+	}
+	return out, created, nil
+}
+
+// agentChargeChange is one tenant's charge while its account is locked.
+type agentChargeChange struct {
+	tx                  pgx.Tx
+	q                   *sqlc.Queries
+	accountID, tenantID string
+	row                 sqlc.GetTenantAgentRunChargeRow
+}
+
+// changeAgentRunCharge runs change on a tenant's charge and reads the charge
+// again into out. Drafting and finalizing take the same account lock, so the
+// run cannot move onto a statement meanwhile.
+func (s *PgStore) changeAgentRunCharge(ctx context.Context, accountID, tenantID, runID string, out *AgentRunCharge, change func(agentChargeChange) error) error {
 	if uuid.Validate(runID) != nil {
-		return AgentRunCharge{}, false, ErrNotFound
+		return ErrNotFound
 	}
 	q := sqlc.New()
 	key := sqlc.GetTenantAgentRunChargeParams{AccountID: issueUUID(accountID), TenantID: issueUUID(tenantID), RunID: issueUUID(runID)}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Drafting and finalizing take the same lock, so a run cannot move
-		// onto a statement while it is waived.
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := q.LockAccountForAgentCharges(ctx, tx, key.AccountID); err != nil {
 			return fmt.Errorf("lock account: %w", err)
 		}
@@ -211,31 +249,30 @@ func (s *PgStore) WaiveAgentRunCharge(ctx context.Context, accountID, tenantID, 
 		if err != nil {
 			return fmt.Errorf("read agent run charge: %w", err)
 		}
-		if row.Waived {
-			out = agentRunChargeFrom(row)
-			return nil
-		}
-		if row.AmountMillicents == 0 {
-			return ErrAgentRunChargeFree
-		}
-		grant, err := unbillAgentRun(ctx, q, tx, accountID, tenantID, row)
-		if err != nil {
+		if err := change(agentChargeChange{tx: tx, q: q, accountID: accountID, tenantID: tenantID, row: row}); err != nil {
 			return err
 		}
-		if err := q.InsertAgentRunChargeWaiver(ctx, tx, sqlc.InsertAgentRunChargeWaiverParams{RunID: key.RunID, AccountID: key.AccountID,
-			Reason: reason, CreditGrantID: grant}); err != nil {
-			return fmt.Errorf("insert agent run waiver: %w", err)
-		}
 		if row, err = q.GetTenantAgentRunCharge(ctx, tx, key); err != nil {
-			return fmt.Errorf("read waived charge: %w", err)
+			return fmt.Errorf("read changed charge: %w", err)
 		}
-		out, created = agentRunChargeFrom(row), true
+		*out = agentRunChargeFrom(row)
 		return nil
 	})
-	if err != nil {
-		return AgentRunCharge{}, false, err
+}
+
+func (c agentChargeChange) waive(ctx context.Context, reason string) error {
+	if c.row.AmountMillicents == 0 {
+		return ErrAgentRunChargeFree
 	}
-	return out, created, nil
+	grant, err := unbillAgentRun(ctx, c.q, c.tx, c.accountID, c.tenantID, c.row)
+	if err != nil {
+		return err
+	}
+	if err := c.q.InsertAgentRunChargeWaiver(ctx, c.tx, sqlc.InsertAgentRunChargeWaiverParams{RunID: c.row.RunID, AccountID: issueUUID(c.accountID),
+		Reason: reason, CreditGrantID: grant}); err != nil {
+		return fmt.Errorf("insert agent run waiver: %w", err)
+	}
+	return nil
 }
 
 // unbillAgentRun supersedes the drafts that bill a run, and grants the
@@ -273,7 +310,7 @@ func unbillAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, accountID, 
 func agentRunChargeFrom(row sqlc.GetTenantAgentRunChargeRow) AgentRunCharge {
 	out := AgentRunCharge{RunID: issueID(row.RunID), AgentID: issueID(row.AgentID), AgentName: row.AgentName, OfferRevision: int(row.OfferRevision),
 		AmountMillicents: row.AmountMillicents, Reason: row.Reason, FinishedAt: row.FinishedAt.Time.UTC()}
-	if row.PricingModel == api.AgentPricingUsage {
+	if row.PricingModel == api.AgentPricingUsage || row.Reason == AgentRunChargeUnsuccessful {
 		out.Usage = &AgentRunChargeUsage{AICostMillicents: row.AiCostMillicents, ComputeMBMillis: row.ComputeMbMs, Capped: row.Capped}
 	}
 	if row.StatementID.Valid {
@@ -284,6 +321,10 @@ func agentRunChargeFrom(row sqlc.GetTenantAgentRunChargeRow) AgentRunCharge {
 		if row.CreditGrantID.Valid {
 			out.Waiver.CreditGrantID = issueID(row.CreditGrantID)
 		}
+	}
+	if row.DisputeState != "" {
+		out.Dispute = &AgentRunChargeDispute{State: row.DisputeState, Reason: row.DisputeReason, Reply: row.DisputeReply,
+			OpenedAt: row.DisputedAt.Time.UTC(), DecidedAt: disputeDecidedAt(row.DisputeDecidedAt)}
 	}
 	return out
 }

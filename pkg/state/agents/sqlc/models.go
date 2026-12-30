@@ -931,6 +931,7 @@ type AgentOfferRevision struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -1287,6 +1288,15 @@ type AgentRunCharge struct {
 	Reason           string
 	ConversationID   pgtype.UUID
 	FinishedAt       pgtype.Timestamptz
+}
+
+type AgentRunChargeDispute struct {
+	RunID     pgtype.UUID
+	State     string
+	Reason    string
+	Reply     string
+	CreatedAt pgtype.Timestamptz
+	DecidedAt pgtype.Timestamptz
 }
 
 type AgentRunChargeQueue struct {

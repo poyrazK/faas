@@ -3,6 +3,7 @@ package gregalemanifest
 // adr: 20261222164500 — amendment 9: gregale.yaml sets an agent's offer.
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -76,6 +77,28 @@ func TestAgentOfferUsagePricing(t *testing.T) {
 	}
 }
 
+func TestAgentOfferFailedCheckPricing(t *testing.T) {
+	for name, tc := range map[string]struct{ text, want string }{
+		"free with a price": {"title: A\nprice_usd: 5\n", `{"model":"per_run","price_millicents":500000}`},
+		"charged with a price": {"title: A\nprice_usd: 5\nfailed_checks: {ai_markup_percent: 20, compute_usd_per_gb_hour: 0.1}\n",
+			`{"model":"per_run","price_millicents":500000,"ai_markup_basis_points":2000,"compute_millicents_per_gb_hour":10000,"charge_failed_checks":true}`},
+		"free with usage": {"title: A\nusage: {ai_markup_percent: 0, compute_usd_per_gb_hour: 0, charge_failed_runs: true, charge_failed_checks: false}\n",
+			`{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true,"charge_failed_checks":false}`},
+	} {
+		o, err := offerConfig(t, tc.text)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		request, err := o.Request()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, err := json.Marshal(request.Pricing); err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s, %v; want %s", name, got, err, tc.want)
+		}
+	}
+}
+
 func TestAgentOfferSchemaKeepsDates(t *testing.T) {
 	o, err := offerConfig(t, "title: A\nprice_usd: 1\ninput_schema: {enum: [2026-01-01, \"2026-04-01\", 2026-01-01T10:00:00Z]}\n")
 	if err != nil || string(o.InputSchema) != `{"enum":["2026-01-01","2026-04-01","2026-01-01T10:00:00Z"]}` {
@@ -87,6 +110,8 @@ func TestAgentOfferRefusals(t *testing.T) {
 	for name, text := range map[string]string{
 		"no price":        "title: A\n",
 		"both prices":     "title: A\nprice_usd: 1\nusage: {compute_usd_per_gb_hour: 1}\n",
+		"checks twice":    "title: A\nusage: {compute_usd_per_gb_hour: 1}\nfailed_checks: {compute_usd_per_gb_hour: 1}\n",
+		"checks unpriced": "title: A\nprice_usd: 1\nfailed_checks: {ai_markup_percent: 5}\n",
 		"negative":        "title: A\nprice_usd: -1\n",
 		"fine fraction":   "title: A\nprice_usd: 0.000001\n",
 		"exponent":        "title: A\nprice_usd: 1e3\n",

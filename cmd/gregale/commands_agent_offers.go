@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|key list|key delete|page get|page set|signup list|signup approve|signup hold|schedule list|schedule delete> [args]"
+	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|signup list|signup approve|signup hold|schedule list|schedule delete> [args]"
 	// agentOfferNone clears an optional limit.
 	agentOfferNone = "none"
 	// agentOfferSchemaMaxBytes stops a wrong file before it is sent; the API
@@ -43,21 +43,24 @@ type agentOfferVerb struct {
 var agentOfferVerbs = map[string]agentOfferVerb{
 	"list": {run: agentOfferList, usage: "list"},
 	"get":  {args: 1, run: agentOfferGet, usage: "get <agent>"},
-	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "chat-pricing", "chat-messages-max", "connect"},
-		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--chat-pricing message|conversation] [--chat-messages-max N] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
-	"delete":       {args: 1, run: agentOfferDelete, usage: "delete <agent>"},
-	"plans":        {need: []string{"plan"}, run: agentOfferPlans, usage: "plan list --plan NAME"},
-	"plan-set":     {args: 1, need: []string{"plan"}, optional: []string{"included-runs", "max-runs-per-day", "max-concurrent"}, run: agentOfferPlanSet, usage: "plan set <agent> --plan NAME [--included-runs N] [--max-runs-per-day N|none] [--max-concurrent N|none]"},
-	"plan-delete":  {args: 1, need: []string{"plan"}, run: agentOfferPlanDelete, usage: "plan delete <agent> --plan NAME"},
-	"limits":       {optional: []string{"tenant"}, run: agentOfferLimits, usage: "limits get [--tenant UUID]"},
-	"limits-set":   {optional: []string{"tenant", "monthly-spend", "starts"}, run: agentOfferLimitsSet, usage: "limits set [--tenant UUID] [--monthly-spend USD|none] [--starts on|paused]"},
-	"link-create":  {need: []string{"tenant"}, optional: []string{"allow", "seller-name"}, run: agentOfferLinkCreate, usage: "link create --tenant UUID [--allow run,approve,keys,connect] [--seller-name NAME]"},
-	"link-revoke":  {need: []string{"tenant"}, run: agentOfferLinkRevoke, usage: "link revoke --tenant UUID"},
-	"charges":      {need: []string{"tenant"}, optional: []string{"month", "before", "limit"}, run: agentOfferCharges, usage: "charge list --tenant UUID [--month YYYY-MM] [--limit N] [--before RUN_ID]"},
-	"charge-waive": {args: 1, need: []string{"tenant", "reason"}, run: agentOfferChargeWaive, usage: "charge waive <run-id> --tenant UUID --reason TEXT"},
-	"keys":         {need: []string{"tenant"}, run: agentOfferKeys, usage: "key list --tenant UUID"},
-	"key-delete":   {args: 1, need: []string{"tenant"}, run: agentOfferKeyDelete, usage: "key delete <provider> --tenant UUID"},
-	"page":         {run: agentOfferPage, usage: "page get"},
+	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "failed-checks", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "chat-pricing", "chat-messages-max", "connect"},
+		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--failed-checks charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--chat-pricing message|conversation] [--chat-messages-max N] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
+	"delete":         {args: 1, run: agentOfferDelete, usage: "delete <agent>"},
+	"plans":          {need: []string{"plan"}, run: agentOfferPlans, usage: "plan list --plan NAME"},
+	"plan-set":       {args: 1, need: []string{"plan"}, optional: []string{"included-runs", "max-runs-per-day", "max-concurrent"}, run: agentOfferPlanSet, usage: "plan set <agent> --plan NAME [--included-runs N] [--max-runs-per-day N|none] [--max-concurrent N|none]"},
+	"plan-delete":    {args: 1, need: []string{"plan"}, run: agentOfferPlanDelete, usage: "plan delete <agent> --plan NAME"},
+	"limits":         {optional: []string{"tenant"}, run: agentOfferLimits, usage: "limits get [--tenant UUID]"},
+	"limits-set":     {optional: []string{"tenant", "monthly-spend", "starts"}, run: agentOfferLimitsSet, usage: "limits set [--tenant UUID] [--monthly-spend USD|none] [--starts on|paused]"},
+	"link-create":    {need: []string{"tenant"}, optional: []string{"allow", "seller-name"}, run: agentOfferLinkCreate, usage: "link create --tenant UUID [--allow run,approve,keys,connect] [--seller-name NAME]"},
+	"link-revoke":    {need: []string{"tenant"}, run: agentOfferLinkRevoke, usage: "link revoke --tenant UUID"},
+	"charges":        {need: []string{"tenant"}, optional: []string{"month", "before", "limit"}, run: agentOfferCharges, usage: "charge list --tenant UUID [--month YYYY-MM] [--limit N] [--before RUN_ID]"},
+	"charge-waive":   {args: 1, need: []string{"tenant", "reason"}, run: agentOfferChargeWaive, usage: "charge waive <run-id> --tenant UUID --reason TEXT"},
+	"disputes":       {optional: []string{"state", "before", "limit"}, run: agentOfferDisputes, usage: "dispute list [--state open|accepted|rejected] [--limit N] [--before RUN_ID]"},
+	"dispute-accept": {args: 1, need: []string{"tenant"}, optional: []string{"reply"}, run: agentOfferDisputeAccept, usage: "dispute accept <run-id> --tenant UUID [--reply TEXT]"},
+	"dispute-reject": {args: 1, need: []string{"tenant", "reply"}, run: agentOfferDisputeReject, usage: "dispute reject <run-id> --tenant UUID --reply TEXT"},
+	"keys":           {need: []string{"tenant"}, run: agentOfferKeys, usage: "key list --tenant UUID"},
+	"key-delete":     {args: 1, need: []string{"tenant"}, run: agentOfferKeyDelete, usage: "key delete <provider> --tenant UUID"},
+	"page":           {run: agentOfferPage, usage: "page get"},
 	"page-set": {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo", "public-name", "signup-plan", "signups-per-day", "auth-app", "show-ratings"}, run: agentOfferPageSet,
 		usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] [--public-name NAME --signup-plan PLAN] [--signups-per-day N] [--auth-app NAME] [--show-ratings[=false]] (none clears a field; --public-name none stops sign-ups)"},
 	"ratings":         {args: 1, run: agentOfferRatings, usage: "rating list <agent>"},
@@ -71,13 +74,13 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 type agentOfferFlags struct {
 	arg                                              string
 	title, description, version, price, computePrice string
-	failedRuns, modelKey, schema                     string
+	failedRuns, failedChecks, modelKey, schema       string
 	aiMarkup                                         int64
 	customerStart, showRatings                       bool
 	plan, maxPerDay, maxConcurrent                   string
 	includedRuns                                     int64
 	tenant, monthlySpend, starts, allow, sellerName  string
-	month, before, reason                            string
+	month, before, reason, reply, disputeState       string
 	limit                                            int
 	trialRuns                                        int
 	files                                            string
@@ -99,6 +102,7 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.computePrice, "compute-price", "", "USD per GB-hour of a run's memory")
 	fs.Int64Var(&f.aiMarkup, "ai-markup-basis-points", 0, "markup on what a run's model calls cost you; 10000 = 100%")
 	fs.StringVar(&f.failedRuns, "failed-runs", "", "usage pricing: charge or free")
+	fs.StringVar(&f.failedChecks, "failed-checks", "", "charge or free: a run whose outcome checks failed; charge takes what it used, at most --price")
 	fs.StringVar(&f.modelKey, "model-key", "", "whose provider key runs use: seller or customer")
 	fs.StringVar(&f.schema, "input-schema", "", "JSON Schema file of the inputs a customer sends")
 	fs.BoolVar(&f.customerStart, "customer-start", false, "let customers whose plan lists the agent start runs")
@@ -131,6 +135,8 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.authApp, "auth-app", "", "Gregale Auth app people may sign in with too, or none")
 	fs.StringVar(&f.standing, "standing", "", "only customers in this state: trial, card, approved or held")
 	fs.StringVar(&f.reason, "reason", "", "why the charge is waived")
+	fs.StringVar(&f.reply, "reply", "", "what the customer reads as your answer")
+	fs.StringVar(&f.disputeState, "state", "", "open, accepted or rejected")
 }
 
 func cmdAgentOffers(args []string) int {
@@ -277,30 +283,29 @@ func applyAgentOfferFlags(req api.AgentOfferRequest, f *agentOfferFlags) (api.Ag
 // agentOfferPricingFlags changes the pricing. Naming a price of the other
 // model switches to it; the terms of the old one do not carry over.
 func agentOfferPricingFlags(p api.AgentOfferPricing, modelKey string, f *agentOfferFlags) (api.AgentOfferPricing, error) {
-	usage := f.set["compute-price"] || f.set["ai-markup-basis-points"] || f.set["failed-runs"]
-	switch {
-	case f.set["price"] && usage:
-		return p, errors.New("--price is a fixed price per successful run; --compute-price, --ai-markup-basis-points and --failed-runs price by usage. Use one or the other")
-	case f.set["price"]:
-		price, err := parseUSDMillicents(f.price)
-		if err != nil {
-			return p, fmt.Errorf("--price: %w", err)
+	if f.set["failed-checks"] {
+		if f.failedChecks != "charge" && f.failedChecks != "free" {
+			return p, errors.New("--failed-checks is charge or free")
 		}
-		return api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price}, nil
+		charge := f.failedChecks == "charge"
+		p.ChargeFailedChecks = &charge
+	}
+	usage := f.set["compute-price"] || f.set["ai-markup-basis-points"] || f.set["failed-runs"]
+	perRun := f.set["price"] || p.Model == api.AgentPricingPerRun
+	chargeChecks := p.ChargeFailedChecks != nil && *p.ChargeFailedChecks && (f.set["failed-checks"] || p.Model == api.AgentPricingPerRun)
+	switch {
+	case perRun && !f.set["failed-runs"] && (chargeChecks || !usage):
+		return agentOfferPerRunFlags(p, modelKey, f)
+	case f.set["price"]:
+		return p, errors.New("--price is a fixed price per successful run; --compute-price and --ai-markup-basis-points go with it only with --failed-checks charge, and --failed-runs does not")
 	case usage && p.Model != api.AgentPricingUsage:
+		old := p
 		p = api.AgentOfferPricing{Model: api.AgentPricingUsage}
+		if f.set["failed-checks"] {
+			p.ChargeFailedChecks = old.ChargeFailedChecks
+		}
 	case p.Model == "":
 		return p, errors.New("set a price: --price for each successful run, or --compute-price, --ai-markup-basis-points and --failed-runs for usage")
-	}
-	if p.Model != api.AgentPricingUsage {
-		return p, nil
-	}
-	if f.set["compute-price"] {
-		price, err := parseUSDMillicents(f.computePrice)
-		if err != nil {
-			return p, fmt.Errorf("--compute-price: %w", err)
-		}
-		p.ComputeMillicentsPerGBHour = &price
 	}
 	if f.set["failed-runs"] {
 		if f.failedRuns != "charge" && f.failedRuns != "free" {
@@ -309,9 +314,62 @@ func agentOfferPricingFlags(p api.AgentOfferPricing, modelKey string, f *agentOf
 		charge := f.failedRuns == "charge"
 		p.ChargeFailedRuns = &charge
 	}
+	p, missing, err := agentOfferUsageFlags(p, modelKey, f)
+	if err != nil {
+		return p, err
+	}
+	if p.ChargeFailedRuns == nil {
+		missing = append(missing, "--failed-runs")
+	}
+	if len(missing) > 0 {
+		return p, fmt.Errorf("usage pricing also needs %s", strings.Join(missing, " and "))
+	}
+	return p, nil
+}
+
+// agentOfferPerRunFlags changes a price per successful run, and the prices of
+// what a run used that apply when its outcome checks fail.
+func agentOfferPerRunFlags(p api.AgentOfferPricing, modelKey string, f *agentOfferFlags) (api.AgentOfferPricing, error) {
+	out := api.AgentOfferPricing{Model: api.AgentPricingPerRun}
+	if p.Model == api.AgentPricingPerRun {
+		out = p
+	}
+	if f.set["price"] {
+		price, err := parseUSDMillicents(f.price)
+		if err != nil {
+			return p, fmt.Errorf("--price: %w", err)
+		}
+		out.PriceMillicents = &price
+	}
+	if f.set["failed-checks"] {
+		out.ChargeFailedChecks = p.ChargeFailedChecks
+	}
+	if out.ChargeFailedChecks == nil || !*out.ChargeFailedChecks {
+		return api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: out.PriceMillicents}, nil
+	}
+	out, missing, err := agentOfferUsageFlags(out, modelKey, f)
+	if err != nil {
+		return p, err
+	}
+	if len(missing) > 0 {
+		return p, fmt.Errorf("--failed-checks charge also needs %s: they price what such a run used", strings.Join(missing, " and "))
+	}
+	return out, nil
+}
+
+// agentOfferUsageFlags changes the prices of what a run uses and names the
+// flags that are still missing.
+func agentOfferUsageFlags(p api.AgentOfferPricing, modelKey string, f *agentOfferFlags) (api.AgentOfferPricing, []string, error) {
+	if f.set["compute-price"] {
+		price, err := parseUSDMillicents(f.computePrice)
+		if err != nil {
+			return p, nil, fmt.Errorf("--compute-price: %w", err)
+		}
+		p.ComputeMillicentsPerGBHour = &price
+	}
 	if modelKey == api.AgentModelKeyCustomer {
 		if f.set["ai-markup-basis-points"] {
-			return p, errors.New("--ai-markup-basis-points does not apply with --model-key customer: the customer pays its provider itself")
+			return p, nil, errors.New("--ai-markup-basis-points does not apply with --model-key customer: the customer pays its provider itself")
 		}
 		p.AIMarkupBasisPoints = nil
 	} else if f.set["ai-markup-basis-points"] {
@@ -324,13 +382,7 @@ func agentOfferPricingFlags(p api.AgentOfferPricing, modelKey string, f *agentOf
 	if p.AIMarkupBasisPoints == nil && modelKey != api.AgentModelKeyCustomer {
 		missing = append(missing, "--ai-markup-basis-points")
 	}
-	if p.ChargeFailedRuns == nil {
-		missing = append(missing, "--failed-runs")
-	}
-	if len(missing) > 0 {
-		return p, fmt.Errorf("usage pricing also needs %s", strings.Join(missing, " and "))
-	}
-	return p, nil
+	return p, missing, nil
 }
 
 func readAgentOfferSchema(path string) (json.RawMessage, error) {
@@ -489,6 +541,18 @@ func agentOfferCharges(ctx context.Context, c *Client, f *agentOfferFlags) (any,
 
 func agentOfferChargeWaive(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	return c.WaiveAgentRunCharge(ctx, f.tenant, f.arg, f.reason)
+}
+
+func agentOfferDisputes(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.ListAgentChargeDisputes(ctx, f.disputeState, f.before, f.limit)
+}
+
+func agentOfferDisputeAccept(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.DecideAgentChargeDispute(ctx, f.tenant, f.arg, true, f.reply)
+}
+
+func agentOfferDisputeReject(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.DecideAgentChargeDispute(ctx, f.tenant, f.arg, false, f.reply)
 }
 
 func agentOfferKeys(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
@@ -741,6 +805,8 @@ func printAgentOffers(w io.Writer, out any) error {
 		if v.NextBefore != "" {
 			_, _ = fmt.Fprintf(tw, "\nMore: --before %s\n", v.NextBefore)
 		}
+	case api.AgentChargeDisputeList:
+		printAgentChargeDisputes(tw, v)
 	case api.AgentRunCharge:
 		printAgentRunCharges(tw, api.BillingCurrency, []api.AgentRunCharge{v})
 	case api.AgentSellerPage:
@@ -787,14 +853,33 @@ func printPlanAgent(tw io.Writer, a api.PlanAgent) {
 }
 
 func printAgentRunCharges(tw io.Writer, currency string, items []api.AgentRunCharge) {
-	_, _ = fmt.Fprintln(tw, "RUN\tAGENT\tFINISHED\tAMOUNT\tREASON\tBILLED\tWAIVED")
+	_, _ = fmt.Fprintln(tw, "RUN\tAGENT\tFINISHED\tAMOUNT\tREASON\tBILLED\tWAIVED\tDISPUTE")
 	for _, c := range items {
 		waived := "-"
 		if c.Waiver != nil {
 			waived = terminalSafe(terminalSafeLine(c.Waiver.Reason, 40))
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.RunID, c.Agent, c.FinishedAt.UTC().Format(time.RFC3339),
-			formatMillicents(currency, c.AmountMillicents), c.Reason, yesNo(c.StatementID != ""), waived)
+		dispute := "-"
+		if c.Dispute != nil {
+			dispute = c.Dispute.State
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.RunID, c.Agent, c.FinishedAt.UTC().Format(time.RFC3339),
+			formatMillicents(currency, c.AmountMillicents), c.Reason, yesNo(c.StatementID != ""), waived, dispute)
+	}
+}
+
+func printAgentChargeDisputes(tw io.Writer, list api.AgentChargeDisputeList) {
+	_, _ = fmt.Fprintln(tw, "RUN\tTENANT\tCUSTOMER\tAGENT\tAMOUNT\tDISPUTED\tREASON\tREPLY")
+	for _, d := range list.Items {
+		reply := "-"
+		if d.Reply != "" {
+			reply = terminalSafe(terminalSafeLine(d.Reply, 60))
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.RunID, d.TenantID, terminalSafe(terminalSafeLine(d.Customer, 40)), d.Agent,
+			formatMillicents(list.Currency, d.AmountMillicents), d.DisputedAt.UTC().Format(time.RFC3339), terminalSafe(terminalSafeLine(d.Reason, 100)), reply)
+	}
+	if list.NextBefore != "" {
+		_, _ = fmt.Fprintf(tw, "\nMore: --before %s\n", list.NextBefore)
 	}
 }
 
@@ -806,15 +891,22 @@ func formatOptionalUSD(v *int64) string {
 }
 
 func formatAgentOfferPrice(p api.AgentOfferPricing) string {
-	if p.Model != api.AgentPricingUsage {
-		return formatOptionalUSD(p.PriceMillicents) + " per successful run"
-	}
-	out := formatOptionalUSD(p.ComputeMillicentsPerGBHour) + " per GB-hour"
+	usage := formatOptionalUSD(p.ComputeMillicentsPerGBHour) + " per GB-hour"
 	if p.AIMarkupBasisPoints != nil {
-		out += fmt.Sprintf(", models + %d bps", *p.AIMarkupBasisPoints)
+		usage += fmt.Sprintf(", models + %d bps", *p.AIMarkupBasisPoints)
 	}
-	if p.ChargeFailedRuns != nil && *p.ChargeFailedRuns {
-		return out + ", failed runs charged"
+	checks := p.ChargeFailedChecks
+	if p.Model != api.AgentPricingUsage {
+		out := formatOptionalUSD(p.PriceMillicents) + " per successful run"
+		if checks != nil && *checks {
+			out += "; failed checks " + usage
+		}
+		return out
 	}
-	return out + ", failed runs free"
+	chargedOrFree := map[bool]string{true: "charged", false: "free"}
+	out := usage + ", failed runs " + chargedOrFree[p.ChargeFailedRuns != nil && *p.ChargeFailedRuns]
+	if checks != nil {
+		out += ", failed checks " + chargedOrFree[*checks]
+	}
+	return out
 }

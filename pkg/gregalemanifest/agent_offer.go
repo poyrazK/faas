@@ -23,12 +23,15 @@ type AgentOfferConfig struct {
 	Description string                 `yaml:"description,omitempty"`
 	PriceUSD    string                 `yaml:"price_usd,omitempty"`
 	Usage       *AgentOfferUsageConfig `yaml:"usage,omitempty"`
-	ModelKey    string                 `yaml:"model_key,omitempty"`
-	InputSchema OrderedJSON            `yaml:"input_schema,omitempty"`
-	Start       bool                   `yaml:"customer_start,omitempty"`
-	TrialRuns   int                    `yaml:"trial_runs,omitempty"`
-	Files       string                 `yaml:"files,omitempty"`
-	Chat        bool                   `yaml:"chat,omitempty"`
+	// FailedChecks charges a run at PriceUSD whose outcome checks failed for
+	// what it used, at most that price. Without it such a run is free.
+	FailedChecks *AgentOfferFailedChecksConfig `yaml:"failed_checks,omitempty"`
+	ModelKey     string                        `yaml:"model_key,omitempty"`
+	InputSchema  OrderedJSON                   `yaml:"input_schema,omitempty"`
+	Start        bool                          `yaml:"customer_start,omitempty"`
+	TrialRuns    int                           `yaml:"trial_runs,omitempty"`
+	Files        string                        `yaml:"files,omitempty"`
+	Chat         bool                          `yaml:"chat,omitempty"`
 	// ChatPricing is message, or conversation to charge PriceUSD once for up
 	// to ChatMessagesMax messages.
 	ChatPricing     string                  `yaml:"chat_pricing,omitempty"`
@@ -42,6 +45,15 @@ type AgentOfferUsageConfig struct {
 	AIMarkupPercent     string `yaml:"ai_markup_percent,omitempty"`
 	ComputeUSDPerGBHour string `yaml:"compute_usd_per_gb_hour"`
 	ChargeFailedRuns    *bool  `yaml:"charge_failed_runs"`
+	// ChargeFailedChecks says the same of runs whose outcome checks failed;
+	// absent follows ChargeFailedRuns.
+	ChargeFailedChecks *bool `yaml:"charge_failed_checks,omitempty"`
+}
+
+// AgentOfferFailedChecksConfig prices what a run used.
+type AgentOfferFailedChecksConfig struct {
+	AIMarkupPercent     string `yaml:"ai_markup_percent,omitempty"`
+	ComputeUSDPerGBHour string `yaml:"compute_usd_per_gb_hour"`
 }
 
 // AgentOfferConnections is an account of the customer's the agent works on.
@@ -70,22 +82,35 @@ func (o *AgentOfferConfig) Request() (api.AgentOfferRequest, error) {
 	case o.Usage == nil:
 		price, err := scaled("price_usd", o.PriceUSD, offerAmount, 100_000)
 		out.Pricing = api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price}
-		return out, err
-	}
-	out.Pricing = api.AgentOfferPricing{Model: api.AgentPricingUsage, ChargeFailedRuns: o.Usage.ChargeFailedRuns}
-	compute, err := scaled("usage.compute_usd_per_gb_hour", o.Usage.ComputeUSDPerGBHour, offerAmount, 100_000)
-	if err != nil {
-		return out, err
-	}
-	out.Pricing.ComputeMillicentsPerGBHour = &compute
-	if o.Usage.AIMarkupPercent != "" {
-		markup, err := scaled("usage.ai_markup_percent", o.Usage.AIMarkupPercent, offerPercent, 100)
-		if err != nil {
+		if err != nil || o.FailedChecks == nil {
 			return out, err
 		}
-		out.Pricing.AIMarkupBasisPoints = &markup
+		charge := true
+		out.Pricing.ChargeFailedChecks = &charge
+		return out, usagePrices("failed_checks", o.FailedChecks.ComputeUSDPerGBHour, o.FailedChecks.AIMarkupPercent, &out.Pricing)
+	case o.FailedChecks != nil:
+		return out, errors.New("failed_checks goes with price_usd; with usage, set usage.charge_failed_checks")
 	}
-	return out, nil
+	out.Pricing = api.AgentOfferPricing{Model: api.AgentPricingUsage, ChargeFailedRuns: o.Usage.ChargeFailedRuns, ChargeFailedChecks: o.Usage.ChargeFailedChecks}
+	return out, usagePrices("usage", o.Usage.ComputeUSDPerGBHour, o.Usage.AIMarkupPercent, &out.Pricing)
+}
+
+// usagePrices reads the prices of what a run uses from the named block.
+func usagePrices(block, computeUSD, markupPercent string, out *api.AgentOfferPricing) error {
+	compute, err := scaled(block+".compute_usd_per_gb_hour", computeUSD, offerAmount, 100_000)
+	if err != nil {
+		return err
+	}
+	out.ComputeMillicentsPerGBHour = &compute
+	if markupPercent == "" {
+		return nil
+	}
+	markup, err := scaled(block+".ai_markup_percent", markupPercent, offerPercent, 100)
+	if err != nil {
+		return err
+	}
+	out.AIMarkupBasisPoints = &markup
+	return nil
 }
 
 // scaled multiplies a decimal that the pattern limits to as many places as

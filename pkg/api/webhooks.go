@@ -254,7 +254,7 @@ const (
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent,
 	AgentRunToolCallRequestedWebhookEvent,
 	TenantConnectionConnectedWebhookEvent, TenantConnectionReconnectRequiredWebhookEvent,
-	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent}
+	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent, AgentChargeDisputedWebhookEvent}
 
 // AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The

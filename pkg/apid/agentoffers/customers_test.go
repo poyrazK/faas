@@ -112,7 +112,7 @@ func (s fakeStore) CustomerAgents(context.Context, string, string) ([]agentstore
 	most := int64(9_000)
 	return []agentstore.CustomerAgent{
 		{OfferSpec: agentstore.OfferSpec{PricingModel: api.AgentPricingPerRun, PriceMillicents: 500}, PlanAgent: agentstore.PlanAgent{AgentName: "fixed"}},
-		{OfferSpec: agentstore.OfferSpec{PricingModel: api.AgentPricingUsage, AIMarkupBasisPoints: 2_345, ComputeMillicentsPerGBHour: 6_789, ChargeFailedRuns: true},
+		{OfferSpec: agentstore.OfferSpec{PricingModel: api.AgentPricingUsage, AIMarkupBasisPoints: 2_345, ComputeMillicentsPerGBHour: 6_789, ChargeFailedRuns: true, ChargeFailedChecks: true},
 			PlanAgent: agentstore.PlanAgent{AgentName: "metered"}, MaxRunMillicents: &most},
 	}, nil
 }
@@ -124,8 +124,8 @@ func TestCustomerPricing(t *testing.T) {
 		return s.ListSelfAgents
 	}, "/", "")
 	body := rec.Body.String()
-	for _, want := range []string{`"pricing":{"model":"per_run","price_millicents":500,"charge_failed_runs":false}`,
-		`"pricing":{"model":"usage","max_run_millicents":9000,"charge_failed_runs":true}`} {
+	for _, want := range []string{`"pricing":{"model":"per_run","price_millicents":500,"charge_failed_runs":false,"charge_failed_checks":false}`,
+		`"pricing":{"model":"usage","max_run_millicents":9000,"charge_failed_runs":true,"charge_failed_checks":true}`} {
 		if rec.Code != http.StatusOK || !strings.Contains(body, want) {
 			t.Errorf("agents = %d %s, want %s", rec.Code, body, want)
 		}

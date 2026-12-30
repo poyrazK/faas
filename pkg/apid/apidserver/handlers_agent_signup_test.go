@@ -144,6 +144,31 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 		t.Fatalf("ratings = %s", raw)
 	}
 
+	// It disputes what the run cost, and accepting that waives the charge (ADR-20261230092924).
+	dispute := agentPageURL + "/self/agent-runs/" + started.ID + "/dispute"
+	do(ada, http.MethodPost, dispute, api.OpenAgentChargeDisputeRequest{Reason: "wrong file"}, http.StatusNotFound)
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents, reason, finished_at)
+		SELECT id, account_id, tenant_id, agent_id, offer_revision, 'per_run', 500, 'succeeded', finished_at FROM agent_runs WHERE id = $1`, started.ID); err != nil {
+		t.Fatal(err)
+	}
+	do(ada, http.MethodPost, dispute, api.OpenAgentChargeDisputeRequest{}, http.StatusBadRequest)
+	if raw := string(do(ada, http.MethodPost, dispute, api.OpenAgentChargeDisputeRequest{Reason: "wrong file"}, http.StatusOK)); !strings.Contains(raw, `"dispute":{"state":"open","reason":"wrong file"`) || strings.Contains(raw, "can_dispute") {
+		t.Fatalf("disputed run = %s", raw)
+	}
+	do(ada, http.MethodPost, dispute, api.OpenAgentChargeDisputeRequest{Reason: "again"}, http.StatusConflict)
+	if raw := string(do(nil, http.MethodGet, "/v1/account/agent-charge-disputes", nil, http.StatusOK)); !strings.Contains(raw, started.ID) || !strings.Contains(raw, "wrong file") {
+		t.Fatalf("disputes = %s", raw)
+	}
+	decide := "/v1/account/platform-tenants/" + signups.Items[0].TenantID + "/agent-charges/" + started.ID + "/dispute"
+	yes, no := true, false
+	do(nil, http.MethodPost, decide, api.DecideAgentChargeDisputeRequest{Accept: &no}, http.StatusBadRequest)
+	if raw := string(do(nil, http.MethodPost, decide, api.DecideAgentChargeDisputeRequest{Accept: &yes, Reply: "sorry"}, http.StatusOK)); !strings.Contains(raw, `"waiver":{"reason":"sorry"`) || !strings.Contains(raw, `"state":"accepted"`) {
+		t.Fatalf("accepted = %s", raw)
+	}
+	if raw := string(do(ada, http.MethodGet, agentPageURL+"/self/agent-runs/"+started.ID, nil, http.StatusOK)); !strings.Contains(raw, `"waived":true`) || !strings.Contains(raw, `"reply":"sorry"`) {
+		t.Fatalf("the customer reads %s", raw)
+	}
+
 	// The next link leads to the same customer, also after sign-ups stop.
 	do(nil, http.MethodPut, "/v1/account/agent-page", api.AgentSellerPageRequest{SellerName: "Acme"}, http.StatusOK)
 	if _, again := signIn(link(strings.Repeat("B", 42) + "A")); again.CustomerName != session.CustomerName || again.Standing != api.AgentStandingApproved {

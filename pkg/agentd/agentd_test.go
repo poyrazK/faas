@@ -283,6 +283,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
 		// ADR-20261225110748: outcome checks.
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
+		"20261230092924100_agent_offer_failed_checks.sql", "20261230092924200_agent_charge_disputes.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

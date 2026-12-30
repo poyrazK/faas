@@ -43480,6 +43480,7 @@ CREATE TABLE public.agent_offer_revisions (
     ai_markup_basis_points integer DEFAULT 0 NOT NULL,
     compute_millicents_per_gb_hour bigint DEFAULT 0 NOT NULL,
     charge_failed_runs boolean DEFAULT false NOT NULL,
+    charge_failed_checks boolean,
     model_key text DEFAULT 'seller'::text NOT NULL,
     input_schema json,
     customer_start boolean DEFAULT false NOT NULL,
@@ -44182,6 +44183,21 @@ CREATE TABLE public.agent_run_charge_queue (
     trial boolean DEFAULT false NOT NULL,
     conversation_id uuid,
     CONSTRAINT agent_run_charge_queue_max_millicents_check CHECK ((max_millicents >= 0))
+);
+
+
+--
+-- Name: agent_run_charge_disputes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_charge_disputes (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    reason text NOT NULL,
+    reply text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone
 );
 
 
@@ -89748,6 +89764,8 @@ ALTER TABLE ONLY public.agent_run_charge_queue
 
 ALTER TABLE ONLY public.agent_run_charge_waivers
     ADD CONSTRAINT agent_run_charge_waivers_pkey PRIMARY KEY (run_id);
+ALTER TABLE ONLY public.agent_run_charge_disputes
+    ADD CONSTRAINT agent_run_charge_disputes_pkey PRIMARY KEY (run_id);
 
 
 --

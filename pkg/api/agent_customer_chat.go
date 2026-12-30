@@ -17,6 +17,8 @@ const (
 	// AgentCustomerLimitWebhookEvent: a customer was refused a run for a limit
 	// it reached, once per limit and period.
 	AgentCustomerLimitWebhookEvent = "agent_customer_limit.reached"
+	// AgentChargeDisputedWebhookEvent: a customer disputed what a run cost it.
+	AgentChargeDisputedWebhookEvent = "agent_charge.disputed"
 )
 
 // Events a receiver of one tenant hears: the seller's receivers for the
@@ -25,10 +27,14 @@ const (
 	CustomerAgentRunFinishedWebhookEvent    = "platform_tenant.agent_run.finished"
 	CustomerAgentSchedulePausedWebhookEvent = "platform_tenant.agent_schedule.paused"
 	CustomerAgentLimitWebhookEvent          = "platform_tenant.agent_limit.reached"
+	// CustomerAgentChargeDisputeDecidedWebhookEvent: the seller answered the
+	// tenant's dispute.
+	CustomerAgentChargeDisputeDecidedWebhookEvent = "platform_tenant.agent_charge.dispute_decided"
 )
 
 // CustomerAgentWebhookEvents is what a tenant's own receiver may name.
-var CustomerAgentWebhookEvents = []string{CustomerAgentRunFinishedWebhookEvent, CustomerAgentSchedulePausedWebhookEvent, CustomerAgentLimitWebhookEvent}
+var CustomerAgentWebhookEvents = []string{CustomerAgentRunFinishedWebhookEvent, CustomerAgentSchedulePausedWebhookEvent, CustomerAgentLimitWebhookEvent,
+	CustomerAgentChargeDisputeDecidedWebhookEvent}
 
 // CustomerAgentRunFinishedPayload is the platform_tenant.agent_run.finished
 // body: the run as its customer sees it. A result too large for an event is
