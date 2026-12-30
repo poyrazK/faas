@@ -396,8 +396,8 @@ func (h *Handler) applyNetworkPolicy(ctx context.Context, store NetworkPolicySto
 	if err != nil {
 		return err
 	}
-	if networkUpdatable(cur) != nil {
-		return nil
+	if canChange := networkUpdatable(cur) == nil; !canChange {
+		return nil // for the next pass
 	}
 	sb, err := h.Store.Sandbox(ctx, s.AccountID, s.ID)
 	if err != nil {
