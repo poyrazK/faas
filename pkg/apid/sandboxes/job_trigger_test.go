@@ -88,7 +88,7 @@ func TestSandboxJobTrigger(t *testing.T) {
 	githubID = 42
 	want := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
 	saved, err := c.PutSandboxJobTrigger(ctx, "ci", trigger)
-	if err != nil || !reflect.DeepEqual(saved, want) || s.repositoryID != githubID {
+	if err != nil || !reflect.DeepEqual(saved, api.SandboxJobTriggerResult{SandboxJobTrigger: want}) || s.repositoryID != githubID {
 		t.Fatalf("saved %+v (repository ID %d) %v, want %+v", saved, s.repositoryID, err, want)
 	}
 	s.full = true

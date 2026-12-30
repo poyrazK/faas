@@ -46,7 +46,10 @@ below keep the underlying code (`start_failed`, `call_timeout`, ...) for those.
    - `start_failed`: the message has the session's own outcome (no capacity, a
      failed restore, a drained node). Check agentd and schedd, and the
      `sandbox_checkpoint_starts_total` and `sandbox_session_start_seconds`
-     (source `tool`) panels.
+     (source `tool`) panels. Slow first calls of a new version: see
+     `sandbox_capture_copies_total`; `failed` nodes read the version's saved
+     state from the shared store on their first calls, and schedd logs
+     `sandbox capture not copied` with the reason.
    - `dispatch_failed`: apid could not reach the session through the gateway's
      sandbox routes, or stopped mid-dispatch (a restart fails the calls it was
      dispatching). A version that says `secret_check_failed` counts here when the

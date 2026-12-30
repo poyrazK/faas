@@ -61,7 +61,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if len(event) == 0 {
 		event = []byte(`{}`)
 	}
-	env := map[string]string{}
+	env := map[string]string{api.AgentRunIDEnv: claim.RunID}
 	if isPreset {
 		for name, value := range preset.Env {
 			env[name] = value

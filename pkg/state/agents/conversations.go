@@ -424,7 +424,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
-	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
+	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", Conversation: true, TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
 		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits,
 		// A turn is one run: its reply and workspace carry the conversation on.
 		Fanout: &api.AgentFanout{Count: 1},

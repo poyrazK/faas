@@ -1033,6 +1033,14 @@ const (
 	// Longer than the request may run, so nothing can still be executing it.
 	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
 
+	// PromotionReviewTTLDefault, Min and Max bound how long a person can
+	// open and approve the review link of a protected promotion (ADR-1242
+	// amendment 3). The default suits an agent's conversation; a CI job asks
+	// for longer.
+	PromotionReviewTTLDefault = 5 * time.Minute
+	PromotionReviewTTLMin     = time.Minute
+	PromotionReviewTTLMax     = 24 * time.Hour
+
 	// ProjectEnvironmentsMax bounds the named environments of one project,
 	// environment branches included.
 	ProjectEnvironmentsMax = 50
@@ -13566,6 +13574,12 @@ const (
 	// AgentSignupsPerDay...: new customers a page takes in one UTC day.
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
+
+	// ADR-20261228160000: a public page shows an agent's ratings once
+	// AgentRatingPublicMinCustomers charged customers rated it in the last
+	// AgentRatingWindowDays.
+	AgentRatingPublicMinCustomers = 5
+	AgentRatingWindowDays         = 365
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers
@@ -13597,6 +13611,10 @@ var (
 	// (ADR-20261223120000).
 	AgentsPerManifest = [4]int{0, 5, 20, 50}
 
+	// AgentTeamsPerManifest caps the agent teams one gregale.yaml declares
+	// (ADR-20261229103500).
+	AgentTeamsPerManifest = [4]int{0, 3, 10, 25}
+
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
@@ -13605,6 +13623,10 @@ var (
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
 	AgentTestsPerAgent = 10
 	AgentTestExpectMax = 20
+
+	// AgentOutcomeChecksMax caps the outcome checks one agent declares
+	// (ADR-20261225110748), by plan.
+	AgentOutcomeChecksMax = [4]int{0, 3, 10, 20}
 	// AgentTestAttempts is how often a case that could not run is started
 	// before it is reported as unavailable.
 	AgentTestAttempts = 3
@@ -14225,6 +14247,24 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// The sandbox traffic log (ADR-20261228185458): a session adds at most
+	// SandboxTrafficHostsPerMinute groups a minute, with traffic to further
+	// hosts under an empty host, and keeps at most SandboxTrafficRefusalsMax
+	// refusals. SandboxTrafficRetentionDays is how long both are kept, and
+	// SandboxTrafficReportSec how often vmmd reports a session's.
+	// SandboxTrafficAddressesMax bounds the addresses kept with a host and
+	// port in a minute, SandboxDestinationAddressesMax those shown for it.
+	SandboxTrafficHostsPerMinute   = 200
+	SandboxTrafficAddressesMax     = 8
+	SandboxDestinationAddressesMax = 100
+	SandboxTrafficRefusalsMax      = 1000
+	SandboxTrafficRetentionDays    = [4]int{1, 7, 30, 90}
+	SandboxTrafficReportSec        = 60
+	SandboxTrafficPageDefault      = 100
+	SandboxTrafficPageMax          = 1000
+	// SandboxDestinationsMax bounds the destinations a suggested allow list
+	// is made from.
+	SandboxDestinationsMax = 1000
 	// SandboxNetworkUpdateWaitSec bounds how long PATCH
 	// /v1/sandboxes/{id}/network waits for the running VM to apply the
 	// change (ADR-20261210094342 §2); past it apid answers
@@ -14531,6 +14571,14 @@ var (
 	// node caches likely still hold the capture (ADR-20261218142233 §8).
 	SandboxCheckpointWarmNodesMax  = 3
 	SandboxCheckpointWarmWindowSec = 3600
+	// A new sandbox tool version's ready checkpoint is copied to at most
+	// SandboxCaptureCopyNodesMax other agent nodes once the shared store
+	// holds it, so a first burst of calls finds it on each. A node takes
+	// SandboxCaptureCopiesMax copies at a time, and one gets
+	// SandboxCaptureCopySec (ADR-20261218142233 §8).
+	SandboxCaptureCopyNodesMax = 3
+	SandboxCaptureCopiesMax    = 2
+	SandboxCaptureCopySec      = 300
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
@@ -14540,7 +14588,9 @@ var (
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
 	// A volume's files without a session (ADR-20261228053000). A listing
-	// returns SandboxVolumeListMax entries at most, a download
+	// returns SandboxVolumeListMax entries at most, a comparison of two
+	// versions SandboxVolumeDiffChangesMax changes among
+	// SandboxVolumeDiffEntriesMax entries in SandboxVolumeDiffSec, a download
 	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
 	// larger files go through a session that attaches the volume.
 	// SandboxVolumeReadsMax bounds the reads of chunks one apid makes at
@@ -14552,17 +14602,20 @@ var (
 	// uploads an apid receives at once: each is a file on its disk.
 	SandboxVolumeListMax          = 1000
 	SandboxVolumeDownloadMaxBytes = 1 << 30
-	SandboxVolumeUploadMaxBytes   = 16 << 20
+	SandboxVolumeUploadMaxBytes   = 64 << 20
+	SandboxVolumeDiffChangesMax   = 1000
+	SandboxVolumeDiffEntriesMax   = 100_000
+	SandboxVolumeDiffSec          = 20
 	SandboxVolumeReadsMax         = 8
 	SandboxVolumeReadsPerAccount  = 2
 	SandboxVolumeOpensMax         = 64
 	SandboxVolumeOpensPerAccount  = 4
 	SandboxVolumeReadCacheChunks  = 16
 
-	SandboxVolumeReceivesMax        = 64
+	SandboxVolumeReceivesMax        = 32
 	SandboxVolumeReceivesPerAccount = 4
-	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
-	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to
+	// SandboxVolumeUploadsPendingMax bounds a volume's uploads, deletes, moves
+	// and new directories waiting to be written. One version takes SandboxVolumeUploadBatchFiles of them, up to
 	// SandboxVolumeUploadBatchBytes, from a node that has
 	// SandboxVolumeUploadLeaseSec to write them. After
 	// SandboxVolumeUploadBatchTries tries together each is tried alone, so a
@@ -15705,6 +15758,16 @@ const (
 	AgentMissionWorkerRunBatch     = 64
 	// What a run is told of its task, within AgentRunPromptMaxBytes.
 	AgentMissionWorkerPromptBytes = 60 << 10
+	// Agent teams (ADR-20261229103500). A team's tasks share the limits of
+	// the mission it starts.
+	AgentTeamNameMaxLen     = 63
+	AgentTeamMembersMax     = 16
+	AgentTeamTasksMax       = 30
+	AgentTeamPlannedMax     = 20 // tasks one planner may add
+	AgentTeamRoundsMax      = 10
+	AgentTeamDefaultRounds  = 3
+	AgentTeamInputsMaxBytes = 16 << 10
+	AgentTeamKeyMaxLen      = 255 // an Idempotency-Key
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act
@@ -16130,6 +16193,21 @@ const (
 	// AgentResultSchemaMaxBytes bounds a version's result_schema
 	// (ADR-20261224190100).
 	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentOutcomeCheckWithinDefaultSec and AgentOutcomeCheckWithinMaxSec are
+	// how long a check may take to hold after its run ends.
+	AgentOutcomeCheckWithinDefaultSec = 60
+	AgentOutcomeCheckWithinMaxSec     = 900
+	// AgentOutcomeCheckUnavailableSec is how much longer Gregale tries a
+	// check it could not run before the run ends outcome_check_unavailable.
+	AgentOutcomeCheckUnavailableSec = 900
+	// AgentOutcomeCheckParamsMax and AgentOutcomeCheckParamMaxBytes bound the
+	// values one check binds.
+	AgentOutcomeCheckParamsMax     = 8
+	AgentOutcomeCheckParamMaxBytes = 1024
+	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
+	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
+	AgentOutcomeCheckWorkers           = 8
+	AgentOutcomeCheckWorkersPerAccount = 2
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -16987,6 +17065,20 @@ func ValidExecutionMemoryMB(memoryMB int) bool {
 	default:
 		return false
 	}
+}
+
+// ExecutionDiskOverheadMB is added to a Run's drive so the admitted
+// ephemeral_disk_mb is usable: ext4's own metadata and root reserve take about
+// 5 MB of a 64 MB drive and 16 MB of a 2 GB one (ADR-171 amendment 15).
+const ExecutionDiskOverheadMB = 24
+
+// ExecutionDriveBytes is the size of the drive that gives a Run diskMB of
+// writable disk, or 0 for a shape no Run may have.
+func ExecutionDriveBytes(diskMB int) int64 {
+	if !ValidExecutionEphemeralDiskMB(diskMB) {
+		return 0
+	}
+	return int64(diskMB+ExecutionDiskOverheadMB) << 20
 }
 
 // ValidExecutionEphemeralDiskMB reports whether diskMB is a scratch-drive
@@ -26159,6 +26251,10 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 // Service marketplace (ADR-20261224104108). Amounts are USD millicents:
 // 100,000 is $1.00.
 const (
+	// MarketAITagKey is the AI gateway usage tag (X-Gregale-AI-Tags) with
+	// which a service's app names the service a model call was for, such as
+	// market-service=doc-summary. The profit view then counts it exactly.
+	MarketAITagKey = "market-service"
 	// MarketMaxCallMillicents bounds what one call can cost ($100).
 	MarketMaxCallMillicents = 10_000_000
 	// MarketMaxUnitsPerCall bounds a per-unit listing's max_units_per_call.

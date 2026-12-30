@@ -614,7 +614,11 @@ SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.s
        coalesce(c.trigger_snapshot->>'schedule', '')::text AS schedule,
        coalesce(c.trigger_snapshot->>'timezone', '')::text AS timezone,
        c.schedule_since, c.status, c.scheduled_for,
-       coalesce(v.timeout_sec, 0)::integer AS timeout_sec,
+       -- A run may take its timeout, and its required outcome checks as long
+       -- as the slowest one is given (ADR-20261225110748).
+       (coalesce(v.timeout_sec, 0) + coalesce((SELECT max((o.definition->>'within_sec')::integer)
+          FROM jsonb_array_elements(v.outcome_checks) o(definition)
+         WHERE NOT coalesce((o.definition->>'advisory')::boolean, false)), 0))::integer AS timeout_sec,
        (d.id IS NOT NULL)::boolean AS released, a.maintenance_mode, ac.plan::text AS plan,
        won.created_at::timestamptz AS succeeded_run_at, won.finished_at::timestamptz AS succeeded_at,
        coalesce(ended.id::text, '')::text AS ended_workflow_run_id,
