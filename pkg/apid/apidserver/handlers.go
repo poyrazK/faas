@@ -375,7 +375,7 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 		case state.ServiceCapacityProblem(err) != nil:
 			api.WriteProblem(w, state.ServiceCapacityProblem(err))
 		case errors.As(err, &qe):
-			api.WriteProblem(w, appaccess.QuotaProblem(qe, limits))
+			api.WriteProblem(w, acct.NamePlanOwner(appaccess.QuotaProblem(qe, limits)))
 		case errors.Is(err, state.ErrProjectAppManaged):
 			api.WriteProblem(w, projectapps.Problem(err, app.Slug, projectSlug))
 		case req.ProjectID != "" && errors.Is(err, state.ErrNotFound):
@@ -526,7 +526,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 		mc = lifecycle.ServiceReplicas.Desired
 	}
 	if prob := api.ValidateAppConfig(limits, ram, mc, req.VCPU); prob != nil {
-		return state.App{}, prob
+		return state.App{}, acct.NamePlanOwner(prob)
 	}
 	if prob := lifecycleProblem(acct.Plan, lifecycle, mc); prob != nil {
 		return state.App{}, prob
