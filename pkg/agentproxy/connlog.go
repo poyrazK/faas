@@ -39,6 +39,11 @@ type ConnRecord struct {
 	BytesUp   int64 // VM to destination
 	BytesDown int64 // destination to VM
 	Outcome   string
+
+	// reg is the session's registration once it is known, and traffic its
+	// running count once the connection was let out (traffic.go).
+	reg     Registration
+	traffic *TrafficConn
 }
 
 // logConn writes rec as one JSON line.

@@ -110,6 +110,7 @@ func (j *agentLearningJourney) explained(t *testing.T) {
 }
 
 func (j *agentLearningJourney) testedPrompt(t *testing.T) {
+	j.needsModel(t)
 	res := j.tg.run(t, 40*time.Minute, "agent", "failure", "fix", "create", j.name, j.group, "--budget", "0.50", "--wait")
 	if strings.Contains(string(res.stderr), "not available") {
 		t.Skip(res.problem())
@@ -133,6 +134,9 @@ func (j *agentLearningJourney) agent(t *testing.T) map[string]any {
 }
 
 func (j *agentLearningJourney) applied(t *testing.T) {
+	if j.fix == nil {
+		t.Skip("no tested prompt to apply")
+	}
 	got := object(t, j.tg.ok(t, time.Minute, "agent", "failure", "fix", "apply", j.name, str(j.fix, "id")).stdout)
 	if num(got, "applied_version") != 2 {
 		t.Fatalf("applied fix: %s", compact(got))

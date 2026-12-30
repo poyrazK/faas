@@ -3315,6 +3315,9 @@ from .hosted_agent_run_fanout_pick import HostedAgentRunFanoutPick
 from .hosted_agent_run_fanout_picked_by import HostedAgentRunFanoutPickedBy
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+from .hosted_agent_run_outcome_check_state import HostedAgentRunOutcomeCheckState
+from .hosted_agent_run_outcome_check_status import HostedAgentRunOutcomeCheckStatus
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -3552,6 +3555,8 @@ from .issue_action_request import IssueActionRequest
 from .issue_action_request_action import IssueActionRequestAction
 from .issue_activity import IssueActivity
 from .issue_activity_details import IssueActivityDetails
+from .issue_automatic_capture import IssueAutomaticCapture
+from .issue_automatic_capture_setting import IssueAutomaticCaptureSetting
 from .issue_breadcrumb import IssueBreadcrumb
 from .issue_breadcrumb_category import IssueBreadcrumbCategory
 from .issue_breadcrumb_level import IssueBreadcrumbLevel
@@ -12810,6 +12815,9 @@ __all__ = (
     "HostedAgentRunFanoutPickedBy",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
+    "HostedAgentRunOutcomeCheck",
+    "HostedAgentRunOutcomeCheckState",
+    "HostedAgentRunOutcomeCheckStatus",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
     "HostedAgentRunWorkspace",
@@ -13048,6 +13056,8 @@ __all__ = (
     "IssueActionRequestAction",
     "IssueActivity",
     "IssueActivityDetails",
+    "IssueAutomaticCapture",
+    "IssueAutomaticCaptureSetting",
     "IssueBreadcrumb",
     "IssueBreadcrumbCategory",
     "IssueBreadcrumbLevel",
