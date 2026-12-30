@@ -130,6 +130,12 @@ func pullRequestPipelineVerdict(p agentstore.SandboxPipelineProgress) (string, s
 			reason = d.Category
 		}
 	}
+	if refused, ok := stageSecretsVerdict(reason); ok {
+		if refused == agentstore.SandboxJobPullRequestDefinitionSecrets {
+			return agentstore.SandboxJobPullRequestActionRequired, refused
+		}
+		return agentstore.SandboxJobPullRequestCancelled, refused
+	}
 	return pullRequestFailure(reason), reason
 }
 

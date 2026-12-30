@@ -3653,7 +3653,7 @@ export class WorkflowsService {
     /**
      * Only runs in this state.
      */
-    state?: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory' | 'awaiting_approval',
+    state?: 'queued' | 'starting' | 'running' | 'verifying' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory' | 'awaiting_approval',
     /**
      * Return runs older than this run ID (the previous page's cursor).
      */
