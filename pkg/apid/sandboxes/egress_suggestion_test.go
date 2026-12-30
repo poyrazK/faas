@@ -69,7 +69,7 @@ func TestReportOnlyRules(t *testing.T) {
 // behind it.
 func TestReportOnlyRulesReadLikeEnforcedOnes(t *testing.T) {
 	f := newFixture(t)
-	f.h.WebNetwork, f.h.EgressPolicy, f.h.TrafficLog = true, true, true
+	f.h.WebNetwork, f.h.EgressPolicy, f.h.TrafficLog, f.h.EgressAddressRules = true, true, true, true
 	f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"example.com", "db.example.com:5432"}}
 	sb, code := f.create(t, pro(), `{"preset":"codex","network":{"mode":"web","enforcement":"report","deny":["203.0.113.0/24"]}}`)
 	if code >= 300 {
