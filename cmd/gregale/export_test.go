@@ -3977,3 +3977,52 @@ func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, reco
 	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
 }
+
+// ParseSandboxSSH answers id|editor|folder|command.
+func ParseSandboxSSH(args []string) (string, error) {
+	o, err := parseSandboxSSH(args)
+	return strings.Join([]string{o.id, o.editor, o.folder, strings.Join(o.command, " ")}, "|"), err
+}
+
+// CheckSandboxSSHServer checks what the guest script printed.
+func CheckSandboxSSHServer(out string) error {
+	_, err := parseSandboxSSHServer(out)
+	return err
+}
+
+var IncludeSandboxSSHConfig = includeSandboxSSHConfig
+
+// WriteSandboxSSHFiles writes the CLI's SSH files and answers its
+// configuration's path.
+func WriteSandboxSSHFiles() (string, error) {
+	files, err := newSandboxSSHFiles()
+	if err != nil {
+		return "", err
+	}
+	return files.config, files.write()
+}
+
+// ProxySandboxSSH carries one SSH connection as ProxyCommand does.
+func ProxySandboxSSH(ctx context.Context, apiURL, token, id string, local net.Conn) error {
+	files, err := newSandboxSSHFiles()
+	if err != nil {
+		return err
+	}
+	return proxySandboxSSH(ctx, api.NewClient(apiURL, token), files, id, local)
+}
+
+const SandboxRemoteControlShell = sandboxRemoteControlShell
+
+// OpenSandboxRemoteControl answers the handle of the running or started server.
+func OpenSandboxRemoteControl(ctx context.Context, apiURL, id string, spendCents int64) (string, error) {
+	terminal, _, err := openSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), sandboxRemoteControlOptions{id: id, folder: "/workspace", spendCents: spendCents}, sandboxTerminalInput{Rows: 24, Cols: 80})
+	if err != nil {
+		return "", err
+	}
+	return terminal.handle, nil
+}
+
+// StopSandboxRemoteControl runs `remote-control --stop`.
+func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
+	return stopSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), id)
+}
