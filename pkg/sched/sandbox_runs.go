@@ -943,11 +943,20 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		spec.Snapshot, held = r.sessionSandboxSnapshot(ctx, shape, spec)
 	}
 	var method string
+	captured := false
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
 		method = b.Method
 		if booted != nil {
-			return booted(ctx, b)
+			if err := booted(ctx, b); err != nil {
+				return err
+			}
+		}
+		// The boot proves the shape boots. A session that takes no warm
+		// snapshot, or was offered one that did not restore, leaves the
+		// capture to its end.
+		if a.takesWarmSnapshot() && spec.Snapshot == nil && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() {
+			captured = r.captureBootedSandbox(ctx, placement.NodeID, shape, spec)
 		}
 		return nil
 	}
@@ -960,9 +969,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases. So
-	// does a Docker session that restored the snapshot without Docker.
+	// does a Docker session that restored the snapshot without Docker. One
+	// session captures once: not again if its boot already did.
 	proven := method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() || method != "" && held != shape
-	if !a.PinnedTemplateBuild && proven {
+	if !a.PinnedTemplateBuild && proven && !captured {
 		if target, claimed := r.claimSessionCapture(ctx, shape, spec); claimed {
 			capturing = true
 			go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, target, release)

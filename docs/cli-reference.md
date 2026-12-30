@@ -7184,7 +7184,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--allow-secrets] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7197,6 +7197,7 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--no-pull-requests` | do not run on pull requests |  |
 | `--merge-result` | test pull requests as merged into their base branch |  |
 | `--no-failure-email` | send no email when a push branch or the schedule starts to fail |  |
+| `--allow-secrets` | give the job&#39;s secrets to its runs; needs --no-pull-requests, and whoever can push to the branches can read them |  |
 | `--paths <PATTERN>` | run only when a pull request or push changes a file that matches |  |
 | `--paths-ignore <PATTERN>` | do not count changes to files that match |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
@@ -26595,6 +26596,8 @@ gregale agent stats pr-triage --days 30
 ```
 
 SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.
+
+Runs that try their task several times also compare their presets. PASSED and SPEND PER PASS leave out tries that were stopped, cancelled or ended by Gregale. With --pick escalate a later preset only gets the tasks the ones before it failed.
 
 Tools come from the latest 100 runs. A harness tool ran inside the agent&#39;s own machine; only the Anthropic and Bedrock formats report its failures.
 

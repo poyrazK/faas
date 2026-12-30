@@ -1,8 +1,8 @@
 package sched
 
-// Warm sandbox session snapshots (ADR-20261027090013 §12). After a shape's
-// first cold-booted session on a node ends cleanly, schedd asks that node's
-// vmmd to capture the shape: the same drives, machine and network mode,
+// Warm sandbox session snapshots (ADR-20261027090013 §12). Once a shape's
+// first cold-booted session on a node has booted, or on a fuller node has
+// ended cleanly, schedd asks that node's vmmd to capture the shape: the same drives, machine and network mode,
 // booted with no session data and no template command. Later sessions of
 // the shape restore it; one that cold-boots instead drops it, and the next
 // clean cold boot captures again. With a SandboxSnapshotStore a restarted

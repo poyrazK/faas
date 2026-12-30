@@ -55,8 +55,10 @@ type PublicPage struct {
 	SignupPlanID  string
 	SignupsPerDay int
 	// AuthApp is the Gregale Auth app that may also say who somebody is.
-	AuthApp   string
-	UpdatedAt time.Time
+	AuthApp string
+	// ShowRatings: the page shows what charged customers think of each agent.
+	ShowRatings bool
+	UpdatedAt   time.Time
 }
 
 // PublicPage reads an account's page; ErrPublicPageNotFound when it never had one.
@@ -78,13 +80,13 @@ func (s *Store) publicPage(ctx context.Context, db sqlc.DBTX, by sqlc.GetAgentPu
 		return PublicPage{}, fmt.Errorf("read the public page: %w", err)
 	}
 	return PublicPage{AccountID: row.AccountID, Slug: row.Slug, SignupPlanID: row.SignupPlanID, SignupsPerDay: int(row.SignupsPerDay),
-		AuthApp: row.AuthApp, UpdatedAt: row.UpdatedAt.Time}, nil
+		AuthApp: row.AuthApp, ShowRatings: row.ShowRatings, UpdatedAt: row.UpdatedAt.Time}, nil
 }
 
 // PutPublicPage opens the account's page to strangers.
 func (s *Store) PutPublicPage(ctx context.Context, page PublicPage) error {
 	n, err := s.q.PutAgentPublicPage(ctx, s.pool, sqlc.PutAgentPublicPageParams{Slug: page.Slug, SignupsPerDay: int32(page.SignupsPerDay),
-		SignupPlanID: page.SignupPlanID, AccountID: page.AccountID, AuthApp: optText(page.AuthApp)})
+		SignupPlanID: page.SignupPlanID, AccountID: page.AccountID, AuthApp: optText(page.AuthApp), ShowRatings: page.ShowRatings})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "agent_public_pages_slug_key" {
 		return ErrPublicPageSlugTaken
