@@ -214,7 +214,8 @@ func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox
 // drop commits the sandbox made: its HEAD is neither the one the last sync
 // left nor part of the local HEAD's history. Where HEAD is there already it
 // changes nothing, so what an agent has staged stays staged and a branch it
-// made stays checked out. It answers the checked-out branch.
+// made stays checked out. A commit older than the sandbox's shallow history
+// is fetched from origin. It answers the checked-out branch.
 const sandboxGitMoveScript = `set -e
 dir=$1 expect=$2 head=$3 branch=$4 bundle=$5
 cd -- "$dir"
@@ -229,7 +230,9 @@ if [ -n "$bundle" ]; then
   git fetch -q -- "$bundle" HEAD
   [ "$(git rev-parse FETCH_HEAD)" = "$head" ] || { echo "the bundle holds another commit" >&2; exit 4; }
 fi
-git cat-file -e "$head^{commit}"
+if ! git cat-file -e "$head^{commit}" 2>/dev/null && ! GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$head" 2>/dev/null; then
+  echo "it does not have commit $head and could not fetch it from origin" >&2; exit 4
+fi
 if [ "$cur" != "$expect" ] && ! git merge-base --is-ancestor "$cur" "$head" 2>/dev/null; then
   echo "the sandbox's HEAD moved since the last sync" >&2; exit 3
 fi
@@ -262,7 +265,9 @@ func moveSandboxGitHead(ctx context.Context, client *Client, session api.Sandbox
 		}
 	}
 	bundleArg := ""
-	if head != expect {
+	// After a reset to an older commit there is nothing to send: the sandbox
+	// has that commit, or fetches it when its history starts later.
+	if head != expect && !repo.contains(expect, head) {
 		bundle, err := os.CreateTemp("", "gregale-sync-*.bundle")
 		if err != nil {
 			out.Note = err.Error()

@@ -712,6 +712,23 @@ syncing. The repository is found without the `git` binary; the two settings
 need it, and without it have their defaults. A sync of a directory outside any
 repository reads the same files as before.
 
+### Tracked files, resets and subdirectories (amendment 24, owner 2026-12-30)
+
+- **Tracked files sync.** A file added with `git add -f` was skipped, so the
+  sandbox's checkout showed it as deleted and an agent's `git commit -a`
+  deleted it in the branch that came back. The CLI now lists the tracked files
+  its matcher skips (`git ls-files`) and appends lines that keep exactly those
+  (`Matcher.KeepTracked`), after all others. The lines use the grammar guests
+  already read. A file `.gregaleignore` names stays out. Over 4,096 lines the
+  files stay out as before and the first sync says so. The SDKs do not do this:
+  they sync no Git state.
+- **A reset to an older commit** left the sandbox ahead, with an error about an
+  empty bundle. Nothing is sent now; HEAD moves back, and a commit older than
+  the sandbox's shallow history is fetched from origin.
+- **Subdirectories.** `--commits` in one is refused with the directory to sync
+  instead, as it is outside a repository. Without it the report says that the
+  sandbox has no history.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

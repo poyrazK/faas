@@ -236,6 +236,11 @@ func cmdSandboxSessionSync(args []string) int {
 	if err != nil {
 		return printErr("Invalid local directory", err)
 	}
+	if *commits {
+		if err := checkSandboxSyncCommits(localDir); err != nil {
+			return printErr("Invalid sync options", err)
+		}
+	}
 	client, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -322,9 +327,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		s, err := client.GetSandbox(ctx, id)
 		reading <- sessionRead{s, err}
 	}()
-	hashes.Begin()
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true,
-		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	scanned, scanNote, err := scanSandboxSyncLocal(ctx, root, localDir, matcher, hashes)
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
@@ -354,6 +357,10 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if kept.SandboxID == "" && len(listed.entries) > 0 {
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
 	}
+	firstSync := kept.SandboxID == ""
+	if firstSync && scanNote != "" {
+		_, _ = fmt.Fprintf(osStderr, "%s.\n", scanNote)
+	}
 	base, baseDirs, gitHead := wsync.NewIndex(kept.Entries), kept.Dirs, kept.GitHead
 	var repo localGitRepo
 	isRepo := false
@@ -361,6 +368,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		repo, isRepo = openLocalGitRepo(localDir)
 	}
 	var gitReport *sandboxSyncGit
+	if o.Git && !dryRun && o.Only == nil && !isRepo && firstSync {
+		if top := sandboxSyncRepoTop(localDir); top != "" {
+			gitReport = &sandboxSyncGit{Note: "the sandbox has the files but no history, because this folder is only a part of the repository " + top}
+			if o.Brief {
+				_, _ = fmt.Fprintf(osStderr, "Git: %s.\n", gitReport.Note)
+			}
+		}
+	}
 	if isRepo && len(base) == 0 && len(listed.entries) == 0 && direction != wsync.DirectionPull {
 		commit, note, ran := sandboxGitFastPath(ctx, client, session, rel, repo)
 		sent := ""

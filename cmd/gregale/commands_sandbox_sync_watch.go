@@ -319,9 +319,7 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 }
 
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
-	w.hashes.Begin()
-	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.hashes, Dirs: true,
-		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	res, _, err := scanSandboxSyncLocal(ctx, w.root, w.opts.Local, w.rootMatcher, w.hashes)
 	if err != nil {
 		return nil, err
 	}

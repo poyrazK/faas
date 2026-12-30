@@ -72,6 +72,9 @@ of the repository, `.git/info/exclude` and your global ignore file. To skip
 files Git keeps, list them in a `.gregaleignore` file, in any folder. If you
 name a folder that is itself ignored, it is synced.
 
+A file Git tracks is synced even when an ignore file names it (you added it with
+`git add -f`), unless `.gregaleignore` names it too.
+
 So install dependencies
 inside the sandbox, as the examples do. Those files are gone when the session
 closes. To keep them between runs, keep the session:

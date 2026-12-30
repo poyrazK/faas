@@ -362,6 +362,14 @@ func (m *Matcher) addIgnoreFile(rel, base string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path.Join(rel, base), err)
 	}
+	if base == OwnIgnoreFile {
+		m.own = append(m.own, more.patterns...)
+	}
+	return m.add(more)
+}
+
+// add appends the patterns of more, within the limits of a list.
+func (m *Matcher) add(more *Matcher) error {
 	m.patterns = append(m.patterns, more.patterns...)
 	m.raw = append(m.raw, more.raw...)
 	if len(m.raw) > MaxPatterns {
@@ -478,7 +486,10 @@ func (idx Index) get(p string) *Entry {
 
 // RootIgnoreFiles are the ignore files read in each directory, in order: a
 // later file's patterns win over an earlier one's.
-var RootIgnoreFiles = []string{".gitignore", ".gregaleignore"}
+var RootIgnoreFiles = []string{".gitignore", OwnIgnoreFile}
+
+// OwnIgnoreFile is Gregale's ignore file, which skips tracked files too.
+const OwnIgnoreFile = ".gregaleignore"
 
 // RootIgnore returns DefaultIgnore followed by the patterns of the root's
 // .gitignore and .gregaleignore, for NewMatcher. A missing file adds none.
