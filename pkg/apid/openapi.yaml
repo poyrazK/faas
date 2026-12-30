@@ -183065,7 +183065,7 @@ components:
         stack_trace: { type: string }
         page: { type: string, description: Path of the page; a query string or fragment is removed. }
         deployment_id: { type: string, format: uuid, description: The app's deployment that built the page. }
-        user_id: { type: string, description: Opaque ID of your user, kept to 128 bytes. }
+        user_id: { type: string, description: "Opaque ID of your user, kept to 128 bytes." }
         tags:
           type: object
           additionalProperties: { type: string }

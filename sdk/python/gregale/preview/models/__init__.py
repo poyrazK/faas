@@ -1398,6 +1398,7 @@ from .create_image_run_request_env import CreateImageRunRequestEnv
 from .create_image_run_request_pull import CreateImageRunRequestPull
 from .create_inbound_webhook_endpoint_request import CreateInboundWebhookEndpointRequest
 from .create_inbound_webhook_endpoint_request_provider import CreateInboundWebhookEndpointRequestProvider
+from .create_issue_browser_key_request import CreateIssueBrowserKeyRequest
 from .create_issue_ingest_token_request import CreateIssueIngestTokenRequest
 from .create_job_request import CreateJobRequest
 from .create_job_request_env_overrides import CreateJobRequestEnvOverrides
@@ -3382,6 +3383,7 @@ from .ingest_event import IngestEvent
 from .ingest_event_flags import IngestEventFlags
 from .ingest_event_properties import IngestEventProperties
 from .ingest_events_request import IngestEventsRequest
+from .ingest_issue_browser_events_request import IngestIssueBrowserEventsRequest
 from .ingest_issue_otlp_body import IngestIssueOTLPBody
 from .ingest_issue_otlp_response_200 import IngestIssueOTLPResponse200
 from .ingest_issue_otlp_response_200_partial_success import IngestIssueOTLPResponse200PartialSuccess
@@ -3558,7 +3560,15 @@ from .issue_automatic_capture_setting import IssueAutomaticCaptureSetting
 from .issue_breadcrumb import IssueBreadcrumb
 from .issue_breadcrumb_category import IssueBreadcrumbCategory
 from .issue_breadcrumb_level import IssueBreadcrumbLevel
+from .issue_browser_activity import IssueBrowserActivity
+from .issue_browser_activity_kind import IssueBrowserActivityKind
+from .issue_browser_context import IssueBrowserContext
 from .issue_browser_csrf_token_action import IssueBrowserCSRFTokenAction
+from .issue_browser_event import IssueBrowserEvent
+from .issue_browser_event_tags import IssueBrowserEventTags
+from .issue_browser_events_dropped import IssueBrowserEventsDropped
+from .issue_browser_events_response import IssueBrowserEventsResponse
+from .issue_browser_key import IssueBrowserKey
 from .issue_cause import IssueCause
 from .issue_cause_frame_order import IssueCauseFrameOrder
 from .issue_compound_alert_policy import IssueCompoundAlertPolicy
@@ -3766,6 +3776,7 @@ from .list_hosted_agent_runs_state import ListHostedAgentRunsState
 from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
+from .list_issue_browser_keys_response import ListIssueBrowserKeysResponse
 from .list_issue_ingest_tokens_response import ListIssueIngestTokensResponse
 from .list_issue_saved_views_response import ListIssueSavedViewsResponse
 from .list_issue_teams_response import ListIssueTeamsResponse
@@ -10964,6 +10975,7 @@ __all__ = (
     "CreateImageRunRequestPull",
     "CreateInboundWebhookEndpointRequest",
     "CreateInboundWebhookEndpointRequestProvider",
+    "CreateIssueBrowserKeyRequest",
     "CreateIssueIngestTokenRequest",
     "CreateJobRequest",
     "CreateJobRequestEnvOverrides",
@@ -12873,6 +12885,7 @@ __all__ = (
     "IngestEventFlags",
     "IngestEventProperties",
     "IngestEventsRequest",
+    "IngestIssueBrowserEventsRequest",
     "IngestIssueOTLPBody",
     "IngestIssueOTLPResponse200",
     "IngestIssueOTLPResponse200PartialSuccess",
@@ -13049,7 +13062,15 @@ __all__ = (
     "IssueBreadcrumb",
     "IssueBreadcrumbCategory",
     "IssueBreadcrumbLevel",
+    "IssueBrowserActivity",
+    "IssueBrowserActivityKind",
+    "IssueBrowserContext",
     "IssueBrowserCSRFTokenAction",
+    "IssueBrowserEvent",
+    "IssueBrowserEventsDropped",
+    "IssueBrowserEventsResponse",
+    "IssueBrowserEventTags",
+    "IssueBrowserKey",
     "IssueCause",
     "IssueCauseFrameOrder",
     "IssueCompoundAlertPolicy",
@@ -13247,6 +13268,7 @@ __all__ = (
     "ListIncidentsStatus",
     "ListInstancesResponse",
     "ListInvocationsResponse",
+    "ListIssueBrowserKeysResponse",
     "ListIssueIngestTokensResponse",
     "ListIssueSavedViewsResponse",
     "ListIssuesResponse",

@@ -52926,6 +52926,10 @@ components:
       type: http
       scheme: bearer
       description: "An analytics ingest key: a secret server key (gik_s_) or a publishable browser key (gik_p_)."
+    issueBrowserKey:
+      type: http
+      scheme: bearer
+      description: "A public browser key (gib_) that only reports errors, from its allowed origins."
     flagsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -100873,6 +100877,14 @@ components:
         ready: {type: boolean}
         created_at: {type: string, format: date-time}
         retired_at: {type: string, format: date-time}
+    IssueBrowserContext:
+      description: "What a browser occurrence says about its page view. The page claims it; nothing is verified."
+      type: object
+      readOnly: true
+      properties:
+        name: {type: string, description: Browser name.}
+        version: {type: string, description: Browser major version.}
+        user_id: {type: string, description: Opaque user ID the app gave.}
     IssueSymbolicationResult:
       description: "Symbolication outcome and mapped frames for one reported exception in its deployment."
       type: object
@@ -100905,6 +100917,7 @@ components:
           description: Sanitized operational dimensions; unknown keys are discarded. Allowed keys are component, operation, feature_flag, feature_variant, dependency, region, job_type, workflow, state, error_class, release_channel, runtime.
         symbolication_strategy: {type: string, enum: [deployment-source-maps-v1], description: Opt-in server mapping against this credential's deployment artifacts; requires failure-site-v1 or cause-chain-v1.}
         symbolication: {$ref: '#/components/schemas/IssueSymbolicationResult'}
+        browser: {$ref: '#/components/schemas/IssueBrowserContext'}
         causes: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/IssueCause'}}
         causes_incomplete: {type: boolean, description: "Incomplete or ambiguous chain; version 3 uses outer evidence instead of a partial cause."}
         event_id: {type: string, format: uuid}
@@ -100983,8 +100996,8 @@ components:
       properties:
         cause_index: {type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception."}
         grouping_version: {type: integer}
-        strategy: {type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1]}
-        basis: {type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind]}
+        strategy: {type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1, browser-v1]}
+        basis: {type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind, browser-script]}
         source_kind: {type: string}
         exception_type: {type: string}
         frames: {type: array, items: {$ref: '#/components/schemas/IssueGroupingFrame'}}
