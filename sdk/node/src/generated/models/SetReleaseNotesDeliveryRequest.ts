@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The channels that get an app's release notes.
+ */
 export type SetReleaseNotesDeliveryRequest = {
   /**
    * Names of Slack or email channels. Empty sends to webhooks only.

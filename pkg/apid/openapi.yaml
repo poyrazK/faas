@@ -167046,6 +167046,7 @@ components:
         channel_error: { type: string }
     SetReleaseNotesDeliveryRequest:
       type: object
+      description: The channels that get an app's release notes.
       required: [notify_channels]
       properties:
         notify_channels:

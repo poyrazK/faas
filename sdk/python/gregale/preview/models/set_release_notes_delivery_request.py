@@ -11,6 +11,8 @@ T = TypeVar("T", bound="SetReleaseNotesDeliveryRequest")
 
 @_attrs_define
 class SetReleaseNotesDeliveryRequest:
+    """The channels that get an app's release notes."""
+
     notify_channels: list[str]
     """Names of Slack or email channels. Empty sends to webhooks only."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
