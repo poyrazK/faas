@@ -3973,7 +3973,7 @@ Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] 
 
 Promote workloads or choose environments interactively
 
-`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--approval-timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3987,6 +3987,7 @@ Promote workloads or choose environments interactively
 | `--wait` | wait for the promotion to reach a terminal status |  |
 | `--progress` | print promotion transitions while waiting (human output only) |  |
 | `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--approval-timeout <SECONDS|DURATION>` | with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h) |  |
 | `--dry-run` | plan the promotion without running it |  |
 
 Examples:
@@ -3998,6 +3999,24 @@ gregale environment promote my-project --interactive
 ### environment status
 
 Inspect a promotion
+
+### environment resume
+
+Finish a promotion that stopped part way
+
+`gregale environment resume --to <ENV> <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+
+Examples:
+
+```sh
+gregale environment resume shop PROMOTION_ID --to production
+```
+
+The releases and configuration it started with must be unchanged; otherwise roll it back and promote again.
 
 ### environment rollback
 
@@ -6322,13 +6341,14 @@ Ctrl+] detaches. The command prints the expiry, how to reattach, and how to end 
 
 Run a command in a sandbox and return its exit status
 
-`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
+`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--no-resume] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--workdir <PATH>` | working directory inside /workspace |  |
 | `--background` | return the handle immediately for use with logs |  |
 | `--idempotency-key <KEY>` | reuse the original handle when retrying the same background start |  |
+| `--no-resume` | fail on a paused session instead of resuming it (a resumed session is billed) |  |
 | `--timeout <DURATION>` | command timeout (30s by default in foreground, plan limit in background) |  |
 | `--max-output-bytes <N>` | foreground output limit in bytes (1024 to 98304, default 32768) |  |
 | `--cpu-millicores <N>` | CPU quota for the command and its children (1000 per CPU) |  |
@@ -25827,9 +25847,9 @@ Exit status 0 means the mission finished, and 1 that it was cancelled or ran out
 
 #### agent mission task
 
-create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · attach · download · detach · redact · run
+create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · accept · attach · download · detach · redact · run
 
-`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|attach|download|detach|redact|run>`
+`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|accept|attach|download|detach|redact|run>`
 
 ##### agent mission task create
 
@@ -26022,6 +26042,20 @@ Call off a task
 | `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
 | `--message <TEXT>` | text for the task&#39;s thread |  |
 | `--json` | Print JSON |  |
+
+##### agent mission task accept
+
+Accept work a team&#39;s check still rejects after its last round
+
+`gregale agent mission task accept [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+The number is the check&#39;s. To send the work back once more instead, answer the check. Only a person can do either, so a profile (--as) is refused.
 
 ##### agent mission task attach
 
@@ -26869,6 +26903,45 @@ gregale agent trace settings --record-content on
 ```
 
 Prompts, answers and tool results are dropped on arrival unless --record-content is on. Recorded text is redacted and deleted after 7 days.
+
+### agent team
+
+list · run
+
+#### agent team list
+
+List the teams of the app&#39;s live release
+
+`gregale agent team list --app <SLUG> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app whose gregale.yaml declares the teams | required |
+| `--json` | Print JSON |  |
+
+#### agent team run
+
+Start a team: a mission with its agents and tasks
+
+`gregale agent team run --app <SLUG> [--input <JSON>] [--title <TEXT>] [--budget <USD>] [--json] <team>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app whose gregale.yaml declares the team | required |
+| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
+| `--title <TEXT>` | what the mission is for (default: the team&#39;s name) |  |
+| `--budget <USD>` | spend at most this many US dollars, below the team&#39;s own budget |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent team run release-notes --app shop --input '{"version":"1.4"}'
+```
+
+The mission finishes by itself once every task is done. If the team needs a person, the people who may decide get an email.
+
+The agents&#39; runs and model calls are billed to the app&#39;s account, up to the team&#39;s budget.
 
 ### agent failure
 

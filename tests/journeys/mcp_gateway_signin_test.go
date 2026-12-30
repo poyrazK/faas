@@ -29,10 +29,12 @@ func TestMCPGatewaySignIn(t *testing.T) {
 	s.step("monetization_released", j.monetizationReleased)
 	s.step("issuer_deployed", j.issuerDeployed)
 	s.step("deploy_needs_policy", j.deployNeedsPolicy)
-	s.step("server_deployed", j.gatewayServerDeployed)
-	s.check("strangers_refused", j.strangersRefused)
+	// Sign-up opens before the first call: the gateway keeps an app's
+	// "sign-up off" answer for 5 minutes (oauthConsumersOffTTL).
 	s.step("plan_created", j.planCreated)
 	s.step("signup_opened", j.signupOpened)
+	s.step("server_deployed", j.gatewayServerDeployed)
+	s.check("strangers_refused", j.strangersRefused)
 	s.step("sign_in_becomes_customer", j.signInBecomesCustomer)
 	s.step("account_tools_listed", j.accountToolsListed)
 	s.step("redeployed_with_reviewed_tools", j.redeployedWithReviewedTools)

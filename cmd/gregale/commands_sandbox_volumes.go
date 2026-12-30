@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|rollback|file|resize|rm> [args]"
+	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|rollback|diff|file|resize|rm> [args]"
 	sandboxVolumePublishUsage = "usage: gregale sandbox volume publish <name> [--no-wait] [--wait-timeout D]"
 	sandboxVolumeCreateUsage  = "usage: gregale sandbox volume create <name> (--size-gb N | --from-version VERSION [--size-gb N]) [--label K=V]..."
 	sandboxVolumeGrowUsage    = "usage: gregale sandbox volume resize <name> --size-gb N"
@@ -50,6 +50,14 @@ func cmdSandboxVolumes(args []string) int {
 		return cmdSandboxVolumeDownload(args[1:])
 	case "upload":
 		return cmdSandboxVolumeUpload(args[1:])
+	case "delete-file":
+		return cmdSandboxVolumeDeleteFile(args[1:])
+	case "move-file":
+		return cmdSandboxVolumeMoveFile(args[1:])
+	case "mkdir":
+		return cmdSandboxVolumeMkdir(args[1:])
+	case "diff":
+		return cmdSandboxVolumeDiff(args[1:])
 	case subRm:
 		return cmdSandboxVolumeRm(args[1:])
 	}

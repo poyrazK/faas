@@ -7,6 +7,7 @@ package agentd_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,15 @@ func (f *fakeSandboxSchedd) WriteSandboxVolumeFiles(_ context.Context, req *sche
 		return nil, status.Error(codes.Unavailable, "no node")
 	}
 	return f.volumeAnswer(req), nil
+}
+
+// PlaceSandboxVolumeWrite picks the preferred node and agents-7, or is an
+// older schedd's.
+func (f *fakeSandboxSchedd) PlaceSandboxVolumeWrite(_ context.Context, req *scheddpb.PlaceSandboxVolumeWriteRequest) (*scheddpb.PlaceSandboxVolumeWriteResponse, error) {
+	if f.volumePlaceless {
+		return nil, status.Error(codes.Unimplemented, "unknown method")
+	}
+	return &scheddpb.PlaceSandboxVolumeWriteResponse{NodeIds: []string{req.GetPreferredNodeId(), "agents-7"}}, nil
 }
 
 func (f *fakeSandboxSchedd) lastVolumeWrite() *scheddpb.WriteSandboxVolumeFilesRequest {
@@ -147,7 +157,12 @@ func TestSandboxVolumeUploads(t *testing.T) {
 	}
 
 	fake.mu.Lock()
+	var writers []string
 	fake.volumeAnswer = func(req *scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse {
+		// Recorded before the node is asked: secretd grants it by them.
+		if err := pool.QueryRow(ctx, `SELECT writer_node_ids FROM sandbox_volume_uploads WHERE id=$1`, a.ID).Scan(&writers); err != nil {
+			t.Error(err)
+		}
 		return &scheddpb.WriteSandboxVolumeFilesResponse{NodeId: "agents-2", Stored: true, SizeBytes: 1 << 30, DataChunks: 2, UploadedBytes: 9,
 			Failures: []*scheddpb.SandboxVolumeFileFailure{{UploadId: b.ID, Message: "the volume is full"}}}
 	}
@@ -159,6 +174,9 @@ func TestSandboxVolumeUploads(t *testing.T) {
 	if req.GetVolumeId() != vol.ID || req.GetBaseVersionId() != ids[0] || req.GetPreferredNodeId() != "agents-1" || req.GetSizeGb() != 2 ||
 		len(req.GetFiles()) != 2 || req.GetFiles()[0].GetPath() != "/a" || req.GetFiles()[0].GetMode() != 0o600 || req.GetFiles()[1].GetUploadId() != b.ID {
 		t.Fatalf("request = %+v", req)
+	}
+	if want := []string{"agents-1", "agents-7"}; !slices.Equal(writers, want) || !slices.Equal(req.GetNodeIds(), want) {
+		t.Fatalf("recorded %v, asked %v", writers, req.GetNodeIds())
 	}
 	v, _ := store.SandboxNamedVolume(ctx, account, vol.ID)
 	if v.PendingUploads != 0 || v.LatestVersion == nil || v.LatestVersion.ID != req.GetVersionId() {
@@ -276,5 +294,35 @@ func TestSandboxVolumeUploadsUnrecordedVersion(t *testing.T) {
 	}
 	if err := sbx.SweepOnce(ctx); err != nil || blobs.blob[key] != nil {
 		t.Fatalf("the unrecorded version was kept (%v)", err)
+	}
+}
+
+// adr: 20261228053000 amendment 1 — deletes, moves and new directories go to
+// the node with the uploads, in order; a schedd that cannot place the write
+// picks its node as it did.
+func TestSandboxVolumeEdits(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	blobs := &memStore{blob: map[string][]byte{}}
+	volumeWithVersions(t, pool, store, blobs, time.Now(), "ab")
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}, volumePlaceless: true, volumeAnswer: func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse {
+		return &scheddpb.WriteSandboxVolumeFilesResponse{NodeId: "agents-1", Stored: true, SizeBytes: 1, DataChunks: 1}
+	}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: blobs})
+	receive(t, store, blobs, "/a")
+	for _, e := range []agentstore.SandboxVolumeEdit{{Operation: "move", Path: "/a", ToPath: "/b"}, {Operation: "delete", Path: "/d", Recursive: true}, {Operation: "mkdir", Path: "/e"}} {
+		if _, err := store.EditSandboxVolumeFiles(ctx, account, "data", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if wrote, err := sbx.WriteVolumeUploadsOnce(ctx); !wrote || err != nil {
+		t.Fatalf("write = %v, %v", wrote, err)
+	}
+	var got []string
+	for _, f := range fake.lastVolumeWrite().GetFiles() {
+		got = append(got, fmt.Sprintf("%s %s %s %v", f.GetOperation(), f.GetPath(), f.GetToPath(), f.GetRecursive()))
+	}
+	if want := []string{"upload /a  false", "move /a /b false", "delete /d  true", "mkdir /e  false"}; !slices.Equal(got, want) || len(fake.lastVolumeWrite().GetNodeIds()) != 0 {
+		t.Fatalf("sent %q", got)
 	}
 }
