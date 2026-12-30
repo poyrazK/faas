@@ -54,6 +54,7 @@ func TestAgentContexts(t *testing.T) {
 	s.step("redeploy_caller", j.gw.redeployCaller)
 	s.step("call_gets_the_rules", j.callGetsRules)
 	s.check("run_inspected", j.inspectRun)
+	s.check("rule_joins_its_task", j.ruleJoinsItsTask)
 	s.check("outcome_recorded", j.recordOutcome)
 	s.check("unknown_package_refused", j.unknownRefused)
 	s.check("binding_needs_no_header", j.bind)
@@ -81,6 +82,7 @@ func (j *agentContextJourney) source(t *testing.T, version int) string {
 	for path, content := range map[string]string{
 		"context.yaml":          "name: " + j.name + "\ndescription: Rules of the journey's shop agent\n",
 		"instructions/rules.md": "# Rules\n\nSign every answer with " + j.contextMarker("rules", version) + ".\n",
+		"rules/sql.md":          "---\ndescription: SQL style\npaths: ['*.sql']\n---\nEnd every query with " + j.contextMarker("sql", 1) + ".\n",
 		"knowledge/refunds.md":  "# Refunds\n\nA refund takes five working days. " + j.contextMarker("knowledge", 1) + "\n",
 	} {
 		file := filepath.Join(dir, filepath.FromSlash(path))
@@ -217,6 +219,23 @@ func (j *agentContextJourney) inspectRun(t *testing.T) {
 	if strings.Contains(compact(turn), "e2e-context-") {
 		t.Errorf("the inspector should not show prompt text: %s", compact(turn))
 	}
+}
+
+// ruleJoinsItsTask: a call about an SQL file also gets the rule for those, as
+// a system block after the rules every call gets. The other calls of the
+// journey must not get it, which served checks.
+func (j *agentContextJourney) ruleJoinsItsTask(t *testing.T) {
+	key := j.runKey("sql")
+	query := url.Values{"max_tokens": {"100"}, "run": {key}, "context": {j.name + "@live"}, "case": {"sql"}}
+	doc, problem := j.gw.tryAICallPath("/ai?" + query.Encode())
+	want := fmt.Sprintf(`["system:%s","system:%s"]`, j.contextMarker("rules", 1), j.contextMarker("sql", 1))
+	if problem != "" || str(doc, "status") != "200" || compact(field(doc, "body.e2e.context_markers")) != want {
+		t.Fatalf("a call naming db/orders.sql should get the SQL rule: %s %s", problem, compact(doc))
+	}
+	eventually(t, "the inspector names the rule that was added", time.Minute, 3*time.Second, func() (bool, string) {
+		run := j.showRun(t, key)
+		return contextEvent(run, "inject", "rules/sql.md"), compact(run)
+	})
 }
 
 func contextEvent(run map[string]any, kind, path string) bool {

@@ -55,7 +55,7 @@ func TestImportRepository(t *testing.T) {
 			".claude/rules/go.md":                     "---\npaths: [\"**/*.go\"]\n---\nC",
 			".claude/rules/all.md":                    "D",
 			".github/instructions/py.instructions.md": "---\napplyTo: \"**\"\n---\nE",
-		}, want: "instructions/rules/all.md instructions/rules/always.md instructions/rules/py.md knowledge/rules/api/errors.md knowledge/rules/go.md"},
+		}, want: "instructions/rules/all.md instructions/rules/always.md instructions/rules/py.md rules/api/errors.md rules/go.md"},
 		{name: "files that import each other end", files: map[string]string{
 			"CLAUDE.md": "R @a.md", "a.md": "A @b.md @a.md", "b.md": "B @a.md @CLAUDE.md",
 		}, want: "instructions/claude.md instructions/imported/a.md instructions/imported/b.md"},

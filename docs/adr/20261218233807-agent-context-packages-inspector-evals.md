@@ -494,6 +494,19 @@ For a package that follows a branch, the repository is the source of truth (amen
 - **Failures.** A text is tried three times, alone after the first, so one that a provider refuses does not hold back others. A failed call costs a try only of the texts in it: those embedded before are kept, and the rest wait. A failed file is asked for again after an hour or when the setting is written again.
 - **Not included.** Recording a need still searches by keyword (§6), because "answered by search" needs every term and a similarity cannot say that. There is no vector index in Postgres: at most 4 MiB of text is embedded per resolution, and apid compares all of it.
 
+## Amendment 16 (2026-12-30): rules that apply to some tasks
+
+Every file under `instructions/` is in every call, so a package either pays for rules a task does not need or leaves them in `knowledge/`, where an agent must think of reading them. The owner decided on 2026-12-30: a rule joins the calls it applies to, by file names and words always and by meaning for a package with search by meaning (amendment 13), and one line names each rule that did not match.
+
+- **A rule** is a file under `rules/` whose header says when it applies: `paths` (also Cursor's `globs` and Copilot's `applyTo`), `words`, `description`. Any one that matches is enough. A file there without such a header stays read on demand, and the push says so. Pinned files stay pinned. There is no manifest key.
+- **Matched against** the text users wrote and, for paths, also the arguments of the model's tool calls. System prompts and tool results do not count: a directory listing names every file. A path matches a glob from any directory on, because agents use absolute paths too. The gateway keeps no state for this: a conversation only grows, so a rule that joined stays until the caller cuts the conversation.
+- **By meaning**, a rule with a `description` joins when its text is among the 3 chunks of the package nearest to the run's first user message. As in amendment 13 there is no threshold. That message goes to the package's embedding integration, its first 1,000 bytes. A call waits for the vector as a search does, and goes on without it.
+- **Two blocks.** The first holds the pinned files and one line for every rule, matched or not, and is the same for all calls of a version, so it stays a cached prefix. The rules that matched are a second block after it. The owner asked for a line per unmatched rule; leaving out the matched ones would change the first block. When a rule joins, the provider reads what follows the first block without its cache once.
+- **Recorded.** The first call of a run that gets a rule writes an `inject` event with its path. A rule that never joined is listed as unread.
+- **Replays** (§7.1) match the candidate's rules against the captured conversation. One that the base version added by meaning stays if its description did not change, because a replay asks for no vectors.
+- **Import.** Rules of Claude Code, Cursor and Copilot that name paths or a description go to `rules/` instead of `knowledge/rules/`. A package that follows a branch gets that with its next version.
+- **Bounds.** At most 100 rules of 32 KB each and 256 KB together per resolution; the others are read on demand. A call gets at most 64 KB of them besides the 128 KB of pinned text. Matching looks at 2,000 file names for at most 100 ms.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

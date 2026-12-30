@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,6 +28,16 @@ type AgentContextCanaries interface {
 	LiveCanary(ctx context.Context, accountID, name string) (agentcontext.Canary, bool, error)
 }
 
+// AgentContextRules reads the rules of a resolution that apply to some tasks
+// (ADR-20261218233807 amendment 16); *agentcontexts.Store implements it. A
+// pinner without it injects pinned files only.
+type AgentContextRules interface {
+	RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) ([]agentcontext.PinnedFile, error)
+	// NearestChunks answers ErrNotFound for a package without search by
+	// meaning.
+	NearestChunks(ctx context.Context, accountID string, res api.AgentContextResolution, query string) (agentcontextstore.Semantic, error)
+}
+
 // AgentContextReadRecorder records the inject event that pins a context
 // run's resolution; *agentcontexts.Store implements it.
 type AgentContextReadRecorder interface {
@@ -43,18 +54,28 @@ type BindingContext struct {
 	Version int
 }
 
-// contextInjection is what a call's injection added: the resolution and the
-// block's size and format.
+// contextInjection is what a call's injection added: the resolution, the
+// size and format of the block every call gets, and the rules that matched,
+// which are a block of their own.
 type contextInjection struct {
 	res    api.AgentContextResolution
 	format agentcontext.Format
 	bytes  int
+	rules  []agentcontext.PinnedFile
+}
+
+// blocks is how many system blocks the injection added.
+func (i *contextInjection) blocks() int {
+	if len(i.rules) > 0 {
+		return 2
+	}
+	return 1
 }
 
 // renderedContext is a resolution rendered for injection.
 type renderedContext struct {
 	res     api.AgentContextResolution
-	text    string
+	text    agentcontext.Rendered
 	expires time.Time
 	// canary is name@live's active canary, read with the render.
 	canary *agentcontext.Canary
@@ -95,11 +116,11 @@ func (h *Handler) renderContext(ctx context.Context, accountID, name string, ver
 	}
 	ctx, cancel := context.WithTimeout(ctx, agentContextResolveTimeout)
 	defer cancel()
-	res, files, err := h.AgentContextPins.Pinned(ctx, accountID, name, version)
+	e, err := h.renderVersion(ctx, accountID, name, version)
 	if err != nil {
 		return renderedContext{}, err
 	}
-	e := renderedContext{res: res, text: agentcontext.RenderPinned(files), expires: now.Add(api.AgentContextInjectCacheSeconds * time.Second)}
+	e.expires = now.Add(api.AgentContextInjectCacheSeconds * time.Second)
 	if canaries, ok := h.AgentContextPins.(AgentContextCanaries); ok && version == 0 {
 		c, found, err := canaries.LiveCanary(ctx, accountID, name)
 		if err != nil {
@@ -111,6 +132,97 @@ func (h *Handler) renderContext(ctx context.Context, accountID, name string, ver
 	}
 	h.contextRenders.put(key, e)
 	return e, nil
+}
+
+// renderVersion resolves name@version and renders its pinned files and rules.
+func (h *Handler) renderVersion(ctx context.Context, accountID, name string, version int) (renderedContext, error) {
+	res, files, err := h.AgentContextPins.Pinned(ctx, accountID, name, version)
+	if err != nil {
+		return renderedContext{}, err
+	}
+	var rules []agentcontext.Rule
+	if store, ok := h.AgentContextPins.(AgentContextRules); ok {
+		found, err := store.RuleFiles(ctx, accountID, res)
+		if err != nil {
+			return renderedContext{}, err
+		}
+		rules = agentcontext.ParseRules(found)
+	}
+	return renderedContext{res: res, text: agentcontext.Render(files, rules)}, nil
+}
+
+// nearestRules reuses which rules are nearest to a task, so a run's turns ask
+// once. Bounded; starts over when full.
+type nearestRules struct {
+	mu      sync.Mutex
+	entries map[string]nearestEntry
+}
+
+type nearestEntry struct {
+	paths   []string
+	expires time.Time
+}
+
+// rulesFor decides which rules a call gets: those whose files or words its
+// conversation names and, for a package with search by meaning, those
+// nearest to the task. Meaning never fails a call; without a vector the
+// others decide.
+func (h *Handler) rulesFor(ctx context.Context, accountID string, rendered renderedContext, format agentcontext.Format, body []byte) map[string]bool {
+	if len(rendered.text.Rules) == 0 {
+		return nil
+	}
+	conversation := agentcontext.ReadConversation(format, body)
+	chosen := rendered.text.Match(conversation)
+	described := map[string]bool{}
+	for _, r := range rendered.text.Rules {
+		if r.Description != "" && !chosen[r.Path] {
+			described[r.Path] = true
+		}
+	}
+	store, ok := h.AgentContextPins.(AgentContextRules)
+	if !ok || len(described) == 0 || conversation.Task == "" {
+		return chosen
+	}
+	task := truncateUTF8(conversation.Task, api.AgentContextRuleTaskMaxBytes)
+	key := fmt.Sprintf("%s\x00%s\x00%x", accountID, rendered.res.ID, sha256.Sum256([]byte(task)))
+	for _, p := range h.nearestRules.get(key, func() ([]string, time.Duration) {
+		found, err := store.NearestChunks(ctx, accountID, rendered.res, task)
+		if err != nil && !errors.Is(err, agentcontextstore.ErrNotFound) && h.Log != nil {
+			h.Log.Warn("agent context rules by meaning", "account_id", accountID, "context", rendered.res.Root.Name, "error", err)
+		}
+		var paths []string
+		for _, hit := range found.Hits[:min(len(found.Hits), api.AgentContextRuleNearestMax)] {
+			paths = append(paths, hit.Path)
+		}
+		if err != nil || !found.Ran || found.Indexing {
+			return paths, api.AgentContextRuleNearestRetrySeconds * time.Second
+		}
+		return paths, api.AgentContextRuleNearestCacheSeconds * time.Second
+	}) {
+		if described[p] {
+			chosen[p] = true
+		}
+	}
+	return chosen
+}
+
+// get returns the entry of key, or finds and keeps it.
+func (n *nearestRules) get(key string, find func() ([]string, time.Duration)) []string {
+	now := time.Now()
+	n.mu.Lock()
+	e, ok := n.entries[key]
+	n.mu.Unlock()
+	if ok && now.Before(e.expires) {
+		return e.paths
+	}
+	paths, keep := find()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.entries == nil || len(n.entries) >= api.AgentContextInjectCacheEntries {
+		n.entries = make(map[string]nearestEntry)
+	}
+	n.entries[key] = nearestEntry{paths: paths, expires: time.Now().Add(keep)}
+	return paths
 }
 
 // injectAgentContext serves X-Gregale-Agent-Context and binding opt-in: it
@@ -184,13 +296,22 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	if err != nil {
 		return refuse(0, "agent_context_resolve_failed", "", "", err)
 	}
-	body, err := agentcontext.Inject(format, ai.body, rendered.text)
+	// The rules that matched come after the block every call gets, so that one
+	// stays a cached prefix when a rule is added.
+	rulesText, rules := rendered.text.RulesBlock(h.rulesFor(r.Context(), integration.AccountID, rendered, format, ai.body))
+	body := ai.body
+	if rulesText != "" {
+		body, err = agentcontext.Inject(format, body, rulesText)
+	}
+	if err == nil {
+		body, err = agentcontext.Inject(format, body, rendered.text.Stable)
+	}
 	if err != nil {
 		return refuse(http.StatusBadRequest, "agent_context_injection_unsupported", "The request body has no place for a system block", "", nil)
 	}
 	ai.body = body
 	w.Header().Set(api.AgentContextHeader, fmt.Sprintf("%s@%d;res=%s", rendered.res.Root.Name, rendered.res.Root.Version, rendered.res.ID))
-	return &contextInjection{res: rendered.res, format: format, bytes: len(rendered.text)}, true
+	return &contextInjection{res: rendered.res, format: format, bytes: len(rendered.text.Stable), rules: rules}, true
 }
 
 // boundContext is the context the caller's binding injects: the app's for
@@ -258,5 +379,6 @@ func (h *Handler) recordContextInject(ctx context.Context, integration Integrati
 	}
 	res := run.injected.res
 	return recorder.RecordRead(ctx, integration.AccountID, run.key, agentcontextstore.ReadEvent{
-		Kind: api.AgentContextEventInject, Resolution: res, Package: res.Root.Name, Version: res.Root.Version, Source: run.source})
+		Kind: api.AgentContextEventInject, Resolution: res, Package: res.Root.Name, Version: res.Root.Version, Source: run.source,
+		Rules: run.injected.rules})
 }

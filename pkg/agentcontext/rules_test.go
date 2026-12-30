@@ -1,0 +1,213 @@
+package agentcontext
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func ruleFile(path, text string) PinnedFile {
+	return PinnedFile{Package: "shop", Version: 1, Path: path, Text: []byte(text)}
+}
+
+func TestParseRuleConditions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header string
+		paths  string
+		words  string
+		desc   string
+		always bool
+	}{
+		"claude":           {header: "paths: [\"src/**/*.go\", ./cmd/]", paths: "src/**/*.go cmd/**"},
+		"cursor not YAML":  {header: "description: Errors\nglobs: *.ts,*.tsx\nalwaysApply: false", paths: "*.ts *.tsx", desc: "Errors"},
+		"copilot braces":   {header: "applyTo: \"**/*.{ts,tsx},docs/**\"", paths: "**/*.ts **/*.tsx docs/**"},
+		"copilot always":   {header: "applyTo: '**'", always: true},
+		"cursor always":    {header: "alwaysApply: true", always: true},
+		"words":            {header: "words: [Migration, schema change, c]", words: "migration,schema change"},
+		"exclusions":       {header: "paths: ['!vendor/**']"},
+		"nothing":          {header: "title: x"},
+		"words not a list": {header: "words: 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := ParseRuleConditions([]byte("---\n" + tc.header + "\n---\nText"))
+			if strings.Join(c.Paths, " ") != tc.paths || strings.Join(c.Words, ",") != tc.words || c.Description != tc.desc || c.Always != tc.always {
+				t.Errorf("got %+v", c)
+			}
+			if c.empty() != (tc.paths == "" && tc.words == "" && tc.desc == "" && !tc.always) {
+				t.Errorf("empty() = %v for %+v", c.empty(), c)
+			}
+		})
+	}
+	if c := ParseRuleConditions([]byte("No header.\n---\npaths: x\n---\n")); !c.empty() {
+		t.Errorf("text without a header has conditions %+v", c)
+	}
+	if n := len(expandBraces(strings.Repeat("{a,b}", 30), 32)); n > 32 {
+		t.Errorf("nested braces made %d globs", n)
+	}
+}
+
+func TestRulesMatchTheConversation(t *testing.T) {
+	rendered := Render(nil, ParseRules([]PinnedFile{
+		ruleFile("rules/sql.md", "---\npaths: ['migrations/**', '*.sql']\nwords: [schema change]\n---\nSQL"),
+		ruleFile("rules/ui.md", "---\npaths: ['web/**/*.tsx']\n---\nUI"),
+		ruleFile("rules/make.md", "---\npaths: [Makefile]\n---\nM"),
+		ruleFile("rules/tone.md", "---\ndescription: Writing to customers\n---\nT"),
+		ruleFile("rules/none.md", "No header"),
+	}))
+	if len(rendered.Rules) != 4 {
+		t.Fatalf("rules = %+v", rendered.Rules)
+	}
+	chat := func(content string) string { return `{"messages":[{"role":"user","content":"` + content + `"}]}` }
+	for name, tc := range map[string]struct {
+		format Format
+		body   string
+		want   string
+	}{
+		"words, any case, one phrase":       {FormatOpenAI, chat("Plan the Schema-change today"), "rules/sql.md"},
+		"part of a word":                    {FormatOpenAI, chat("schema changes"), ""},
+		"path from the root, with a line":   {FormatOpenAI, chat("see (web/app/page.tsx:12)."), "rules/ui.md"},
+		"absolute path":                     {FormatAnthropic, chat("/home/me/repo/migrations/001.up"), "rules/sql.md"},
+		"diff header":                       {FormatOpenAI, chat(`+++ b/web/a/b/c.tsx\n@@ -1 +1 @@`), "rules/ui.md"},
+		"directory":                         {FormatOpenAI, chat("look at ./migrations/ please"), "rules/sql.md"},
+		"file without extension":            {FormatOpenAI, chat("fix the Makefile."), "rules/make.md"},
+		"URL":                               {FormatOpenAI, chat("https://x.com/migrations/1"), ""},
+		"system prompt and tool results":    {FormatOpenAI, `{"messages":[{"role":"system","content":"a.sql"},{"role":"tool","content":"a.sql"},{"role":"user","content":"hi"}]}`, ""},
+		"OpenAI tool call":                  {FormatOpenAI, `{"messages":[{"role":"assistant","content":null,"tool_calls":[{"function":{"arguments":"{\"cmd\":\"ls\\ncat db/a.sql\"}"}}]}]}`, "rules/sql.md"},
+		"Responses text":                    {FormatOpenAI, `{"input":"edit a.sql"}`, "rules/sql.md"},
+		"Responses items":                   {FormatOpenAI, `{"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]},{"type":"function_call","arguments":"{\"p\":\"a.sql\"}"}]}`, "rules/sql.md"},
+		"Anthropic tool use, not results":   {FormatAnthropic, `{"messages":[{"role":"assistant","content":[{"type":"tool_use","input":{"file_path":"/r/web/x.tsx"}}]},{"role":"user","content":[{"type":"tool_result","content":"a.sql"}]}]}`, "rules/ui.md"},
+		"Gemini":                            {FormatGemini, `{"contents":[{"parts":[{"text":"a.sql"}]},{"role":"model","parts":[{"functionCall":{"args":{"p":["Makefile"]}}}]}]}`, "rules/make.md rules/sql.md"},
+		"Converse":                          {FormatConverse, `{"messages":[{"role":"user","content":[{"text":"a.sql"}]},{"role":"assistant","content":[{"toolUse":{"input":{"p":"Makefile"}}}]}]}`, "rules/make.md rules/sql.md"},
+		"the model's own text":              {FormatOpenAI, `{"messages":[{"role":"assistant","content":"I could edit a.sql"}]}`, ""},
+		"not JSON":                          {FormatOpenAI, `x`, ""},
+		"a field of another type is no end": {FormatOpenAI, `{"messages":[{"role":"user","content":"a.sql","parts":3}]}`, "rules/sql.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for p := range rendered.Match(ReadConversation(tc.format, []byte(tc.body))) {
+				got = append(got, p)
+			}
+			slices.Sort(got)
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("matched %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderRules(t *testing.T) {
+	pinned := []PinnedFile{ruleFile("instructions/a.md", "Be brief.\n")}
+	rules := ParseRules([]PinnedFile{ruleFile("rules/sql.md", "---\ndescription: SQL style.\npaths: ['*.sql']\nwords: [query]\n---\nUpper case.\n")})
+	r := Render(pinned, rules)
+	if !strings.HasPrefix(r.Stable, InjectMarker) || !strings.Contains(r.Stable, "- shop@1/rules/sql.md: SQL style; files *.sql; words query\n") || strings.Contains(r.Stable, "Upper case") {
+		t.Fatalf("stable = %q", r.Stable)
+	}
+	if got := Render(pinned, nil).Stable; got != RenderPinned(pinned) {
+		t.Fatalf("without rules = %q", got)
+	}
+	big := []PinnedFile{ruleFile("instructions/a.md", strings.Repeat("x", api.AgentContextInjectMaxBytes-60))}
+	if got := Render(big, rules).Stable; got != RenderPinned(big) {
+		t.Fatal("the list must give way to the pinned files")
+	}
+	half := strings.Repeat("y", api.AgentContextRulesInjectMaxBytes/2)
+	r = Render(nil, []Rule{{PinnedFile: ruleFile("rules/a.md", half)}, {PinnedFile: ruleFile("rules/b.md", half)}, {PinnedFile: ruleFile("rules/c.md", "c")}})
+	text, files := r.RulesBlock(map[string]bool{"rules/a.md": true, "rules/b.md": true, "rules/c.md": true})
+	if len(files) != 2 || files[1].Path != "rules/c.md" || len(text) > api.AgentContextRulesInjectMaxBytes {
+		t.Fatalf("%d bytes of %d files", len(text), len(files))
+	}
+}
+
+func TestRuleWarnings(t *testing.T) {
+	files := []File{newFile("rules/a.md", []byte("x")), newFile("rules/b.md", []byte("---\nwords: [bb]\n---\n")),
+		newFile("rules/c.md", []byte("---\nwords: [cc]\n---\n"+strings.Repeat("c", api.AgentContextRuleMaxBytes))), newFile("knowledge/d.md", []byte("d"))}
+	got := ruleWarnings(Manifest{}, files)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "rules/a.md") || !strings.HasPrefix(got[1], "rules/c.md") {
+		t.Fatalf("warnings = %q", got)
+	}
+	if got := ruleWarnings(Manifest{Pinned: []string{"rules/**"}}, files); len(got) != 0 {
+		t.Fatalf("pinned rules warn: %q", got)
+	}
+}
+
+func TestReplaceVersion(t *testing.T) {
+	version := func(pin string, rules ...string) Rendered {
+		var files []PinnedFile
+		for i := 0; i < len(rules); i += 2 {
+			files = append(files, ruleFile(rules[i], rules[i+1]))
+		}
+		return Render([]PinnedFile{ruleFile("instructions/a.md", pin)}, ParseRules(files))
+	}
+	const sql, sqlNew = "---\nwords: [sql]\n---\nUse <upper> case\n", "---\nwords: [sql]\n---\nUse lower case\n"
+	const tone, toneNew = "---\ndescription: tone\n---\nBe kind\n", "---\ndescription: tone\n---\nBe calm\n"
+	for name, tc := range map[string]struct {
+		base, candidate Rendered
+		sent            string
+		has, hasNot     []string
+	}{
+		"a rule changed":              {version("first", "rules/s.md", sql), version("second", "rules/s.md", sqlNew), "rules/s.md", []string{"second", "lower"}, []string{"first", "upper"}},
+		"a rule is new":               {version("first"), version("second", "rules/s.md", sql), "", []string{"second", "upper"}, []string{"first"}},
+		"a rule is gone":              {version("first", "rules/s.md", sql), version("second"), "rules/s.md", []string{"second", "no rules for this task"}, []string{"upper"}},
+		"one added by meaning stays":  {version("first", "rules/t.md", tone), version("first", "rules/t.md", toneNew), "rules/t.md", []string{"calm"}, []string{"kind"}},
+		"one not added is not added":  {version("first", "rules/t.md", tone), version("first", "rules/t.md", toneNew), "", []string{"first"}, []string{"calm", "kind"}},
+		"other rules do not go along": {version("first", "rules/s.md", sql), version("first", "rules/s.md", sql, "rules/t.md", tone), "rules/s.md", []string{"upper"}, []string{"kind"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := []byte(`{"messages":[{"role":"user","content":"write sql"}]}`)
+			var err error
+			if text, _ := tc.base.RulesBlock(map[string]bool{tc.sent: true}); text != "" {
+				if body, err = Inject(FormatAnthropic, body, text); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if body, err = Inject(FormatAnthropic, body, tc.base.Stable); err != nil {
+				t.Fatal(err)
+			}
+			out, err := ReplaceVersion(FormatAnthropic, body, tc.base, tc.candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range tc.has {
+				if !strings.Contains(string(out), s) {
+					t.Errorf("no %q in %s", s, out)
+				}
+			}
+			for _, s := range tc.hasNot {
+				if strings.Contains(string(out), s) {
+					t.Errorf("%q in %s", s, out)
+				}
+			}
+			if strings.Contains(string(out), `"text":""`) {
+				t.Errorf("an empty block in %s", out)
+			}
+		})
+	}
+	if _, err := ReplaceVersion(FormatAnthropic, []byte(`{"messages":[]}`), version("first"), version("second")); !errors.Is(err, ErrInjectedBlockNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A long conversation is compared with every glob of every rule on each call.
+// "near" is the worst case: every file has the right directory and suffix.
+func BenchmarkMatchRules(b *testing.B) {
+	for name, glob := range map[string]string{"far": "src/**/*.{zig,c,h}', 'lib/**", "near": "pkg/none*/**/*.go"} {
+		b.Run(name, func(b *testing.B) {
+			var files []PinnedFile
+			for i := range api.AgentContextRulesMax {
+				files = append(files, ruleFile("rules/"+strings.Repeat("a", i+1)+".md", "---\npaths: ['"+glob+"']\n---\nx"))
+			}
+			r := Render(nil, ParseRules(files))
+			var text strings.Builder
+			for i := range api.AgentContextRulePathsMax {
+				text.WriteString("pkg/some/dir/" + strings.Repeat("f", i%200+1) + string(rune('a'+i%26)) + ".go ")
+			}
+			c := Conversation{User: text.String()}
+			b.ResetTimer()
+			for b.Loop() {
+				r.Match(c)
+			}
+		})
+	}
+}

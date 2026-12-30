@@ -39,6 +39,56 @@ func ReplaceInjected(body []byte, injected, replacement string) ([]byte, error) 
 	return nil, ErrInjectedBlockNotFound
 }
 
+// noRulesBlock takes the place of a rules block when no rule of the other
+// version applies: providers refuse an empty block.
+const noRulesBlock = InjectMarker + "no rules for this task -->\n"
+
+// ReplaceVersion gives a captured call the text it would have got from
+// another version of its package. The other version's rules are matched
+// again; one that was added by meaning stays, unless it now says that it is
+// for something else.
+func ReplaceVersion(format Format, body []byte, base, candidate Rendered) ([]byte, error) {
+	conversation := ReadConversation(format, body)
+	was, chosen := base.Match(conversation), candidate.Match(conversation)
+	sent := map[string]bool{}
+	descriptions := map[string]string{}
+	for _, r := range base.Rules {
+		if holds(body, RenderPinned([]PinnedFile{r.PinnedFile})) {
+			sent[r.Path] = true
+			descriptions[r.Path] = r.Description
+		}
+	}
+	for _, r := range candidate.Rules {
+		if d, ok := descriptions[r.Path]; ok && !was[r.Path] && d == r.Description {
+			chosen[r.Path] = true
+		}
+	}
+	oldRules, _ := base.RulesBlock(sent)
+	newRules, _ := candidate.RulesBlock(chosen)
+	stable := candidate.Stable
+	if oldRules == "" && newRules != "" {
+		stable += "\n" + newRules
+	}
+	body, err := ReplaceInjected(body, base.Stable, stable)
+	if err != nil || oldRules == "" {
+		return body, err
+	}
+	if newRules == "" {
+		newRules = noRulesBlock
+	}
+	return ReplaceInjected(body, oldRules, newRules)
+}
+
+// holds reports whether text is in a string of body.
+func holds(body []byte, text string) bool {
+	for _, escapeHTML := range []bool{false, true} {
+		if s, err := escapedString(text, escapeHTML); err == nil && bytes.Contains(body, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // escapedString is s as it appears inside a JSON string, without quotes.
 func escapedString(s string, escapeHTML bool) ([]byte, error) {
 	var buf bytes.Buffer

@@ -229,6 +229,95 @@ func (f *fakePinner) Pinned(_ context.Context, _, name string, version int) (api
 	return api.AgentContextResolution{ID: "res-1", Root: api.AgentContextPackageRef{Name: name, Version: version}}, f.files, nil
 }
 
+// rulePinner is a package with rules and, when near is set, search by meaning.
+type rulePinner struct {
+	fakePinner
+	rules    []agentcontext.PinnedFile
+	near     []string
+	searches []string
+}
+
+func (f *rulePinner) RuleFiles(context.Context, string, api.AgentContextResolution) ([]agentcontext.PinnedFile, error) {
+	return f.rules, nil
+}
+
+func (f *rulePinner) NearestChunks(_ context.Context, _ string, _ api.AgentContextResolution, query string) (agentcontextstore.Semantic, error) {
+	f.searches = append(f.searches, query)
+	if f.near == nil {
+		return agentcontextstore.Semantic{}, agentcontextstore.ErrNotFound
+	}
+	out := agentcontextstore.Semantic{Ran: true}
+	for _, p := range f.near {
+		out.Hits = append(out.Hits, agentcontext.SemanticHit{Path: p})
+	}
+	return out, nil
+}
+
+// adr: 20261218233807 amendment 16 — a call lists every rule for some tasks
+// and gets the text of those that match, after the block that never changes.
+func TestAIGatewayAddsMatchingRules(t *testing.T) {
+	rule := func(path, header, text string) agentcontext.PinnedFile {
+		return agentcontext.PinnedFile{Package: "frontend", Version: 3, Path: path, Text: []byte("---\n" + header + "\n---\n" + text + "\n")}
+	}
+	pinner := &rulePinner{
+		fakePinner: fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 3, Path: "instructions/ui.md", Text: []byte("Use Dialog.\n")}}},
+		rules: []agentcontext.PinnedFile{
+			rule("rules/sql.md", "paths: ['*.sql']", "UPPER CASE"), rule("rules/tone.md", "description: Writing to customers", "BE KIND"),
+			rule("rules/far.md", "description: Releases", "TAG IT"), rule("rules/plain.md", "title: x", "NEVER"),
+		},
+		near: []string{"rules/tone.md", "rules/sql.md", "knowledge/a.md", "rules/far.md"},
+	}
+	recorder := &fakeContextRecorder{}
+	g := newContextGateway(t, nil)
+	g.handler.AgentContextPins, g.handler.AgentContextTurns = pinner, recorder
+	headers := map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: "task-1"}
+	send := func(messages string) []string {
+		t.Helper()
+		if got := g.call("/v1/chat/completions", `{"model":"gpt-4o","max_tokens":5,"messages":[`+messages+`]}`, headers); got.Code != http.StatusOK {
+			t.Fatalf("call = %d %s", got.Code, got.Body.String())
+		}
+		var sent struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte((*g.bodies)[len(*g.bodies)-1]), &sent); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range sent.Messages {
+			out = append(out, m.Content)
+		}
+		return out
+	}
+	task := `{"role":"user","content":"Answer the customer"}`
+	first := send(task)
+	if len(first) != 3 || !strings.Contains(first[0], "rules/sql.md: files *.sql") || strings.Contains(first[0], "plain.md") ||
+		!strings.Contains(first[1], "BE KIND") || strings.Contains(first[1], "UPPER CASE") || strings.Contains(first[1], "TAG IT") {
+		t.Fatalf("first call = %q", first)
+	}
+	second := send(task + `,{"role":"assistant","content":"","tool_calls":[{"function":{"arguments":"{\"path\":\"db/a.sql\"}"}}]}`)
+	if second[0] != first[0] || !strings.Contains(second[1], "UPPER CASE") || !strings.Contains(second[1], "BE KIND") {
+		t.Fatalf("second call = %q", second)
+	}
+	if len(pinner.searches) != 1 || pinner.searches[0] != "Answer the customer" {
+		t.Fatalf("searches = %q; a run's turns ask once", pinner.searches)
+	}
+	last := recorder.events[len(recorder.events)-1]
+	if len(last.Rules) != 2 || last.Rules[0].Path != "rules/sql.md" {
+		t.Fatalf("recorded rules = %+v", last.Rules)
+	}
+	turn := recorder.turns[len(recorder.turns)-1]
+	if turn.Segments[0].Kind != api.AgentContextSegmentInjected || turn.Segments[1].Kind != api.AgentContextSegmentInjected {
+		t.Fatalf("segments = %+v", turn.Segments)
+	}
+
+	pinner.near = nil // Search by meaning is off.
+	if got := send(`{"role":"user","content":"Something else"}`); len(got) != 2 || !strings.Contains(got[0], "rules/tone.md") {
+		t.Fatalf("a call no rule matches = %q", got)
+	}
+}
+
 type fakeContextRecorder struct {
 	fakeTurnRecorder
 	events []agentcontextstore.ReadEvent

@@ -240,11 +240,11 @@ func MarkInjectedBreakpoint(format Format, body []byte, injectedBytes int) ([]by
 	return out, true
 }
 
-// MarkInjectedSegment relabels the injected block's segment, which the
-// segmenter reads as the first system segment. Responses and Gemini calls
-// carry the block inside one system field with the caller's text, so their
-// system segment keeps its kind.
-func MarkInjectedSegment(format Format, body []byte, segs []RawSegment) {
+// MarkInjectedSegments relabels the segments of the blocks injected blocks,
+// which the segmenter reads as the first system segments. Responses and
+// Gemini calls carry the blocks inside one system field with the caller's
+// text, so their system segment keeps its kind.
+func MarkInjectedSegments(format Format, body []byte, segs []RawSegment, blocks int) {
 	switch {
 	case format == FormatAnthropic, format == FormatConverse:
 	case format == FormatOpenAI && bytes.Contains(body, []byte(`"messages"`)):
@@ -252,9 +252,9 @@ func MarkInjectedSegment(format Format, body []byte, segs []RawSegment) {
 		return
 	}
 	for i := range segs {
-		if segs[i].Kind == api.AgentContextSegmentSystem {
+		if blocks > 0 && segs[i].Kind == api.AgentContextSegmentSystem {
 			segs[i].Kind = api.AgentContextSegmentInjected
-			return
+			blocks--
 		}
 	}
 }

@@ -229,7 +229,10 @@ SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = @run_
 
 -- name: InjectedResolutions :many
 SELECT DISTINCT resolution_id FROM agent_context_run_events
- WHERE run_id = @run_id AND kind = 'inject' AND resolution_id IS NOT NULL;
+ WHERE run_id = @run_id AND kind = 'inject' AND path = '' AND resolution_id IS NOT NULL;
+
+-- name: InjectedRules :many
+SELECT DISTINCT package, version, path FROM agent_context_run_events WHERE run_id = @run_id AND kind = 'inject' AND path <> '';
 
 -- name: UpsertOutcome :one
 INSERT INTO agent_context_run_outcomes (run_id, result, score, note) VALUES (@run_id, @result, @score, @note)

@@ -119,6 +119,50 @@ func TestInjectedFilesAreNotUnread(t *testing.T) {
 	}
 }
 
+// adr: 20261218233807 amendment 16 — the files under rules/ come with the
+// resolution, and a rule added for the task is recorded once and not unread.
+func TestRuleFilesAndEvents(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "base", map[string]string{"rules/go.md": "---\npaths: ['*.go']\n---\nGo\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "frontend", map[string]string{
+		"context.yaml": "requires: [base@live]\npinned: [rules/all.md]\n", "rules/all.md": "All\n", "rules/sql.md": "---\nwords: [sql]\n---\nSQL\n",
+		"rules/big.md": strings.Repeat("x", api.AgentContextRuleMaxBytes+1), "knowledge/nav.md": "drawer\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := s.Pinned(ctx, acct, "frontend", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := s.RuleFiles(ctx, acct, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 2 || rules[0].Path != "rules/go.md" || rules[0].Package != "base" || rules[1].Path != "rules/sql.md" || !strings.Contains(string(rules[1].Text), "SQL") {
+		t.Fatalf("rules = %+v", rules)
+	}
+	for range 2 {
+		if err := s.RecordRead(ctx, acct, "task", agentcontexts.ReadEvent{Kind: api.AgentContextEventInject, Resolution: res, Package: "frontend", Version: 1, Rules: rules[1:]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := s.RunDetail(ctx, acct, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := 0
+	for _, e := range d.Events {
+		if e.Kind == api.AgentContextEventInject && e.Path == "rules/sql.md" {
+			added++
+		}
+	}
+	if got := strings.Join(d.Unread, " "); added != 1 || got != "base@1/rules/go.md frontend@1/knowledge/nav.md frontend@1/rules/big.md" {
+		t.Fatalf("recorded %d times, unread %q", added, got)
+	}
+}
+
 func TestContextBindings(t *testing.T) {
 	s, pool := open(t)
 	ctx := context.Background()
