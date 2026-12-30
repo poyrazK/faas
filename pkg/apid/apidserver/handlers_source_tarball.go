@@ -245,7 +245,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, prob)
 		return
 	}
-	manifest, manifestProblem := loadSourceRefManifest(spoolPath, app, acct.Plan, s.manifestAgents(acct))
+	manifest, manifestProblem := loadSourceRefManifest(spoolPath, app, acct.Plan, s.manifestAgents(acct, app.OrgID))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -342,6 +342,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		ReleaseCommandShell:      releaseCommand.shell,
 		Workflows:                append(json.RawMessage(nil), rollout.Workflows...),
 		AgentVersions:            rollout.AgentVersions,
+		AgentTeams:               rollout.AgentTeams,
 		Sidecars:                 append(json.RawMessage(nil), rollout.Sidecars...),
 		OverrideHealthcheck:      append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
 		OverrideReadinessProbe:   append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),

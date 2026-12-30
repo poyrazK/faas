@@ -99,3 +99,42 @@ func TestWriteSandboxVolumeFilesPastSlowNodes(t *testing.T) {
 		t.Fatalf("a node busy twice = %q, %v after %v", node, err, router.volumeAsked)
 	}
 }
+
+// adr: 20261117190000 amendment 3 — a write asks the nodes it was placed on
+// and no other: only those are granted the volume's objects.
+func TestPlaceSandboxVolumeWrite(t *testing.T) {
+	ctx := context.Background()
+	runner, router, _, last, _ := sandboxRunnerPoolStoreFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2", "agents-3", "agents-4")
+	placed, err := runner.PlaceSandboxVolumeWrite(ctx, last)
+	if err != nil || len(placed) != 3 || placed[0] != last {
+		t.Fatalf("placed = %v, %v; want 3 of the pool, %s first", placed, err, last)
+	}
+	if other, err := runner.PlaceSandboxVolumeWrite(ctx, "a-node-that-left"); err != nil || len(other) != 3 {
+		t.Fatalf("placed without its node = %v, %v", other, err)
+	}
+	// A write tried again reaches the rest of the pool.
+	seen := map[string]bool{}
+	for range 100 {
+		again, err := runner.PlaceSandboxVolumeWrite(ctx, last)
+		if err != nil || again[0] != last {
+			t.Fatalf("placed again = %v, %v", again, err)
+		}
+		for _, id := range again {
+			seen[id] = true
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("100 placements reached %v", seen)
+	}
+	write := func(nodes ...string) error {
+		router.volumeAsked = nil
+		_, _, err := runner.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: last, NodeIDs: nodes, Request: &vmmdpb.WriteSandboxVolumeFilesRequest{}})
+		return err
+	}
+	if err := write(placed[1], placed[0]); !errors.Is(err, errVolumeNode) || !slices.Equal(router.volumeAsked, []string{placed[1], placed[0]}) {
+		t.Fatalf("asked %v, %v", router.volumeAsked, err)
+	}
+	if err := write("a-node-that-left"); !errors.Is(err, sched.ErrNoVolumeWriteNode) || len(router.volumeAsked) != 0 {
+		t.Fatalf("outside the pool: %v after %v", err, router.volumeAsked)
+	}
+}

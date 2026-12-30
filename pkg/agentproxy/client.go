@@ -20,6 +20,10 @@ type Client struct {
 	// BaseURL is the registration listener, http://<gateway tunnel address>:<port>.
 	BaseURL string
 	HTTP    *http.Client
+	// EdgeAddrs are the platform's edges as a node-placed gateway dials
+	// them; with them, each registration carries its VM's EdgeRoute. Empty
+	// on a node whose gateway is elsewhere.
+	EdgeAddrs []netip.Addr
 }
 
 // NewClient checks base is a plain-HTTP URL on an IPv4 address: the tunnel
@@ -63,7 +67,11 @@ func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandb
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker, Egress: egressString(egress)}); err != nil {
+	req := RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker, Egress: egressString(egress)}
+	if len(c.EdgeAddrs) > 0 {
+		req.Edge = &EdgeRoute{Source: EdgeSourceFor(addr), Addrs: c.EdgeAddrs}
+	}
+	if err := enc.Encode(req); err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}
 	body := buf.Bytes()

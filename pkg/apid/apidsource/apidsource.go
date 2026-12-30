@@ -264,6 +264,9 @@ type EnqueueParams struct {
 	// AgentVersions pins the source's hosted agents (ADR-20261223120000 §2);
 	// nil carries forward the released pins.
 	AgentVersions json.RawMessage
+	// AgentTeams pins the source's agent teams the same way
+	// (ADR-20261229103500 §3).
+	AgentTeams json.RawMessage
 	// Sidecars is the envelope-sealed sidecar set produced by apid's
 	// deployment validator. Source builds use the same immutable deployment
 	// shape as image deploys.
@@ -793,6 +796,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		PRNumber:                 p.PRNumber,
 		Workflows:                append(json.RawMessage(nil), p.Workflows...),
 		AgentVersions:            p.AgentVersions,
+		AgentTeams:               p.AgentTeams,
 		Sidecars:                 append(json.RawMessage(nil), p.Sidecars...),
 		OverrideEnv:              append(json.RawMessage(nil), p.OverrideEnv...),
 		MCPTaskMigrationOverride: p.MCPTaskMigrationOverride,

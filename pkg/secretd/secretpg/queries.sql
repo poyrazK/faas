@@ -233,13 +233,30 @@ SELECT EXISTS (
 ) AS builds;
 
 -- name: NodeRunsSandboxOf :one
--- A live sandbox session of the account placed on the node.
-SELECT EXISTS (
+-- A live sandbox session of the account placed on the node, or one paused
+-- there within a day: its capture and its volumes' last backups upload after
+-- the pause (ADR-20261122132055 §2, §4). Two lookups, for an index each.
+SELECT (EXISTS (
     SELECT 1 FROM sandbox_sessions
      WHERE account_id = sqlc.arg(account_id)::uuid
        AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
        AND state IN ('starting', 'ready', 'frozen')
-) AS runs;
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE account_id = sqlc.arg(account_id)::uuid AND kind = 'persistent'
+       AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
+       AND state IN ('pausing', 'paused', 'resuming')
+       AND (state <> 'paused' OR paused_at > now() - interval '24 hours')
+))::boolean AS runs;
+
+-- name: NodeWritesSandboxVolumeOf :one
+-- The node may be writing files into one of the account's named volumes, for
+-- no session (ADR-20261228053000 §3).
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_volume_uploads
+     WHERE account_id = sqlc.arg(account_id)::uuid AND state = 'pending' AND claimed_until > now()
+       AND sqlc.arg(node_id)::text = ANY(writer_node_ids)
+) AS writes;
 
 -- name: InsertStorageGrantAudit :exec
 INSERT INTO storage_grant_audit (node_id, subject_class, subject_id, app_id, access, objects)

@@ -11,6 +11,9 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -26,7 +29,7 @@ const (
 	// each of another account (SandboxVolumeUploadWritersPerAccount).
 	volumeUploadWriters = 4
 	// volumeUploadFailed is what an upload says once every try failed.
-	volumeUploadFailed = "the file could not be written; upload it again"
+	volumeUploadFailed = "the volume could not be written; try the change again"
 )
 
 // volumeUploadTimeout leaves a node's answer time to be recorded before the
@@ -73,11 +76,15 @@ func (s *Sandboxes) writeVolumeUploadsOnce(ctx context.Context) (bool, error) {
 	req := &scheddpb.WriteSandboxVolumeFilesRequest{PreferredNodeId: job.NodeID, AccountId: job.AccountID, VolumeId: job.VolumeID,
 		BaseVersionId: job.BaseVersionID, VersionId: job.VersionID, SizeGb: int32(job.SizeGB)} //nolint:gosec // G115: bounded volume size.
 	for _, u := range job.Uploads {
-		req.Files = append(req.Files, &scheddpb.SandboxVolumeFile{UploadId: u.ID, Path: u.Path, Mode: u.Mode, SizeBytes: u.SizeBytes, Sha256: u.SHA256})
+		req.Files = append(req.Files, &scheddpb.SandboxVolumeFile{UploadId: u.ID, Path: u.Path, Mode: u.Mode, SizeBytes: u.SizeBytes, Sha256: u.SHA256,
+			Operation: u.Operation, ToPath: u.ToPath, Recursive: u.Recursive})
 	}
 	started := s.now()
 	wctx, cancel := context.WithTimeout(ctx, volumeUploadTimeout())
-	resp, err := s.schedd.WriteSandboxVolumeFiles(wctx, req)
+	var resp *scheddpb.WriteSandboxVolumeFilesResponse
+	if err = s.placeVolumeUploads(wctx, job, req); err == nil {
+		resp, err = s.schedd.WriteSandboxVolumeFiles(wctx, req)
+	}
 	cancel()
 	// Recorded even as the replica stops: the version is stored.
 	ctx = context.WithoutCancel(ctx)
@@ -106,6 +113,20 @@ func (s *Sandboxes) writeVolumeUploadsOnce(ctx context.Context) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// placeVolumeUploads records the nodes that may write the job before one is
+// asked: secretd grants them the account's volumes while the claim lasts.
+func (s *Sandboxes) placeVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, req *scheddpb.WriteSandboxVolumeFilesRequest) error {
+	placed, err := s.schedd.PlaceSandboxVolumeWrite(ctx, &scheddpb.PlaceSandboxVolumeWriteRequest{PreferredNodeId: job.NodeID})
+	if status.Code(err) == codes.Unimplemented {
+		return nil // an older schedd picks as it writes; its nodes need no grant
+	}
+	if err != nil {
+		return fmt.Errorf("place volume write: %w", err)
+	}
+	req.NodeIds = placed.GetNodeIds()
+	return s.store.PlaceSandboxVolumeUploads(ctx, job, req.GetNodeIds())
 }
 
 // retryVolumeUploads has the job tried again after 5 s, then 15 s and so on:
