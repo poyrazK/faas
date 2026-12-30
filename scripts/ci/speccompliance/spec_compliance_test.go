@@ -806,6 +806,16 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/web-agents":                                                 true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/runtime/web-agent":                                           true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent":                                       true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"PATCH /v1/apps/{slug}/web-agent":                                     true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/versions":                              true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/versions/{revision}/restore":          true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/site":                                 true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"DELETE /v1/apps/{slug}/web-agent/site":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/site/pages":                            true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/update":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace

@@ -115,6 +115,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
+	"github.com/onebox-faas/faas/pkg/apid/webagents"
 	"github.com/onebox-faas/faas/pkg/apid/webproxy"
 	"github.com/onebox-faas/faas/pkg/auth"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -194,6 +195,9 @@ type server struct {
 	// agentTraces holds traces of agents that run outside Gregale
 	// (ADR-20261228150000).
 	agentTraces *agenttraces.Handler
+	// webAgents creates agents for websites and keeps their live settings
+	// (ADR-20261223163000 decisions 14 and 15). Nil without Postgres.
+	webAgents *webagents.Handler
 	// sandboxRegistrySealer has secretd seal a project's registry
 	// credentials for Docker sessions (ADR-20261207161113 §12), over the
 	// same connection; nil refuses them.
@@ -4756,6 +4760,17 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{agent}/adoption", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.adoptAgent))))
 	// ADR-20261222121500 amendment 4. Writing takes the scope of secret groups:
 	// the caller picks where a secret is sent.
+	// Agents for websites (ADR-20261223163000 decisions 14 and 15).
+	mux.HandleFunc("POST /v1/web-agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.createWebAgent)))))
+	mux.HandleFunc("GET /v1/runtime/web-agent", s.webAgentLiveRoute())
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Get)))))
+	mux.HandleFunc("PATCH /v1/apps/{slug}/web-agent", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Change)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Versions)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/versions/{revision}/restore", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Restore)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/site", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.webAgentRoute((*webagents.Handler).ReadAgain))))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/web-agent/site", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Forget)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/site/pages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).ListPages)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.webAgentRoute((*webagents.Handler).Update))))))
 	// Traces of agents that run outside Gregale (ADR-20261228150000). The
 	// intake asks for no MFA, as other telemetry pushes: exporters are programs.
 	mux.HandleFunc("POST /v1/agent-traces/v1/traces", s.authLimited(s.requireScope(api.ScopesTracesWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).Ingest))))
@@ -8001,10 +8016,14 @@ func (s *server) handler() http.Handler {
 	// only routes that price before writing.
 	inner = agentPreviewGuard(mux, inner)
 	orgProjectInner = inner
-	return s.webProxy.Middleware(middleware.RequestID(httpsec.Static(httpsec.Nonce(
+	whole := s.webProxy.Middleware(middleware.RequestID(httpsec.Static(httpsec.Nonce(
 		func(*http.Request) bool { return true },
 		s.observeWrap(s.sales.HideDisabled(inner)),
 	))))
+	if s.webAgents != nil {
+		s.webAgents.API = whole
+	}
+	return whole
 }
 
 // apiContractHandler replaces net/http's plain-text 404/405 fallbacks for the
