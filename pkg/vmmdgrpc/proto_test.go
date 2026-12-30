@@ -12,6 +12,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/executionproto"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"google.golang.org/protobuf/proto"
@@ -126,6 +127,19 @@ func TestExecutionWakeRequestFromProto(t *testing.T) {
 		got.OutboundIntegrationIDs[0] != "11111111-1111-4111-8111-111111111111" ||
 		got.OutboundIntegrationIDs[1] != "22222222-2222-4222-8222-222222222222" {
 		t.Fatalf("outbound metadata = lease %q, integrations %v", got.LeaseToken, got.OutboundIntegrationIDs)
+	}
+	// adr: 171 — amendment 15.
+	disk := proto.Clone(req).(*vmmdpb.RestoreExecutionRequest)
+	disk.EphemeralDiskMb = 256
+	if sized, err := executionWakeRequestFromProto(disk); err != nil || sized.EphemeralDiskMB != 256 || got.EphemeralDiskMB != 0 {
+		t.Fatalf("disk = %d (unset %d), %v", sized.EphemeralDiskMB, got.EphemeralDiskMB, err)
+	}
+	disk.EphemeralDiskMb = 65
+	if _, err := executionWakeRequestFromProto(disk); err == nil {
+		t.Fatal("a disk size no Run may have was accepted")
+	}
+	if code, message := executionFailureForWire(executionproto.Result{Status: api.ExecutionStatusFailed, FailureCode: "disk_full"}); code != "disk_full" || message == "" {
+		t.Fatalf("a full disk = %q, %q", code, message)
 	}
 	allowlist := proto.Clone(req).(*vmmdpb.RestoreExecutionRequest)
 	allowlist.EgressAllow = []string{"api.example.com"}

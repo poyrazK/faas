@@ -3356,6 +3356,10 @@ message RestoreExecutionRequest {
   // starts and shortly after (ADR-171 amendment 14). A vmmd from before the
   // field ignores it and the Run keeps its own quota throughout.
   bool startup_cpu_boost = 15;
+  // ephemeral_disk_mb is the Run's admitted writable disk (ADR-171 amendment
+  // 15). Zero, from a schedd without the field, keeps the runtime layer's own
+  // size; a vmmd from before the field ignores it, with the same effect.
+  int32 ephemeral_disk_mb = 16;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
