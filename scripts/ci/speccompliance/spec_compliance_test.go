@@ -651,6 +651,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-volumes/{id}/files":               true,
 	"PUT /v1/sandbox-volumes/{id}/files":               true,
 	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"DELETE /v1/sandbox-volumes/{id}/files":            true,
+	"POST /v1/sandbox-volumes/{id}/files:move":         true,
+	"POST /v1/sandbox-volumes/{id}/files:mkdir":        true,
+	"GET /v1/sandbox-volumes/{id}/files:diff":          true,
 	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,

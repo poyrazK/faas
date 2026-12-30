@@ -1,4 +1,4 @@
--- filename: 20261230094502100_issue_browser_errors.sql
+-- filename: 20261230163043100_issue_browser_errors.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
