@@ -8734,7 +8734,7 @@ type Querier interface {
 	// One snapshot includes active work and dead letters. A NULL queue selects
 	// every name in this scope; an empty string selects only legacy unnamed work.
 	QueueStateInScope(ctx context.Context, db DBTX, arg QueueStateInScopeParams) (QueueStateInScopeRow, error)
-	QueuedCustomerOperationJobTasks(ctx context.Context, db DBTX, pageLimit int32) ([]JobTask, error)
+	QueuedCustomerOperationJobTasks(ctx context.Context, db DBTX, arg QueuedCustomerOperationJobTasksParams) ([]JobTask, error)
 	// An account's quiet-paused MB-seconds for one UTC month, from the
 	// (account_id, minute) index.
 	QuietPausedMBSecondsByMonth(ctx context.Context, db DBTX, arg QuietPausedMBSecondsByMonthParams) (int64, error)

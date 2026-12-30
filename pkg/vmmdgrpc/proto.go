@@ -119,6 +119,7 @@ func jobBootRequestFromProto(req *vmmdpb.JobColdBootRequest) (fcvm.JobBootReques
 		Command:          append([]string(nil), req.GetCommand()...),
 		Env:              cloneStringMap(req.GetEnv()),
 		SealedEnvEntries: sealedFromProto(req.GetSealedEnv()),
+		SecretsAppID:     req.GetSecretsAppId(),
 		VcpuCount:        int(req.GetVcpuCount()),
 		MemSizeMiB:       int(req.GetMemSizeMib()),
 		TaskTimeoutSec:   int(req.GetTaskTimeoutSec()),

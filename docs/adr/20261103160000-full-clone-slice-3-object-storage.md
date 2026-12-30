@@ -149,3 +149,33 @@ The permanent `object_storage_copy_size_unsupported` failure compensates the
 operation-owned target instead of retrying until the deadline. Native multipart
 snapshot copying requires its own recovery qualification and remains outside
 this slice. Normal managed multipart uploads retain their total object limit.
+
+## Amendment (2026-12-30): Publication proves the bucket copy
+
+Copying, verification and credential preparation for buckets were complete, but
+publication still refused every workload that binds a bucket
+(`resource_publication_proof_unavailable`), as it had before slice 2 gave
+databases their proof. A clone with a bucket therefore ran until its two-hour
+deadline and was undone. None could ever become ready.
+
+Publication now proves each captured bucket, as slice 2 decision 4 does for
+databases:
+
+- the clone's resource for the source names a ready target that is not the
+  source;
+- the target is reserved by this clone for that source, on the same backend,
+  private and ready;
+- the pinned manifest matches the resource, and every object in it was copied
+  and verified;
+- every credential the source bucket had, managed or not, was prepared again on
+  that target with the same permission, prefix and keyless setting, and the
+  prepared rows are unchanged.
+
+The checks are the ones credential preparation already runs. They run in the
+publication transaction with the rows locked, both when the clone enters
+`publishing` and when its release graph is committed. A missing or changed proof
+keeps the previous answer.
+
+A stage bucket starts private: public read, the served path and API key grants
+of the source are not copied, because a copy of production's data must not
+become readable without a decision about the stage.

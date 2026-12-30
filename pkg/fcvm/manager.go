@@ -1936,6 +1936,13 @@ type RuntimeSecretOpener interface {
 	OpenAppSecrets(ctx context.Context, appID string, entries []SealedEnvEntry) (map[string]string, error)
 }
 
+// BuildSecretOpener is a RuntimeSecretOpener that also opens the secrets a
+// running build declares. A build belongs to no app instance, so the opener
+// authorizes the node by the build it runs.
+type BuildSecretOpener interface {
+	OpenBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (map[string]string, error)
+}
+
 // SetRuntimeSecretOpener routes every app-secret open (wake env, sidecar app
 // secrets, live secret reload) through o instead of this node's runtime
 // identities. Writer signatures are still checked here first. nil restores
@@ -3946,7 +3953,11 @@ func jsonMarshalEnvelope(e secretbox.Envelope) ([]byte, error) {
 // loopback write.
 func (m *Manager) prepareWakeFiles(ctx context.Context, req WakeRequest) (secretsJSON, apiJSON []byte, err error) {
 	var merged secretbox.Envelope
-	if len(req.SealedEnvEntries) > 0 {
+	if len(req.SealedEnvEntries) > 0 && req.ExportDir != "" && m.runtimeOpener != nil {
+		if merged, err = m.openBuildSecrets(ctx, req.BuildID, req.SealedEnvEntries); err != nil {
+			return nil, nil, err
+		}
+	} else if len(req.SealedEnvEntries) > 0 {
 		merged, err = m.openSealedEnvEntries(ctx, req.AppID, req.SealedEnvEntries, req.AccountID)
 		if err != nil {
 			return nil, nil, err
@@ -4083,10 +4094,35 @@ func (m *Manager) openRemote(ctx context.Context, appID string, entries []Sealed
 	if appID == "" {
 		return nil, errors.New("remote secret open needs the app id")
 	}
+	return m.openRemoteWith(ctx, entries, func() (map[string]string, error) {
+		return m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	})
+}
+
+// openBuildSecrets opens a builder VM's build secrets through the remote
+// opener, which authorizes this node by the build it runs.
+func (m *Manager) openBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (secretbox.Envelope, error) {
+	remote, ok := m.runtimeOpener.(BuildSecretOpener)
+	if !ok {
+		return nil, errors.New("open build secrets: the remote opener does not open build secrets")
+	}
+	if buildID == "" {
+		return nil, errors.New("open build secrets: remote secret open needs the build id")
+	}
+	values, err := m.openRemoteWith(ctx, entries, func() (map[string]string, error) {
+		return remote.OpenBuildSecrets(ctx, buildID, entries)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open build secrets: %w", err)
+	}
+	return secretbox.Envelope(values), nil
+}
+
+func (m *Manager) openRemoteWith(ctx context.Context, entries []SealedEnvEntry, open func() (map[string]string, error)) (map[string]string, error) {
 	if err := m.checkRuntimeSignatures(ctx, entries); err != nil {
 		return nil, err
 	}
-	values, err := m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	values, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -5039,7 +5075,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// per-task secrets.env file before Firecracker starts.
 	var secretsEnvJSON []byte
 	if len(req.SealedEnvEntries) > 0 {
-		secretsEnvJSON, _, err = m.prepareWakeFiles(ctx, WakeRequest{SealedEnvEntries: req.SealedEnvEntries, AccountID: req.AccountID})
+		secretsEnvJSON, _, err = m.prepareWakeFiles(ctx, WakeRequest{AppID: req.SecretsAppID, SealedEnvEntries: req.SealedEnvEntries, AccountID: req.AccountID})
 		if err != nil {
 			return nil, fmt.Errorf("manager: BootJob %s: prepare sealed env: %w", req.Instance, err)
 		}
@@ -5342,11 +5378,14 @@ type JobBootRequest struct {
 	// SealedEnvEntries are selected ciphertext rows. They are opened only by
 	// vmmd and are never copied into job/run records or the guest manifest.
 	SealedEnvEntries []SealedEnvEntry
-	VcpuCount        int
-	MemSizeMiB       int
-	TaskTimeoutSec   int
-	StartHeld        bool
-	LeaseToken       string
+	// SecretsAppID is the app SealedEnvEntries belong to, which a remote
+	// opener authorizes the node for.
+	SecretsAppID   string
+	VcpuCount      int
+	MemSizeMiB     int
+	TaskTimeoutSec int
+	StartHeld      bool
+	LeaseToken     string
 	// Interactive holds the command until one client attaches (ADR-1330).
 	Interactive *JobInteractive
 	// ImageProcess, ProcessUser and ProcessWorkdir select the image's process

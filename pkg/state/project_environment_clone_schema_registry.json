@@ -409,6 +409,34 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_outcome_checks",
+    "columns": [
+      "account_id",
+      "advisory",
+      "app_id",
+      "attempts",
+      "code",
+      "created_at",
+      "deadline_at",
+      "finished_at",
+      "give_up_at",
+      "id",
+      "kind",
+      "lease_expires_at",
+      "lease_token",
+      "message",
+      "name",
+      "next_attempt_at",
+      "ordinal",
+      "params",
+      "run_id",
+      "state",
+      "target",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_schedule_health",
     "columns": [
       "account_id",
@@ -26552,6 +26580,7 @@
       "memory",
       "model_integrations",
       "offer",
+      "outcome_checks",
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
@@ -26596,6 +26625,7 @@
       "lease_token",
       "node_id",
       "offer_revision",
+      "outcome_checks_skip",
       "outcome_code",
       "outcome_message",
       "prompt",

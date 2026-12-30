@@ -947,6 +947,7 @@ func (c *VMMClient) JobColdBoot(ctx context.Context, spec JobVmmSpec) (JobVmmRes
 		QualificationExecution: execution,
 		SealedEnv:              sealedSecretsToProto(spec.SealedEnvEntries),
 		Volumes:                jobVolumesToProto(spec.Volumes),
+		SecretsAppId:           spec.SecretsAppID,
 	}
 	request.ImageProcess, request.ProcessUser, request.ProcessWorkdir = spec.ImageProcess, spec.ProcessUser, spec.ProcessWorkdir
 	if in := spec.Interactive; in != nil {

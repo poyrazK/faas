@@ -285,6 +285,7 @@ func cmdSandboxJobTrigger(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	var result api.SandboxJobTriggerResult
 	switch action {
 	case "delete":
 		if err := client.DeleteSandboxJobTrigger(ctx, name); err != nil {
@@ -296,16 +297,17 @@ func cmdSandboxJobTrigger(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on its own\n", name)
 		return 0
 	case "set":
-		trigger, err = client.PutSandboxJobTrigger(ctx, name, trigger)
+		result, err = client.PutSandboxJobTrigger(ctx, name, trigger)
 	default:
-		trigger, err = client.GetSandboxJobTrigger(ctx, name)
+		result.SandboxJobTrigger, err = client.GetSandboxJobTrigger(ctx, name)
 	}
 	if err != nil {
 		return printErr("Could not "+action+" the trigger", err)
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(trigger))
+		return jsonOut(writeJSON(result))
 	}
+	trigger = result.SandboxJobTrigger
 	if !trigger.SkipPullRequests {
 		into := "any branch"
 		if len(trigger.BaseBranches) > 0 {
@@ -335,6 +337,12 @@ func cmdSandboxJobTrigger(args []string) int {
 	}
 	if trigger.AllowSecrets {
 		_, _ = fmt.Fprintln(osStdout, "Its runs get the definition's secrets. Whoever can push to these branches can read them, so protect the branches in GitHub")
+		if len(result.UnprotectedBranches) > 0 {
+			PrintWarn(osStderr, "GitHub does not protect %s. Everyone who can write to %s can read the secrets.", strings.Join(result.UnprotectedBranches, ", "), trigger.Repository)
+		}
+		if len(result.UncheckedBranches) > 0 {
+			PrintWarn(osStderr, "Could not check whether GitHub protects %s.", strings.Join(result.UncheckedBranches, ", "))
+		}
 	}
 	if trigger.Workflow != "" {
 		_, _ = fmt.Fprintf(osStdout, "Each run starts the pipeline %s, and its Check name adds \"pipeline %s\"\n", trigger.Workflow, trigger.Workflow)
