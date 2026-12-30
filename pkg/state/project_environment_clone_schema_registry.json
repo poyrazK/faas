@@ -21777,6 +21777,7 @@
     "table": "sandbox_job_pull_request_triggers",
     "columns": [
       "account_id",
+      "allow_secrets",
       "base_branches",
       "changes",
       "created_at",
@@ -26770,6 +26771,7 @@
     "columns": [
       "account_id",
       "auth_app",
+      "show_ratings",
       "signup_plan_id",
       "signups_per_day",
       "slug",

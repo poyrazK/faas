@@ -66,6 +66,7 @@ func (j *agentsSoldJourney) stranger(t *testing.T) {
 		}
 	}
 	free("trial")
+	v.rate(t, j)
 	// The run the plan includes waits for an approval too: which runs are
 	// included is known only when they finish.
 	start := map[string]any{"inputs": map[string]any{"note": "stranger", "exit": 0}}
@@ -155,6 +156,7 @@ func (j *agentsSoldJourney) strangersTenant(t *testing.T) string {
 type soldVisitor struct {
 	tg           *target
 	cookie, csrf string
+	last         string // the last run
 }
 
 func (v *soldVisitor) do(method, path string, body any) httpResult {
@@ -212,5 +214,28 @@ func (v *soldVisitor) run(t *testing.T, agent string) any {
 	if str(run, "state") != "succeeded" {
 		t.Fatalf("the run ended %s: %s", str(run, "state"), compact(run))
 	}
+	v.last = id
 	return field(run, "charge")
+}
+
+// rate rates the visitor's last run, and the seller reads it; it does nothing
+// while ratings are off for the account.
+func (v *soldVisitor) rate(t *testing.T, j *agentsSoldJourney) {
+	t.Helper()
+	path := "/self/agent-runs/" + v.last
+	if can, _ := field(jsonBody(t, v.do(http.MethodGet, path, nil)), "can_rate").(bool); !can {
+		t.Log("ratings are off for the account: not rated")
+		return
+	}
+	comment := "journey " + j.tg.runID
+	if r := v.do(http.MethodPut, path+"/rating", map[string]any{"positive": false, "comment": comment}); r.status != http.StatusOK {
+		t.Fatalf("rate a run: %s", r)
+	}
+	doc := j.offerCLI(t, "rating", "list", j.fixed.name)
+	for _, item := range issueObjects(field(doc, "items")) {
+		if str(item, "run_id") == v.last && str(item, "comment") == comment {
+			return
+		}
+	}
+	t.Fatalf("the seller does not see the rating: %s", compact(doc))
 }

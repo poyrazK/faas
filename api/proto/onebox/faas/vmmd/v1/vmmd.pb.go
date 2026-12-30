@@ -12794,6 +12794,10 @@ type RestoreExecutionRequest struct {
 	// starts and shortly after (ADR-171 amendment 14). A vmmd from before the
 	// field ignores it and the Run keeps its own quota throughout.
 	StartupCpuBoost bool `protobuf:"varint,15,opt,name=startup_cpu_boost,json=startupCpuBoost,proto3" json:"startup_cpu_boost,omitempty"`
+	// ephemeral_disk_mb is the Run's admitted writable disk (ADR-171 amendment
+	// 15). Zero, from a schedd without the field, keeps the runtime layer's own
+	// size; a vmmd from before the field ignores it, with the same effect.
+	EphemeralDiskMb int32 `protobuf:"varint,16,opt,name=ephemeral_disk_mb,json=ephemeralDiskMb,proto3" json:"ephemeral_disk_mb,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -12931,6 +12935,13 @@ func (x *RestoreExecutionRequest) GetStartupCpuBoost() bool {
 		return x.StartupCpuBoost
 	}
 	return false
+}
+
+func (x *RestoreExecutionRequest) GetEphemeralDiskMb() int32 {
+	if x != nil {
+		return x.EphemeralDiskMb
+	}
+	return 0
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
@@ -30510,7 +30521,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\fR\x04body\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa9\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd5\x04\n" +
 	"\x17RestoreExecutionRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -30532,7 +30543,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"leaseToken\x128\n" +
 	"\x18outbound_integration_ids\x18\r \x03(\tR\x16outboundIntegrationIds\x12!\n" +
 	"\fegress_allow\x18\x0e \x03(\tR\vegressAllow\x12*\n" +
-	"\x11startup_cpu_boost\x18\x0f \x01(\bR\x0fstartupCpuBoost\"\xff\x01\n" +
+	"\x11startup_cpu_boost\x18\x0f \x01(\bR\x0fstartupCpuBoost\x12*\n" +
+	"\x11ephemeral_disk_mb\x18\x10 \x01(\x05R\x0fephemeralDiskMb\"\xff\x01\n" +
 	"\x18RestoreExecutionResponse\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1b\n" +
 	"\tlease_uid\x18\x02 \x01(\x05R\bleaseUid\x127\n" +

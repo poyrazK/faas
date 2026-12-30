@@ -1342,6 +1342,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     changes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(changes) = 'object'),
     merge_result boolean NOT NULL DEFAULT false,
     skip_failure_email boolean NOT NULL DEFAULT false,
+    allow_secrets boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -3304,6 +3305,7 @@ CREATE TABLE agent_public_pages (
  signup_plan_id uuid,
  signups_per_day integer NOT NULL,
  auth_app text,
+ show_ratings boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_signup_links (

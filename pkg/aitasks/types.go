@@ -80,6 +80,9 @@ type Task struct {
 	Uncertain, OffRoute                bool
 	// Lost: the spend is uncertain only because a gateway host died during
 	// one of the task's calls.
-	Lost                      bool
+	Lost bool
+	// Refused: every call of the task was refused before it reached a
+	// provider, so its spend is known to be zero.
+	Refused                   bool
 	Model, Prompt, Deployment string
 }

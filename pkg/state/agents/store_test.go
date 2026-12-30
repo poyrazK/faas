@@ -247,6 +247,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227072625576_sandbox_job_trigger_changes.sql",
 		"20261227080357100_sandbox_job_trigger_merge_result.sql",
 		"20261227133409100_sandbox_job_failure_emails.sql",
+		"20261230072853100_sandbox_job_trigger_secrets.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -314,6 +315,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

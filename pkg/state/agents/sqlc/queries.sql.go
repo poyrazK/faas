@@ -5414,6 +5414,94 @@ func (q *Queries) AgentStatsByVersion(ctx context.Context, db DBTX, arg AgentSta
 	return items, nil
 }
 
+const agentStatsPresets = `-- name: AgentStatsPresets :many
+SELECT t.preset, count(*)::integer AS tries, count(DISTINCT t.fanout_run_id)::integer AS runs,
+  (count(*) FILTER (WHERE t.passed))::integer AS passed, (count(*) FILTER (WHERE t.failed))::integer AS failed,
+  (count(*) FILTER (WHERE t.won))::integer AS won,
+  coalesce(sum(t.spent_millicents) FILTER (WHERE t.passed OR t.failed),0)::bigint AS spent_millicents,
+  coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM t.finished_at-t.started_at)*1000) FILTER (WHERE t.passed OR t.failed),0)::bigint AS p50_ms
+ FROM (SELECT coalesce(o.harness_preset, v.harness_preset, '')::text AS preset, m.fanout_run_id, m.verdict IS NOT DISTINCT FROM 'passed' AS passed,
+    m.verdict IS NOT DISTINCT FROM 'failed' AND (c.state IN ('timed_out','out_of_memory')
+      OR c.state='failed' AND c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($1::text[])
+      OR c.state='succeeded' AND CASE WHEN tr.id IS NULL
+        THEN coalesce(f.spec->>'test','')='' OR jsonb_array_length(coalesce(f.spec->'checks','[]'::jsonb))>0
+        ELSE tr.state IN ('timed_out','out_of_memory')
+          OR tr.state='failed' AND tr.exit_code IS NOT NULL AND coalesce(tr.outcome_code,'')=ANY($1::text[]) END) AS failed,
+    f.winner_run_id IS NOT DISTINCT FROM m.run_id AS won, coalesce(s.spent_millicents,0) AS spent_millicents, c.started_at, c.finished_at
+   FROM (SELECT id,agent_id,agent_version FROM agent_runs p
+      WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+       AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members x WHERE x.run_id=p.id)
+      ORDER BY finished_at DESC LIMIT $5::integer) r
+   JOIN agent_run_fanouts f ON f.run_id=r.id
+   JOIN agent_run_fanout_members m ON m.fanout_run_id=f.run_id AND m.role='candidate'
+   JOIN agent_runs c ON c.id=m.run_id
+   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+   LEFT JOIN agent_run_overrides o ON o.run_id=m.run_id
+   LEFT JOIN agent_run_ai_spend s ON s.run_id=m.run_id
+   LEFT JOIN agent_run_fanout_members tm ON tm.fanout_run_id=m.fanout_run_id AND tm.role='test' AND tm.ordinal=m.ordinal
+   LEFT JOIN agent_runs tr ON tr.id=tm.run_id) t
+ GROUP BY t.preset ORDER BY count(*) DESC, t.preset
+`
+
+type AgentStatsPresetsParams struct {
+	JudgingOutcomes []string
+	AccountID       string
+	AgentID         string
+	Since           pgtype.Timestamptz
+	MaxRuns         int32
+}
+
+type AgentStatsPresetsRow struct {
+	Preset          string
+	Tries           int32
+	Runs            int32
+	Passed          int32
+	Failed          int32
+	Won             int32
+	SpentMillicents int64
+	P50Ms           int64
+}
+
+// How the candidates of the same runs' fan-outs went, by the preset they ran
+// (ADR-20261224162000 amendment 2). failed counts the tries that say something
+// about the preset: one that Gregale ended, or that never got its test, is in
+// tries alone, and so is one that was stopped or cancelled. The spend and time are
+// of the tries that passed or failed.
+func (q *Queries) AgentStatsPresets(ctx context.Context, db DBTX, arg AgentStatsPresetsParams) ([]AgentStatsPresetsRow, error) {
+	rows, err := db.Query(ctx, agentStatsPresets,
+		arg.JudgingOutcomes,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Since,
+		arg.MaxRuns,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentStatsPresetsRow{}
+	for rows.Next() {
+		var i AgentStatsPresetsRow
+		if err := rows.Scan(
+			&i.Preset,
+			&i.Tries,
+			&i.Runs,
+			&i.Passed,
+			&i.Failed,
+			&i.Won,
+			&i.SpentMillicents,
+			&i.P50Ms,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentStatsScores = `-- name: AgentStatsScores :many
 SELECT t.agent_version, t.name, count(*)::integer AS runs, avg(t.value)::double precision AS average
  FROM (SELECT r.agent_version, s.name, r.id, avg(s.value) AS value
@@ -12626,7 +12714,7 @@ func (q *Queries) DeleteAgentRunMemory(ctx context.Context, db DBTX, arg DeleteA
 
 const deleteAgentRunScore = `-- name: DeleteAgentRunScore :execrows
 DELETE FROM agent_run_scores WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
- AND name=$3::text AND ($4::text IS NULL OR rater=$4::text)
+ AND source<>'customer' AND name=$3::text AND ($4::text IS NULL OR rater=$4::text)
 `
 
 type DeleteAgentRunScoreParams struct {
@@ -12636,7 +12724,8 @@ type DeleteAgentRunScoreParams struct {
 	Rater     pgtype.Text
 }
 
-// Without a rater, every score of the name goes, visitors' included.
+// Without a rater, every score of the name goes, visitors' included. A
+// customer's rating is not the seller's to delete.
 func (q *Queries) DeleteAgentRunScore(ctx context.Context, db DBTX, arg DeleteAgentRunScoreParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteAgentRunScore,
 		arg.RunID,
@@ -12741,6 +12830,22 @@ DELETE FROM agent_customer_files WHERE id=$1::text::uuid
 
 func (q *Queries) DeleteCustomerFiles(ctx context.Context, db DBTX, id string) error {
 	_, err := db.Exec(ctx, deleteCustomerFiles, id)
+	return err
+}
+
+const deleteCustomerRating = `-- name: DeleteCustomerRating :exec
+DELETE FROM agent_run_scores
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND source='customer' AND rater=$3::text
+`
+
+type DeleteCustomerRatingParams struct {
+	RunID     string
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) DeleteCustomerRating(ctx context.Context, db DBTX, arg DeleteCustomerRatingParams) error {
+	_, err := db.Exec(ctx, deleteCustomerRating, arg.RunID, arg.AccountID, arg.TenantID)
 	return err
 }
 
@@ -17157,7 +17262,7 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 }
 
 const getAgentPublicPage = `-- name: GetAgentPublicPage :one
-SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, updated_at
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, show_ratings, updated_at
  FROM agent_public_pages
  WHERE ($1::text IS NOT NULL AND account_id=$1::text::uuid)
  OR ($2::text IS NOT NULL AND slug=$2::text)
@@ -17174,6 +17279,7 @@ type GetAgentPublicPageRow struct {
 	SignupPlanID  string
 	SignupsPerDay int32
 	AuthApp       string
+	ShowRatings   bool
 	UpdatedAt     pgtype.Timestamptz
 }
 
@@ -17186,6 +17292,7 @@ func (q *Queries) GetAgentPublicPage(ctx context.Context, db DBTX, arg GetAgentP
 		&i.SignupPlanID,
 		&i.SignupsPerDay,
 		&i.AuthApp,
+		&i.ShowRatings,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -18340,6 +18447,30 @@ func (q *Queries) GetCustomerPlanAgent(ctx context.Context, db DBTX, arg GetCust
 	return i, err
 }
 
+const getCustomerRating = `-- name: GetCustomerRating :one
+SELECT (value>=0.5)::boolean AS positive, comment, updated_at FROM agent_run_scores
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND source='customer' AND rater=$3::text
+`
+
+type GetCustomerRatingParams struct {
+	RunID     string
+	AccountID string
+	TenantID  string
+}
+
+type GetCustomerRatingRow struct {
+	Positive  bool
+	Comment   string
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetCustomerRating(ctx context.Context, db DBTX, arg GetCustomerRatingParams) (GetCustomerRatingRow, error) {
+	row := db.QueryRow(ctx, getCustomerRating, arg.RunID, arg.AccountID, arg.TenantID)
+	var i GetCustomerRatingRow
+	err := row.Scan(&i.Positive, &i.Comment, &i.UpdatedAt)
+	return i, err
+}
+
 const getPageSession = `-- name: GetPageSession :one
 SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
  FROM agent_page_sessions p JOIN platform_tenants t ON t.id=p.tenant_id AND t.account_id=p.account_id
@@ -18859,7 +18990,8 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
        COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes,
-       COALESCE(t.merge_result,false)::boolean AS merge_result, COALESCE(t.skip_failure_email,false)::boolean AS skip_failure_email
+       COALESCE(t.merge_result,false)::boolean AS merge_result, COALESCE(t.skip_failure_email,false)::boolean AS skip_failure_email,
+       COALESCE(t.allow_secrets,false)::boolean AS allow_secrets
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -18888,6 +19020,7 @@ type GetSandboxJobTriggerRow struct {
 	Changes          []byte
 	MergeResult      bool
 	SkipFailureEmail bool
+	AllowSecrets     bool
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -18911,6 +19044,7 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.Changes,
 		&i.MergeResult,
 		&i.SkipFailureEmail,
+		&i.AllowSecrets,
 	)
 	return i, err
 }
@@ -28178,6 +28312,57 @@ func (q *Queries) ListCustomerModelIntegrations(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const listCustomerRatings = `-- name: ListCustomerRatings :many
+SELECT r.id::text AS run_id, r.agent_version, t.id::text AS tenant_id, t.name AS tenant_name, (s.value>=0.5)::boolean AS positive, s.comment, s.updated_at
+ FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents a ON a.id=r.agent_id AND a.state='active' JOIN platform_tenants t ON t.id=r.tenant_id
+ WHERE s.account_id=$1::text::uuid AND s.source='customer' AND a.name=$2::text
+ ORDER BY s.updated_at DESC, r.id DESC LIMIT $3::integer
+`
+
+type ListCustomerRatingsParams struct {
+	AccountID string
+	Agent     string
+	MaxRows   int32
+}
+
+type ListCustomerRatingsRow struct {
+	RunID        string
+	AgentVersion int32
+	TenantID     string
+	TenantName   string
+	Positive     bool
+	Comment      string
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) ListCustomerRatings(ctx context.Context, db DBTX, arg ListCustomerRatingsParams) ([]ListCustomerRatingsRow, error) {
+	rows, err := db.Query(ctx, listCustomerRatings, arg.AccountID, arg.Agent, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerRatingsRow{}
+	for rows.Next() {
+		var i ListCustomerRatingsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.AgentVersion,
+			&i.TenantID,
+			&i.TenantName,
+			&i.Positive,
+			&i.Comment,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCustomerSchedules = `-- name: ListCustomerSchedules :many
 SELECT s.id::text AS id, a.name AS agent_name, r.title, s.cron, s.timezone, s.inputs, s.state, s.paused_reason, s.last_refusal,
   coalesce(s.last_run_id::text, '')::text AS last_run_id, s.due_at, s.created_at
@@ -33166,6 +33351,28 @@ func (q *Queries) LockAgentRunMemory(ctx context.Context, db DBTX, arg LockAgent
 	return i, err
 }
 
+const lockCustomerRunForRating = `-- name: LockCustomerRunForRating :one
+
+SELECT (finished_at IS NOT NULL)::boolean AS finished FROM agent_runs
+ WHERE id=$1::text::uuid AND tenant_id=$2::text::uuid AND account_id=$3::text::uuid
+  AND offer_revision IS NOT NULL FOR NO KEY UPDATE
+`
+
+type LockCustomerRunForRatingParams struct {
+	RunID     string
+	TenantID  string
+	AccountID string
+}
+
+// ADR-20261228160000: a customer's rating is a score of its run, from the
+// source 'customer', which nothing else writes.
+func (q *Queries) LockCustomerRunForRating(ctx context.Context, db DBTX, arg LockCustomerRunForRatingParams) (bool, error) {
+	row := db.QueryRow(ctx, lockCustomerRunForRating, arg.RunID, arg.TenantID, arg.AccountID)
+	var finished bool
+	err := row.Scan(&finished)
+	return finished, err
+}
+
 const lockDeliveringAgentRun = `-- name: LockDeliveringAgentRun :one
 SELECT account_id::text AS account_id,(cancel_requested_at IS NOT NULL)::boolean AS cancel_requested FROM agent_runs
  WHERE id=$1::text::uuid AND state='delivering' FOR UPDATE
@@ -36433,17 +36640,18 @@ func (q *Queries) PutAgentCustomerSettings(ctx context.Context, db DBTX, arg Put
 }
 
 const putAgentPublicPage = `-- name: PutAgentPublicPage :execrows
-INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app)
- SELECT p.account_id,$1::text,p.id,$2::integer,$3::text FROM platform_tenant_plans p
- WHERE p.id=$4::text::uuid AND p.account_id=$5::text::uuid
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app,show_ratings)
+ SELECT p.account_id,$1::text,p.id,$2::integer,$3::text,$4::boolean FROM platform_tenant_plans p
+ WHERE p.id=$5::text::uuid AND p.account_id=$6::text::uuid
  ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
-  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,updated_at=now()
+  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,show_ratings=EXCLUDED.show_ratings,updated_at=now()
 `
 
 type PutAgentPublicPageParams struct {
 	Slug          string
 	SignupsPerDay int32
 	AuthApp       pgtype.Text
+	ShowRatings   bool
 	SignupPlanID  string
 	AccountID     string
 }
@@ -36453,6 +36661,7 @@ func (q *Queries) PutAgentPublicPage(ctx context.Context, db DBTX, arg PutAgentP
 		arg.Slug,
 		arg.SignupsPerDay,
 		arg.AuthApp,
+		arg.ShowRatings,
 		arg.SignupPlanID,
 		arg.AccountID,
 	)
@@ -36670,18 +36879,18 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result,skip_failure_email)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result,skip_failure_email,allow_secrets)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
         $7::text[],$8,
         $9,$10,$11,$12::timestamptz,$12::timestamptz,
-        $13::jsonb,$14,$15::jsonb,$16,$17)
+        $13::jsonb,$14,$15::jsonb,$16,$17,$18)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
     matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes,
-    merge_result=excluded.merge_result, skip_failure_email=excluded.skip_failure_email, updated_at=now()
+    merge_result=excluded.merge_result, skip_failure_email=excluded.skip_failure_email, allow_secrets=excluded.allow_secrets, updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -36702,6 +36911,7 @@ type PutSandboxJobTriggerParams struct {
 	Changes          []byte
 	MergeResult      bool
 	SkipFailureEmail bool
+	AllowSecrets     bool
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -36723,6 +36933,7 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.Changes,
 		arg.MergeResult,
 		arg.SkipFailureEmail,
+		arg.AllowSecrets,
 	)
 	return err
 }
@@ -46012,6 +46223,54 @@ func (q *Queries) SummarizeAgentRunDeliveries(ctx context.Context, db DBTX, runI
 		&i.Message,
 	)
 	return i, err
+}
+
+const summarizeCustomerRatings = `-- name: SummarizeCustomerRatings :many
+SELECT a.name AS agent_name, count(*)::integer AS customers, count(*) FILTER (WHERE v.value>=0.5)::integer AS positive
+ FROM (SELECT DISTINCT ON (r.agent_id, r.tenant_id) r.agent_id, r.tenant_id, s.value
+   FROM agent_run_scores s JOIN agent_runs r ON r.id=s.run_id JOIN agents n ON n.id=r.agent_id AND n.state='active'
+   WHERE s.account_id=$1::text::uuid AND s.source='customer'
+    AND s.updated_at>now()-make_interval(days=>$2::integer)
+    AND ($3::text IS NULL OR n.name=$3::text)
+   ORDER BY r.agent_id, r.tenant_id, s.updated_at DESC, r.id) v
+  JOIN agents a ON a.id=v.agent_id
+ WHERE EXISTS (SELECT 1 FROM agent_run_charges c WHERE c.tenant_id=v.tenant_id AND c.agent_id=v.agent_id AND c.amount_millicents>0)
+ GROUP BY a.name
+`
+
+type SummarizeCustomerRatingsParams struct {
+	AccountID  string
+	WindowDays int32
+	Agent      pgtype.Text
+}
+
+type SummarizeCustomerRatingsRow struct {
+	AgentName string
+	Customers int32
+	Positive  int32
+}
+
+// One vote for each customer that was charged for the agent: its newest
+// rating. A waived charge still counts, or waiving would remove a rating.
+// A deleted agent's name can be used again, so only the active one counts.
+func (q *Queries) SummarizeCustomerRatings(ctx context.Context, db DBTX, arg SummarizeCustomerRatingsParams) ([]SummarizeCustomerRatingsRow, error) {
+	rows, err := db.Query(ctx, summarizeCustomerRatings, arg.AccountID, arg.WindowDays, arg.Agent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SummarizeCustomerRatingsRow{}
+	for rows.Next() {
+		var i SummarizeCustomerRatingsRow
+		if err := rows.Scan(&i.AgentName, &i.Customers, &i.Positive); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const supersedeAgentDeliveries = `-- name: SupersedeAgentDeliveries :many
