@@ -155,7 +155,7 @@ func TestConcurrentClaimsNeverPassTheBudget(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if granted.Load() != api.SandboxVolumeNodeBudgetGBDefault {
+	if granted.Load() != int64(api.SandboxVolumeNodeBudgetGBDefault) {
 		t.Fatalf("granted %d GB, want the budget's %d", granted.Load(), api.SandboxVolumeNodeBudgetGBDefault)
 	}
 }
