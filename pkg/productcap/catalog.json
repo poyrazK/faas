@@ -6218,7 +6218,7 @@
         "/v1/deployments/{}/release-notes"
       ],
       "cli": [
-        "release notes"
+        "deployment notes"
       ]
     },
     {
@@ -6239,7 +6239,7 @@
         "/v1/release-report"
       ],
       "cli": [
-        "release report"
+        "deployment report"
       ]
     },
     {
@@ -7592,8 +7592,8 @@
         "/v1/deployments/{}/visual-check"
       ],
       "cli": [
-        "release visual",
-        "release visual-check"
+        "deployment visual",
+        "deployment visual-check"
       ]
     },
     {
