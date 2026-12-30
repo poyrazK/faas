@@ -1,8 +1,8 @@
 package fcvm
 
-// adr: 20261228053000 §3 — files uploaded to a named volume without a
-// session. The node makes a copy of its own of the volume's newest version,
-// writes the files into it with debugfs in the vmmd-guestdisk sandbox, and
+// adr: 20261228053000 §3 and amendment 1 — files uploaded to a named volume,
+// deleted or moved without a session. The node makes a copy of its own of the volume's newest version,
+// changes the files in it with debugfs in the vmmd-guestdisk sandbox, and
 // stores it as a new version. The copy then goes: no volume a session wrote
 // on this node changes, and a write that fails leaves no trace. Where volumes
 // load on demand, only the chunks debugfs reads are waited for.
@@ -11,9 +11,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/guestdisk"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/volbackup"
@@ -33,14 +35,26 @@ const (
 	volumeFileParent    = "a parent of this path is not a directory"
 	volumeFileDirectory = "a directory is at this path"
 	volumeFileDamaged   = "the volume's filesystem is damaged at this path"
+	volumeFileMissing   = "nothing is at this path"
+	volumeFileExists    = "something is already at the new path"
+	volumeFileNotEmpty  = "the directory is not empty; delete it with recursive"
+	volumeFileMoveDir   = "a directory can only be renamed within its parent directory"
+	volumeFileTree      = "the directory holds more than 10,000 entries, more than 32 levels, a very long path or a name with a control character; delete parts of it first, or delete it in a session"
 )
 
-// SandboxVolumeFile is one file to write; Read returns its bytes.
+// SandboxVolumeFile is one change to a volume's files: an upload, whose bytes
+// Read returns, or another of api.SandboxVolumeOperations.
 type SandboxVolumeFile struct {
 	UploadID string
-	Path     string
-	Mode     uint32
-	Read     func(ctx context.Context) ([]byte, error)
+	// Operation is an upload when empty.
+	Operation string
+	Path      string
+	// ToPath is where a move takes Path.
+	ToPath string
+	// Recursive lets a delete take a directory that holds something.
+	Recursive bool
+	Mode      uint32
+	Read      func(ctx context.Context) ([]byte, error)
 }
 
 // SandboxVolumeWrite writes Files over version BaseID of a volume ("" is an
@@ -83,12 +97,15 @@ func (v *SandboxVolumes) WriteFiles(ctx context.Context, store storage.StorageBa
 			return b, refused, nil
 		}
 		// A file that did not fit left part of itself behind: start over
-		// without it. If a second one does not fit either, only the files
-		// before it, which did, are tried again.
+		// without it. If a second one does not fit either, the uploads after
+		// it are not tried, up to a delete, which may make room again.
 		refused[w.Files[stopped].UploadID] = volumeFileFull
 		if full {
-			for _, f := range w.Files[stopped:] {
-				if refused[f.UploadID] == "" {
+			for _, f := range w.Files[stopped+1:] {
+				if f.Operation == api.SandboxVolumeDeleteFile {
+					break
+				}
+				if refused[f.UploadID] == "" && (f.Operation == "" || f.Operation == api.SandboxVolumeUploadFile) {
 					refused[f.UploadID] = volumeFileFull
 				}
 			}
@@ -177,17 +194,12 @@ func (v *SandboxVolumes) writeVolumeFiles(ctx context.Context, w SandboxVolumeWr
 		if refused[f.UploadID] != "" {
 			continue
 		}
-		data, err := f.Read(ctx)
-		if err != nil {
-			return 0, fmt.Errorf("fcvm: read upload %s: %w", f.UploadID, err)
-		}
-		err = img.WriteFiles(ctx, []guestdisk.File{{Path: f.Path, Data: data, Mode: f.Mode & 0o777, UID: sandboxVolumeOwnerUID, GID: sandboxVolumeOwnerUID}})
+		err := changeVolumeFile(ctx, img, f)
+		why := volumeFileRefusal(err)
 		switch {
 		case err == nil:
-		case errors.Is(err, guestdisk.ErrNotDirectory):
-			refused[f.UploadID] = volumeFileParent
-		case errors.Is(err, guestdisk.ErrIsDirectory):
-			refused[f.UploadID] = volumeFileDirectory
+		case why != "":
+			refused[f.UploadID] = why
 		case errors.Is(err, guestdisk.ErrUnreadable) && !loading:
 			refused[f.UploadID] = volumeFileDamaged
 		case volumeFull(err):
@@ -195,10 +207,51 @@ func (v *SandboxVolumes) writeVolumeFiles(ctx context.Context, w SandboxVolumeWr
 		default:
 			// Among them an unreadable path in a copy that loads on demand: the
 			// store may be away, and the volume sound.
-			return 0, fmt.Errorf("fcvm: write volume file: %w", err)
+			return 0, fmt.Errorf("fcvm: change volume file: %w", err)
 		}
 	}
 	return -1, nil
+}
+
+func changeVolumeFile(ctx context.Context, img *guestdisk.Session, f SandboxVolumeFile) error {
+	switch f.Operation {
+	case "", api.SandboxVolumeUploadFile:
+	case api.SandboxVolumeDeleteFile:
+		return img.Remove(ctx, f.Path, f.Recursive)
+	case api.SandboxVolumeMoveFile:
+		return img.Move(ctx, f.Path, f.ToPath, sandboxVolumeOwnerUID, sandboxVolumeOwnerUID)
+	case api.SandboxVolumeMakeDirectory:
+		return img.Mkdir(ctx, f.Path, sandboxVolumeOwnerUID, sandboxVolumeOwnerUID)
+	default:
+		return fmt.Errorf("unknown operation %q", f.Operation)
+	}
+	data, err := f.Read(ctx)
+	if err != nil {
+		return fmt.Errorf("read upload %s: %w", f.UploadID, err)
+	}
+	return img.WriteFiles(ctx, []guestdisk.File{{Path: f.Path, Data: data, Mode: f.Mode & 0o777, UID: sandboxVolumeOwnerUID, GID: sandboxVolumeOwnerUID,
+		Generation: max(crc32.ChecksumIEEE([]byte(f.UploadID)), 1)}})
+}
+
+// volumeFileRefusal is why a change can never be made, "" when it may be.
+func volumeFileRefusal(err error) string {
+	for _, r := range []struct {
+		err error
+		why string
+	}{
+		{guestdisk.ErrNotDirectory, volumeFileParent},
+		{guestdisk.ErrIsDirectory, volumeFileDirectory},
+		{guestdisk.ErrMissing, volumeFileMissing},
+		{guestdisk.ErrExists, volumeFileExists},
+		{guestdisk.ErrNotEmpty, volumeFileNotEmpty},
+		{guestdisk.ErrMoveDirectory, volumeFileMoveDir},
+		{guestdisk.ErrTree, volumeFileTree},
+	} {
+		if errors.Is(err, r.err) {
+			return r.why
+		}
+	}
+	return ""
 }
 
 // volumeFull recognises libext2fs's errors for no free block or inode.

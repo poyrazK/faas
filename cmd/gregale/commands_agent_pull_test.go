@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -43,7 +44,12 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 }
 
 func TestPullAgents(t *testing.T) {
-	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace, a.Version.Checkpoints = true, true })
+	rows := 1
+	checks := []api.AgentOutcomeCheck{{Name: "written", Advisory: true, WithinSec: 90, SQL: &api.AgentOutcomeSQLCheck{Database: "main",
+		Query: "SELECT 1 FROM invoices WHERE run_id = $1", Params: []string{"{{run.id}}"}, Expect: api.AgentOutcomeSQLExpect{Rows: &rows}}}}
+	client, dir := pullFixture(t, func(a *api.Agent) {
+		a.Version.KeepWorkspace, a.Version.Checkpoints, a.Version.OutcomeChecks = true, true, checks
+	})
 	manifest := filepath.Join(dir, "gregale.yaml")
 	if err := os.WriteFile(manifest, []byte("# our app\nhosting:\n  health: /up\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -66,6 +72,9 @@ func TestPullAgents(t *testing.T) {
 	a := m.Agents[0]
 	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || !a.KeepWorkspace || !a.Checkpoints || a.Tools[api.AgentCapabilityBrowse] != "allow" {
 		t.Fatalf("agent = %+v", a)
+	}
+	if got, err := a.AgentOutcomeChecks(); err != nil || !reflect.DeepEqual(got, checks) {
+		t.Fatalf("outcome checks = %+v, %v", got, err)
 	}
 	if err := resolveLocalAgents(dir, m); err != nil || m.Agents[0].PromptText != "Triage {{ .inputs }}\n" {
 		t.Fatalf("prompt = %q, %v", m.Agents[0].PromptText, err)
@@ -94,7 +103,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	const search = "11111111-1111-4111-8111-111111111111"
 	client, dir := pullFixture(t, func(a *api.Agent) {
 		v := a.Version
-		v.RecordContent, v.KeepWorkspace, v.Deliveries = true, true, nil
+		v.RecordContent, v.KeepWorkspace, v.LoopLimit, v.Deliveries = true, true, 20, nil
 		v.CapabilityPolicy = &api.AgentCapabilityPolicy{TaintMode: api.AgentCapabilityDeny,
 			Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebSearch, Mode: "allow"}},
 			Web:   json.RawMessage(`{"search":{"provider":"tavily","integration_id":"` + search + `","max_results":4,"deny_domains":["example.com"]}}`),
@@ -117,7 +126,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 		t.Fatalf("%v\n%s", err, body)
 	}
 	a := m.Agents[0]
-	if !a.RecordContent || !a.KeepWorkspace || a.TaintMode != "deny" {
+	if !a.RecordContent || !a.KeepWorkspace || a.LoopLimit != 20 || a.TaintMode != "deny" {
 		t.Errorf("settings are lost:\n%s", body)
 	}
 	if w := a.WebSearch; w == nil || w.Provider != "tavily" || w.Integration != "search-key" || w.MaxResults != 4 || len(w.DenyDomains) != 1 || w.Fallback != nil {

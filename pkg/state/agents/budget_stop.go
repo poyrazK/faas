@@ -13,18 +13,34 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// explainBudgetStop names the spend cap or the mission as the reason a run did not succeed,
-// when the gateway refused its latest model call (ADR-20261224190100). A
+// explainGatewayStop names what had the gateway refuse the run's model calls
+// as the reason it did not succeed: a loop (ADR-20261222121500 amendment 5),
+// or the spend cap or the mission, when it refused the latest call
+// (ADR-20261224190100). A
 // harness reports that only as a failed request, a missing result or a
 // timeout. The state does not change, and neither does an outcome the
 // platform caused.
-func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, f *Finish) error {
+func (s *Store) explainGatewayStop(ctx context.Context, tx pgx.Tx, runID string, f *Finish) error {
 	switch {
 	case f.State != StateFailed && f.State != StateTimedOut:
 		return nil
 	case f.OutcomeCode != "" && f.OutcomeCode != api.AgentOutcomeResultSchema && f.OutcomeCode != agentrunproto.FailureInvalidResult:
 		return nil
 	}
+	loop, err := s.q.AgentRunLoopStop(ctx, tx, runID)
+	if err == nil {
+		f.OutcomeCode = api.AgentOutcomeLoopStopped
+		f.OutcomeMessage = fmt.Sprintf("the run made the same tool calls %d times in a row with the same results, the last one to %s, and its version's loop_limit stopped it.",
+			loop.Repeats, loop.Tool)
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read the run's loops: %w", err)
+	}
+	return s.explainBudgetStop(ctx, tx, runID, f)
+}
+
+func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, f *Finish) error {
 	stop, err := s.q.AgentRunBudgetStop(ctx, tx, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

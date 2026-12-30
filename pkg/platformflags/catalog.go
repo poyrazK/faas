@@ -125,6 +125,12 @@ const (
 	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
 	// (ADR-20261225073835 slice 3).
 	AgentMissionWorkers = "agent_mission_workers"
+	// AgentExternalTraces lets an account send traces of agents that run
+	// outside Gregale, and read them (ADR-20261228150000).
+	AgentExternalTraces = "agent_external_traces"
+	// AgentRunScores lets an account score its agent runs, and its web pages'
+	// visitors with a token (ADR-20261222121500 amendment 7).
+	AgentRunScores = "agent_run_scores"
 	// AgentMissionModelStop lets the AI gateway refuse model calls of a
 	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
 	AgentMissionModelStop = "agent_mission_model_stop"
@@ -242,6 +248,9 @@ const (
 	// MCPConsumerCredentials lets sellers declare per-consumer upstream
 	// credentials (ADR-20261206150000).
 	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// AgentPlanPurchase releases plan mandates and an agent's own plan
+	// upgrade (ADR-20261225143614).
+	AgentPlanPurchase = "agent_plan_purchase"
 	// MCPServerStatus releases a sold MCP server's status (availability,
 	// errors, latency from real calls) to its seller and, opted in, its
 	// listing, and consumer email (ADR-20261209184217).
@@ -777,6 +786,26 @@ var catalog = []Spec{
 		Parent:      "agents",
 	},
 	{
+		Key:         AgentExternalTraces,
+		Label:       "Traces of outside agents",
+		Description: "Let an account send OpenTelemetry traces of agents that run outside Gregale to /v1/agent-traces/v1/traces, within its plan's monthly quota, and read them over the API, CLI and MCP (gregale agent trace). Off, the routes answer 404, so exporters drop their spans; stored traces are kept until they expire.",
+		ADR:         "ADR-20261228150000",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentRunScores,
+		Label:       "Scores of agent runs",
+		Description: "Let an account score its hosted agents' runs from 0 to 1 over the API, CLI and MCP (gregale agent score), compare versions by score, and create short-lived tokens with which a web page's visitor sets one score of one run at /v1/agent-score. Off, the routes answer 404 and visitors' tokens are refused; stored scores are kept.",
+		ADR:         "ADR-20261222121500",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
 		Key:         AgentMissionWorkers,
 		Label:       "Hosted agents as mission workers",
 		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
@@ -1215,6 +1244,16 @@ var catalog = []Spec{
 		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
 			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
 		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   AgentPlanPurchase,
+		Label: "Agent plan purchase",
+		Description: "Let a person allow one agent to upgrade the account's plan up to a ceiling, and let agents ask to upgrade it. " +
+			"Off, the plan mandate and agent upgrade routes answer 404; stored mandates stay but let nothing through.",
+		ADR:        "ADR-20261225143614",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

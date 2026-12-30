@@ -56,6 +56,8 @@ from .account_sandbox_close_response import AccountSandboxCloseResponse
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_agent_run import AccountTraceAgentRun
+from .account_trace_agent_run_relation import AccountTraceAgentRunRelation
 from .account_trace_invocation import AccountTraceInvocation
 from .account_trace_lookup_error import AccountTraceLookupError
 from .account_trace_lookup_response import AccountTraceLookupResponse
@@ -150,6 +152,12 @@ from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
+from .agent_plan_mandate_request import AgentPlanMandateRequest
+from .agent_plan_mandate_request_max_plan import AgentPlanMandateRequestMaxPlan
+from .agent_plan_mandate_response import AgentPlanMandateResponse
+from .agent_plan_mandate_response_max_plan import AgentPlanMandateResponseMaxPlan
+from .agent_plan_upgrade_request import AgentPlanUpgradeRequest
+from .agent_plan_upgrade_request_plan import AgentPlanUpgradeRequestPlan
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -3287,6 +3295,7 @@ from .hosted_agent_outputs import HostedAgentOutputs
 from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
+from .hosted_agent_run_caller import HostedAgentRunCaller
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
 from .hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
 from .hosted_agent_run_checkpoints_stopped import HostedAgentRunCheckpointsStopped
@@ -3304,6 +3313,9 @@ from .hosted_agent_run_fanout_pick import HostedAgentRunFanoutPick
 from .hosted_agent_run_fanout_picked_by import HostedAgentRunFanoutPickedBy
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+from .hosted_agent_run_outcome_check_state import HostedAgentRunOutcomeCheckState
+from .hosted_agent_run_outcome_check_status import HostedAgentRunOutcomeCheckStatus
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -3541,6 +3553,8 @@ from .issue_action_request import IssueActionRequest
 from .issue_action_request_action import IssueActionRequestAction
 from .issue_activity import IssueActivity
 from .issue_activity_details import IssueActivityDetails
+from .issue_automatic_capture import IssueAutomaticCapture
+from .issue_automatic_capture_setting import IssueAutomaticCaptureSetting
 from .issue_breadcrumb import IssueBreadcrumb
 from .issue_breadcrumb_category import IssueBreadcrumbCategory
 from .issue_breadcrumb_level import IssueBreadcrumbLevel
@@ -6061,6 +6075,9 @@ from .plan_project_release_start_environment import PlanProjectReleaseStartEnvir
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
+from .plan_upgrade import PlanUpgrade
+from .plan_upgrade_currency import PlanUpgradeCurrency
+from .plan_upgrade_plan import PlanUpgradePlan
 from .plan_workload import PlanWorkload
 from .plan_workload_access import PlanWorkloadAccess
 from .plan_workload_action import PlanWorkloadAction
@@ -9624,6 +9641,8 @@ __all__ = (
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
+    "AccountTraceAgentRun",
+    "AccountTraceAgentRunRelation",
     "AccountTraceInvocation",
     "AccountTraceLookupError",
     "AccountTraceLookupResponse",
@@ -9718,6 +9737,12 @@ __all__ = (
     "AgentHumanInputState",
     "AgentLimitValue",
     "AgentMCPOAuthBinding",
+    "AgentPlanMandateRequest",
+    "AgentPlanMandateRequestMaxPlan",
+    "AgentPlanMandateResponse",
+    "AgentPlanMandateResponseMaxPlan",
+    "AgentPlanUpgradeRequest",
+    "AgentPlanUpgradeRequestPlan",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -12760,6 +12785,7 @@ __all__ = (
     "HostedAgentOutputsDeliveriesItem",
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
+    "HostedAgentRunCaller",
     "HostedAgentRunCheckout",
     "HostedAgentRunCheckpoints",
     "HostedAgentRunCheckpointsStopped",
@@ -12777,6 +12803,9 @@ __all__ = (
     "HostedAgentRunFanoutPickedBy",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
+    "HostedAgentRunOutcomeCheck",
+    "HostedAgentRunOutcomeCheckState",
+    "HostedAgentRunOutcomeCheckStatus",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
     "HostedAgentRunWorkspace",
@@ -13015,6 +13044,8 @@ __all__ = (
     "IssueActionRequestAction",
     "IssueActivity",
     "IssueActivityDetails",
+    "IssueAutomaticCapture",
+    "IssueAutomaticCaptureSetting",
     "IssueBreadcrumb",
     "IssueBreadcrumbCategory",
     "IssueBreadcrumbLevel",
@@ -15345,6 +15376,9 @@ __all__ = (
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
+    "PlanUpgrade",
+    "PlanUpgradeCurrency",
+    "PlanUpgradePlan",
     "PlanWorkload",
     "PlanWorkloadAccess",
     "PlanWorkloadAction",

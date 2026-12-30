@@ -47,17 +47,18 @@ func roundedShare(a, b, of int64) *big.Int {
 // on a code that is missing here.
 var agentRunOutcomes = map[string]bool{
 	// Gregale lost the run, or could not give it what it was promised.
-	"infra":                    true,
-	"judge_inputs_unavailable": true,
-	"checkout":                 true,
-	"context":                  true,
-	"workspace":                true,
-	"workspace_unavailable":    true,
-	"files_unavailable":        true, // of a conversation's message (ADR-20261224213000 amendment 6)
-	"outputs_unavailable":      true,
-	"transport_failed":         true,
-	"lease_lost":               true,
-	"rejected":                 true,
+	"infra":                          true,
+	"judge_inputs_unavailable":       true,
+	"checkout":                       true,
+	"context":                        true,
+	"workspace":                      true,
+	"workspace_unavailable":          true,
+	"files_unavailable":              true, // of a conversation's message (ADR-20261224213000 amendment 6)
+	"outputs_unavailable":            true,
+	"transport_failed":               true,
+	"lease_lost":                     true,
+	"rejected":                       true,
+	AgentOutcomeCheckUnavailableCode: true,
 
 	// The agent, its settings, the seller or the customer.
 	"":                          false, // the harness exited, timed out or ran out of memory
@@ -73,8 +74,10 @@ var agentRunOutcomes = map[string]bool{
 	"delivery_failed":           false,
 	"delivery_outcome_unknown":  false,
 	AgentOutcomeBudgetExhausted: false,
+	AgentOutcomeLoopStopped:     false,
 	AgentOutcomeMissionClosed:   false,
 	AgentOutcomeResultSchema:    false,
+	AgentOutcomeCheckFailedCode: false,
 }
 
 // AgentRunPlatformFault reports whether Gregale ended a run that did not

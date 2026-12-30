@@ -181,6 +181,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
 	s.configureAgentTelemetry(os.Getenv)
+	s.configureAgentTraces()
 }
 
 func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -298,6 +299,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if tokens, ok := h.Store.(agents.ConversationTokenStore); ok {
 		h.ConversationTokens = tokens
 	}
+	h.OutcomeChecksAllowed = s.agentOutcomeChecksAllowed
 	h.ConversationsEnabled = func(acct state.Account) bool {
 		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 	}
@@ -308,6 +310,11 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		return s.platformFlagEnabled(platformflags.AgentConversationFiles, acct)
 	}
 	h.ChatAccount = s.agentChatAccount
+	if scores, ok := h.Store.(agents.ScoreStore); ok {
+		h.Scores = scores
+	}
+	h.ScoresEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunScores, acct) }
+	h.ScoreAccount = s.agentScoreAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -521,6 +528,39 @@ func (s *server) agentChat(serve func(*agents.Handler, http.ResponseWriter, *htt
 		func(w http.ResponseWriter, r *http.Request) {
 			if h, ok := s.agentHandlers(w); ok {
 				h.Chat(serve)(w, r)
+			}
+		}))
+}
+
+// agentScoreAccount reads the account of a visitor's score token, or
+// state.ErrNotFound when agents are not released to it.
+func (s *server) agentScoreAccount(ctx context.Context, accountID string) (state.Account, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return state.Account{}, err
+	}
+	if s.capGate != nil && !s.capGate.Enabled(agentsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
+		return state.Account{}, state.ErrNotFound
+	}
+	return acct, nil
+}
+
+// agentScore serves a score route of the API.
+func (s *server) agentScore(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			h.ScoreRoute(serve, w, r, acct)
+		}
+	}
+}
+
+// visitorScore serves a web page's visitor: the score token is the only
+// credential, and failed ones count against the caller's address.
+func (s *server) visitorScore(serve func(*agents.Handler, http.ResponseWriter, *http.Request)) http.Handler {
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h, ok := s.agentHandlers(w); ok {
+				serve(h, w, r)
 			}
 		}))
 }

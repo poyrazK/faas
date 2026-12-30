@@ -526,35 +526,39 @@ var routeExclude = map[string]bool{
 	// across this list AND cmd/sdk-coverage/main.go::routeExclude.
 	"POST /v1/agents": true,
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
-	"GET /v1/agent-offers":                                                   true,
-	"GET /v1/agent-offers/{agent}":                                           true,
-	"PUT /v1/agent-offers/{agent}":                                           true,
-	"DELETE /v1/agent-offers/{agent}":                                        true,
-	"GET /v1/account/platform-tenant-plans/{plan_id}/agents":                 true,
-	"PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":         true,
-	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":      true,
-	"GET /v1/account/platform-tenants/{id}/agent-charges":                    true,
-	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":    true,
-	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                 true,
-	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":   true,
-	"GET /v1/platform-tenant-self/agent-model-keys":                          true,
-	"PUT /v1/platform-tenant-self/agent-model-keys/{provider}":               true,
-	"DELETE /v1/platform-tenant-self/agent-model-keys/{provider}":            true,
-	"GET /v1/account/agent-customer-settings":                                true,
-	"PUT /v1/account/agent-customer-settings":                                true,
-	"GET /v1/account/platform-tenants/{id}/agent-settings":                   true,
-	"PUT /v1/account/platform-tenants/{id}/agent-settings":                   true,
-	"GET /v1/platform-tenant-self/agents":                                    true,
-	"GET /v1/platform-tenant-self/agent-usage":                               true,
-	"GET /v1/platform-tenant-self/agent-runs":                                true,
-	"GET /v1/platform-tenant-self/agent-runs/{id}":                           true,
-	"GET /v1/platform-tenant-self/agent-runs/{id}/events":                    true,
-	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs":                   true,
-	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}":   true,
-	"POST /v1/platform-tenant-self/agents/{agent}/runs":                      true,
-	"DELETE /v1/platform-tenant-self/agent-runs/{id}":                        true,
-	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                 true,
-	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}":  true,
+	"GET /v1/agent-offers":                                                  true,
+	"GET /v1/agent-offers/{agent}":                                          true,
+	"PUT /v1/agent-offers/{agent}":                                          true,
+	"DELETE /v1/agent-offers/{agent}":                                       true,
+	"GET /v1/account/platform-tenant-plans/{plan_id}/agents":                true,
+	"PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":        true,
+	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":     true,
+	"GET /v1/account/platform-tenants/{id}/agent-charges":                   true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":   true,
+	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                true,
+	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":  true,
+	"GET /v1/platform-tenant-self/agent-model-keys":                         true,
+	"PUT /v1/platform-tenant-self/agent-model-keys/{provider}":              true,
+	"DELETE /v1/platform-tenant-self/agent-model-keys/{provider}":           true,
+	"GET /v1/account/agent-customer-settings":                               true,
+	"PUT /v1/account/agent-customer-settings":                               true,
+	"GET /v1/account/platform-tenants/{id}/agent-settings":                  true,
+	"PUT /v1/account/platform-tenants/{id}/agent-settings":                  true,
+	"GET /v1/platform-tenant-self/agents":                                   true,
+	"GET /v1/platform-tenant-self/agent-usage":                              true,
+	"GET /v1/platform-tenant-self/agent-runs":                               true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}":                          true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/events":                   true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs":                  true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}":  true,
+	"POST /v1/platform-tenant-self/agents/{agent}/runs":                     true,
+	"DELETE /v1/platform-tenant-self/agent-runs/{id}":                       true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}": true,
+	// ADR-20261228160000: customer ratings, part of agent-offers.
+	"GET /v1/agent-offers/{agent}/ratings":                                   true,
+	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
+	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,
 	"DELETE /v1/account/platform-tenants/{id}/agents-link":                   true,
 	"GET /v1/platform-tenant-self/agent-schedules":                           true,
@@ -647,6 +651,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-volumes/{id}/files":               true,
 	"PUT /v1/sandbox-volumes/{id}/files":               true,
 	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"DELETE /v1/sandbox-volumes/{id}/files":            true,
+	"POST /v1/sandbox-volumes/{id}/files:move":         true,
+	"POST /v1/sandbox-volumes/{id}/files:mkdir":        true,
+	"GET /v1/sandbox-volumes/{id}/files:diff":          true,
 	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,
@@ -731,11 +739,22 @@ var routeExclude = map[string]bool{
 	"GET /v1/browser-run-schedules":                                       true,
 	"GET /v1/browser-run-schedules/{name}":                                true,
 	"DELETE /v1/browser-run-schedules/{name}":                             true,
+	"POST /v1/desktop-run-batches":                                        true, // ADR-20261215080439 amendment 10, dark behind FAAS_SANDBOX_DESKTOP_BATCHES
+	"GET /v1/desktop-run-batches":                                         true,
+	"GET /v1/desktop-run-batches/{id}":                                    true,
+	"POST /v1/desktop-run-batches/{id}/cancel":                            true,
+	"PUT /v1/desktop-run-schedules/{name}":                                true,
+	"GET /v1/desktop-run-schedules":                                       true,
+	"GET /v1/desktop-run-schedules/{name}":                                true,
+	"DELETE /v1/desktop-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"GET /v1/sandboxes/{id}/egress/suggestion":                            true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/traffic":                                      true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/traffic/refusals":                             true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -804,6 +823,7 @@ var routeExclude = map[string]bool{
 	"PUT /v1/market/listings/{name}":                                      true, // ADR-20261224104108, internal capability service-marketplace
 	"DELETE /v1/market/listings/{name}":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/earnings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/profit":                                               true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/market/calls/{id}/refund":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services/{publisher}/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services":                                             true, // ADR-20261224104108, internal capability service-marketplace
@@ -894,6 +914,22 @@ var routeExclude = map[string]bool{
 	"OPTIONS /v1/agent-chat/messages":                                     true,
 	"OPTIONS /v1/agent-chat/stream":                                       true,
 	"OPTIONS /v1/agent-chat/stop":                                         true,
+	"GET /v1/agent-runs/{id}/scores":                                      true,
+	"PUT /v1/agent-runs/{id}/scores/{name}":                               true,
+	"DELETE /v1/agent-runs/{id}/scores/{name}":                            true,
+	"POST /v1/agent-runs/{id}/score-tokens":                               true,
+	"DELETE /v1/agent-runs/{id}/score-tokens":                             true,
+	"GET /v1/agent-score":                                                 true,
+	"PUT /v1/agent-score":                                                 true,
+	"OPTIONS /v1/agent-score":                                             true,
+	"POST /v1/agent-traces/v1/traces":                                     true,
+	"GET /v1/agent-traces":                                                true,
+	"GET /v1/agent-traces/{trace}":                                        true,
+	"GET /v1/agent-traces/{trace}/spans/{span}/content":                   true,
+	"DELETE /v1/agent-traces/{trace}":                                     true,
+	"GET /v1/agent-trace-stats":                                           true,
+	"GET /v1/agent-trace-settings":                                        true,
+	"PATCH /v1/agent-trace-settings":                                      true,
 	"GET /v1/agent-telemetry":                                             true,
 	"POST /v1/agent-telemetry":                                            true,
 	"PATCH /v1/agent-telemetry/{name}":                                    true,
@@ -3217,6 +3253,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
 		filepath.Join(root, "pkg", "api", "agent_guardrails.go"),       // ADR-20261213183141: agent runaway guardrails
+		filepath.Join(root, "pkg", "api", "agent_plan_mandate.go"),     // ADR-20261225143614: agent plan mandates and upgrades
+		filepath.Join(root, "pkg", "api", "plan_upgrade.go"),           // ADR-20261225143614: the plan that lifts a refusal
 		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
@@ -3515,6 +3553,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
+		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3536,6 +3575,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRunEventList":             "HostedAgentRunEventList",
 		"AgentRunEventContent":          "HostedAgentRunEventContent",
 		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutcomeCheck":          "HostedAgentRunOutcomeCheck",
 		"AgentRunOutputs":               "HostedAgentOutputs",
 		"AgentRunApproval":              "HostedAgentApproval",
 		"AgentRunApprovalList":          "HostedAgentApprovalList",

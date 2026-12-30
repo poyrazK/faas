@@ -40,7 +40,7 @@ var modelProviders = map[string]bool{api.AgentModelOpenAI: true, api.AgentModelA
 
 var runStates = map[string]bool{
 	agentstore.StateQueued: true, agentstore.StateStarting: true, agentstore.StateRunning: true,
-	agentstore.StateDelivering: true, agentstore.StateSucceeded: true, agentstore.StateFailed: true,
+	agentstore.StateVerifying: true, agentstore.StateDelivering: true, agentstore.StateSucceeded: true, agentstore.StateFailed: true,
 	agentstore.StateTimedOut: true, agentstore.StateOutOfMemory: true, agentstore.StateCancelled: true,
 }
 
@@ -66,6 +66,9 @@ func validDescription(d string) *api.Problem {
 func (h *Handler) apiVersionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	if in.Harness.Image != "" {
 		return agentstore.VersionSpec{}, api.ErrValidation("harness.image cannot be set through the API; use harness.preset, or declare harness.build in gregale.yaml")
+	}
+	if len(in.OutcomeChecks) > 0 {
+		return agentstore.VersionSpec{}, api.ErrValidation("outcome_checks cannot be set through the API; declare them in gregale.yaml, and run `gregale agent adopt` to let an app manage an agent made through the API")
 	}
 	return h.versionSpec(in, plan, first)
 }
@@ -104,6 +107,10 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob := validCheckpoints(in, harness); prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	if in.LoopLimit != 0 && (in.LoopLimit < api.AgentRunLoopRepeatsMin || in.LoopLimit > api.AgentRunLoopLimitMax) {
+		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf(
+			"loop_limit must be between %d and %d, or omitted to never stop a looping run", api.AgentRunLoopRepeatsMin, api.AgentRunLoopLimitMax))
+	}
 	fanout, prob := validFanout(in.Fanout, plan, harness.Preset, in.Integrations)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -141,7 +148,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
 }
 
 // validCheckpoints refuses checkpoints for a version whose runs would take

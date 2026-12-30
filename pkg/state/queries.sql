@@ -15837,6 +15837,16 @@ SELECT * FROM base_image_producers WHERE id=sqlc.arg(id);
 SELECT p.* FROM base_image_producers p JOIN base_image_producer_current c ON c.producer_id=p.id AND c.storage_key=p.storage_key
 WHERE c.storage_key=sqlc.arg(storage_key);
 
+-- name: LatestBaseImageProducer :one
+SELECT * FROM base_image_producers
+WHERE storage_key=sqlc.arg(storage_key) AND input_snapshot->>'source_reference'=sqlc.arg(source_reference)::text
+ AND input_snapshot->>'guest_init_digest'=sqlc.arg(guest_init_digest)::text
+ORDER BY published_at DESC,id DESC LIMIT 1;
+
+-- name: LatestBaseImageScanID :one
+SELECT id FROM base_image_scans WHERE base_producer_id=sqlc.arg(base_producer_id)::uuid AND storage_key=sqlc.arg(storage_key)::text
+ORDER BY scanned_at DESC,id DESC LIMIT 1;
+
 -- name: LockDeploymentArtifactScan :one
 SELECT lock_deployment_artifact_scan_with_verification(sqlc.arg(producer_id)::uuid,sqlc.narg(verification_id)::uuid)::jsonb AS inputs;
 
@@ -23815,6 +23825,9 @@ SELECT t.* FROM job_tasks t JOIN customer_operations o ON o.job_run_id=t.run_id
  -- ADR-20261018210500: an Operation held by a per-customer concurrency
  -- policy waits until apid's releaser removes its queue row.
  AND NOT EXISTS (SELECT 1 FROM customer_operation_queue q WHERE q.operation_id=o.id)
+ AND (sqlc.narg(node_id)::uuid IS NULL OR NOT EXISTS (
+   SELECT 1 FROM app_environment_workload_intents w JOIN apps a ON a.id=w.app_id
+    WHERE w.job_id=j.id AND a.node_id IS NOT NULL AND a.node_id<>sqlc.narg(node_id)::uuid))
  ORDER BY t.created_at LIMIT sqlc.arg(page_limit)::integer;
 
 -- name: CustomerOperationJobHasOrdinaryActiveTasks :one

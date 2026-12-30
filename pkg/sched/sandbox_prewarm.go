@@ -2,7 +2,7 @@ package sched
 
 // Pre-captured warm sandbox snapshots (ADR-20261128180407 amendment 2 §5).
 // A session's warm snapshot is otherwise captured only after the shape's
-// first cold-booted session on a node ends cleanly, so every first session of
+// first session on a node has cold-booted (amendment 7), so every first session of
 // a shape on a node, and after a release that changes the base, cold-boots. The operator lists the shapes worth
 // keeping warm; schedd captures each on each active agent-pool node whose
 // slot is empty, at start and every SandboxPrewarmEverySec. A capture is
@@ -18,6 +18,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -98,11 +99,7 @@ func (r *AgentRunner) prewarmSpec(shape SandboxPrewarmShape) (SandboxSpec, bool)
 	if err != nil {
 		return SandboxSpec{}, false
 	}
-	// The process's salt keeps two schedds' captures of one shape on one
-	// node from booting the same instance (amendment 2 §5).
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s\x00%t\x00%t", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network, shape.Browser, shape.Docker)))
-	h := fmt.Sprintf("%x", sum[:16])
-	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+	id := r.captureVMID(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%t\x00%t", shape.Base, shape.RAMMB, shape.VCPU, shape.Network, shape.Browser, shape.Docker))
 	return SandboxSpec{Instance: SandboxInstanceID(id), SandboxID: id, AccountID: sandboxPrewarmAccount, Plan: api.PlanScale,
 		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: shape.VCPU, MemSizeMiB: shape.RAMMB,
 		CPUMillicores: shape.VCPU * 1000, Network: shape.Network, Browser: shape.Browser, Docker: shape.Docker}, true
@@ -145,15 +142,30 @@ func (r *AgentRunner) PrewarmSandboxesOnce(ctx context.Context) int {
 // capture of it runs.
 func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, spec SandboxSpec) bool {
 	slot := r.sandboxShape(node.ID, spec)
+	if r.sandboxSnapshotFor(slot, spec) != nil || !r.captureHasHeadroom(node, spec) || !r.claimSandboxCapture(ctx, slot, spec) {
+		return false
+	}
+	placement, release, ok := r.admitCapture(ctx, node.ID, spec, slot)
+	if !ok {
+		return false
+	}
+	r.captureSandbox(ctx, placement, spec, slot, release)
+	return r.sandboxSnapshotFor(slot, spec) != nil
+}
+
+// captureHasHeadroom is prewarmHasHeadroom for spec's capture on node.
+func (r *AgentRunner) captureHasHeadroom(node state.ComputeNode, spec SandboxSpec) bool {
 	// Bookings understate a node whose sessions book below ram_mb + 8
 	// (sandbox measured charge): the admission figure counts their charge.
 	used := max(r.engine.Ledger().ResidentRAMForNode(node.ID), r.engine.Ledger().AdmissionUsedMB(node.ID))
-	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(used, node.AdmissionCeilingMB, spec.MemSizeMiB) ||
-		!r.claimSandboxCapture(ctx, slot, spec) {
-		return false
-	}
+	return prewarmHasHeadroom(used, node.AdmissionCeilingMB, spec.MemSizeMiB)
+}
+
+// admitCapture reserves the claimed capture of spec on nodeID, and gives the
+// claim back when the node has no room.
+func (r *AgentRunner) admitCapture(ctx context.Context, nodeID string, spec SandboxSpec, slot sandboxSnapshotShape) (AgentRunPlacement, func(), bool) {
 	req := Request{Instance: spec.Instance, Plan: spec.Plan, RAMMB: spec.MemSizeMiB, VCPU: spec.VCPU,
-		CPUMillicores: spec.CPUMillicores, agentPool: map[string]bool{node.ID: true}}
+		CPUMillicores: spec.CPUMillicores, agentPool: map[string]bool{nodeID: true}}
 	if spec.BaseKey != r.cfg.BaseKey {
 		req.basePool = r.basePool
 	}
@@ -162,11 +174,42 @@ func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, s
 		r.snapMu.Lock()
 		delete(r.sandboxCapturing, slot)
 		r.snapMu.Unlock()
-		slog.Default().Debug("sched: prewarm skipped a node without room", "node", node.ID, "err", err)
+		slog.Default().Debug("sched: sandbox capture skipped a node without room", "node", nodeID, "err", err)
+		return AgentRunPlacement{}, nil, false
+	}
+	return placement, release, true
+}
+
+// captureBootedSandbox starts capturing a cold-booted session's shape while
+// the session runs, in a VM and under a reservation of its own, so sessions
+// that start before it ends restore too. It reports whether a capture started:
+// on a node without room to spare none does, and the session's end captures
+// the shape under the session's reservation.
+func (r *AgentRunner) captureBootedSandbox(ctx context.Context, nodeID string, shape sandboxSnapshotShape, spec SandboxSpec) bool {
+	nodes := r.engine.activeNodesForCPU(ctx)
+	i := slices.IndexFunc(nodes, func(n state.ComputeNode) bool { return n.ID == nodeID })
+	if i < 0 || !r.captureHasHeadroom(nodes[i], spec) {
 		return false
 	}
-	r.captureSandbox(ctx, placement, spec, slot, release)
-	return r.sandboxSnapshotFor(slot, spec) != nil
+	target, claimed := r.claimSessionCapture(ctx, shape, spec)
+	if !claimed {
+		return false
+	}
+	id := r.captureVMID("booted\x00" + spec.SandboxID)
+	spec.Instance, spec.SandboxID = SandboxInstanceID(id), id
+	placement, release, ok := r.admitCapture(ctx, nodeID, spec, target)
+	if ok {
+		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, target, release)
+	}
+	return ok
+}
+
+// captureVMID names a capture's VM, a UUID like a session's. The process's
+// salt keeps two schedds' captures of one shape on one node from booting the
+// same instance (amendment 2 §5).
+func (r *AgentRunner) captureVMID(what string) string {
+	h := fmt.Sprintf("%x", sha256.Sum256([]byte(r.prewarmSalt+"\x00"+what)))
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
 
 // prewarmHasHeadroom reports whether a capture of ramMB keeps the node's

@@ -306,6 +306,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
 | `gregale agents offers plan-set` | `gregale agent offer plan set` |
 | `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers ratings` | `gregale agent offer rating list` |
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
@@ -331,6 +332,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs start` | `gregale agent run start` |
 | `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents runs trace` | `gregale agent run trace` |
+| `gregale agents score delete` | `gregale agent score delete` |
+| `gregale agents score list` | `gregale agent score list` |
+| `gregale agents score set` | `gregale agent score set` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents telemetry create` | `gregale agent telemetry create` |
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
@@ -338,6 +342,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents telemetry update` | `gregale agent telemetry update` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
+| `gregale agents trace delete` | `gregale agent trace delete` |
+| `gregale agents trace get` | `gregale agent trace get` |
+| `gregale agents trace list` | `gregale agent trace list` |
+| `gregale agents trace settings` | `gregale agent trace settings` |
+| `gregale agents trace stats` | `gregale agent trace stats` |
 | `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
@@ -705,6 +714,8 @@ touch them. The tables below map each earlier name.
 | `gregale mcp connections approvals` | `gregale mcp connection approval set` |
 | `gregale mcp connections limits` | `gregale mcp connection limit get` |
 | `gregale mcp connections limits` | `gregale mcp connection limit set` |
+| `gregale mcp connections plan-mandate` | `gregale mcp connection mandate get` |
+| `gregale mcp connections plan-mandate` | `gregale mcp connection mandate set` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |
@@ -932,10 +943,12 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
+| `gregale sandbox-sessions network-suggestion` | `gregale sandbox session network suggest` |
 | `gregale sandbox-sessions network` | `gregale sandbox session network update` |
 | `gregale sandbox-sessions preview-token` | `gregale sandbox session token create` |
 | `gregale sandbox-sessions stack down` | `gregale sandbox session stack stop` |
 | `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
+| `gregale sandbox-sessions traffic` | `gregale sandbox session traffic list` |
 | `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale sandbox-tools billing-policy-delete` | `gregale sandbox tool billing-policy delete` |
@@ -947,8 +960,11 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-tools price` | `gregale sandbox tool price set` |
 | `gregale sandbox-tools spend-cap-delete` | `gregale sandbox tool spend-cap delete` |
 | `gregale sandbox-tools spend-cap-set` | `gregale sandbox tool spend-cap set` |
+| `gregale sandbox-volumes delete-file` | `gregale sandbox volume file delete` |
 | `gregale sandbox-volumes download` | `gregale sandbox volume file download` |
 | `gregale sandbox-volumes files` | `gregale sandbox volume file list` |
+| `gregale sandbox-volumes mkdir` | `gregale sandbox volume directory create` |
+| `gregale sandbox-volumes move-file` | `gregale sandbox volume file move` |
 | `gregale sandbox-volumes upload` | `gregale sandbox volume file upload` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |

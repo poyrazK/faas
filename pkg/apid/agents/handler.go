@@ -41,11 +41,13 @@ type Store interface {
 	AdmitRun(ctx context.Context, a agentstore.Admission) (agentstore.Run, bool, error)
 	Run(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	Runs(ctx context.Context, accountID string, f agentstore.RunFilter) ([]agentstore.Run, error)
+	RunsOfTrace(ctx context.Context, accountID, traceID string, limit int) ([]agentstore.TraceRun, error)
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunOutcomeChecks(ctx context.Context, accountID, runID string) ([]api.AgentRunOutcomeCheck, error)
 	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
 	RunSteps(ctx context.Context, accountID, runID string) (agentstore.RunSteps, error)
 	ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error)
@@ -82,6 +84,9 @@ type Handler struct {
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// OutcomeChecksAllowed reports whether an account may declare outcome
+	// checks; nil: nobody may.
+	OutcomeChecksAllowed func(acct state.Account) bool
 	// Conversations holds conversations, and ConversationsEnabled says
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
@@ -90,6 +95,13 @@ type Handler struct {
 	// ConversationFilesEnabled (conversation_files.go).
 	ConversationFiles        ConversationFileStore
 	ConversationFilesEnabled func(acct state.Account) bool
+	// Scores holds the scores of runs and visitors' tokens (scores.go), and
+	// ScoresEnabled says whether an account may use them. ScoreAccount reads
+	// the account a visitor's token belongs to.
+	Scores        ScoreStore
+	ScoresEnabled func(acct state.Account) bool
+	ScoreAccount  func(ctx context.Context, accountID string) (state.Account, error)
+	scorePace     chatLimiter
 	// ConversationTokens holds the browser tokens of conversations (chat.go).
 	ConversationTokens ConversationTokenStore
 	// ChatAccount returns the account a browser token acts for, or
@@ -492,7 +504,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
-	admission.Limits = agentstore.PlanLimits(acct.Plan)
+	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Context(), r.Header)
 	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -579,6 +591,10 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		}
 	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
+	if out.OutcomeChecks, err = h.Store.RunOutcomeChecks(r.Context(), acct.ID, run.ID); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -695,6 +711,9 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 			return f, prob
 		}
 		f.TenantID = id.TenantID
+	}
+	if prob := scoreFilter(q.Get("score"), q.Get("score_below"), &f); prob != nil {
+		return f, prob
 	}
 	if before := q.Get("before"); before != "" {
 		run, err := h.Store.Run(r.Context(), acct.ID, before)

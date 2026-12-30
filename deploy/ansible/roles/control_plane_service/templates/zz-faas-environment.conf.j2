@@ -7,6 +7,14 @@ Environment=FAAS_ENVIRONMENT={{ faas_environment }}
 # ADR-20261122132055. Use this managed drop-in so host-config rollback removes the setting.
 Environment=FAAS_SANDBOX_PERSISTENT=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_persistent | default(false) | bool) and (faas_sandbox_filesystem_pause | default(false) | bool) %}
+# ADR-20261224185300: a pause may keep the disk without the memory.
+Environment=FAAS_SANDBOX_FILESYSTEM_PAUSE=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_persistent | default(false) | bool) and (faas_sandbox_paused_retention | default(false) | bool) %}
+# ADR-20261227171500: a session sets how long it stays paused.
+Environment=FAAS_SANDBOX_PAUSED_RETENTION=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_docker | default(false) | bool) %}
 # ADR-20261207161113 §1. Use this managed drop-in so host-config rollback removes the setting.
 Environment=FAAS_SANDBOX_DOCKER=1
@@ -51,6 +59,10 @@ Environment=FAAS_SANDBOX_WEB_NETWORK=1
 # ADR-20261117091026 §3: web-mode domain allow/deny policies (account default
 # and per session). Nodes that cannot enforce one fail the session closed.
 Environment=FAAS_SANDBOX_EGRESS_POLICY=1
+{% if faas_sandbox_traffic_log | default(false) | bool %}
+# ADR-20261228185458: sessions' traffic logs, kept by agentd.
+Environment=FAAS_SANDBOX_TRAFFIC_LOG=1
+{% endif %}
 {% if faas_sandbox_egress_address_rules | default(false) | bool %}
 # ADR-20261211105334 §4: rules with a port or a public IPv4 range.
 Environment=FAAS_SANDBOX_EGRESS_ADDRESS_RULES=1
@@ -158,6 +170,8 @@ Environment=FAAS_SANDBOX_KEEP_AWAKE={{ '1' if (faas_sandbox_keep_awake | default
 # ADR-20261223224611: saved jobs started by GitHub. githubd_service renders the
 # same switch for githubd.
 Environment=FAAS_SANDBOX_JOB_PULL_REQUESTS={{ '1' if (faas_sandbox_job_pull_requests | default(false) | bool) else '0' }}
+# Amendment 12: their secrets on named branches.
+Environment=FAAS_SANDBOX_JOB_TRIGGER_SECRETS={{ '1' if (faas_sandbox_job_trigger_secrets | default(false) | bool) else '0' }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image
@@ -213,4 +227,6 @@ Environment=FAAS_AGENT_DESKTOP_TYPE_SECRET={{ '1' if ((faas_sandbox_credentials 
 Environment=FAAS_SANDBOX_DESKTOP_RUNS={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool)) else '0' }}
 # Amendment 8: a one-call desktop run keeps its files.
 Environment=FAAS_SANDBOX_DESKTOP_RUN_FILES={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool) and (faas_sandbox_desktop_run_files | default(false) | bool)) else '0' }}
+# Amendment 10: batches and schedules of them.
+Environment=FAAS_SANDBOX_DESKTOP_BATCHES={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool) and (faas_sandbox_desktop_batches | default(false) | bool)) else '0' }}
 {% endif %}

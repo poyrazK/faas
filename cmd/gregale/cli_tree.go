@@ -204,6 +204,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
+	// ADR-20261228185458: what a session connected to, and rules from it.
+	{"sandbox session network suggest", "sandbox-sessions network-suggestion"},
+	{"sandbox session traffic list", "sandbox-sessions traffic"},
 	// #8981's session stacks and workspace baselines: tree names for verbs
 	// outside the rules. The old spellings keep working.
 	{"sandbox session stack start", "sandbox-sessions stack up"},
@@ -219,6 +222,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox volume file list", "sandbox-volumes files"},
 	{"sandbox volume file download", "sandbox-volumes download"},
 	{"sandbox volume file upload", "sandbox-volumes upload"},
+	{"sandbox volume file delete", "sandbox-volumes delete-file"},
+	{"sandbox volume file move", "sandbox-volumes move-file"},
+	{"sandbox volume directory create", "sandbox-volumes mkdir"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -647,6 +653,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
 	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
 	{"agent offer signup approve", "agents offers signup-approve"},
 	{"agent offer signup hold", "agents offers signup-hold"},
@@ -671,10 +678,18 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
 	{"agent stats", "agents stats"},
+	{"agent score list", "agents score list"},
+	{"agent score set", "agents score set"},
+	{"agent score delete", "agents score delete"},
 	{"agent telemetry list", "agents telemetry list"},
 	{"agent telemetry create", "agents telemetry create"},
 	{"agent telemetry update", "agents telemetry update"},
 	{"agent telemetry delete", "agents telemetry delete"},
+	{"agent trace list", "agents trace list"},
+	{"agent trace get", "agents trace get"},
+	{"agent trace delete", "agents trace delete"},
+	{"agent trace stats", "agents trace stats"},
+	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
@@ -872,6 +887,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connection approval set", "mcp connections approvals"},
 	{"mcp connection limit get", "mcp connections limits"},
 	{"mcp connection limit set", "mcp connections limits"},
+	{"mcp connection mandate get", "mcp connections plan-mandate"},
+	{"mcp connection mandate set", "mcp connections plan-mandate"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},
@@ -2027,11 +2044,43 @@ func cliTreeNounCommand(noun string) string {
 	return noun
 }
 
-// cliTreeTopicHidden reports a topic whose noun runs a command hidden for
-// the account (ADR-20261023115741): `realtime --help` is unknown while
-// realtime is. Only run() asks, so the capability read takes no context.
+// cliTreeTopicHidden reports a topic whose commands are hidden for the
+// account (ADR-20261023115741): `realtime --help` is unknown while realtime
+// is. Only run() asks, so the capability read takes no context.
 func cliTreeTopicHidden(topic cliTreeTopic) bool {
-	return capabilityHiddenForRun(cliPathCapability(cliTreeNounCommand(topic.Path[0])), true)
+	return cliTreePathHidden(topic.Path)
+}
+
+// cliTreePathHidden reports whether the tree path names only hidden
+// commands. A path below a noun answers for the command it runs. A noun
+// answers for everything under it: `sandbox` runs `runs` on its own, and
+// holds sessions, templates and jobs of other capabilities, so an account
+// with sessions and without code runs (the Free plan) still gets its help.
+// Judging the noun by `runs` alone answered "unknown command" for
+// `sandbox --help` and `sandbox session create --help` on such an account.
+func cliTreePathHidden(path []string) bool {
+	hidden := func(old string) bool { return capabilityHiddenForRun(cliPathCapability(old), true) }
+	for n := len(path); n > 1; n-- {
+		if old, ok := cliTreeOldPath(strings.Join(path[:n], " ")); ok {
+			return hidden(old)
+		}
+	}
+	// A verb of the noun's own command (`sandbox list` runs `runs list`) has
+	// no table entry: it answers for that verb.
+	if own := append([]string{cliTreeNounCommand(path[0])}, path[1:]...); len(own) > 1 {
+		if depth := oldPathDepth(own); depth > 1 {
+			return hidden(strings.Join(own[:depth], " "))
+		}
+	}
+	if !hidden(cliTreeNounCommand(path[0])) {
+		return false
+	}
+	for _, alias := range cliTreeAliases {
+		if strings.HasPrefix(alias.New, path[0]+" ") && !hidden(alias.Old) {
+			return false
+		}
+	}
+	return true
 }
 
 // cliTreeKeepsPath reports a path of today's under a multi-word identity

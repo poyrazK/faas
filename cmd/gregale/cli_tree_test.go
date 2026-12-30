@@ -86,8 +86,11 @@ var cliTreeReadNouns = []string{
 	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
 	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
 	"limits", "uptime",
-	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
-	"calls", "listings", "earnings", "publisher",
+	// `agent trace settings` shows where agents send their traces and what is
+	// left of the month (ADR-20261228150000).
+	"settings",
+	// `market calls`, `listings`, `earnings`, `profit` and `publisher` (ADR-20261224104108).
+	"calls", "listings", "earnings", "profit", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",

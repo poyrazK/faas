@@ -109,7 +109,7 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
 	out := api.UpdateSandboxNetworkResponse{SandboxID: sb.ID, Revision: rev, Applied: applied,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: a.EgressAllow, Deny: a.EgressDeny}, Credentials: sb.Credentials}
+		Network: networkView(sb.NetworkMode, a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny), Credentials: sb.Credentials}
 	if change.ReplaceCredentials {
 		out.Credentials = a.Credentials
 	}
@@ -180,7 +180,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 	agentstore.SandboxNetworkChange, agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, NetworkMode: sb.NetworkMode, EgressAllow: slices.Clone(sb.EgressAllow),
-		EgressDeny: slices.Clone(sb.EgressDeny)}
+		EgressDeny: slices.Clone(sb.EgressDeny), EgressReportAllow: sb.EgressReportAllow, EgressReportDeny: sb.EgressReportDeny}
 	if n := body.Network; n != nil {
 		if n.Mode != "" && n.Mode != sb.NetworkMode {
 			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("network.mode cannot change on a running session; start a new one")
@@ -188,7 +188,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		if n.EgressProxy != "" {
 			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("network.egress_proxy cannot change on a running session; start a new one")
 		}
-		a.EgressAllow, a.EgressDeny = nil, nil
+		a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = nil, nil, nil, nil
 		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
@@ -248,6 +248,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		}
 	}
 	change.EgressAllow, change.EgressDeny = a.EgressAllow, a.EgressDeny
+	change.EgressReportAllow, change.EgressReportDeny = a.EgressReportAllow, a.EgressReportDeny
 	return change, a, nil
 }
 
@@ -328,6 +329,7 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 		return
 	}
 	fields := map[string]any{"sandbox_id": sb.ID, "revision": rev, "allow": len(c.EgressAllow), "deny": len(c.EgressDeny),
+		"report_allow": len(c.EgressReportAllow), "report_deny": len(c.EgressReportDeny),
 		"credentials_replaced": c.ReplaceCredentials, "by": by}
 	if c.ReplaceCredentials {
 		creds := make([]map[string]any, 0, len(c.Credentials))

@@ -134,6 +134,7 @@ const (
 	StateQueued      = "queued"
 	StateStarting    = "starting"
 	StateRunning     = "running"
+	StateVerifying   = "verifying" // its outcome checks run (ADR-20261225110748)
 	StateDelivering  = "delivering"
 	StateSucceeded   = "succeeded"
 	StateFailed      = "failed"
@@ -190,6 +191,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// LoopLimit is after how many repeats a looping run is stopped; 0 never
+	// (ADR-20261222121500 amendment 5).
+	LoopLimit int `json:",omitempty"`
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *api.AgentFanout `json:",omitempty"`
@@ -203,6 +207,9 @@ type VersionSpec struct {
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed
+	// (ADR-20261225110748). Only a deploy sets them.
+	OutcomeChecks []api.AgentOutcomeCheck `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -245,6 +252,8 @@ type Run struct {
 	// continues from the end (ADR-20261224211500).
 	ContinuedFromStep *int
 	Workspace         *Workspace
+	// Caller is the trace that started it through the API, if it had one.
+	Caller *TraceContext
 	// NoResult: it succeeded without a result.json or an output file.
 	NoResult bool
 	GitHub   *GitHubTarget
@@ -259,12 +268,15 @@ type Run struct {
 	CancelRequestedAt *time.Time
 	OutcomeCode       string
 	OutcomeMessage    string
-	ExitCode          *int
-	QueuedAt          time.Time
-	StartedAt         *time.Time
-	RunningAt         *time.Time
-	FinishedAt        *time.Time
-	UpdatedAt         time.Time
+	// CheckStatus sums up the run's required outcome checks; empty when it
+	// has none.
+	CheckStatus string
+	ExitCode    *int
+	QueuedAt    time.Time
+	StartedAt   *time.Time
+	RunningAt   *time.Time
+	FinishedAt  *time.Time
+	UpdatedAt   time.Time
 }
 
 // Terminal reports whether the run reached a state it can never leave.
@@ -326,6 +338,8 @@ type Admission struct {
 	// GitHub target and commit, if its workspace is kept
 	// (ADR-20261225190000). Without one the run starts afresh.
 	FollowUp bool
+	// Conversation marks a conversation's turn.
+	Conversation bool
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// AIBudgetMillicents caps the run's model spend in place of its
@@ -347,6 +361,8 @@ type Admission struct {
 	// MissionTask links a run to the mission task claim it works on
 	// (ADR-20261225073835 §5).
 	MissionTask *MissionTaskLink
+	// Caller is the trace context the request that starts the run carried.
+	Caller *TraceContext
 	// Failure links a run to the failure group it explains
 	// (ADR-20261224201600).
 	Failure *FailureLink
@@ -361,6 +377,9 @@ type Admission struct {
 	paidConversation string
 	conversationPaid bool
 }
+
+// TraceContext is a W3C trace context's IDs, in lowercase hex.
+type TraceContext struct{ TraceID, SpanID string }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
 // it finishes. IssuedAt is the issue time of the callback URL the call
@@ -390,8 +409,11 @@ type RunFilter struct {
 	Agent            string
 	State            string
 	TenantID         string
-	Before           *Run
-	Limit            int
+	// ScoreBelow keeps runs with a score under it, of ScoreName when set.
+	ScoreBelow *float64
+	ScoreName  string
+	Before     *Run
+	Limit      int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -554,6 +576,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var checks []byte
+	if len(spec.OutcomeChecks) > 0 {
+		if checks, err = json.Marshal(spec.OutcomeChecks); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode outcome checks: %w", err)
+		}
+	}
 	fanout, err := encodeFanout(spec.Fanout)
 	if err != nil {
 		return Agent{}, Version{}, err
@@ -587,8 +615,8 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		Checkpoints: spec.Checkpoints, Memory: memory,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout,
+		Checkpoints: spec.Checkpoints, Memory: memory, LoopLimit: optInt(spec.LoopLimit),
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout, OutcomeChecks: checks,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -882,7 +910,11 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 
 // insertLinkedRun inserts a run with its links.
 func (s *Store) insertLinkedRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
-	id, err := s.insertRun(ctx, tx, a, agentID, version, offer)
+	skip, err := s.checkSkip(ctx, tx, a, agentID, version, offer)
+	if err != nil {
+		return "", err
+	}
+	id, err := s.insertRun(ctx, tx, a, agentID, version, offer, skip)
 	if err != nil {
 		return "", err
 	}
@@ -987,7 +1019,7 @@ func (s *Store) resolveInstallation(ctx context.Context, tx pgx.Tx, accountID st
 	return installation, nil
 }
 
-func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
+func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer, checkSkip string) (string, error) {
 	inputs := a.Inputs
 	if len(inputs) == 0 {
 		inputs = json.RawMessage(`{}`)
@@ -1001,7 +1033,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
-		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed, OutcomeChecksSkip: optText(checkSkip),
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -1025,6 +1057,11 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	id, err := s.q.InsertAgentRun(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
+	}
+	if c := a.Caller; c != nil {
+		if err := s.q.InsertAgentRunCaller(ctx, tx, sqlc.InsertAgentRunCallerParams{RunID: id, AccountID: a.AccountID, TraceID: c.TraceID, SpanID: c.SpanID}); err != nil {
+			return "", fmt.Errorf("link agent run to its caller: %w", err)
+		}
 	}
 	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
 		return "", fmt.Errorf("announce queued run: %w", err)
@@ -1134,6 +1171,9 @@ func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run,
 	}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Run{}, nil
+	}
+	if f.ScoreBelow != nil {
+		params.ScoreBelow, params.ScoreName = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}, optText(f.ScoreName)
 	}
 	if f.Before != nil {
 		params.BeforeQueuedAt = pgtype.Timestamptz{Time: f.Before.QueuedAt, Valid: true}
@@ -1260,6 +1300,12 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	var checks []api.AgentOutcomeCheck
+	if len(row.OutcomeChecks) > 0 {
+		if err := json.Unmarshal(row.OutcomeChecks, &checks); err != nil {
+			return Version{}, fmt.Errorf("decode outcome checks: %w", err)
+		}
+	}
 	fanout, err := decodeFanout(row.Fanout)
 	if err != nil {
 		return Version{}, err
@@ -1278,7 +1324,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout, OutcomeChecks: checks,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1305,7 +1351,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		ID: row.ID, AgentID: row.AgentID, AgentName: row.AgentName, AgentVersion: int(row.AgentVersion), TenantID: row.TenantID,
 		Trigger: row.Trigger, DedupeKey: row.DedupeKey.String, Inputs: row.Inputs, State: row.State,
 		RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt),
-		OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
+		OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String, CheckStatus: row.OutcomeCheckStatus,
 		QueuedAt: row.QueuedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		CancelRequestedAt: optTime(row.CancelRequestedAt), StartedAt: optTime(row.StartedAt),
 		RunningAt: optTime(row.RunningAt), FinishedAt: optTime(row.FinishedAt),
@@ -1327,6 +1373,9 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 	if row.ExitCode.Valid {
 		exit := int(row.ExitCode.Int32)
 		run.ExitCode = &exit
+	}
+	if row.CallerTraceID != "" {
+		run.Caller = &TraceContext{TraceID: row.CallerTraceID, SpanID: row.CallerSpanID}
 	}
 	return run
 }

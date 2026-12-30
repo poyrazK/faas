@@ -129,6 +129,49 @@ func TestNewAppsStartWithIssueCapture(t *testing.T) {
 	}
 }
 
+// The issue list suggests capture only to an owner who never chose and has an
+// open HTTP 5xx issue.
+func TestIssueListSuggestsCapture(t *testing.T) {
+	e := setupPGHandler(t, api.PlanHobby)
+	app := seedPGApp(t, e, "capture-suggest")
+	open5xx := api.Issue{State: "open", Title: "HTTP 500 on GET /orders"}
+	auto, off := api.IssueCaptureAuto, api.IssueCaptureOff
+	releaseIssueAutoCapture(t, e.s, true)
+	for name, tc := range map[string]struct {
+		setting string
+		issues  []api.Issue
+		want    bool
+	}{
+		"never chose": {"", []api.Issue{open5xx}, true},
+		"auto":        {auto, []api.Issue{open5xx}, false},
+		"off":         {off, []api.Issue{open5xx}, false},
+		"no issues":   {"", nil, false},
+		"resolved":    {"", []api.Issue{{State: "resolved", Title: open5xx.Title}}, false},
+		"exception":   {"", []api.Issue{{State: "open", Title: "TypeError: boom"}}, false},
+	} {
+		app.Manifest.IssueCapture = tc.setting
+		if got := e.s.issueAutomaticCapture(app, e.acct, tc.issues); got == nil || got.Setting != tc.setting || got.Suggested != tc.want {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	list := func() api.ListIssuesResponse {
+		t.Helper()
+		r := e.do(t, http.MethodGet, "/v1/apps/"+app.Slug+"/issues", nil, nil)
+		var out api.ListIssuesResponse
+		if err := json.Unmarshal(r.Body.Bytes(), &out); r.Code != http.StatusOK || err != nil {
+			t.Fatalf("list: %d %s", r.Code, r.Body)
+		}
+		return out
+	}
+	if got := list().AutomaticCapture; got == nil || got.Setting != "" || got.Suggested {
+		t.Fatalf("released: %+v", got)
+	}
+	releaseIssueAutoCapture(t, e.s, false)
+	if got := list().AutomaticCapture; got != nil {
+		t.Fatalf("not released: %+v", got)
+	}
+}
+
 // A route app carries its source app's choice: splitting a route off an app
 // that never opted in must not start sending its errors.
 func TestRouteSplitKeepsIssueCaptureChoice(t *testing.T) {

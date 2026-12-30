@@ -47,6 +47,9 @@ type MarketStore interface {
 
 type marketHost struct {
 	store MarketStore
+	// suffix is the apps domain with its leading dot. The handler's own
+	// appsSuffix is a filter that production leaves unset.
+	suffix string
 	// paid holds the routes that answer only marketplace calls, by app.
 	paid atomic.Pointer[map[string][]marketstore.PaidRoute]
 	// open is false until a service is listed on the host. Until then the
@@ -54,10 +57,10 @@ type marketHost struct {
 	open atomic.Bool
 }
 
-// WithMarket serves the market host. WatchMarket keeps its paid routes
-// current.
-func (h *Handler) WithMarket(store MarketStore) *Handler {
-	h.market = &marketHost{store: store}
+// WithMarket serves the market host under the apps domain appsSuffix, which
+// starts with a dot. WatchMarket keeps its paid routes current.
+func (h *Handler) WithMarket(store MarketStore, appsSuffix string) *Handler {
+	h.market = &marketHost{store: store, suffix: strings.ToLower(appsSuffix)}
 	return h
 }
 
@@ -128,7 +131,7 @@ func edgeRouteSourceID(r *http.Request) string {
 // serveMarket answers a request to the market host and reports whether it
 // did.
 func (h *Handler) serveMarket(w http.ResponseWriter, r *http.Request) bool {
-	if h.market == nil || h.appsSuffix == "" || hostname(r.Host) != api.MarketHostLabel+h.appsSuffix || !h.market.open.Load() {
+	if h.market == nil || h.market.suffix == "" || hostname(r.Host) != api.MarketHostLabel+h.market.suffix || !h.market.open.Load() {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -151,12 +154,12 @@ func (h *Handler) serveMarket(w http.ResponseWriter, r *http.Request) bool {
 	// serveRequest, not ServeHTTP: a paid call is no browser tab, and old tab
 	// protection could ask the publisher's app several times for one call.
 	if call.mcp == nil {
-		h.serveRequest(call, call.request(r, h.appsSuffix))
+		h.serveRequest(call, call.request(r, h.market.suffix))
 		call.returned = true
 		return true
 	}
 	answer := &marketMCPWriter{call: call}
-	h.serveRequest(answer, call.request(r, h.appsSuffix))
+	h.serveRequest(answer, call.request(r, h.market.suffix))
 	call.returned = true
 	answer.end()
 	return true

@@ -32,6 +32,10 @@ func (f *fakeStore) RunTotals(context.Context, string, string) (agentstore.RunTo
 	return f.totals, f.err
 }
 
+func (f *fakeStore) RunOutcomeChecks(context.Context, string, string) ([]api.AgentRunOutcomeCheck, error) {
+	return f.checks, f.err
+}
+
 func (f *fakeStore) RunSteps(context.Context, string, string) (agentstore.RunSteps, error) {
 	return f.steps, f.err
 }
@@ -159,6 +163,18 @@ func TestCreateAgentRecordContentIsOptIn(t *testing.T) {
 		rec := serve(newHandler(store).CreateAgent, api.PlanPro, http.MethodPost, "/v1/agents", body, nil)
 		if rec.Code != http.StatusCreated || store.spec.RecordContent != want || strings.Contains(rec.Body.String(), `"record_content":true`) != want {
 			t.Errorf("%s: %d, stored %v, %s", body, rec.Code, store.spec.RecordContent, rec.Body)
+		}
+	}
+}
+
+// adr: 20261222121500 amendment 5 — a version stops a looping run only when it
+// says so, and at no fewer repeats than make a loop.
+func TestCreateAgentLoopLimit(t *testing.T) {
+	for limit, status := range map[int]int{0: 201, 5: 201, 100: 201, 4: 400, 101: 400, -1: 400} {
+		store := &fakeStore{}
+		body := fmt.Sprintf(`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","loop_limit":%d}`, limit)
+		if rec := serve(newHandler(store).CreateAgent, api.PlanPro, http.MethodPost, "/v1/agents", body, nil); rec.Code != status || store.spec.LoopLimit != limit && status == 201 {
+			t.Errorf("%d: %d, stored %d: %s", limit, rec.Code, store.spec.LoopLimit, rec.Body)
 		}
 	}
 }

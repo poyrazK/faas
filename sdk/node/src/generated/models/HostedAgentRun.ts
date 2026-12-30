@@ -5,6 +5,7 @@
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
 import type { HostedAgentRunCheckpoints } from './HostedAgentRunCheckpoints.js';
 import type { HostedAgentRunFanout } from './HostedAgentRunFanout.js';
+import type { HostedAgentRunOutcomeCheck } from './HostedAgentRunOutcomeCheck.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
 import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
@@ -32,7 +33,10 @@ export type HostedAgentRun = {
    * The agent context whose drives the run's VM gets, as name or name@version.
    */
   context?: string;
-  state: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory';
+  /**
+   * `verifying`: the agent finished, and Gregale waits for its outcome checks.
+   */
+  state: 'queued' | 'starting' | 'running' | 'verifying' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory';
   ram_mb?: number;
   timeout_sec: number;
   attempt: number;
@@ -48,10 +52,25 @@ export type HostedAgentRun = {
   no_result?: boolean;
   usage?: HostedAgentRunUsage;
   /**
+   * The W3C trace context (`traceparent`) of the request that started the run, when it carried one.
+   */
+  caller?: {
+    trace_id: string;
+    span_id: string;
+  };
+  /**
    * The finished run this run continues.
    */
   continued_from?: string;
   workspace?: HostedAgentRunWorkspace;
+  /**
+   * What the run's required outcome checks say together. Absent when its agent version declares none, so its success says only that the agent finished.
+   */
+  outcome_check_status?: 'pending' | 'passed' | 'failed' | 'unavailable' | 'skipped' | 'cancelled';
+  /**
+   * The run's outcome checks. Only reading one run returns them.
+   */
+  outcome_checks?: Array<HostedAgentRunOutcomeCheck>;
   fanout?: HostedAgentRunFanout;
   /**
    * Set on a run that another run started as part of its fan-out.
