@@ -96,3 +96,22 @@ one that approved it. Since amendment 1 only a person's sign-in approves, and
 `gregale deploy` approves and applies with the same person's cli-login key; the
 person is the gate. Refusing that pair would block the CLI without stopping CI,
 which can no longer approve.
+
+## Amendment 3 (2026-12-29): CI jobs ask for a review too
+
+A CI key cannot approve a promotion into a protected environment (amendment 1)
+and the CLI offered no way to ask, so CI could not promote to production.
+
+- `gregale --wait-for-approval environment promote` requests this ADR's review
+  when its own approval is refused with 403, prints the link on stderr, polls
+  the exchange every five seconds and promotes with the approval it gets.
+  Without the flag the refusal names the command.
+- The request takes `expires_in_seconds`, from one minute to 24 hours
+  (`api.PromotionReviewTTLMin`, `Max`). It stays five minutes when omitted, as
+  the MCP bridge sends it; the CLI asks for one hour (`--approval-timeout`).
+  A longer link gives no new power: it opens only for a signed-in account that
+  may approve, the plan is rebuilt at review, exchange and promotion, and the
+  link alone cannot exchange the approval.
+- An app's own release approval policy still applies: a policy that forbids
+  approving your own release, or needs two approvals, is not met by this
+  review in a personal account.
