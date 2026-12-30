@@ -31,6 +31,9 @@ type aiPreviewFixture struct {
 	app      state.App
 	offer    state.OutboundIntegrationOffer
 	upstream *httptest.Server
+	// providerAddress and hostPID belong to startGatewayHost.
+	providerAddress string
+	hostPID         int
 }
 
 func newAIPreviewFixture(t *testing.T, provider http.HandlerFunc, policy state.OutboundAIPolicy) *aiPreviewFixture {
