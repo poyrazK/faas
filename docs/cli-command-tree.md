@@ -267,6 +267,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions read` | `gregale agent mission read` |
 | `gregale agents missions revoke` | `gregale agent mission revoke` |
 | `gregale agents missions start` | `gregale agent mission start` |
+| `gregale agents missions task accept` | `gregale agent mission task accept` |
 | `gregale agents missions task answer` | `gregale agent mission task answer` |
 | `gregale agents missions task attach` | `gregale agent mission task attach` |
 | `gregale agents missions task block` | `gregale agent mission task block` |
@@ -336,6 +337,8 @@ touch them. The tables below map each earlier name.
 | `gregale agents score list` | `gregale agent score list` |
 | `gregale agents score set` | `gregale agent score set` |
 | `gregale agents stats` | `gregale agent stats` |
+| `gregale agents team list` | `gregale agent team list` |
+| `gregale agents team run` | `gregale agent team run` |
 | `gregale agents telemetry create` | `gregale agent telemetry create` |
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
 | `gregale agents telemetry list` | `gregale agent telemetry list` |

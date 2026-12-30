@@ -7237,6 +7237,7 @@
   {
     "table": "deployments",
     "columns": [
+      "agent_teams",
       "agents",
       "api_hosting_receipt",
       "app_id",
@@ -32578,6 +32579,8 @@
   {
     "table": "agent_mission_tasks",
     "columns": [
+      "added_by_task",
+      "approve",
       "assignee_id",
       "attempts",
       "brief",
@@ -32590,12 +32593,17 @@
       "finished_at",
       "labels",
       "lease_until",
+      "max_rounds",
       "mission_id",
       "needs",
+      "needs_plans",
       "number",
       "output_files",
+      "plan",
       "result",
       "result_schema",
+      "reviews",
+      "round",
       "state",
       "title",
       "updated_at"
@@ -32667,6 +32675,8 @@
     "columns": [
       "account_id",
       "agent",
+      "agent_version",
+      "assigned_only",
       "created_at",
       "labels",
       "max_runs",
@@ -32674,6 +32684,53 @@
       "next_attempt_at",
       "participant_id",
       "stopped_reason"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_team_versions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "definition",
+      "digest",
+      "name",
+      "version"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_mission_teams",
+    "columns": [
+      "account_id",
+      "app",
+      "app_id",
+      "created_at",
+      "idempotency_key",
+      "inputs",
+      "mission_id",
+      "name",
+      "result_task",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_team_notices",
+    "columns": [
+      "attempts",
+      "available_at",
+      "channels_notified_at",
+      "created_at",
+      "finished_at",
+      "last_error",
+      "lease_until",
+      "mission_id",
+      "number",
+      "reason",
+      "review_url",
+      "seq",
+      "state"
     ],
     "kind": "operational"
   }

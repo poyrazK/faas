@@ -134,6 +134,9 @@ const (
 	// AgentMissionModelStop lets the AI gateway refuse model calls of a
 	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
 	AgentMissionModelStop = "agent_mission_model_stop"
+	// AgentTeams lets a gregale.yaml declare agent teams and start them
+	// (ADR-20261229103500).
+	AgentTeams = "agent_teams"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -822,6 +825,16 @@ var catalog = []Spec{
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"outboundd"},
 		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentTeams,
+		Label:       "Agent teams",
+		Description: "Let a gregale.yaml declare teams of hosted agents (teams), released and rolled back with the app, and start one with gregale agent team run. Starting a team creates a mission with its workers and tasks; planner tasks add tasks, and a check sends rejected work back for a limited number of rounds before it asks a person. Needs the agents-as-code capability, agent_missions, agent_mission_tasks and agent_mission_workers too. Off, the teams key is refused as unknown and no team starts; missions already started go on.",
+		ADR:         "ADR-20261229103500",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
 	},

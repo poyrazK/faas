@@ -93,14 +93,18 @@ func (s *server) loadAndResolveProjectManifest(
 			return resolvedProjectManifest{}, p
 		}
 	}
-	_, sharedProject := projectaccess.From(ctx)
-	_, sharedApp := appaccess.FromContext(ctx)
+	project, sharedProject := projectaccess.From(ctx)
+	app, sharedApp := appaccess.FromContext(ctx)
+	orgID := project.Org.ID
+	if orgID == "" {
+		orgID = app.App.OrgID
+	}
 	if len(manifest.Databases) > 0 && (sharedProject || sharedApp) {
 		if p := postgresaccess.AuthorizeManifestBindings(ctx, loadOrgAuditFrom(s.audit)); p != nil {
 			return resolvedProjectManifest{}, p
 		}
 	}
-	if prob := validateManifestAgainstPlan(manifest, acct.Plan, s.manifestAgents(acct)); prob != nil {
+	if prob := validateManifestAgainstPlan(manifest, acct.Plan, s.manifestAgents(acct, orgID)); prob != nil {
 		return resolvedProjectManifest{}, prob
 	}
 	if err := manifest.ValidateForPlan(acct.Plan); err != nil {
