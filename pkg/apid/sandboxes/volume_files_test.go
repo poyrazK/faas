@@ -44,6 +44,7 @@ const (
 type volumeFileStore struct {
 	*fakeStore
 	vol     agentstore.SandboxNamedVolume
+	mu      sync.Mutex // guards uploads: requests run at once
 	uploads map[string]agentstore.SandboxVolumeUpload
 	// begin and receive fail their call.
 	begin, receive error
@@ -96,6 +97,8 @@ func (s *volumeFileStore) StoredSandboxNamedVolumeVersion(_ context.Context, vol
 }
 
 func (s *volumeFileStore) BeginSandboxVolumeUpload(_ context.Context, _, _, path string, mode uint32) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.begin != nil {
 		return agentstore.SandboxVolumeUpload{}, s.begin
 	}
@@ -105,6 +108,8 @@ func (s *volumeFileStore) BeginSandboxVolumeUpload(_ context.Context, _, _, path
 }
 
 func (s *volumeFileStore) ReceiveSandboxVolumeUpload(_ context.Context, _, _, id string, size int64, sum string) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.receive != nil && !s.late {
 		return agentstore.SandboxVolumeUpload{}, s.receive
 	}
@@ -115,15 +120,21 @@ func (s *volumeFileStore) ReceiveSandboxVolumeUpload(_ context.Context, _, _, id
 }
 
 func (s *volumeFileStore) AbandonSandboxVolumeUpload(_ context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.uploads[id].State != "pending", nil
 }
 
 func (s *volumeFileStore) DropSandboxVolumeUpload(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.uploads, id)
 	return nil
 }
 
 func (s *volumeFileStore) SandboxVolumeUpload(_ context.Context, _, _, id string) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	u, ok := s.uploads[id]
 	if !ok {
 		return u, agentstore.ErrVolumeUploadNotFound
@@ -132,6 +143,8 @@ func (s *volumeFileStore) SandboxVolumeUpload(_ context.Context, _, _, id string
 }
 
 func (s *volumeFileStore) EditSandboxVolumeFiles(_ context.Context, _, _ string, e agentstore.SandboxVolumeEdit) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.begin != nil {
 		return agentstore.SandboxVolumeUpload{}, s.begin
 	}
