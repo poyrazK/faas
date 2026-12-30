@@ -28,6 +28,7 @@ func TestParseRuleConditions(t *testing.T) {
 		"cursor always":    {header: "alwaysApply: true", always: true},
 		"words":            {header: "words: [Migration, schema change, c]", words: "migration,schema change"},
 		"exclusions":       {header: "paths: ['!vendor/**']"},
+		"list not YAML":    {header: "paths:\n  - **/*.ts\n  - \"web/**\"\ndescription: T", paths: "**/*.ts web/**", desc: "T"},
 		"nothing":          {header: "title: x"},
 		"words not a list": {header: "words: 3"},
 	} {
@@ -71,6 +72,13 @@ func TestRulesMatchTheConversation(t *testing.T) {
 		"path from the root, with a line":   {FormatOpenAI, chat("see (web/app/page.tsx:12)."), "rules/ui.md"},
 		"absolute path":                     {FormatAnthropic, chat("/home/me/repo/migrations/001.up"), "rules/sql.md"},
 		"diff header":                       {FormatOpenAI, chat(`+++ b/web/a/b/c.tsx\n@@ -1 +1 @@`), "rules/ui.md"},
+		"a word is no directory":            {FormatOpenAI, chat("add migrations for login"), ""},
+		"mention":                           {FormatOpenAI, chat("@web/app/page.tsx"), "rules/ui.md"},
+		"line anchor":                       {FormatOpenAI, chat("web/app/page.tsx#L10-L20"), "rules/ui.md"},
+		"route group":                       {FormatOpenAI, chat("web/(auth)/page.tsx"), "rules/ui.md"},
+		"markdown link":                     {FormatOpenAI, chat("[the page](web/app/page.tsx)"), "rules/ui.md"},
+		"in brackets":                       {FormatOpenAI, chat("[web/app/[id]/page.tsx]"), "rules/ui.md"},
+		"argument names":                    {FormatOpenAI, `{"messages":[{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"a.sql\":1}"}}]}]}`, ""},
 		"directory":                         {FormatOpenAI, chat("look at ./migrations/ please"), "rules/sql.md"},
 		"file without extension":            {FormatOpenAI, chat("fix the Makefile."), "rules/make.md"},
 		"URL":                               {FormatOpenAI, chat("https://x.com/migrations/1"), ""},
@@ -114,8 +122,8 @@ func TestRenderRules(t *testing.T) {
 	}
 	half := strings.Repeat("y", api.AgentContextRulesInjectMaxBytes/2)
 	r = Render(nil, []Rule{{PinnedFile: ruleFile("rules/a.md", half)}, {PinnedFile: ruleFile("rules/b.md", half)}, {PinnedFile: ruleFile("rules/c.md", "c")}})
-	text, files := r.RulesBlock(map[string]bool{"rules/a.md": true, "rules/b.md": true, "rules/c.md": true})
-	if len(files) != 2 || files[1].Path != "rules/c.md" || len(text) > api.AgentContextRulesInjectMaxBytes {
+	text, files := r.RulesBlock(Chosen{"rules/a.md": 1, "rules/b.md": 0, "rules/c.md": 2})
+	if len(files) != 2 || files[0].Path != "rules/b.md" || files[1].Path != "rules/c.md" || len(text) > api.AgentContextRulesInjectMaxBytes {
 		t.Fatalf("%d bytes of %d files", len(text), len(files))
 	}
 }
@@ -157,7 +165,7 @@ func TestReplaceVersion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			body := []byte(`{"messages":[{"role":"user","content":"write sql"}]}`)
 			var err error
-			if text, _ := tc.base.RulesBlock(map[string]bool{tc.sent: true}); text != "" {
+			if text, _ := tc.base.RulesBlock(Chosen{tc.sent: 0}); text != "" {
 				if body, err = Inject(FormatAnthropic, body, text); err != nil {
 					t.Fatal(err)
 				}
@@ -184,8 +192,40 @@ func TestReplaceVersion(t *testing.T) {
 			}
 		})
 	}
+	// A capture is redacted: the rule was sent, but its text cannot be replaced.
+	base := version("first", "rules/s.md", sql)
+	text, _ := base.RulesBlock(Chosen{"rules/s.md": 0})
+	body, _ := Inject(FormatAnthropic, []byte(`{"messages":[{"role":"user","content":"sql"}]}`), strings.ReplaceAll(text, "upper", "[REDACTED:email]"))
+	body, _ = Inject(FormatAnthropic, body, base.Stable)
+	if _, err := ReplaceVersion(FormatAnthropic, body, base, base); !errors.Is(err, ErrInjectedBlockNotFound) {
+		t.Fatalf("redacted rule: err = %v", err)
+	}
 	if _, err := ReplaceVersion(FormatAnthropic, []byte(`{"messages":[]}`), version("first"), version("second")); !errors.Is(err, ErrInjectedBlockNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A rule that joined stays where it is, however long the user's text gets and
+// whichever rules join later.
+func TestRulesStay(t *testing.T) {
+	r := Render(nil, ParseRules([]PinnedFile{
+		ruleFile("rules/a.md", "---\npaths: ['*.go']\n---\n"+strings.Repeat("a", 30<<10)),
+		ruleFile("rules/m.md", "---\nwords: [mango]\n---\n"+strings.Repeat("m", 30<<10)),
+		ruleFile("rules/z.md", "---\npaths: ['*.sql']\n---\n"+strings.Repeat("z", 30<<10)),
+	}))
+	var log strings.Builder
+	for i := range 2 * api.AgentContextRulePathsMax {
+		log.WriteString("w" + strings.Repeat("x", i%300) + string(rune('a'+i%26)) + "/f.log ")
+	}
+	c := Conversation{Said: []Said{{Text: "a mango", User: true}, {Text: "db/x.sql"}}}
+	before, _ := r.RulesBlock(r.Match(c))
+	c.Said = append(c.Said, Said{Text: log.String(), User: true}, Said{Text: "main.go"})
+	after, files := r.RulesBlock(r.Match(c))
+	if after != before || len(files) != 2 || files[0].Path != "rules/m.md" || files[1].Path != "rules/z.md" {
+		t.Fatalf("rules after = %d files", len(files))
+	}
+	if _, ok := r.Match(Conversation{Said: []Said{{Text: log.String(), User: true}, {Text: "db/x.sql"}}})["rules/z.md"]; !ok {
+		t.Fatal("a pasted log hid the file of a tool call")
 	}
 }
 
@@ -203,7 +243,7 @@ func BenchmarkMatchRules(b *testing.B) {
 			for i := range api.AgentContextRulePathsMax {
 				text.WriteString("pkg/some/dir/" + strings.Repeat("f", i%200+1) + string(rune('a'+i%26)) + ".go ")
 			}
-			c := Conversation{User: text.String()}
+			c := Conversation{Said: []Said{{Text: text.String(), User: true}}}
 			b.ResetTimer()
 			for b.Loop() {
 				r.Match(c)

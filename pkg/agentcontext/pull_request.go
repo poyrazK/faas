@@ -46,6 +46,9 @@ func SourceChanges(tree Tree, base, draft map[string][]byte) ([]SourceChange, er
 	for _, f := range tree.Bundle.Files {
 		head[f.Path] = f.Data
 	}
+	if tree.Kind == TreeImport {
+		base, draft = movedRules(head, base), movedRules(head, draft)
+	}
 	changes := map[string]SourceChange{}
 	for _, p := range editedPaths(base, draft) {
 		was, had := base[p]
@@ -99,6 +102,22 @@ func SourceChanges(tree Tree, base, draft map[string][]byte) ([]SourceChange, er
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
+}
+
+// movedRules gives rules an earlier import put in knowledge/rules/ the path
+// they have in head now (amendment 16).
+func movedRules(head, files map[string][]byte) map[string][]byte {
+	out := make(map[string][]byte, len(files))
+	for p, data := range files {
+		if name, ok := strings.CutPrefix(p, "knowledge/rules/"); ok {
+			_, stays := head[p]
+			if _, moved := head[RulesDir+name]; moved && !stays {
+				p = RulesDir + name
+			}
+		}
+		out[p] = data
+	}
+	return out
 }
 
 func stale(p string) error {

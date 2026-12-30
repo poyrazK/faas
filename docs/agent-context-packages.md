@@ -58,7 +58,8 @@ Never drop a column in the release that stops using it.
 Gregale adds the rule to a call when one of these is true:
 
 - the user's text or a tool call of the model names a file that matches
-  `paths`. Cursor's `globs` and Copilot's `applyTo` work too.
+  `paths`. Cursor's `globs` and Copilot's `applyTo` work too. For a directory,
+  write it with a slash: `docs/`, not `docs`.
 - the user's text has one of the `words`, whole and in any case.
 - the package has [search by meaning](#6-search-by-meaning), and the rule is one
   of the texts closest to the first user message. Give the rule a
@@ -258,7 +259,8 @@ gregale agent package semantic status shop
 
 - It uses your own OpenAI or Gemini [AI integration](ai-gateway.md). The
   package's files and your agents' searches are sent to that provider. If the
-  package has `rules/`, so is the start of each run's first message. The
+  package has `rules/`, so is the start of each run's first message, without
+  emails, card numbers and secrets. The
   calls count in the integration's spending and limits.
 - Nothing changes in your agent. Its searches return keyword matches and
   matches by meaning together, best first. At most 10 come from meaning alone.

@@ -234,6 +234,7 @@ type rulePinner struct {
 	fakePinner
 	rules    []agentcontext.PinnedFile
 	near     []string
+	err      error
 	searches []string
 }
 
@@ -243,6 +244,9 @@ func (f *rulePinner) RuleFiles(context.Context, string, api.AgentContextResoluti
 
 func (f *rulePinner) NearestChunks(_ context.Context, _ string, _ api.AgentContextResolution, query string) (agentcontextstore.Semantic, error) {
 	f.searches = append(f.searches, query)
+	if f.err != nil {
+		return agentcontextstore.Semantic{}, f.err
+	}
 	if f.near == nil {
 		return agentcontextstore.Semantic{}, agentcontextstore.ErrNotFound
 	}
@@ -304,12 +308,35 @@ func TestAIGatewayAddsMatchingRules(t *testing.T) {
 		t.Fatalf("searches = %q; a run's turns ask once", pinner.searches)
 	}
 	last := recorder.events[len(recorder.events)-1]
-	if len(last.Rules) != 2 || last.Rules[0].Path != "rules/sql.md" {
+	if len(last.Rules) != 2 || last.Rules[0].Path != "rules/tone.md" {
 		t.Fatalf("recorded rules = %+v", last.Rules)
 	}
 	turn := recorder.turns[len(recorder.turns)-1]
 	if turn.Segments[0].Kind != api.AgentContextSegmentInjected || turn.Segments[1].Kind != api.AgentContextSegmentInjected {
 		t.Fatalf("segments = %+v", turn.Segments)
+	}
+
+	// A refresh that fails keeps the rule, and is not made again at once.
+	expire := func() {
+		for key, e := range g.handler.nearestRules.entries {
+			e.expires = time.Time{}
+			g.handler.nearestRules.entries[key] = e
+		}
+	}
+	expire()
+	pinner.err = context.DeadlineExceeded
+	for range 2 {
+		if got := send(task); len(got) != 3 || !strings.Contains(got[1], "BE KIND") {
+			t.Fatalf("after a failed lookup = %q", got)
+		}
+	}
+	if len(pinner.searches) != 2 {
+		t.Fatalf("searches = %q", pinner.searches)
+	}
+	pinner.err = nil
+	send(`{"role":"user","content":"Mail ann@example.com about it"}`)
+	if got := pinner.searches[2]; strings.Contains(got, "ann@example.com") || !strings.Contains(got, "about it") {
+		t.Fatalf("the lookup got %q", got)
 	}
 
 	pinner.near = nil // Search by meaning is off.

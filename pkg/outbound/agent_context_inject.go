@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound/airedact"
 	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
 
@@ -167,7 +168,7 @@ type nearestEntry struct {
 // conversation names and, for a package with search by meaning, those
 // nearest to the task. Meaning never fails a call; without a vector the
 // others decide.
-func (h *Handler) rulesFor(ctx context.Context, accountID string, rendered renderedContext, format agentcontext.Format, body []byte) map[string]bool {
+func (h *Handler) rulesFor(ctx context.Context, integration Integration, rendered renderedContext, format agentcontext.Format, body []byte) agentcontext.Chosen {
 	if len(rendered.text.Rules) == 0 {
 		return nil
 	}
@@ -175,7 +176,7 @@ func (h *Handler) rulesFor(ctx context.Context, accountID string, rendered rende
 	chosen := rendered.text.Match(conversation)
 	described := map[string]bool{}
 	for _, r := range rendered.text.Rules {
-		if r.Description != "" && !chosen[r.Path] {
+		if _, ok := chosen[r.Path]; r.Description != "" && !ok {
 			described[r.Path] = true
 		}
 	}
@@ -183,31 +184,57 @@ func (h *Handler) rulesFor(ctx context.Context, accountID string, rendered rende
 	if !ok || len(described) == 0 || conversation.Task == "" {
 		return chosen
 	}
-	task := truncateUTF8(conversation.Task, api.AgentContextRuleTaskMaxBytes)
+	// The lookup stores the text and sends it to another integration, before
+	// this one's content policy has seen it: nothing sensitive may leave.
+	scan := newContentScan(integration.AIContentPolicy)
+	if scan.text(conversation.Task); scan.blocked != "" {
+		return chosen
+	}
+	accountID := integration.AccountID
+	redacted, _ := airedact.Redact([]byte(truncateUTF8(conversation.Task, 8*api.AgentContextRuleTaskMaxBytes)), airedact.Kinds...)
+	task := truncateUTF8(string(redacted), api.AgentContextRuleTaskMaxBytes)
 	key := fmt.Sprintf("%s\x00%s\x00%x", accountID, rendered.res.ID, sha256.Sum256([]byte(task)))
-	for _, p := range h.nearestRules.get(key, func() ([]string, time.Duration) {
-		found, err := store.NearestChunks(ctx, accountID, rendered.res, task)
-		if err != nil && !errors.Is(err, agentcontextstore.ErrNotFound) && h.Log != nil {
-			h.Log.Warn("agent context rules by meaning", "account_id", accountID, "context", rendered.res.Root.Name, "error", err)
+	for _, p := range h.nearestRules.get(key, func() ([]string, time.Duration, bool) {
+		lookup, cancel := context.WithTimeout(ctx, agentContextNearestTimeout)
+		defer cancel()
+		found, err := store.NearestChunks(lookup, accountID, rendered.res, task)
+		if errors.Is(err, agentcontextstore.ErrNotFound) {
+			return nil, api.AgentContextRuleNearestRetrySeconds * time.Second, true // Search by meaning is off.
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, 0, false
+			}
+			if h.Log != nil {
+				h.Log.Warn("agent context rules by meaning", "account_id", accountID, "context", rendered.res.Root.Name, "error", err)
+			}
+		}
+		if err != nil || !found.Ran {
+			return nil, api.AgentContextRuleNearestRetrySeconds * time.Second, false
 		}
 		var paths []string
 		for _, hit := range found.Hits[:min(len(found.Hits), api.AgentContextRuleNearestMax)] {
 			paths = append(paths, hit.Path)
 		}
-		if err != nil || !found.Ran || found.Indexing {
-			return paths, api.AgentContextRuleNearestRetrySeconds * time.Second
+		if found.Indexing {
+			return paths, api.AgentContextRuleNearestRetrySeconds * time.Second, true
 		}
-		return paths, api.AgentContextRuleNearestCacheSeconds * time.Second
+		return paths, api.AgentContextRuleNearestCacheSeconds * time.Second, true
 	}) {
 		if described[p] {
-			chosen[p] = true
+			chosen[p] = 0 // The task is the start of the conversation.
 		}
 	}
 	return chosen
 }
 
-// get returns the entry of key, or finds and keeps it.
-func (n *nearestRules) get(key string, find func() ([]string, time.Duration)) []string {
+// agentContextNearestTimeout bounds a lookup by meaning, which waits for the
+// task's vector.
+const agentContextNearestTimeout = (api.AgentContextEmbedQueryWaitMS + 500) * time.Millisecond
+
+// get returns the entry of key, or finds and keeps it. A find that did not
+// work leaves the paths found before, so a rule does not leave a run.
+func (n *nearestRules) get(key string, find func() (paths []string, keep time.Duration, ok bool)) []string {
 	now := time.Now()
 	n.mu.Lock()
 	e, ok := n.entries[key]
@@ -215,7 +242,13 @@ func (n *nearestRules) get(key string, find func() ([]string, time.Duration)) []
 	if ok && now.Before(e.expires) {
 		return e.paths
 	}
-	paths, keep := find()
+	paths, keep, ok := find()
+	if !ok {
+		paths = e.paths
+	}
+	if keep == 0 {
+		return paths
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.entries == nil || len(n.entries) >= api.AgentContextInjectCacheEntries {
@@ -298,7 +331,7 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	}
 	// The rules that matched come after the block every call gets, so that one
 	// stays a cached prefix when a rule is added.
-	rulesText, rules := rendered.text.RulesBlock(h.rulesFor(r.Context(), integration.AccountID, rendered, format, ai.body))
+	rulesText, rules := rendered.text.RulesBlock(h.rulesFor(r.Context(), integration, rendered, format, ai.body))
 	body := ai.body
 	if rulesText != "" {
 		body, err = agentcontext.Inject(format, body, rulesText)

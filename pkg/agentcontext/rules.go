@@ -1,9 +1,9 @@
 package agentcontext
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -86,19 +86,35 @@ func frontMatter(data []byte) map[string]any {
 		return fm
 	}
 	fm = map[string]any{}
+	last := ""
 	for _, line := range strings.Split(front, "\n") {
-		key, value, ok := strings.Cut(line, ":")
-		if value = strings.Trim(strings.TrimSpace(value), `"'`); !ok || value == "" {
+		if item, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok {
+			if list, isList := fm[last].([]any); isList {
+				fm[last] = append(list, unquote(item))
+			}
 			continue
 		}
-		if key = strings.TrimSpace(key); value == "true" || value == "false" {
-			fm[key] = value == "true"
-		} else {
-			fm[key] = value
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		last = strings.TrimSpace(key)
+		switch value = unquote(value); value {
+		case "":
+			fm[last] = []any{} // The list's items follow.
+		case "true", "false":
+			fm[last] = value == "true"
+		default:
+			if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+				value = value[1 : len(value)-1]
+			}
+			fm[last] = value
 		}
 	}
 	return fm
 }
+
+func unquote(s string) string { return strings.Trim(strings.TrimSpace(s), `"'`) }
 
 // listOf reads a header value that is a list or a comma-separated string.
 func listOf(v any) []string {
@@ -112,7 +128,7 @@ func listOf(v any) []string {
 			case r == '}':
 				depth--
 			case r == ',' && (depth <= 0 || i == len(s)):
-				if part := strings.TrimSpace(s[from:i]); part != "" {
+				if part := unquote(s[from:i]); part != "" {
 					out = append(out, part)
 				}
 				from = i + 1
@@ -260,15 +276,24 @@ func (r Rule) when() string {
 	return clip(strings.Join(parts, "; "), api.AgentContextRuleLineMaxLen)
 }
 
-// RulesBlock renders the chosen rules, in the package's order, up to
-// api.AgentContextRulesInjectMaxBytes, and returns those that fit.
-func (r Rendered) RulesBlock(chosen map[string]bool) (string, []PinnedFile) {
+// Chosen maps the path of each rule a call gets to where the conversation
+// first called for it.
+type Chosen map[string]int
+
+// RulesBlock renders the chosen rules, up to
+// api.AgentContextRulesInjectMaxBytes, and returns those that fit. They are in
+// the order they joined, so a new one neither moves nor displaces the others.
+func (r Rendered) RulesBlock(chosen Chosen) (string, []PinnedFile) {
+	var rules []Rule
+	for _, rule := range r.Rules {
+		if _, ok := chosen[rule.Path]; ok {
+			rules = append(rules, rule)
+		}
+	}
+	slices.SortStableFunc(rules, func(a, b Rule) int { return chosen[a.Path] - chosen[b.Path] })
 	var files []PinnedFile
 	size := 0
-	for _, rule := range r.Rules {
-		if !chosen[rule.Path] {
-			continue
-		}
+	for _, rule := range rules {
 		n := len(RenderPinned([]PinnedFile{rule.PinnedFile})) + 1
 		if size+n > api.AgentContextRulesInjectMaxBytes {
 			continue
@@ -279,23 +304,46 @@ func (r Rendered) RulesBlock(chosen map[string]bool) (string, []PinnedFile) {
 	return RenderPinned(files), files
 }
 
-// Match returns the paths of the rules whose files or words the conversation
-// names. A conversation only grows, so a rule that matched once keeps
-// matching and the text before it stays the same.
-func (r Rendered) Match(c Conversation) map[string]bool {
-	out := map[string]bool{}
+// Match returns the rules whose files or words the conversation names. A
+// conversation only grows, so a rule that matched once keeps matching at the
+// same place.
+func (r Rendered) Match(c Conversation) Chosen {
+	out := Chosen{}
 	if len(r.Rules) == 0 {
 		return out
 	}
-	words := " " + plainWords(c.User) + " "
-	paths := pathTokens(c)
+	words := make([]string, len(c.Said))
+	for i, s := range c.Said {
+		if s.User {
+			words[i] = " " + plainWords(s.Text) + " "
+		}
+	}
+	tokens := r.pathTokens(c)
 	// Real packages need a few milliseconds. One made to be slow must not
-	// hold up the gateway: past the deadline its paths no longer match.
+	// hold up the gateway: past the deadline nothing more matches.
 	deadline := time.Now().Add(api.AgentContextRuleMatchMaxMS * time.Millisecond)
 	for _, rule := range r.Rules {
-		if rule.Always || slices.ContainsFunc(rule.Words, func(w string) bool { return strings.Contains(words, " "+w+" ") }) ||
-			slices.ContainsFunc(rule.Paths, func(g string) bool { return time.Now().Before(deadline) && matchTokens(g, paths) }) {
-			out[rule.Path] = true
+		at := -1
+		found := func(i int) {
+			if i >= 0 && (at < 0 || i < at) {
+				at = i
+			}
+		}
+		if rule.Always {
+			found(0)
+		}
+		for _, w := range rule.Words {
+			if time.Now().Before(deadline) {
+				found(slices.IndexFunc(words, func(s string) bool { return strings.Contains(s, " "+w+" ") }))
+			}
+		}
+		for _, g := range rule.Paths {
+			if time.Now().Before(deadline) {
+				found(firstMatch(g, tokens))
+			}
+		}
+		if at >= 0 {
+			out[rule.Path] = at
 		}
 	}
 	return out
@@ -314,9 +362,14 @@ func plainWords(s string) string {
 type Conversation struct {
 	// Task is the first text a user wrote.
 	Task string
-	User string
-	// Calls are the strings in the tool calls' arguments.
-	Calls []string
+	// Said holds the texts in the order of the conversation.
+	Said []Said
+}
+
+// Said is a text a user wrote, or a value in a tool call's arguments.
+type Said struct {
+	Text string
+	User bool
 }
 
 type conversationPart struct {
@@ -360,7 +413,6 @@ func ReadConversation(format Format, body []byte) Conversation {
 		raw = top["input"]
 	}
 	var c Conversation
-	var user strings.Builder
 	say := func(text string) {
 		if strings.TrimSpace(text) == "" {
 			return
@@ -368,8 +420,7 @@ func ReadConversation(format Format, body []byte) Conversation {
 		if c.Task == "" {
 			c.Task = strings.TrimSpace(text)
 		}
-		user.WriteString(text)
-		user.WriteString("\n")
+		c.Said = append(c.Said, Said{Text: text, User: true})
 	}
 	if isString(raw) {
 		say(str(raw))
@@ -406,71 +457,124 @@ func ReadConversation(format Format, body []byte) Conversation {
 			}
 		}
 	}
-	c.User = user.String()
 	return c
 }
 
-// call adds the strings of a tool call's arguments, which some providers
-// send as JSON in a string.
+// call adds the values of a tool call's arguments, which some providers send
+// as JSON in a string.
 func (c *Conversation) call(raw json.RawMessage) {
 	if len(raw) == 0 {
 		return
 	}
 	if isString(raw) {
-		if inner := str(raw); json.Valid([]byte(inner)) {
-			raw = json.RawMessage(inner)
-		} else {
-			c.Calls = append(c.Calls, inner)
+		inner := str(raw)
+		if !json.Valid([]byte(inner)) {
+			c.Said = append(c.Said, Said{Text: inner})
 			return
 		}
+		raw = json.RawMessage(inner)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return
+	var v any
+	if json.Unmarshal(raw, &v) == nil {
+		c.values(v)
+	}
+}
+
+func (c *Conversation) values(v any) {
+	switch t := v.(type) {
+	case string:
+		c.Said = append(c.Said, Said{Text: t})
+	case []any:
+		for _, e := range t {
+			c.values(e)
 		}
-		if s, ok := tok.(string); ok {
-			c.Calls = append(c.Calls, s)
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			c.values(t[k])
 		}
 	}
 }
 
-// pathTokens are the words of a conversation that can name a file, in order,
-// at most api.AgentContextRulePathsMax.
-func pathTokens(c Conversation) [][]string {
-	var out [][]string
+// pathToken is a file a conversation names, split at slashes, and the text
+// that names it.
+type pathToken struct {
+	segs []string
+	at   int
+}
+
+// pathTokens are the words of a conversation that can name a file one of the
+// rules is for: at most api.AgentContextRulePathsMax from users and as many
+// from tool calls, so a pasted log does not hide the files the model edits.
+func (r Rendered) pathTokens(c Conversation) []pathToken {
+	// A word without a slash or dot names a file only if a glob ends in it, as
+	// Makefile does.
+	names := map[string]bool{}
+	for _, rule := range r.Rules {
+		for _, g := range rule.Paths {
+			names[path.Base(g)] = true
+		}
+	}
+	var out []pathToken
+	count := map[bool]int{}
 	seen := map[string]bool{}
-	for _, text := range append([]string{c.User}, c.Calls...) {
-		for word := range strings.FieldsFuncSeq(text, notInPath) {
-			// A URL's path is no file: its scheme ends at the colon.
-			if len(word) > api.AgentContextPathMaxLen || strings.HasPrefix(word, "//") {
-				continue
+	for i, said := range c.Said {
+		for word := range strings.FieldsFuncSeq(strings.ReplaceAll(said.Text, "](", " "), notInPath) {
+			if count[said.User] >= api.AgentContextRulePathsMax {
+				break
 			}
-			word = strings.TrimSuffix(strings.TrimPrefix(strings.TrimRight(word, "."), "./"), "/")
-			if word = strings.TrimPrefix(word, "/"); word == "" || seen[word] {
-				continue
+			for _, p := range spellings(word) {
+				if seen[p] || !strings.ContainsAny(p, "/.") && !names[p] {
+					continue
+				}
+				seen[p] = true
+				count[said.User]++
+				out = append(out, pathToken{segs: strings.Split(strings.TrimPrefix(p, "/"), "/"), at: i})
 			}
-			if len(out) >= api.AgentContextRulePathsMax {
-				return out
-			}
-			seen[word] = true
-			out = append(out, strings.Split(word, "/"))
+		}
+	}
+	return out
+}
+
+// spellings are the paths a word can stand for: @web/a.ts is a mention or a
+// scope, web/a.ts#L10 a line, (web/a.ts) an aside and web/(auth)/a.ts a route.
+func spellings(word string) []string {
+	// A URL's path is no file: its scheme ends at the colon.
+	if len(word) > api.AgentContextPathMaxLen || strings.HasPrefix(word, "//") {
+		return nil
+	}
+	words := []string{word}
+	if strings.ContainsAny(word, "()") {
+		words = append(words, strings.FieldsFunc(word, func(r rune) bool { return r == '(' || r == ')' })...)
+	}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimPrefix(strings.TrimRight(p, "."), "./")
+		if strings.Trim(p, "/.") != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, w := range words {
+		add(w)
+		add(strings.Trim(w, "[]"))
+		w = strings.TrimPrefix(w, "@")
+		add(w)
+		if file, _, ok := strings.Cut(w, "#"); ok {
+			add(file)
 		}
 	}
 	return out
 }
 
 func notInPath(r rune) bool {
-	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/@+~#$[]", r)
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/@+~#$[]()", r)
 }
 
-// matchTokens reports whether a token or its end matches the glob: agents
-// name files from the root, from their directory and by absolute path. A long
+// firstMatch returns the first text with a token that matches the glob, or
+// whose end does, and -1 without one: agents name files from the root, from their directory and by absolute path. A long
 // conversation is compared with many globs on every call, so a token is
-// first tested with the glob's last segment and a directory it must have.
-func matchTokens(glob string, tokens [][]string) bool {
+// first tested with the glob's last segment and a directory it must have. A
+// directory's glob needs a slash in the token: docs is mostly just a word.
+func firstMatch(glob string, tokens []pathToken) int {
 	segs := strings.Split(glob, "/")
 	last := segs[len(segs)-1]
 	suffix, bySuffix := strings.CutPrefix(last, "*")
@@ -486,10 +590,14 @@ func matchTokens(glob string, tokens [][]string) bool {
 	if segs[0] != "**" {
 		segs = append([]string{"**"}, segs...)
 	}
-	for _, t := range tokens {
+	for _, token := range tokens {
+		t := token.segs
 		name := t[len(t)-1]
 		switch {
 		case last == "**":
+			if len(t) < 2 {
+				continue
+			}
 		case literal && name != last, bySuffix && !strings.HasSuffix(name, suffix):
 			continue
 		case !literal && !bySuffix:
@@ -498,10 +606,10 @@ func matchTokens(glob string, tokens [][]string) bool {
 			}
 		}
 		if (dir == "" || slices.Contains(t, dir)) && matchSegments(segs, t) {
-			return true
+			return token.at
 		}
 	}
-	return false
+	return -1
 }
 
 const globMeta = `*?[\`

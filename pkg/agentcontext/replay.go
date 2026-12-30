@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 )
 
 // ErrInjectedBlockNotFound is a body that does not hold the expected block,
@@ -50,17 +52,19 @@ const noRulesBlock = InjectMarker + "no rules for this task -->\n"
 func ReplaceVersion(format Format, body []byte, base, candidate Rendered) ([]byte, error) {
 	conversation := ReadConversation(format, body)
 	was, chosen := base.Match(conversation), candidate.Match(conversation)
-	sent := map[string]bool{}
-	descriptions := map[string]string{}
+	sent := Chosen{}
 	for _, r := range base.Rules {
-		if holds(body, RenderPinned([]PinnedFile{r.PinnedFile})) {
-			sent[r.Path] = true
-			descriptions[r.Path] = r.Description
+		// By its first line: a capture's text is redacted. The rest must be there
+		// too, or the block cannot be replaced.
+		if at := position(body, fmt.Sprintf("%s%s@%d/%s -->\n", InjectMarker, r.Package, r.Version, r.Path)); at >= 0 {
+			sent[r.Path] = at
 		}
 	}
-	for _, r := range candidate.Rules {
-		if d, ok := descriptions[r.Path]; ok && !was[r.Path] && d == r.Description {
-			chosen[r.Path] = true
+	for _, r := range base.Rules {
+		_, got := sent[r.Path]
+		_, matched := was[r.Path]
+		if got && !matched && slices.ContainsFunc(candidate.Rules, func(c Rule) bool { return c.Path == r.Path && c.Description == r.Description }) {
+			chosen[r.Path] = 0
 		}
 	}
 	oldRules, _ := base.RulesBlock(sent)
@@ -79,14 +83,16 @@ func ReplaceVersion(format Format, body []byte, base, candidate Rendered) ([]byt
 	return ReplaceInjected(body, oldRules, newRules)
 }
 
-// holds reports whether text is in a string of body.
-func holds(body []byte, text string) bool {
+// position is where a string of body holds text, or -1.
+func position(body []byte, text string) int {
 	for _, escapeHTML := range []bool{false, true} {
-		if s, err := escapedString(text, escapeHTML); err == nil && bytes.Contains(body, s) {
-			return true
+		if s, err := escapedString(text, escapeHTML); err == nil {
+			if at := bytes.Index(body, s); at >= 0 {
+				return at
+			}
 		}
 	}
-	return false
+	return -1
 }
 
 // escapedString is s as it appears inside a JSON string, without quotes.

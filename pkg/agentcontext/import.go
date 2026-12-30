@@ -305,11 +305,12 @@ func (im *importer) take(src string) error {
 		return nil
 	}
 	if name := ruleName(src); name != "" {
-		// A nested rules directory applies to its part of the tree only.
+		// A nested rules directory applies to its part of the tree only, and the
+		// header does not say which part that is, so its rules join no call.
 		if strings.HasPrefix(src, ".") && ruleAlways(data) {
 			return im.add(src, "instructions/rules/"+name+".md", data, true)
 		}
-		if !ParseRuleConditions(data).empty() {
+		if strings.HasPrefix(src, ".") && !ParseRuleConditions(data).empty() {
 			return im.add(src, RulesDir+name+".md", data, false)
 		}
 		return im.add(src, "knowledge/rules/"+name+".md", data, false)
