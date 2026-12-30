@@ -19,7 +19,7 @@ const (
 	sandboxNetworkPolicyListUsage = "usage: gregale sandbox network policy list"
 	sandboxNetworkPolicyGetUsage  = "usage: gregale sandbox network policy get <name>"
 	sandboxNetworkPolicySetUsage  = "usage: gregale sandbox network policy set <name> [--allow RULE]... [--deny RULE]... [--report-only]"
-	sandboxNetworkPolicyRmUsage   = "usage: gregale sandbox network policy rm <name>"
+	sandboxNetworkPolicyRmUsage   = "usage: gregale sandbox network policy delete <name>"
 )
 
 func cmdSandboxNetworkPolicy(args []string) int {
@@ -112,7 +112,7 @@ func sandboxNetworkPolicySet(args []string) int {
 		return 1
 	}
 	if len(allow)+len(deny) == 0 {
-		printCommandValidation(os.Stderr, "give --allow or --deny; `gregale sandbox network policy rm %s` deletes the policy\n", name)
+		printCommandValidation(os.Stderr, "give --allow or --deny; `gregale sandbox network policy delete %s` deletes the policy\n", name)
 		return 1
 	}
 	if problem := sandboxEgressPolicyRules(allow, deny); problem != "" {
