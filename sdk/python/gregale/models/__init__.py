@@ -1463,6 +1463,7 @@ from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseW
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_field_exclusion import EdgeWAFFieldExclusion
 from .edge_waf_promotion import EdgeWAFPromotion
 from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
@@ -7221,6 +7222,7 @@ __all__ = (
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFFieldExclusion",
     "EdgeWAFPromotion",
     "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
