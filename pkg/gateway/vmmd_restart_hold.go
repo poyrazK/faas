@@ -13,6 +13,11 @@ package gateway
 // (about a second). So every retry first reconnects the channel and waits
 // for it briefly, and one retry is made after the notice ends.
 //
+// The guest resolver's two calls are held the same way: who owns a query, and
+// opening its answer. Without the hold a lookup made during the restart was
+// refused, or answered with an address the guest then could not reach. Both
+// calls may be repeated.
+//
 // Streams that are already open are still cut by the restart; carrying them
 // across it is the connection-survival ADR's forwardd. A crash sets no
 // notice and fails fast as before.
@@ -77,8 +82,8 @@ func (n *restartNotices) active(ctx context.Context, nodeID string) bool {
 	return ok && now.Before(until)
 }
 
-// restartHoldClient is a node's VmmdClient whose stream opens wait out a
-// planned restart of that node's vmmd.
+// restartHoldClient is a node's VmmdClient whose stream opens and guest
+// resolver calls wait out a planned restart of that node's vmmd.
 type restartHoldClient struct {
 	vmmdpb.VmmdClient
 	conn    *grpc.ClientConn
@@ -108,6 +113,18 @@ func (c restartHoldClient) ForwardTCPStream(ctx context.Context, opts ...grpc.Ca
 func (c restartHoldClient) ForwardUDPStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardUDPRequest, vmmdpb.ForwardUDPResponse], error) {
 	return holdThroughRestart(ctx, c, func() (grpc.BidiStreamingClient[vmmdpb.ForwardUDPRequest, vmmdpb.ForwardUDPResponse], error) {
 		return c.VmmdClient.ForwardUDPStream(ctx, opts...)
+	})
+}
+
+func (c restartHoldClient) ResolveServiceCaller(ctx context.Context, in *vmmdpb.ResolveServiceCallerRequest, opts ...grpc.CallOption) (*vmmdpb.ResolveServiceCallerResponse, error) {
+	return holdThroughRestart(ctx, c, func() (*vmmdpb.ResolveServiceCallerResponse, error) {
+		return c.VmmdClient.ResolveServiceCaller(ctx, in, opts...)
+	})
+}
+
+func (c restartHoldClient) AllowResolvedEgress(ctx context.Context, in *vmmdpb.AllowResolvedEgressRequest, opts ...grpc.CallOption) (*vmmdpb.AllowResolvedEgressAck, error) {
+	return holdThroughRestart(ctx, c, func() (*vmmdpb.AllowResolvedEgressAck, error) {
+		return c.VmmdClient.AllowResolvedEgress(ctx, in, opts...)
 	})
 }
 

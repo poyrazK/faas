@@ -476,6 +476,8 @@ CREATE TABLE sandbox_sessions (
  image_job_id uuid,
  egress_allow text[],
  egress_deny text[],
+ egress_report_allow text[],
+ egress_report_deny text[],
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,
@@ -1690,6 +1692,32 @@ CREATE TABLE sandbox_connector_dials (
  connector_id uuid NOT NULL,
  sandbox_id uuid NOT NULL,
  service text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE sandbox_traffic (
+ sandbox_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ protocol text NOT NULL,
+ result text NOT NULL,
+ connections bigint NOT NULL,
+ bytes_up bigint NOT NULL,
+ bytes_down bigint NOT NULL,
+ addresses text[] NOT NULL DEFAULT '{}',
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY (sandbox_id, minute, host, port, protocol, result)
+);
+
+CREATE TABLE sandbox_traffic_refusals (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ refused_at timestamptz NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ protocol text NOT NULL DEFAULT '',
+ reason text NOT NULL,
  expires_at timestamptz NOT NULL
 );
 
