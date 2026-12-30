@@ -98,7 +98,7 @@ func (s *server) putManagedPostgresOverage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !s.managedPostgresOverageAvailable(acct) {
-		managedPostgresPlanDenied(w, acct.Plan, "compute overage needs a paid plan; the monthly compute allowance is a hard limit on this plan")
+		managedPostgresPlanDenied(w, acct, "compute overage needs a paid plan; the monthly compute allowance is a hard limit on this plan")
 		return
 	}
 	if *req.Enabled {
@@ -128,7 +128,7 @@ func (s *server) managedPostgresOverageLimits(w http.ResponseWriter, acct state.
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.MonthlyComputeUnitSeconds <= 0 {
-		managedPostgresPlanDenied(w, acct.Plan, "managed PostgreSQL compute is not available for this plan")
+		managedPostgresPlanDenied(w, acct, "managed PostgreSQL compute is not available for this plan")
 		return api.ManagedPostgresPlanLimits{}, false
 	}
 	return limits, true
