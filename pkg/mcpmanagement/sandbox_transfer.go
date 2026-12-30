@@ -70,7 +70,7 @@ func (m *management) transferSandboxFiles(ctx context.Context, a transferSandbox
 	if o.To, err = m.transferEnd(ctx, a.To, a.ToDir); err != nil {
 		return nil, err
 	}
-	res, err := sandboxtransfer.Run(ctx, m.edgeClient(), o)
+	res, err := sandboxtransfer.RunDirect(ctx, m.edgeClient(), o)
 	if err != nil {
 		var refused sandboxtransfer.Refused
 		switch {
