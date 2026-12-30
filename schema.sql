@@ -62285,7 +62285,6 @@ CREATE TABLE public.issue_event_usage (
     retained_count bigint DEFAULT 0 NOT NULL,
     initialized boolean DEFAULT false NOT NULL,
     browser_count bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT issue_event_usage_browser_count_check CHECK ((browser_count >= 0)),
     CONSTRAINT issue_event_usage_retained_count_check CHECK ((retained_count >= 0))
 );
 
