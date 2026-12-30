@@ -47,7 +47,9 @@ func TestPullAgents(t *testing.T) {
 	rows := 1
 	checks := []api.AgentOutcomeCheck{{Name: "written", Advisory: true, WithinSec: 90, SQL: &api.AgentOutcomeSQLCheck{Database: "main",
 		Query: "SELECT 1 FROM invoices WHERE run_id = $1", Params: []string{"{{run.id}}"}, Expect: api.AgentOutcomeSQLExpect{Rows: &rows}}}}
-	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace, a.Version.Checkpoints, a.Version.OutcomeChecks = true, true, checks })
+	client, dir := pullFixture(t, func(a *api.Agent) {
+		a.Version.KeepWorkspace, a.Version.Checkpoints, a.Version.OutcomeChecks = true, true, checks
+	})
 	manifest := filepath.Join(dir, "gregale.yaml")
 	if err := os.WriteFile(manifest, []byte("# our app\nhosting:\n  health: /up\n"), 0o644); err != nil {
 		t.Fatal(err)
