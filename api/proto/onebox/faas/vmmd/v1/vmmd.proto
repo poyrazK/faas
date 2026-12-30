@@ -1573,6 +1573,9 @@ message JobColdBootRequest {
   bool image_process = 19;
   string process_user = 20;
   string process_workdir = 21;
+  // The app whose secrets sealed_env holds. A vmmd that opens secrets through
+  // secretd is authorized by it (ADR-20261110210000 slice 3c-1).
+  string secrets_app_id = 22;
 }
 
 // JobInteractiveAttach is ADR-1330's per-task attach contract.

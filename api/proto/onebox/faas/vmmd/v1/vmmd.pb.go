@@ -3191,8 +3191,11 @@ type JobColdBootRequest struct {
 	ImageProcess   bool   `protobuf:"varint,19,opt,name=image_process,json=imageProcess,proto3" json:"image_process,omitempty"`
 	ProcessUser    string `protobuf:"bytes,20,opt,name=process_user,json=processUser,proto3" json:"process_user,omitempty"`
 	ProcessWorkdir string `protobuf:"bytes,21,opt,name=process_workdir,json=processWorkdir,proto3" json:"process_workdir,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The app whose secrets sealed_env holds. A vmmd that opens secrets through
+	// secretd is authorized by it (ADR-20261110210000 slice 3c-1).
+	SecretsAppId  string `protobuf:"bytes,22,opt,name=secrets_app_id,json=secretsAppId,proto3" json:"secrets_app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobColdBootRequest) Reset() {
@@ -3368,6 +3371,13 @@ func (x *JobColdBootRequest) GetProcessUser() string {
 func (x *JobColdBootRequest) GetProcessWorkdir() string {
 	if x != nil {
 		return x.ProcessWorkdir
+	}
+	return ""
+}
+
+func (x *JobColdBootRequest) GetSecretsAppId() string {
+	if x != nil {
+		return x.SecretsAppId
 	}
 	return ""
 }
@@ -29784,7 +29794,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x04plan\x18\x04 \x01(\tR\x04plan\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x05 \x01(\tR\taccountId\x12\x17\n" +
-	"\awake_id\x18\x06 \x01(\tR\x06wakeId\"\x9c\a\n" +
+	"\awake_id\x18\x06 \x01(\tR\x06wakeId\"\xc2\a\n" +
 	"\x12JobColdBootRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29814,7 +29824,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\vinteractive\x18\x12 \x01(\v2).onebox.faas.vmmd.v1.JobInteractiveAttachR\vinteractive\x12#\n" +
 	"\rimage_process\x18\x13 \x01(\bR\fimageProcess\x12!\n" +
 	"\fprocess_user\x18\x14 \x01(\tR\vprocessUser\x12'\n" +
-	"\x0fprocess_workdir\x18\x15 \x01(\tR\x0eprocessWorkdir\x1a6\n" +
+	"\x0fprocess_workdir\x18\x15 \x01(\tR\x0eprocessWorkdir\x12$\n" +
+	"\x0esecrets_app_id\x18\x16 \x01(\tR\fsecretsAppId\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8e\x01\n" +

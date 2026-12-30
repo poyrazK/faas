@@ -119,10 +119,13 @@ type Handler struct {
 	// TriggerRepository resolves a repository the account can read to GitHub's
 	// spelling, its installation and GitHub's repository ID.
 	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
-	PublishCheckout   func(context.Context, string, string, string, io.Reader) error
-	Store             Store
-	Tokens            *sandboxtoken.Issuer
-	Audit             func(ctx context.Context, action, accountID string, fields map[string]any)
+	// BranchProtection reports whether GitHub protects a branch of an account's
+	// repository, and whether the branch exists.
+	BranchProtection func(ctx context.Context, account string, installation int64, repository, branch string) (protected, found bool, err error)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem

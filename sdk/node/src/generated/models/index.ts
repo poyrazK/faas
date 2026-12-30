@@ -1904,6 +1904,7 @@ export type { InvokeWork } from './InvokeWork.js';
 export type { Issue } from './Issue.js';
 export type { IssueActionRequest } from './IssueActionRequest.js';
 export type { IssueActivity } from './IssueActivity.js';
+export type { IssueAutomaticCapture } from './IssueAutomaticCapture.js';
 export type { IssueBreadcrumb } from './IssueBreadcrumb.js';
 export type { IssueCause } from './IssueCause.js';
 export type { IssueCompoundAlertPolicy } from './IssueCompoundAlertPolicy.js';

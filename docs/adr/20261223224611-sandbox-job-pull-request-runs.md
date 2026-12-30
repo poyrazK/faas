@@ -565,6 +565,9 @@ restrict who changes that branch.
   unprotected, or cannot say. It does not refuse, because GitHub does not offer protection to
   every private repository. Without protection, every writer of the repository can read the
   secrets, and the guide says so.
+  The answer to setting the trigger lists `unprotected_branches` and `unchecked_branches`; a
+  branch that does not exist yet is unchecked. GitHub's answer covers branch protection rules
+  and rulesets, but not what they allow: a rule may still let every writer push.
 
 ### What the platform checks
 
