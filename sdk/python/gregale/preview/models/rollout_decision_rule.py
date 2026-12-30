@@ -17,6 +17,7 @@ RolloutDecisionRule = Literal[
     "abort_post_release_p95_latency",
     "abort_release_gate",
     "abort_route_health_timeout",
+    "abort_visual_check_timeout",
     "abort_worker_lease_expired",
     "advance_event_loss",
     "advance_healthy",
@@ -30,6 +31,7 @@ RolloutDecisionRule = Literal[
     "hold_insufficient_samples",
     "hold_observation_unavailable",
     "hold_signal_unavailable",
+    "hold_visual_check",
 ]
 
 ROLLOUT_DECISION_RULE_VALUES: set[RolloutDecisionRule] = {
@@ -49,6 +51,7 @@ ROLLOUT_DECISION_RULE_VALUES: set[RolloutDecisionRule] = {
     "abort_post_release_p95_latency",
     "abort_release_gate",
     "abort_route_health_timeout",
+    "abort_visual_check_timeout",
     "abort_worker_lease_expired",
     "advance_event_loss",
     "advance_healthy",
@@ -62,6 +65,7 @@ ROLLOUT_DECISION_RULE_VALUES: set[RolloutDecisionRule] = {
     "hold_insufficient_samples",
     "hold_observation_unavailable",
     "hold_signal_unavailable",
+    "hold_visual_check",
 }
 
 
