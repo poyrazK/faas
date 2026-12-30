@@ -3802,8 +3802,8 @@ func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, gete
 }
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
-func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
+func SandboxNetworkRequest(allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, reportOnly, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.

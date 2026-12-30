@@ -22,6 +22,10 @@ faas_sandbox_egress_address_rules: true
 # ADR-20261226104500: allow rules that open one UDP port of one address. On
 # only once every vmmd renders them.
 faas_sandbox_egress_udp_rules: false
+# ADR-20261228185458: keep and serve each web-mode session's connections by minute
+# and its refusals (agentd and apid). On only after agentproxyd, vmmd, schedd
+# and agentd run the release that carries it.
+faas_sandbox_traffic_log: false
 # ADR-20261213134629 §7: IPv6 ranges in those rules. bhs-2/bhs-3 give VMs
 # IPv6 egress (manifest egress.tenant_ipv6, #8902; verified on prod first).
 faas_sandbox_egress_ipv6: true
