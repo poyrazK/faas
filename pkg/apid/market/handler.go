@@ -46,6 +46,9 @@ type Handler struct {
 	StartJob func(ctx context.Context, job Job) (string, error)
 	// WaitJob returns when the job ended, or after a while.
 	WaitJob func(ctx context.Context, id string)
+	// AppCosts is what the account's apps cost from start to end. Unset, the
+	// profit view shows sales without costs.
+	AppCosts func(ctx context.Context, acct state.Account, apps []string, start, end time.Time) (map[string]AppCost, error)
 	// inUse is whether any service was ever listed, as the last sweep saw.
 	inUse atomic.Bool
 }
@@ -307,15 +310,9 @@ func (h *Handler) Unpublish(w http.ResponseWriter, r *http.Request, acct state.A
 
 // Earnings handles GET /v1/market/earnings?month=YYYY-MM.
 func (h *Handler) Earnings(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	now := h.now().UTC()
-	since := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if raw := r.URL.Query().Get("month"); raw != "" {
-		at, err := time.Parse("2006-01", raw)
-		if err != nil {
-			api.WriteProblem(w, api.ErrValidation("month must be YYYY-MM"))
-			return
-		}
-		since = at
+	since, ok := h.month(w, r)
+	if !ok {
+		return
 	}
 	e, err := h.Store.Earnings(r.Context(), acct.ID, since, since.AddDate(0, 1, 0))
 	if err != nil {
