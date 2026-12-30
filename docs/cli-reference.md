@@ -25889,9 +25889,9 @@ Exit status 0 means the mission finished, and 1 that it was cancelled or ran out
 
 #### agent mission task
 
-create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · attach · download · detach · redact · run
+create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · accept · attach · download · detach · redact · run
 
-`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|attach|download|detach|redact|run>`
+`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|accept|attach|download|detach|redact|run>`
 
 ##### agent mission task create
 
@@ -26084,6 +26084,20 @@ Call off a task
 | `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
 | `--message <TEXT>` | text for the task&#39;s thread |  |
 | `--json` | Print JSON |  |
+
+##### agent mission task accept
+
+Accept work a team&#39;s check still rejects after its last round
+
+`gregale agent mission task accept [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+The number is the check&#39;s. To send the work back once more instead, answer the check. Only a person can do either, so a profile (--as) is refused.
 
 ##### agent mission task attach
 
