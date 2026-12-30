@@ -26540,6 +26540,7 @@
       "checkpoints",
       "created_at",
       "deliveries",
+      "egress",
       "fanout",
       "harness_image",
       "harness_models",

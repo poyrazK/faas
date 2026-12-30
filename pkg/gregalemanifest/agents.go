@@ -57,6 +57,8 @@ type AgentConfig struct {
 	// CodeTools are the tools in the agent's own code, which its definition
 	// names (ADR-20261226200000 §5).
 	CodeTools []api.AgentCodeTool `yaml:"-"`
+	// Egress is the network and the secrets of an agent in code.
+	Egress *api.AgentEgress `yaml:"-"`
 	// ToolRules decide a call from its arguments, and ToolLimits bound a
 	// tool's use in one run (ADR-20261228090000).
 	ToolRules  []AgentToolRuleConfig  `yaml:"tool_rules,omitempty"`

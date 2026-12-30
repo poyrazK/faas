@@ -99,7 +99,7 @@ func (h *Handler) sealRegistryCredentials(ctx context.Context, acct state.Accoun
 	sealed := make([]api.SandboxSealedCredential, 0, len(reg.Registries))
 	views := make([]api.SandboxCredentialView, 0, len(reg.Registries))
 	for _, registry := range reg.Registries {
-		ph, err := newCredentialPlaceholder()
+		ph, err := api.NewSandboxCredentialPlaceholder()
 		if err != nil {
 			return nil, nil, api.ErrCapacity("could not draw a credential placeholder")
 		}

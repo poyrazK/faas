@@ -295,6 +295,30 @@ SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
   JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
  WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.name = sqlc.arg(name)::text AND v.key = sqlc.arg(key)::text;
 
+-- name: AgentRunEgress :one
+-- What a run that agentd holds may reach (ADR-20261226200000 §6). live is
+-- whether it serves customers: not a dev run, a test or a replay, and of a
+-- version that was released and did not go back.
+SELECT r.account_id, v.egress::jsonb AS egress,
+  (r.trigger NOT IN ('dev','test') AND g.state = 'active' AND EXISTS (SELECT 1 FROM agent_rollouts o
+     WHERE o.agent_id = r.agent_id AND o.state IN ('running','completed')
+       AND agent_version_content(o.agent_id, o.to_version) = agent_version_content(r.agent_id, r.agent_version)))::boolean AS live
+  FROM agent_runs r
+  JOIN agents g ON g.id = r.agent_id
+  JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version
+ WHERE r.id = sqlc.arg(run_id)::uuid AND r.lease_token = sqlc.arg(lease_token)::text AND r.lease_expires_at > now()
+   AND r.state IN ('starting','running') AND v.egress IS NOT NULL;
+
+-- name: LinkedSecretGroupValueSealed :one
+-- A value of the account's own group, while the group is linked to the app or
+-- to an environment of its project.
+SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
+  JOIN apps a ON a.id = sqlc.arg(app_id)::uuid AND a.account_id = g.account_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.name = sqlc.arg(name)::text AND v.key = sqlc.arg(key)::text
+   AND EXISTS (SELECT 1 FROM secret_group_links l WHERE l.group_id = g.id AND l.account_id = g.account_id
+                AND (l.app_id = a.id OR l.project_id = a.project_id));
+
 -- name: InsertSandboxCredentialSealAudit :exec
 INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(group_id)::uuid, sqlc.arg(key)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);

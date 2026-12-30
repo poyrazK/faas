@@ -103,6 +103,10 @@ const (
 	// CodeAgentBucketNotFound: a bucket delivery names a bucket the account
 	// does not have.
 	CodeAgentBucketNotFound = "agent_bucket_not_found"
+	// CodeAgentSecretNotLinked: an agent names a secret group value that is
+	// missing, or whose group is not linked to the agent's app
+	// (ADR-20261226200000 §6).
+	CodeAgentSecretNotLinked = "agent_secret_not_linked"
 	// CodeAgentManaged: an app's gregale.yaml manages the agent, so only a
 	// deploy of that app changes it (ADR-20261223120000 §3).
 	CodeAgentManaged = "agent_managed"

@@ -38,6 +38,7 @@ const (
 	ReferenceBucket      = "bucket"
 	ReferenceEndpoint    = "inbound endpoint"
 	ReferenceIntegration = "outbound integration"
+	ReferenceSecret      = "secret"
 )
 
 // EndpointBoundError is a webhook trigger on an endpoint that a person bound
@@ -231,7 +232,35 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 	if err := s.resolvePolicy(ctx, tx, t.AccountID, d); err != nil {
 		return err
 	}
+	if err := s.resolveEgress(ctx, tx, t, d); err != nil {
+		return err
+	}
 	return s.resolveEndpoints(ctx, tx, t, d)
+}
+
+// resolveEgress requires each secret group to be linked to the agent's app or
+// its project. A person who may change secrets makes that link, so pushing
+// code alone cannot send another group's values to a host of its choice.
+func (s *Store) resolveEgress(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
+	if d.Spec.Egress == nil {
+		return nil
+	}
+	for _, g := range d.Spec.Egress.Groups() {
+		linked := false
+		if t.AppID != "" {
+			var err error
+			if linked, err = s.q.AgentSecretLinked(ctx, tx, sqlc.AgentSecretLinkedParams{AccountID: t.AccountID, AppID: t.AppID, GroupName: g.Group, Key: g.Key}); err != nil {
+				return fmt.Errorf("find secret group value: %w", err)
+			}
+		}
+		if !linked {
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceSecret, Name: g.Group + "/" + g.Key}
+		}
+	}
+	egress := *d.Spec.Egress
+	egress.AppID = t.AppID
+	d.Spec.Egress = &egress
+	return nil
 }
 
 // modelIntegrations are the provider's integrations of that name, or all when

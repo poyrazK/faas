@@ -33,6 +33,7 @@ type agentRunVmmd struct {
 	saved  []string    // workspace chunks
 	steps  [][2]string // checkpoint streams and their chunks
 	usage  *vmmdpb.AgentRunUsage
+	egress bool // booted confirms the run's network
 }
 
 func (v *agentRunVmmd) RunAgent(stream vmmdpb.Vmmd_RunAgentServer) error {
@@ -41,7 +42,7 @@ func (v *agentRunVmmd) RunAgent(stream vmmdpb.Vmmd_RunAgentServer) error {
 		return err
 	}
 	v.start = first.GetStart()
-	_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Booted{Booted: &vmmdpb.RunAgentBooted{Method: vmmdpb.WakeMethod_WAKE_COLD_BOOT, BootMs: 900}}})
+	_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Booted{Booted: &vmmdpb.RunAgentBooted{Method: vmmdpb.WakeMethod_WAKE_COLD_BOOT, BootMs: 900, Egress: v.egress}}})
 	_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Output{Output: &vmmdpb.ExecuteExecutionOutputChunk{Stream: "stdout", Chunk: []byte(v.output)}}})
 	for _, chunk := range v.saved {
 		_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Output{Output: &vmmdpb.ExecuteExecutionOutputChunk{
@@ -259,6 +260,22 @@ func TestVMMClientRunAgentRelaysCheckpoints(t *testing.T) {
 			}}, nil)
 		if !errors.Is(err, tc.want) || (err == nil && (!slices.Equal(got, tc.steps) || string(result.Stdout) != "log")) {
 			t.Errorf("%s: relayed %q, log %q, %v; want %v", name, got, result.Stdout, err, tc.want)
+		}
+	}
+}
+
+// adr: 20261226200000 §6 — a node whose vmmd does not confirm the run's
+// network ends the run.
+func TestVMMClientRunAgentNeedsItsNetwork(t *testing.T) {
+	spec := sched.AgentRunSpec{Plan: api.PlanPro, Egress: &sched.AgentRunEgress{Allow: []string{"api.example.com"}, CredentialSet: "set-1", CredentialsSealed: []byte("sealed")}}
+	for _, confirmed := range []bool{true, false} {
+		fake := &agentRunVmmd{egress: confirmed, result: agentrunproto.Result{Status: agentrunproto.StatusSucceeded}}
+		_, err := agentRunClient(t, fake).RunAgent(context.Background(), spec, agentRunRequest(), sched.AgentRunHooks{}, nil)
+		if (err == nil) != confirmed {
+			t.Fatalf("confirmed %t: %v", confirmed, err)
+		}
+		if e := fake.start.GetEgress(); len(e.GetAllow()) != 1 || e.GetCredentialSet() != "set-1" || string(e.GetCredentialsSealed()) != "sealed" {
+			t.Fatalf("vmmd got %+v", e)
 		}
 	}
 }

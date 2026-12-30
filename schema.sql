@@ -45435,8 +45435,10 @@ CREATE TABLE public.agent_versions (
     fanout jsonb,
     loop_limit integer,
     outcome_checks jsonb,
+    egress jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
+    CONSTRAINT agent_versions_egress_check CHECK (((egress IS NULL) OR (jsonb_typeof(egress) = 'object'::text))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
     CONSTRAINT agent_versions_harness_image_check CHECK (((harness_image IS NULL) OR ((char_length(harness_image) >= 1) AND (char_length(harness_image) <= 512)))),
@@ -82235,7 +82237,7 @@ CREATE TABLE public.sandbox_credential_seal_audit (
     credential_set uuid NOT NULL,
     created_by text NOT NULL,
     sealed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT sandbox_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_credential_seal_audit_created_by_run_check CHECK ((created_by ~ '^(key|account|run):[0-9A-Za-z_-]{1,64}$'::text)),
     CONSTRAINT sandbox_credential_seal_audit_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
 );
 

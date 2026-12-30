@@ -5442,6 +5442,36 @@ func (q *Queries) AgentSearchIntegration(ctx context.Context, db DBTX, arg Agent
 	return i, err
 }
 
+const agentSecretLinked = `-- name: AgentSecretLinked :one
+SELECT EXISTS (SELECT 1 FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id=g.id AND v.account_id=g.account_id AND v.key=$1::text
+  JOIN secret_group_links l ON l.group_id=g.id AND l.account_id=g.account_id
+  JOIN apps a ON a.id=$2::text::uuid AND a.account_id=g.account_id
+ WHERE g.account_id=$3::text::uuid AND g.name=$4::text
+  AND (l.app_id=a.id OR l.project_id=a.project_id))::boolean
+`
+
+type AgentSecretLinkedParams struct {
+	Key       string
+	AppID     string
+	AccountID string
+	GroupName string
+}
+
+// Whether the account's own group holds the key and is linked to the app or
+// to an environment of its project.
+func (q *Queries) AgentSecretLinked(ctx context.Context, db DBTX, arg AgentSecretLinkedParams) (bool, error) {
+	row := db.QueryRow(ctx, agentSecretLinked,
+		arg.Key,
+		arg.AppID,
+		arg.AccountID,
+		arg.GroupName,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const agentStatsByVersion = `-- name: AgentStatsByVersion :many
 SELECT r.agent_version, count(*)::integer AS runs,
   (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
@@ -17957,7 +17987,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key,
-  f.files AS customer_files
+  f.files AS customer_files, v.egress
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   LEFT JOIN agent_conversation_messages conv ON conv.run_id=r.id AND conv.role='user'
@@ -18012,6 +18042,7 @@ type GetAgentRunClaimRow struct {
 	FixesIssue                   bool
 	ImageKey                     string
 	CustomerFiles                []byte
+	Egress                       []byte
 }
 
 func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (GetAgentRunClaimRow, error) {
@@ -18064,6 +18095,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.FixesIssue,
 		&i.ImageKey,
 		&i.CustomerFiles,
+		&i.Egress,
 	)
 	return i, err
 }
@@ -18624,7 +18656,7 @@ func (q *Queries) GetAgentTraceSpanContent(ctx context.Context, db DBTX, arg Get
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks FROM agent_versions v
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress FROM agent_versions v
  WHERE v.agent_id=$1::text::uuid AND v.account_id=$2::text::uuid AND v.version=$3::integer
   AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready')
 `
@@ -18658,6 +18690,7 @@ type GetAgentVersionRow struct {
 	ResultSchema          []byte
 	Fanout                []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -18686,6 +18719,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.ResultSchema,
 		&i.Fanout,
 		&i.OutcomeChecks,
+		&i.Egress,
 	)
 	return i, err
 }
@@ -23717,15 +23751,15 @@ func (q *Queries) InsertAgentTraceSpans(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks,egress)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
   $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::integer,$20::jsonb,
-  $21::text,$22::jsonb,$23::jsonb,$24::jsonb,$25::jsonb,$26::json,$27::jsonb,$28::jsonb)
+  $21::text,$22::jsonb,$23::jsonb,$24::jsonb,$25::jsonb,$26::json,$27::jsonb,$28::jsonb,$29::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress
 `
 
 type InsertAgentVersionParams struct {
@@ -23757,6 +23791,7 @@ type InsertAgentVersionParams struct {
 	Offer                 []byte
 	Fanout                []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 }
 
 type InsertAgentVersionRow struct {
@@ -23782,6 +23817,7 @@ type InsertAgentVersionRow struct {
 	ResultSchema          []byte
 	Fanout                []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -23814,6 +23850,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.Offer,
 		arg.Fanout,
 		arg.OutcomeChecks,
+		arg.Egress,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -23839,6 +23876,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.ResultSchema,
 		&i.Fanout,
 		&i.OutcomeChecks,
+		&i.Egress,
 	)
 	return i, err
 }
@@ -47946,8 +47984,8 @@ UPDATE agent_versions SET harness_run=$1::text[],harness_models=$2::jsonb,
   keep_workspace=$12::boolean,triggers=$13::jsonb,tests=$14::jsonb,
   checkpoints=$15::boolean,loop_limit=$16::integer,memory=$17::jsonb,
   result_schema=$18::jsonb,rollout=$19::jsonb,
-  fanout=$20::jsonb,outcome_checks=$21::jsonb
- WHERE agent_id=$22::text::uuid AND account_id=$23::text::uuid AND version=$24::integer
+  fanout=$20::jsonb,outcome_checks=$21::jsonb,egress=$22::jsonb
+ WHERE agent_id=$23::text::uuid AND account_id=$24::text::uuid AND version=$25::integer
 `
 
 type UpdateAgentVersionSettingsParams struct {
@@ -47972,6 +48010,7 @@ type UpdateAgentVersionSettingsParams struct {
 	Rollout               []byte
 	Fanout                []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 	AgentID               string
 	AccountID             string
 	Version               int32
@@ -48001,6 +48040,7 @@ func (q *Queries) UpdateAgentVersionSettings(ctx context.Context, db DBTX, arg U
 		arg.Rollout,
 		arg.Fanout,
 		arg.OutcomeChecks,
+		arg.Egress,
 		arg.AgentID,
 		arg.AccountID,
 		arg.Version,

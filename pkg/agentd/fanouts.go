@@ -49,6 +49,10 @@ func overridden(claim agentstore.Claim) agentstore.Claim {
 	if preset, ok := agentpresets.Lookup(o.Preset); ok {
 		claim.Harness = agentstore.Harness{Preset: preset.Name, Run: preset.Run, Models: preset.Models}
 	}
+	if o.Preset != "" || o.ModelsOnly || o.TestCommand != "" {
+		// Another program than the version's code gets none of its access.
+		claim.Egress = nil
+	}
 	if o.ModelsOnly || o.TestCommand != "" {
 		// Neither the judge nor a test writes the result its version declares.
 		claim.CapabilityPolicy, claim.ResultSchema, claim.Deliveries = nil, nil, nil

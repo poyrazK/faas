@@ -166,6 +166,10 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 		}
 		admission.ImageKey = key
 	}
+	if e := start.GetEgress(); e != nil {
+		// vmmd checks the names, as it does for a session.
+		admission.Egress = &sched.AgentRunEgress{Allow: e.GetAllow(), CredentialsSealed: e.GetCredentialsSealed(), CredentialSet: e.GetCredentialSet()}
+	}
 	if relay := start.GetRelay(); relay != nil {
 		admission.Relay = &sched.AgentRunRelay{RunID: start.GetRunId(), LeaseToken: relay.GetLeaseToken(), TenantID: relay.GetTenantId(),
 			AgentID: relay.GetAgentId(), AgentVersion: int(relay.GetAgentVersion())}

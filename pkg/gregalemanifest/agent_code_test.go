@@ -56,12 +56,12 @@ func TestParseAgentDefinition(t *testing.T) {
 		t.Fatalf("tests = %v, %v", tests, err)
 	}
 	for raw, want := range map[string]string{
-		`{` + model + `,"harness":{"preset":"codex"}}`: "field harness not found",
-		`{` + model + `,"code":"x.ts"}`:                "field code not found",
-		`{` + model + `} hello`:                        "followed by other output",
-		`{` + model + "}\n---\nhello":                  "followed by other output",
-		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`:                                                         "another @gregale/sdk-node version",
-		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:                                                            "provider \"custom\"",
+		`{` + model + `,"harness":{"preset":"codex"}}`:                                "field harness not found",
+		`{` + model + `,"code":"x.ts"}`:                                               "field code not found",
+		`{` + model + `} hello`:                                                       "followed by other output",
+		`{` + model + "}\n---\nhello":                                                 "followed by other output",
+		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`: "another @gregale/sdk-node version",
+		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:    "provider \"custom\"",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"web_fetch","description":""}]}`:                       "name of a Gregale tool",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"gregale_admit","description":""}]}`:                   "name of a Gregale tool",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"a b","description":""}]}`:                             "letters, digits",
@@ -76,6 +76,40 @@ func TestParseAgentDefinition(t *testing.T) {
 	} {
 		if _, _, err := ParseAgentDefinition("support", "agents/support.ts", []byte(raw), api.PlanPro); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.120s: error %v, want %q", raw, err, want)
+		}
+	}
+}
+
+// adr: 20261226200000 §6 — an agent without network and secrets has none; a
+// secret names its hosts, and its test value is another value.
+func TestAgentDefinitionEgress(t *testing.T) {
+	const model = `"version":1,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]`
+	parse := func(more string) (*api.AgentEgress, error) {
+		a, _, err := ParseAgentDefinition("support", "agents/support.ts", []byte(`{`+model+more+`}`), api.PlanPro)
+		return a.Egress, err
+	}
+	if e, err := parse(""); err != nil || e != nil {
+		t.Fatalf("no settings = %+v, %v", e, err)
+	}
+	e, err := parse(`,"network":{"allow":["docs.example.com"]},"secrets":{"STRIPE_KEY":{"from":"payments/STRIPE_KEY","test_from":"payments-test/STRIPE_KEY","hosts":["api.stripe.com"],"headers":["x-key"]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.AppID != "" || len(e.Secrets) != 1 || e.Secrets[0].Env != "STRIPE_KEY" || e.Secrets[0].TestFrom.Group != "payments-test" ||
+		!slices.Equal(e.AllowRules(), []string{"api.stripe.com", "docs.example.com"}) {
+		t.Fatalf("egress = %+v, rules %v", e, e.AllowRules())
+	}
+	for more, want := range map[string]string{
+		`,"network":{"allow":["10.0.0.1"]}`:                                   "public domain name",
+		`,"network":{"allow":["*"]}`:                                          "public domain name",
+		`,"network":{"deny":["a.com"]}`:                                       "field deny not found",
+		`,"secrets":{"K":{"from":"STRIPE_KEY","hosts":["a.com"]}}`:            "secrets.K.from",
+		`,"secrets":{"K":{"from":"p/K"}}`:                                     "secrets.K",
+		`,"secrets":{"K":{"from":"p/K","test_from":"p/K","hosts":["a.com"]}}`: "must not be the live value",
+		`,"secrets":{"K":{"from":"p/K","hosts":["a.com"],"app_id":"x"}}`:      "field app_id not found",
+	} {
+		if _, err := parse(more); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want %q", more, err, want)
 		}
 	}
 }

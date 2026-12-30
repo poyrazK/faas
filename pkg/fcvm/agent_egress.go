@@ -158,8 +158,9 @@ func (m *Manager) SetAgentEgress(cfg AgentEgressConfig) error {
 func (m *Manager) agentEgressOn() bool { return m.agentEgress.cfg != nil }
 
 // agentEgressVM is whether a wake's VM leaves through the agent tunnel: a
-// sandbox session or a Run with egress (ADR-20261224160000). One without
-// network has none, and an agent run reaches its model over vsock only.
+// sandbox session, or a Run or an agent run with egress (ADR-20261224160000,
+// ADR-20261226200000 §6). One without network has none; an agent run reaches
+// its model over vsock in any case.
 func agentEgressVM(req WakeRequest) bool {
 	return (req.sandboxID != "" || req.ExecutionOnly) && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
 }

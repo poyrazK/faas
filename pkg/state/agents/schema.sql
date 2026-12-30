@@ -175,6 +175,7 @@ CREATE TABLE agent_versions (
  rollout jsonb,
  offer json,
  outcome_checks jsonb,
+ egress jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -3442,4 +3443,20 @@ CREATE TABLE agent_trace_span_contents (
     created_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
+);
+CREATE TABLE secret_groups (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ name text NOT NULL
+);
+CREATE TABLE secret_group_values (
+ group_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ key text NOT NULL
+);
+CREATE TABLE secret_group_links (
+ group_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ project_id uuid,
+ app_id uuid
 );

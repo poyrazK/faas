@@ -25,6 +25,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm/activity"
@@ -486,6 +487,9 @@ type Instance struct {
 	// AgentRunOnly marks a VM WakeAgentRun booted for one agent run. It is
 	// also ExecutionOnly; ExecuteExecution refuses it and RunAgent requires it.
 	AgentRunOnly bool
+	// agentRunTrust is the CA and placeholders the run's request carries to
+	// the guest; nil for a run without secrets.
+	agentRunTrust *agentrunproto.EgressTrust
 	// SandboxID is the sandbox session a VM was booted for
 	// (ADR-20261027090013); empty for every other VM. Only a VM that carries
 	// it serves sandbox calls, and only for that session. WakeSandbox sets

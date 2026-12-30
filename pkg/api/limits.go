@@ -13675,9 +13675,12 @@ var (
 	// take to be imported for its settings, how large those may be, and how
 	// many tools of its own it may have. AgentToolAdmitTimeoutSec bounds
 	// what the gateway does to admit one call, besides a person's wait (§5).
-	AgentDefinitionReadSec   = 10
-	AgentDefinitionMaxBytes  = 256 << 10
-	AgentCodeToolsMax        = 64
+	AgentDefinitionReadSec  = 10
+	AgentDefinitionMaxBytes = 256 << 10
+	AgentCodeToolsMax       = 64
+	// AgentNetworkAllowMax bounds the names an agent's network.allow lists
+	// (§6). Its secrets use the sandbox credentials' limits.
+	AgentNetworkAllowMax     = 20
 	AgentToolAdmitTimeoutSec = 5
 
 	// AgentImagesPerAccount caps the images Gregale keeps for an account's

@@ -134,19 +134,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks,egress)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
   sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(loop_limit)::integer,sqlc.narg(memory)::jsonb,
-  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb,sqlc.narg(offer)::json,sqlc.narg(fanout)::jsonb,sqlc.narg(outcome_checks)::jsonb)
+  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb,sqlc.narg(offer)::json,sqlc.narg(fanout)::jsonb,sqlc.narg(outcome_checks)::jsonb,sqlc.narg(egress)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks FROM agent_versions v
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress FROM agent_versions v
  WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.version=sqlc.arg(version)::integer
   AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
 
@@ -192,7 +192,7 @@ UPDATE agent_versions SET harness_run=sqlc.arg(harness_run)::text[],harness_mode
   keep_workspace=sqlc.arg(keep_workspace)::boolean,triggers=sqlc.arg(triggers)::jsonb,tests=sqlc.arg(tests)::jsonb,
   checkpoints=sqlc.arg(checkpoints)::boolean,loop_limit=sqlc.narg(loop_limit)::integer,memory=sqlc.narg(memory)::jsonb,
   result_schema=sqlc.narg(result_schema)::jsonb,rollout=sqlc.narg(rollout)::jsonb,
-  fanout=sqlc.narg(fanout)::jsonb,outcome_checks=sqlc.narg(outcome_checks)::jsonb
+  fanout=sqlc.narg(fanout)::jsonb,outcome_checks=sqlc.narg(outcome_checks)::jsonb,egress=sqlc.narg(egress)::jsonb
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: SetAgentDescription :exec
@@ -467,6 +467,16 @@ SELECT (input_untrusted OR github_repository IS NOT NULL)::boolean AS untrusted 
 SELECT e.id::text AS id, e.provider::text AS provider, coalesce(b.workflow_name,'')::text AS bound_workflow
  FROM inbound_webhook_endpoints e LEFT JOIN workflow_webhook_bindings b ON b.endpoint_id=e.id
  WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND e.app_id=sqlc.arg(app_id)::text::uuid AND e.name=sqlc.arg(name)::text;
+
+-- name: AgentSecretLinked :one
+-- Whether the account's own group holds the key and is linked to the app or
+-- to an environment of its project.
+SELECT EXISTS (SELECT 1 FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id=g.id AND v.account_id=g.account_id AND v.key=sqlc.arg(key)::text
+  JOIN secret_group_links l ON l.group_id=g.id AND l.account_id=g.account_id
+  JOIN apps a ON a.id=sqlc.arg(app_id)::text::uuid AND a.account_id=g.account_id
+ WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND g.name=sqlc.arg(group_name)::text
+  AND (l.app_id=a.id OR l.project_id=a.project_id))::boolean;
 
 -- name: AgentBucketNamed :one
 SELECT id::text AS id FROM object_buckets
@@ -787,7 +797,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key,
-  f.files AS customer_files
+  f.files AS customer_files, v.egress
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   LEFT JOIN agent_conversation_messages conv ON conv.run_id=r.id AND conv.role='user'

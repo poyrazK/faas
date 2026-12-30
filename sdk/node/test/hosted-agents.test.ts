@@ -40,7 +40,8 @@ test('the settings are written with the names of gregale.yaml', () => {
     model: anthropic({ model: 'claude-sonnet-5-5' }), system: 'be brief', timeout: '5m', budgetUsd: '0.50', ramMb: 1024,
     tools: [defineTool({ name: 'lookup', description: 'Looks up.', inputSchema: idSchema(), readOnly: true, run: () => 'x' }),
       defineTool({ name: 'refund', description: 'Pays back.', inputSchema: schema, requiresApproval: true, untrusted: true, run: () => 'x' })],
-    taintMode: 'deny',
+    taintMode: 'deny', network: { allow: ['docs.example.com'] },
+    secrets: { STRIPE_KEY: { from: 'payments/STRIPE_KEY', testFrom: 'payments-test/STRIPE_KEY', hosts: ['api.stripe.com'] } },
     platformTools: ['sandbox', 'browse'], output: idSchema(),
     triggers: [{ schedule: '0 7 * * 1' }],
     tests: [{ name: 'one', inputs: { q: 1 }, allowTools: ['lookup'], expect: [{ pointer: '/id', equals: '7' }] }],
@@ -50,7 +51,8 @@ test('the settings are written with the names of gregale.yaml', () => {
     version: 1, model: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
     agent_tools: [{ name: 'lookup', description: 'Looks up.', read_only: true },
       { name: 'refund', description: 'Pays back.', untrusted: true, requires_approval: true }],
-    taint_mode: 'deny',
+    taint_mode: 'deny', network: { allow: ['docs.example.com'] },
+    secrets: { STRIPE_KEY: { from: 'payments/STRIPE_KEY', test_from: 'payments-test/STRIPE_KEY', hosts: ['api.stripe.com'] } },
     tools: { gregale_sandbox: 'allow', gregale_browse: 'allow' },
     result_schema: schema, ram_mb: 1024, timeout: '5m', budget_usd: '0.50',
     triggers: [{ schedule: '0 7 * * 1' }],
@@ -73,6 +75,8 @@ test('mistakes in a definition are refused by name', () => {
   assert.throws(() => agentDefinition(defineAgent({ model: scripted().model })), /runs only locally/);
   assert.throws(() => defineAgent({ model, tools: [tool('gregale_admit')] }), /taken by Gregale/);
   assert.throws(() => defineAgent({ model, taintMode: 'allow' } as any), /taintMode must be/);
+  assert.throws(() => defineAgent({ model, network: ['a.com'] } as any), /network must be/);
+  assert.throws(() => defineAgent({ model, secrets: { K: 'sk_live' } } as any), /secrets\.K needs from/);
 });
 
 test('the run ends when the model submits a valid result', async () => {

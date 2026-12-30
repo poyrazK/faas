@@ -75,6 +75,20 @@ export type AgentDelivery =
   | { type: 'bucket'; bucket: string; prefix?: string }
   | { type: string; field?: string };
 
+/** A secret group value that Gregale puts into requests to `hosts`. The agent's code sees a placeholder. */
+export interface AgentSecret {
+  /** `group/KEY`. The group must be linked to the agent's app. */
+  from: string;
+  /** What previews, dev runs, tests and replays get. Without it they have no value. */
+  testFrom?: string;
+  /** The only hosts the value may go to, over HTTPS. The agent may reach them. */
+  hosts: string[];
+  /** Headers that carry the value, besides `authorization`. */
+  headers?: string[];
+  /** Query parameters that carry the value. */
+  query?: string[];
+}
+
 export interface HostedAgentOptions<Inputs = Record<string, unknown>, Output = unknown> {
   description?: string;
   model: ModelAdapter;
@@ -93,6 +107,10 @@ export interface HostedAgentOptions<Inputs = Record<string, unknown>, Output = u
    * a person is asked (`approve`, the default), or the call is refused.
    */
   taintMode?: 'approve' | 'deny';
+  /** Public domain names the agent's tools may reach, with every name below them. Without `network` and `secrets` there is no network. */
+  network?: { allow: string[] };
+  /** Secrets by the name of the variable the code reads. */
+  secrets?: Record<string, AgentSecret>;
   /** What a run's result must look like. The model answers through a tool of this shape. */
   output?: JSONSchema | StandardSchema<Output>;
   /** Turns a run's inputs into the first message. Without it, the run's prompt or its inputs as JSON are used. */
@@ -120,7 +138,7 @@ export interface HostedAgent<Inputs = any, Output = any> {
 
 const OPTION_NAMES: Record<keyof HostedAgentOptions, true> = {
   description: true, model: true, integration: true, system: true, tools: true, platformTools: true, maxTurns: true,
-  toolCalls: true, taintMode: true, output: true, prompt: true, ramMb: true, timeout: true, budgetUsd: true, triggers: true, tests: true,
+  toolCalls: true, taintMode: true, network: true, secrets: true, output: true, prompt: true, ramMb: true, timeout: true, budgetUsd: true, triggers: true, tests: true,
   rollout: true, deliver: true, recordContent: true, keepWorkspace: true,
 };
 
@@ -138,6 +156,10 @@ export function defineAgent<Inputs = Record<string, unknown>, Output = unknown>(
     if (tool.name === RESULT_TOOL || platform.has(tool.name) || tool.name.startsWith('gregale_')) throw new Error(`tool name "${tool.name}" is taken by Gregale`);
   }
   if (options.taintMode !== undefined && options.taintMode !== 'approve' && options.taintMode !== 'deny') throw new Error("taintMode must be 'approve' or 'deny'");
+  if (options.network !== undefined && !Array.isArray(options.network?.allow)) throw new Error("network must be { allow: ['api.example.com'] }");
+  for (const [name, secret] of Object.entries(options.secrets ?? {})) {
+    if (typeof secret?.from !== 'string' || !Array.isArray(secret.hosts)) throw new Error(`secrets.${name} needs from: 'group/KEY' and hosts: ['api.example.com']`);
+  }
   if (options.output !== undefined) toJSONSchema(options.output, 'output');
   platformPolicy(options.platformTools);
   // The loop's own checks of tool names, limits and duplicates.
@@ -177,6 +199,8 @@ export function agentDefinition(agent: HostedAgent): Record<string, unknown> {
     tools: platformPolicy(o.platformTools),
     tool_calls: o.toolCalls,
     taint_mode: o.taintMode,
+    network: o.network,
+    secrets: o.secrets && Object.fromEntries(Object.entries(o.secrets).map(([name, { testFrom, ...secret }]) => [name, { ...secret, test_from: testFrom }])),
     result_schema: o.output && toJSONSchema(o.output, 'output'),
     ram_mb: o.ramMb,
     timeout: o.timeout,

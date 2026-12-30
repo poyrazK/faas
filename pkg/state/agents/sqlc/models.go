@@ -1754,6 +1754,7 @@ type AgentVersion struct {
 	Rollout               []byte
 	Offer                 []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -3347,6 +3348,25 @@ type SandboxWorkspaceSnapshot struct {
 
 type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type SecretGroupLink struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	AppID     pgtype.UUID
+}
+
+type SecretGroupValue struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	Key       string
 }
 
 type StoredWorkflow struct {

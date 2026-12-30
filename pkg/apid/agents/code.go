@@ -58,6 +58,7 @@ func (h *Handler) definedAgent(name, file, digest string, definition []byte, pla
 		prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
 		return declared, prob
 	}
+	declared.Spec.Egress = a.Egress
 	if len(a.CodeTools) > 0 {
 		policy := api.AgentCapabilityPolicy{TaintMode: a.TaintMode}
 		if declared.Spec.CapabilityPolicy != nil {

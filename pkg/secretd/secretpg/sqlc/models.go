@@ -8,6 +8,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Agent struct {
+	ID    pgtype.UUID
+	State string
+}
+
+type AgentRollout struct {
+	AgentID   pgtype.UUID
+	ToVersion int32
+	State     string
+}
+
+type AgentRun struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	AgentID        pgtype.UUID
+	AgentVersion   int32
+	Trigger        string
+	State          string
+	LeaseToken     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+}
+
+type AgentVersion struct {
+	AgentID pgtype.UUID
+	Version int32
+	Egress  []byte
+}
+
 type ApiConsumer struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -18,6 +46,7 @@ type ApiConsumer struct {
 
 type App struct {
 	ID        pgtype.UUID
+	AccountID pgtype.UUID
 	ProjectID pgtype.UUID
 	Manifest  []byte
 }
@@ -260,6 +289,13 @@ type SecretGroup struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Name      string
+}
+
+type SecretGroupLink struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	AppID     pgtype.UUID
 }
 
 type SecretGroupValue struct {

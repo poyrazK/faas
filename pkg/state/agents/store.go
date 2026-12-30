@@ -213,6 +213,9 @@ type VersionSpec struct {
 	// OutcomeChecks are what must be true after a run for it to succeed
 	// (ADR-20261225110748). Only a deploy sets them.
 	OutcomeChecks []api.AgentOutcomeCheck `json:",omitempty"`
+	// Egress is the network and the secrets of an agent written in code
+	// (ADR-20261226200000 §6); nil: no network.
+	Egress *api.AgentEgress `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -602,6 +605,12 @@ func (s *Store) versionParams(ctx context.Context, tx pgx.Tx, accountID string, 
 			return none, fmt.Errorf("encode outcome checks: %w", err)
 		}
 	}
+	var egress []byte
+	if spec.Egress != nil {
+		if egress, err = json.Marshal(spec.Egress); err != nil {
+			return none, fmt.Errorf("encode egress: %w", err)
+		}
+	}
 	fanout, err := encodeFanout(spec.Fanout)
 	if err != nil {
 		return none, err
@@ -636,7 +645,7 @@ func (s *Store) versionParams(ctx context.Context, tx pgx.Tx, accountID string, 
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
 		Checkpoints: spec.Checkpoints, Memory: memory, LoopLimit: optInt(spec.LoopLimit),
-		Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout, OutcomeChecks: checks,
+		Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout, OutcomeChecks: checks, Egress: egress,
 	}, nil
 }
 
@@ -1320,6 +1329,10 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode outcome checks: %w", err)
 		}
 	}
+	egress, err := decodeEgress(row.Egress)
+	if err != nil {
+		return Version{}, err
+	}
 	fanout, err := decodeFanout(row.Fanout)
 	if err != nil {
 		return Version{}, err
@@ -1338,7 +1351,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout, OutcomeChecks: checks,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout, OutcomeChecks: checks, Egress: egress,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1439,4 +1452,15 @@ func isUUID(s string) bool {
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func decodeEgress(raw []byte) (*api.AgentEgress, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	egress := &api.AgentEgress{}
+	if err := json.Unmarshal(raw, egress); err != nil {
+		return nil, fmt.Errorf("decode egress: %w", err)
+	}
+	return egress, nil
 }

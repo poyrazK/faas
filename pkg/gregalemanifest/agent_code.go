@@ -41,12 +41,26 @@ type AgentCodeTool struct {
 	RequiresApproval bool `yaml:"requires_approval,omitempty"`
 }
 
+// AgentCodeSecret is a secret of an agent in code. From and TestFrom are
+// "group/KEY".
+type AgentCodeSecret struct {
+	From     string   `yaml:"from"`
+	TestFrom string   `yaml:"test_from,omitempty"`
+	Hosts    []string `yaml:"hosts"`
+	Headers  []string `yaml:"headers,omitempty"`
+	Query    []string `yaml:"query,omitempty"`
+}
+
 // AgentDefinition is what an agent's code says about it
 // (ADR-20261226200000 §3). A build writes it, so it is untrusted.
 type AgentDefinition struct {
 	Version    int             `yaml:"version"`
 	Model      AgentCodeModel  `yaml:"model"`
 	AgentTools []AgentCodeTool `yaml:"agent_tools"`
+	Network    struct {
+		Allow []string `yaml:"allow"`
+	} `yaml:"network,omitempty"`
+	Secrets map[string]AgentCodeSecret `yaml:"secrets,omitempty"`
 
 	// The settings gregale.yaml has too, under the same names and checks.
 	Description   string                `yaml:"description,omitempty"`
@@ -155,6 +169,10 @@ func (d *AgentDefinition) config(name string) (AgentConfig, error) {
 	if err != nil {
 		return AgentConfig{}, err
 	}
+	egress, err := d.egress()
+	if err != nil {
+		return AgentConfig{}, err
+	}
 	for i, t := range d.Tests {
 		if _, file := t.Inputs.(string); file {
 			return AgentConfig{}, fmt.Errorf("tests[%d].inputs must be an object; import a JSON file to use one", i)
@@ -162,9 +180,40 @@ func (d *AgentDefinition) config(name string) (AgentConfig, error) {
 	}
 	return AgentConfig{Name: name, Description: d.Description,
 		Harness: AgentHarnessConfig{Run: agentcode.RunCommand(), Models: map[string]string{d.Model.Provider: variable}},
-		RAMMB:   d.RAMMB, Timeout: d.Timeout, BudgetUSD: d.BudgetUSD, Tools: d.Tools, ToolCalls: d.ToolCalls, TaintMode: d.TaintMode, CodeTools: tools, Deliver: d.Deliver,
+		RAMMB:   d.RAMMB, Timeout: d.Timeout, BudgetUSD: d.BudgetUSD, Tools: d.Tools, ToolCalls: d.ToolCalls, TaintMode: d.TaintMode, CodeTools: tools, Egress: egress, Deliver: d.Deliver,
 		RecordContent: d.RecordContent, KeepWorkspace: d.KeepWorkspace, ResultSchema: d.ResultSchema,
 		Triggers: d.Triggers, Tests: d.Tests, Rollout: d.Rollout}, nil
+}
+
+// egress is what the agent may reach, or nil for no network.
+func (d *AgentDefinition) egress() (*api.AgentEgress, error) {
+	if len(d.Network.Allow)+len(d.Secrets) == 0 {
+		return nil, nil
+	}
+	e := &api.AgentEgress{Allow: d.Network.Allow}
+	for _, env := range slices.Sorted(maps.Keys(d.Secrets)) {
+		in := d.Secrets[env]
+		s := api.AgentSecret{Env: env, Hosts: in.Hosts, Headers: in.Headers, Query: in.Query}
+		var err error
+		if s.From, err = api.ParseAgentSecretRef(in.From); err != nil {
+			return nil, fmt.Errorf("secrets.%s.from: %w", env, err)
+		}
+		if in.TestFrom != "" {
+			test, err := api.ParseAgentSecretRef(in.TestFrom)
+			if err != nil {
+				return nil, fmt.Errorf("secrets.%s.testFrom: %w", env, err)
+			}
+			if test == s.From {
+				return nil, fmt.Errorf("secrets.%s.testFrom must not be the live value", env)
+			}
+			s.TestFrom = &test
+		}
+		e.Secrets = append(e.Secrets, s)
+	}
+	if err := e.Validate(); err != nil {
+		return nil, err
+	}
+	return e, nil
 }
 
 // agentCodeToolName is what the SDK and the model providers accept.

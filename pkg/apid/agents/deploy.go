@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -237,6 +238,11 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	if e.Kind == agentstore.ReferenceEndpoint {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEndpointNotFound, "Inbound endpoint not found",
 			fmt.Sprintf("agents.%s: the app has no inbound webhook endpoint named %q", e.Agent, e.Name))
+	}
+	if e.Kind == agentstore.ReferenceSecret {
+		group, _, _ := strings.Cut(e.Name, "/")
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentSecretNotLinked, "Secret not linked", fmt.Sprintf(
+			"agents.%s: secret %s cannot be used: the group must hold the key and be linked to the agent's app; run `gregale secret-group link %s --app <app> --env <environment>`", e.Agent, e.Name, group))
 	}
 	if e.Kind == agentstore.ReferenceBucket {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found", detail)

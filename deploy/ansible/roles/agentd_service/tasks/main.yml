@@ -99,6 +99,38 @@
   when: faas_agentd_enabled | bool
   notify: restart faas-agentd
 
+# ADR-20261226200000 §6: secretd seals the secrets of agent runs; without this
+# drop-in runs that name secrets fail as secrets_unavailable. secretd_service
+# issues the leaf. systemd refuses to start agentd while the key is missing, so
+# the drop-in waits for it: a leaf that a release adds exists only after the
+# next converge.
+- name: agentd_service — look for agentd's secretd client leaf
+  ansible.builtin.stat:
+    path: /etc/faas/tls/secretd-agentd/agentd.key
+  register: faas_agentd_secretd_leaf
+
+- name: agentd_service — configure run secrets
+  ansible.builtin.template:
+    src: 57-faas-agentd-run-secrets.conf.j2
+    dest: /etc/systemd/system/faas-agentd.service.d/57-faas-agentd-run-secrets.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - faas_agentd_enabled | bool
+    - faas_secretd_listen | default('') is match('tcp://')
+    - faas_agentd_secretd_leaf.stat.exists
+  notify: restart faas-agentd
+
+- name: agentd_service — remove run secrets while secretd is off or the leaf is missing
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-agentd.service.d/57-faas-agentd-run-secrets.conf
+    state: absent
+  when: >-
+    not (faas_agentd_enabled | bool) or faas_secretd_listen | default('') is not match('tcp://')
+    or not faas_agentd_secretd_leaf.stat.exists
+  notify: restart faas-agentd
+
 - name: agentd_service — remove configuration when disabled
   ansible.builtin.file:
     path: "{{ item }}"

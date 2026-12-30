@@ -2845,6 +2845,7 @@ type AgentVersion struct {
 	// ADR-20261222121500 amendment 5: repeats after which a looping run's model calls are refused; null never stops one.
 	LoopLimit     pgtype.Int4
 	OutcomeChecks []byte
+	Egress        []byte
 }
 
 type AgentWebhookReceipt struct {
