@@ -136,7 +136,10 @@ The daemon (`wire.HandoffRequests`, `wire.Handoff`):
    main process do this). From then on systemd tracks the successor: its
    watchdog pings, its exit, its `Restart=`. The old generation stops sending
    sd_notify messages.
-6. The old generation stops accepting and finishes what it holds.
+6. The old generation stops accepting and finishes what it holds. (Amended
+   2026-12-29: that includes the TLS handshakes a compute edge has accepted
+   but not completed, and their first requests. The listener used to reset
+   those clients when it closed.)
 
 Any failure before step 5 completes stops the successor and leaves the old
 generation serving; the unit never has zero processes. A second reload while
@@ -149,7 +152,7 @@ briefly a third finishing its last grace.
 | | Keeps until done | Stops at the hand-off |
 | --- | --- | --- |
 | all four | in-flight HTTP requests and long polls; per-request sinks (usage outbox, request telemetry, audit) | listeners, `/metrics` and health (the successor answers), sd_notify |
-| gatewayd-public | SSE and WebSocket proxying | raw TCP/UDP ingress, DNS hand-off subscriber, standby warm-up |
+| gatewayd-public | SSE and WebSocket proxying; on a compute edge, TLS handshakes in progress and port 80 redirects | raw TCP/UDP ingress, DNS hand-off subscriber, standby warm-up |
 | gatewayd-internal | SSE, WebSocket and vmmd stream proxying; private service TCP sessions | meterd's egress stream (meterd reconnects to the successor), log-drain delivery (the successor takes the spool lease), wake-ahead persistence, runtime gateway heartbeat, surface cert renewal, guest service DNS |
 | apid | SSE streams, long polls, uploads | every background worker (its generation context ends), internal gRPC servers (clients reconnect) |
 | realtimed | nothing long-lived | WebSocket sessions |

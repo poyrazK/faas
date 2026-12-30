@@ -9,10 +9,12 @@ import (
 
 // Scores of an agent run (ADR-20261222121500 amendment 7).
 
-// Who gave a score: a caller with a key, or a web page's visitor with a token.
+// Who gave a score: a caller with a key, a web page's visitor with a token, or
+// the customer a sold agent ran for (ADR-20261228160000).
 const (
-	AgentRunScoreSourceAPI  = "api"
-	AgentRunScoreSourceUser = "user"
+	AgentRunScoreSourceAPI      = "api"
+	AgentRunScoreSourceUser     = "user"
+	AgentRunScoreSourceCustomer = "customer"
 )
 
 // AgentRunScoreNameDefault is the name of a score token that names none.
