@@ -30,6 +30,19 @@ broken for customers.
    `journalctl -u faas-vmmd | grep -i native-snap`. vmmd refuses to start when
    it cannot open `/srv/fc/native-snap` (rc.411 took bhs-2 down this way).
 
+## FaasExecutionNetworkedTemplateNotReady
+
+Applies to `FaasExecutionNetworkedTemplateNotReady` (warn, internal). Runs that
+name hosts never use a plain template. Theirs are captured with a network device
+from `faas_execution_networked_template_shapes`, and
+`schedd_execution_networked_template_ready{runtime}` is 1 when the last tick left
+one ready. The node has had none for 30 minutes, so those runs cold boot; plain
+runs are not affected.
+
+Check schedd's journal as above; the failed capture logs `networked=true`. If it
+cannot be fixed soon, set the shapes to `[]` and release: the capture is
+otherwise tried again every minute.
+
 ## FaasExecutionTemplateUnused
 
 Applies to `FaasExecutionTemplateUnused` (warn, internal). A node has held a
@@ -51,11 +64,6 @@ captured shapes that match nothing customers send.
    Check schedd's journal for `execution template identity invalid`, and
    that the node has finished capturing since the last release (a release
    changes the runtime base, so older templates no longer match).
-
-Runs that name hosts never use a plain template. Their shapes are in
-`faas_execution_networked_template_shapes`, and neither the readiness gauge nor
-its alert covers them: a failed capture logs `execution template publication
-failed` with `networked=true`.
 
 To capture another shape, add it to `faas_execution_template_shapes` and
 release; each shape costs one memory file of its size per compute node.

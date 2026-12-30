@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "989b608dc32e58652826228cf6bf45d61ad85cc7ee4192de5b97c2ad81ae7826",
+      "revision": "52fbdb731a0b4d7cbb558c92fe6367b5fd17e3fc1a95f1410223ed1905f66040",
       "files": [
         "faas.rules.yml"
       ],
@@ -5847,6 +5847,19 @@
           }
         },
         {
+          "id": "b513dc262e85ee362c5060be9bdfa8319a7ccf6f4f1bac30ba53c6e0390856e7",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_code_run_templates",
+          "rule_name": "FaasExecutionNetworkedTemplateNotReady",
+          "definition": {
+            "expression_hash": "eeaa563e13a78b9bc0fea57ed312fbab8a9358d564a3c48dc456fe16528c1b3f",
+            "labels_hash": "f809f6a30c613f7aa991b4847847a375c30b1d62f56290fcf9c44ac180c0551d",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "09ffc6211e0493851c7b2b5f67234609a6aa09a11cd8dc25ae1e4a638f645b7a"
+          }
+        },
+        {
           "id": "b570100ad568d2931e1d2d5107954c345f1a6663fa3939a129da5bcee9bf97d3",
           "file_name": "faas.rules.yml",
           "group_name": "faas_billing",
@@ -8138,7 +8151,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "eefda1f92ab55a5e279d32254d96a4d7b03ed0d038a6bae3c55b93d1fcf30b5f",
+      "revision": "f96ffef69f11feff4750f93fab8753547b039ac8ff84dfa4c2d7b2e8479c26ee",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -14229,6 +14242,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "c6378115b8925dc307d88fb71a3090272e59774a42a241f73beb236fa3558578"
+          }
+        },
+        {
+          "id": "b513dc262e85ee362c5060be9bdfa8319a7ccf6f4f1bac30ba53c6e0390856e7",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_code_run_templates",
+          "rule_name": "FaasExecutionNetworkedTemplateNotReady",
+          "definition": {
+            "expression_hash": "eeaa563e13a78b9bc0fea57ed312fbab8a9358d564a3c48dc456fe16528c1b3f",
+            "labels_hash": "f809f6a30c613f7aa991b4847847a375c30b1d62f56290fcf9c44ac180c0551d",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "09ffc6211e0493851c7b2b5f67234609a6aa09a11cd8dc25ae1e4a638f645b7a"
           }
         },
         {

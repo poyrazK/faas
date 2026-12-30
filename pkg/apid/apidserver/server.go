@@ -4859,6 +4859,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/market/listings/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Publish)))))
 	mux.HandleFunc("DELETE /v1/market/listings/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Unpublish)))))
 	mux.HandleFunc("GET /v1/market/earnings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).Earnings)))))
+	mux.HandleFunc("GET /v1/market/profit", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).Profit)))))
 	mux.HandleFunc("POST /v1/market/calls/{id}/refund", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Refund)))))
 	mux.HandleFunc("GET /v1/market/listings/{name}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).ListingCalls)))))
 	mux.HandleFunc("GET /v1/market/services", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).SearchServices)))))
@@ -5466,6 +5467,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.recoverProjectPromotionMigration)))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/{action}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.controlProjectPromotion)))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackProjectEnvironmentPromotion)))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.resumeProjectEnvironmentPromotion)))))
 	mux.HandleFunc("GET /v1/projects/{slug}/delete-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewDeleteProject))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteProject))))
 
