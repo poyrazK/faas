@@ -151,6 +151,10 @@ export type AppResponse = {
    */
   sandbox_caller_environments?: Array<string>;
   /**
+   * Environments whose deployments accept private calls from the account's hosted agents that name this app. Omitted when none do.
+   */
+  agent_caller_environments?: Array<string>;
+  /**
    * Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omitted when none do.
    */
   tenant_sandbox_caller_environments?: Array<string>;

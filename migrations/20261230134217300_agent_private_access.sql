@@ -18,6 +18,7 @@ BEGIN
 END
 $$;
 -- +goose StatementEnd
+-- migration-lint: allow index-build sandbox_connector_dials: tickets live for seconds and every dial prunes the expired ones, so the table holds a handful of rows
 CREATE INDEX IF NOT EXISTS sandbox_connector_dials_agent_run_idx ON sandbox_connector_dials (agent_run_id);
 
 -- +goose Down

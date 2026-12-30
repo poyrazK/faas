@@ -23235,6 +23235,7 @@ type SandboxConnectorDial struct {
 	SandboxID    pgtype.UUID
 	Service      string
 	ExpiresAt    pgtype.Timestamptz
+	AgentRunID   pgtype.UUID
 }
 
 type SandboxCredentialSealAudit struct {
