@@ -26906,45 +26906,6 @@ gregale agent trace settings --record-content on
 
 Prompts, answers and tool results are dropped on arrival unless --record-content is on. Recorded text is redacted and deleted after 7 days.
 
-### agent team
-
-list · run
-
-#### agent team list
-
-List the teams of the app&#39;s live release
-
-`gregale agent team list --app <SLUG> [--json]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app whose gregale.yaml declares the teams | required |
-| `--json` | Print JSON |  |
-
-#### agent team run
-
-Start a team: a mission with its agents and tasks
-
-`gregale agent team run --app <SLUG> [--input <JSON>] [--title <TEXT>] [--budget <USD>] [--json] <team>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app whose gregale.yaml declares the team | required |
-| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
-| `--title <TEXT>` | what the mission is for (default: the team&#39;s name) |  |
-| `--budget <USD>` | spend at most this many US dollars, below the team&#39;s own budget |  |
-| `--json` | Print JSON |  |
-
-Examples:
-
-```sh
-gregale agent team run release-notes --app shop --input '{"version":"1.4"}'
-```
-
-The mission finishes by itself once every task is done. If the team needs a person, the people who may decide get an email.
-
-The agents&#39; runs and model calls are billed to the app&#39;s account, up to the team&#39;s budget.
-
 ### agent failure
 
 Group an agent&#39;s failed runs by how they failed
