@@ -42,6 +42,25 @@ type SandboxJobTrigger struct {
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
 
+// SandboxJobTriggerResult is a trigger as it was set. Its lists are filled only
+// for allow_secrets, whose secrets are as safe as the branches it names.
+type SandboxJobTriggerResult struct {
+	SandboxJobTrigger
+	// UnprotectedBranches have no protection rule or ruleset in GitHub.
+	UnprotectedBranches []string `json:"unprotected_branches,omitempty"`
+	// UncheckedBranches do not exist yet, or GitHub could not be read.
+	UncheckedBranches []string `json:"unchecked_branches,omitempty"`
+}
+
+// Branches are the branches whose pushes or schedule run the definition.
+func (t SandboxJobTrigger) Branches() []string {
+	out := slices.Clone(t.PushBranches)
+	if t.Schedule != nil && !slices.Contains(out, t.Schedule.Branch) {
+		out = append(out, t.Schedule.Branch)
+	}
+	return out
+}
+
 func (t SandboxJobTrigger) Validate() *Problem {
 	if prob := (SandboxCheckoutRequest{Repository: t.Repository, InstallationID: t.InstallationID}).Validate(); prob != nil {
 		return prob
@@ -148,8 +167,8 @@ func (c *Client) GetSandboxJobTrigger(ctx context.Context, name string) (Sandbox
 	return out, c.do(ctx, http.MethodGet, jobDefinitionPath(name)+"/trigger", nil, &out)
 }
 
-func (c *Client) PutSandboxJobTrigger(ctx context.Context, name string, trigger SandboxJobTrigger) (SandboxJobTrigger, error) {
-	var out SandboxJobTrigger
+func (c *Client) PutSandboxJobTrigger(ctx context.Context, name string, trigger SandboxJobTrigger) (SandboxJobTriggerResult, error) {
+	var out SandboxJobTriggerResult
 	if prob := ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
 		return out, prob
 	}
