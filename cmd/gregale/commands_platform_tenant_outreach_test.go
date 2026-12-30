@@ -34,7 +34,7 @@ func TestCmdPlatformTenantOutreach(t *testing.T) {
 		case "GET customer-outreach/messages?status=draft":
 			out = api.CustomerOutreachMessageList{Messages: []api.CustomerOutreachMessage{draft}, NextBefore: "m1"}
 		case "GET customer-outreach/messages/m1":
-			out = api.CustomerOutreachMessageDetail{CustomerOutreachMessage: draft, Preview: &api.CustomerOutreachPreview{Title: "Subject", Body: "Hello Acme"}}
+			out = api.CustomerOutreachMessageDetail{CustomerOutreachMessage: draft, Preview: &api.CustomerOutreachPreview{Title: "Subject", Body: "Hello Acme\na\tb\nlonger word\tc"}}
 		case "POST customer-outreach/messages/m1/approve":
 			draft.Status = "queued"
 			out = draft
@@ -79,7 +79,7 @@ func TestCmdPlatformTenantOutreach(t *testing.T) {
 	run(0, "outreach-stop", "--id", "t1")
 	run(0, "outreach-allow", "--id", "t1")
 	run(0, "outreach-disconnect", "--app", "shop-auth")
-	for _, want := range []string{"No Auth app is connected", "Next page: --before m1", "Acme", "Hello Acme", "queued", "Stopped", "Allowed", "Disconnected"} {
+	for _, want := range []string{"No Auth app is connected", "Next page: --before m1", "Acme", "Hello Acme\na\tb\nlonger word\tc\n", "queued", "Stopped", "Allowed", "Disconnected"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, stdout)
 		}

@@ -230,7 +230,9 @@ func printOutreachMessage(tw *tabwriter.Writer, v api.CustomerOutreachMessageDet
 		_, _ = fmt.Fprintf(tw, "Not sent now\t%s\n", v.Blocked)
 	}
 	if v.Preview != nil {
-		_, _ = fmt.Fprintf(tw, "Subject\t%s\n\n%s\n", v.Preview.Title, v.Preview.Body)
+		_, _ = fmt.Fprintf(tw, "Subject\t%s\n\n", v.Preview.Title)
+		_ = tw.Flush()
+		_, _ = fmt.Fprintln(osStdout, v.Preview.Body) // not through tw: it would realign tabs
 	}
 }
 
