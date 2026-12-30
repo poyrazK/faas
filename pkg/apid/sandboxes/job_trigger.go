@@ -138,7 +138,7 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 		"name": name, "repository": trigger.Repository, "repository_id": repositoryID, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
 		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule, "matrix": trigger.Matrix, "workflow": trigger.Workflow, "changes": trigger.Changes, "merge_result": trigger.MergeResult, "skip_failure_email": trigger.SkipFailureEmail, "allow_secrets": trigger.AllowSecrets,
 	})
-	httpkit.WriteJSON(w, http.StatusOK, trigger)
+	httpkit.WriteJSON(w, http.StatusOK, h.withBranchProtection(r.Context(), acct.ID, trigger))
 }
 
 func (h *Handler) triggerError(w http.ResponseWriter, acct state.Account, err error) {

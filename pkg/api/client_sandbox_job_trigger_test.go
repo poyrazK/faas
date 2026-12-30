@@ -38,7 +38,7 @@ func TestSandboxJobTriggerValidate(t *testing.T) {
 		{"no failure email", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipFailureEmail: true}, true},
 		{"secrets on a push branch", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true}, true},
 		{"secrets on pull requests", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, AllowSecrets: true}, false},
-		{"secrets in a pipeline", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true, Workflow: "ci"}, false},
+		{"secrets in a pipeline", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true, Workflow: "ci"}, true},
 		{"no failure email for pull requests", SandboxJobTrigger{Repository: "acme/api", SkipFailureEmail: true}, false},
 		{"no paths", SandboxJobTrigger{Repository: "acme/api", Changes: &SandboxChanges{}}, false},
 		{"bad path", SandboxJobTrigger{Repository: "acme/api", Changes: &SandboxChanges{Include: []string{"/web"}}}, false},

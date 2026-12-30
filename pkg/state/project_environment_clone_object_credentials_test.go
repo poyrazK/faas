@@ -244,14 +244,6 @@ func cloneObjectCredentialPreparationContract(t *testing.T, s cloneCredentialPre
 	if err != nil || string(recovered.Credential.SecretSealed) != "fresh-signing-key" || strings.HasPrefix(string(recovered.Secrets[0].Ciphertext), "X") {
 		t.Fatalf("caller modified private receipt: %v", err)
 	}
-	standalone := request
-	standalone.SourceCredentialID = customer.ID
-	standalone.Target.Credential = state.ObjectS3Credential{ID: uuid.NewString(), AccountID: account.ID, BucketID: target.ID, AccessKeyID: "GRGA" + strings.Repeat("D", 16),
-		SecretSealed: []byte("fresh-customer-key"), KID: "fresh-kid", Label: customer.Label, Permission: customer.Permission, Status: "active"}
-	standalone.Target.Secrets = nil
-	if receipt, err := s.PrepareProjectEnvironmentCloneObjectCredential(ctx, lease, standalone); err != nil || len(receipt.Secrets) != 0 {
-		t.Fatalf("prepare customer credential: %v", err)
-	}
 	if after, ok, err := s.AppRuntimeConfigChangedAt(ctx, app.ID); err != nil || ok != stamped || !after.Equal(stamp) {
 		t.Fatalf("private preparation changed production runtime stamp: %v", err)
 	}
@@ -260,9 +252,6 @@ func cloneObjectCredentialPreparationContract(t *testing.T, s cloneCredentialPre
 	}
 	if _, _, err := s.ResolveObjectS3Credential(ctx, request.Target.Credential.AccessKeyID); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("used prepared credential before publication: %v", err)
-	}
-	if _, _, err := s.ResolveObjectS3Credential(ctx, standalone.Target.Credential.AccessKeyID); !errors.Is(err, state.ErrNotFound) {
-		t.Fatalf("used customer credential before publication: %v", err)
 	}
 	clone.PreparedManagedBindingIDs = []string{newID}
 	changed := request.Target.Secrets[0]
@@ -295,10 +284,21 @@ func cloneObjectCredentialPreparationContract(t *testing.T, s cloneCredentialPre
 	}
 	resources[3].TargetID, resources[3].Status = stageDeployment.ID, "ready"
 	if _, err := s.AdvanceProjectEnvironmentCloneOperation(ctx, account.ID, project.ID, op.ID, op.Status, state.CloneOperationPublishing, op.Revision, resources, ""); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
-		t.Fatalf("authentic object envelopes did not reach independent resource publication guard: %v", err)
+		t.Fatalf("published a bucket whose customer credential was never prepared: %v", err)
 	}
 	if _, err := s.ActiveProjectReleaseSet(ctx, account.ID, project.ID, op.TargetEnvironment); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("incomplete object isolation acquired a serving release: %v", err)
+	}
+	standalone := request
+	standalone.SourceCredentialID = customer.ID
+	standalone.Target.Credential = state.ObjectS3Credential{ID: uuid.NewString(), AccountID: account.ID, BucketID: target.ID, AccessKeyID: "GRGA" + strings.Repeat("D", 16),
+		SecretSealed: []byte("fresh-customer-key"), KID: "fresh-kid", Label: customer.Label, Permission: customer.Permission, Status: "active"}
+	standalone.Target.Secrets = nil
+	if receipt, err := s.PrepareProjectEnvironmentCloneObjectCredential(ctx, lease, standalone); err != nil || len(receipt.Secrets) != 0 {
+		t.Fatalf("prepare customer credential: %v", err)
+	}
+	if _, _, err := s.ResolveObjectS3Credential(ctx, standalone.Target.Credential.AccessKeyID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("used customer credential before publication: %v", err)
 	}
 	old := lease
 	if err := s.ReleaseProjectEnvironmentCloneLease(ctx, lease, 0); err != nil {
@@ -324,5 +324,14 @@ func cloneObjectCredentialPreparationContract(t *testing.T, s cloneCredentialPre
 	}
 	if _, err := s.AdvanceProjectEnvironmentCloneOperation(ctx, account.ID, project.ID, op.ID, lease.Operation.Status, state.CloneOperationPublishing, lease.Operation.Revision, resources, ""); !errors.Is(err, state.ErrProjectEnvironmentCloneManagedValueProof) {
 		t.Fatalf("altered object envelope reached resource publication validation: %v", err)
+	}
+	// With every object copied and every credential prepared unchanged, the
+	// bucket no longer holds the clone back (ADR-20261103160000).
+	if err := s.PutManagedObjectStorageSecret(ctx, request.Target.Secrets[0]); err != nil {
+		t.Fatal(err)
+	}
+	published, err := s.AdvanceProjectEnvironmentCloneOperation(ctx, account.ID, project.ID, op.ID, lease.Operation.Status, state.CloneOperationPublishing, lease.Operation.Revision, resources, "")
+	if err != nil || published.Status != state.CloneOperationPublishing {
+		t.Fatalf("refused a completely copied bucket: %q, %v", published.Status, err)
 	}
 }

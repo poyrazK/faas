@@ -13611,6 +13611,10 @@ var (
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
 	AgentTestsPerAgent = 10
 	AgentTestExpectMax = 20
+
+	// AgentOutcomeChecksMax caps the outcome checks one agent declares
+	// (ADR-20261225110748), by plan.
+	AgentOutcomeChecksMax = [4]int{0, 3, 10, 20}
 	// AgentTestAttempts is how often a case that could not run is started
 	// before it is reported as unavailable.
 	AgentTestAttempts = 3
@@ -14231,6 +14235,24 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// The sandbox traffic log (ADR-20261228185458): a session adds at most
+	// SandboxTrafficHostsPerMinute groups a minute, with traffic to further
+	// hosts under an empty host, and keeps at most SandboxTrafficRefusalsMax
+	// refusals. SandboxTrafficRetentionDays is how long both are kept, and
+	// SandboxTrafficReportSec how often vmmd reports a session's.
+	// SandboxTrafficAddressesMax bounds the addresses kept with a host and
+	// port in a minute, SandboxDestinationAddressesMax those shown for it.
+	SandboxTrafficHostsPerMinute   = 200
+	SandboxTrafficAddressesMax     = 8
+	SandboxDestinationAddressesMax = 100
+	SandboxTrafficRefusalsMax      = 1000
+	SandboxTrafficRetentionDays    = [4]int{1, 7, 30, 90}
+	SandboxTrafficReportSec        = 60
+	SandboxTrafficPageDefault      = 100
+	SandboxTrafficPageMax          = 1000
+	// SandboxDestinationsMax bounds the destinations a suggested allow list
+	// is made from.
+	SandboxDestinationsMax = 1000
 	// SandboxNetworkUpdateWaitSec bounds how long PATCH
 	// /v1/sandboxes/{id}/network waits for the running VM to apply the
 	// change (ADR-20261210094342 §2); past it apid answers
@@ -16150,6 +16172,21 @@ const (
 	// AgentResultSchemaMaxBytes bounds a version's result_schema
 	// (ADR-20261224190100).
 	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentOutcomeCheckWithinDefaultSec and AgentOutcomeCheckWithinMaxSec are
+	// how long a check may take to hold after its run ends.
+	AgentOutcomeCheckWithinDefaultSec = 60
+	AgentOutcomeCheckWithinMaxSec     = 900
+	// AgentOutcomeCheckUnavailableSec is how much longer Gregale tries a
+	// check it could not run before the run ends outcome_check_unavailable.
+	AgentOutcomeCheckUnavailableSec = 900
+	// AgentOutcomeCheckParamsMax and AgentOutcomeCheckParamMaxBytes bound the
+	// values one check binds.
+	AgentOutcomeCheckParamsMax     = 8
+	AgentOutcomeCheckParamMaxBytes = 1024
+	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
+	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
+	AgentOutcomeCheckWorkers           = 8
+	AgentOutcomeCheckWorkersPerAccount = 2
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -26193,6 +26230,10 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 // Service marketplace (ADR-20261224104108). Amounts are USD millicents:
 // 100,000 is $1.00.
 const (
+	// MarketAITagKey is the AI gateway usage tag (X-Gregale-AI-Tags) with
+	// which a service's app names the service a model call was for, such as
+	// market-service=doc-summary. The profit view then counts it exactly.
+	MarketAITagKey = "market-service"
 	// MarketMaxCallMillicents bounds what one call can cost ($100).
 	MarketMaxCallMillicents = 10_000_000
 	// MarketMaxUnitsPerCall bounds a per-unit listing's max_units_per_call.

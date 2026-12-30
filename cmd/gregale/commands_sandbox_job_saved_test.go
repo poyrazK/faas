@@ -23,6 +23,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 	saved := api.SandboxJobDefinition{SandboxJobDefinitionRef: ref, Spec: api.CreateSandboxJobRequest{Command: []string{"make", "test"}}}
 	watch := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release"}, PushBranches: []string{"main"}}
 	answer := watch
+	var unprotected, unchecked []string
 	var calls []string
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
@@ -52,7 +53,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, watch) {
 				t.Errorf("trigger %+v, %v", got, err)
 			}
-			out = answer
+			out = api.SandboxJobTriggerResult{SandboxJobTrigger: answer, UnprotectedBranches: unprotected, UncheckedBranches: unchecked}
 		case "GET " + trigger:
 			out = answer
 		case "DELETE " + trigger, "DELETE " + definition:
@@ -132,6 +133,15 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 	if code := main.Run(strings.Fields("sandbox job trigger set ci --repo acme/api --push main --no-pull-requests --allow-secrets")); code != 0 || !strings.Contains(stdout.String(), "protect the branches in GitHub") {
 		t.Errorf("allow secrets: exit %d, output %s %s", code, stdout, stderr)
 	}
+	if strings.Contains(stderr.String(), "GitHub") {
+		t.Errorf("warned about protected branches: %s", stderr)
+	}
+	unprotected, unchecked = []string{"main"}, []string{"next"}
+	if code := main.Run(strings.Fields("sandbox job trigger set ci --repo acme/api --push main --no-pull-requests --allow-secrets")); code != 0 ||
+		!strings.Contains(stderr.String(), "GitHub does not protect main. Everyone who can write to acme/api") || !strings.Contains(stderr.String(), "whether GitHub protects next") {
+		t.Errorf("unprotected branch: exit %d, output %s %s", code, stdout, stderr)
+	}
+	unprotected, unchecked = nil, nil
 
 	watch = api.SandboxJobTrigger{Repository: "acme/api", Changes: &api.SandboxChanges{Include: []string{"web/**", "package.json"}, Exclude: []string{"**/*.md"}}}
 	answer = watch

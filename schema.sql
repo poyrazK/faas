@@ -44583,6 +44583,64 @@ CREATE TABLE public.agent_run_notices (
 
 
 --
+-- Name: agent_run_outcome_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_outcome_checks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    ordinal smallint NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    advisory boolean DEFAULT false NOT NULL,
+    app_id uuid,
+    target text DEFAULT ''::text NOT NULL,
+    params jsonb,
+    state text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    give_up_at timestamp with time zone NOT NULL,
+    lease_token text,
+    lease_expires_at timestamp with time zone,
+    code text,
+    message text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_run_outcome_checks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_run_outcome_checks_code_check CHECK (((code IS NULL) OR (code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
+    CONSTRAINT agent_run_outcome_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT agent_run_outcome_checks_kind_check CHECK ((kind = 'sql'::text)),
+    CONSTRAINT agent_run_outcome_checks_lease_check CHECK ((((lease_token IS NULL) = (lease_expires_at IS NULL)) AND ((lease_token IS NULL) OR (state = 'pending'::text)))),
+    CONSTRAINT agent_run_outcome_checks_lease_token_check CHECK (((lease_token IS NULL) OR ((char_length(lease_token) >= 1) AND (char_length(lease_token) <= 128)))),
+    CONSTRAINT agent_run_outcome_checks_message_check CHECK (((message IS NULL) OR (char_length(message) <= 2048))),
+    CONSTRAINT agent_run_outcome_checks_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT agent_run_outcome_checks_ordinal_check CHECK (((ordinal >= 0) AND (ordinal <= 19))),
+    CONSTRAINT agent_run_outcome_checks_params_check CHECK (((params IS NULL) OR (jsonb_typeof(params) = 'array'::text))),
+    CONSTRAINT agent_run_outcome_checks_params_open_check CHECK (((params IS NULL) OR (state = 'pending'::text))),
+    CONSTRAINT agent_run_outcome_checks_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'passed'::text, 'failed'::text, 'unavailable'::text, 'skipped'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_run_outcome_checks_target_check CHECK ((char_length(target) <= 512)),
+    CONSTRAINT agent_run_outcome_checks_window_check CHECK ((give_up_at >= deadline_at))
+);
+
+
+--
+-- Name: TABLE agent_run_outcome_checks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_outcome_checks IS 'ADR-20261225110748 the outcome checks of agent runs: agentd inserts a finished run''s checks and moves the run, apid runs due checks under a lease and writes only their verdict.';
+
+
+--
+-- Name: COLUMN agent_run_outcome_checks.params; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values bound to the check''s statement; dropped when the check ends.';
+
+
+--
 -- Name: agent_run_outputs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44911,6 +44969,7 @@ CREATE TABLE public.agent_runs (
     requested_ai_budget_millicents bigint,
     workflow_wait_until timestamp with time zone,
     version_fixed boolean DEFAULT false NOT NULL,
+    outcome_checks_skip text,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -44930,6 +44989,7 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_lease_owner_check CHECK (((lease_owner IS NULL) OR ((char_length(lease_owner) >= 1) AND (char_length(lease_owner) <= 128)))),
     CONSTRAINT agent_runs_lease_token_check CHECK (((lease_token IS NULL) OR ((char_length(lease_token) >= 1) AND (char_length(lease_token) <= 128)))),
     CONSTRAINT agent_runs_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
+    CONSTRAINT agent_runs_outcome_checks_skip_check CHECK (((outcome_checks_skip IS NULL) OR (outcome_checks_skip = ANY (ARRAY['dev_run'::text, 'release_test'::text, 'conversation'::text, 'comment_request'::text, 'not_released'::text])))),
     CONSTRAINT agent_runs_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT agent_runs_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
     CONSTRAINT agent_runs_prompt_check CHECK (((prompt IS NULL) OR (octet_length(prompt) <= 65536))),
@@ -44937,7 +44997,7 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_requested_ai_budget_check CHECK (((requested_ai_budget_millicents IS NULL) OR (requested_ai_budget_millicents > 0))),
     CONSTRAINT agent_runs_signal_check CHECK (((signal IS NULL) OR ((signal >= 0) AND (signal <= 128)))),
     CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
-    CONSTRAINT agent_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_runs_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'verifying'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT agent_runs_timeout_sec_range CHECK (((timeout_sec >= 1) AND (timeout_sec <= 28800))),
     CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text, 'test'::text]))),
     CONSTRAINT agent_runs_workflow_complete_chk CHECK ((((workflow_run_id IS NULL) = (workflow_step IS NULL)) AND ((workflow_run_id IS NULL) = (workflow_event IS NULL)) AND ((workflow_run_id IS NULL) OR (trigger = 'workflow'::text)))),
@@ -44979,6 +45039,13 @@ COMMENT ON COLUMN public.agent_runs.input_untrusted IS 'ADR-20261027090016 amend
 --
 
 COMMENT ON COLUMN public.agent_runs.workflow_wait_until IS 'ADR-20261224110000: when the workflow step that started this run stops waiting for it.';
+
+
+--
+-- Name: COLUMN agent_runs.outcome_checks_skip; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_runs.outcome_checks_skip IS 'ADR-20261225110748: why the run skips its version''s outcome checks, decided when it is admitted; NULL runs them.';
 
 
 --
@@ -45320,6 +45387,7 @@ CREATE TABLE public.agent_versions (
     offer json,
     fanout jsonb,
     loop_limit integer,
+    outcome_checks jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
@@ -45332,6 +45400,7 @@ CREATE TABLE public.agent_versions (
     CONSTRAINT agent_versions_loop_limit_check CHECK (((loop_limit >= 5) AND (loop_limit <= 100))),
     CONSTRAINT agent_versions_model_integrations_check CHECK ((jsonb_typeof(model_integrations) = 'object'::text)),
     CONSTRAINT agent_versions_offer_check CHECK ((json_typeof(offer) = 'object'::text)),
+    CONSTRAINT agent_versions_outcome_checks_check CHECK (((outcome_checks IS NULL) OR ((jsonb_typeof(outcome_checks) = 'array'::text) AND (jsonb_array_length(outcome_checks) <= 20)))),
     CONSTRAINT agent_versions_prompt_template_check CHECK (((octet_length(prompt_template) >= 1) AND (octet_length(prompt_template) <= 65536))),
     CONSTRAINT agent_versions_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
     CONSTRAINT agent_versions_result_schema_check CHECK (((result_schema IS NULL) OR (jsonb_typeof(result_schema) = 'object'::text))),
@@ -83544,6 +83613,8 @@ CREATE TABLE public.sandbox_sessions (
     expiring_at timestamp with time zone,
     expiring_reason text,
     paused_retention_sec bigint,
+    egress_report_allow text[],
+    egress_report_deny text[],
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84245,6 +84316,81 @@ COMMENT ON TABLE public.sandbox_tools IS 'ADR-20261218142233 §1: an account-own
 --
 
 COMMENT ON COLUMN public.sandbox_tools.spend_cap_millicents IS 'ADR-20261218142233 amendment 4: the most grantees'' calls may cost the owner in a UTC month (USD millicents); null for no cap.';
+
+
+--
+-- Name: sandbox_traffic; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_traffic (
+    sandbox_id uuid NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    host text NOT NULL,
+    port integer NOT NULL,
+    protocol text NOT NULL,
+    result text NOT NULL,
+    connections bigint NOT NULL,
+    bytes_up bigint NOT NULL,
+    bytes_down bigint NOT NULL,
+    addresses text[] DEFAULT '{}'::text[] NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_traffic_addresses_check CHECK ((cardinality(addresses) <= 64)),
+    CONSTRAINT sandbox_traffic_bytes_down_check CHECK ((bytes_down >= 0)),
+    CONSTRAINT sandbox_traffic_bytes_up_check CHECK ((bytes_up >= 0)),
+    CONSTRAINT sandbox_traffic_connections_check CHECK ((connections >= 0)),
+    CONSTRAINT sandbox_traffic_host_check CHECK ((char_length(host) <= 253)),
+    CONSTRAINT sandbox_traffic_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_traffic_protocol_check CHECK ((protocol = ANY (ARRAY['tcp'::text, 'udp'::text]))),
+    CONSTRAINT sandbox_traffic_result_check CHECK ((result = ANY (ARRAY['allowed'::text, 'failed'::text, 'refused'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_traffic; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_traffic IS 'Sandbox sessions'' connections and bytes by minute, host and port, written by agentd from vmmd''s traffic frames. A refused row with an empty host counts refusals past the kept ones.';
+
+
+--
+-- Name: sandbox_traffic_refusals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_traffic_refusals (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    refused_at timestamp with time zone NOT NULL,
+    host text NOT NULL,
+    port integer NOT NULL,
+    protocol text DEFAULT ''::text NOT NULL,
+    reason text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_traffic_refusals_host_check CHECK ((char_length(host) <= 253)),
+    CONSTRAINT sandbox_traffic_refusals_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_traffic_refusals_protocol_check CHECK ((protocol = ANY (ARRAY[''::text, 'tcp'::text, 'udp'::text]))),
+    CONSTRAINT sandbox_traffic_refusals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'budget'::text, 'platform'::text, 'no_hostname'::text, 'connection_limit'::text, 'request_rule'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_traffic_refusals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_traffic_refusals IS 'Connections and lookups sandbox sessions were refused, one row each, written by agentd.';
+
+
+--
+-- Name: sandbox_traffic_refusals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_traffic_refusals ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_traffic_refusals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -89833,6 +89979,22 @@ ALTER TABLE ONLY public.agent_run_memory_jobs
 
 ALTER TABLE ONLY public.agent_run_notices
     ADD CONSTRAINT agent_run_notices_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_outcome_checks agent_run_outcome_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_outcome_checks
+    ADD CONSTRAINT agent_run_outcome_checks_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_run_outcome_checks agent_run_outcome_checks_run_ordinal_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_outcome_checks
+    ADD CONSTRAINT agent_run_outcome_checks_run_ordinal_key UNIQUE (run_id, ordinal);
 
 
 --
@@ -107396,6 +107558,22 @@ ALTER TABLE public.sandbox_tools
 
 
 --
+-- Name: sandbox_traffic sandbox_traffic_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic
+    ADD CONSTRAINT sandbox_traffic_pkey PRIMARY KEY (sandbox_id, minute, host, port, protocol, result);
+
+
+--
+-- Name: sandbox_traffic_refusals sandbox_traffic_refusals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic_refusals
+    ADD CONSTRAINT sandbox_traffic_refusals_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_volume_backups sandbox_volume_backups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110999,6 +111177,13 @@ CREATE INDEX agent_run_notices_tenant_idx ON public.agent_run_notices USING btre
 
 
 --
+-- Name: agent_run_outcome_checks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_outcome_checks_due_idx ON public.agent_run_outcome_checks USING btree (next_attempt_at) WHERE (state = 'pending'::text);
+
+
+--
 -- Name: agent_run_outputs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111146,10 +111331,10 @@ CREATE INDEX agent_runs_lease_idx ON public.agent_runs USING btree (lease_expire
 
 
 --
--- Name: agent_runs_live_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: agent_runs_live_v2_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX agent_runs_live_idx ON public.agent_runs USING btree (account_id, state) WHERE (state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'delivering'::text]));
+CREATE INDEX agent_runs_live_v2_idx ON public.agent_runs USING btree (account_id, state) WHERE (state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'verifying'::text, 'delivering'::text]));
 
 
 --
@@ -125318,6 +125503,27 @@ CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (acco
 
 
 --
+-- Name: sandbox_traffic_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_traffic_expires_idx ON public.sandbox_traffic USING btree (expires_at);
+
+
+--
+-- Name: sandbox_traffic_refusals_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_traffic_refusals_expires_idx ON public.sandbox_traffic_refusals USING btree (expires_at);
+
+
+--
+-- Name: sandbox_traffic_refusals_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_traffic_refusals_sandbox_idx ON public.sandbox_traffic_refusals USING btree (sandbox_id, id);
+
+
+--
 -- Name: sandbox_volume_backups_session; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -138613,6 +138819,14 @@ ALTER TABLE ONLY public.agent_run_notices
 
 ALTER TABLE ONLY public.agent_run_notices
     ADD CONSTRAINT agent_run_notices_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_outcome_checks agent_run_outcome_checks_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_outcome_checks
+    ADD CONSTRAINT agent_run_outcome_checks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -159181,6 +159395,22 @@ ALTER TABLE ONLY public.sandbox_tool_versions
 
 ALTER TABLE ONLY public.sandbox_tools
     ADD CONSTRAINT sandbox_tools_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_traffic_refusals sandbox_traffic_refusals_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic_refusals
+    ADD CONSTRAINT sandbox_traffic_refusals_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_traffic sandbox_traffic_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic
+    ADD CONSTRAINT sandbox_traffic_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

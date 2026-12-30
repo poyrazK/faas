@@ -1,4 +1,4 @@
--- filename: 20261230081312200_release_notes_delivery_validate.sql
+-- filename: 20261230120951300_release_notes_delivery_validate.sql
 -- migration-compat: expand
 -- Validates the CHECKs the previous migration widened, in a later
 -- transaction, so the scan does not hold the ADD's lock.
