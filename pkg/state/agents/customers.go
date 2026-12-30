@@ -367,7 +367,7 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 	for _, r := range rows {
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
-			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, ChargeFailedChecks: r.ChargeFailedChecks,
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks),
 			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat,
 			ChatPricing: r.ChatPricing, ChatMessagesMax: int(r.ChatMessagesMax)}})

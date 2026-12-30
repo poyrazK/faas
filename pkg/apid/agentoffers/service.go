@@ -176,7 +176,7 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
 		"pricing_model": offer.PricingModel, "price_millicents": offer.PriceMillicents, "ai_markup_basis_points": offer.AIMarkupBasisPoints,
 		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns,
-		"charge_failed_checks": offer.ChargeFailedChecks, "model_key": offer.ModelKey,
+		"charge_failed_checks": offer.ChargesFailedChecks(), "model_key": offer.ModelKey,
 		"trial_runs": offer.TrialRuns, "files": offer.Files, "chat": offer.Chat,
 		"chat_pricing": offer.ChatPricing, "chat_messages_max": offer.ChatMessagesMax})
 	out := offerJSON(offer)
@@ -282,8 +282,8 @@ func offerPricing(p api.AgentOfferPricing, spec *agentstore.OfferSpec) *api.Prob
 		if p.ChargeFailedRuns != nil {
 			return api.ErrValidation("charge_failed_runs is for pricing.model usage; per_run charges only runs that succeed, and with charge_failed_checks those whose outcome checks failed")
 		}
-		spec.ChargeFailedChecks = p.ChargeFailedChecks != nil && *p.ChargeFailedChecks
-		if spec.ChargeFailedChecks {
+		if p.ChargeFailedChecks != nil && *p.ChargeFailedChecks {
+			spec.FailedChecks = agentstore.FailedChecksCharged
 			if prob := usagePrices(p, spec); prob != nil {
 				return prob
 			}
@@ -314,9 +314,12 @@ func usagePricing(p api.AgentOfferPricing, spec *agentstore.OfferSpec) *api.Prob
 	if p.ChargeFailedRuns == nil {
 		return api.ErrValidation("pricing.charge_failed_runs must say whether runs that fail, time out or are cancelled are charged for what they used")
 	}
-	spec.ChargeFailedRuns, spec.ChargeFailedChecks = *p.ChargeFailedRuns, *p.ChargeFailedRuns
+	spec.ChargeFailedRuns = *p.ChargeFailedRuns
 	if p.ChargeFailedChecks != nil {
-		spec.ChargeFailedChecks = *p.ChargeFailedChecks
+		spec.FailedChecks = agentstore.FailedChecksFree
+		if *p.ChargeFailedChecks {
+			spec.FailedChecks = agentstore.FailedChecksCharged
+		}
 	}
 	return nil
 }
@@ -352,7 +355,7 @@ func priceWarnings(offer agentstore.Offer, version agentstore.Version, plan api.
 // checkWarnings warns when the offer says what failed checks cost and the
 // version has none that can fail a run.
 func checkWarnings(offer agentstore.Offer, version agentstore.Version) []api.AgentOfferWarning {
-	if offer.ChargeFailedChecks == offer.ChargeFailedRuns ||
+	if offer.ChargesFailedChecks() == offer.ChargeFailedRuns ||
 		slices.ContainsFunc(version.OutcomeChecks, func(c api.AgentOutcomeCheck) bool { return !c.Advisory }) {
 		return nil
 	}
@@ -648,10 +651,11 @@ func presetProblem() *api.Problem {
 }
 
 func pricingJSON(o agentstore.OfferSpec) api.AgentOfferPricing {
+	chargeChecks := o.ChargesFailedChecks()
 	if o.PricingModel != api.AgentPricingUsage {
 		out := api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &o.PriceMillicents}
-		if o.ChargeFailedChecks {
-			out.ChargeFailedChecks, out.ComputeMillicentsPerGBHour = &o.ChargeFailedChecks, &o.ComputeMillicentsPerGBHour
+		if chargeChecks {
+			out.ChargeFailedChecks, out.ComputeMillicentsPerGBHour = &chargeChecks, &o.ComputeMillicentsPerGBHour
 			if o.ModelKey != api.AgentModelKeyCustomer {
 				out.AIMarkupBasisPoints = &o.AIMarkupBasisPoints
 			}
@@ -659,10 +663,10 @@ func pricingJSON(o agentstore.OfferSpec) api.AgentOfferPricing {
 		return out
 	}
 	out := api.AgentOfferPricing{Model: o.PricingModel, ComputeMillicentsPerGBHour: &o.ComputeMillicentsPerGBHour, ChargeFailedRuns: &o.ChargeFailedRuns}
-	// Absent follows charge_failed_runs, so an offer that is read, changed and
-	// saved keeps following it.
-	if o.ChargeFailedChecks != o.ChargeFailedRuns {
-		out.ChargeFailedChecks = &o.ChargeFailedChecks
+	// Shown when the seller said it, so an offer that is read, changed and
+	// saved keeps the choice, or keeps following charge_failed_runs.
+	if o.FailedChecks != agentstore.FailedChecksUnsaid {
+		out.ChargeFailedChecks = &chargeChecks
 	}
 	if o.ModelKey != api.AgentModelKeyCustomer {
 		out.AIMarkupBasisPoints = &o.AIMarkupBasisPoints

@@ -141,7 +141,7 @@
   }
 
   const checkText = { passed: "The result passed the seller's checks", failed: "The result did not pass the seller's checks",
-    unavailable: "The result could not be checked, so the run is free" };
+    unavailable: "The result could not be checked" };
   const disputeText = { open: "You disputed this charge. It stays on your bill until the seller answers.",
     accepted: "The seller accepted your dispute. The run costs you nothing.", rejected: "The seller did not accept your dispute." };
 

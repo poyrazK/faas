@@ -170,6 +170,21 @@ func TestUsageOfferResponse(t *testing.T) {
 	}
 }
 
+// adr: 20261230092924 — what the seller said about failed checks is read back
+// even when it equals charge_failed_runs: a client that changes the latter and
+// saves would otherwise change both.
+func TestOfferKeepsTheFailedChecksChoice(t *testing.T) {
+	for _, said := range []string{"", `,"charge_failed_checks":false`, `,"charge_failed_checks":true`} {
+		for _, runs := range []string{"false", "true"} {
+			pricing := `"pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":7,"charge_failed_runs":` + runs + said + `}`
+			rec := call((&agentoffers.Service{Host: &fake{}}).PutOffer, "/", `{"title":"T",`+pricing+`}`)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), pricing) {
+				t.Errorf("sent %s, got %d %s", pricing, rec.Code, rec.Body)
+			}
+		}
+	}
+}
+
 func TestCustomerKeyOfferHasNoAIBudgetWarning(t *testing.T) {
 	rec := call((&agentoffers.Service{Host: &fake{budget: 50_000}}).PutOffer, "/", `{"title":"T","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "warnings") || !strings.Contains(rec.Body.String(), `"model_key":"customer"`) {

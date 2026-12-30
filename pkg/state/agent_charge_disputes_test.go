@@ -55,8 +55,9 @@ func (r soldRuns) exec(sql string, args ...any) {
 func (r soldRuns) offer(spec agents.OfferSpec) {
 	r.t.Helper()
 	spec.Title, spec.ModelKey = "Triage", api.AgentModelKeySeller
-	if _, _, err := r.store.PutOffer(r.ctx, r.account, "triage", spec, 5); err != nil {
-		r.t.Fatal(err)
+	saved, _, err := r.store.PutOffer(r.ctx, r.account, "triage", spec, 5)
+	if err != nil || saved.FailedChecks != spec.FailedChecks {
+		r.t.Fatalf("offer = %+v, %v; want failed checks %q", saved, err, spec.FailedChecks)
 	}
 }
 
@@ -88,7 +89,11 @@ func TestPgAgentFailedCheckCharges(t *testing.T) {
 	month := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	at := month.Add(time.Hour)
 	usage := func(runs, checks bool) agents.OfferSpec {
-		return agents.OfferSpec{PricingModel: api.AgentPricingUsage, AIMarkupBasisPoints: 2_000, ChargeFailedRuns: runs, ChargeFailedChecks: checks}
+		said := agents.FailedChecksFree
+		if checks {
+			said = agents.FailedChecksCharged
+		}
+		return agents.OfferSpec{PricingModel: api.AgentPricingUsage, AIMarkupBasisPoints: 2_000, ChargeFailedRuns: runs, FailedChecks: said}
 	}
 	type charge struct {
 		amount int64
@@ -105,7 +110,7 @@ func TestPgAgentFailedCheckCharges(t *testing.T) {
 
 	r.offer(agents.OfferSpec{PricingModel: api.AgentPricingPerRun, PriceMillicents: 15_000})
 	sell("failed", failed, 10_000, charge{0, "not_succeeded", false, false})
-	r.offer(agents.OfferSpec{PricingModel: api.AgentPricingPerRun, PriceMillicents: 15_000, AIMarkupBasisPoints: 2_000, ChargeFailedChecks: true})
+	r.offer(agents.OfferSpec{PricingModel: api.AgentPricingPerRun, PriceMillicents: 15_000, AIMarkupBasisPoints: 2_000, FailedChecks: agents.FailedChecksCharged})
 	sell("succeeded", "", 10_000, charge{15_000, "succeeded", false, false})
 	sell("failed", failed, 10_000, charge{12_000, "unsuccessful", true, false})
 	sell("failed", failed, 5_000, charge{6_000, "unsuccessful", true, false})
@@ -120,10 +125,9 @@ func TestPgAgentFailedCheckCharges(t *testing.T) {
 	r.offer(usage(false, true))
 	sell("failed", failed, 10_000, charge{12_000, "unsuccessful", true, false})
 	sell("failed", "", 10_000, charge{0, "not_succeeded", true, false})
-	r.offer(usage(true, true))
-	old := sell("failed", failed, 10_000, charge{12_000, "unsuccessful", true, false})
-	// An offer from before the choice follows charge_failed_runs.
-	r.exec(`UPDATE agent_offer_revisions SET charge_failed_checks = NULL WHERE revision = (SELECT offer_revision FROM agent_runs WHERE id = $1)`, old)
+	// Unsaid, as in an offer from before the choice, follows charge_failed_runs.
+	r.offer(agents.OfferSpec{PricingModel: api.AgentPricingUsage, AIMarkupBasisPoints: 2_000, ChargeFailedRuns: true})
+	sell("failed", failed, 10_000, charge{12_000, "unsuccessful", true, false})
 
 	// A call that can still settle changes only what usage is charged.
 	r.exec(`INSERT INTO agent_run_ai_reservations (lease_id, run_id, reserved_millicents, expires_at)

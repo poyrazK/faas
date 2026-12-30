@@ -129,7 +129,7 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 }
 
 func customerPricing(a agentstore.CustomerAgent) api.CustomerAgentPricing {
-	out := api.CustomerAgentPricing{Model: a.PricingModel, MaxRunMillicents: a.MaxRunMillicents, ChargeFailedRuns: a.ChargeFailedRuns, ChargeFailedChecks: a.ChargeFailedChecks}
+	out := api.CustomerAgentPricing{Model: a.PricingModel, MaxRunMillicents: a.MaxRunMillicents, ChargeFailedRuns: a.ChargeFailedRuns, ChargeFailedChecks: a.ChargesFailedChecks()}
 	if a.PricingModel == api.AgentPricingPerRun {
 		out.PriceMillicents = &a.PriceMillicents
 	}

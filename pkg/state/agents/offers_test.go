@@ -6,7 +6,10 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +17,26 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
+
+// adr: 20261230092924 — a version keeps its offer as JSON. One from before the
+// choice about failed checks still follows ChargeFailedRuns, and keeps its
+// digest: a redeploy of an unchanged agent would otherwise make a new version.
+func TestStoredOfferWithoutFailedChecks(t *testing.T) {
+	for _, runs := range []bool{false, true} {
+		var old agents.OfferSpec
+		if err := json.Unmarshal(fmt.Appendf(nil, `{"PricingModel":"usage","ChargeFailedRuns":%t}`, runs), &old); err != nil || old.ChargesFailedChecks() != runs {
+			t.Errorf("failed runs %t: charges failed checks %t, %v", runs, old.ChargesFailedChecks(), err)
+		}
+		raw, err := json.Marshal(agents.VersionSpec{Offer: &old})
+		if err != nil || strings.Contains(string(raw), "FailedChecks") {
+			t.Errorf("the version's content changed: %s, %v", raw, err)
+		}
+		old.FailedChecks = agents.FailedChecksFree
+		if raw, err = json.Marshal(old); err != nil || !strings.Contains(string(raw), `"FailedChecks":"free"`) || old.ChargesFailedChecks() {
+			t.Errorf("an explicit choice was lost: %s, %v", raw, err)
+		}
+	}
+}
 
 func offer(price int64) agents.OfferSpec {
 	return agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingPerRun, PriceMillicents: price}
