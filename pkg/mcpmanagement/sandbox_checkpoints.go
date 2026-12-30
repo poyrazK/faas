@@ -72,6 +72,8 @@ var sandboxSubCapability = map[string]string{
 	"gregale_read_sandbox_volume_file":     "sandbox-named-volumes",
 	"gregale_write_sandbox_volume_file":    "sandbox-named-volumes",
 	"gregale_get_sandbox_volume_upload":    "sandbox-named-volumes",
+	"gregale_edit_sandbox_volume_files":    "sandbox-named-volumes",
+	"gregale_diff_sandbox_volume":          "sandbox-named-volumes",
 }
 
 func registerSandboxCheckpoints(s *mcp.Server, m *management) {

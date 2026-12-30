@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/storagegrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
+	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
 const (
@@ -31,6 +33,7 @@ type fakeStorageStore struct {
 	runsApp     map[[2]string]bool   // {app, node id}
 	builds      map[[2]string]bool   // {deployment, node name}
 	sandboxes   map[[2]string]bool   // {account, node id}
+	volumes     map[[2]string]bool   // {account, node id}: may write its volumes
 	jobs        map[[2]string]bool   // {job, node id}
 	templates   map[[2]string]bool   // {app, node id}
 	pinned      map[[2]string]string // {rootfs, node id} to account
@@ -54,6 +57,9 @@ func (f *fakeStorageStore) NodeBuildsDeployment(_ context.Context, dep, name str
 }
 func (f *fakeStorageStore) NodeRunsSandboxOf(_ context.Context, account, node string) (bool, error) {
 	return f.sandboxes[[2]string{account, node}], nil
+}
+func (f *fakeStorageStore) NodeWritesSandboxVolumeOf(_ context.Context, account, node string) (bool, error) {
+	return f.volumes[[2]string{account, node}], nil
 }
 func (f *fakeStorageStore) NodeRunsSandboxTemplateOf(_ context.Context, app, node string) (bool, error) {
 	return f.templates[[2]string{app, node}], nil
@@ -349,5 +355,50 @@ func TestGrantStorageObjects_PinnedRegistryLayer(t *testing.T) {
 	}
 	if len(sig.signed) != 2 {
 		t.Fatalf("signed %d objects, want only the rootfs and signature", len(sig.signed))
+	}
+}
+
+// adr: 20261117190000 amendment 3 — a node that runs a session of an account,
+// or was picked to write its volumes, reads and creates the volumes' objects;
+// it replaces none, and only reads uploads and fences.
+func TestGrantStorageObjects_SandboxVolumes(t *testing.T) {
+	chunk := volbackup.ChunkKey(acctS, strings.Repeat("ab", 32))
+	manifest := volbackup.ManifestKey(acctS, depA, jobJ)
+	upload := volbackup.UploadKey(acctS, jobJ)
+	fence := "sandbox-volumes/" + acctS + "/gc/fence-123"
+	at := map[[2]string]bool{{acctS, "n-peer"}: true}
+	for name, tc := range map[string]struct {
+		sandboxes, volumes map[[2]string]bool
+		caller             string
+		obj                *secretdpb.StorageObjectRequest
+		want               codes.Code
+	}{
+		"session reads a chunk":           {sandboxes: at, obj: get(chunk), want: codes.OK},
+		"session creates a chunk":         {sandboxes: at, obj: create(chunk), want: codes.OK},
+		"session creates a manifest":      {sandboxes: at, obj: create(manifest), want: codes.OK},
+		"session reads a fence":           {sandboxes: at, obj: get(fence), want: codes.OK},
+		"writer reads an upload":          {volumes: at, obj: get(upload), want: codes.OK},
+		"writer creates a manifest":       {volumes: at, obj: create(manifest), want: codes.OK},
+		"nobody replaces a manifest":      {sandboxes: at, volumes: at, obj: &secretdpb.StorageObjectRequest{Key: manifest, Op: "replace", Generation: 2}, want: codes.PermissionDenied},
+		"nobody writes an upload":         {sandboxes: at, volumes: at, obj: create(upload), want: codes.PermissionDenied},
+		"nobody writes a fence":           {sandboxes: at, volumes: at, obj: create(fence), want: codes.PermissionDenied},
+		"another node":                    {sandboxes: at, volumes: at, caller: "other-node", obj: get(chunk), want: codes.PermissionDenied},
+		"neither a session nor a write":   {obj: get(manifest), want: codes.PermissionDenied},
+		"a write reads no pause captures": {volumes: at, obj: get("snap/sandbox-session-" + acctS + "/captures/" + captureC + "/v2/mem"), want: codes.PermissionDenied},
+		"a session reads its captures":    {sandboxes: at, obj: get("snap/sandbox-session-" + acctS + "/captures/" + captureC + "/v2/mem"), want: codes.OK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, st, _ := storageFixture(t)
+			st.sandboxes, st.volumes = tc.sandboxes, tc.volumes
+			if f.caller = "peer-node"; tc.caller != "" {
+				f.caller = tc.caller
+			}
+			if _, code := grant(f, tc.obj); code != tc.want {
+				t.Fatalf("code = %v, want %v", code, tc.want)
+			}
+			if tc.want == codes.OK && (len(st.records) != 1 || st.records[0].Class != "sandbox_account" || st.records[0].SubjectID != acctS) {
+				t.Fatalf("audited as %+v", st.records)
+			}
+		})
 	}
 }
