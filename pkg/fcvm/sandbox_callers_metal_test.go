@@ -103,7 +103,8 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 		return apps[host]
 	}
 	var paused atomic.Bool
-	forwarder := &sandboxtcp.Forwarder{Nodes: tcpPublicNodes{serveVmmdOverGRPC(t, m)}, MaxConns: api.SandboxPrivateConnsPerPeer}
+	host := newSandboxHost(t, m)
+	forwarder := &sandboxtcp.Forwarder{Nodes: host.nodes, MaxConns: api.SandboxPrivateConnsPerPeer}
 	sandboxes := &gateway.ServiceTCPSandboxes{
 		Resolve: func(_ context.Context, app, _ string, dst netip.Addr) (gateway.SandboxSessionTarget, bool, error) {
 			if app != "orders" || dst != address {
@@ -139,13 +140,8 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 		return address, id == sessionID && callerOf(remote) == "orders", nil
 	})
 
-	req := fcvm.SandboxWakeRequest{Instance: session, SandboxID: sessionID, AccountID: account, Plan: api.PlanPro, Network: api.SandboxNetworkNone,
-		BaseKey: base, LayerKey: fcvm.SandboxRootLayerForTest(t), VcpuCount: 1, MemSizeMiB: fcvm.MetalSandboxMemMiBForTest(t), CPUMillicores: 1000}
-	if _, err := m.WakeSandbox(ctx, req); err != nil {
-		t.Fatalf("boot the session: %v", err)
-	}
-	t.Cleanup(func() { _ = m.Destroy(context.Background(), session) })
-	startGuestEcho(t, m, session, sessionID)
+	target := hostedSandbox{Instance: session, SandboxID: sessionID, AccountID: account, Network: api.SandboxNetworkNone}
+	host.boot(t, target)
 
 	name := sessionID + ".sandbox.internal"
 	dial := func(t *testing.T, app, host string, port, conns, size int) callerReport {
@@ -190,19 +186,15 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 		refused(t, "orders", name, 25)
 	})
 	t.Run("a paused session fails and works again after its resume", func(t *testing.T) {
-		out, kept, err := m.PauseSandbox(ctx, fcvm.SandboxPause{Instance: session, SandboxID: sessionID, AccountID: account, CaptureID: uuid.NewString()})
-		if err != nil || kept {
-			t.Fatalf("pause: %v (vm kept %v)", err, kept)
-		}
+		host.do(t, "pause", target)
 		paused.Store(true)
 		refused(t, "orders", name, tcpEchoPort)
-		resume := req
-		resume.Snapshot, resume.SessionCapture = out.Snapshot, true
-		if got, err := m.WakeSandbox(ctx, resume); err != nil || got.Method != fcvm.WakeRestore {
-			t.Fatalf("resume: %+v, %v", got, err)
-		}
+		host.do(t, "resume", target)
 		paused.Store(false)
 		reaches(t)
+	})
+	host.failures(t, func(t *testing.T) { refused(t, "orders", name, tcpEchoPort) }, func() bool {
+		return dial(t, "orders", name, tcpEchoPort, 1, 16).OK == 1
 	})
 }
 

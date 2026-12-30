@@ -64,7 +64,8 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 	const dbInstance, workerInstance, dockerInstance = "sbx-private-db", "sbx-private-worker", "sbx-private-docker"
 	dbID, workerID, dockerID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 
-	forwarder := &sandboxtcp.Forwarder{Nodes: tcpPublicNodes{serveVmmdOverGRPC(t, m)}}
+	host := newSandboxHost(t, m)
+	forwarder := &sandboxtcp.Forwarder{Nodes: host.nodes}
 	socket := servePrivateCalls(t, &sandboxcalls.Server{
 		Resolve: func(_ context.Context, d agentstore.SandboxPrivateDial) (agentstore.SandboxPrivateTarget, error) {
 			if d.AccountID != account || d.NodeID != "node-1" ||
@@ -105,8 +106,7 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 		return req
 	}
 	const group = api.SandboxPrivateGroupWildcard
-	wake(fcvm.SandboxWakeRequest{Instance: dbInstance, SandboxID: dbID, Network: api.SandboxNetworkRegistries, PrivateDomains: []string{group}})
-	startGuestEcho(t, m, dbInstance, dbID)
+	host.boot(t, hostedSandbox{Instance: dbInstance, SandboxID: dbID, AccountID: account, Network: api.SandboxNetworkRegistries, PrivateDomains: []string{group}})
 	begun := time.Now()
 	spec := fcvm.SandboxWakeRequest{Instance: workerInstance, SandboxID: workerID, Network: api.SandboxNetworkNone,
 		PrivateDomains: []string{"billing.staging.internal", group}}
@@ -195,6 +195,16 @@ python3 /tmp/peer.py`)
 		appCall(t)
 		peerCall(t)
 		refusals(t)
+	})
+	host.failures(t, func(t *testing.T) {
+		t.Helper()
+		begun := time.Now()
+		if out, code := run(t, `fetch http://db.sandbox.internal:7000/`); time.Since(begun) > 8*time.Second || code == 0 || code == 28 {
+			t.Errorf("exit %d %q in %s, want a prompt failure", code, out, time.Since(begun))
+		}
+	}, func() bool {
+		_, code := run(t, `python3 -c 'import socket; c = socket.create_connection(("db.sandbox.internal", 7000), 5); c.settimeout(5); c.sendall(b"x"); assert c.recv(1) == b"x"' 2>/dev/null`)
+		return code == 0
 	})
 	t.Run("from a container", func(t *testing.T) {
 		if os.Getenv("FAAS_TEST_DOCKER_BASE") != base {
