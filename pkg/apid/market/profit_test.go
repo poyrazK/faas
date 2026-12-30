@@ -108,8 +108,8 @@ func TestProfit(t *testing.T) {
 	if _, err := h.Store.Refund(ctx, seller, refunded, "", "bad answer"); err != nil {
 		t.Fatal(err)
 	}
-	// The ledger stamps rows with the database's clock.
-	if _, err := pool.Exec(ctx, `UPDATE market_ledger_entries e SET created_at=c.created_at FROM market_calls c WHERE c.id=e.call_id`); err != nil {
+	// The ledger is append-only and stamps rows with the database's clock.
+	if _, err := pool.Exec(ctx, `ALTER TABLE market_ledger_entries DISABLE TRIGGER USER; UPDATE market_ledger_entries e SET created_at=c.created_at FROM market_calls c WHERE c.id=e.call_id`); err != nil {
 		t.Fatal(err)
 	}
 
