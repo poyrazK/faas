@@ -11,6 +11,75 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentRunSpend = `-- name: AgentRunSpend :many
+SELECT r.id, g.name AS agent_name, r.trigger, s.spent_millicents, (sum(s.spent_millicents) OVER ())::bigint AS total_millicents
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id AND r.account_id = g.account_id
+  JOIN agent_run_ai_spend s ON s.run_id = r.id
+ WHERE g.account_id = $1::uuid AND g.state = 'active'
+   AND (g.app_id = $2::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
+   AND ($3::text IS NULL OR g.name = $3::text)
+   AND r.queued_at <= $4::timestamptz AND (r.finished_at IS NULL OR r.finished_at >= $5::timestamptz)
+   AND s.spent_millicents > 0 AND s.updated_at >= $5::timestamptz AND s.updated_at <= $4::timestamptz
+ ORDER BY s.spent_millicents DESC, r.id
+ LIMIT $6::integer
+`
+
+type AgentRunSpendParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	AgentName pgtype.Text
+	Until     pgtype.Timestamptz
+	Since     pgtype.Timestamptz
+	RowLimit  int32
+}
+
+type AgentRunSpendRow struct {
+	ID              pgtype.UUID
+	AgentName       string
+	Trigger         string
+	SpentMillicents int64
+	TotalMillicents int64
+}
+
+// The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
+// model spend of the runs whose spend last changed in a window, the dearest
+// runs first, with the total of all of them on each row. Every run counts,
+// dev and test runs too: they cost the same.
+func (q *Queries) AgentRunSpend(ctx context.Context, db DBTX, arg AgentRunSpendParams) ([]AgentRunSpendRow, error) {
+	rows, err := db.Query(ctx, agentRunSpend,
+		arg.AccountID,
+		arg.AppID,
+		arg.AgentName,
+		arg.Until,
+		arg.Since,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRunSpendRow{}
+	for rows.Next() {
+		var i AgentRunSpendRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.Trigger,
+			&i.SpentMillicents,
+			&i.TotalMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const alertAgentTarget = `-- name: AlertAgentTarget :one
 SELECT (g.app_id IS NOT NULL)::boolean AS declared
   FROM agents g
@@ -119,6 +188,7 @@ SELECT count(*)::bigint AS total
         SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
    AND ($3::text IS NULL OR g.name = $3::text)
    AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id = r.id)
    AND r.finished_at >= $4::timestamptz AND r.finished_at <= $5::timestamptz
 `
 
@@ -132,12 +202,51 @@ type CountAgentRunFailuresParams struct {
 
 // The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 // that failed, timed out or ran out of memory in a window, whatever started
-// them; dev and test runs do not count. An app rule counts the agents the
+// them; dev and test runs do not count, nor do the members of a fan-out
+// (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 // app declares and the account's agents that no app declares. The latter are
 // left out of an organization's app, whose rules its members read: they are
 // the creator's own.
 func (q *Queries) CountAgentRunFailures(ctx context.Context, db DBTX, arg CountAgentRunFailuresParams) (int64, error) {
 	row := db.QueryRow(ctx, countAgentRunFailures,
+		arg.AccountID,
+		arg.AppID,
+		arg.AgentName,
+		arg.Since,
+		arg.Until,
+	)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const countAgentRunLoops = `-- name: CountAgentRunLoops :one
+SELECT count(DISTINCT l.run_id)::bigint AS total
+  FROM agent_run_loops l
+  JOIN agent_runs r ON r.id = l.run_id
+  JOIN agents g ON g.id = r.agent_id
+ WHERE g.account_id = $1::uuid AND g.state = 'active'
+   AND (g.app_id = $2::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
+   AND ($3::text IS NULL OR g.name = $3::text)
+   AND l.account_id = $1::uuid AND r.trigger NOT IN ('dev', 'test')
+   AND l.first_at >= $4::timestamptz AND l.first_at <= $5::timestamptz
+`
+
+type CountAgentRunLoopsParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	AgentName pgtype.Text
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+// The agent_run_loops alert metric (ADR-20261222121500 amendment 5): hosted
+// agent runs first seen repeating the same tool calls in a window. It counts
+// the agents agent_run_failures counts, and no dev or test runs. A member of a
+// fan-out counts too: it is the run that loops.
+func (q *Queries) CountAgentRunLoops(ctx context.Context, db DBTX, arg CountAgentRunLoopsParams) (int64, error) {
+	row := db.QueryRow(ctx, countAgentRunLoops,
 		arg.AccountID,
 		arg.AppID,
 		arg.AgentName,
@@ -329,6 +438,7 @@ SELECT r.id, g.name AS agent_name, r.trigger, r.state, coalesce(r.outcome_code, 
         SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
    AND ($3::text IS NULL OR g.name = $3::text)
    AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id = r.id)
    AND r.finished_at >= $4::timestamptz AND r.finished_at <= $5::timestamptz
  ORDER BY r.finished_at DESC, r.id
  LIMIT $6::integer
@@ -379,6 +489,77 @@ func (q *Queries) ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAge
 			&i.OutcomeCode,
 			&i.OutcomeMessage,
 			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentRunLoops = `-- name: ListAgentRunLoops :many
+SELECT r.id, g.name AS agent_name, l.tool, l.repeats, l.calls, (l.stopped_at IS NOT NULL)::boolean AS stopped, l.first_at
+  FROM agent_run_loops l
+  JOIN agent_runs r ON r.id = l.run_id
+  JOIN agents g ON g.id = r.agent_id
+ WHERE g.account_id = $1::uuid AND g.state = 'active'
+   AND (g.app_id = $2::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
+   AND ($3::text IS NULL OR g.name = $3::text)
+   AND l.account_id = $1::uuid AND r.trigger NOT IN ('dev', 'test')
+   AND l.first_at >= $4::timestamptz AND l.first_at <= $5::timestamptz
+ ORDER BY l.first_at DESC, r.id, l.tool
+ LIMIT $6::integer
+`
+
+type ListAgentRunLoopsParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	AgentName pgtype.Text
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	RowLimit  int32
+}
+
+type ListAgentRunLoopsRow struct {
+	ID        pgtype.UUID
+	AgentName string
+	Tool      string
+	Repeats   int32
+	Calls     int32
+	Stopped   bool
+	FirstAt   pgtype.Timestamptz
+}
+
+// The newest loops a firing agent_run_loops rule counted, for the
+// notification.
+func (q *Queries) ListAgentRunLoops(ctx context.Context, db DBTX, arg ListAgentRunLoopsParams) ([]ListAgentRunLoopsRow, error) {
+	rows, err := db.Query(ctx, listAgentRunLoops,
+		arg.AccountID,
+		arg.AppID,
+		arg.AgentName,
+		arg.Since,
+		arg.Until,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunLoopsRow{}
+	for rows.Next() {
+		var i ListAgentRunLoopsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.Tool,
+			&i.Repeats,
+			&i.Calls,
+			&i.Stopped,
+			&i.FirstAt,
 		); err != nil {
 			return nil, err
 		}

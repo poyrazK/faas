@@ -268,6 +268,15 @@ service Githubd {
   // OpenAgentPullRequest commits the files on a new branch and opens a pull
   // request. It never writes to an existing branch.
   rpc OpenAgentPullRequest(OpenAgentPullRequestRequest) returns (AgentGitHubResultResponse);
+  // OpenAgentDraftPullRequest is OpenAgentPullRequest for a draft. It is an RPC
+  // of its own because an older githubd would ignore a field and open a pull
+  // request that is ready for review. The commit must be in the base branch, so
+  // the pull request holds the files' changes and nothing else.
+  rpc OpenAgentDraftPullRequest(OpenAgentPullRequestRequest) returns (AgentGitHubResultResponse);
+  // GetAgentSourceBlobs names the Git objects a commit has at some paths. A
+  // source archive leaves files out and rewrites others (.gitattributes), so
+  // a diff made from one is checked against these.
+  rpc GetAgentSourceBlobs(GetAgentSourceBlobsRequest) returns (GetAgentSourceBlobsResponse);
 
   // PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
   // §9). githubd's delivery worker hands it each pull_request delivery it
@@ -764,6 +773,10 @@ message GetCIPullRequestResponse {
   string base_repository = 9;
   string base_sha = 10;
   string merge_commit_sha = 11;
+  // GitHub's trial merge of an open pull request. Both are unset while GitHub
+  // still works it out.
+  string test_merge_sha = 12;
+  bool merge_conflict = 13;
 }
 
 message GetCIChangedFilesRequest {
@@ -810,6 +823,9 @@ message GetPullRequestDiffRequest {
   string head_sha = 5;
   // max_diff_bytes bounds diff; a longer one is cut at a line end.
   int64 max_diff_bytes = 6;
+  // exact_head uses head_sha even when it is not one of the pull request's
+  // commits, as after a force push. Without it, the current head is used then.
+  bool exact_head = 7;
 }
 
 message GetPullRequestDiffResponse {
@@ -894,13 +910,29 @@ message AgentFileChange {
 message OpenAgentPullRequestRequest {
   // target.commit_sha is the commit the files changed, and is required. With
   // target.number, the pull request goes to that pull request's branch;
-  // otherwise to the default branch.
+  // otherwise to base_branch.
   AgentGitHubTarget target = 1;
   // branch is the branch to create, under gregale/agent/.
   string branch = 2;
   string title = 3;
   string body = 4;
   repeated AgentFileChange files = 5;
+  // base_branch is the branch the pull request goes to when target.number is
+  // zero. Empty is the default branch.
+  string base_branch = 6;
+}
+
+message GetAgentSourceBlobsRequest {
+  // target.commit_sha is the commit to read, and is required.
+  AgentGitHubTarget target = 1;
+  repeated string paths = 2;
+}
+
+message GetAgentSourceBlobsResponse {
+  // objects maps each path that is taken in the commit to the ID of the Git
+  // object there. When a directory of the path is a file, it is that file's.
+  // A path that is free is left out.
+  map<string, string> objects = 1;
 }
 
 message AgentGitHubResultResponse {

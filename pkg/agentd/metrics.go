@@ -51,8 +51,10 @@ type Metrics struct {
 	forkSeconds *prometheus.HistogramVec
 	// sandboxStart is a fresh sandbox session's start, by stage, source and
 	// boot method (ADR-20261128180407 amendment 1).
-	sandboxStart *prometheus.HistogramVec
-	forks        *prometheus.CounterVec
+	sandboxStart      *prometheus.HistogramVec
+	forks             *prometheus.CounterVec
+	volumeChunks      *prometheus.CounterVec
+	volumeCollections *prometheus.CounterVec
 	// browserChallenges counts CAPTCHAs a person was asked to solve, by
 	// provider (ADR-20261202083459 §3).
 	browserChallenges *prometheus.CounterVec
@@ -88,6 +90,9 @@ const (
 	// checkpointStartWarm: a checkpoint start restored on a node that
 	// lately started the same checkpoint, not the capture's (§8).
 	checkpointStartWarm = "warm"
+	// checkpointStartDiskOnly: a start asked for the checkpoint's disk
+	// without its memory (§5), so it cold-boots on purpose.
+	checkpointStartDiskOnly = "disk_only"
 )
 
 // forkCountBucket bounds sandbox_fork_seconds' label: how many forks one
@@ -236,6 +241,14 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Help:    "Time from agentd asking for a running sandbox session's fork capture to vmmd recording it, by how many forks it serves (1, 2-4, 5+) (ADR-20261122132055 §3).",
 		Buckets: []float64{.25, .5, 1, 2, 5, 10, 30, 60},
 	}, []string{"count_bucket"})
+	m.volumeChunks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_volume_chunks_deleted_total",
+		Help: "Stored sandbox volume chunks deleted because no backup names them (ADR-20261227150000 §3).",
+	}, nil)
+	m.volumeCollections = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_volume_chunk_collections_total",
+		Help: "Collections of one account's unused sandbox volume chunks by outcome: ok or error (ADR-20261227150000 §3).",
+	}, []string{"outcome"})
 	m.forks = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_forks_total",
 		Help: "Sandbox fork starts by outcome: node (restored on its capture's node), remote (from the shared store), cold (cold-booted), refused_node (refused on the capture's node, waits for the upload) or orphaned (its source ended before the capture) (ADR-20261122132055 §3).",
@@ -279,9 +292,9 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	m.checkpointStarts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_checkpoint_starts_total",
-		Help: "Sessions started from a sandbox checkpoint by outcome: node (restored on the capture's node), warm (on a node that lately started the same checkpoint), remote (on another node, from the shared store) or cold (cold-booted) (ADR-20261218142233 §8).",
+		Help: "Sessions started from a sandbox checkpoint by outcome: node (restored on the capture's node), warm (on a node that lately started the same checkpoint), remote (on another node, from the shared store), disk_only (booted from the disk alone, as asked) or cold (cold-booted because the memory did not restore) (ADR-20261218142233 §8).",
 	}, []string{"outcome"})
-	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, forkCold} {
+	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, checkpointStartDiskOnly, forkCold} {
 		m.checkpointStarts.WithLabelValues(o)
 	}
 	m.resumeRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -302,7 +315,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.restarts, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit, m.handovers,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
+		m.forkSeconds, m.forks, m.volumeChunks, m.volumeCollections, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -470,6 +483,19 @@ func (m *Metrics) resumeRefused(code string) {
 		return
 	}
 	m.resumeRefusals.WithLabelValues(code).Inc()
+}
+
+// volumeChunksCollected records one account's chunk collection.
+func (m *Metrics) volumeChunksCollected(deleted int, err error) {
+	if m == nil {
+		return
+	}
+	outcome := "ok"
+	if err != nil {
+		outcome = "error"
+	}
+	m.volumeCollections.WithLabelValues(outcome).Inc()
+	m.volumeChunks.WithLabelValues().Add(float64(deleted))
 }
 
 // volumeBehind sets how many paused writers wait for an owner's acceptance.

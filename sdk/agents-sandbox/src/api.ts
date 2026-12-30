@@ -9,6 +9,9 @@ export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 /** A session as the API shows it. */
 export type SandboxView = {
   id: string;
+  name?: string;
+  /** A get_or_create answered with a session that was already open. */
+  reused?: boolean;
   state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   kind: string;
   preset: string;
@@ -86,6 +89,7 @@ type RequestArgs = {
   body?: Uint8Array;
   contentType?: string;
   accept?: string;
+  headers?: Record<string, string>;
 };
 
 export class SandboxApi {
@@ -125,7 +129,7 @@ export class SandboxApi {
     for (const [k, v] of Object.entries(args.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
-    const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, Accept: args.accept ?? 'application/json' };
+    const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, Accept: args.accept ?? 'application/json', ...args.headers };
     let body: BodyInit | undefined;
     if (args.json !== undefined) {
       headers['Content-Type'] = 'application/json';

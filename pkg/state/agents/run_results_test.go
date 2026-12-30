@@ -217,6 +217,24 @@ func TestBudgetStopIsNamed(t *testing.T) {
 			t.Errorf("%s: %s %q %q", name, run.State, run.OutcomeCode, run.OutcomeMessage)
 		}
 	}
+	// adr: 20261225073835 — a mission's refusal is named by what was recorded,
+	// not by the state the mission has now.
+	for refusal, want := range map[string][2]string{
+		"mission_budget_reached":        {api.AgentOutcomeBudgetExhausted, "the mission this run works for reached its budget"},
+		"mission_closed":                {api.AgentOutcomeMissionClosed, "the mission this run works for has ended"},
+		"tagged_mission_budget_reached": {api.AgentOutcomeBudgetExhausted, "the mission named in the call's tag reached its budget"},
+		"tagged_mission_closed":         {api.AgentOutcomeMissionClosed, "the mission named in the call's tag has ended"},
+	} {
+		run := endRun(t, s, agents.Admission{AIBudgetMillicents: 200_000}, func(c agents.Claim) {
+			spend(t, pool, c.RunID, true)
+			if _, err := pool.Exec(context.Background(), `UPDATE agent_run_ai_spend SET mission_refusal=$2 WHERE run_id=$1`, c.RunID, refusal); err != nil {
+				t.Fatal(err)
+			}
+		}, agents.Finish{State: agents.StateFailed})
+		if run.OutcomeCode != want[0] || !strings.Contains(run.OutcomeMessage, want[1]) || strings.Contains(run.OutcomeMessage, "spend cap") {
+			t.Errorf("%s: %q %q", refusal, run.OutcomeCode, run.OutcomeMessage)
+		}
+	}
 	// A kept workspace can be continued with a larger budget.
 	run := endRun(t, s, agents.Admission{Agent: "keeper", AIBudgetMillicents: 200_000}, func(c agents.Claim) {
 		spend(t, pool, c.RunID, true)
@@ -233,6 +251,33 @@ func TestBudgetStopIsNamed(t *testing.T) {
 			t.Errorf("continued claim %+v", c)
 		}
 	}, agents.Finish{State: agents.StateFailed})
+}
+
+// adr: 20261222121500 amendment 5 — a run its loop_limit stopped says so,
+// whatever its budget says.
+func TestLoopStopIsNamed(t *testing.T) {
+	pool, s := deliveryFixture(t)
+	for name, tc := range map[string]struct {
+		stopped bool
+		f       agents.Finish
+		want    string
+	}{
+		"failed":           {true, agents.Finish{State: agents.StateFailed}, api.AgentOutcomeLoopStopped},
+		"only marked":      {false, agents.Finish{State: agents.StateFailed}, api.AgentOutcomeBudgetExhausted},
+		"succeeded":        {true, agents.Finish{State: agents.StateSucceeded}, ""},
+		"platform failure": {true, agents.Finish{State: agents.StateFailed, OutcomeCode: "transport_failed"}, "transport_failed"},
+	} {
+		run := endRun(t, s, agents.Admission{AIBudgetMillicents: 200_000}, func(c agents.Claim) {
+			spend(t, pool, c.RunID, true)
+			if _, err := pool.Exec(context.Background(), `INSERT INTO agent_run_loops (run_id, account_id, tool, repeats, calls, stopped_at)
+				VALUES ($1, $2, 'Bash', 9, 1, CASE WHEN $3 THEN now() END)`, c.RunID, account, tc.stopped); err != nil {
+				t.Fatal(err)
+			}
+		}, tc.f)
+		if run.OutcomeCode != tc.want || (tc.want == api.AgentOutcomeLoopStopped && !strings.Contains(run.OutcomeMessage, "9 times in a row with the same results, the last one to Bash")) {
+			t.Errorf("%s: %q %q", name, run.OutcomeCode, run.OutcomeMessage)
+		}
+	}
 }
 
 func spend(t *testing.T, pool *pgxpool.Pool, runID string, refused bool) {
@@ -274,4 +319,48 @@ func TestClaimedSchemaIsCompact(t *testing.T) {
 			t.Errorf("claimed schema %s", c.ResultSchema)
 		}
 	}, agents.Finish{State: agents.StateFailed})
+}
+
+// A run that succeeded and left nothing says so, in its state and in its
+// webhook. One that left a result or a file, or did not succeed, does not.
+func TestRunWithoutAResultSaysSo(t *testing.T) {
+	pool, s := deliveryFixture(t)
+	agentWith(t, s, "quiet")
+	for name, tc := range map[string]struct {
+		finish agents.Finish
+		want   bool
+	}{
+		"nothing":        {agents.Finish{State: agents.StateSucceeded, LogTail: "All done."}, true},
+		"empty result":   {agents.Finish{State: agents.StateSucceeded, Result: json.RawMessage(`{}`)}, false},
+		"a file":         {agents.Finish{State: agents.StateSucceeded, Files: []agents.OutputFile{{Name: "a.txt", Size: 1, SHA256: "x"}}}, false},
+		"did not finish": {agents.Finish{State: agents.StateFailed}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := endRun(t, s, agents.Admission{Agent: "quiet"}, nil, tc.finish)
+			if run.NoResult != tc.want {
+				t.Errorf("no result %v, want %v", run.NoResult, tc.want)
+			}
+			var body []byte
+			if err := pool.QueryRow(context.Background(), `SELECT payload FROM app_webhook_deliveries WHERE source_event_id=$1`, run.ID).Scan(&body); err != nil {
+				t.Fatal(err)
+			}
+			var payload api.AgentRunFinishedWebhookPayload
+			if err := json.Unmarshal(body, &payload); err != nil || payload.NoResult != tc.want {
+				t.Errorf("webhook %s %v, want no_result %v", body, err, tc.want)
+			}
+		})
+	}
+	page, err := s.Runs(context.Background(), account, agents.RunFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := 0
+	for _, run := range page {
+		if run.NoResult {
+			marked++
+		}
+	}
+	if marked != 1 {
+		t.Errorf("%d listed runs without a result, want 1", marked)
+	}
 }

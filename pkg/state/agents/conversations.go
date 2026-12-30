@@ -47,11 +47,36 @@ type Conversation struct {
 	Untrusted     bool
 	Messages      int    // sent and saved so far
 	RunID         string // the running turn's run; empty when idle
+	WaitsApproval bool   // the running turn holds a call for a decision
 	Queued        int    // messages waiting for their turn
 	CreatedAt     time.Time
 	LastMessageAt time.Time // zero before the first message
 	ExpiresAt     time.Time
 
+	// CustomerStarted: the tenant holds the conversation itself, and nobody
+	// else sends messages. CustomerFilesID is the upload it sent along.
+	CustomerStarted bool
+	CustomerFilesID string
+	// Title is what the agent's customers read, or its name.
+	Title string
+	// OfferRevision is the offer the conversation was opened under when that
+	// charges it once: its price and MessagesMax hold until it ends. It is 0
+	// when each message is charged.
+	OfferRevision int
+	MessagesMax   int
+	// MessagesSent are the user messages that got a run or still may.
+	MessagesSent int
+	// BudgetMillicents is what the model calls of all turns may cost
+	// together, 0 for no limit, and SpentMillicents what they have cost.
+	BudgetMillicents int64
+	SpentMillicents  int64
+
+	// lastTurn is what the newest turn could spend and did, and whether its
+	// last model call was refused for that.
+	lastTurn struct {
+		exhausted     bool
+		budget, spent int64
+	}
 	lastRunID string
 	// versionFixed: neither the app's release nor a rollout chose the version.
 	versionFixed bool
@@ -70,13 +95,36 @@ type Message struct {
 	OutcomeCode    string
 	OutcomeMessage string
 	ReplyTo        int64 // the message a reply answers
-	CreatedAt      time.Time
+	Question       *api.AgentConversationQuestion
+	// Files are what the user sent, or the reply's output files.
+	Files     []OutputFile
+	CreatedAt time.Time
+}
+
+// State is the message's state as the API names it.
+func (m Message) State() string {
+	switch {
+	case m.ErrorCode == StateCancelled || m.RunState == StateCancelled:
+		return api.AgentMessageCancelled
+	case m.ErrorCode != "":
+		return api.AgentMessageFailed
+	case m.RunID == "":
+		return api.AgentMessageQueued
+	case m.RunState == StateSucceeded:
+		return api.AgentMessageDone
+	case Run{State: m.RunState}.Terminal():
+		return api.AgentMessageFailed
+	}
+	return api.AgentMessageWorking
 }
 
 // Reply is what a run's harness answered.
 type Reply struct {
 	Text      string
 	Truncated bool
+	// Question, when set, replaces the one the run asked with
+	// api.AgentCapabilityAskUser.
+	Question *api.AgentConversationQuestion
 }
 
 // NewConversation is a conversation to start, with its first message or
@@ -90,17 +138,25 @@ type NewConversation struct {
 	Inputs    json.RawMessage
 	Checkout  *Checkout
 	Untrusted bool
-	Message   *NewMessage
-	Limits    ConversationLimits
+	// BudgetMillicents limits what all turns' model calls cost; 0: no limit.
+	BudgetMillicents int64
+	Message          *NewMessage
+	Limits           ConversationLimits
+	// Customer is set when the tenant opens the conversation itself.
+	Customer *CustomerChat
 }
 
 // NewMessage is a user message to add.
 type NewMessage struct {
 	Content   string
 	DedupeKey string
+	// Files are the IDs of uploaded files to send along.
+	Files []string
 	// TokenID is the browser token it was sent with. Such a message is
 	// untrusted, and counts against the token.
 	TokenID string
+	// TenantID is set when the tenant sends it to a conversation of its own.
+	TenantID string
 }
 
 // ConversationLimits are the plan's limits a conversation is checked against.
@@ -118,8 +174,10 @@ func ConversationPlanLimits(plan api.Plan) ConversationLimits {
 type ConversationFilter struct {
 	Agent    string
 	TenantID string
-	Before   *Conversation
-	Limit    int
+	// CustomerOnly keeps the conversations tenants hold themselves.
+	CustomerOnly bool
+	Before       *Conversation
+	Limit        int
 }
 
 // StartConversation opens a conversation, or returns the open one that
@@ -170,6 +228,11 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	if int(open) >= n.Limits.Open {
 		return "", &LimitError{Limit: "AgentConversationsPerAccount", Max: n.Limits.Open, Observed: int(open)}
 	}
+	if n.Customer != nil {
+		if err := s.checkCustomerChat(ctx, tx, n, agent); err != nil {
+			return "", err
+		}
+	}
 	version, fixed, err := s.conversationVersion(ctx, tx, n, agent)
 	if err != nil {
 		return "", err
@@ -180,7 +243,10 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	}
 	params := sqlc.InsertAgentConversationParams{AccountID: n.AccountID, AgentID: agent.ID, AgentVersion: int32(version.Version),
 		TenantID: optText(n.TenantID), DedupeKey: optText(n.DedupeKey), Inputs: inputs, InputUntrusted: n.Untrusted, VersionFixed: fixed,
-		RetentionDays: api.AgentConversationRetentionDays}
+		AiBudgetMillicents: optInt8(n.BudgetMillicents), RetentionDays: api.AgentConversationRetentionDays}
+	if n.Customer != nil {
+		params.CustomerStarted, params.CustomerFilesID = true, optText(n.Customer.FilesID)
+	}
 	if n.Checkout != nil {
 		checkout, err := s.resolveCheckout(ctx, tx, n.AccountID, *n.Checkout)
 		if err != nil {
@@ -188,6 +254,15 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 		}
 		params.CheckoutRepository, params.CheckoutCommit = optText(checkout.Repository), optText(checkout.Commit)
 		params.CheckoutInstallationID = optInt8(checkout.InstallationID)
+	}
+	if n.TenantID != "" {
+		offer, active, err := s.offer(ctx, tx, n.AccountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return "", err
+		}
+		if active && offer.ChatPricing == api.AgentChatPerConversation {
+			params.OfferRevision = optInt(offer.Revision)
+		}
 	}
 	id, err := s.q.InsertAgentConversation(ctx, tx, params)
 	if err != nil {
@@ -221,7 +296,7 @@ func (s *Store) conversationVersion(ctx context.Context, tx pgx.Tx, n NewConvers
 		}
 		// Between two versions, what the first turn would be refused for
 		// matters now: later the conversation keeps the one it has.
-		if err := s.checkAdmission(ctx, tx, a, version); err != nil || offer.Revision == 0 {
+		if err := s.checkAdmission(ctx, tx, a, version, nil); err != nil || offer.Revision == 0 {
 			return version, err
 		}
 		return version, s.checkOffer(ctx, tx, a, offer, version)
@@ -271,6 +346,12 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if err != nil {
 		return 0, false, err
 	}
+	if m.TenantID != "" && (!c.CustomerStarted || c.TenantID != m.TenantID) {
+		return 0, false, ErrConversationNotFound
+	}
+	if m.TenantID == "" && c.CustomerStarted {
+		return 0, false, ErrCustomerConversation
+	}
 	if m.DedupeKey != "" {
 		seq, err := s.q.FindDedupedAgentConversationMessage(ctx, tx, sqlc.FindDedupedAgentConversationMessageParams{
 			ConversationID: c.ID, DedupeKey: m.DedupeKey})
@@ -289,8 +370,11 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if c.RunID != "" {
 		pending++
 	}
-	if c.Messages+pending+2 > api.AgentConversationMessagesMax {
+	if c.Messages+pending+2 > api.AgentConversationMessagesMax || (c.OfferRevision != 0 && c.MessagesSent >= c.MessagesMax) {
 		return 0, false, ErrConversationFull
+	}
+	if c.budgetSpent() {
+		return 0, false, ErrConversationBudget
 	}
 	if m.TokenID != "" {
 		if err := s.useToken(ctx, tx, c.ID, m.TokenID); err != nil {
@@ -309,13 +393,16 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		Content: m.Content, DedupeKey: optText(m.DedupeKey), Untrusted: m.TokenID != ""}); err != nil {
 		return 0, false, fmt.Errorf("insert message: %w", err)
 	}
+	if err := s.attachFiles(ctx, tx, c.ID, seq, m.Files); err != nil {
+		return 0, false, err
+	}
 	if err := s.q.NotifyAgentConversationChanged(ctx, tx, c.ID); err != nil {
 		return 0, false, fmt.Errorf("announce message: %w", err)
 	}
 	if c.RunID != "" || c.Queued > 0 {
 		return seq, false, nil
 	}
-	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: m.TokenID != ""}, limits.Runs)
+	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: m.TokenID != "" || len(m.Files) > 0}, limits.Runs)
 }
 
 // turn is the message a run answers.
@@ -330,14 +417,22 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if !c.AgentActive {
 		return ErrNotFound
 	}
+	if c.budgetSpent() {
+		return ErrConversationBudget
+	}
 	version, err := s.version(ctx, tx, accountID, c.AgentID, c.AgentVersion)
 	if err != nil {
 		return err
 	}
 	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", Conversation: true, TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
 		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits,
+		// A turn is one run: its reply and workspace carry the conversation on.
+		Fanout: &api.AgentFanout{Count: 1},
 		// Only the first turn is a run the rollout gave the version.
 		versionFixed: c.versionFixed || c.lastRunID != ""}
+	if c.CustomerStarted {
+		a.Customer = &CustomerStart{FilesID: c.CustomerFilesID, Chat: true, LaterTurn: t.seq > 1}
+	}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).
 	if c.lastRunID != "" {
@@ -361,6 +456,11 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
+	if offer.Revision != 0 && c.OfferRevision != 0 {
+		if offer, err = s.conversationOffer(ctx, tx, c, accountID, offer, &a); err != nil {
+			return err
+		}
+	}
 	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version, offer)
 	if err != nil {
 		return err
@@ -373,6 +473,22 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		return fmt.Errorf("agents: message %d of conversation %s has started already", t.seq, c.ID)
 	}
 	return nil
+}
+
+// conversationOffer is the offer a conversation charged once was opened
+// under, and tells the admission what the conversation has paid. Whether
+// customers may still start the agent is for the current offer to say.
+func (s *Store) conversationOffer(ctx context.Context, tx pgx.Tx, c Conversation, accountID string, current Offer, a *Admission) (Offer, error) {
+	offer, _, err := s.offerAt(ctx, tx, accountID, c.AgentID, c.OfferRevision)
+	if err != nil {
+		return Offer{}, err
+	}
+	offer.CustomerStart, offer.Chat = current.CustomerStart, current.Chat
+	a.paidConversation = c.ID
+	if a.conversationPaid, err = s.q.AgentConversationPaid(ctx, tx, c.ID); err != nil {
+		return Offer{}, fmt.Errorf("read what the conversation paid: %w", err)
+	}
+	return offer, nil
 }
 
 // continueTurn makes a continue the newest turn whose workspace is kept. It
@@ -423,10 +539,11 @@ func historyLines(rows []sqlc.AgentConversationHistoryRow) string {
 	var lines []string
 	left := api.AgentConversationHistoryMaxBytes
 	for _, r := range rows {
-		if r.Content == "" {
+		content := withQuestion(r.Content, r.Question)
+		if content == "" {
 			continue
 		}
-		line, err := json.Marshal(map[string]string{"role": r.Role, "content": r.Content})
+		line, err := json.Marshal(map[string]string{"role": r.Role, "content": content})
 		if err != nil { // strings always encode
 			continue
 		}
@@ -437,6 +554,28 @@ func historyLines(rows []sqlc.AgentConversationHistoryRow) string {
 	}
 	slices.Reverse(lines)
 	return strings.Join(lines, "")
+}
+
+// withQuestion is a message as the agent gets it back: with what it asked.
+func withQuestion(content string, raw []byte) string {
+	q := questionFrom(raw)
+	if q == nil {
+		return content
+	}
+	content = strings.TrimSpace(content + "\n\n" + q.Text)
+	for _, choice := range q.Choices {
+		content += "\n- " + choice
+	}
+	return content
+}
+
+// questionFrom reads a stored question; nil when there is none.
+func questionFrom(raw []byte) *api.AgentConversationQuestion {
+	var q api.AgentConversationQuestion
+	if len(raw) == 0 || json.Unmarshal(raw, &q) != nil || q.Text == "" {
+		return nil
+	}
+	return &q
 }
 
 // Conversation reads an open conversation.
@@ -463,16 +602,19 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
-		ExpiresAt: row.ExpiresAt.Time, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
+		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
+		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed,
+		BudgetMillicents: row.AiBudgetMillicents, SpentMillicents: row.AiSpentMillicents}
+	c.lastTurn.exhausted, c.lastTurn.budget, c.lastTurn.spent = row.LastTurnExhausted, row.LastTurnBudgetMillicents, row.LastTurnSpentMillicents
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
-		c.RunID = row.LastRunID
+		c.RunID, c.WaitsApproval = row.LastRunID, row.WaitsApproval
 	}
 	return c
 }
 
 // Conversations lists open conversations, newest first.
 func (s *Store) Conversations(ctx context.Context, accountID string, f ConversationFilter) ([]Conversation, error) {
-	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), CustomerOnly: f.CustomerOnly, MaxRows: int32(f.Limit)}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Conversation{}, nil
 	}
@@ -519,8 +661,13 @@ func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int
 	}
 	out := make([]Message, 0, len(rows))
 	for _, r := range rows {
+		files, err := messageFiles(r.Files)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, Message{Seq: r.Seq, Role: r.Role, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
-			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time})
+			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time,
+			Question: questionFrom(r.Question), Files: files})
 	}
 	return out, nil
 }
@@ -575,8 +722,14 @@ func (s *Store) DeleteConversation(ctx context.Context, accountID, id string) er
 // that ends the run; the first call for a run wins, and a run outside a
 // conversation has none. Call it once the run's own row is updated.
 func (s *Store) saveReply(ctx context.Context, tx pgx.Tx, runID string, r Reply) error {
-	saved, err := s.q.InsertAgentConversationReply(ctx, tx, sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text,
-		Truncated: r.Truncated})
+	params := sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text, Truncated: r.Truncated}
+	if r.Question != nil {
+		var err error
+		if params.Question, err = json.Marshal(r.Question); err != nil {
+			return fmt.Errorf("encode conversation question: %w", err)
+		}
+	}
+	saved, err := s.q.InsertAgentConversationReply(ctx, tx, params)
 	if err != nil {
 		return fmt.Errorf("save conversation reply: %w", err)
 	}
@@ -601,6 +754,12 @@ type LiveConversation struct {
 	// far.
 	CallID string
 	Draft  string
+	// Activity is the tool that call asked for last, if it said nothing
+	// since.
+	Activity string
+	// PendingApprovals are the IDs of the calls that wait for a decision,
+	// oldest first and joined with commas.
+	PendingApprovals string
 }
 
 // Working reports whether a turn runs or waits.
@@ -620,7 +779,8 @@ func (s *Store) FollowConversation(ctx context.Context, accountID, id string) (L
 	if err != nil {
 		return LiveConversation{}, fmt.Errorf("follow conversation: %w", err)
 	}
-	return LiveConversation{LastSeq: row.LastSeq, RunID: row.RunID, RunState: row.RunState, Queued: int(row.Queued), CallID: row.CallID, Draft: row.Draft}, nil
+	return LiveConversation{LastSeq: row.LastSeq, RunID: row.RunID, RunState: row.RunState, Queued: int(row.Queued), CallID: row.CallID, Draft: row.Draft,
+		Activity: row.Activity, PendingApprovals: row.PendingApprovals}, nil
 }
 
 // AdvanceRunConversation starts the next turn of the conversation a run
@@ -685,6 +845,9 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 			if err == nil || queueFull(err) {
 				return nil
 			}
+			if err := s.recordCustomerLimit(ctx, tx, accountID, c.TenantID, c.AgentName, err); err != nil {
+				return err
+			}
 			code := refusalCode(err)
 			if code == "" {
 				return err
@@ -698,8 +861,16 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 	})
 }
 
+// queueFull reports a refusal that passes when other runs end.
 func queueFull(err error) bool {
 	var limit *LimitError
+	var customer *CustomerLimitError
+	if errors.Is(err, ErrCustomerDayFull) {
+		return false
+	}
+	if errors.Is(err, ErrCustomerShareFull) || errors.As(err, &customer) && customer.Limit == CustomerLimitAgentConcurrent {
+		return true
+	}
 	return errors.As(err, &limit) && limit.Limit == "AgentRunQueuedPerAccount"
 }
 
@@ -709,9 +880,28 @@ func refusalCode(err error) string {
 	var limit *LimitError
 	var key *CustomerKeyError
 	var spendCap *SpendCapError
+	var customer *CustomerLimitError
+	var connection *CustomerConnectionError
 	switch {
-	case errors.As(err, &limit):
+	case errors.As(err, &customer):
+		return "customer_limit_reached"
+	case errors.As(err, &connection):
+		return "connection_required"
+	case errors.Is(err, ErrTenantSpendHeld):
+		return "spend_held"
+	case errors.Is(err, ErrCustomerPaymentRequired):
+		return "payment_required"
+	case errors.Is(err, ErrCustomerStartsPaused):
+		return "starts_paused"
+	case errors.Is(err, ErrCustomerFilesNotFound):
+		return "files_missing"
+	case errors.Is(err, ErrCustomerStartOff), errors.Is(err, ErrCustomerChatOff), errors.Is(err, ErrPlanExcludesAgent),
+		errors.Is(err, ErrCustomerFilesOff), errors.Is(err, ErrCustomerFilesRequired):
+		return "offer_unavailable"
+	case errors.As(err, &limit), errors.Is(err, ErrCustomerDayFull):
 		return "limit_reached"
+	case errors.Is(err, ErrConversationBudget):
+		return "conversation_budget_reached"
 	case errors.As(err, &spendCap):
 		return "spend_cap_reached"
 	case errors.Is(err, ErrNotFound):
@@ -790,8 +980,9 @@ func (s *Store) ConversationFiles(ctx context.Context, id string) ([]string, err
 // workspaces expire at once (ADR-20261224213000 §9).
 func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) error {
 	return s.locked(ctx, c.AccountID, func(tx pgx.Tx) error {
-		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
-			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
+		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
+			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
+			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
 			if err := erase(ctx, tx, c.ID); err != nil {
 				return fmt.Errorf("remove conversation %s: %w", c.ID, err)
 			}

@@ -298,6 +298,13 @@ func (c *Client) DiscardAgentContextProposal(ctx context.Context, name, id strin
 	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "discard"), nil, &out)
 }
 
+// OpenAgentContextProposalPullRequest opens a pull request with a proposal's
+// changes on the branch the package follows, or returns the one it opened.
+func (c *Client) OpenAgentContextProposalPullRequest(ctx context.Context, name, id string) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "pull-request"), nil, &out)
+}
+
 // EvaluateAgentContext starts a replay evaluation of a candidate version
 // against the package's live version (ADR-20261218233807 §7.1).
 func (c *Client) EvaluateAgentContext(ctx context.Context, name string, req AgentContextEvaluationRequest) (AgentContextEvaluation, error) {
@@ -358,4 +365,21 @@ func (c *Client) GetAgentContextCanary(ctx context.Context, name string) (AgentC
 func (c *Client) StopAgentContextCanary(ctx context.Context, name string) (AgentContextCanary, error) {
 	var out AgentContextCanary
 	return out, c.do(ctx, http.MethodDelete, agentContextPath(name, "canary"), nil, &out)
+}
+
+// SetAgentContextSemanticSearch turns search by meaning on for a package.
+func (c *Client) SetAgentContextSemanticSearch(ctx context.Context, name string, req AgentContextSemanticSearchRequest) (AgentContextSemanticSearch, error) {
+	var out AgentContextSemanticSearch
+	return out, c.do(ctx, http.MethodPut, agentContextPath(name, "semantic-search"), req, &out)
+}
+
+// GetAgentContextSemanticSearch returns a package's search by meaning.
+func (c *Client) GetAgentContextSemanticSearch(ctx context.Context, name string) (AgentContextSemanticSearch, error) {
+	var out AgentContextSemanticSearch
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "semantic-search"), nil, &out)
+}
+
+// DeleteAgentContextSemanticSearch turns search by meaning off.
+func (c *Client) DeleteAgentContextSemanticSearch(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, agentContextPath(name, "semantic-search"), nil, nil)
 }

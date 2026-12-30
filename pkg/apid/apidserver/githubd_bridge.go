@@ -673,6 +673,12 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			params.RollbackOn5xx = release.DefaultRollbackOn5xx(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope)
 		} else {
 			release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
+			if p := enqueueIngressProblem(ctx, g.store, g.log, app, req.DeploymentScope, params); p != nil {
+				if p.Code != api.CodeReleaseIngressMismatch {
+					return nil, status.Error(codes.Unavailable, p.Detail)
+				}
+				return nil, status.Error(codes.FailedPrecondition, p.Detail)
+			}
 		}
 		// ADR-20261020085706: a push to an app that requires approvals must
 		// wait in a canary; githubd reports the refusal on the commit. A held
@@ -1227,7 +1233,7 @@ func (g *githubdBridge) prepareDeliveryCrons(ctx context.Context, req *githubdpb
 	}
 	ctx, intent, err := deploystaging.PrepareDeliveryCrons(ctx, store, resource, app, manifest, req.DeliveryId)
 	if err != nil {
-		return ctx, nil, sourceRefManifestStoreProblem(err, resource.Plan, true)
+		return ctx, nil, sourceRefManifestStoreProblem(err, resource, true)
 	}
 	return ctx, intent, nil
 }

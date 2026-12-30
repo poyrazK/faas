@@ -496,7 +496,9 @@ OpenTelemetry GenAI attributes (`gen_ai.system`, `gen_ai.response.model` and
 A call's usage settles once, keyed by its admission lease: outboundd makes up
 to three 5-second attempts, and a retry after a commit that landed changes
 nothing. `outbound_ai_usage_record_events_total` counts `recorded`, `retried`,
-`state_error` (every attempt failed) and `unavailable` (ADR-1120).
+`state_error` (every attempt failed) and `unavailable` (ADR-1120). When a
+gateway host dies, outboundd later settles its calls at their reservation and
+counts them as `lost` (ADR-20261223121730 amendment 2).
 
 Apps reach these integrations through the app relay below, so stock SDKs work
 with only a base URL:
@@ -566,6 +568,12 @@ assertions with it, and outboundd verifies them against its JWKS (see
   hosting is unaffected.
 
   Single-box hosts set the target to the Unix socket path and need no leaf.
+
+  The target can list several gateways, separated by commas, in order of
+  preference. vmmd uses the first that answers. If none does, it keeps trying
+  for up to 10 seconds, which covers an outboundd restart, and then the app gets
+  `503 outbound_relay_unavailable`. vmmd logs `gateway is not answering` and
+  `gateway answers again` once per change.
 
 Turn on the control plane first, then the compute nodes. Each later run of
 the roles, and the scheduled `pki_renew.yml`, renews a leaf that has less
@@ -2092,11 +2100,37 @@ server itself. Nothing is written to the read-only agent-base drive.
     `allowed`, `denied`, `budget`, `disabled` or `failed`;
   - `outbound_capability_call_seconds{source}`;
   - `agent_budget_exhausted_total{kind}`;
+  - `agent_memory_runs_total{result}`: finished runs read for facts to remember
+    (ADR-20261224201500), `result` being `kept`, `nothing`, `integration_unavailable`,
+    `call_failed` (tried up to three times) or `bad_answer`. Off unless
+    `faas_agent_memory` is on;
   - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
-    amendment 5).
+    amendment 5);
+  - `outbound_capability_large_results_total{event}`, where event is `kept`,
+    `evicted`, `read` or `missing`, and
+    `outbound_capability_large_result_bytes_total`: large results
+    (amendment 6). Many `evicted` or `missing` events mean the 64 MiB store is
+    too small for the runs in progress.
+- **Large results.** `FAAS_OUTBOUND_AGENT_LARGE_RESULTS=1` on outboundd, set from
+  `faas_agent_large_results`, keeps a result over 16 KiB in memory and lists
+  `gregale_read_result`. Off by default. A restart loses kept results.
 
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.
+
+- **Caller tools** (ADR-20261227160000 §2). `faas_agent_caller_tools` sets
+  `FAAS_OUTBOUND_AGENT_CALLER_TOOLS=1` on outboundd and the matching switch on apid.
+  Off, apid refuses a version with `caller_tools`, and calls of older versions are
+  refused as `disabled`. A held call is lost when outboundd restarts: the run gets an
+  error, and an answer that comes later gets `409`. Calls that expired are in
+  `agent_run_caller_calls` with `answered = false`.
+- **Tool rules and limits** (ADR-20261228090000). `faas_agent_tool_rules` sets
+  `FAAS_AGENT_TOOL_RULES=1` on apid only: off, apid refuses a version with `rules` or
+  `limits`. outboundd always enforces what a stored version has, so turn the switch on
+  only when apid, outboundd and agentd all run a release with it, and do not roll
+  outboundd back below that release while such a version exists. What a run used of a
+  limited tool is in `agent_run_tool_usage`. A refusal is a `tool_refused` event with
+  `reason` `rule` or `limit`.
 
 Read a run's refusals:
 

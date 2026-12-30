@@ -29,6 +29,8 @@ type DeployTarget struct {
 	// Preview is a pull request preview of AppID: it adds versions, and
 	// leaves the description of an agent that exists as it is.
 	Preview bool
+	// MaxOffers is how many agents the account may offer.
+	MaxOffers int
 }
 
 // ReferenceError kinds other than AI integrations.
@@ -101,8 +103,11 @@ func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared 
 			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
 				return err
 			}
+			if err := s.checkDeployedOffer(ctx, tx, t.AccountID, agent.ID, d.Spec.Offer, pins[d.Name]); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.checkDeployedOfferCount(ctx, tx, t, declared)
 	})
 	if err != nil {
 		return nil, err

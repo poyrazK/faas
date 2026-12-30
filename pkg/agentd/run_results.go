@@ -2,6 +2,7 @@ package agentd
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
@@ -31,10 +32,8 @@ func (a *Agentd) wireRunResults(claim agentstore.Claim, repair []string, req *ag
 	if claim.Checkout == nil || claim.Context != nil {
 		return
 	}
-	for _, d := range claim.Deliveries {
-		if d.Type == api.AgentDeliveryGitHubPullRequest {
-			req.Changes = &agentrunproto.Changes{MaxFiles: api.AgentRepositoryChangesMaxFiles, MaxBytes: api.AgentRepositoryChangesMaxBytes}
-		}
+	if claim.FixesIssue || slices.ContainsFunc(claim.Deliveries, func(d agentstore.Delivery) bool { return d.Type == api.AgentDeliveryGitHubPullRequest }) {
+		req.Changes = &agentrunproto.Changes{MaxFiles: api.AgentRepositoryChangesMaxFiles, MaxBytes: api.AgentRepositoryChangesMaxBytes}
 	}
 }
 

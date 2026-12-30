@@ -38475,6 +38475,127 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/{id}/plan-mandate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose plan mandate to read or change; an agent key may use `self`.
+        schema: {type: string}
+    get:
+      tags: [keys]
+      operationId: agentConnectionPlanMandate
+      summary: Read which plan a connected agent may upgrade to without asking.
+      description: |
+        The plan mandate of one of the account's agents: the highest plan it
+        may move the account to without a person's approval, that plan's
+        monthly price, and when the mandate ends. `active` is false when the
+        agent has no mandate, or it expired. An agent key may read only its
+        own. Answers 404 on accounts without agent plan purchases.
+      responses:
+        '200':
+          description: The agent's plan mandate.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentPlanMandateResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionPlanMandate
+      summary: Let a connected agent upgrade the plan without asking.
+      description: |
+        Lets the agent move the account to a higher plan, up to `max_plan`,
+        without a person's approval, until the mandate expires. It covers
+        upgrades only, and replaces a mandate the agent already has. The
+        account gets an email each time the agent uses it. Lowering or
+        cancelling the plan ends every mandate of the account. Needs an admin
+        credential, a verified email and a recent sign-in check, as a plan
+        change does. Answers 409 for an agent that acts in an organization or
+        for one app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentPlanMandateRequest'}
+            example: {"max_plan": "pro", "expires_in_days": 30}
+      responses:
+        '200':
+          description: The agent's plan mandate after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentPlanMandateResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [keys]
+      operationId: clearAgentConnectionPlanMandate
+      summary: Remove a connected agent's plan mandate.
+      description: |
+        Every plan upgrade the agent asks for needs a person's approval again.
+        Needs an admin credential. Removing a mandate the agent does not have
+        also answers 204.
+      responses:
+        '204': {description: No body. The agent has no plan mandate.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/self/plan-upgrade:
+    post:
+      tags: [keys]
+      operationId: agentUpgradePlan
+      summary: Upgrade the account's plan as an agent.
+      description: |
+        Moves the calling agent's account to a higher plan. Only an agent key
+        can call it, and only for a personal account.
+
+        A plan mandate that covers the plan lets the request through.
+        Otherwise it answers 428 `approval_required` with a link a person
+        opens to approve it, whatever kinds of approval the agent asks for;
+        repeat the same request after they approve.
+
+        Payment works as for a plan change: a subscription is charged the
+        prorated difference now and the answer is 202 until the provider
+        confirms it, a declined charge answers 402, and an account without a
+        subscription gets 402 `payment_required` with a `checkout_url` for a
+        person to open. A 402 here never carries `billing_portal_url`: a person
+        opens the billing portal themselves. A plan that is not higher answers
+        409. Repeating an accepted request with the same `Idempotency-Key`
+        returns the first answer, even after the plan changed. Answers 404 on
+        accounts without agent plan purchases.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentPlanUpgradeRequest'}
+            example: {"plan": "hobby"}
+      responses:
+        '202':
+          description: The provider accepted the upgrade; the plan changes when it confirms payment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428':
+          description: A person must approve this upgrade; `agent_approval` carries the review link.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/agent-connections/self/limits:
     get:
       tags: [keys]
@@ -50787,6 +50908,94 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/deployment-changes:
+    get:
+      tags: [flags]
+      operationId: listDeploymentTrafficChanges
+      summary: "List recent deploys in the environment that a saved funnel can be compared around."
+      description: "The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: app, in: query, description: "Only deploys of this app (slug).", schema: {type: string}}
+        - {name: deployment, in: query, description: "Only the entries of this deployment ID.", schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Recent deploys, newest first."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentTrafficChangeList'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}:
+    get:
+      tags: [flags]
+      operationId: compareFunnelDeployment
+      summary: "Compare the saved funnel before and after a deploy."
+      description: "Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string, format: uuid}}
+        - {name: segment_property, in: query, description: "Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string}}
+      responses:
+        '200':
+          description: "The before-and-after funnel and any overlapping deploys."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelDeploymentComparisonPreview'}
+        '202':
+          description: "The first full entry day after the deploy still has time to convert."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelReleaseComparisonPending'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: saveFunnelDeploymentComparison
+      summary: "Save the displayed deploy comparison to Release reviews."
+      description: "Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change})."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveFunnelReleaseComparisonRequest'}
+      responses:
+        '200':
+          description: "The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change})."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '201':
+          description: "The saved comparison (POST /insights/saved/{key}/deployment-comparison/{change})."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/event-catalog:
     get:
       tags: [flags]
@@ -52424,6 +52633,97 @@ paths:
               schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
         '201':
           description: "The saved comparison (POST /insights/saved/{key}/release-comparison/{activation} in a company project)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/deployment-changes:
+    get:
+      tags: [flags]
+      operationId: orgListDeploymentTrafficChanges
+      summary: "List recent deploys in the environment that a saved funnel can be compared around in a company project."
+      description: "The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag in a company project."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: app, in: query, description: "Only deploys of this app (slug) in a company project.", schema: {type: string}}
+        - {name: deployment, in: query, description: "Only the entries of this deployment ID in a company project.", schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Recent deploys, newest first in a company project."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentTrafficChangeList'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}:
+    get:
+      tags: [flags]
+      operationId: orgCompareFunnelDeployment
+      summary: "Compare the saved funnel before and after a deploy in a company project."
+      description: "Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change in a company project."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string, format: uuid}}
+        - {name: segment_property, in: query, description: "Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string}}
+      responses:
+        '200':
+          description: "The before-and-after funnel and any overlapping deploys in a company project."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelDeploymentComparisonPreview'}
+        '202':
+          description: "The first full entry day after the deploy still has time to convert in a company project."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelReleaseComparisonPending'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: orgSaveFunnelDeploymentComparison
+      summary: "Save the displayed deploy comparison to Release reviews in a company project."
+      description: "Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveFunnelReleaseComparisonRequest'}
+      responses:
+        '200':
+          description: "The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '201':
+          description: "The saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
@@ -61121,6 +61421,8 @@ components:
         open_calls: {type: integer}
         control_fallback_percent: {type: number}
         candidate_fallback_percent: {type: number}
+        control_lost_tasks: {type: integer, description: 'Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left out of the report; above that they stay in it and block a promotion with incomplete_spend.'}
+        candidate_lost_tasks: {type: integer, description: 'The same count for the candidate.'}
         targets:
           type: array
           items:
@@ -65245,7 +65547,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'market:call', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: {type: string, format: date-time}
@@ -65643,6 +65945,7 @@ components:
         idle_timeout_s: {type: [integer, "null"]}
         request_timeout_s: {type: integer, minimum: 0, maximum: 30, description: "Configured per-app request wall-clock timeout in seconds; 0 means the plan/type default."}
         function_concurrency: {type: integer, minimum: 0, maximum: 80, description: "Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy."}
+        function_image: {$ref: '#/components/schemas/FunctionImage'}
         function_callables: {type: object, additionalProperties: {type: string}, description: "Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped into the guest as GREGALE_FUNCTIONS on the next deploy."}
         function_input_schema: {type: object, additionalProperties: true, description: "JSON Schema an SDK functions client's calls to this function are checked against; a call whose body does not match is refused with 422 function_input_invalid. Set from the function's input in gregale.yaml by CLI deploys."}
         min_instances: {type: integer}
@@ -65716,6 +66019,16 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omitted when none do."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted when none may."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -65806,6 +66119,10 @@ components:
           minimum: 0
           maximum: 604800
           default: 0
+        old_tab_protection:
+          description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
+          type: boolean
+          default: false
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -66525,6 +66842,16 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or [] to accept none."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or [] to allow none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -68485,6 +68812,16 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        tenant_sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string}
+          description: "Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        sandbox_target_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string}
+          description: "Replace the environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or null to keep unchanged; [] allows none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
@@ -68585,6 +68922,8 @@ components:
           minimum: 0
           maximum: 80
           description: "Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy."
+        function_image:
+          $ref: '#/components/schemas/FunctionImage'
         function_callables:
           type: [object, "null"]
           additionalProperties: {type: string}
@@ -68655,6 +68994,9 @@ components:
           type: [integer, "null"]
           minimum: 0
           maximum: 604800
+        old_tab_protection:
+          description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
+          type: [boolean, "null"]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -69460,6 +69802,21 @@ components:
           type: number
           minimum: 0
           example: 1.0
+    FunctionImage:
+      type: object
+      additionalProperties: false
+      description: "What a function adds to its runtime's base image. Packages install first, then the commands run in order, as root in the build, before the function's source is copied in."
+      properties:
+        packages:
+          type: array
+          maxItems: 64
+          items: {type: string, maxLength: 128}
+          description: "System packages of the runtime's distribution: Debian on node24 and python312, Alpine on node22 and go124-alpine, Wolfi on python313. An entry may pin the distribution's version as name=version."
+        run:
+          type: array
+          maxItems: 32
+          items: {type: string, maxLength: 4096}
+          description: "Shell commands, one image layer each."
     AfterRestoreHook:
       description: "Optional loopback callback that must succeed after snapshot restore, or after a frozen instance resumes, before the instance becomes ready."
       type: object
@@ -69698,6 +70055,10 @@ components:
           minimum: 0
           maximum: 604800
           default: 0
+        old_tab_protection:
+          description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
+          type: boolean
+          default: false
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -86095,6 +86456,8 @@ components:
             - cron_missed_runs
             - agent_run_failures
             - agent_missed_runs
+            - agent_run_loops
+            - agent_run_spend_usd
             - cache_memory_used_pct
             - cache_evicted_keys
             - cache_resets
@@ -86133,7 +86496,7 @@ components:
         agent_name:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: 'The agent an agent_run_failures or agent_missed_runs rule watches; absent when it watches every agent the rule may see.'
+          description: 'The agent an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule watches; absent when it watches every agent the rule may see.'
         slo_id:
           type: string
           format: uuid
@@ -86219,7 +86582,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -86257,7 +86620,7 @@ components:
         agent_name:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: 'agent_run_failures and agent_missed_runs rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
+          description: 'agent_run_failures, agent_missed_runs, agent_run_loops and agent_run_spend_usd rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
         slo_id:
           type: string
           format: uuid
@@ -86332,13 +86695,13 @@ components:
         agent_name:
           type: string
           maxLength: 63
-          description: 'Change the agent filter of an agent_run_failures or agent_missed_runs rule. Omission preserves it and an empty string clears it.'
+          description: 'Change the agent filter of an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule. Omission preserves it and an empty string clears it.'
         name: {type: string}
         enabled: {type: boolean}
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: {type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline]}
         threshold: {type: number, format: double}
         window_spec: {type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d']}
@@ -89113,6 +89476,31 @@ components:
         monthly_cents: {type: integer, format: int64, minimum: 0, maximum: 100000000, description: "A monthly budget in cents."}
         unlimited: {type: boolean, description: "No budget of its own; the organization's ceiling still applies."}
         default: {type: boolean, description: "Return to the plan's default budget."}
+    AgentPlanMandateRequest:
+      description: "Lets an agent connection upgrade the plan without asking, up to max_plan."
+      type: object
+      required: [max_plan]
+      additionalProperties: false
+      properties:
+        max_plan: {type: string, enum: [hobby, pro, scale], description: "The highest plan the agent may move the account to."}
+        expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90, description: "Days until the mandate ends."}
+    AgentPlanMandateResponse:
+      description: "The plan an agent connection may upgrade the account to without asking."
+      type: object
+      required: [active]
+      properties:
+        active: {type: boolean, description: "False when the agent has no mandate or it expired: every upgrade asks a person."}
+        max_plan: {type: string, enum: [hobby, pro, scale], description: "The mandate's ceiling; absent when it is not active."}
+        max_monthly_price_cents: {type: integer, format: int64, description: "That plan's monthly list price in cents, before tax."}
+        expires_at: {type: string, format: date-time, description: "When the mandate ends."}
+        created_at: {type: string, format: date-time, description: "When a person last set it."}
+    AgentPlanUpgradeRequest:
+      description: "The plan an agent moves its account to."
+      type: object
+      required: [plan]
+      additionalProperties: false
+      properties:
+        plan: {type: string, enum: [hobby, pro, scale], description: "A plan above the account's current one."}
     AgentLimitValue:
       description: One of an agent connection's limits.
       type: object
@@ -89390,7 +89778,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'market:call', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: {type: [string, "null"], format: date-time}
@@ -89473,7 +89861,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'market:call', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
@@ -89505,7 +89893,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'market:call', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project."}
@@ -94149,6 +94537,21 @@ components:
         failed:
           type: array
           items: {$ref: '#/components/schemas/QueueLeaseReceiptFailure'}
+    AccountTraceAgentRun:
+      type: object
+      description: A hosted agent run that belongs to a trace.
+      required: [id, agent, agent_version, state, relation, queued_at]
+      properties:
+        id: {type: string, format: uuid}
+        agent: {type: string}
+        agent_version: {type: integer}
+        state: {type: string}
+        relation:
+          type: string
+          enum: [own, started]
+          description: "`own`: the trace is the run's, and its requests were made by the run's tools. `started`: a request of the trace started the run."
+        queued_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
     AccountTraceLookupResponse:
       type: object
       description: "Tenant-scoped distributed-trace correlation envelope."
@@ -94173,6 +94576,11 @@ components:
           maxItems: 100
           items: {$ref: '#/components/schemas/DebugTelemetrySpan'}
         spans_truncated: {type: boolean}
+        agent_runs:
+          type: array
+          maxItems: 100
+          description: The hosted agent runs of the trace.
+          items: {$ref: '#/components/schemas/AccountTraceAgentRun'}
         partial: {type: boolean}
         errors:
           type: array
@@ -96159,6 +96567,15 @@ components:
         retry_rate: {type: number}
         median_command_ms: {type: number}
         mean_compute_mb_seconds: {type: number}
+    PlanUpgrade:
+      description: The lowest Gregale plan that lifts a plan-limit refusal, and its price. Omitted when no plan lifts it.
+      type: object
+      required: [plan, monthly_price_cents, currency]
+      properties:
+        plan: {type: string, enum: [hobby, pro, scale], description: The plan to move to.}
+        monthly_price_cents: {type: integer, format: int64, minimum: 1, description: "The plan's monthly list price in cents, before tax."}
+        currency: {type: string, enum: [usd], description: The currency of the price.}
+        organization: {type: string, description: "The slug of the organization whose plan refused the request. Omitted for your personal account's plan."}
     Problem:
       type: object
       required: [title, status, code]
@@ -96327,6 +96744,7 @@ components:
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
             where the consumer moves to another plan. On a platform tenant's
             request budget or missing feature refusal, the tenant's plan page.
+        plan_upgrade: {$ref: '#/components/schemas/PlanUpgrade'}
         feature:
           type: string
           description: |
@@ -98392,7 +98810,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none], default: default}
         delivery_format: {type: string, enum: [json, cloudevents], default: json}
         enabled: {type: boolean, default: true}
@@ -98541,7 +98959,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none]}
         delivery_format: {type: string, enum: [json, cloudevents]}
         enabled: {type: boolean}
@@ -108940,8 +109358,10 @@ components:
         config_version: {type: integer, format: int64}
         report_name: {type: string}
         created_at: {type: string, format: date-time}
-        kind: {type: string, enum: [funnel, retention, funnel_release_comparison], description: Older funnel reviews may omit the kind.}
-        release_id: {type: string, format: uuid, description: Release ID for a saved deployment comparison.}
+        kind: {type: string, enum: [funnel, retention, funnel_release_comparison, funnel_deployment_comparison], description: Older funnel reviews may omit the kind.}
+        release_id: {type: string, format: uuid, description: Release ID for a saved release comparison.}
+        app: {type: string, description: App slug for a saved deploy comparison.}
+        change_id: {type: string, format: uuid, description: Deploy ID from the deployment-changes list for a saved deploy comparison.}
     AnalyticsReleaseReview:
       description: "Analytics release review."
       allOf:
@@ -108956,6 +109376,7 @@ components:
             requests: {$ref: '#/components/schemas/InsightRequests'}
             retention: {$ref: '#/components/schemas/RetentionReleaseEvidence'}
             release_comparison: {$ref: '#/components/schemas/FunnelReleaseComparisonEvidence'}
+            deployment_comparison: {$ref: '#/components/schemas/FunnelDeploymentComparisonEvidence'}
     RetentionReleaseEvidence:
       description: "Retention release evidence."
       type: object
@@ -109025,6 +109446,59 @@ components:
         - type: object
           properties:
             save_token: {type: string, description: Server-signed capture to submit when saving these results.}
+    DeploymentTrafficChange:
+      description: The moment one deployment of an app took all of the environment's traffic from a different deployment.
+      type: object
+      required: [id, app, deployment_id, previous_deployment_id, started_at]
+      properties:
+        id: {type: string, format: uuid}
+        app: {type: string, description: Slug of the deployed app.}
+        deployment_id: {type: string, format: uuid}
+        revision: {type: integer, description: Absent once the deployment is deleted.}
+        previous_deployment_id: {type: string, format: uuid}
+        previous_revision: {type: integer, description: Absent once the previous deployment is deleted.}
+        rollout_started_at: {type: string, format: date-time, description: When a canary began; both versions served from then until started_at.}
+        started_at: {type: string, format: date-time, description: When the deployment got all the traffic.}
+        ended_at: {type: string, format: date-time, description: When it stopped getting all the traffic.}
+    DeploymentTrafficChangeList:
+      description: Recent deploys in a project environment, newest first.
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: {$ref: '#/components/schemas/DeploymentTrafficChange'}
+    InsightFunnelDeploymentComparison:
+      description: Fully observed funnel entry periods on each side of a deploy.
+      type: object
+      required: [change, comparison, observation_until, overlapping_changes]
+      properties:
+        change: {$ref: '#/components/schemas/DeploymentTrafficChange'}
+        comparison: {$ref: '#/components/schemas/InsightFunnelPeriodComparison'}
+        observation_until: {type: string, format: date-time, description: When the last entrant after the deploy ran out of time to convert (exclusive).}
+        overlapping_changes:
+          type: array
+          maxItems: 10
+          description: The newest other deploys of any app in the project within the observed periods.
+          items: {$ref: '#/components/schemas/DeploymentTrafficChange'}
+        overlapping_release: {$ref: '#/components/schemas/ProjectReleaseActivation', description: The latest project release within the observed periods.}
+    FunnelDeploymentComparisonEvidence:
+      description: A before-and-after funnel around a deploy, observed at a fixed time.
+      allOf:
+        - $ref: '#/components/schemas/InsightFunnelDeploymentComparison'
+        - type: object
+          required: [evaluated_at]
+          properties:
+            evaluated_at: {type: string, format: date-time}
+    FunnelDeploymentComparisonPreview:
+      description: A deploy comparison that can be saved as shown.
+      allOf:
+        - $ref: '#/components/schemas/FunnelDeploymentComparisonEvidence'
+        - type: object
+          required: [funnel]
+          properties:
+            funnel: {$ref: '#/components/schemas/InsightFunnelRequest'}
+            save_token: {type: string, description: Server-signed capture to submit when saving this deploy comparison.}
     FunnelReleaseComparisonPending:
       description: "Funnel release comparison pending."
       type: object

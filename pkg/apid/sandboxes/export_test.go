@@ -20,6 +20,15 @@ func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string
 	return s.commandEnv(ctx, account, input)
 }
 
+// JobCommandEnv exposes jobCommandEnv to sandboxes_test.
+var JobCommandEnv = jobCommandEnv
+
+// StageGitHubEvent exposes stageGitHubEvent to sandboxes_test.
+var StageGitHubEvent = stageGitHubEvent
+
+// RerunGitHubEvent exposes rerunGitHubEvent to sandboxes_test.
+var RerunGitHubEvent = rerunGitHubEvent
+
 // JobCacheDigest exposes jobCacheDigest to sandboxes_test.
 var JobCacheDigest = jobCacheDigest
 
@@ -45,3 +54,6 @@ var AppendRunOutput = appendRunOutput
 func (h *Handler) ToolRunDelay(run *agentstore.SandboxToolRun, slow time.Duration) time.Duration {
 	return h.toolRunDelay(run, slow)
 }
+
+// VolumeReadsHeld is how many of apid's volume reads are held.
+func (h *Handler) VolumeReadsHeld() int { return len(h.volumeReads.slots) }

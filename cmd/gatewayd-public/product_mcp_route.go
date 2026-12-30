@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"golang.org/x/sync/singleflight"
 )
@@ -47,10 +48,31 @@ type productMCPRoutes struct {
 	// While it is off apid answers the route as missing, so the edge takes
 	// no path from an app. Nil serves (tests).
 	enabled func() bool
+	// released decides the product_control flag for the account that owns
+	// the app, on every request. apid answers a product whose owner has lost
+	// Product Control as a missing route, so the edge leaves that app's
+	// path with the app. Nil serves.
+	released func(accountID string) bool
 
 	mu      sync.Mutex
 	hosts   map[string]productMCPEntry
 	lookups singleflight.Group
+}
+
+// productControlReleased decides Product Control for an app owner's account
+// from the edge's platform-flag set. Until an operator writes the flag its
+// value comes from apid's startup switch, which the edge cannot see, so the
+// edge serves and the API decides. It does the same while stale reports that
+// the newest value of the flag could not be applied here (an edge on an older
+// release than apid): the value it holds is then not the one apid decides by.
+func productControlReleased(flags *platformflags.Set, stale func() bool) func(accountID string) bool {
+	return func(accountID string) bool {
+		snapshot := flags.Snapshot()
+		if _, version, ok := snapshot.Definition(platformflags.ProductControl); !ok || version == 0 || stale != nil && stale() {
+			return true
+		}
+		return snapshot.Enabled(platformflags.ProductControl, platformflags.Subject{AccountID: accountID})
+	}
 }
 
 func newProductMCPRoutes(reader state.ProductMCPHostReader, log *slog.Logger) *productMCPRoutes {
@@ -67,30 +89,35 @@ func newProductMCPRoutes(reader state.ProductMCPHostReader, log *slog.Logger) *p
 // and that MCP path. The server's OAuth resource metadata (RFC 9728), which
 // a member's MCP client reads to sign in, is served under the well-known
 // prefix of the same path. A lookup that fails leaves the request with the
-// app.
-func (p *productMCPRoutes) target(ctx context.Context, rawHost, path string) (target, public string, ok bool) {
+// app. withheld reports a path whose product is found but whose owner has
+// lost Product Control: the app has it back, except for a request that
+// carries a customer key.
+func (p *productMCPRoutes) target(ctx context.Context, rawHost, path string) (target, public string, ok, withheld bool) {
 	if p == nil || p.enabled != nil && !p.enabled() {
-		return "", "", false
+		return "", "", false, false
 	}
 	public, route := path, "/mcp"
 	if rest, metadata := strings.CutPrefix(path, api.ProductMCPResourceMetadataPrefix); metadata {
 		public, route = rest, "/mcp-resource"
 	}
 	if !strings.HasSuffix(public, api.ProductMCPPathSuffix) || len(public) > api.ProductControlMCPPathMaxBytes {
-		return "", "", false
+		return "", "", false, false
 	}
 	host := hostWithoutPort(rawHost)
 	if host == "" {
-		return "", "", false
+		return "", "", false, false
 	}
 	entry, ok := p.cached(host)
 	if !ok {
 		entry = p.lookup(ctx, host)
 	}
 	if !entry.found || entry.route.Path != public {
-		return "", "", false
+		return "", "", false, false
 	}
-	return "/v1/product-control/customer/" + url.PathEscape(entry.route.Slug) + route, public, true
+	if p.released != nil && !p.released(entry.route.AccountID) {
+		return "", "", false, true
+	}
+	return "/v1/product-control/customer/" + url.PathEscape(entry.route.Slug) + route, public, true, false
 }
 
 func (p *productMCPRoutes) cached(host string) (productMCPEntry, bool) {
@@ -141,7 +168,15 @@ func (p *controlPlaneProxy) serveProductMCP(w http.ResponseWriter, r *http.Reque
 	if p.productMCP == nil || isPlatformSessionHost(r.Host, p.platformDomain) {
 		return false
 	}
-	target, public, ok := p.productMCP.target(r.Context(), r.Host, r.URL.Path)
+	target, public, ok, withheld := p.productMCP.target(r.Context(), r.Host, r.URL.Path)
+	if withheld && carriesCustomerKey(r) {
+		// A customer's agent still calls the address it was given. Its key
+		// is a credential for the API, not for the owner's code, so the
+		// edge answers as the API would and the app never sees it.
+		w.Header().Set("Cache-Control", "no-store")
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the requested resource is unavailable"))
+		return true
+	}
 	if !ok {
 		return false
 	}
@@ -160,4 +195,11 @@ func (p *controlPlaneProxy) serveProductMCP(w http.ResponseWriter, r *http.Reque
 	forwarded.Header.Set(api.ProductMCPPublicPathHeader, public)
 	p.proxy.ServeHTTP(w, forwarded)
 	return true
+}
+
+// carriesCustomerKey reports whether a request presents a Product Control
+// customer key as its bearer credential.
+func carriesCustomerKey(r *http.Request) bool {
+	scheme, token, ok := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+	return ok && strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(strings.TrimSpace(token), api.ProductCustomerKeyPrefix)
 }

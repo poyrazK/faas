@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -76,7 +77,7 @@ func cmdRun(args []string) int {
 	stepLabel := fs.String("step-label", "", "short label for this step within --workflow-id")
 	idempotencyKey := fs.String("idempotency-key", "", "stable key for retrying the same source Run submission")
 	source := fs.String("source", "", "source code (use --file for a local file)")
-	file := fs.String("file", "", "read source from a local regular file")
+	file := fs.String("file", "", "read source from a local regular file; on Node a .ts file runs as TypeScript")
 	dir := fs.String("dir", "", "read a bounded ephemeral source bundle from a local directory")
 	var inputFileIDs executionInputFileIDFlags
 	fs.Var(&inputFileIDs, "input-file-id", "retained file at RELATIVE_PATH=FILE_UUID below context.input_dir (repeatable)")
@@ -150,6 +151,9 @@ func cmdRun(args []string) int {
 		sourceBytes, err = executionSource(*source, *file)
 		if err != nil {
 			return printErr("Could not read source", err)
+		}
+		if name := typeScriptEntrypoint(api.ExecutionRuntime(*runtimeName), *file); name != "" {
+			*entrypoint, files, sourceBytes = name, []api.ExecutionFile{{Path: name, Content: sourceBytes}}, nil
 		}
 	}
 	inputBytes, err := resolveExecutionInput(*input)
@@ -662,6 +666,20 @@ func executionSource(inline, path string) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, int64(api.ExecutionSealedPayloadMaxBytes)+1))
+}
+
+// typeScriptEntrypoint is the bundle path for a TypeScript --file on a Node
+// runtime, or "". A Run's single source is always loaded as JavaScript; Node
+// strips types only from a file named as TypeScript, so it goes as a bundle.
+func typeScriptEntrypoint(runtime api.ExecutionRuntime, file string) string {
+	if runtime != api.ExecutionRuntimeNode22 && runtime != api.ExecutionRuntimeNode24 {
+		return ""
+	}
+	switch ext := strings.ToLower(filepath.Ext(file)); ext {
+	case ".ts", ".mts", ".cts":
+		return "source" + ext
+	}
+	return ""
 }
 
 // resolveExecutionInput mirrors the CLI's inline/@file/stdin input shapes but

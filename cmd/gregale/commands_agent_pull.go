@@ -131,7 +131,7 @@ func agentsToPull(ctx context.Context, client *Client, name string) ([]api.Agent
 			return nil, err
 		}
 		for _, listed := range page.Items {
-			if listed.AppID != "" || strings.HasPrefix(listed.Name, api.IssueExplainerAgentPrefix) {
+			if listed.AppID != "" || api.PlatformAgent(listed.Name) {
 				continue
 			}
 			agent, err := client.GetAgent(ctx, listed.Name)
@@ -198,7 +198,17 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
 		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
-		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace}
+		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit, Checkpoints: v.Checkpoints}
+	if m := v.Memory; m != nil {
+		out.Memory = &gregalemanifest.AgentMemoryConfig{Provider: m.Provider, Model: m.Model}
+	}
+	if f := v.Fanout; f != nil {
+		fanout, err := pulledFanout(*f)
+		if err != nil {
+			return out, err
+		}
+		out.Fanout = fanout
+	}
 	if len(v.ResultSchema) > 0 {
 		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
 			return out, fmt.Errorf("its result_schema: %w", err)
@@ -242,6 +252,28 @@ func pullOutcomeChecks(checks []api.AgentOutcomeCheck) []gregalemanifest.AgentOu
 	return out
 }
 
+// pulledFanout is the fanout section of an agent version.
+func pulledFanout(f api.AgentFanout) (*gregalemanifest.AgentFanoutConfig, error) {
+	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick,
+		BudgetUSD: manifestUSD(f.AIBudgetMillicents)}
+	for _, c := range f.Checks {
+		check := gregalemanifest.AgentTestExpectConfig{Pointer: c.Pointer, Contains: c.Contains, Exists: c.Exists}
+		if len(c.Equals) > 0 {
+			if err := json.Unmarshal(c.Equals, &check.Equals); err != nil {
+				return nil, fmt.Errorf("its fan-out check of %s cannot be read: %w", c.Pointer, err)
+			}
+			if check.Equals == nil {
+				return nil, fmt.Errorf("its fan-out check that %s is null cannot be written to gregale.yaml", c.Pointer)
+			}
+		}
+		out.Checks = append(out.Checks, check)
+	}
+	if j := f.Judge; j != nil {
+		out.Judge = &gregalemanifest.AgentFanoutJudgeConfig{Preset: j.Preset, Instructions: j.Instructions}
+	}
+	return out, nil
+}
+
 func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPolicy, names agentNames) error {
 	if policy == nil {
 		return nil
@@ -251,6 +283,9 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 		return err
 	}
 	if err := pullConnections(out, policy.Connections(), names); err != nil {
+		return err
+	}
+	if err := pullCallerTools(out, policy.CallerTools); err != nil {
 		return err
 	}
 	for _, tool := range policy.Tools {
@@ -273,6 +308,7 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	if policy.Budgets != nil {
 		out.ToolCalls = policy.Budgets.ToolCalls
 	}
+	out.SetToolRules(policy.Rules, policy.Limits)
 	return nil
 }
 
@@ -314,6 +350,20 @@ func pullConnections(out *gregalemanifest.AgentConfig, connections []api.AgentCo
 			connection.Tools = append(connection.Tools, gregalemanifest.AgentConnectionToolConfig{Name: t.Name, ReadOnly: t.ReadOnly, Mode: t.Mode})
 		}
 		out.Connections = append(out.Connections, connection)
+	}
+	return nil
+}
+
+func pullCallerTools(out *gregalemanifest.AgentConfig, tools []api.AgentCallerTool) error {
+	for _, t := range tools {
+		tool := gregalemanifest.AgentCallerToolConfig{Name: t.Name, Description: t.Description, ReadOnly: t.ReadOnly, Trusted: t.Trusted,
+			Mode: t.Mode, Timeout: manifestSeconds(t.TimeoutSec)}
+		if len(t.InputSchema) > 0 {
+			if err := json.Unmarshal(t.InputSchema, &tool.InputSchema); err != nil {
+				return fmt.Errorf("the input schema of its tool %s cannot be written to gregale.yaml: %w", t.Name, err)
+			}
+		}
+		out.CallerTools = append(out.CallerTools, tool)
 	}
 	return nil
 }

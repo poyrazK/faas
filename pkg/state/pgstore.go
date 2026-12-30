@@ -6787,7 +6787,7 @@ func (s *PgStore) applyProjectReconcileOnce(
 				return ProjectReconcileResult{}, err
 			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
-				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
+				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
 		}
 		projectIDs := make([]string, 0, len(existing))
@@ -33562,6 +33562,45 @@ func (s *PgStore) InsertDataUpstream(ctx context.Context, arg sqlc.InsertDataUps
 	return uuidFromPgtype(id), nil
 }
 
+// DataUpstreamQuotaError reports a per-app upstream or breaker cap that is
+// already used up.
+type DataUpstreamQuotaError struct{ Limit, Observed int }
+
+func (e *DataUpstreamQuotaError) Error() string {
+	return fmt.Sprintf("state: data upstream limit reached: %d of %d", e.Observed, e.Limit)
+}
+
+// InsertDataUpstreamWithinLimit is InsertDataUpstream under the app's cap.
+// The count and the insert share one lock, and a row that is already there
+// does not count against replacing it. A full app gets *DataUpstreamQuotaError.
+func (s *PgStore) InsertDataUpstreamWithinLimit(ctx context.Context, arg sqlc.InsertDataUpstreamParams, limit int) (uuid.UUID, error) {
+	q := s.dataUpstreamsQueries()
+	var id pgtype.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := q.LockAppForDataUpstreams(ctx, tx, sqlc.LockAppForDataUpstreamsParams{ID: arg.AppID, AccountID: arg.AccountID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		others, err := q.CountOtherDataUpstreams(ctx, tx, sqlc.CountOtherDataUpstreamsParams{
+			AppID: arg.AppID, Scope: arg.Scope, DeploymentScope: arg.DeploymentScope, Kind: arg.Kind, Host: arg.Host, Port: arg.Port,
+		})
+		if err != nil {
+			return err
+		}
+		if int(others) >= limit {
+			return &DataUpstreamQuotaError{Limit: limit, Observed: int(others)}
+		}
+		id, err = q.InsertDataUpstream(ctx, tx, arg)
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("state: insert data upstream: %w", err)
+	}
+	return uuidFromPgtype(id), nil
+}
+
 // ListDataUpstreamsByApp converts sqlc.ListDataUpstreamsByAppRow to
 // the typed DataUpstream at the boundary so handlers don't touch
 // pgtype. Cursor-paginated via (created_at, id); the handler MUST
@@ -33603,6 +33642,11 @@ func (s *PgStore) ListDataUpstreamsByApp(ctx context.Context, arg sqlc.ListDataU
 			LastProbedAt:     probedAt,
 			LastSeenAt:       timeFromPgtype(r.LastSeenAt),
 			CreatedAt:        timeFromPgtype(r.CreatedAt),
+
+			CircuitBreakerEnabled:          r.CircuitBreakerEnabled,
+			CircuitBreakerFailureThreshold: optionalHealthFloat64(r.CircuitBreakerFailureThreshold),
+			CircuitBreakerMinSamples:       int4Ptr(r.CircuitBreakerMinSamples),
+			CircuitBreakerOpenSeconds:      int4Ptr(r.CircuitBreakerOpenSeconds),
 		})
 	}
 	return out, nil
@@ -33645,6 +33689,11 @@ func (s *PgStore) GetDataUpstreamByID(ctx context.Context, id uuid.UUID) (DataUp
 		LastProbedAt:     probedAt,
 		LastSeenAt:       timeFromPgtype(row.LastSeenAt),
 		CreatedAt:        timeFromPgtype(row.CreatedAt),
+
+		CircuitBreakerEnabled:          row.CircuitBreakerEnabled,
+		CircuitBreakerFailureThreshold: optionalHealthFloat64(row.CircuitBreakerFailureThreshold),
+		CircuitBreakerMinSamples:       int4Ptr(row.CircuitBreakerMinSamples),
+		CircuitBreakerOpenSeconds:      int4Ptr(row.CircuitBreakerOpenSeconds),
 	}, nil
 }
 
@@ -33658,10 +33707,18 @@ func (s *PgStore) DeleteDataUpstreamByID(ctx context.Context, id uuid.UUID) erro
 
 // InsertDataUpstreamProbe writes one probe sample. meterd's probe
 // loop calls this every 30s per (host_redacted_hash, region).
-// Partitioning on sampled_at gives the hot-write path; the partition
-// creator (PR-C) drops old partitions wholesale.
+// A successful sample is also stamped on the upstream rows it measured.
 func (s *PgStore) InsertDataUpstreamProbe(ctx context.Context, arg sqlc.InsertDataUpstreamProbeParams) error {
-	return s.dataUpstreamsQueries().InsertDataUpstreamProbe(ctx, s.pool, arg)
+	q := s.dataUpstreamsQueries()
+	if err := q.InsertDataUpstreamProbe(ctx, s.pool, arg); err != nil {
+		return err
+	}
+	if !arg.Ok || !arg.Port.Valid {
+		return nil
+	}
+	return q.StampDataUpstreamProbeSuccess(ctx, s.pool, sqlc.StampDataUpstreamProbeSuccessParams{
+		RttMs: arg.RttMs.Int32, SampledAt: arg.SampledAt, HostRedactedHash: arg.HostRedactedHash, Port: arg.Port.Int32,
+	})
 }
 
 // ListDataUpstreamProbesByHostRegion is schedd's wake-side read path.
@@ -33732,6 +33789,7 @@ func (s *PgStore) ListDataUpstreamProbeHistory(ctx context.Context, accountID, a
 		JOIN data_upstream_probes p
 		  ON p.host_redacted_hash = u.host_redacted_hash
 		 AND p.kind = u.kind
+		 AND p.port = u.port
 		WHERE u.account_id = $1::uuid
 		  AND u.app_id = $2::uuid
 		  AND ($3 = '' OR u.deployment_scope = $3)
@@ -33795,10 +33853,7 @@ func (s *PgStore) ListDataUpstreamProbeHistory(ctx context.Context, accountID, a
 	return out, rows.Err()
 }
 
-// PruneDataUpstreamProbesOlderThan is the retention purge. meterd
-// calls this hourly with cutoff = now() - 30 days. The partition
-// pruning on sampled_at makes the partial-partition tail O(affected
-// partitions); PR-C's partition creator handles whole-partition drops.
+// PruneDataUpstreamProbesOlderThan is the retention purge meterd runs hourly.
 func (s *PgStore) PruneDataUpstreamProbesOlderThan(ctx context.Context, cutoff time.Time) error {
 	return s.dataUpstreamsQueries().PruneDataUpstreamProbesOlderThan(ctx, s.pool, pgtypeFromTime(cutoff))
 }
@@ -34799,10 +34854,10 @@ type AppUpstreamProbeScore struct {
 //	       u.host_redacted_hash, p.region, u.kind, u.port,
 //	       p.rtt_ms, p.ok
 //	FROM data_upstreams u
-//	LEFT JOIN LATERAL (
+//	JOIN LATERAL (
 //	  SELECT region, rtt_ms, ok
 //	  FROM data_upstream_probes
-//	  WHERE host_redacted_hash = u.host_redacted_hash
+//	  WHERE host_redacted_hash = u.host_redacted_hash AND port = u.port
 //	  ORDER BY sampled_at DESC
 //	  LIMIT 1
 //	) p ON true
@@ -34825,10 +34880,10 @@ func (s *PgStore) ListAppUpstreamProbeScores(ctx context.Context, accountID, app
 		       u.host_redacted_hash, p.region, u.kind, u.port,
 		       p.rtt_ms, p.ok
 		FROM data_upstreams u
-		LEFT JOIN LATERAL (
+		JOIN LATERAL (
 			SELECT region, rtt_ms, ok
 			FROM data_upstream_probes
-			WHERE host_redacted_hash = u.host_redacted_hash
+			WHERE host_redacted_hash = u.host_redacted_hash AND port = u.port
 			ORDER BY sampled_at DESC
 			LIMIT 1
 		) p ON true
@@ -34868,7 +34923,9 @@ func (s *PgStore) ListAllAppDataUpstreams(ctx context.Context, accountID, appID 
 	rows, err := s.pool.Query(ctx,
 		`select id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
 		        host_redacted_hash, coalesce(declared_region, ''),
-		        last_rtt_ms, last_probed_at, last_seen_at, created_at
+		        last_rtt_ms, last_probed_at, last_seen_at, created_at,
+		        circuit_breaker_enabled, circuit_breaker_failure_threshold,
+		        circuit_breaker_min_samples, circuit_breaker_open_seconds
 		 from data_upstreams
 		 where account_id = $1 and app_id = $2
 		 order by created_at desc, id desc`,
@@ -34886,10 +34943,14 @@ func (s *PgStore) ListAllAppDataUpstreams(ctx context.Context, accountID, appID 
 			lastRTT                                                                      pgtype.Int4
 			lastProbedAt                                                                 pgtype.Timestamptz
 			lastSeenAt, createdAt                                                        pgtype.Timestamptz
+			breakerEnabled                                                               bool
+			breakerThreshold                                                             pgtype.Float8
+			breakerMinSamples, breakerOpenSeconds                                        pgtype.Int4
 		)
 		if err := rows.Scan(&id, &accountIDpg, &appIDpg, &source, &scope, &deploymentScope, &kind, &host, &port,
 			&hostRedactedHash, &declaredRegion,
-			&lastRTT, &lastProbedAt, &lastSeenAt, &createdAt); err != nil {
+			&lastRTT, &lastProbedAt, &lastSeenAt, &createdAt,
+			&breakerEnabled, &breakerThreshold, &breakerMinSamples, &breakerOpenSeconds); err != nil {
 			return nil, err
 		}
 		var rttPtr *int
@@ -34922,6 +34983,11 @@ func (s *PgStore) ListAllAppDataUpstreams(ctx context.Context, accountID, appID 
 			LastProbedAt:     probedPtr,
 			LastSeenAt:       timeFromPgtype(lastSeenAt),
 			CreatedAt:        timeFromPgtype(createdAt),
+
+			CircuitBreakerEnabled:          breakerEnabled,
+			CircuitBreakerFailureThreshold: optionalHealthFloat64(breakerThreshold),
+			CircuitBreakerMinSamples:       int4Ptr(breakerMinSamples),
+			CircuitBreakerOpenSeconds:      int4Ptr(breakerOpenSeconds),
 		})
 	}
 	return out, rows.Err()

@@ -1416,6 +1416,8 @@
           Environment=FAAS_VMMD_ADOPT_RUNNING_VMS={{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES={{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_SANDBOX_SESSIONS={{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}
+          Environment=FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD={{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}
+          Environment=FAAS_SANDBOX_VOLUME_BACKUP_SEC={{ faas_sandbox_volume_backup_sec | default('') }}
           Environment=FAAS_VMMD_FLAT_TENANT_CGROUPS={{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}
 
     # Connection survival: the instance bridge switches, rendered the same way.
@@ -2298,6 +2300,8 @@
         FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_SANDBOX_SESSIONS: "{{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}"
+        FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD: "{{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}"
+        FAAS_SANDBOX_VOLUME_BACKUP_SEC: "{{ faas_sandbox_volume_backup_sec | default('') }}"
         FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
       register: faas_join_adoption_check
       changed_when: false
@@ -2392,6 +2396,8 @@
         FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_SANDBOX_SESSIONS: "{{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}"
+        FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD: "{{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}"
+        FAAS_SANDBOX_VOLUME_BACKUP_SEC: "{{ faas_sandbox_volume_backup_sec | default('') }}"
         FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
       register: faas_join_adoption_recheck
       changed_when: false
@@ -3148,6 +3154,26 @@
             state: absent
           when: faas_edge_on_compute_nodes | default(false) | bool
 
+        # ADR-20261117185346 amendment 2026-12-29: the node's agentproxyd runs
+        # from this release too. Its role runs before the release install and
+        # restarts it only for a changed unit, so on production-us it served
+        # rc.420 until rc.425 (2026-12-29). The script hands it over without
+        # cutting agent connections where both releases can, and puts the
+        # previous release's binary back if the new one does not serve. It runs
+        # before vmmd, which registers the sessions it adopts as it starts.
+        - name: Roll the node's agent egress proxy onto the installed release
+          ansible.builtin.script:
+            cmd: >-
+              roles/agent_egress_node_gateway/files/faas-agentproxyd-roll
+              /opt/faas/releases/{{ faas_join_release_git_sha }}/bin/agentproxyd
+              {{ faas_agent_egress_node_netns | default('faas-agentgw') }}
+              {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}
+              {{ faas_agentproxyd_registration_port | default(15081) }}
+          changed_when: true
+          when:
+            - faas_agent_egress_node_gateway | default(false) | bool
+            - faas_agentproxyd_enabled | default(false) | bool
+
         # `gregalectl release install` flips /opt/faas/current, but systemd keeps
         # an already-running process on the old executable until it is restarted.
         # A join is an explicit adopt/roll operation, so restart every compute
@@ -3331,12 +3357,10 @@
       args:
         executable: /bin/bash
       changed_when: false
-      loop:
-        - vmmd
-        - schedd
-        - gatewayd-internal
-        - builderd
-        - imaged
+      loop: >-
+        {{ ['vmmd', 'schedd', 'realtimed', 'gatewayd-internal', 'builderd', 'imaged']
+           + (['agentproxyd'] if (faas_agent_egress_node_gateway | default(false) | bool)
+              and (faas_agentproxyd_enabled | default(false) | bool) else []) }}
 
     - name: Require dependency-aware readiness after release installation
       ansible.builtin.include_role:

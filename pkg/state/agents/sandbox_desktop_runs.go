@@ -66,7 +66,9 @@ type SandboxDesktopRun struct {
 	View    string
 	Confirm string
 	// StartURL is the page a one-call run starts at (§6), empty otherwise.
-	StartURL    string
+	StartURL string
+	// Replay is the run's repeat of a recipe (ADR-20261226090000).
+	Replay      SandboxDesktopRunReplay
 	State       string
 	HelpReason  string
 	HelpAskedAt *time.Time
@@ -75,9 +77,40 @@ type SandboxDesktopRun struct {
 	ErrorCode   string
 	ErrorDetail string
 	Usage       api.SandboxDesktopRunUsage
+	Files       SandboxDesktopRunFiles
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	FinishedAt  *time.Time
+}
+
+// SandboxDesktopRunFiles is what a one-call run left in its output folder
+// (amendment 8): the files kept, how many were not, or why none were.
+type SandboxDesktopRunFiles struct {
+	Kept    []SandboxDesktopRunFile
+	LeftOut int
+	Error   string
+	// Deleted is set once the contents are past their retention.
+	Deleted bool
+}
+
+// SandboxDesktopRunFile is a kept file and its artifact key.
+type SandboxDesktopRunFile struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Key    string `json:"key"`
+}
+
+// SandboxDesktopRunReplay is a run's repeat of a saved recipe: Total steps,
+// and where it stopped once StopStep is set. No StopReason then means that
+// every step ran.
+type SandboxDesktopRunReplay struct {
+	Recipe     string
+	Revision   int
+	Total      int
+	SkipAnswer bool
+	StopStep   int
+	StopReason string
 }
 
 // SandboxDesktopRunResult is one tool call's result in a step (§4, §7): the
@@ -186,13 +219,22 @@ func desktopRunParams(accountID, sessionID, key string, req api.SandboxDesktopRu
 	if err != nil {
 		return sqlc.InsertSandboxDesktopRunParams{}, fmt.Errorf("encode typed credentials: %w", err)
 	}
-	var schema []byte
+	var schema, inputFiles []byte
 	if len(req.Schema) > 0 {
 		schema = req.Schema
+	}
+	if req.InputFiles != nil {
+		if inputFiles, err = json.Marshal(req.InputFiles); err != nil {
+			return sqlc.InsertSandboxDesktopRunParams{}, fmt.Errorf("encode input files: %w", err)
+		}
 	}
 	return sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
 		IntegrationID: req.IntegrationID, Model: req.Model, Schema: schema, MaxSteps: int32(req.MaxSteps), //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
 		View: pgtype.Text{String: req.View, Valid: req.View != ""}, Confirm: pgtype.Text{String: req.Confirm, Valid: req.Confirm != ""},
+		Recipe:         pgtype.Text{String: req.Recipe, Valid: req.Recipe != ""},
+		RecipeRevision: pgtype.Int4{Int32: int32(req.RecipeRevision), Valid: req.Recipe != ""}, //nolint:gosec // one per save
+		Replay:         req.Replay, SkipAnswer: req.SkipAnswer, FilesMode: pgtype.Text{String: req.FilesMode, Valid: req.FilesMode != ""},
+		InputFiles:       inputFiles,
 		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)}, nil //nolint:gosec // a small limit
 }
 
@@ -244,6 +286,9 @@ func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, re
 			return fmt.Errorf("create the session's run: %w", err)
 		}
 		runID = row.ID
+		if err := s.startBrowserRunItem(ctx, tx, a.BrowserRunItem, id, runID); err != nil {
+			return err
+		}
 		out, err = s.sandboxIn(ctx, tx, a.AccountID, id)
 		return err
 	})
@@ -266,7 +311,7 @@ func (s *Store) CloseSessionsOfEndedOneCallRuns(ctx context.Context, sessionIDs 
 func (s *Store) requestOneCallCloses(ctx context.Context, sessionIDs []string) (int, error) {
 	ids, err := s.q.RequestSessionsCloseOfEndedOneCallRuns(ctx, s.pool, sessionIDs)
 	if err != nil {
-		return 0, fmt.Errorf("ask sessions of ended browser runs to close: %w", err)
+		return 0, fmt.Errorf("ask sessions of ended one-call runs to close: %w", err)
 	}
 	for _, id := range ids {
 		s.nudgeSandboxSession(ctx, id)
@@ -331,11 +376,15 @@ func desktopRunFrom(row sqlc.ListSandboxDesktopRunsRow) SandboxDesktopRun {
 	r := SandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
 		View: row.View, Confirm: row.Confirm, StartURL: row.StartUrl,
+		Replay: SandboxDesktopRunReplay{Recipe: row.Recipe, Revision: int(row.RecipeRevision), Total: int(row.RecipeSteps),
+			SkipAnswer: row.SkipAnswer, StopStep: int(row.ReplayStopStep), StopReason: row.ReplayStopReason},
 		State: row.State, HelpReason: row.HelpReason, Data: row.Data, ErrorCode: row.ErrorCode, ErrorDetail: row.ErrorDetail,
 		Usage: api.SandboxDesktopRunUsage{Calls: int(row.Calls), InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 			CacheReadTokens: row.CacheReadTokens},
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC()}
 	_ = json.Unmarshal(row.TypedCredentials, &r.TypedCredentials)
+	r.Files = SandboxDesktopRunFiles{LeftOut: int(row.FilesLeftOut), Error: row.FilesError, Deleted: row.FilesDeletedAt.Valid}
+	_ = json.Unmarshal(row.Files, &r.Files.Kept)
 	if row.HelpAskedAt.Valid {
 		t := row.HelpAskedAt.Time.UTC()
 		r.HelpAskedAt = &t
@@ -412,7 +461,19 @@ type ClaimedSandboxDesktopRun struct {
 	View             string
 	Confirm          string
 	StartURL         string
-	ClaimedAt        time.Time
+	// Replay is the steps a run repeats, nil in any other; ReplayStopStep is
+	// set once the repeat ended, with ReplayStopReason when the model took
+	// over. SkipAnswer ends the run after its last step.
+	Replay           json.RawMessage
+	ReplayStopStep   int
+	ReplayStopReason string
+	SkipAnswer       bool
+	// FilesMode is where the run leaves files (amendment 8), empty for none.
+	FilesMode string
+	// InputFiles are the files the run's desktop started with, as its model
+	// is told of them (amendment 9): nil for none, empty for unnamed ones.
+	InputFiles []string
+	ClaimedAt  time.Time
 }
 
 // ClaimSandboxDesktopRun claims the run that has waited longest for the
@@ -427,8 +488,13 @@ func (s *Store) ClaimSandboxDesktopRun(ctx context.Context, stale time.Duration)
 	}
 	c := ClaimedSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
-		View: row.View, Confirm: row.Confirm, StartURL: row.StartUrl, ClaimedAt: row.ClaimedAt.Time}
+		View: row.View, Confirm: row.Confirm, StartURL: row.StartUrl, ClaimedAt: row.ClaimedAt.Time,
+		Replay: row.Replay, ReplayStopStep: int(row.ReplayStopStep), ReplayStopReason: row.ReplayStopReason, SkipAnswer: row.SkipAnswer,
+		FilesMode: row.FilesMode}
 	_ = json.Unmarshal(row.TypedCredentials, &c.TypedCredentials)
+	if len(row.InputFiles) > 0 {
+		_ = json.Unmarshal(row.InputFiles, &c.InputFiles)
+	}
 	return c, true, nil
 }
 
@@ -487,8 +553,142 @@ type SandboxDesktopRunOutcome struct {
 	Usage       api.SandboxDesktopRunUsage
 }
 
-// FinishClaimedSandboxDesktopRun ends a claimed run. It reports false when
-// the claim is gone.
+// desktopRunEnding is how a run ends while agentd stores its files.
+type desktopRunEnding struct {
+	State       string          `json:"state"`
+	Answer      *string         `json:"answer,omitempty"`
+	Data        json.RawMessage `json:"data,omitempty"`
+	ErrorCode   string          `json:"error_code,omitempty"`
+	ErrorDetail string          `json:"error_detail,omitempty"`
+}
+
+// holdEndingDesktopRun hands a claimed run with an output folder to agentd,
+// which stores the folder's files and ends the run (amendment 8). held is
+// false for a run that ends here: one that took no step left no files, and
+// one whose desktop is gone has none to read.
+func (s *Store) holdEndingDesktopRun(ctx context.Context, c ClaimedSandboxDesktopRun, p sqlc.FinishClaimedSandboxDesktopRunParams) (held bool, err error) {
+	if c.FilesMode == "" || c.Steps == 0 {
+		return false, nil
+	}
+	e := desktopRunEnding{State: p.State, Data: p.Data, ErrorCode: p.ErrorCode.String, ErrorDetail: p.ErrorDetail.String}
+	if p.Answer.Valid {
+		e.Answer = &p.Answer.String
+	}
+	ending, err := json.Marshal(e)
+	if err != nil {
+		return false, fmt.Errorf("encode sandbox desktop run ending: %w", err)
+	}
+	sessionID, err := s.q.HoldEndingSandboxDesktopRun(ctx, s.pool, sqlc.HoldEndingSandboxDesktopRunParams{Ending: ending, Calls: p.Calls,
+		InputTokens: p.InputTokens, OutputTokens: p.OutputTokens, CacheReadTokens: p.CacheReadTokens, RunID: p.RunID, ClaimedAt: p.ClaimedAt})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("hold ending sandbox desktop run: %w", err)
+	}
+	s.nudgeSandboxDesktopRun(ctx, sessionID)
+	return true, nil
+}
+
+// EndHeldSandboxDesktopRun ends a run outboundd handed over to have its files
+// stored, with the files or why there are none. It reports false when the run
+// is no longer held (cancelled, or its session ended first).
+func (s *Store) EndHeldSandboxDesktopRun(ctx context.Context, runID string, files SandboxDesktopRunFiles) (bool, error) {
+	params := sqlc.EndHeldSandboxDesktopRunParams{RunID: runID, FilesLeftOut: int32(files.LeftOut), //nolint:gosec // a folder listing's length
+		FilesError: pgtype.Text{String: files.Error, Valid: files.Error != ""}}
+	if len(files.Kept) > 0 {
+		raw, err := json.Marshal(files.Kept)
+		if err != nil {
+			return false, fmt.Errorf("encode sandbox desktop run files: %w", err)
+		}
+		params.Files = raw
+	}
+	sessionID, err := s.q.EndHeldSandboxDesktopRun(ctx, s.pool, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("end held sandbox desktop run: %w", err)
+	}
+	s.nudgeSandboxDesktopRun(ctx, sessionID)
+	s.clearSandboxDesktopRunImages(ctx, runID)
+	return true, nil
+}
+
+// ExpiredSandboxDesktopRunFiles is up to limit runs that ended at least
+// retention ago and still have their files' contents, with the keys.
+func (s *Store) ExpiredSandboxDesktopRunFiles(ctx context.Context, retention time.Duration, limit int) (map[string][]string, error) {
+	rows, err := s.q.ExpiredSandboxDesktopRunFiles(ctx, s.pool, sqlc.ExpiredSandboxDesktopRunFilesParams{
+		RetentionS: int32(retention / time.Second), MaxRows: int32(limit)}) //nolint:gosec // seconds, a batch size
+	if err != nil {
+		return nil, fmt.Errorf("list expired sandbox desktop run files: %w", err)
+	}
+	out := make(map[string][]string, len(rows))
+	for _, row := range rows {
+		var files []SandboxDesktopRunFile
+		if err := json.Unmarshal(row.Files, &files); err != nil {
+			return nil, fmt.Errorf("decode sandbox desktop run %s files: %w", row.ID, err)
+		}
+		keys := make([]string, 0, len(files))
+		for _, f := range files {
+			keys = append(keys, f.Key)
+		}
+		out[row.ID] = keys
+	}
+	return out, nil
+}
+
+// SandboxDesktopRunKeepsFiles reports whether the run lists files.
+func (s *Store) SandboxDesktopRunKeepsFiles(ctx context.Context, runID string) (bool, error) {
+	keeps, err := s.q.SandboxDesktopRunKeepsFiles(ctx, s.pool, runID)
+	if err != nil {
+		return false, fmt.Errorf("read sandbox desktop run files: %w", err)
+	}
+	return keeps, nil
+}
+
+// KeepSandboxDesktopRunFilesInFolder records that the run's browser does not
+// download into its output folder.
+func (s *Store) KeepSandboxDesktopRunFilesInFolder(ctx context.Context, runID string) error {
+	if err := s.q.KeepSandboxDesktopRunFilesInFolder(ctx, s.pool, runID); err != nil {
+		return fmt.Errorf("keep sandbox desktop run files in folder: %w", err)
+	}
+	return nil
+}
+
+// LostSandboxDesktopRunFiles is a run that ended while its action ActionID was
+// storing files: they are under that action's keys, and no run lists them.
+type LostSandboxDesktopRunFiles struct {
+	RunID, AccountID, SessionID, ActionID string
+}
+
+// LostSandboxDesktopRunFiles is up to limit such runs that ended at least age
+// ago and are not marked deleted.
+func (s *Store) LostSandboxDesktopRunFiles(ctx context.Context, age time.Duration, limit int) ([]LostSandboxDesktopRunFiles, error) {
+	rows, err := s.q.LostSandboxDesktopRunFiles(ctx, s.pool, sqlc.LostSandboxDesktopRunFilesParams{
+		AgeS: int32(age / time.Second), MaxRows: int32(limit)}) //nolint:gosec // seconds, a batch size
+	if err != nil {
+		return nil, fmt.Errorf("list lost sandbox desktop run files: %w", err)
+	}
+	out := make([]LostSandboxDesktopRunFiles, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, LostSandboxDesktopRunFiles(row))
+	}
+	return out, nil
+}
+
+// MarkSandboxDesktopRunFilesDeleted records that a run's files' contents are
+// gone; the run still lists them.
+func (s *Store) MarkSandboxDesktopRunFilesDeleted(ctx context.Context, runID string) error {
+	if err := s.q.MarkSandboxDesktopRunFilesDeleted(ctx, s.pool, runID); err != nil {
+		return fmt.Errorf("mark sandbox desktop run files deleted: %w", err)
+	}
+	return nil
+}
+
+// FinishClaimedSandboxDesktopRun ends a claimed run, or hands one with an
+// output folder to agentd to end with its files. It reports false when the
+// claim is gone.
 func (s *Store) FinishClaimedSandboxDesktopRun(ctx context.Context, c ClaimedSandboxDesktopRun, o SandboxDesktopRunOutcome) (bool, error) {
 	state := api.SandboxDesktopRunSucceeded
 	if o.ErrorCode != "" {
@@ -503,6 +703,9 @@ func (s *Store) FinishClaimedSandboxDesktopRun(ctx context.Context, c ClaimedSan
 	}
 	if o.ErrorCode != "" {
 		params.Data = nil
+	}
+	if held, err := s.holdEndingDesktopRun(ctx, c, params); err != nil || held {
+		return held, err
 	}
 	sessionID, err := s.q.FinishClaimedSandboxDesktopRun(ctx, s.pool, params)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -531,6 +734,10 @@ type ActingSandboxDesktopRun struct {
 	View    string
 	Content json.RawMessage
 	Results []SandboxDesktopRunResult
+	// FilesMode is where the run leaves files (amendment 8), empty for none;
+	// Ending is set once only they are left to store.
+	FilesMode string
+	Ending    bool
 }
 
 // SandboxDesktopRunsToAct is the acting and waiting runs of sessionIDs.
@@ -545,7 +752,8 @@ func (s *Store) SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string
 	out := make([]ActingSandboxDesktopRun, 0, len(rows))
 	for _, row := range rows {
 		r := ActingSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, State: row.State,
-			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, View: row.View, Content: row.Content}
+			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, View: row.View, Content: row.Content,
+			FilesMode: row.FilesMode, Ending: row.Ending}
 		if row.HelpAskedAt.Valid {
 			t := row.HelpAskedAt.Time.UTC()
 			r.HelpAskedAt = &t
@@ -610,8 +818,22 @@ func (s *Store) ResumeSandboxDesktopRun(ctx context.Context, r ActingSandboxDesk
 	return n == 1, nil
 }
 
-// FailActingSandboxDesktopRun ends a run agentd works (§5.4).
+// FailActingSandboxDesktopRun ends a run agentd works (§5.4), or holds one
+// with an output folder on a live desktop for agentd to end with its files
+// (amendment 8). It reports false for a run that is neither: ended, or held.
 func (s *Store) FailActingSandboxDesktopRun(ctx context.Context, runID, code, detail string) (bool, error) {
+	ending, err := json.Marshal(desktopRunEnding{State: api.SandboxDesktopRunFailed, ErrorCode: code, ErrorDetail: detail})
+	if err != nil {
+		return false, fmt.Errorf("encode sandbox desktop run ending: %w", err)
+	}
+	held, err := s.q.HoldFailingSandboxDesktopRun(ctx, s.pool, sqlc.HoldFailingSandboxDesktopRunParams{Ending: ending, RunID: runID})
+	if err == nil {
+		s.nudgeSandboxDesktopRun(ctx, held)
+		return true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("hold failing sandbox desktop run: %w", err)
+	}
 	sessionID, err := s.q.FailActingSandboxDesktopRun(ctx, s.pool, sqlc.FailActingSandboxDesktopRunParams{ErrorCode: code,
 		ErrorDetail: detail, RunID: runID})
 	if errors.Is(err, pgx.ErrNoRows) {

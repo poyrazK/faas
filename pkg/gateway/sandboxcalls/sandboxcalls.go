@@ -1,6 +1,7 @@
 // Package sandboxcalls serves a sandbox session's private connections
 // (ADR-20261223130000 §3): HTTP to an internal app the session and the app
-// agreed on, and TCP to another session of its group. vmmd attests the
+// agreed on, and TCP to another session of its group or to a service behind a
+// connector (ADR-20261226073706). vmmd attests the
 // session on every connection; this package checks its access against the
 // database for every connection and every HTTP request.
 package sandboxcalls
@@ -44,23 +45,36 @@ var (
 	ErrAppUnavailable = errors.New("app unavailable to sandbox calls")
 )
 
+// AppQuery is a session's call to an app: the session's account and platform
+// tenant, and the environment it calls.
+type AppQuery struct{ AppID, SandboxID, AccountID, TenantID, Environment string }
+
 // AppCall is one admitted HTTP call's target.
 type AppCall struct {
 	Target       gateway.ServiceTarget
 	DeploymentID string
+	// AppAccountID holds the app; for an organization's app it is not the
+	// session's account.
+	AppAccountID string
+	// tenantID is the calling session's platform tenant.
+	tenantID string
 }
 
 // Server serves the sandbox socket.
 type Server struct {
 	// Resolve is agentstore.Store.ResolveSandboxPrivate.
 	Resolve func(ctx context.Context, d agentstore.SandboxPrivateDial) (agentstore.SandboxPrivateTarget, error)
-	// App checks the app's side and picks the deployment. stickyKey keeps a
-	// session on one deployment of a traffic split.
-	App func(ctx context.Context, appID, accountID, environment, stickyKey string) (AppCall, error)
+	// App checks the app's side and picks the deployment, the same one of a
+	// traffic split for every call of a session.
+	App func(ctx context.Context, q AppQuery) (AppCall, error)
 	// Call forwards an admitted request to the app.
 	Call func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call AppCall)
 	// Peer carries conn to a port of a session on target.NodeID.
 	Peer func(ctx context.Context, conn net.Conn, target gateway.Target) error
+	// Service carries conn to a service of a connector, or answers
+	// agentstore.ErrNotFound for a session that may not reach it. checked is
+	// called once access is. Nil when connectors are not served.
+	Service func(ctx context.Context, conn net.Conn, d agentstore.SandboxPrivateDial, checked func()) error
 	// PeerUID reads the connecting process's uid; AllowedUID is vmmd's.
 	PeerUID    func(net.Conn) (int, error)
 	AllowedUID int
@@ -113,14 +127,19 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			break
 		}
 		opening.Go(func() {
-			h, peer, ok := s.open(conn)
+			h, name, ok := s.open(conn)
 			switch {
 			case !ok:
 				_ = conn.Close()
-			case peer != "":
+			case name.Peer != "":
 				peers.Go(func() {
 					defer func() { _ = conn.Close() }()
-					s.servePeer(ctx, conn, h, peer)
+					s.servePeer(ctx, conn, h, name.Peer)
+				})
+			case name.Service != "":
+				peers.Go(func() {
+					defer func() { _ = conn.Close() }()
+					s.serveService(ctx, conn, h, name)
 				})
 			default:
 				conns <- &appConn{Conn: conn, header: h} // srv accepts until accepted closes.
@@ -137,29 +156,28 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	return acceptErr
 }
 
-// open reads who is calling and what they dialled: a peer's name, or "" for an
-// app. Not ok refuses the connection; closed, the guest sees a reset.
-func (s *Server) open(conn net.Conn) (h sandboxprivate.Header, peer string, ok bool) {
+// open reads who is calling and what they dialled. Not ok refuses the connection; closed, the guest sees a reset.
+func (s *Server) open(conn net.Conn) (h sandboxprivate.Header, name sandboxproto.PrivateName, ok bool) {
 	if uid, err := s.PeerUID(conn); err != nil || uid != s.AllowedUID {
 		s.Log.Warn("sandbox private socket: refused a peer", "uid", uid, "err", err)
-		return h, "", false
+		return h, name, false
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(headerTimeout))
 	h, err := sandboxprivate.ReadHeader(conn)
 	if err != nil {
-		return h, "", false
+		return h, name, false
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	name, err := sandboxproto.ParsePrivateName(h.Name)
+	name, err = sandboxproto.ParsePrivateName(h.Name)
 	if err != nil {
-		return h, "", false
+		return h, name, false
 	}
-	return h, name.Peer, name.Peer != "" || slices.Contains(api.SandboxPrivateAppPorts, h.Port)
+	return h, name, name.App == "" || slices.Contains(api.SandboxPrivateAppPorts, h.Port)
 }
 
 func dialOf(h sandboxprivate.Header, name sandboxproto.PrivateName) agentstore.SandboxPrivateDial {
 	return agentstore.SandboxPrivateDial{SandboxID: h.SandboxID, AccountID: h.AccountID, NodeID: h.NodeID, Instance: h.Instance,
-		App: name.App, Environment: name.Environment, Peer: name.Peer}
+		App: name.App, Environment: name.Environment, Peer: name.Peer, Service: name.Service, Connector: name.Connector}
 }
 
 func (s *Server) servePeer(ctx context.Context, conn net.Conn, h sandboxprivate.Header, peer string) {
@@ -195,6 +213,25 @@ func (s *Server) resolvePeer(ctx context.Context, d agentstore.SandboxPrivateDia
 	return s.Resolve(ctx, d)
 }
 
+// serveService carries conn to a service of a connector. A refusal closes the
+// connection, as a peer's does.
+func (s *Server) serveService(ctx context.Context, conn net.Conn, h sandboxprivate.Header, name sandboxproto.PrivateName) {
+	if s.Service == nil {
+		return
+	}
+	lookup, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	release, err := s.lookups.take(lookup)
+	if err != nil {
+		return
+	}
+	release = sync.OnceFunc(release)
+	defer release()
+	if err := s.Service(ctx, conn, dialOf(h, name), release); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		s.Log.Info("sandbox private call: connector", "sandbox_id", h.SandboxID, "connector", name.Connector, "service", name.Service, "err", err)
+	}
+}
+
 // serveApp answers one HTTP request of a connection to an app.
 func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	h, ok := r.Context().Value(headerKey{}).(sandboxprivate.Header)
@@ -217,7 +254,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stripCallerHeaders(r.Header)
-	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID}, call)
+	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: call.tenantID, AppAccountID: call.AppAccountID}, call)
 }
 
 // admitApp checks both sides' access for one request, or answers the refusal.
@@ -243,12 +280,16 @@ func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxpriva
 		refuse(w, http.StatusForbidden, "this sandbox was not given access to "+h.Name)
 		return AppCall{}, false
 	}
-	call, err := s.App(lookup, target.AppID, h.AccountID, name.Environment, h.SandboxID)
+	call, err := s.App(lookup, AppQuery{AppID: target.AppID, SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: target.TenantID, Environment: name.Environment})
 	var problem *api.Problem
 	switch {
 	case errors.Is(err, ErrAppRefuses):
 		environment := api.SandboxPrivateEnvironmentName(name.Environment)
-		refuse(w, http.StatusForbidden, fmt.Sprintf("%s does not accept sandbox calls in %s; add it to the app's sandbox_caller_environments", name.App, environment))
+		setting := "sandbox_caller_environments"
+		if target.TenantID != "" {
+			setting = "tenant_" + setting
+		}
+		refuse(w, http.StatusForbidden, fmt.Sprintf("%s does not accept sandbox calls in %s; add it to the app's %s", name.App, environment, setting))
 		return AppCall{}, false
 	case errors.Is(err, ErrAppUnavailable):
 		refuse(w, http.StatusServiceUnavailable, h.Name+" has no deployment that can take calls")
@@ -261,6 +302,7 @@ func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxpriva
 		refuse(w, http.StatusServiceUnavailable, "the app could not be read; retry shortly")
 		return AppCall{}, false
 	}
+	call.tenantID = target.TenantID
 	return call, true
 }
 

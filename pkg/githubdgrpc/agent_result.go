@@ -31,7 +31,13 @@ type AgentFileChange struct {
 // AgentPullRequest is a pull request an agent run opens.
 type AgentPullRequest struct {
 	Branch, Title, Body string
-	Files               []AgentFileChange
+	// Base is the branch it goes to when the target has no number; empty is
+	// the default branch.
+	Base string
+	// Draft opens it as a draft; a githubd that cannot answers Unimplemented.
+	// A draft is refused when Base does not hold the target's commit.
+	Draft bool
+	Files []AgentFileChange
 }
 
 // AgentResult is the review, check or pull request that was written.
@@ -46,6 +52,36 @@ type AgentResultService interface {
 	CreateAgentReview(ctx context.Context, t AgentTarget, review api.AgentReview) (AgentResult, error)
 	WriteAgentCheck(ctx context.Context, t AgentTarget, name string, check api.AgentCheck) (AgentResult, error)
 	OpenAgentPullRequest(ctx context.Context, t AgentTarget, pr AgentPullRequest) (AgentResult, error)
+}
+
+// AgentSourceService is optional too. AgentSourceBlobs answers the ID of the
+// Git object at each path that is taken in t.Commit.
+type AgentSourceService interface {
+	AgentSourceBlobs(ctx context.Context, t AgentTarget, paths []string) (map[string]string, error)
+}
+
+// GetAgentSourceBlobs serves the RPC of the same name.
+func (s *Server) GetAgentSourceBlobs(ctx context.Context, req *githubdpb.GetAgentSourceBlobsRequest) (*githubdpb.GetAgentSourceBlobsResponse, error) {
+	service, ok := s.svc.(AgentSourceService)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
+	}
+	start := time.Now()
+	objects, err := service.AgentSourceBlobs(ctx, targetFromPB(req.GetTarget()), req.GetPaths())
+	s.ops.Observe("GetAgentSourceBlobs", time.Since(start), err)
+	if err != nil {
+		return nil, toStatusErr(err)
+	}
+	return &githubdpb.GetAgentSourceBlobsResponse{Objects: objects}, nil
+}
+
+// AgentSourceBlobs calls GetAgentSourceBlobs.
+func (c *Client) AgentSourceBlobs(ctx context.Context, t AgentTarget, paths []string) (map[string]string, error) {
+	resp, err := c.cli.GetAgentSourceBlobs(ctx, &githubdpb.GetAgentSourceBlobsRequest{Target: t.pb(), Paths: paths})
+	if err != nil {
+		return nil, err // keeps the gRPC status
+	}
+	return resp.GetObjects(), nil
 }
 
 func (s *Server) agentResult(op string, write func(AgentResultService) (AgentResult, error)) (*githubdpb.AgentGitHubResultResponse, error) {
@@ -94,11 +130,20 @@ func (s *Server) WriteAgentCheck(ctx context.Context, req *githubdpb.WriteAgentC
 
 // OpenAgentPullRequest serves the RPC of the same name.
 func (s *Server) OpenAgentPullRequest(ctx context.Context, req *githubdpb.OpenAgentPullRequestRequest) (*githubdpb.AgentGitHubResultResponse, error) {
-	pr := AgentPullRequest{Branch: req.GetBranch(), Title: req.GetTitle(), Body: req.GetBody()}
+	return s.openAgentPullRequest(ctx, "OpenAgentPullRequest", req, false)
+}
+
+// OpenAgentDraftPullRequest serves the RPC of the same name.
+func (s *Server) OpenAgentDraftPullRequest(ctx context.Context, req *githubdpb.OpenAgentPullRequestRequest) (*githubdpb.AgentGitHubResultResponse, error) {
+	return s.openAgentPullRequest(ctx, "OpenAgentDraftPullRequest", req, true)
+}
+
+func (s *Server) openAgentPullRequest(ctx context.Context, op string, req *githubdpb.OpenAgentPullRequestRequest, draft bool) (*githubdpb.AgentGitHubResultResponse, error) {
+	pr := AgentPullRequest{Branch: req.GetBranch(), Title: req.GetTitle(), Body: req.GetBody(), Base: req.GetBaseBranch(), Draft: draft}
 	for _, f := range req.GetFiles() {
 		pr.Files = append(pr.Files, AgentFileChange{Path: f.GetPath(), Mode: f.GetMode(), Content: f.GetContent(), Deleted: f.GetDeleted()})
 	}
-	return s.agentResult("OpenAgentPullRequest", func(svc AgentResultService) (AgentResult, error) {
+	return s.agentResult(op, func(svc AgentResultService) (AgentResult, error) {
 		return svc.OpenAgentPullRequest(ctx, targetFromPB(req.GetTarget()), pr)
 	})
 }
@@ -129,11 +174,14 @@ func (c *Client) WriteAgentCheck(ctx context.Context, t AgentTarget, name string
 		Conclusion: check.Conclusion, Title: check.Title, Summary: check.Summary}))
 }
 
-// OpenAgentPullRequest calls the RPC of the same name.
+// OpenAgentPullRequest calls the RPC of the same name, or the one for drafts.
 func (c *Client) OpenAgentPullRequest(ctx context.Context, t AgentTarget, pr AgentPullRequest) (AgentResult, error) {
-	req := &githubdpb.OpenAgentPullRequestRequest{Target: t.pb(), Branch: pr.Branch, Title: pr.Title, Body: pr.Body}
+	req := &githubdpb.OpenAgentPullRequestRequest{Target: t.pb(), Branch: pr.Branch, Title: pr.Title, Body: pr.Body, BaseBranch: pr.Base}
 	for _, f := range pr.Files {
 		req.Files = append(req.Files, &githubdpb.AgentFileChange{Path: f.Path, Mode: f.Mode, Content: f.Content, Deleted: f.Deleted})
+	}
+	if pr.Draft {
+		return agentResultFrom(c.cli.OpenAgentDraftPullRequest(ctx, req))
 	}
 	return agentResultFrom(c.cli.OpenAgentPullRequest(ctx, req))
 }

@@ -408,6 +408,52 @@ a few calls in both builds got `503` from `out of shared memory`.
 On the production control plane, watch time to first byte against the
 provider's and the settlement panel during rollout step 1.
 
+## Host loss and load on two hosts
+
+`pkg/outbound/ai_gateway_hosts_test.go` starts gateway processes that share only
+Postgres. `TestAIGatewayHostLoss` kills one with calls mid-stream and runs
+wherever `DATABASE_URL` is set. What it shows is in ADR-20261223121730,
+Amendments 1 and 2. `TestAIGatewayFailover` shows that new calls wait out a
+restart or move to another gateway (ADR-989 amendment 1). After a crash of
+outboundd (not a planned stop):
+
+- new calls wait up to 10 seconds for it, then get `503
+  outbound_relay_unavailable`. vmmd logs "outbound relay: gateway is not
+  answering" on each compute node;
+- the calls it cut off settle at their reservation one to two minutes after
+  their leases expire. outboundd logs "settled AI calls of a lost gateway host",
+  and `outbound_ai_usage_record_events_total{event="lost"}` counts them. The
+  provider's bill for that hour can be lower than the usage;
+- `event="lost_dropped"` means a call could not be settled for an hour and is
+  missing from the usage. The log line before it says why;
+- a running canary leaves the measured tasks that lost a call out of its
+  comparison, up to 2% of each half (`control_lost_tasks` and
+  `candidate_lost_tasks` in its review). If the review says `incomplete_spend`
+  while enrollment is open, more tasks can bring the share back under 2%. After
+  that the canary cannot be promoted, so stop it and launch a new one.
+
+`TestAIGatewayLoad` is opt-in. It takes turns between calling the provider
+directly, through the gateway, and as canary tasks (enroll, call, outcome):
+
+```sh
+FAAS_AI_LOAD=1 FAAS_AI_LOAD_SECONDS=4 FAAS_AI_LOAD_ROUNDS=3 FAAS_AI_LOAD_WORKERS=32 \
+  DATABASE_URL=postgres://... go test -run TestAIGatewayLoad -v ./pkg/outbound/
+```
+
+Results on 2026-12-25 on a busy laptop (load average 20 to 30, local Postgres
+16), indicative only. Added time is over the direct median, for a 100 ms
+provider stream; a canary's first byte includes its enrollment. 32 callers ran
+three times.
+
+| Callers | Call | Calls/s | First byte added, p50 | p95 | p99 |
+| --- | --- | --- | --- | --- | --- |
+| 2 | plain | 16 | 6 ms | 15 ms | 205 ms |
+| 2 | canary | 14 | 18 ms | 40 ms | 78 ms |
+| 8 | plain | 68 | 6 ms | 17 ms | 36 ms |
+| 8 | canary | 52 | 26 ms | 74 ms | 105 ms |
+| 32 | plain | 228–248 | 7–11 ms | 45–75 ms | 113–228 ms |
+| 32 | canary | 130–176 | 35–78 ms | 154–213 ms | 261–305 ms |
+
 ## FaasAIGatewayOnlineEvaluationsFailing
 
 More than half of online evaluations (ADR 20261021171712) got no score for

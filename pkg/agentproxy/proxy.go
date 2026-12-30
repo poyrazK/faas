@@ -50,13 +50,37 @@ type Proxy struct {
 	now func() time.Time
 
 	limiter *limiter
+	// open counts the connections being carried (Wait).
+	open sync.WaitGroup
 }
 
 // Configure sets the caps; it must run before Serve.
 func (p *Proxy) Configure(caps Caps) { p.limiter = newLimiter(caps) }
 
-// Serve accepts connections from ln until ctx ends or ln fails.
+// Serve accepts connections from ln until ctx ends or ln fails; ctx's end
+// also ends the brokered ones.
 func (p *Proxy) Serve(ctx context.Context, ln net.Listener) error {
+	return p.ServeUntil(ctx, ctx, ln)
+}
+
+// Wait returns once every accepted connection has ended or ctx has. Call it
+// after every Serve has returned.
+func (p *Proxy) Wait(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		p.open.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// ServeUntil accepts connections from ln until ctx ends or ln fails, and
+// carries them under conns: a handed-off generation stops accepting and lets
+// its connections finish.
+func (p *Proxy) ServeUntil(ctx, conns context.Context, ln net.Listener) error {
 	if p.limiter == nil || p.Registry == nil || len(p.Addresses) == 0 || p.OriginalDestination == nil || p.Dial == nil {
 		return errors.New("agentproxy: proxy is not configured")
 	}
@@ -72,7 +96,7 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		go p.handle(ctx, conn)
+		p.open.Go(func() { p.handle(conns, conn) })
 	}
 }
 
@@ -138,6 +162,16 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if p.Blocklist.Blocks(host) {
 		return OutcomeBlocklist
 	}
+	// cut ends when a new broker makes this connection stale. It is apart
+	// from ctx, whose end lets open connections finish.
+	cut, cutNow := context.WithCancel(context.WithoutCancel(ctx))
+	defer cutNow()
+	context.AfterFunc(cut, func() { _ = conn.Close() })
+	untrack, ok := p.Registry.track(reg.Addr, &vmConn{host: host, broker: reg.Broker, cut: cutNow})
+	if !ok {
+		return OutcomeBrokerReplaced
+	}
+	defer untrack()
 	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain)
 	if refused != "" {
 		return refused
@@ -157,8 +191,14 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 		rec.Egress = reg.Egress
 	}
+	if dst.Port() == 80 && reg.Broker.Guards(host) {
+		return OutcomeBrokerPlainHTTP
+	}
 	if dst.Port() == 443 && reg.Broker.Brokers(host) {
-		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
+		brokered, stop := context.WithCancel(ctx)
+		defer stop()
+		context.AfterFunc(cut, stop)
+		return p.serveBrokered(brokered, conn, prefix, host, dst, reg, rec)
 	}
 	var upstream net.Conn
 	if reg.Upstream != nil {
@@ -177,6 +217,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 	}
 	defer func() { _ = upstream.Close() }()
+	context.AfterFunc(cut, func() { _ = upstream.Close() })
 	n, err := upstream.Write(prefix)
 	rec.BytesUp = int64(n)
 	if err != nil {

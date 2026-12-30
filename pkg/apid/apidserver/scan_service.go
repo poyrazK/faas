@@ -1508,7 +1508,14 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		if localImage.uploadID != "" {
 			useProjectLocalImage(&enqParams, localImage)
 		}
-		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
+		var enqRes apidsource.EnqueueResult
+		var enqErr error
+		if p := enqueueIngressProblem(ctx, s.store, s.log, app, environment, enqParams); p != nil {
+			enqErr = p
+			_ = os.Remove(staged)
+		} else {
+			enqRes, enqErr = apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
+		}
 		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" {
 			_ = os.Remove(staged)
 		}
@@ -2802,12 +2809,12 @@ func (s *server) scanService(
 		case tooFrequentCronProblem(acct.Plan, limits, desiredCrons) != nil:
 			prob = tooFrequentCronProblem(acct.Plan, limits, desiredCrons)
 		case projectedApps > limits.DeployedApps:
-			prob = api.ErrPlanLimitApps(limits, projectedApps)
+			prob = api.ErrPlanLimitApps(limits, projectedApps).
+				WithPlanUpgrade(acct.Plan, api.PlanFitsApps(projectedApps))
 		default:
-			prob = api.ErrPlanCronQuota(acct.Plan, "account",
-				limits.CronLimitPerAccount, projectedCrons)
+			prob = api.ErrPlanCronTotal(acct.Plan, api.PlanQuotaScopeAccount, limits.CronLimitPerAccount, projectedCrons)
 		}
-		return resp, state.Project{}, nil, nil, nil, nil, prob
+		return resp, state.Project{}, nil, nil, nil, nil, acct.NamePlanOwner(prob)
 	}
 
 	if req.SafeRelease != nil {
@@ -3059,7 +3066,7 @@ func (s *server) scanService(
 		if mapped != nil {
 			var prob *api.Problem
 			if mapped.Quota != nil {
-				prob = quotaProblem(acct.Plan, limits, mapped.Quota)
+				prob = acct.NamePlanOwner(quotaProblem(acct.Plan, limits, mapped.Quota))
 			} else {
 				prob = trafficproblem.Policy(recErr, api.NewProblem(mapped.Status, mapped.Code, mapped.Msg, ""))
 			}

@@ -422,6 +422,7 @@ jobs:
           python3 scripts/ci/trim_go_cache_test.py
           python3 scripts/ci/draft_pr_ci_test.py
           python3 scripts/ci/boot_contract_needed_test.py
+          python3 scripts/ci/release_runtime_inputs_test.py
           python3 scripts/ci/unit_smoke_test.py
           python3 scripts/ci/rollback_drill_test.py
           python3 scripts/ci/unit_watch_record_test.py
@@ -458,6 +459,7 @@ jobs:
           bash scripts/ci/edgednsd_vars_test.sh
           bash scripts/ci/postgres_runtime_roles_vars_test.sh
           bash scripts/ci/faas_environment_vars_test.sh
+          bash scripts/ci/log_archive_vars_test.sh
           bash scripts/ci/alertmanager_email_vars_test.sh
           bash scripts/ci/faas_billing_mode_test.sh
           bash scripts/ci/verify_unit_release_test.sh
@@ -897,7 +899,8 @@ jobs:
             'openai-agents-gregale|sandbox-e2b-python:test-openai-agents-gregale' \
             'langchain-gregale|sandbox-e2b-python:test-langchain-gregale' 'mastra-sandbox|sandbox-e2b:test-mastra-sandbox' \
             'deepagents-sandbox|sandbox-e2b:test-deepagents-sandbox' 'acp-sandbox|sandbox-e2b:test-acp-sandbox' \
-            'acp-gregale|sandbox-e2b-python:test-acp-gregale' 'harbor-gregale|sandbox-e2b-python:test-harbor-gregale'; do
+            'acp-gregale|sandbox-e2b-python:test-acp-gregale' 'harbor-gregale|sandbox-e2b-python:test-harbor-gregale' \
+            'verifiers-gregale|harbor-gregale/tests|sandbox-e2b-python:test-verifiers-gregale'; do
             dir="${sdk%%:*}" target="${sdk#*:}"
             if grep -qE "^(sdk/(${dir})/|Makefile|\.github/workflows/ci-light\.yml)" "$RUNNER_TEMP/changed-paths.txt"; then
               echo "::group::make ${target}"
@@ -906,8 +909,8 @@ jobs:
               ran=1
             fi
           done
-          # One beta version across all ten packages (make sandbox-sdk-pack).
-          if grep -qE '^(sdk/(SANDBOX_SDK_VERSION|sandbox-e2b|sandbox-e2b-python|agents-sandbox|deepagents-sandbox|mastra-sandbox|openai-agents-gregale|langchain-gregale|acp-sandbox|acp-gregale|harbor-gregale)/?|scripts/sandbox_sdk_pack\.py)' "$RUNNER_TEMP/changed-paths.txt"; then
+          # One beta version across all eleven packages (make sandbox-sdk-pack).
+          if grep -qE '^(sdk/(SANDBOX_SDK_VERSION|sandbox-e2b|sandbox-e2b-python|agents-sandbox|deepagents-sandbox|mastra-sandbox|openai-agents-gregale|langchain-gregale|acp-sandbox|acp-gregale|harbor-gregale|verifiers-gregale)/?|scripts/sandbox_sdk_pack\.py)' "$RUNNER_TEMP/changed-paths.txt"; then
             python3 scripts/sandbox_sdk_pack.py check
           fi
           [[ "$ran" == 1 ]] || echo "no sandbox SDK changed"
@@ -922,6 +925,25 @@ jobs:
             npm --prefix examples/run-code-tool test
           else
             echo "no change to examples/run-code-tool"
+          fi
+      - name: marketplace document summary example
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^examples/doc-summary-service/' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/doc-summary-service test
+          else
+            echo "no change to examples/doc-summary-service"
+          fi
+      - name: marketplace document extraction example
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^examples/doc-extract-service/' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/doc-extract-service ci --ignore-scripts --no-audit --no-fund
+            npm --prefix examples/doc-extract-service test
+          else
+            echo "no change to examples/doc-extract-service"
           fi
       # A sandbox for five agent frameworks, each through its real package
       # with a local fake model: no key and no billed call.
@@ -1009,10 +1031,10 @@ jobs:
             # Deadlines sized under -race (gatewayd-internal reached its 754th
             # test at 18m; mcpmanagement's protocol suite and financialfixture's
             # in-test meterd build exceeded 10m). Kept as upper bounds.
-            # pkg/apid/agents and pkg/apid/mailoutbox prepare a database or
-            # schema per test and exceeded 10m on a slow runner.
+            # pkg/apid/agents, pkg/apid/mailoutbox and pkg/state/agents prepare
+            # a database or schema per test and exceeded 10m on a slow runner.
             package_timeout=10m
-            for slow in ./pkg/mcpmanagement ./pkg/e2etest/financialfixture ./pkg/apid/agents ./pkg/apid/mailoutbox; do
+            for slow in ./pkg/mcpmanagement ./pkg/e2etest/financialfixture ./pkg/apid/agents ./pkg/apid/mailoutbox ./pkg/state/agents; do
               if [[ " $PKGS " == *" $slow "* ]]; then package_timeout=18m; fi
             done
             if [[ " $PKGS " == *" ./cmd/gatewayd-internal "* ]]; then package_timeout=24m; fi

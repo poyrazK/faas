@@ -505,3 +505,70 @@ func TestUnreleasedVersionsSkipChecks(t *testing.T) {
 		}
 	}
 }
+
+// Only the run that fanned out is checked, once, and for the winner's work:
+// the agent knew the winner's run ID (ADR-20261225110748 §4).
+func TestFanoutIsCheckedOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		verdict           agents.OutcomeCheckVerdict
+		state             string
+		deliveries        int
+		checksOff, cancel bool
+	}{
+		"holds":      {verdict: holds, state: agents.StateDelivering, deliveries: 1},
+		"fails":      {verdict: broken, state: agents.StateFailed},
+		"cancelled":  {cancel: true, state: agents.StateCancelled},
+		"switch off": {checksOff: true, state: agents.StateDelivering, deliveries: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, s := checkFixture(t, rowCheck("written", "{{run.id}}"), rowCheck("fresh", "{{run.started_at}}"))
+			r := fanoutRig{t, pool, s.WithRunFanout(anyRunFanout)}
+			run := admit(t, r.s, agents.Admission{Agent: "reviewer", GitHub: pr7, Fanout: &api.AgentFanout{Count: 2, Pick: "cheapest"}})
+			dear, cheap := r.claim(), r.claim()
+			r.finish(dear, 500, `{"comment":"dear"}`)
+			r.finish(cheap, 200, `{"comment":"cheap"}`)
+			if n := count(t, pool, `SELECT count(*) FROM agent_run_outcome_checks`); n != 0 {
+				t.Fatalf("%d checks of a candidate", n)
+			}
+			if _, _, err := r.s.AdvanceFanouts(context.Background(), 0, 10, true, !c.checksOff); err != nil {
+				t.Fatal(err)
+			}
+			if !c.checksOff {
+				if got := runState(t, r.s, run.ID); got.State != agents.StateVerifying || count(t, pool, deliveriesOfRun, run.ID) != 0 {
+					t.Fatalf("before the checks: %+v", got)
+				}
+			}
+			if c.cancel {
+				if _, err := r.s.CancelRun(context.Background(), account, run.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else if !c.checksOff {
+				var started time.Time
+				if err := pool.QueryRow(context.Background(), `SELECT started_at FROM agent_runs WHERE id = $1`, cheap.RunID).Scan(&started); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 { // one of a database at a time
+					claims := claimChecks(t, r.s, 10, 10)
+					if len(claims) != 1 || claims[0].RunID != run.ID {
+						t.Fatalf("claims %+v", claims)
+					}
+					switch got := claims[0].Params[0]; claims[0].Check.Name {
+					case "written":
+						if got != cheap.RunID {
+							t.Fatalf("checked run ID %s, want the winner %s", got, cheap.RunID)
+						}
+					case "fresh":
+						if at, err := time.Parse(time.RFC3339Nano, got); err != nil || !at.Equal(started) {
+							t.Fatalf("checked from %s, want the winner's start %s", got, started)
+						}
+					}
+					endTry(t, r.s, claims[0], c.verdict)
+				}
+			}
+			settle(t, r.s)
+			if got := runState(t, r.s, run.ID); got.State != c.state || count(t, pool, deliveriesOfRun, run.ID) != c.deliveries {
+				t.Fatalf("ended %+v with %d deliveries", got, count(t, pool, deliveriesOfRun, run.ID))
+			}
+		})
+	}
+}

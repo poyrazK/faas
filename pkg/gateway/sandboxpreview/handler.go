@@ -25,6 +25,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,14 @@ type Route struct {
 	// AllowedIPs are the account's and the ports' IP allowlists
 	// (ADR-20261224140700).
 	AllowedIPs api.SandboxAllowlists
+	// Domains are the account's own verified preview domains.
+	Domains []string
+}
+
+// serves reports whether the route's session answers on domain, one of its
+// account's own.
+func (r Route) serves(domain string) bool {
+	return api.SandboxPreviewDomainsMax[r.Plan.PlanIndex()] > 0 && slices.Contains(r.Domains, domain)
 }
 
 // ErrNoRoute is a session that does not exist.
@@ -94,8 +103,10 @@ type Nodes interface {
 // the account is revoked, and the release to run once the response is
 // complete, or ok=false after writing the refusal.
 type Handler struct {
-	Domain  string
-	Routes  Routes
+	Domain string
+	Routes Routes
+	// Names finds ports' chosen names; nil serves none.
+	Names   Names
 	Tokens  Tokens
 	Nodes   Nodes
 	Resumer Resumer
@@ -109,6 +120,7 @@ type Handler struct {
 	mu      sync.Mutex
 	routes  map[string]cachedRoute
 	session map[string]*sessionUse
+	names   nameCache
 }
 
 type cachedRoute struct {
@@ -142,6 +154,25 @@ func (h *Handler) Match(host string) bool {
 	return ok
 }
 
+// MatchCustom reports whether host is a preview host on one of the session's
+// account's own domains (ADR-20261225220552 §3), as <port>-<sandbox id> or as a
+// port's chosen name (names.go). Any other host, a session that does not exist
+// and a domain of another account are false, and the request routes like any
+// other. A failed read is true: ServeHTTP answers it 503 instead of letting it
+// look like an unknown app.
+func (h *Handler) MatchCustom(ctx context.Context, host string) bool {
+	h.once.Do(h.init)
+	_, id, domain, ok, err := h.split(ctx, hostOnly(host))
+	if err != nil {
+		return true
+	}
+	if !ok || domain == h.Domain {
+		return false
+	}
+	route, found, err := h.route(ctx, id)
+	return err != nil || (found && route.serves(domain))
+}
+
 func hostOnly(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -151,7 +182,12 @@ func hostOnly(host string) string {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.once.Do(h.init)
-	port, id, ok := api.ParseSandboxPreviewHost(hostOnly(r.Host), h.Domain)
+	port, id, domain, ok, err := h.split(r.Context(), hostOnly(r.Host))
+	if err != nil {
+		h.log().Warn("sandbox preview: read chosen name", "err", err)
+		writeUnavailable(w, "the preview could not be routed; retry")
+		return
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -160,6 +196,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log().Warn("sandbox preview: read route", "sandbox_id", id, "err", err)
 		writeUnavailable(w, "the preview could not be routed; retry")
+		return
+	}
+	if domain != h.Domain && !route.serves(domain) {
+		http.NotFound(w, r)
 		return
 	}
 	visibility := route.Ports[port]
@@ -380,6 +420,27 @@ func stripPlatform(r *http.Request) {
 	}
 }
 
+// clientAddrHeaders are the headers web frameworks read a client address
+// from (as the app gateway's clientIPAliasHeaders).
+var clientAddrHeaders = []string{"Forwarded", "True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip"}
+
+// setClientAddr gives the guest's server the client address gatewayd-public
+// pinned, in X-Forwarded-For and X-Real-Ip, and drops every copy the caller
+// sent. A caller's own X-Real-Ip used to pass through with no true address
+// beside it, so a preview app that limits or allows by client address
+// trusted whatever the caller wrote. The proxy's own X-Forwarded-For is the
+// hop from gatewayd-public, never the client, so it is replaced too.
+func setClientAddr(out http.Header, client netip.Addr) {
+	out.Del("X-Forwarded-For")
+	for _, name := range clientAddrHeaders {
+		out.Del(name)
+	}
+	if client.IsValid() {
+		out.Set("X-Forwarded-For", client.String())
+		out.Set("X-Real-Ip", client.String())
+	}
+}
+
 func (h *Handler) init() {
 	transport := &http.Transport{
 		DialContext: h.dial,
@@ -396,6 +457,7 @@ func (h *Handler) init() {
 			pr.Out.Host = pr.In.Host
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			setClientAddr(pr.Out.Header, clientAddr(pr.In))
 		},
 		Transport:     transport,
 		FlushInterval: -1,

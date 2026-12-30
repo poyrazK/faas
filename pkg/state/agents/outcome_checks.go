@@ -99,7 +99,7 @@ func outcomeCheckRows(accountID, runID string, plan sqlc.GetAgentRunDeliveryPlan
 	if skip == "" && !f.OutcomeChecks {
 		skip = api.AgentOutcomeSkipChecksOff
 	}
-	values := outcomecheck.Values{RunID: runID, StartedAt: plan.StartedAt.Time, Inputs: plan.Inputs, Result: f.Result}
+	values := outcomecheck.Values{RunID: plan.CheckedRunID, StartedAt: plan.StartedAt.Time, Inputs: plan.Inputs, Result: f.Result}
 	for i, c := range checks {
 		row := sqlc.InsertAgentRunOutcomeCheckParams{AccountID: accountID, RunID: runID, Ordinal: int16(i), Name: c.Name,
 			Kind: api.AgentOutcomeCheckSQL, Advisory: c.Advisory, AppID: optText(plan.AppID), State: api.AgentOutcomeCheckPending,
@@ -127,7 +127,7 @@ func outcomeCheckRows(accountID, runID string, plan sqlc.GetAgentRunDeliveryPlan
 // beginVerifying moves a run that succeeded into verifying when it must wait
 // for a required check, writing its outputs and checks. It reports false when
 // it has none; the run then goes on, and any checks were only recorded.
-func (s *Store) beginVerifying(ctx context.Context, tx pgx.Tx, accountID, runID, token string, plan sqlc.GetAgentRunDeliveryPlanRow, f Finish, outputs sqlc.InsertAgentRunOutputsParams) (bool, error) {
+func (s *Store) beginVerifying(ctx context.Context, tx pgx.Tx, accountID, runID string, plan sqlc.GetAgentRunDeliveryPlanRow, f Finish, outputs sqlc.InsertAgentRunOutputsParams, enter func() (int64, error)) (bool, error) {
 	rows, verify, err := outcomeCheckRows(accountID, runID, plan, f)
 	if err != nil {
 		return false, err
@@ -140,8 +140,7 @@ func (s *Store) beginVerifying(ctx context.Context, tx pgx.Tx, accountID, runID,
 	if !verify {
 		return false, nil
 	}
-	n, err := s.q.EnterAgentRunVerifying(ctx, tx, sqlc.EnterAgentRunVerifyingParams{ExitCode: optPtrInt(f.ExitCode),
-		Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+	n, err := enter()
 	if err := fenced(n, err, "enter verifying"); err != nil {
 		return false, err
 	}

@@ -136,7 +136,11 @@ sessions no replica holds. The call answers the run, which names its session;
 the run is read and cancelled on that session's routes, also after the
 session closed. An `Idempotency-Key` replays the answer, and with another
 body is refused. The route is behind the `agents` capability, like creating a
-session, and `desktop_runs` owns it.
+session, and the `browser-runs` capability owns it, so each account's flag
+and the plans it is offered on do not follow desktop runs'. The CLI
+(`gregale sandbox browser run`), the MCP tool
+(`gregale_start_sandbox_browser_run`) and the SDK (`client.browserRuns`) start
+it.
 
 ### 7. Limits
 

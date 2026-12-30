@@ -2672,7 +2672,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	}, []string{"runtime", "status"})
 	executionPhaseDuration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    prefix + "_execution_phase_duration_seconds",
-		Help:    "Disposable execution lifecycle phase duration in seconds, labelled by admitted runtime and closed phase {restore, execute, teardown, finalize}.",
+		Help:    "Disposable execution lifecycle phase duration in seconds, labelled by admitted runtime and closed phase {resolve, restore, execute, teardown, finalize}.",
 		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
 	}, []string{"runtime", "phase"})
 	executionFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -6963,7 +6963,7 @@ func (m *OpsMetrics) RecordExecutionTerminal(runtime, status string) {
 }
 
 // ObserveExecutionPhase records one scheduler lifecycle phase. Phase labels
-// are closed to restore, execute, teardown, and finalize.
+// are closed to resolve, restore, execute, teardown, and finalize.
 func (m *OpsMetrics) ObserveExecutionPhase(runtime, phase string, duration time.Duration) {
 	if m == nil || m.executionPhaseDuration == nil || duration < 0 {
 		return
@@ -10495,7 +10495,7 @@ func normalizeExecutionStatusLabel(value string) string {
 
 func normalizeExecutionPhaseLabel(value string) string {
 	switch value {
-	case "restore", "execute", "teardown", "finalize":
+	case "resolve", "restore", "execute", "teardown", "finalize":
 		return value
 	default:
 		return labelUnknown

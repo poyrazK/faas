@@ -62,7 +62,7 @@ func (h CronHandlers) Snapshot(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	if err != nil {
-		h.writeError(w, err, acct.Plan)
+		h.writeError(w, err, acct)
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, snapshot)
@@ -99,12 +99,12 @@ func (h CronHandlers) Apply(w http.ResponseWriter, r *http.Request, acct state.A
 		target = request.Before
 	}
 	if (!known || limits.CronLimitPerApp == 0) && len(target) > 0 {
-		api.WriteProblem(w, api.ErrPlanCronsNotAllowed(acct.Plan))
+		api.WriteProblem(w, acct.NamePlanOwner(api.ErrPlanCronsNotAllowed(acct.Plan)))
 		return
 	}
 	result, err := h.Store.ApplyDeploymentCronStaging(r.Context(), app.ID, state.DeploymentCronStagingParams{AccountID: acct.ID, Request: request, Limits: limits})
 	if err != nil {
-		h.writeError(w, err, acct.Plan)
+		h.writeError(w, err, acct)
 		return
 	}
 	if result.Changed && h.Changed != nil {
@@ -112,7 +112,7 @@ func (h CronHandlers) Apply(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	httpkit.WriteJSON(w, http.StatusOK, result.Receipt)
 }
-func (h CronHandlers) writeError(w http.ResponseWriter, err error, plan api.Plan) {
+func (h CronHandlers) writeError(w http.ResponseWriter, err error, acct state.Account) {
 	var quota *state.CronQuotaError
 	switch {
 	case errors.Is(err, state.ErrDeploymentCronConflict):
@@ -120,7 +120,8 @@ func (h CronHandlers) writeError(w http.ResponseWriter, err error, plan api.Plan
 		problem.Hint = "Inspect the current cron set and saved deploy; no schedules were overwritten."
 		api.WriteProblem(w, problem)
 	case errors.As(err, &quota):
-		api.WriteProblem(w, api.ErrPlanCronQuota(plan, string(quota.Scope), quota.Limit, quota.Observed))
+		// Staging reports the count the deployment's cron set would reach.
+		api.WriteProblem(w, acct.NamePlanOwner(api.ErrPlanCronTotal(acct.Plan, string(quota.Scope), quota.Limit, quota.Observed)))
 	case errors.Is(err, state.ErrNotFound):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app"))
 	case errors.Is(err, state.ErrInvalidArgument):

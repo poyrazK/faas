@@ -89,11 +89,16 @@ type DeliveryResult struct {
 	URL        string
 }
 
+// enterRun moves a run out of running, fenced as its caller holds it.
+type enterRun struct {
+	verifying, delivering func() (int64, error)
+}
+
 // beginDelivering moves a run that succeeded into delivering when its
 // version declares deliveries, writing its outputs and its deliveries. It
-// reports false when the run has nothing to deliver. A run with required
-// outcome checks waits for them first, and reports true.
-func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID, token string, f Finish, outputs sqlc.InsertAgentRunOutputsParams) (bool, error) {
+// reports false when the run has nothing to deliver. A run
+// with required outcome checks waits for them first, and reports true.
+func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID string, f Finish, outputs sqlc.InsertAgentRunOutputsParams, enter enterRun) (bool, error) {
 	if f.State != StateSucceeded {
 		return false, nil
 	}
@@ -101,14 +106,13 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 	if err != nil {
 		return false, err
 	}
-	if verifying, err := s.beginVerifying(ctx, tx, accountID, runID, token, plan, f, outputs); err != nil || verifying {
+	if verifying, err := s.beginVerifying(ctx, tx, accountID, runID, plan, f, outputs, enter.verifying); err != nil || verifying {
 		return verifying, err
 	}
 	if len(declared) == 0 {
 		return false, nil
 	}
-	n, err := s.q.EnterAgentRunDelivering(ctx, tx, sqlc.EnterAgentRunDeliveringParams{ExitCode: optPtrInt(f.ExitCode),
-		Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+	n, err := enter.delivering()
 	if err := fenced(n, err, "enter delivering"); err != nil {
 		return false, err
 	}

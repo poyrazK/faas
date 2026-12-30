@@ -44,6 +44,25 @@ async function sendAndWait() {
   const st = await fetch(process.env.GREGALE_PLATFORM_API_URL + "/v1/invocations/" + id + "?wait=10");
   return { status: st.status, body: await st.json() };
 }
+// The wire calls behind the SDK's map() (ADR-20261225120000).
+async function mapAndCollect() {
+  const post = async (path, body) => {
+    const headers = { "content-type": "application/json", "X-Gregale-Function-Call": "1" };
+    const res = await fetch(process.env.GREGALE_PLATFORM_API_URL + path, { method: "POST", headers, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  const refused = await post("/v1/function-maps/nobody", { inputs: [1] });
+  const sent = await post("/v1/function-maps/users?path=/", { inputs: [{ email: "m0@b" }, {}, { email: "m2@b" }] });
+  let ids = sent.body.invocation_ids;
+  const finished = {};
+  for (let i = 0; ids.length && i < 50; i++) {
+    const { body } = await post("/v1/invocations/results?wait=5", { invocation_ids: ids });
+    for (const r of body.results) finished[r.id] = r;
+    ids = ids.filter((id) => !finished[id]);
+  }
+  const { body: gone } = await post("/v1/invocations/results", { invocation_ids: ["gone"] });
+  return { refused: refused.status, missing: gone.missing, results: sent.body.invocation_ids.map((id) => finished[id]) };
+}
 export default { async fetch(request) {
   if (request.headers.get("x-gregale-invocation-completion")) {
     appendFileSync(process.env.DONE, (await request.text()) + "\n");
@@ -51,6 +70,7 @@ export default { async fetch(request) {
   }
   const path = new URL(request.url).pathname;
   if (path === "/wait") return Response.json(await sendAndWait());
+  if (path === "/map") return Response.json(await mapAndCollect());
   if (path === "/fns") return Response.json(fns);
   if (path === "/call") return Response.json(await users({ email: "a@b" }, false));
   if (path === "/bad") return Response.json(await users({}, false));
@@ -130,6 +150,19 @@ export default async function handler(event) {
 			t.Fatalf("the sent call never ran; users saw:\n%s", got)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+
+	mapped := get("/map")
+	results, _ := mapped["results"].([]any)
+	if mapped["refused"] != float64(400) || len(mapped["missing"].([]any)) != 1 || len(results) != 3 {
+		t.Fatalf("map = %v, want an uncallable name refused, an unknown id missing and three results", mapped)
+	}
+	for i, want := range []string{"m0@b", "", "m2@b"} {
+		result, _ := results[i].(map[string]any)
+		output, _ := result["result"].(map[string]any)
+		if want == "" && result["state"] != "failed" || want != "" && output["hello"] != want {
+			t.Errorf("mapped input %d = %v, want %q or a failure for the input that breaks the schema", i, result, want)
+		}
 	}
 
 	waited := get("/wait")

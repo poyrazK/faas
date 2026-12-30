@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -444,6 +445,13 @@ func SandboxImageIdentity(imageKey string) string {
 // UUID.
 func SandboxScreenshot(accountID, sandboxID, actionID string) string {
 	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
+}
+
+// SandboxRunFile is where file n, from 1, of a desktop run's output folder
+// lives (ADR-20261215080439 amendment 8); actionID is the action that stored
+// it. The guest's own name for the file is only in the run's row.
+func SandboxRunFile(accountID, sandboxID, actionID string, n int) string {
+	return "sandbox-run-files/" + accountID + "/" + sandboxID + "/" + actionID + "/" + strconv.Itoa(n)
 }
 
 // SandboxPDF is where a pdf action's kept PDF lives (ADR-20261208072512 §3).

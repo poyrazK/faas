@@ -113,6 +113,31 @@
       ]
     },
     {
+      "id": "agent-insights",
+      "name": "Agent failure explanations",
+      "category": "runtime",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, suggest a better prompt, test it on past runs, and open a draft pull request with it.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
+      "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/agents/{}/failures/{}/explanations",
+        "/v1/agents/{}/failures/{}/fixes",
+        "/v1/agents/{}/fixes",
+        "/v1/agents/{}/fixes/{}",
+        "/v1/agents/{}/fixes/{}/apply"
+      ],
+      "cli": [
+        "agents failures-explain",
+        "agents failures-explanations",
+        "agents failures-fix",
+        "agents failures-fixes",
+        "agents failures-fix-apply"
+      ]
+    },
+    {
       "id": "agent-offers",
       "name": "Agent offers",
       "category": "runtime",
@@ -134,8 +159,12 @@
         "/v1/platform-tenant-self/agent-usage",
         "/v1/platform-tenant-self/agent-runs",
         "/v1/platform-tenant-self/agent-schedules",
+        "/v1/platform-tenant-self/agent-conversations",
+        "/v1/platform-tenant-self/agent-webhook",
         "/v1/account/platform-tenants/{}/agent-schedules",
         "/v1/account/agent-page",
+        "/v1/account/agent-signups",
+        "/v1/account/platform-tenants/{}/agent-standing",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
         "=/v1/customer-agents.js",
@@ -173,7 +202,13 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-score",
+        "/v1/agent-telemetry",
+        "/v1/agent-tool-calls",
         "/v1/agent-tools",
+        "/v1/agent-trace-settings",
+        "/v1/agent-trace-stats",
+        "/v1/agent-traces",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
@@ -181,6 +216,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-connectors",
         "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
@@ -189,11 +225,13 @@
         "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
+        "/v1/sandbox-telemetry",
         "/v1/sandbox-templates",
         "/v1/sandboxes",
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
+        "/v1/sandbox-preview-domains",
         "/v1/sandbox-preview-policy",
         "/dashboard/agent-mcp",
         "/v1/a2a",
@@ -213,11 +251,13 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-connector",
         "sandbox-desktop",
         "sandbox-dev",
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-preview-domains",
         "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
@@ -228,7 +268,9 @@
       ],
       "settings": [
         "manifest.agent",
-        "app.sandbox_caller_environments"
+        "app.sandbox_caller_environments",
+        "app.sandbox_target_environments",
+        "app.tenant_sandbox_caller_environments"
       ]
     },
     {
@@ -259,6 +301,7 @@
         "agents pull",
         "agents replay",
         "agents capture",
+        "agents export",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
@@ -1143,6 +1186,30 @@
       ]
     },
     {
+      "id": "browser-runs",
+      "name": "Browser runs",
+      "category": "runtime",
+      "description": "Hand a web page a goal in one call and let a hosted model work it in a browser session that closes with the run, through the account's Anthropic or OpenAI integration. Needs apid's FAAS_SANDBOX_BROWSER_RUNS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223230500-sandbox-browser-runs",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
+      "parent": "agents",
+      "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
+        "=/v1/browser-runs"
+      ],
+      "cli": [
+        "sandbox-browser batches",
+        "sandbox-browser recipes",
+        "sandbox-browser run",
+        "sandbox-browser runs",
+        "sandbox-browser schedules"
+      ]
+    },
+    {
       "id": "bucket-access-grants",
       "name": "Bucket access grants",
       "category": "data",
@@ -1615,6 +1682,17 @@
       "routes": [
         "/v1/platform-tenant-self/health"
       ]
+    },
+    {
+      "id": "customer-outreach",
+      "name": "Customer outreach",
+      "category": "account",
+      "description": "Email customers when a trial ends, a statement is overdue, their plan is too small or their health drops, through your Gregale Auth app, as drafts to approve or automatically.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
+      "parent": "customer-360"
     },
     {
       "id": "customer-support",
@@ -2090,7 +2168,7 @@
       "id": "desktop-runs",
       "name": "Desktop runs",
       "category": "runtime",
-      "description": "Hand a desktop session a goal and let a hosted computer-use model work it with the account's Anthropic or OpenAI integration, with a limit on active runs per plan.",
+      "description": "Hand a desktop session a goal, or have one opened for it, and let a hosted computer-use model work it with the account's Anthropic or OpenAI integration, with a limit on active runs per plan.",
       "maturity": "beta",
       "plans": [
         "pro",
@@ -2100,11 +2178,15 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
-        "=/v1/browser-runs",
+        "/v1/desktop-run-batches",
+        "/v1/desktop-run-schedules",
+        "=/v1/desktop-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
-        "sandbox-desktop run"
+        "sandbox-desktop batches",
+        "sandbox-desktop run",
+        "sandbox-desktop schedules"
       ]
     },
     {
@@ -2158,6 +2240,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
@@ -3279,6 +3362,7 @@
       "acceptance_test": "pkg/builderd/profile_test.go::TestFunctionRuntimeFramework",
       "settings": [
         "app.function_callables",
+        "app.function_image",
         "app.function_input_schema",
         "manifest.function",
         "manifest.functions",
@@ -3599,6 +3683,26 @@
       "cli": [
         "issues explain",
         "issues explanations"
+      ]
+    },
+    {
+      "id": "issue-fixes",
+      "name": "Issue fixes",
+      "category": "observability",
+      "description": "Ask a hosted agent run to draft a fix from an issue's explanation, review its diff, and open it as a draft pull request.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261226173000-fix-an-issue-with-a-draft-pull-request",
+      "acceptance_test": "pkg/apid/apidserver/issue_fixes_test.go::TestIssueFixesNeedTheirCapability",
+      "parent": "issue-explanations",
+      "routes": [
+        "/v1/apps/{}/issues/{}/fixes"
+      ],
+      "cli": [
+        "issues fix",
+        "issues fixes",
+        "issues fix-show",
+        "issues fix-open-pr"
       ]
     },
     {
@@ -4487,6 +4591,7 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_mfa_test.go::TestMFARecover_SendsBurnEmail",
       "core": true,
       "routes": [
+        "/v1/customer-outreach/stop",
         "/v1/webhooks/resend"
       ]
     },
@@ -4691,6 +4796,24 @@
         "bucket versioning",
         "bucket version-delete"
       ]
+    },
+    {
+      "id": "old-tab-protection",
+      "name": "Old tab protection",
+      "category": "delivery",
+      "description": "Browser tabs opened before a deploy keep loading their release's scripts, styles and images, and in Next.js its page data and server actions, for up to 7 days.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/old-browser-tabs",
+      "acceptance_test": "pkg/gateway/old_tabs_test.go::TestOldTabGetsItsFilesFromItsRelease",
+      "settings": [
+        "app.old_tab_protection"
+      ],
+      "parent": "progressive-rollouts"
     },
     {
       "id": "openapi-contract-preview",
@@ -6089,6 +6212,48 @@
       ]
     },
     {
+      "id": "release-notes",
+      "name": "Release notes",
+      "category": "delivery",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-notes",
+      "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
+      "routes": [
+        "/v1/deployments/{}/release-notes"
+      ],
+      "cli": [
+        "release notes"
+      ]
+    },
+    {
+      "id": "release-report",
+      "name": "Release report",
+      "category": "delivery",
+      "description": "See how often you release to production, how many releases were taken back and how fast.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-report",
+      "acceptance_test": "pkg/apid/apidserver/release_report_test.go::TestReleaseReportAPI",
+      "routes": [
+        "/v1/release-report"
+      ],
+      "cli": [
+        "release report"
+      ]
+    },
+    {
       "id": "release-review",
       "name": "Release review",
       "category": "delivery",
@@ -6600,6 +6765,20 @@
       ]
     },
     {
+      "id": "sandbox-handoff",
+      "name": "Sandbox handoff",
+      "category": "runtime",
+      "description": "Send a local Claude Code task, with its files, Git history and conversation, to a sandbox session and go on with it there. A client feature: the flag hides the command.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/sandbox-handoff",
+      "acceptance_test": "cmd/gregale/commands_sandbox_handoff_test.go::TestSandboxHandoffSendsTheTask",
+      "parent": "agents",
+      "cli": [
+        "sandbox-handoff"
+      ]
+    },
+    {
       "id": "sandbox-named-volumes",
       "name": "Named sandbox volumes",
       "category": "runtime",
@@ -6870,6 +7049,23 @@
       "routes": [
         "/dashboard/service-map",
         "/v1/service-map"
+      ]
+    },
+    {
+      "id": "service-marketplace",
+      "name": "Service marketplace",
+      "category": "billing",
+      "description": "Publishers list a route of their app as a service; organizations in other accounts enable it with a monthly limit and call it with their own key. Only successful calls are charged, in test money.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224104108-service-marketplace",
+      "acceptance_test": "pkg/state/market/store_test.go::TestParallelCallsCannotPassALimit",
+      "routes": [
+        "/v1/market",
+        "/v1/orgs/{}/market-subscriptions"
+      ],
+      "cli": [
+        "market"
       ]
     },
     {

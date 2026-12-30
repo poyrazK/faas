@@ -23,11 +23,11 @@ import (
 
 const testSchema = `{"type":"object","required":["url"],"properties":{"url":{"type":"string","maxLength":9}},"additionalProperties":false}`
 
-func (s fakeStore) AdmitCustomerRun(_ context.Context, _, tenant, agent, dedupe string, inputs json.RawMessage, _ api.Plan, check func(string) error) (agentstore.CustomerRun, bool, error) {
-	if err := check(testSchema); err != nil {
+func (s fakeStore) AdmitCustomerRun(_ context.Context, _, tenant string, in agentstore.NewCustomerRun, _ api.Plan) (agentstore.CustomerRun, bool, error) {
+	if err := in.CheckInputs(testSchema); err != nil {
 		return agentstore.CustomerRun{}, false, err
 	}
-	s.f.keyed = tenant + "/" + agent + "/" + dedupe + string(inputs)
+	s.f.keyed = tenant + "/" + in.Agent + "/" + in.DedupeKey + string(in.Inputs) + in.FilesID
 	return agentstore.CustomerRun{ID: "r", State: agentstore.StateQueued}, false, s.f.err
 }
 
@@ -151,6 +151,7 @@ func TestCustomerRefusals(t *testing.T) {
 		{agentstore.ErrPlanExcludesAgent, http.StatusForbidden, api.CodeAgentNotInPlan, true},
 		{agentstore.ErrCustomerStartsPaused, http.StatusConflict, api.CodeAgentStartsPaused, false},
 		{agentstore.ErrTenantSpendHeld, http.StatusPaymentRequired, api.CodeAgentSpendHeld, false},
+		{agentstore.ErrCustomerPaymentRequired, http.StatusPaymentRequired, api.CodeAgentPaymentRequired, false},
 		{agentstore.ErrCustomerStartOff, http.StatusNotFound, api.CodeAgentOfferNotFound, false},
 		{agentstore.ErrNotFound, http.StatusNotFound, api.CodeAgentOfferNotFound, false},
 		{agentstore.ErrDeliveryCheckoutMissing, http.StatusConflict, api.CodeAgentUnavailable, false},

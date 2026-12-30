@@ -52,11 +52,24 @@ type sandboxAdoptState struct {
 	Usage *fcvm.AgentRunUsage `json:"usage,omitempty"`
 }
 
+// volumeLoading reports whether a volume of the session still lacks data.
+func (st *sandboxAdoptState) volumeLoading(v *fcvm.SandboxVolumes) bool {
+	return st.Volume && v.Loading(st.Wake.AccountID, st.Wake.SandboxID) || v.AnyLoading(st.Wake.NamedVolumes)
+}
+
 // WithSandboxAdoption records adoptable sessions for the successor and
 // hands them over at stop (vmmd FAAS_VMMD_ADOPT_SANDBOX_SESSIONS). The fcvm
 // Manager must have the same switch.
 func (s *Server) WithSandboxAdoption(on bool) *Server {
 	s.sandboxAdopt = on
+	return s
+}
+
+// WithSandboxDeadGuestKill makes vmmd end the VM process of a session whose
+// guest stopped answering, so the session ends instead of staying ready
+// until its lifetime. Off, vmmd logs the dead guest and leaves the VM.
+func (s *Server) WithSandboxDeadGuestKill(on bool) *Server {
+	s.sandboxDeadGuestKill = on
 	return s
 }
 
@@ -161,6 +174,12 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 		act.handingOff = false
 		act.mu.Unlock()
 	}
+	// A volume still loading needs this process: its VM would wait on the
+	// successor, which ends it (ADR-20261227150000).
+	if st.volumeLoading(s.sandboxVolumes) {
+		unfence()
+		return false
+	}
 	if act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
 		unfence()
 		return false
@@ -188,6 +207,9 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 	}
 	act.handedOff.Store(true)
 	s.sandboxDetachMu.Unlock()
+	act.mu.Lock()
+	act.cutAwakeLocked() // The successor asks the guest again.
+	act.mu.Unlock()
 	act.detached.Store(true) // No longer evacuated or counted live.
 	close(act.handoff)
 	return true
@@ -226,6 +248,9 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		return err
 	}
 	wake := st.Wake
+	if st.volumeLoading(s.sandboxVolumes) {
+		return errors.New("a volume of its was still loading")
+	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID
 	act.owner = s.claimSandboxActivity(wake.Instance)
@@ -237,7 +262,7 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		}
 	}
 	// Live stats start again with the adopted VM (ADR-20261214155209 §2).
-	act.stats = s.startSandboxStats(wake, act)
+	act.stats = s.startSandboxStats(wake, act, false)
 	if runner, ok := s.vmm.(sandboxTaskRunner); ok {
 		act.runAction = func(ctx context.Context, ra *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, ra) }
 	}
@@ -249,6 +274,7 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		s.forgetSandboxActivity(wake.Instance, act.owner)
 		return errors.New("vmmd is stopping or the VM ended")
 	}
+	s.keepAwake(wake.Instance, act)
 	return nil
 }
 

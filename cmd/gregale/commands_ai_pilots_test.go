@@ -245,6 +245,15 @@ func TestAITaskCanariesCLI(t *testing.T) {
 		}
 		wantOutput(t, out, "5 eligible tasks, 0 calls still open", "candidate served by i2 gpt-4o-mini (position 1): 2 calls",
 			"ai task-canaries promote "+pilotCanary+" --app shop --revision 7")
+		if strings.Contains(out, "lost their gateway") {
+			t.Errorf("no task was lost: %s", out)
+		}
+		lost := strings.Replace(review, `"open_calls":0`, `"open_calls":0,"control_lost_tasks":1,"candidate_lost_tasks":2`, 1)
+		_, out, _ = runPilot(t, map[string]string{"GET " + base + "/" + pilotCanary: lost}, "task-canaries", "show", pilotCanary, "--app", "shop")
+		wantOutput(t, out, "1 control and 2 candidate tasks lost their gateway: left out of the comparison")
+		_, out, _ = runPilot(t, map[string]string{"GET " + base + "/" + pilotCanary: strings.Replace(lost, `"suggest_candidate","reasons":[]`, `"keep_control","reasons":["incomplete_spend"]`, 1)},
+			"task-canaries", "show", pilotCanary, "--app", "shop")
+		wantOutput(t, out, "tasks lost their gateway: their spend is unknown")
 	})
 	t.Run("promote sends the reviewed revision", func(t *testing.T) {
 		key := "POST " + base + "/" + pilotCanary + "/decision"

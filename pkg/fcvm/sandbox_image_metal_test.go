@@ -138,6 +138,16 @@ func TestMetalSandboxFromASellerImage(t *testing.T) {
 		}
 	})
 
+	t.Run("has /tmp on the image's disk", func(t *testing.T) {
+		out, code := rootExec(t, m, instance, sandboxID, "echo linked > /usr/local/f && ln /usr/local/f /tmp/f && cat /tmp/f && stat -c %a /tmp")
+		if code != 0 || out != "linked\n1777\n" {
+			t.Fatalf("hard link into /tmp = %q exit %d", out, code)
+		}
+		if out, code := userExec(t, m, instance, sandboxID, "echo mine > /tmp/mine && cat /tmp/mine"); code != 0 || out != "mine\n" {
+			t.Fatalf("/tmp as the session user = %q exit %d", out, code)
+		}
+	})
+
 	t.Run("root works inside the image", func(t *testing.T) {
 		if out, code := rootExec(t, m, instance, sandboxID, "id -u && touch /usr/local/root-was-here"); code != 0 || strings.TrimSpace(out) != "0" {
 			t.Fatalf("root = %q exit %d", out, code)

@@ -99,7 +99,7 @@ func (j *aiComparisonsJourney) createRoute(t *testing.T) {
 // compareArgs compares the route's second target against its first, judged
 // on the first integration, within a USD 0.50 test budget.
 func (j *aiComparisonsJourney) compareArgs(route, lossRate string, more ...string) []string {
-	args := []string{"ai", "routes", "compare", route, "--position", "2", "--judge", j.baseline + ":" + aiProbeModel,
+	args := []string{"ai", "routes", "compare", route, "--position", "2", "--judge", j.baseline + ":" + j.stack.model(),
 		"--budget", "0.50", "--max-loss-rate", lossRate}
 	for _, text := range aiComparisonFixtures {
 		args = append(args, "--fixture", text)

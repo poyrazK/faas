@@ -143,9 +143,9 @@ func copyLayerEntries(layer io.Reader, out io.Writer, keep func(*tar.Header) boo
 }
 
 // rewindLayers seeks filtered layer files back to their start.
-func rewindLayers(layers []io.Reader) error {
+func rewindLayers[L io.Reader](layers []L) error {
 	for i, layer := range layers {
-		seeker, ok := layer.(io.Seeker)
+		seeker, ok := any(layer).(io.Seeker)
 		if !ok {
 			return fmt.Errorf("layer %d cannot be re-read", i)
 		}

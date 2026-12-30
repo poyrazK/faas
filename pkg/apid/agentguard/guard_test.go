@@ -33,7 +33,7 @@ func TestResolve(t *testing.T) {
 	}{
 		{"pro defaults", api.PlanPro, state.AgentConnectionLimits{}, 15, 5, 120},
 		{"own values", api.PlanPro, state.AgentConnectionLimits{Sandboxes: intp(3), RunSandboxes: intp(2), WritesPerMinute: intp(30)}, 3, 2, 30},
-		{"held at ceilings", api.PlanHobby, state.AgentConnectionLimits{Sandboxes: intp(500), WritesPerMinute: intp(5000)}, 22, 2, 300},
+		{"held at ceilings", api.PlanHobby, state.AgentConnectionLimits{Sandboxes: intp(500), WritesPerMinute: intp(5000)}, 25, 2, 300},
 		{"run never above the connection", api.PlanPro, state.AgentConnectionLimits{Sandboxes: intp(1)}, 1, 1, 120},
 		{"zero sandboxes allowed", api.PlanPro, state.AgentConnectionLimits{Sandboxes: intp(0)}, 0, 0, 120},
 		// ADR-20261222150000: Free holds one session.
