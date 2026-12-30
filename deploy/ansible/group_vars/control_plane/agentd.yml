@@ -25,6 +25,12 @@ faas_agentd_run_results: true
 # agent_run_workspaces platform flag. Turning it off fails one turn of every
 # conversation that holds files; the next goes on from the transcript.
 faas_agentd_run_workspaces: true
+# ADR-20261224211500: agent versions with checkpoints can be taken back to a
+# model call, for accounts with the agent_run_checkpoints platform flag. Every
+# node runs rc.425. Turn it off for a release that adds a field to the guest's
+# request, until every node has its guest, and before a node goes back to a
+# release without #9532: an older guest refuses the request and the run fails.
+faas_agentd_run_checkpoints: true
 # ADR-20261027090010 amendment 2: a run that did not succeed keeps what it left
 # in output/. On since 2026-12-26 under the same condition as above, and off
 # again before a node goes back to a release without #9333.
