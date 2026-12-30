@@ -43,7 +43,9 @@ const (
 // volumeFileStore serves one volume.
 type volumeFileStore struct {
 	*fakeStore
-	vol     agentstore.SandboxNamedVolume
+	vol agentstore.SandboxNamedVolume
+	// mu guards uploads: handlers run at once in some tests.
+	mu      sync.Mutex
 	uploads map[string]agentstore.SandboxVolumeUpload
 	// begin and receive fail their call.
 	begin, receive error
@@ -99,6 +101,8 @@ func (s *volumeFileStore) BeginSandboxVolumeUpload(_ context.Context, _, _, path
 	if s.begin != nil {
 		return agentstore.SandboxVolumeUpload{}, s.begin
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	u := agentstore.SandboxVolumeUpload{ID: filesUpload, VolumeID: filesVolume, Path: path, Mode: mode, State: "receiving"}
 	s.uploads[u.ID] = u
 	return u, nil
@@ -108,6 +112,8 @@ func (s *volumeFileStore) ReceiveSandboxVolumeUpload(_ context.Context, _, _, id
 	if s.receive != nil && !s.late {
 		return agentstore.SandboxVolumeUpload{}, s.receive
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	u := s.uploads[id]
 	u.State, u.SizeBytes, u.SHA256 = "pending", size, sum
 	s.uploads[id] = u
@@ -115,15 +121,21 @@ func (s *volumeFileStore) ReceiveSandboxVolumeUpload(_ context.Context, _, _, id
 }
 
 func (s *volumeFileStore) AbandonSandboxVolumeUpload(_ context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.uploads[id].State != "pending", nil
 }
 
 func (s *volumeFileStore) DropSandboxVolumeUpload(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.uploads, id)
 	return nil
 }
 
 func (s *volumeFileStore) SandboxVolumeUpload(_ context.Context, _, _, id string) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	u, ok := s.uploads[id]
 	if !ok {
 		return u, agentstore.ErrVolumeUploadNotFound
