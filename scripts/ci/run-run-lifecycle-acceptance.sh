@@ -204,6 +204,7 @@ stage_source_base() {
   case "$sbin_stat" in
     *'Type: directory'*) init_path=/sbin/init ;;
     *'Fast link dest: "usr/sbin"'*|*'Fast link dest: "/usr/sbin"'*) init_path=/usr/sbin/init ;;
+    *'Fast link dest: "usr/bin"'*|*'Fast link dest: "/usr/bin"'*) init_path=/usr/bin/init ;;
     *) die "unsupported base /sbin layout: $1" ;;
   esac
   {
