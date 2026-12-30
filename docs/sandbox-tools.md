@@ -59,6 +59,17 @@ variables. **Every file on that disk ships with the tool, so delete keys and
 tokens from it first.** A session with environment variables or brokered
 credentials set cannot be published.
 
+**The check for credentials.** Publishing looks for well-known keys (AWS,
+Anthropic, GitHub, Google, OpenAI, live Stripe, Gregale deploy tokens) and
+private keys in `/workspace` and the home directories. If it finds one, the
+version fails with `secret_found` and the message names the file and line, never
+the value. Delete the key and publish again. If it is not a secret, such as a
+test fixture, add `gregale:allow-secret` to its line.
+
+The check does not know every kind of secret: passwords and other providers'
+keys pass. It also skips files of 1 MB or more, binary files and installed
+packages such as `node_modules`.
+
 ## Call it
 
 ```sh

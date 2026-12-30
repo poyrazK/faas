@@ -92,6 +92,9 @@ type Pattern struct {
 	Severity Severity
 	KeyHint  string
 	Regex    *regexp.Regexp
+	// Text: every match holds one of these. High patterns have it, for a fast
+	// first search (CredentialText).
+	Text []string
 }
 
 // defaultPatterns is the v1 provider table. Ordered roughly by blast radius:
@@ -103,10 +106,10 @@ var defaultPatterns = []Pattern{
 	// Gregale per-app deploy tokens. Keep this prefix registered in the
 	// scanner so a token copied into a repository is reported as a
 	// credential even when its entropy happens to be low in a fixture.
-	{Provider: "gregale_deploy_token", Severity: SeverityHigh, KeyHint: "deploy", Regex: regexp.MustCompile("fp" + "_deploy_" + `[0-9a-f]{48}`)},
+	{Provider: "gregale_deploy_token", Severity: SeverityHigh, Text: []string{"fp" + "_deploy_"}, KeyHint: "deploy", Regex: regexp.MustCompile("fp" + "_deploy_" + `[0-9a-f]{48}`)},
 	// Stripe live: sk_live_ followed by 24+ base62 chars. Real money at risk
 	// if leaked; SeverityHigh always.
-	{Provider: "stripe_live", Severity: SeverityHigh, KeyHint: "stripe", Regex: regexp.MustCompile(`sk_live_[A-Za-z0-9]{24,}`)},
+	{Provider: "stripe_live", Severity: SeverityHigh, Text: []string{"sk_live_"}, KeyHint: "stripe", Regex: regexp.MustCompile(`sk_live_[A-Za-z0-9]{24,}`)},
 	// Stripe test: sk_test_ — same shape, real risk only in test-mode
 	// dashboards. Medium because customers legitimately commit these to
 	// sandbox repos. A team that wants test-mode treated as High can add
@@ -115,27 +118,27 @@ var defaultPatterns = []Pattern{
 
 	// GitHub PATs: ghp_, ghu_, ghs_, ghr_, plus the fine-grained prefix.
 	// 30+ chars is the current minimum; older classic tokens were 40 hex.
-	{Provider: "github_pat", Severity: SeverityHigh, KeyHint: "github", Regex: regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{30,}`)},
+	{Provider: "github_pat", Severity: SeverityHigh, Text: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_"}, KeyHint: "github", Regex: regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{30,}`)},
 
 	// AWS access key ID: literal AKIA prefix + 16 uppercase alphanumerics.
 	// Note: secret access keys are 40-char base64 and are caught by the
 	// high-entropy fallback (they don't have a distinguishing prefix).
-	{Provider: "aws_access", Severity: SeverityHigh, KeyHint: "aws", Regex: regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
+	{Provider: "aws_access", Severity: SeverityHigh, Text: []string{"AKIA"}, KeyHint: "aws", Regex: regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
 
 	// OpenAI project keys: sk-…T3BlbkFJ… (T3BlbkFJ = base64("Open"); the
 	// classic shape; newer keys may diverge — high_entropy catches those).
-	{Provider: "openai", Severity: SeverityHigh, KeyHint: "openai", Regex: regexp.MustCompile(`sk-[A-Za-z0-9]{20,}T3BlbkFJ[A-Za-z0-9]{20,}`)},
+	{Provider: "openai", Severity: SeverityHigh, Text: []string{"T3BlbkFJ"}, KeyHint: "openai", Regex: regexp.MustCompile(`sk-[A-Za-z0-9]{20,}T3BlbkFJ[A-Za-z0-9]{20,}`)},
 
 	// Anthropic: sk-ant- prefix + 32+ chars. Recent format; older keys
 	// (sk-ant-…-XXXXX) also match.
-	{Provider: "anthropic", Severity: SeverityHigh, KeyHint: "anthropic", Regex: regexp.MustCompile(`sk-ant-[A-Za-z0-9-]{32,}`)},
+	{Provider: "anthropic", Severity: SeverityHigh, Text: []string{"sk-ant-"}, KeyHint: "anthropic", Regex: regexp.MustCompile(`sk-ant-[A-Za-z0-9-]{32,}`)},
 
 	// Google API key: AIza prefix + 35 chars.
-	{Provider: "google_api", Severity: SeverityHigh, KeyHint: "google", Regex: regexp.MustCompile(`AIza[0-9A-Za-z-_]{35}`)},
+	{Provider: "google_api", Severity: SeverityHigh, Text: []string{"AIza"}, KeyHint: "google", Regex: regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`)},
 
 	// PEM private key block — the armour line itself is the signal. Empty
 	// KeyHint because the secret IS the value, not the variable name.
-	{Provider: "private_key_block", Severity: SeverityHigh, KeyHint: "", Regex: regexp.MustCompile(`-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----`)},
+	{Provider: "private_key_block", Severity: SeverityHigh, Text: []string{"PRIVATE KEY-----"}, KeyHint: "", Regex: regexp.MustCompile(`-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----`)},
 }
 
 // entropyFloor is the Shannon-entropy threshold (in bits/char) above which an
