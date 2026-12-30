@@ -42,6 +42,13 @@ type fakeSandboxRunner struct {
 	volumeDeletes []string
 	volumeWrite   sched.SandboxVolumeWrite
 	volumeAnswer  *vmmdpb.WriteSandboxVolumeFilesResponse
+	captureCopy   sched.SandboxCaptureCopy
+}
+
+// CopySandboxCapture answers one node of each outcome.
+func (f *fakeSandboxRunner) CopySandboxCapture(_ context.Context, c sched.SandboxCaptureCopy) (sched.SandboxCaptureCopied, error) {
+	f.captureCopy = c
+	return sched.SandboxCaptureCopied{Copied: 1, Held: 2, Failed: 3}, f.err
 }
 
 // WriteSandboxVolumeFiles answers volumeAnswer from agents-1.
@@ -51,6 +58,11 @@ func (f *fakeSandboxRunner) WriteSandboxVolumeFiles(_ context.Context, w sched.S
 		return "", nil, f.err
 	}
 	return "agents-1", f.volumeAnswer, nil
+}
+
+// PlaceSandboxVolumeWrite picks the preferred node, then agents-1.
+func (f *fakeSandboxRunner) PlaceSandboxVolumeWrite(_ context.Context, preferred string) ([]string, error) {
+	return []string{preferred, "agents-1"}, f.err
 }
 
 func (f *fakeSandboxRunner) DeleteSandboxVolume(_ context.Context, nodeID, accountID, sandboxID string) (bool, error) {

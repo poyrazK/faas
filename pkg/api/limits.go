@@ -1033,6 +1033,14 @@ const (
 	// Longer than the request may run, so nothing can still be executing it.
 	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
 
+	// PromotionReviewTTLDefault, Min and Max bound how long a person can
+	// open and approve the review link of a protected promotion (ADR-1242
+	// amendment 3). The default suits an agent's conversation; a CI job asks
+	// for longer.
+	PromotionReviewTTLDefault = 5 * time.Minute
+	PromotionReviewTTLMin     = time.Minute
+	PromotionReviewTTLMax     = 24 * time.Hour
+
 	// ProjectEnvironmentsMax bounds the named environments of one project,
 	// environment branches included.
 	ProjectEnvironmentsMax = 50
@@ -14571,6 +14579,14 @@ var (
 	// node caches likely still hold the capture (ADR-20261218142233 §8).
 	SandboxCheckpointWarmNodesMax  = 3
 	SandboxCheckpointWarmWindowSec = 3600
+	// A new sandbox tool version's ready checkpoint is copied to at most
+	// SandboxCaptureCopyNodesMax other agent nodes once the shared store
+	// holds it, so a first burst of calls finds it on each. A node takes
+	// SandboxCaptureCopiesMax copies at a time, and one gets
+	// SandboxCaptureCopySec (ADR-20261218142233 §8).
+	SandboxCaptureCopyNodesMax = 3
+	SandboxCaptureCopiesMax    = 2
+	SandboxCaptureCopySec      = 300
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
@@ -14580,7 +14596,9 @@ var (
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
 	// A volume's files without a session (ADR-20261228053000). A listing
-	// returns SandboxVolumeListMax entries at most, a download
+	// returns SandboxVolumeListMax entries at most, a comparison of two
+	// versions SandboxVolumeDiffChangesMax changes among
+	// SandboxVolumeDiffEntriesMax entries in SandboxVolumeDiffSec, a download
 	// SandboxVolumeDownloadMaxBytes and an upload SandboxVolumeUploadMaxBytes;
 	// larger files go through a session that attaches the volume.
 	// SandboxVolumeReadsMax bounds the reads of chunks one apid makes at
@@ -14592,17 +14610,20 @@ var (
 	// uploads an apid receives at once: each is a file on its disk.
 	SandboxVolumeListMax          = 1000
 	SandboxVolumeDownloadMaxBytes = 1 << 30
-	SandboxVolumeUploadMaxBytes   = 16 << 20
+	SandboxVolumeUploadMaxBytes   = 64 << 20
+	SandboxVolumeDiffChangesMax   = 1000
+	SandboxVolumeDiffEntriesMax   = 100_000
+	SandboxVolumeDiffSec          = 20
 	SandboxVolumeReadsMax         = 8
 	SandboxVolumeReadsPerAccount  = 2
 	SandboxVolumeOpensMax         = 64
 	SandboxVolumeOpensPerAccount  = 4
 	SandboxVolumeReadCacheChunks  = 16
 
-	SandboxVolumeReceivesMax        = 64
+	SandboxVolumeReceivesMax        = 32
 	SandboxVolumeReceivesPerAccount = 4
-	// SandboxVolumeUploadsPendingMax bounds a volume's uploads waiting to be
-	// written. One version takes SandboxVolumeUploadBatchFiles of them, up to
+	// SandboxVolumeUploadsPendingMax bounds a volume's uploads, deletes, moves
+	// and new directories waiting to be written. One version takes SandboxVolumeUploadBatchFiles of them, up to
 	// SandboxVolumeUploadBatchBytes, from a node that has
 	// SandboxVolumeUploadLeaseSec to write them. After
 	// SandboxVolumeUploadBatchTries tries together each is tried alone, so a
@@ -26228,6 +26249,10 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 // Service marketplace (ADR-20261224104108). Amounts are USD millicents:
 // 100,000 is $1.00.
 const (
+	// MarketAITagKey is the AI gateway usage tag (X-Gregale-AI-Tags) with
+	// which a service's app names the service a model call was for, such as
+	// market-service=doc-summary. The profit view then counts it exactly.
+	MarketAITagKey = "market-service"
 	// MarketMaxCallMillicents bounds what one call can cost ($100).
 	MarketMaxCallMillicents = 10_000_000
 	// MarketMaxUnitsPerCall bounds a per-unit listing's max_units_per_call.

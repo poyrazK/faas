@@ -10006,9 +10006,9 @@ WITH next AS (
      FROM sandbox_volume_uploads o WHERE o.volume_id=$4::text::uuid AND o.state='pending' ORDER BY o.seq LIMIT 1)
 )
 UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => $1::double precision), retry_at=NULL,
-  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, $2::text::uuid), updated_at=now()
+  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, $2::text::uuid), writer_node_ids='{}', updated_at=now()
  FROM next WHERE u.id=next.id AND next.bytes <= $3::bigint
-RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq
+RETURNING u.id::text AS id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq
 `
 
 type ClaimSandboxVolumeUploadsParams struct {
@@ -10022,7 +10022,10 @@ type ClaimSandboxVolumeUploadsParams struct {
 
 type ClaimSandboxVolumeUploadsRow struct {
 	ID        string
+	Operation string
 	Path      string
+	ToPath    string
+	Recursive bool
 	Mode      int32
 	SizeBytes int64
 	Sha256    string
@@ -10050,7 +10053,10 @@ func (q *Queries) ClaimSandboxVolumeUploads(ctx context.Context, db DBTX, arg Cl
 		var i ClaimSandboxVolumeUploadsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Operation,
 			&i.Path,
+			&i.ToPath,
+			&i.Recursive,
 			&i.Mode,
 			&i.SizeBytes,
 			&i.Sha256,
@@ -20445,7 +20451,7 @@ func (q *Queries) GetSandboxToolStatement(ctx context.Context, db DBTX, arg GetS
 }
 
 const getSandboxVolumeUpload = `-- name: GetSandboxVolumeUpload :one
-SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.path, u.mode, u.size_bytes, u.sha256, u.state,
+SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.state,
   coalesce(u.version_id::text, '')::text AS version_id, u.error, u.created_at, u.updated_at
  FROM sandbox_volume_uploads u
  WHERE u.id=$1::text::uuid AND u.volume_id=$2::text::uuid AND u.account_id=$3::text::uuid
@@ -20460,7 +20466,10 @@ type GetSandboxVolumeUploadParams struct {
 type GetSandboxVolumeUploadRow struct {
 	ID        string
 	VolumeID  string
+	Operation string
 	Path      string
+	ToPath    string
+	Recursive bool
 	Mode      int32
 	SizeBytes int64
 	Sha256    string
@@ -20477,7 +20486,10 @@ func (q *Queries) GetSandboxVolumeUpload(ctx context.Context, db DBTX, arg GetSa
 	err := row.Scan(
 		&i.ID,
 		&i.VolumeID,
+		&i.Operation,
 		&i.Path,
+		&i.ToPath,
+		&i.Recursive,
 		&i.Mode,
 		&i.SizeBytes,
 		&i.Sha256,
@@ -25747,6 +25759,40 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 		arg.TimeoutSec,
 		arg.Progress,
 		arg.PriceMillicents,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxVolumeEdit = `-- name: InsertSandboxVolumeEdit :one
+INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode, operation, to_path, recursive, state, sha256)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::integer,
+  $5::text, $6::text, $7::boolean, 'pending', encode(sha256(''::bytea), 'hex'))
+RETURNING id::text AS id
+`
+
+type InsertSandboxVolumeEditParams struct {
+	AccountID string
+	VolumeID  string
+	Path      string
+	Mode      int32
+	Operation string
+	ToPath    string
+	Recursive bool
+}
+
+// A change without bytes, agentd's at once. sha256 is that of no bytes: a
+// pending row names one.
+func (q *Queries) InsertSandboxVolumeEdit(ctx context.Context, db DBTX, arg InsertSandboxVolumeEditParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxVolumeEdit,
+		arg.AccountID,
+		arg.VolumeID,
+		arg.Path,
+		arg.Mode,
+		arg.Operation,
+		arg.ToPath,
+		arg.Recursive,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -33466,7 +33512,7 @@ WITH RECURSIVE picked AS (
   SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
-SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
+SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.node_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
@@ -33477,6 +33523,7 @@ type ListUnuploadedSandboxForkCapturesRow struct {
 	ID                string
 	SessionID         string
 	AccountID         string
+	NodeID            string
 	StorageKey        string
 	VmstateStorageKey string
 	HasBacking        bool
@@ -33504,6 +33551,7 @@ func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX
 			&i.ID,
 			&i.SessionID,
 			&i.AccountID,
+			&i.NodeID,
 			&i.StorageKey,
 			&i.VmstateStorageKey,
 			&i.HasBacking,
@@ -36879,6 +36927,28 @@ UPDATE sandbox_sessions sb SET pinned_registry_rootfs_key=j.image_storage_key
 // can pause. A job's own unversioned layer can be overwritten: not pinned.
 func (q *Queries) PinPersistentSandboxImages(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, pinPersistentSandboxImages)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const placeSandboxVolumeUploads = `-- name: PlaceSandboxVolumeUploads :execrows
+UPDATE sandbox_volume_uploads u SET writer_node_ids=$1::text[], updated_at=now()
+ WHERE u.id=ANY($2::text[]::uuid[]) AND u.state='pending' AND u.claimed_until > now()
+   AND u.tried_version_ids[cardinality(u.tried_version_ids)]=$3::text::uuid
+`
+
+type PlaceSandboxVolumeUploadsParams struct {
+	NodeIds   []string
+	Ids       []string
+	VersionID string
+}
+
+// The nodes that may write the claim (ADR-20261117190000 amendment 3), while
+// it is still version_id's.
+func (q *Queries) PlaceSandboxVolumeUploads(ctx context.Context, db DBTX, arg PlaceSandboxVolumeUploadsParams) (int64, error) {
+	result, err := db.Exec(ctx, placeSandboxVolumeUploads, arg.NodeIds, arg.Ids, arg.VersionID)
 	if err != nil {
 		return 0, err
 	}
@@ -44950,6 +45020,36 @@ func (q *Queries) SandboxToolCallTotals(ctx context.Context, db DBTX, arg Sandbo
 		&i.Active,
 		&i.ChargedMillicents,
 		&i.AverageMs,
+	)
+	return i, err
+}
+
+const sandboxToolCaptureShape = `-- name: SandboxToolCaptureShape :one
+SELECT k.ram_mb, coalesce(k.vcpu, 0)::integer AS vcpu, k.preset, coalesce(k.image_ref, '')::text AS image_ref
+  FROM sandbox_checkpoints k JOIN sandbox_tool_versions v ON v.id = k.tool_version_id
+ WHERE k.capture_id = $1::text::uuid AND k.deleted_at IS NULL
+   AND v.deleted_at IS NULL AND v.state <> 'failed' AND v.progress->>'ready_checkpoint_id' = k.id::text
+ LIMIT 1
+`
+
+type SandboxToolCaptureShapeRow struct {
+	RamMb    int32
+	Vcpu     int32
+	Preset   string
+	ImageRef string
+}
+
+// The shape a tool version's calls start with, when a capture is a live
+// version's ready checkpoint; no row for any other capture
+// (ADR-20261218142233 §8).
+func (q *Queries) SandboxToolCaptureShape(ctx context.Context, db DBTX, captureID string) (SandboxToolCaptureShapeRow, error) {
+	row := db.QueryRow(ctx, sandboxToolCaptureShape, captureID)
+	var i SandboxToolCaptureShapeRow
+	err := row.Scan(
+		&i.RamMb,
+		&i.Vcpu,
+		&i.Preset,
+		&i.ImageRef,
 	)
 	return i, err
 }

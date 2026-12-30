@@ -24340,6 +24340,10 @@ type SandboxVolumeUpload struct {
 	Error           string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Operation       string
+	ToPath          string
+	Recursive       bool
+	WriterNodeIds   []string
 }
 
 // ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.

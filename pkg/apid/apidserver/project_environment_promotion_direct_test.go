@@ -69,6 +69,8 @@ func newDirectPromotion(t *testing.T) *directPromotion {
 			gone, cancel := context.WithCancel(req.Context())
 			cancel()
 			srv.PromoteProjectEnvironment(rec, req.WithContext(gone), acct)
+		case "resume":
+			srv.ResumeProjectEnvironmentPromotion(rec, req, acct)
 		case "rollback":
 			srv.RollbackProjectEnvironmentPromotion(rec, req, acct)
 		}
@@ -152,6 +154,59 @@ func TestDirectPromotionResumesAfterTheFirstService(t *testing.T) {
 	}
 }
 
+func (f *directPromotion) resume(id string) *httptest.ResponseRecorder {
+	return f.call("resume", http.MethodPost, "/v1/projects/shop/environments/qa/promotions/"+id+"/resume", id, "again", nil)
+}
+
+func TestInterruptedPromotionResumesFromItsRecord(t *testing.T) {
+	f := newDirectPromotion(t)
+	id, candidate := f.interrupt(f.preview(), "lost", time.Hour)
+	if next := f.preview(); !strings.Contains(strings.Join(next.BlockingReasons, " "), "environment resume shop "+id+" --to qa") {
+		t.Fatalf("a new promotion does not name the resume command: %+v", next.BlockingReasons)
+	}
+	for range 2 { // the second answers from the finished record
+		rec := f.resume(id)
+		var out api.ProjectEnvironmentPromotionResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || out.Status != "succeeded" || out.PromotionID != id {
+			t.Fatalf("resume answered %d %s", rec.Code, rec.Body)
+		}
+	}
+	if got := f.serving(f.apps[0]); got.ID != candidate.ID {
+		t.Fatalf("resume deployed the first service again: %+v", got)
+	}
+	if got := f.serving(f.apps[1]); got.SourceSHA256 != f.source[1].SourceSHA256 {
+		t.Fatalf("resume left the second service on %s", got.SourceSHA256)
+	}
+	if rec := f.resume("ffffffffffffffffffffffffffffffff"); rec.Code != http.StatusNotFound {
+		t.Fatalf("resume of an unknown promotion answered %d", rec.Code)
+	}
+}
+
+func TestResumeRefusesAChangedOrBusyPromotion(t *testing.T) {
+	for _, tt := range []struct {
+		name, want string
+		age        time.Duration
+		change     func(*directPromotion)
+	}{
+		{"still running", "still running", 0, func(*directPromotion) {}},
+		{"new source release", "stale", time.Hour, func(f *directPromotion) { f.live(f.apps[1], "staging", "newer", "") }},
+		{"new target release", "stale", time.Hour, func(f *directPromotion) { f.live(f.apps[1], "qa", "hotfix", "") }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDirectPromotion(t)
+			id, _ := f.interrupt(f.preview(), "lost", tt.age)
+			tt.change(f)
+			before := f.serving(f.apps[1])
+			if rec := f.resume(id); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), tt.want) {
+				t.Fatalf("resume answered %d %s", rec.Code, rec.Body)
+			}
+			if got := f.serving(f.apps[1]); got.ID != before.ID {
+				t.Fatalf("a refused resume changed the target: %+v", got)
+			}
+		})
+	}
+}
+
 func TestInterruptedPromotionRollsBackAndCannotResume(t *testing.T) {
 	f := newDirectPromotion(t)
 	preview := f.preview()
@@ -167,6 +222,9 @@ func TestInterruptedPromotionRollsBackAndCannotResume(t *testing.T) {
 		if got := f.serving(app); got.SourceSHA256 != f.target[i].SourceSHA256 {
 			t.Fatalf("%s serves %s after the rollback", app.Slug, got.SourceSHA256)
 		}
+	}
+	if rec := f.resume(id); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rolled back") {
+		t.Fatalf("resume from the record after rollback answered %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.promote(preview, "stuck", false); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rolled back") {
 		t.Fatalf("resume after rollback answered %d %s", rec.Code, rec.Body)

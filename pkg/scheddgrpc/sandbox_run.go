@@ -26,6 +26,11 @@ type SandboxRunner interface {
 	// WriteSandboxVolumeFiles has a node write uploaded files into a new
 	// version of a named volume (ADR-20261228053000 §3).
 	WriteSandboxVolumeFiles(ctx context.Context, w sched.SandboxVolumeWrite) (nodeID string, resp *vmmdpb.WriteSandboxVolumeFilesResponse, err error)
+	// PlaceSandboxVolumeWrite picks the nodes such a write may ask.
+	PlaceSandboxVolumeWrite(ctx context.Context, preferred string) (nodeIDs []string, err error)
+	// CopySandboxCapture has the other agent nodes fetch a session capture
+	// (ADR-20261218142233 §8).
+	CopySandboxCapture(ctx context.Context, c sched.SandboxCaptureCopy) (sched.SandboxCaptureCopied, error)
 }
 
 // WithSandboxRunner serves RunSandbox (ADR-20261027090013 §4). Without it,
@@ -374,6 +379,21 @@ func (s *Server) DeleteSandboxVolume(ctx context.Context, req *scheddpb.DeleteSa
 	return &scheddpb.DeleteSandboxVolumeResponse{Deleted: deleted}, nil
 }
 
+// PlaceSandboxVolumeWrite picks the nodes a volume write may ask, for agentd.
+func (s *Server) PlaceSandboxVolumeWrite(ctx context.Context, req *scheddpb.PlaceSandboxVolumeWriteRequest) (*scheddpb.PlaceSandboxVolumeWriteResponse, error) {
+	if s.sandboxRuns == nil {
+		return nil, status.Error(codes.Unimplemented, "schedd sandbox sessions are not enabled")
+	}
+	nodes, err := s.sandboxRuns.PlaceSandboxVolumeWrite(ctx, req.GetPreferredNodeId())
+	if errors.Is(err, sched.ErrNoVolumeWriteNode) {
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	if err != nil {
+		return nil, agentRunStatus(err)
+	}
+	return &scheddpb.PlaceSandboxVolumeWriteResponse{NodeIds: nodes}, nil
+}
+
 // WriteSandboxVolumeFiles has a node store a version of a named volume with
 // uploaded files written into it, for agentd.
 func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *scheddpb.WriteSandboxVolumeFilesRequest) (*scheddpb.WriteSandboxVolumeFilesResponse, error) {
@@ -387,9 +407,9 @@ func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *scheddpb.Writ
 		VersionId: req.GetVersionId(), SizeGb: req.GetSizeGb()}
 	for _, f := range req.GetFiles() {
 		w.Files = append(w.Files, &vmmdpb.SandboxVolumeFile{UploadId: f.GetUploadId(), Path: f.GetPath(), Mode: f.GetMode(),
-			SizeBytes: f.GetSizeBytes(), Sha256: f.GetSha256()})
+			SizeBytes: f.GetSizeBytes(), Sha256: f.GetSha256(), Operation: f.GetOperation(), ToPath: f.GetToPath(), Recursive: f.GetRecursive()})
 	}
-	node, resp, err := s.sandboxRuns.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: req.GetPreferredNodeId(), Request: w})
+	node, resp, err := s.sandboxRuns.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: req.GetPreferredNodeId(), NodeIDs: req.GetNodeIds(), Request: w})
 	if errors.Is(err, sched.ErrNoVolumeWriteNode) {
 		return nil, status.Error(codes.Unavailable, err.Error())
 	}

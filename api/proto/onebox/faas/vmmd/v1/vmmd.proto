@@ -170,6 +170,10 @@ service Vmmd {
   // stored version and stores the result as a new one (ADR-20261228053000
   // §3). It works on a copy of its own: no session's volume changes.
   rpc WriteSandboxVolumeFiles(WriteSandboxVolumeFilesRequest) returns (WriteSandboxVolumeFilesResponse);
+  // CopySandboxCapture fetches a session capture from the shared store into
+  // this node's cache, starting no VM, so a later start from it reads local
+  // files (ADR-20261218142233 §8). It waits while the node copies others.
+  rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
 
   // PersistSandboxWorkspace archives a session's workspace to the artifact
   // store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
@@ -4400,6 +4404,19 @@ message DeleteSandboxVolumeResponse {
   bool deleted = 1;
 }
 
+message CopySandboxCaptureRequest {
+  string account_id = 1;
+  // storage_key is the capture's memory key, in the account's session
+  // snapshot namespace; its other objects' keys follow from it.
+  string storage_key = 2;
+}
+
+message CopySandboxCaptureResponse {
+  // fetched is how many of the capture's objects the node had to fetch; 0
+  // when it held them all.
+  int32 fetched = 1;
+}
+
 message WriteSandboxVolumeFilesRequest {
   string account_id = 1;
   string volume_id = 2;
@@ -4413,13 +4430,20 @@ message WriteSandboxVolumeFilesRequest {
 }
 
 // SandboxVolumeFile is an uploaded file, whose bytes the shared store holds
-// under its upload ID.
+// under its upload ID, or another change to the volume's files.
 message SandboxVolumeFile {
   string upload_id = 1;
   string path = 2;
   uint32 mode = 3;
   int64 size_bytes = 4;
   string sha256 = 5;
+  // operation is upload (also when empty), delete, move or mkdir. Only an
+  // upload has bytes.
+  string operation = 6;
+  // to_path is where a move takes path.
+  string to_path = 7;
+  // recursive lets a delete take a directory with what is in it.
+  bool recursive = 8;
 }
 
 message WriteSandboxVolumeFilesResponse {

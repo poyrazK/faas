@@ -651,6 +651,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-volumes/{id}/files":               true,
 	"PUT /v1/sandbox-volumes/{id}/files":               true,
 	"GET /v1/sandbox-volumes/{id}/uploads/{upload_id}": true,
+	"DELETE /v1/sandbox-volumes/{id}/files":            true,
+	"POST /v1/sandbox-volumes/{id}/files:move":         true,
+	"POST /v1/sandbox-volumes/{id}/files:mkdir":        true,
+	"GET /v1/sandbox-volumes/{id}/files:diff":          true,
 	"GET /v1/sandbox-storage":                          true,
 	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
 	"POST /v1/sandbox-tools":                            true,
@@ -819,6 +823,7 @@ var routeExclude = map[string]bool{
 	"PUT /v1/market/listings/{name}":                                      true, // ADR-20261224104108, internal capability service-marketplace
 	"DELETE /v1/market/listings/{name}":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/earnings":                                             true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/profit":                                               true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/market/calls/{id}/refund":                                   true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services/{publisher}/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services":                                             true, // ADR-20261224104108, internal capability service-marketplace

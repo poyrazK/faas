@@ -110,7 +110,7 @@ func cmdProjectPromotionInteractive(project string, timeoutSeconds int) int {
 	}
 	// Submit the exact reviewed preview token; do not fetch a replacement
 	// preview after confirmation. The server rejects stale preview state.
-	return executeProjectPromotion(ctx, client, project, preview, "", true, true, len(preview.SkippedReleaseCommands) > 0, timeoutSeconds)
+	return executeProjectPromotion(ctx, client, project, preview, "", true, true, len(preview.SkippedReleaseCommands) > 0, timeoutSeconds, promotionReviewWaitDefault)
 }
 
 func promotionEnvironmentLabel(environment api.ProjectEnvironmentResponse) string {
