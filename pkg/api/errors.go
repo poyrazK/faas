@@ -1211,6 +1211,8 @@ const (
 	// CodeVisualCheckNotReady means the check still runs, so it cannot be
 	// accepted yet.
 	CodeVisualCheckNotReady = "visual_check_not_ready"
+	// CodePlanVisualChecksNotAllowed means the plan has no sandbox browsers.
+	CodePlanVisualChecksNotAllowed = "plan_visual_checks_not_allowed"
 	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
 	// with no earlier release, or whose commits could not be read.
 	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"

@@ -26262,7 +26262,7 @@ const (
 	VisualCheckPictureDays = 30
 
 	VisualCheckIntervalSecs  = 10
-	VisualCheckLookbackHours = 24
+	VisualCheckLookbackHours = 24 * 30
 	VisualCheckBatch         = 4
 	// VisualCheckTimeoutSecs bounds one check, its browser session included.
 	// The lease is longer, so no check still runs when another starts.
@@ -26271,7 +26271,7 @@ const (
 	VisualCheckAttemptsMax = 4
 	// VisualCheckPixelsMax is the largest full-page picture: the widest page
 	// by SandboxScreenshotFullPageMaxPx.
-	VisualCheckPixelsMax = VisualCheckWidthMax * SandboxScreenshotFullPageMaxPx
+	VisualCheckPixelsMax = VisualCheckWidthMax * 16_384
 )
 
 // VisualChecksEnabled are the plans that may turn visual checks on: a check

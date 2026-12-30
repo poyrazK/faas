@@ -204,3 +204,11 @@ func (c *Client) GetVisualCheckPicture(ctx context.Context, deploymentID string,
 	var out []byte
 	return out, c.doBytes(ctx, http.MethodGet, visualCheckPath(deploymentID)+"/pages/"+strconv.Itoa(page)+"/"+url.PathEscape(picture), nil, &out)
 }
+
+// ErrPlanVisualChecksNotAllowed refuses the check on a plan without sandbox
+// browsers.
+func ErrPlanVisualChecksNotAllowed(p Plan) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanVisualChecksNotAllowed, "Visual checks unavailable on this plan",
+		fmt.Sprintf("the %s plan does not include sandbox browsers, which visual checks use; upgrade to Hobby or above.", p)).
+		WithLimit(0, 1).WithDocs(docsBase + "/plans")
+}

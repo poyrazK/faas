@@ -410,7 +410,9 @@ func (m *MemStore) ReleaseVisualChecksWithOldPictures(_ context.Context, before 
 			out = append(out, c.copied())
 		}
 	}
-	slices.SortFunc(out, func(a, b ReleaseVisualCheck) int { return cmp.Or(a.FinishedAt.Compare(*b.FinishedAt), cmp.Compare(a.DeploymentID, b.DeploymentID)) })
+	slices.SortFunc(out, func(a, b ReleaseVisualCheck) int {
+		return cmp.Or(a.FinishedAt.Compare(*b.FinishedAt), cmp.Compare(a.DeploymentID, b.DeploymentID))
+	})
 	return out[:min(len(out), limit)], nil
 }
 
