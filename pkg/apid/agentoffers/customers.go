@@ -431,8 +431,8 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 		item := api.CustomerAgentRunEvent{Seq: e.Seq, Type: e.Type, At: e.At}
 		switch e.Type {
 		case api.AgentRunEventState:
-			// running follows starting, which already reads as running.
-			if data.State == agentstore.StateRunning || data.State == agentstore.StateDelivering {
+			// These follow starting, which already reads as running.
+			if data.State == agentstore.StateRunning || data.State == agentstore.StateVerifying || data.State == agentstore.StateDelivering {
 				continue
 			}
 			item.State = agentstore.CustomerRunState(data.State, data.OutcomeCode)

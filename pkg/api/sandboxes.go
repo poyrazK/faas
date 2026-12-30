@@ -772,6 +772,13 @@ type SandboxNetwork struct {
 	// policy, never widening it.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// Enforcement is SandboxEnforcementReport for a session whose own Allow
+	// and Deny are only reported (ADR-20261228185458 §6): the account's policy
+	// alone is enforced, and the traffic log marks what the rules would have
+	// refused. Empty enforces them. In an answer Allow and Deny are the
+	// enforced policy, and Reported the rules only reported.
+	Enforcement string               `json:"enforcement,omitempty"`
+	Reported    *SandboxEgressPolicy `json:"reported,omitempty"`
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
@@ -781,6 +788,12 @@ type SandboxNetwork struct {
 	// only on the nodes holding that address. Empty leaves from any node.
 	StaticEgress string `json:"static_egress,omitempty"`
 }
+
+// How a session's own egress rules apply (ADR-20261228185458 §6).
+const (
+	SandboxEnforcementEnforce = "enforce"
+	SandboxEnforcementReport  = "report"
+)
 
 // The static egress a session may ask for (ADR-20261220090000 §1).
 const (
@@ -983,8 +996,10 @@ type SandboxEgress struct {
 	AppliedRevision int64 `json:"applied_revision"`
 	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
 	// when it is not running or its node gives it IPv4 only.
-	IPv6    bool                  `json:"ipv6"`
-	Domains []SandboxEgressDomain `json:"domains"`
+	IPv6 bool `json:"ipv6"`
+	// Reported are the rules the session only reports.
+	Reported *SandboxEgressPolicy  `json:"reported,omitempty"`
+	Domains  []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names

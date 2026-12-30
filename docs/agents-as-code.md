@@ -348,6 +348,51 @@ The agent gets this JSON Schema as `/input/result_schema.json`. If its
 fix it, in the time and budget the run has left. A result that still does not
 match fails the run with `result_schema_mismatch`.
 
+## Check that the work was done
+
+A run normally succeeds when the agent finishes. With `outcome_checks`, it
+succeeds only when what it should have done is there. Outcome checks must be
+enabled for your account.
+
+```yaml
+    outcome_checks:
+      - name: invoices-written
+        sql:
+          database: main                # a managed Postgres database bound to the app
+          query: SELECT 1 FROM invoices WHERE created_at >= $1 LIMIT 1
+          params: ["{{run.started_at}}"]
+          expect: { rows: 1 }           # or value: "42", or null: true
+        within: 2m                      # how long the row may take; 1m by default
+```
+
+When the agent has finished, the run is `verifying`: Gregale runs the query
+until it holds or `within` ends. Only then does it send the `deliver` entries.
+
+- If a check does not hold, the run fails with `outcome_check_failed` and nothing
+  is delivered. The agent is not started again. In a [gradual
+  rollout](#roll-out-a-new-version-gradually) it counts as a failed run.
+- If Gregale cannot reach the database, it tries for 15 more minutes. The run
+  then fails with `outcome_check_unavailable`.
+- With `advisory: true` a check is reported but changes nothing. Start with that
+  to try a new check.
+- The query is read-only and may take 5 seconds. Put values of the run in
+  `params`, never in the query: `{{run.id}}`, `{{run.started_at}}`,
+  `{{inputs.KEY}}` and `{{result.KEY}}`.
+- Use `run.started_at` or `run.id`, or yesterday's row passes the check. The agent
+  can read its ID from `GREGALE_RUN_ID`. `gregale agent validate` warns about
+  checks that use neither.
+
+With `fanout`, only the winning candidate is checked, and `run.id` and
+`run.started_at` are its own. If a check does not hold, no other candidate takes
+its place. Use `run.id` in the query, not only `run.started_at`: candidates can
+run at the same time, so a losing one's row could pass the check or break
+`rows: 1`.
+
+`agent dev`, tests, conversations, requests in pull request comments and versions
+that are not live in production skip the checks. The run then shows `skipped`.
+
+An app with `agents_only` has no database, so it cannot use these checks.
+
 ## Send the result to GitHub
 
 | `deliver` type | `result.json` | What you get |
@@ -406,10 +451,11 @@ the run then does as untrusted: see `sensitive` tools in
 
 ## Time and spend limits
 
-Every run can read its limits from the environment:
+Every run can read its ID and its limits from the environment:
 
 | Variable | Value |
 |---|---|
+| `GREGALE_RUN_ID` | The run's ID |
 | `GREGALE_RUN_TIMEOUT_SEC` | How long the run may take |
 | `GREGALE_RUN_DEADLINE` | When it is stopped, in Unix seconds |
 | `GREGALE_RUN_BUDGET_USD` | What its model calls may cost, when it can call a model |
@@ -477,6 +523,7 @@ A release runs the test cases of each agent it changes, once per version.
 | Agents in one `gregale.yaml` | 5 | 20 | 50 |
 | Images kept per account | 10 | 50 | 200 |
 | Files kept for `agent dev` | 1 GiB | 5 GiB | 10 GiB |
+| Outcome checks of one agent | 3 | 10 | 20 |
 
 Each agent can have 5 triggers and 10 test cases. A change to any part of the
 agent's section, including a trigger or a test case, makes a new version.
