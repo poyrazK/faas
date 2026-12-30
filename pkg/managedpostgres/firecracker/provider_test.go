@@ -39,6 +39,10 @@ type fakeScheduler struct {
 	restores      []*scheddpb.RestoreDatabaseRequest
 	resizes       []*scheddpb.ResizeDatabaseRequest
 	resizePending bool
+	// runs answers DatabaseComputeRuns; idleErr fails it and
+	// SetDatabaseIdleTimeout.
+	runs    *scheddpb.DatabaseComputeRunsResponse
+	idleErr error
 	// usage answers DatabaseUsage (nil: NotFound); usageReq is the last ask.
 	usage    *scheddpb.DatabaseUsageResponse
 	usageReq *scheddpb.DatabaseUsageRequest
@@ -285,6 +289,26 @@ func (f *fakeScheduler) SetDatabaseComputeQuota(_ context.Context, in *scheddpb.
 	}
 	rt.ComputeQuotaUnitSeconds = in.GetQuotaUnitSeconds()
 	return rt, nil
+}
+
+func (f *fakeScheduler) SetDatabaseIdleTimeout(_ context.Context, in *scheddpb.SetDatabaseIdleTimeoutRequest, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.idleErr != nil {
+		return nil, f.idleErr
+	}
+	rt, ok := f.vms[in.GetDatabaseId()]
+	if !ok {
+		return nil, status.Error(codes.NotFound, "dbsched: database not found")
+	}
+	rt.IdleTimeoutSeconds = in.GetIdleTimeoutSeconds()
+	return rt, nil
+}
+
+func (f *fakeScheduler) DatabaseComputeRuns(context.Context, *scheddpb.DatabaseUsageRequest, ...grpc.CallOption) (*scheddpb.DatabaseComputeRunsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.runs, f.idleErr
 }
 
 func (f *fakeScheduler) SetDatabaseAlwaysOn(_ context.Context, in *scheddpb.SetDatabaseAlwaysOnRequest, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {

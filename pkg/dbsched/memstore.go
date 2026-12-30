@@ -254,6 +254,27 @@ func (m *MemStore) SetComputeQuota(_ context.Context, id string, quotaUnitSecond
 	return m.update(id, func(vm *VM) { vm.ComputeQuotaUnitSeconds = quotaUnitSeconds })
 }
 
+func (m *MemStore) SetIdleTimeout(_ context.Context, id string, timeout time.Duration) error {
+	return m.update(id, func(vm *VM) { vm.IdleTimeout = timeout })
+}
+
+func (m *MemStore) ComputeIntervals(_ context.Context, id string, from, to time.Time) ([]UsageRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows, known := m.ledger[id]
+	if !known {
+		return nil, ErrNotFound
+	}
+	var out []UsageRow
+	for _, r := range rows {
+		if r.Meter == MeterCompute && !r.Start.After(to) && (r.End.IsZero() || !r.End.Before(from)) {
+			out = append(out, r)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b UsageRow) int { return a.Start.Compare(b.Start) })
+	return out, nil
+}
+
 // update changes a database that is not being deleted.
 func (m *MemStore) update(id string, change func(*VM)) error {
 	m.mu.Lock()

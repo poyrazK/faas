@@ -121,6 +121,15 @@ func (f *fakeDatabases) SetHold(_ context.Context, _ string, held bool) (dbsched
 	return vm, f.err
 }
 
+func (f *fakeDatabases) SetIdleTimeout(_ context.Context, _ string, timeout time.Duration) (dbsched.VM, error) {
+	f.vm.IdleTimeout = timeout
+	return f.vm, f.err
+}
+
+func (f *fakeDatabases) ComputeRuns(_ context.Context, _ string, from, to time.Time) (dbsched.ComputeRuns, error) {
+	return dbsched.ComputeRuns{IdleTimeout: f.vm.IdleTimeout, Runs: []dbsched.ComputeRun{{Start: from, End: to, Units: 2}, {Start: to, Units: 1}}}, f.err
+}
+
 func (f *fakeDatabases) SetComputeQuota(_ context.Context, _ string, quota int64) (dbsched.VM, error) {
 	vm := f.vm
 	vm.ComputeQuotaUnitSeconds = quota

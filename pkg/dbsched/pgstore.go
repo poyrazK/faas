@@ -88,7 +88,7 @@ func vmFromRow(r sqlc.DatabaseVm) (VM, error) {
 	vm := VM{
 		DatabaseID: uuid.UUID(r.DatabaseID.Bytes).String(), NodeID: r.NodeID, Major: int(r.PostgresMajor),
 		VcpuCount: int(r.VcpuCount), MemMiB: int(r.MemMib), VolumeBytes: r.VolumeBytes, State: State(r.State),
-		Bootstrapped: r.Bootstrapped, AlwaysOn: r.AlwaysOn, Held: r.Held, ComputeQuotaUnitSeconds: r.ComputeQuotaUnitSeconds.Int64, LastBackupAt: r.LastBackupAt.Time, LastError: r.LastError.String, LastActiveAt: r.LastActiveAt.Time,
+		Bootstrapped: r.Bootstrapped, AlwaysOn: r.AlwaysOn, Held: r.Held, ComputeQuotaUnitSeconds: r.ComputeQuotaUnitSeconds.Int64, IdleTimeout: time.Duration(r.IdleTimeoutSeconds.Int32) * time.Second, LastBackupAt: r.LastBackupAt.Time, LastError: r.LastError.String, LastActiveAt: r.LastActiveAt.Time,
 		StateChangedAt: r.StateChangedAt.Time, CreatedAt: r.CreatedAt.Time,
 		RestoreWindowSeconds: r.RestoreWindowSeconds, RestoreTimeline: uint32(r.RestoreTimeline), RestoreTarget: r.RestoreTarget.Time, RestoreRecoveredTo: r.RestoreRecoveredTo.Time,
 		RecoveryRegion: r.RecoveryRegion, RestoreFromRecovery: r.RestoreFromRecovery,
@@ -495,6 +495,19 @@ func (s *PgStore) SetComputeQuota(ctx context.Context, id string, quotaUnitSecon
 	return s.updated(ctx, id, n)
 }
 
+func (s *PgStore) SetIdleTimeout(ctx context.Context, id string, timeout time.Duration) error {
+	key, err := pgUUID(id)
+	if err != nil {
+		return err
+	}
+	n, err := s.q.SetDatabaseVMIdleTimeout(ctx, s.pool, sqlc.SetDatabaseVMIdleTimeoutParams{
+		IdleTimeoutSeconds: pgtype.Int4{Int32: int32(timeout / time.Second), Valid: timeout > 0}, DatabaseID: key}) //nolint:gosec // Scheduler.SetIdleTimeout bounds it to a week
+	if err != nil {
+		return fmt.Errorf("dbsched: set idle timeout %s: %w", id, err)
+	}
+	return s.updated(ctx, id, n)
+}
+
 // updated turns an update of n rows into NotFound for a missing database
 // and Conflict for a deleting one.
 func (s *PgStore) updated(ctx context.Context, id string, n int64) error {
@@ -619,6 +632,31 @@ func (s *PgStore) Usage(ctx context.Context, id string, from, to time.Time) (Usa
 		ledger[i] = UsageRow{Meter: r.Meter, Start: r.StartedAt.Time, End: r.EndedAt.Time, Rate: r.Rate}
 	}
 	return sumUsage(ledger, from, to, time.Now()), nil
+}
+
+func (s *PgStore) ComputeIntervals(ctx context.Context, id string, from, to time.Time) ([]UsageRow, error) {
+	key, err := pgUUID(id)
+	if err != nil {
+		return nil, err
+	}
+	known, err := s.q.DatabaseHasUsage(ctx, s.pool, key)
+	if err != nil {
+		return nil, fmt.Errorf("dbsched: compute intervals %s: %w", id, err)
+	}
+	if !known {
+		return nil, ErrNotFound
+	}
+	rows, err := s.q.DatabaseComputeIntervals(ctx, s.pool, sqlc.DatabaseComputeIntervalsParams{
+		DatabaseID: key, WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowTo: pgtype.Timestamptz{Time: to, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("dbsched: compute intervals %s: %w", id, err)
+	}
+	out := make([]UsageRow, len(rows))
+	for i, r := range rows {
+		out[i] = UsageRow{Meter: MeterCompute, Start: r.StartedAt.Time, End: r.EndedAt.Time, Rate: r.Rate}
+	}
+	return out, nil
 }
 
 func (s *PgStore) Resize(ctx context.Context, id string, shape Shape, at time.Time) error {

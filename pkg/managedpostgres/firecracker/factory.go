@@ -203,6 +203,14 @@ func (unavailableScheduler) SetDatabaseComputeQuota(context.Context, *scheddpb.S
 	return nil, errDescribeOnly
 }
 
+func (unavailableScheduler) SetDatabaseIdleTimeout(context.Context, *scheddpb.SetDatabaseIdleTimeoutRequest, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	return nil, errDescribeOnly
+}
+
+func (unavailableScheduler) DatabaseComputeRuns(context.Context, *scheddpb.DatabaseUsageRequest, ...grpc.CallOption) (*scheddpb.DatabaseComputeRunsResponse, error) {
+	return nil, errDescribeOnly
+}
+
 // unavailableVerifiers refuses every write.
 type unavailableVerifiers struct{}
 

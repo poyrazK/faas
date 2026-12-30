@@ -140,7 +140,8 @@ const (
 
 // Config tunes the scheduler.
 type Config struct {
-	// IdleTimeout parks a running database with no recorded activity. The
+	// IdleTimeout parks a running database with no recorded activity, unless
+	// it has its own timeout (SetIdleTimeout). The
 	// default is the suspend timeout the API reports to customers.
 	IdleTimeout time.Duration
 	// ReadyTimeout bounds a boot until PostgreSQL accepts connections.
@@ -1131,24 +1132,23 @@ func (s *Scheduler) removeOrphan(ctx context.Context, node Node, v NodeVolume) (
 	return true, s.vmm.DeleteVolume(ctx, node, v.DatabaseID)
 }
 
-// ParkIdle parks running databases idle longer than IdleTimeout and
+// ParkIdle parks running databases idle longer than their idle timeout and
 // reports how many it parked.
 func (s *Scheduler) ParkIdle(ctx context.Context) (int, error) {
 	running, err := s.store.List(ctx, StateRunning)
 	if err != nil {
 		return 0, err
 	}
-	cutoff := s.now().Add(-s.cfg.IdleTimeout)
 	parked := 0
 	for _, vm := range running {
-		if vm.AlwaysOn || vm.LastActiveAt.After(cutoff) {
+		if vm.AlwaysOn || vm.LastActiveAt.After(s.idleCutoff(vm)) {
 			continue
 		}
 		if s.importing(ctx, vm) {
 			_ = s.store.Touch(ctx, vm.DatabaseID, s.now())
 			continue
 		}
-		didPark, err := s.parkIdleDatabase(ctx, vm.DatabaseID, cutoff)
+		didPark, err := s.parkIdleDatabase(ctx, vm.DatabaseID)
 		if err != nil {
 			s.log.Warn("dbsched: idle park failed", "database_id", vm.DatabaseID, "err", err)
 			continue
@@ -1160,12 +1160,16 @@ func (s *Scheduler) ParkIdle(ctx context.Context) (int, error) {
 	return parked, nil
 }
 
-func (s *Scheduler) parkIdleDatabase(ctx context.Context, id string, cutoff time.Time) (bool, error) {
+func (s *Scheduler) parkIdleDatabase(ctx context.Context, id string) (bool, error) {
 	unlock := s.lock(id)
 	defer unlock()
 	current, err := s.store.Get(ctx, id)
-	if err != nil || current.State != StateRunning || current.AlwaysOn || current.LastActiveAt.After(cutoff) {
+	if err != nil {
 		return false, err
+	}
+	cutoff := s.idleCutoff(current)
+	if current.State != StateRunning || current.AlwaysOn || current.LastActiveAt.After(cutoff) {
+		return false, nil
 	}
 	return true, s.parkLockedMode(ctx, id, cutoff)
 }

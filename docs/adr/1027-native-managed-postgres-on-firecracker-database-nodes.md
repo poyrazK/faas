@@ -2679,5 +2679,25 @@ schedd and pgproxyd and customers' calls going through the public API.
   trying the peer: after a 45 s vmmd outage a database stayed down another
   29 s. It is now back within 3 s.
 
-Known gaps: a customer cannot change a native database's suspend timeout, and
-the activity report shows no starts for native databases.
+Two gaps it found, the suspend timeout and the activity report, are closed by
+the next amendment.
+
+## Amendment: suspend timeouts and activity (2026-12-30)
+
+- **Suspend timeout.** `database_vms.idle_timeout_seconds` holds a database's
+  own timeout (60 s to a week; NULL is `idle_timeout`). apid is the source of
+  truth: its suspend timeout sweep writes the customer's value or the platform
+  default through `SetDatabaseIdleTimeout` (apid only). The idle sweep reads
+  it each time, so unlike Neon a running database takes a new value at once.
+  A wake that needs room may still park a database idle for
+  `evict_idle_after`, whatever its timeout.
+- **Activity.** `DatabaseComputeRuns` (apid only) reports when a database's VM
+  started and stopped, from the compute intervals of the usage ledger, so it
+  agrees with what is billed and outlives the database. Intervals that touch
+  are one run: a resize changes the rate of a VM that keeps running. The
+  driver turns runs into the starts and suspends behind
+  `gregale postgres activity`. The first boot of a new database is not a
+  start, as it is not metered.
+- **Older schedd.** Both calls may meet a schedd without them during a
+  release: the timeout is deferred to a later sweep and the activity of that
+  window is skipped.

@@ -14,6 +14,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/dbguest/extensionpb"
 	"github.com/onebox-faas/faas/pkg/dbrefusal"
@@ -50,6 +51,8 @@ type DatabaseScheduler interface {
 	DeleteSnapshot(ctx context.Context, id, name string) error
 	SetHold(ctx context.Context, id string, held bool) (dbsched.VM, error)
 	SetComputeQuota(ctx context.Context, id string, quotaUnitSeconds int64) (dbsched.VM, error)
+	SetIdleTimeout(ctx context.Context, id string, timeout time.Duration) (dbsched.VM, error)
+	ComputeRuns(ctx context.Context, id string, from, to time.Time) (dbsched.ComputeRuns, error)
 }
 
 // WithDatabases enables the database RPCs.
@@ -96,6 +99,7 @@ func databaseRuntime(vm dbsched.VM) *scheddpb.DatabaseRuntime {
 		ResizePending: vm.ResizePending, Replicated: vm.Replicated, StandbyNodeId: vm.StandbyNode, StandbySynced: vm.StandbySynced,
 		MajorHistoryComplete: true, Held: vm.Held, ComputeQuotaUnitSeconds: vm.ComputeQuotaUnitSeconds,
 		ReplicaVmmdTarget: vm.ReplicaTarget, PrimaryEpochMicros: vm.StateChangedAt.UnixMicro(),
+		IdleTimeoutSeconds: int64(vm.IdleTimeout / time.Second),
 	}
 	for _, span := range vm.MajorHistory {
 		rt.MajorHistory = append(rt.MajorHistory, &scheddpb.DatabaseMajorSpan{PostgresMajor: int32(span.Major), Until: timestamppb.New(span.Until)}) //nolint:gosec // persisted majors are 14-18
@@ -404,6 +408,48 @@ func (s *Server) SetDatabaseComputeQuota(ctx context.Context, req *scheddpb.SetD
 		return nil, s.databaseStatus("set compute quota", err)
 	}
 	return databaseRuntime(vm), nil
+}
+
+// SetDatabaseIdleTimeout sets how long a scale-to-zero database stays up
+// after its last activity (ADR-1027 amendment 2026-12-30).
+func (s *Server) SetDatabaseIdleTimeout(ctx context.Context, req *scheddpb.SetDatabaseIdleTimeoutRequest) (*scheddpb.DatabaseRuntime, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	seconds := req.GetIdleTimeoutSeconds()
+	if seconds < 0 || seconds > api.ManagedPostgresSuspendTimeoutPolicyMaxSeconds {
+		return nil, status.Error(codes.InvalidArgument, "the idle timeout is out of range")
+	}
+	vm, err := d.SetIdleTimeout(ctx, req.GetDatabaseId(), time.Duration(seconds)*time.Second)
+	if err != nil {
+		return nil, s.databaseStatus("set idle timeout", err)
+	}
+	return databaseRuntime(vm), nil
+}
+
+// DatabaseComputeRuns reports when a database's VM started and stopped.
+func (s *Server) DatabaseComputeRuns(ctx context.Context, req *scheddpb.DatabaseUsageRequest) (*scheddpb.DatabaseComputeRunsResponse, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetFrom().CheckValid() != nil || req.GetTo().CheckValid() != nil {
+		return nil, status.Error(codes.InvalidArgument, "compute runs need a window")
+	}
+	runs, err := d.ComputeRuns(ctx, req.GetDatabaseId(), req.GetFrom().AsTime(), req.GetTo().AsTime())
+	if err != nil {
+		return nil, s.databaseStatus("compute runs", err)
+	}
+	out := &scheddpb.DatabaseComputeRunsResponse{IdleTimeoutSeconds: int64(runs.IdleTimeout / time.Second)}
+	for _, run := range runs.Runs {
+		item := &scheddpb.DatabaseComputeRun{StartedAt: timestamppb.New(run.Start), ComputeUnits: run.Units}
+		if !run.End.IsZero() {
+			item.EndedAt = timestamppb.New(run.End)
+		}
+		out.Runs = append(out.Runs, item)
+	}
+	return out, nil
 }
 
 // CaptureDatabaseSnapshot holds a database's archive at an instant for

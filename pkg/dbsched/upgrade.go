@@ -344,7 +344,7 @@ func (s *Scheduler) finishUpgrade(ctx context.Context, node Node, vm VM, lease *
 	}
 	until := s.now()
 	to := StateParked
-	if vm.AlwaysOn || until.Sub(vm.LastActiveAt) < s.cfg.IdleTimeout {
+	if vm.AlwaysOn || until.Sub(vm.LastActiveAt) < s.idleTimeout(vm) {
 		to = StateRunning
 	} else if err := s.vmm.Stop(ctx, node, id); err != nil {
 		return fmt.Errorf("stop: %w", err)

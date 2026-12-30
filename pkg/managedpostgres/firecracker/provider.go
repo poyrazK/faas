@@ -58,6 +58,10 @@ type Scheduler interface {
 	// the delete grace period's hold (compute_cap.go).
 	HoldDatabase(ctx context.Context, in *scheddpb.HoldDatabaseRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
 	SetDatabaseComputeQuota(ctx context.Context, in *scheddpb.SetDatabaseComputeQuotaRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
+	// SetDatabaseIdleTimeout and DatabaseComputeRuns carry the suspend
+	// timeout and the compute activity (suspend_timeout.go, idle_tail.go).
+	SetDatabaseIdleTimeout(ctx context.Context, in *scheddpb.SetDatabaseIdleTimeoutRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
+	DatabaseComputeRuns(ctx context.Context, in *scheddpb.DatabaseUsageRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseComputeRunsResponse, error)
 }
 
 // Verifiers publishes role verifiers to pgproxyd; *dbcreds.VerifierStore
