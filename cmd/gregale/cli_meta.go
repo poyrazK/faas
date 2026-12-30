@@ -7039,6 +7039,24 @@ var cliCommands = []cliCommand{
 				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
+			{Name: "delete-file", Short: "Delete a file or directory in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
+				{Name: "recursive", Short: "delete a directory with everything in it", Bool: true},
+				{Name: "no-wait", Short: "return before it is gone from the volume", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume file delete data /models/old --recursive"}},
+			{Name: "move-file", Short: "Move a file, or rename a directory, in a volume no session writes", Positionals: []string{"<name>", "<from>", "<to>"},
+				Notes: []string{"Nothing may be at the new path. A directory keeps its parent: only its name changes."}, Flags: []cliFlag{
+					{Name: "no-wait", Short: "return before it has moved in the volume", Bool: true},
+					{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+				}, Examples: []string{"gregale sandbox volume file move data /out/results.csv /archive/results.csv"}},
+			{Name: "mkdir", Short: "Make a directory, and its parents, in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "return before it is in the volume", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume directory create data /models/new"}},
+			{Name: "diff", Short: "List what changed between two of a volume's stored versions", Positionals: []string{"<name>", "<from>", "[to]"},
+				Notes: []string{"Without a second version it compares with the newest. To see what a rollback would do, give the newest version first and the one to go back to second."}, Flags: []cliFlag{
+					{Name: "path", Short: "compare only this file or directory", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox volume diff data VERSION", "gregale sandbox volume diff data VERSION OTHER --path /models"}},
 			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},

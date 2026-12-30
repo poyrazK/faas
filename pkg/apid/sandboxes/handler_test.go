@@ -447,11 +447,12 @@ func (f *fakeStore) CloseSandbox(_ context.Context, accountID, id string) (agent
 }
 
 type fixture struct {
-	h      *sandboxes.Handler
-	store  *fakeStore
-	signer *sandboxtoken.Verifier
-	now    time.Time
-	audits []string
+	h       *sandboxes.Handler
+	store   *fakeStore
+	signer  *sandboxtoken.Verifier
+	now     time.Time
+	auditMu sync.Mutex // requests run at once
+	audits  []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -464,7 +465,11 @@ func newFixture(t *testing.T) *fixture {
 	clock := func() time.Time { return f.now }
 	f.store = &fakeStore{now: clock, cliAppGrants: true}
 	f.h = &sandboxes.Handler{Store: f.store, Tokens: issuer, Now: clock, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Audit: func(_ context.Context, action, _ string, _ map[string]any) { f.audits = append(f.audits, action) }}
+		Audit: func(_ context.Context, action, _ string, _ map[string]any) {
+			f.auditMu.Lock()
+			defer f.auditMu.Unlock()
+			f.audits = append(f.audits, action)
+		}}
 	return f
 }
 

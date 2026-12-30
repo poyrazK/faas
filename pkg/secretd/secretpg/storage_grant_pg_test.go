@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -218,6 +219,7 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 	if ok, err := store.NodeRunsSandboxOf(ctx, account.ID, node.ID); err != nil || ok {
 		t.Errorf("closed session = %v, %v", ok, err)
 	}
+	sandboxVolumeGrants(t, pool, store, account.ID, node.ID, other.ID)
 	if ok, err := store.NodeRunsJob(ctx, jobID, other.ID, jobRootfs); err != nil || ok {
 		t.Errorf("closed session boot placement = %v, %v", ok, err)
 	}
@@ -236,4 +238,46 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 		Access: "read", Objects: 1}); err == nil {
 		t.Fatal("the audit accepted an unknown subject class")
 	}
+}
+
+// sandboxVolumeGrants: a paused persistent session's node still stores its
+// capture and volumes for a day, and a node picked to write a volume's files
+// reaches them while the claim lasts (ADR-20261117190000 amendment 3).
+func sandboxVolumeGrants(t *testing.T, pool *pgxpool.Pool, store *secretpg.Store, account, node, other string) {
+	t.Helper()
+	ctx := t.Context()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := uuid.NewString()
+	exec(`insert into sandbox_sessions (id, account_id, preset, ram_mb, idle_timeout_sec, expires_at, state, node_id, kind, volume_gb, paused_at)
+		values ($1, $2, 'base', 512, 60, now() + interval '1 hour', 'paused', $3, 'persistent', 1, now() - interval '23 hours')`, session, account, node)
+	runs := func(node string, want bool, what string) {
+		t.Helper()
+		if ok, err := store.NodeRunsSandboxOf(ctx, account, node); err != nil || ok != want {
+			t.Errorf("%s = %v, %v", what, ok, err)
+		}
+	}
+	runs(node, true, "paused 23 hours ago")
+	runs(other, false, "paused on another node")
+	exec(`update sandbox_sessions set paused_at = now() - interval '25 hours' where id = $1`, session)
+	runs(node, false, "paused 25 hours ago")
+
+	volume, upload := uuid.NewString(), uuid.NewString()
+	exec(`insert into sandbox_named_volumes (id, account_id, name, size_gb) values ($1, $2, 'data', 1)`, volume, account)
+	exec(`insert into sandbox_volume_uploads (id, account_id, volume_id, path, mode, state, sha256, claimed_until, writer_node_ids)
+		values ($1, $2, $3, '/a', 420, 'pending', repeat('a', 64), now() + interval '1 minute', array[$4])`, upload, account, volume, node)
+	writes := func(node string, want bool, what string) {
+		t.Helper()
+		if ok, err := store.NodeWritesSandboxVolumeOf(ctx, account, node); err != nil || ok != want {
+			t.Errorf("%s = %v, %v", what, ok, err)
+		}
+	}
+	writes(node, true, "a picked node")
+	writes(other, false, "a node not picked")
+	exec(`update sandbox_volume_uploads set claimed_until = now() where id = $1`, upload)
+	writes(node, false, "past the claim")
 }

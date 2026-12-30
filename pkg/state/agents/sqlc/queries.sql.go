@@ -9883,9 +9883,9 @@ WITH next AS (
      FROM sandbox_volume_uploads o WHERE o.volume_id=$4::text::uuid AND o.state='pending' ORDER BY o.seq LIMIT 1)
 )
 UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => $1::double precision), retry_at=NULL,
-  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, $2::text::uuid), updated_at=now()
+  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, $2::text::uuid), writer_node_ids='{}', updated_at=now()
  FROM next WHERE u.id=next.id AND next.bytes <= $3::bigint
-RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq
+RETURNING u.id::text AS id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq
 `
 
 type ClaimSandboxVolumeUploadsParams struct {
@@ -9899,7 +9899,10 @@ type ClaimSandboxVolumeUploadsParams struct {
 
 type ClaimSandboxVolumeUploadsRow struct {
 	ID        string
+	Operation string
 	Path      string
+	ToPath    string
+	Recursive bool
 	Mode      int32
 	SizeBytes int64
 	Sha256    string
@@ -9927,7 +9930,10 @@ func (q *Queries) ClaimSandboxVolumeUploads(ctx context.Context, db DBTX, arg Cl
 		var i ClaimSandboxVolumeUploadsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Operation,
 			&i.Path,
+			&i.ToPath,
+			&i.Recursive,
 			&i.Mode,
 			&i.SizeBytes,
 			&i.Sha256,
@@ -20347,7 +20353,7 @@ func (q *Queries) GetSandboxToolStatement(ctx context.Context, db DBTX, arg GetS
 }
 
 const getSandboxVolumeUpload = `-- name: GetSandboxVolumeUpload :one
-SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.path, u.mode, u.size_bytes, u.sha256, u.state,
+SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.state,
   coalesce(u.version_id::text, '')::text AS version_id, u.error, u.created_at, u.updated_at
  FROM sandbox_volume_uploads u
  WHERE u.id=$1::text::uuid AND u.volume_id=$2::text::uuid AND u.account_id=$3::text::uuid
@@ -20362,7 +20368,10 @@ type GetSandboxVolumeUploadParams struct {
 type GetSandboxVolumeUploadRow struct {
 	ID        string
 	VolumeID  string
+	Operation string
 	Path      string
+	ToPath    string
+	Recursive bool
 	Mode      int32
 	SizeBytes int64
 	Sha256    string
@@ -20379,7 +20388,10 @@ func (q *Queries) GetSandboxVolumeUpload(ctx context.Context, db DBTX, arg GetSa
 	err := row.Scan(
 		&i.ID,
 		&i.VolumeID,
+		&i.Operation,
 		&i.Path,
+		&i.ToPath,
+		&i.Recursive,
 		&i.Mode,
 		&i.SizeBytes,
 		&i.Sha256,
@@ -25627,6 +25639,40 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 		arg.TimeoutSec,
 		arg.Progress,
 		arg.PriceMillicents,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxVolumeEdit = `-- name: InsertSandboxVolumeEdit :one
+INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode, operation, to_path, recursive, state, sha256)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::integer,
+  $5::text, $6::text, $7::boolean, 'pending', encode(sha256(''::bytea), 'hex'))
+RETURNING id::text AS id
+`
+
+type InsertSandboxVolumeEditParams struct {
+	AccountID string
+	VolumeID  string
+	Path      string
+	Mode      int32
+	Operation string
+	ToPath    string
+	Recursive bool
+}
+
+// A change without bytes, agentd's at once. sha256 is that of no bytes: a
+// pending row names one.
+func (q *Queries) InsertSandboxVolumeEdit(ctx context.Context, db DBTX, arg InsertSandboxVolumeEditParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxVolumeEdit,
+		arg.AccountID,
+		arg.VolumeID,
+		arg.Path,
+		arg.Mode,
+		arg.Operation,
+		arg.ToPath,
+		arg.Recursive,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -36909,6 +36955,28 @@ UPDATE sandbox_sessions sb SET pinned_registry_rootfs_key=j.image_storage_key
 // can pause. A job's own unversioned layer can be overwritten: not pinned.
 func (q *Queries) PinPersistentSandboxImages(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, pinPersistentSandboxImages)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const placeSandboxVolumeUploads = `-- name: PlaceSandboxVolumeUploads :execrows
+UPDATE sandbox_volume_uploads u SET writer_node_ids=$1::text[], updated_at=now()
+ WHERE u.id=ANY($2::text[]::uuid[]) AND u.state='pending' AND u.claimed_until > now()
+   AND u.tried_version_ids[cardinality(u.tried_version_ids)]=$3::text::uuid
+`
+
+type PlaceSandboxVolumeUploadsParams struct {
+	NodeIds   []string
+	Ids       []string
+	VersionID string
+}
+
+// The nodes that may write the claim (ADR-20261117190000 amendment 3), while
+// it is still version_id's.
+func (q *Queries) PlaceSandboxVolumeUploads(ctx context.Context, db DBTX, arg PlaceSandboxVolumeUploadsParams) (int64, error) {
+	result, err := db.Exec(ctx, placeSandboxVolumeUploads, arg.NodeIds, arg.Ids, arg.VersionID)
 	if err != nil {
 		return 0, err
 	}

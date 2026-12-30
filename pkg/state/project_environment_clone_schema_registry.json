@@ -22408,16 +22408,20 @@
       "error",
       "id",
       "mode",
+      "operation",
       "path",
+      "recursive",
       "retry_at",
       "seq",
       "sha256",
       "size_bytes",
       "state",
+      "to_path",
       "tried_version_ids",
       "updated_at",
       "version_id",
-      "volume_id"
+      "volume_id",
+      "writer_node_ids"
     ],
     "kind": "operational"
   },

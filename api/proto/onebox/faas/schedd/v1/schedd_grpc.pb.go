@@ -47,6 +47,7 @@ const (
 	Schedd_RunSandbox_FullMethodName                         = "/onebox.faas.schedd.v1.Schedd/RunSandbox"
 	Schedd_DeleteSandboxVolume_FullMethodName                = "/onebox.faas.schedd.v1.Schedd/DeleteSandboxVolume"
 	Schedd_WriteSandboxVolumeFiles_FullMethodName            = "/onebox.faas.schedd.v1.Schedd/WriteSandboxVolumeFiles"
+	Schedd_PlaceSandboxVolumeWrite_FullMethodName            = "/onebox.faas.schedd.v1.Schedd/PlaceSandboxVolumeWrite"
 	Schedd_CopySandboxCapture_FullMethodName                 = "/onebox.faas.schedd.v1.Schedd/CopySandboxCapture"
 	Schedd_ReportMemoryPressure_FullMethodName               = "/onebox.faas.schedd.v1.Schedd/ReportMemoryPressure"
 	Schedd_ReportSlowRequest_FullMethodName                  = "/onebox.faas.schedd.v1.Schedd/ReportSlowRequest"
@@ -405,6 +406,10 @@ type ScheddClient interface {
 	// version of a named volume (ADR-20261228053000 §3): the preferred node
 	// while it takes work, otherwise another of the agent pool.
 	WriteSandboxVolumeFiles(ctx context.Context, in *WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*WriteSandboxVolumeFilesResponse, error)
+	// PlaceSandboxVolumeWrite picks the nodes WriteSandboxVolumeFiles may ask,
+	// so agentd records them first and secretd grants them the volume's objects
+	// (ADR-20261117190000 amendment 3).
+	PlaceSandboxVolumeWrite(ctx context.Context, in *PlaceSandboxVolumeWriteRequest, opts ...grpc.CallOption) (*PlaceSandboxVolumeWriteResponse, error)
 	// CopySandboxCapture has the agent nodes besides the capture's own fetch
 	// an uploaded session capture into their caches (ADR-20261218142233 §8).
 	// It answers once every node did or failed; a failed copy is only counted,
@@ -740,6 +745,16 @@ func (c *scheddClient) WriteSandboxVolumeFiles(ctx context.Context, in *WriteSan
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WriteSandboxVolumeFilesResponse)
 	err := c.cc.Invoke(ctx, Schedd_WriteSandboxVolumeFiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *scheddClient) PlaceSandboxVolumeWrite(ctx context.Context, in *PlaceSandboxVolumeWriteRequest, opts ...grpc.CallOption) (*PlaceSandboxVolumeWriteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlaceSandboxVolumeWriteResponse)
+	err := c.cc.Invoke(ctx, Schedd_PlaceSandboxVolumeWrite_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1546,6 +1561,10 @@ type ScheddServer interface {
 	// version of a named volume (ADR-20261228053000 §3): the preferred node
 	// while it takes work, otherwise another of the agent pool.
 	WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error)
+	// PlaceSandboxVolumeWrite picks the nodes WriteSandboxVolumeFiles may ask,
+	// so agentd records them first and secretd grants them the volume's objects
+	// (ADR-20261117190000 amendment 3).
+	PlaceSandboxVolumeWrite(context.Context, *PlaceSandboxVolumeWriteRequest) (*PlaceSandboxVolumeWriteResponse, error)
 	// CopySandboxCapture has the agent nodes besides the capture's own fetch
 	// an uploaded session capture into their caches (ADR-20261218142233 §8).
 	// It answers once every node did or failed; a failed copy is only counted,
@@ -1733,6 +1752,9 @@ func (UnimplementedScheddServer) DeleteSandboxVolume(context.Context, *DeleteSan
 }
 func (UnimplementedScheddServer) WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WriteSandboxVolumeFiles not implemented")
+}
+func (UnimplementedScheddServer) PlaceSandboxVolumeWrite(context.Context, *PlaceSandboxVolumeWriteRequest) (*PlaceSandboxVolumeWriteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PlaceSandboxVolumeWrite not implemented")
 }
 func (UnimplementedScheddServer) CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CopySandboxCapture not implemented")
@@ -2172,6 +2194,24 @@ func _Schedd_WriteSandboxVolumeFiles_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ScheddServer).WriteSandboxVolumeFiles(ctx, req.(*WriteSandboxVolumeFilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Schedd_PlaceSandboxVolumeWrite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlaceSandboxVolumeWriteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ScheddServer).PlaceSandboxVolumeWrite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Schedd_PlaceSandboxVolumeWrite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ScheddServer).PlaceSandboxVolumeWrite(ctx, req.(*PlaceSandboxVolumeWriteRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3080,6 +3120,10 @@ var Schedd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "WriteSandboxVolumeFiles",
 			Handler:    _Schedd_WriteSandboxVolumeFiles_Handler,
+		},
+		{
+			MethodName: "PlaceSandboxVolumeWrite",
+			Handler:    _Schedd_PlaceSandboxVolumeWrite_Handler,
 		},
 		{
 			MethodName: "CopySandboxCapture",
