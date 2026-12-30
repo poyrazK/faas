@@ -2044,11 +2044,43 @@ func cliTreeNounCommand(noun string) string {
 	return noun
 }
 
-// cliTreeTopicHidden reports a topic whose noun runs a command hidden for
-// the account (ADR-20261023115741): `realtime --help` is unknown while
-// realtime is. Only run() asks, so the capability read takes no context.
+// cliTreeTopicHidden reports a topic whose commands are hidden for the
+// account (ADR-20261023115741): `realtime --help` is unknown while realtime
+// is. Only run() asks, so the capability read takes no context.
 func cliTreeTopicHidden(topic cliTreeTopic) bool {
-	return capabilityHiddenForRun(cliPathCapability(cliTreeNounCommand(topic.Path[0])), true)
+	return cliTreePathHidden(topic.Path)
+}
+
+// cliTreePathHidden reports whether the tree path names only hidden
+// commands. A path below a noun answers for the command it runs. A noun
+// answers for everything under it: `sandbox` runs `runs` on its own, and
+// holds sessions, templates and jobs of other capabilities, so an account
+// with sessions and without code runs (the Free plan) still gets its help.
+// Judging the noun by `runs` alone answered "unknown command" for
+// `sandbox --help` and `sandbox session create --help` on such an account.
+func cliTreePathHidden(path []string) bool {
+	hidden := func(old string) bool { return capabilityHiddenForRun(cliPathCapability(old), true) }
+	for n := len(path); n > 1; n-- {
+		if old, ok := cliTreeOldPath(strings.Join(path[:n], " ")); ok {
+			return hidden(old)
+		}
+	}
+	// A verb of the noun's own command (`sandbox list` runs `runs list`) has
+	// no table entry: it answers for that verb.
+	if own := append([]string{cliTreeNounCommand(path[0])}, path[1:]...); len(own) > 1 {
+		if depth := oldPathDepth(own); depth > 1 {
+			return hidden(strings.Join(own[:depth], " "))
+		}
+	}
+	if !hidden(cliTreeNounCommand(path[0])) {
+		return false
+	}
+	for _, alias := range cliTreeAliases {
+		if strings.HasPrefix(alias.New, path[0]+" ") && !hidden(alias.Old) {
+			return false
+		}
+	}
+	return true
 }
 
 // cliTreeKeepsPath reports a path of today's under a multi-word identity
