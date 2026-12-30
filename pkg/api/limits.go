@@ -14359,6 +14359,9 @@ var (
 	// SandboxHandoffConversationMaxBytes caps the Claude Code conversation
 	// `gregale sandbox handoff` sends (ADR-20261227143703).
 	SandboxHandoffConversationMaxBytes int64 = 256 << 20
+	// SandboxHandoffSnapshotMaxBytes caps the last commit, packed, that
+	// `gregale sandbox handoff` sends when the sandbox cannot fetch origin.
+	SandboxHandoffSnapshotMaxBytes int64 = 256 << 20
 	// SandboxSnapshotPendingSec is how long agentd waits for a reserved
 	// workspace archive before its sweep drops the reservation and deletes
 	// the archive; it outlasts SandboxPersistTimeoutSec.
@@ -14461,6 +14464,17 @@ var (
 	SandboxToolPublishSec         = 1800
 	SandboxToolPublishSetupSec    = 600
 	SandboxToolExampleStartSec    = 60
+	// SandboxToolSecretScanSec bounds the search for credentials in a
+	// version's files; one that runs out is tried again for
+	// SandboxToolSecretRetrySec after the publish, as each try finds more in
+	// the page cache. Files of SandboxToolSecretFileMaxBytes or more are
+	// skipped (about what deploys skip; at most SandboxExecOutputMaxBytes of
+	// every plan with tools), and at most SandboxToolSecretFilesMax that seem
+	// to hold a credential are read.
+	SandboxToolSecretScanSec      = 30
+	SandboxToolSecretRetrySec     = 180
+	SandboxToolSecretFileMaxBytes = 1 << 20
+	SandboxToolSecretFilesMax     = 50
 	// SandboxToolCallsActiveMax bounds an account's queued and running
 	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
 	// session, which the session limits bound as well. A finished call is
@@ -14726,8 +14740,9 @@ var (
 	// Traces of agents that run outside Gregale (ADR-20261228150000).
 	// AgentTraceSpansPerMonth is how many spans an account may send in a UTC
 	// month: past it the spans of new traces are refused, and traces already
-	// begun are finished. AgentTraceContentMonthMaxBytes is how much recorded
-	// text it may add in that month; past it steps are kept without text.
+	// begun are finished with at most AgentTraceFinishPercent of it more.
+	// AgentTraceContentMonthMaxBytes is how much recorded text it may add in
+	// that month; past it steps are kept without text.
 	// Traces are kept as long as run outputs (AgentOutputRetentionDays) and
 	// text as long as a run's (AgentRunContentRetentionDays).
 	AgentTraceSpansPerMonth        = [4]int64{0, 50_000, 300_000, 1_000_000}
@@ -15039,13 +15054,18 @@ const (
 	AgentRunScoreTokensMax      = 20
 	// One outside trace holds AgentTraceSpansMax spans. An export is at most
 	// AgentTraceExportMaxBytes, compressed or not, with AgentTraceExportSpansMax
-	// spans, and apid reads AgentTraceExportsActive at a time. Expired traces
-	// are deleted AgentTracePruneBatch at a time.
-	AgentTraceSpansMax       = 5_000
-	AgentTraceExportMaxBytes = 4 << 20
-	AgentTraceExportSpansMax = 5_000
-	AgentTraceExportsActive  = 4
-	AgentTracePruneBatch     = 50
+	// spans. apid stores AgentTraceExportsActive at a time, one of each account.
+	// An account may have AgentTraceExportsPerAccount open, uploads included, and
+	// each waits AgentTraceExportWait for its turn. Expired traces are deleted
+	// AgentTracePruneBatch at a time.
+	AgentTraceSpansMax          = 5_000
+	AgentTraceExportMaxBytes    = 4 << 20
+	AgentTraceExportSpansMax    = 5_000
+	AgentTraceExportsActive     = 4
+	AgentTraceExportsPerAccount = 8
+	AgentTraceExportWait        = 5 * time.Second
+	AgentTraceFinishPercent     = 10
+	AgentTracePruneBatch        = 50
 	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
 	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
