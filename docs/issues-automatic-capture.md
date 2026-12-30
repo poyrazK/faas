@@ -13,15 +13,19 @@ New apps start with it on. An app you created before automatic capture was
 released stays off until you turn it on. To see the setting:
 
 ```sh
-gregale app exports --json
+gregale debug issue capture get --app exports
 ```
-
-`effective_limits.issue_capture` is `auto` when capture is on. When it is `off`
-or missing, capture is off.
 
 ## Turn it on or off
 
-Set it in `gregale.yaml`, then deploy:
+```sh
+gregale debug issue capture enable --app exports
+```
+
+Then deploy the app. To turn it off, use `disable`.
+
+You can also set it in `gregale.yaml`, which wins over the command at the next
+deployment:
 
 ```yaml
 lifecycle:
@@ -79,8 +83,8 @@ Your plan's Issues limits apply as well.
 
 ## If an error doesn't show up
 
-1. Check that `effective_limits.issue_capture` is `auto`, and that you deployed
-   after turning it on.
+1. Check that `gregale debug issue capture get --app exports` says it is on, and
+   that you deployed after turning it on.
 2. Check that the response was a 5xx.
 3. Check that your app doesn't set `GREGALE_ISSUE_CAPTURE`. An app that sets it
    is left alone.

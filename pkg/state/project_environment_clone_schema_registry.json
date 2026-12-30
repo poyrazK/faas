@@ -409,6 +409,34 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_outcome_checks",
+    "columns": [
+      "account_id",
+      "advisory",
+      "app_id",
+      "attempts",
+      "code",
+      "created_at",
+      "deadline_at",
+      "finished_at",
+      "give_up_at",
+      "id",
+      "kind",
+      "lease_expires_at",
+      "lease_token",
+      "message",
+      "name",
+      "next_attempt_at",
+      "ordinal",
+      "params",
+      "run_id",
+      "state",
+      "target",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_schedule_health",
     "columns": [
       "account_id",
@@ -21444,6 +21472,37 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_traffic",
+    "columns": [
+      "addresses",
+      "bytes_down",
+      "bytes_up",
+      "connections",
+      "expires_at",
+      "host",
+      "minute",
+      "port",
+      "protocol",
+      "result",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_traffic_refusals",
+    "columns": [
+      "expires_at",
+      "host",
+      "id",
+      "port",
+      "protocol",
+      "reason",
+      "refused_at",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_caller_cursors",
     "columns": [
       "app_id",
@@ -21963,6 +22022,8 @@
       "egress_allow",
       "egress_deny",
       "egress_proxy_id",
+      "egress_report_allow",
+      "egress_report_deny",
       "expires_at",
       "expiring_at",
       "expiring_reason",
@@ -26490,6 +26551,7 @@
       "memory",
       "model_integrations",
       "offer",
+      "outcome_checks",
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
@@ -26534,6 +26596,7 @@
       "lease_token",
       "node_id",
       "offer_revision",
+      "outcome_checks_skip",
       "outcome_code",
       "outcome_message",
       "prompt",

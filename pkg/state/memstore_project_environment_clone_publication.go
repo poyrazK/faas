@@ -101,7 +101,22 @@ func (m *MemStore) verifyClonePublicationLocked(op ProjectEnvironmentCloneOperat
 	if err != nil {
 		return err
 	}
-	if err := validateCloneValuePublication(op, resources, records, targets, projectCloneManagedValuePreparations{Objects: objects}); err != nil {
+	proveBuckets := func() error {
+		published := op
+		published.Resources = resources
+		return proveCloneBucketPublication(op, resources, records,
+			func(views []ProjectEnvironmentCloneBindings, request ProjectEnvironmentCloneObjectCredentialRequest) error {
+				return m.validateCloneCredentialBucketLocked(published, views, request)
+			},
+			func(sourceID string) (ProjectEnvironmentCloneObjectCredentialPreparation, error) {
+				prepared, found := m.projectEnvironmentCloneObjectCredentials[cloneObjectManifestKey(op.ID, sourceID)]
+				if !found {
+					return prepared, ErrNotFound
+				}
+				return m.verifyPreparedCloneObjectCredentialLocked(prepared)
+			})
+	}
+	if err := validateCloneValuePublication(op, resources, records, targets, projectCloneManagedValuePreparations{Objects: objects, ProveBuckets: proveBuckets}); err != nil {
 		return err
 	}
 	if err := m.verifyCloneScopedPolicyPublicationLocked(op, records); err != nil {

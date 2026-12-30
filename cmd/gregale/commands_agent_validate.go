@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/outcomecheck"
 )
 
 type agentValidation struct {
@@ -35,6 +36,10 @@ type validatedAgent struct {
 	Prompt      string `json:"prompt"`
 	PromptBytes int    `json:"prompt_bytes"`
 	Tests       int    `json:"tests,omitempty"`
+	// OutcomeChecks is how many outcome checks the agent declares, and
+	// Warnings how one could pass without the run having done the work.
+	OutcomeChecks int      `json:"outcome_checks,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
 	// Workflows are the workflows the agent's triggers generate.
 	Workflows []string `json:"workflows,omitempty"`
 }
@@ -63,6 +68,9 @@ func cmdAgentValidate(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, terminalSafe(cmp.Or(a.Preset, a.Build)), terminalSafe(a.Prompt), a.PromptBytes)
 		for _, workflow := range a.Workflows {
 			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
+		}
+		for _, warning := range a.Warnings {
+			PrintWarn(osStdout, "%s: %s", a.Name, warning)
 		}
 	}
 	for _, t := range report.Teams {
@@ -126,6 +134,16 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Build: a.Harness.Build, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
 		for _, t := range triggers {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
+		}
+		checks, err := a.AgentOutcomeChecks()
+		if err != nil {
+			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
+		validated.OutcomeChecks = len(checks)
+		for _, c := range checks {
+			for _, warning := range outcomecheck.Warnings(c) {
+				validated.Warnings = append(validated.Warnings, fmt.Sprintf("outcome_checks.%s: %s", c.Name, warning))
+			}
 		}
 		report.Agents = append(report.Agents, validated)
 	}
