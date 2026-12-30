@@ -925,6 +925,8 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeMCPContractBreaking,
 		// An MCP contract check that cannot reach the probe secret (#8597).
 		api.CodeMCPProbeSecretMissing,
+		// The settings of an agent written in code (ADR-20261226200000).
+		api.CodeAgentDefinitionInvalid,
 	}
 
 	// Forward direction: every cluster-owned Code must have a

@@ -78,7 +78,7 @@ func (r *agentDevRunner) packCode(dir, file string) error {
 }
 
 func agentCodeDigest(archive, file string) (string, error) {
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return "", err
 	}
