@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,16 @@ type OfferSpec struct {
 	// Connections is the JSON list of api.AgentOfferConnection the agent
 	// works on; empty for none. OfferConnections reads it.
 	Connections string
+	// Files is whether a customer sends files along: api.AgentOfferFilesNone,
+	// ...Optional or ...Required. Chat lets customers hold conversations with
+	// the agent, and needs CustomerStart.
+	Files string
+	Chat  bool
+	// ChatPricing is what the price buys in a conversation:
+	// api.AgentChatPerMessage or ...PerConversation, which takes at most
+	// ChatMessagesMax messages. The latter is 0 otherwise.
+	ChatPricing     string
+	ChatMessagesMax int
 }
 
 // OfferConnections are the provider accounts a customer connects before it
@@ -81,6 +92,9 @@ type Offer struct {
 	Revision  int
 	CreatedAt time.Time
 	RevisedAt time.Time
+	// ManagedVersion is the released version whose gregale.yaml the offer
+	// comes from; 0 for an offer made through the API.
+	ManagedVersion int
 	// MaxRunMillicents is the most a run admitted now can charge; nil when
 	// the agent has no version to run.
 	MaxRunMillicents *int64
@@ -104,45 +118,15 @@ type PlanAgentSpec struct {
 // PutOffer offers an agent, or revises its offer. An offer equal to the
 // current one keeps its revision. It returns the version the offer runs.
 func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec OfferSpec, maxOffers int) (offer Offer, version Version, err error) {
-	if spec.ModelKey == "" {
-		spec.ModelKey = api.AgentModelKeySeller
-	}
 	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		agent, err := s.activeAgent(ctx, tx, accountID, agentName)
 		if err != nil {
 			return err
 		}
-		if version, err = s.offeredVersion(ctx, tx, accountID, agent, spec); err != nil {
+		if err := s.offerEditable(ctx, tx, accountID, agent); err != nil {
 			return err
 		}
-		current, active, err := s.offer(ctx, tx, accountID, agent.ID)
-		if err != nil && !errors.Is(err, ErrOfferNotFound) {
-			return err
-		}
-		if active && current.OfferSpec == spec {
-			offer = current
-			return nil
-		}
-		others, err := s.q.CountOtherAgentOffers(ctx, tx, sqlc.CountOtherAgentOffersParams{AccountID: accountID, AgentID: agent.ID})
-		if err != nil {
-			return fmt.Errorf("count agent offers: %w", err)
-		}
-		if int(others) >= maxOffers {
-			return &LimitError{Limit: "AgentOffersPerAccount", Max: maxOffers, Observed: int(others) + 1}
-		}
-		revision, err := s.q.UpsertAgentOffer(ctx, tx, sqlc.UpsertAgentOfferParams{AgentID: agent.ID, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("save agent offer: %w", err)
-		}
-		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
-			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
-			PriceMillicents: spec.PriceMillicents, AiMarkupBasisPoints: int32(spec.AIMarkupBasisPoints), //nolint:gosec // G115: at most api.PlatformTenantAIMarkupMaxBasisPoints.
-			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ModelKey: spec.ModelKey,
-			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart,
-			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections)}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
-			return fmt.Errorf("save agent offer revision: %w", err)
-		}
-		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
+		offer, version, err = s.putOffer(ctx, tx, accountID, agent, spec, maxOffers, 0)
 		return err
 	})
 	if err != nil {
@@ -152,6 +136,64 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		return Offer{}, Version{}, err
 	}
 	return offer, version, nil
+}
+
+// putOffer saves an offer under the account's lock. managed is the released
+// version whose gregale.yaml it comes from, 0 for one made through the API.
+func (s *Store) putOffer(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec OfferSpec, maxOffers, managed int) (offer Offer, version Version, err error) {
+	if spec.ModelKey == "" {
+		spec.ModelKey = api.AgentModelKeySeller
+	}
+	if spec.Files == "" {
+		spec.Files = api.AgentOfferFilesNone
+	}
+	if spec.ChatPricing == "" {
+		spec.ChatPricing = api.AgentChatPerMessage
+	}
+	err = func() error {
+		if version, err = s.offeredVersion(ctx, tx, accountID, agent, spec); err != nil {
+			return err
+		}
+		current, active, err := s.offer(ctx, tx, accountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return err
+		}
+		if active && current.OfferSpec == spec {
+			offer = current
+			if current.ManagedVersion == managed {
+				return nil
+			}
+			offer.ManagedVersion = managed
+			if err := s.q.SetAgentOfferManagedVersion(ctx, tx, sqlc.SetAgentOfferManagedVersionParams{AgentID: agent.ID, ManagedVersion: optInt(managed)}); err != nil {
+				return fmt.Errorf("save the offer's version: %w", err)
+			}
+			return nil
+		}
+		others, err := s.q.CountOtherAgentOffers(ctx, tx, sqlc.CountOtherAgentOffersParams{AccountID: accountID, AgentID: agent.ID})
+		if err != nil {
+			return fmt.Errorf("count agent offers: %w", err)
+		}
+		// A changed offer adds none.
+		if !active && int(others) >= maxOffers {
+			return &LimitError{Limit: "AgentOffersPerAccount", Max: maxOffers, Observed: int(others) + 1}
+		}
+		revision, err := s.q.UpsertAgentOffer(ctx, tx, sqlc.UpsertAgentOfferParams{AgentID: agent.ID, AccountID: accountID, ManagedVersion: optInt(managed)})
+		if err != nil {
+			return fmt.Errorf("save agent offer: %w", err)
+		}
+		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
+			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
+			PriceMillicents: spec.PriceMillicents, AiMarkupBasisPoints: int32(spec.AIMarkupBasisPoints), //nolint:gosec // G115: at most api.PlatformTenantAIMarkupMaxBasisPoints.
+			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ModelKey: spec.ModelKey,
+			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart,
+			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections), Files: spec.Files, Chat: spec.Chat,
+			ChatPricing: spec.ChatPricing, ChatMessagesMax: optInt(spec.ChatMessagesMax)}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
+			return fmt.Errorf("save agent offer revision: %w", err)
+		}
+		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
+		return err
+	}()
+	return offer, version, err
 }
 
 // checkOfferConnections refuses an offer that asks customers for access its
@@ -185,18 +227,7 @@ func (s *Store) offeredVersion(ctx context.Context, tx pgx.Tx, accountID string,
 		if err != nil {
 			return Version{}, err
 		}
-		if version.Harness.Preset == api.AgentPresetClaudeCode {
-			return Version{}, ErrPresetNotOfferable
-		}
-		if spec.ModelKey == api.AgentModelKeyCustomer {
-			if _, err := s.missingCustomerKeys(ctx, tx, accountID, "", agent.ID, version.Version); err != nil {
-				return Version{}, err
-			}
-		}
-		if spec.CustomerStart && needsGitHubTarget(version) {
-			return Version{}, ErrDeliveryTargetMissing
-		}
-		if err := checkOfferConnections(spec, version); err != nil {
+		if err := s.offerable(ctx, tx, accountID, agent.ID, spec, version); err != nil {
 			return Version{}, err
 		}
 		if i == 0 {
@@ -206,9 +237,30 @@ func (s *Store) offeredVersion(ctx context.Context, tx pgx.Tx, accountID string,
 	return offered, nil
 }
 
+// offerable refuses a version that cannot run under the offer.
+func (s *Store) offerable(ctx context.Context, tx pgx.Tx, accountID, agentID string, spec OfferSpec, version Version) error {
+	if version.Harness.Preset == api.AgentPresetClaudeCode {
+		return ErrPresetNotOfferable
+	}
+	if spec.ModelKey == api.AgentModelKeyCustomer {
+		if _, err := s.missingCustomerKeys(ctx, tx, accountID, "", agentID, version.Version); err != nil {
+			return err
+		}
+	}
+	if spec.CustomerStart && needsGitHubTarget(version) {
+		return ErrDeliveryTargetMissing
+	}
+	return checkOfferConnections(spec, version)
+}
+
 // offer reads an agent's offer and whether it is active.
 func (s *Store) offer(ctx context.Context, db sqlc.DBTX, accountID, agentID string) (Offer, bool, error) {
-	row, err := s.q.GetAgentOffer(ctx, db, sqlc.GetAgentOfferParams{AgentID: agentID, AccountID: accountID})
+	return s.offerAt(ctx, db, accountID, agentID, 0)
+}
+
+// offerAt reads the offer as a revision had it; 0 is the latest.
+func (s *Store) offerAt(ctx context.Context, db sqlc.DBTX, accountID, agentID string, revision int) (Offer, bool, error) {
+	row, err := s.q.GetAgentOffer(ctx, db, sqlc.GetAgentOfferParams{AgentID: agentID, AccountID: accountID, Revision: optInt(revision)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Offer{}, false, ErrOfferNotFound
 	}
@@ -259,6 +311,9 @@ func (s *Store) WithdrawOffer(ctx context.Context, accountID, agentName string) 
 		if err != nil {
 			return err
 		}
+		if err := s.offerEditable(ctx, tx, accountID, agent); err != nil {
+			return err
+		}
 		n, err := s.q.WithdrawAgentOffer(ctx, tx, sqlc.WithdrawAgentOfferParams{AgentID: agent.ID, AccountID: accountID})
 		if err != nil {
 			return fmt.Errorf("withdraw agent offer: %w", err)
@@ -299,7 +354,16 @@ func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agen
 // brought, or a tenant billed in another currency. An offer on the
 // customer's own keys also needs one for each provider the version names.
 func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, v Version) error {
-	if v.Harness.Preset == api.AgentPresetClaudeCode {
+	preset := v.Harness.Preset
+	if a.ContinueFrom != "" {
+		// A follow-up keeps the harness of the run it continues.
+		from, err := s.override(ctx, tx, a.ContinueFrom)
+		if err != nil {
+			return err
+		}
+		preset = cmp.Or(from.Preset, preset)
+	}
+	if preset == api.AgentPresetClaudeCode {
 		return ErrPresetNotOfferable
 	}
 	foreign, err := s.q.TenantBillsOutsideUSD(ctx, tx, a.TenantID)
@@ -400,6 +464,7 @@ func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
 		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, AIMarkupBasisPoints: int64(row.AiMarkupBasisPoints),
 		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, ModelKey: row.ModelKey,
-		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart, TrialRuns: int(row.TrialRuns), Connections: string(row.Connections)},
+		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart, TrialRuns: int(row.TrialRuns), Connections: string(row.Connections),
+		Files: row.Files, Chat: row.Chat, ChatPricing: row.ChatPricing, ChatMessagesMax: int(row.ChatMessagesMax)}, ManagedVersion: int(row.ManagedVersion),
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

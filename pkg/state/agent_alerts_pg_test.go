@@ -246,6 +246,14 @@ func TestPgAgentRunFailures(t *testing.T) {
 	fail("triage", "api", "succeeded", time.Minute)
 	fail("triage", "api", "cancelled", time.Minute)
 	fail("from-api", "api", "failed", 3*time.Minute)
+	// A try of a fan-out that failed is no failure of the run it belongs to.
+	f.exec(t, `with parent as (insert into agent_runs (account_id, agent_id, agent_version, trigger, state, timeout_sec, finished_at)
+			select account_id, id, 1, 'api', 'succeeded', 300, $3 from agents where account_id = $1 and name = $2 returning id),
+		try as (insert into agent_runs (account_id, agent_id, agent_version, trigger, state, timeout_sec, outcome_code, finished_at)
+			select account_id, id, 1, 'api', 'failed', 300, 'harness_failed', $3 from agents where account_id = $1 and name = $2 returning id),
+		fanout as (insert into agent_run_fanouts (run_id, account_id, spec) select id, $1, '{}' from parent returning run_id)
+		insert into agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal) select try.id, fanout.run_id, $1, 'candidate', 1 from try, fanout`,
+		f.app.AccountID, "triage", now.Add(-time.Second))
 
 	count := func(appID, agent string) int64 {
 		t.Helper()
@@ -286,6 +294,39 @@ func TestPgAgentRunFailures(t *testing.T) {
 	runs, err := f.store.ListAgentRunFailures(ctx, f.app.AccountID, f.app.ID, "", now.Add(-time.Hour), now, 2)
 	if err != nil || len(runs) != 2 || runs[0].AgentName != "triage" || runs[0].State != "failed" || runs[1].State != "out_of_memory" || runs[0].OutcomeCode != "harness_failed" {
 		t.Fatalf("newest failures %+v %v", runs, err)
+	}
+
+	// adr: 20261222121500 amendment 5 — loops and spend count the same agents.
+	f.exec(t, `insert into agent_run_loops (run_id, account_id, tool, repeats, calls, first_at, stopped_at)
+		select r.id, r.account_id, t.tool, 5, 1, r.finished_at, case when t.tool = 'Bash' then now() end from agent_runs r, (values ('Bash'), ('Edit')) t(tool)
+		where r.account_id = $1`, f.app.AccountID)
+	f.exec(t, `insert into agent_run_ai_spend (run_id, account_id, spent_millicents, updated_at)
+		select id, account_id, case when trigger = 'dev' then 7000 else 1000 end, finished_at from agent_runs where account_id = $1`, f.app.AccountID)
+	for _, tc := range []struct {
+		what, appID, agent string
+		loops, spent       int64
+	}{
+		// The spend also has the test and dev runs, and both also have the
+		// runs that succeeded and were cancelled, and a fan-out and its try.
+		{"every agent", f.app.ID, "", 7, 15_000},
+		{"an agent no app declares", f.app.ID, "from-api", 1, 1000},
+		{"another app's agent", other.ID, "triage", 0, 0},
+	} {
+		n, err := f.store.CountAgentRunLoops(ctx, f.app.AccountID, tc.appID, tc.agent, now.Add(-time.Hour), now)
+		if err != nil || n != tc.loops {
+			t.Errorf("%s: %d loops %v, want %d", tc.what, n, err, tc.loops)
+		}
+		spend, err := f.store.AgentRunSpend(ctx, f.app.AccountID, tc.appID, tc.agent, now.Add(-time.Hour), now.Add(time.Hour), 2)
+		if err != nil || spend.Millicents != tc.spent || len(spend.Runs) > 2 {
+			t.Errorf("%s: spend %+v %v, want %d", tc.what, spend, err, tc.spent)
+		}
+		if tc.agent == "" && (len(spend.Runs) != 2 || spend.Runs[0].Trigger != "dev" || spend.Runs[0].Millicents != 7000) {
+			t.Errorf("dearest runs %+v", spend.Runs)
+		}
+	}
+	loops, err := f.store.ListAgentRunLoops(ctx, f.app.AccountID, f.app.ID, "from-api", now.Add(-time.Hour), now, 5)
+	if err != nil || len(loops) != 2 || loops[0].Tool != "Bash" || !loops[0].Stopped || loops[1].Stopped || loops[0].AgentName != "from-api" {
+		t.Fatalf("loops %+v %v", loops, err)
 	}
 
 	org := f.id(t, `insert into orgs (slug, name) values ($1, 'Team') returning id`, "team-"+uuid.NewString()[:8])

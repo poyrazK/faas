@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 // fakeDevRunsAPI wants working files uploaded before a run starts, and ends
@@ -151,6 +153,40 @@ func TestAgentDevRequestRefusals(t *testing.T) {
 	}
 	if _, ok := parseAgentDev([]string{"triage", "--no-files", "--checkout", "a/b@c"}); ok {
 		t.Error("--no-files and --checkout were accepted together")
+	}
+}
+
+// An inline script that starts with a blank line reaches Gregale as written.
+func TestAgentDevRequestKeepsAnInlineScript(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "prompt.md", "Check it.\n")
+	writeFile(t, dir, "gregale.yaml", `agents:
+  - name: check
+    harness:
+      preset: codex
+      run: ["python3", "-c", "\nimport json\ntry: x = 1\nexcept Exception: pass\n"]
+    prompt: prompt.md
+    timeout: 5m
+    tests:
+      - name: one
+        expect:
+          - { pointer: /n, equals: 3 }
+          - { pointer: /ok, equals: "true" }
+`)
+	want, ok, err := gregalemanifest.Load(dir)
+	if err != nil || !ok {
+		t.Fatalf("load: %t %v", ok, err)
+	}
+	req, err := agentDevRequest(agentDevOptions{name: "check", dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := gregalemanifest.ParseBytes([]byte(req.Manifest))
+	if err != nil {
+		t.Fatalf("the manifest sent is invalid: %v\n%s", err, req.Manifest)
+	}
+	if !reflect.DeepEqual(got.Agents, want.Agents) {
+		t.Fatalf("sent %+v, want %+v", got.Agents, want.Agents)
 	}
 }
 

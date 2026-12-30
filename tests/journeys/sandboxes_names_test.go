@@ -43,7 +43,12 @@ func (j *sandboxJourney) names(t *testing.T) {
 	if !ok {
 		t.Fatal("create --name --get-or-create failed")
 	}
-	closeSession := func(id string) { j.tg.run(t, time.Minute, "sandbox", "session", "close", id) }
+	closeSession := func(id string) {
+		t.Helper()
+		if res := j.tg.run(t, time.Minute, "sandbox", "session", "rm", id); res.exit != 0 {
+			t.Errorf("close %s = exit %d, %s", id, res.exit, j.tg.redact(res.problem()))
+		}
+	}
 	t.Cleanup(func() { closeSession(first) })
 	if again, ok := create("--get-or-create"); !ok || again != first {
 		t.Errorf("a second get-or-create gave %q, want the open session %q", again, first)
@@ -53,6 +58,26 @@ func (j *sandboxJourney) names(t *testing.T) {
 		t.Errorf("a plain create took a name in use and made %s", other)
 	}
 	j.tg.ok(t, time.Minute, "sandbox", "session", "update", first, "--lifetime", "30m")
+	// Two sessions of one batch get numbered names, and a taken one starts none
+	// (amendment 2).
+	batch := j.tg.run(t, 2*time.Minute, "sandbox", "session", "create", "--preset", "codex", "--name", name, "--count", "2", "--label", "e2ej="+j.label, "--json")
+	var names []string
+	for _, line := range strings.Split(strings.TrimSpace(string(batch.stdout)), "\n") {
+		var sb struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal([]byte(line), &sb) == nil && sb.ID != "" {
+			names = append(names, sb.Name)
+			t.Cleanup(func() { closeSession(sb.ID) })
+		}
+	}
+	if batch.exit != 0 || len(names) != 2 || names[0] != name+"-1" || names[1] != name+"-2" {
+		t.Errorf("a batch of 2 named %s = exit %d, names %v: %s", name, batch.exit, names, j.tg.redact(batch.problem()))
+	} else if res := j.tg.run(t, 2*time.Minute, "sandbox", "session", "create", "--preset", "codex", "--name", name, "--count", "2", "--label", "e2ej="+j.label); res.exit == 0 ||
+		!strings.Contains(res.problem(), name+"-1") {
+		t.Errorf("a batch under taken names = exit %d, %s", res.exit, j.tg.redact(res.problem()))
+	}
 	closeSession(first)
 	second, ok := create("--get-or-create")
 	if !ok || strings.EqualFold(second, first) {

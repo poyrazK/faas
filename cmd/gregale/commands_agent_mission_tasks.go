@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | worker create <mission-id> --agent NAME [--label KEY=VALUE] [--max N] | revoke <mission-id> <name> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
-	missionTaskUsage  = "usage: gregale agent mission task create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run <mission-id> [<number>] [flags]"
+	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | worker create <mission-id> --agent NAME [--label KEY=VALUE] [--max N] | revoke <mission-id> <name> | watch <mission-id> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
+	missionTaskUsage  = "usage: gregale agent mission task create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|attach|download|detach|redact|run <mission-id> [<number>] [flags]"
 	// `task run` gives these to its command, so the command's own `task`
 	// calls need no arguments.
 	envMissionID   = "GREGALE_MISSION_ID"
@@ -38,7 +38,7 @@ const (
 )
 
 // missionVerbs are the `agent mission` verbs of mission tasks.
-var missionVerbs = []string{"start", "finish", "participants", "join", "invite", "worker", "revoke", "feed", "task"}
+var missionVerbs = []string{"start", "finish", "participants", "join", "invite", "worker", "revoke", "feed", "watch", "task"}
 
 func cmdAgentMissionTasks(args []string) int {
 	if args[0] == "task" {
@@ -46,6 +46,9 @@ func cmdAgentMissionTasks(args []string) int {
 	}
 	if args[0] == "worker" {
 		return cmdAgentMissionWorker(args[1:])
+	}
+	if args[0] == "watch" {
+		return cmdAgentMissionWatch(args[1:])
 	}
 	verb := args[0]
 	fs := newFlagSet("agent mission "+verb, flag.ContinueOnError)
@@ -203,14 +206,18 @@ func printMissionFeed(out api.AgentMissionFeed) int {
 		return jsonOut(writeJSON(out))
 	}
 	for _, i := range out.Items {
-		if e := i.Event; e != nil {
-			_, _ = fmt.Fprintf(osStdout, "%s  mission  %s %s\n", e.At.UTC().Format(time.RFC3339), e.Kind, terminalSafe(strings.TrimSpace(e.App+" "+e.Reason+" "+e.Ref)))
-			continue
-		}
-		printTaskMessage(*i.Message)
+		printMissionFeedItem(i)
 	}
 	_, _ = fmt.Fprintf(osStdout, "Mission is %s. Continue: --after %s\n", out.MissionState, out.Next)
 	return 0
+}
+
+func printMissionFeedItem(i api.AgentMissionFeedItem) {
+	if e := i.Event; e != nil {
+		_, _ = fmt.Fprintf(osStdout, "%s  mission  %s %s\n", e.At.UTC().Format(time.RFC3339), e.Kind, terminalSafe(strings.TrimSpace(e.App+" "+e.Reason+" "+e.Ref)))
+	} else if i.Message != nil {
+		printTaskMessage(*i.Message)
+	}
 }
 
 func printTaskMessage(m api.AgentMissionTaskMessage) {
@@ -230,15 +237,15 @@ func printTaskMessage(m api.AgentMissionTaskMessage) {
 // the ones it takes.
 type missionTaskFlags struct {
 	as, state, title, brief, briefFile, assignee, schemaFile, planFile string
-	text, resultFile, token, cost                                      string
-	labels, needs                                                      stringList
+	text, resultFile, token, cost, dir                                 string
+	labels, needs, outputFiles                                         stringList
 	lease, wait                                                        time.Duration
 	after                                                              int64
 	progress, all                                                      bool
 }
 
 var missionTaskVerbs = map[string]string{ // verb → flags it takes
-	"create":   "as title brief brief-file label need assignee schema file",
+	"create":   "as title brief brief-file label need assignee schema output-file file",
 	"list":     "state label after",
 	"get":      "after",
 	"claim":    "as label lease",
@@ -251,6 +258,9 @@ var missionTaskVerbs = map[string]string{ // verb → flags it takes
 	"release":  "as token message cost-usd",
 	"reopen":   "as message",
 	"cancel":   "as message",
+	"attach":   "as",
+	"download": "dir",
+	"detach":   "as",
 	"redact":   "",
 	"run":      "as label lease wait all",
 }
@@ -279,6 +289,10 @@ func (f *missionTaskFlags) set(verb string) *flag.FlagSet {
 			fs.Var(&f.labels, name, "key=value (repeatable)")
 		case "need":
 			fs.Var(&f.needs, name, "number of a task that must be done first (repeatable)")
+		case "output-file":
+			fs.Var(&f.outputFiles, name, "name of a file the task must have before it can be completed (repeatable)")
+		case "dir":
+			fs.StringVar(&f.dir, name, ".", "folder to save the files in")
 		case "message":
 			fs.StringVar(&f.text, name, "", "text for the task's thread")
 		case "result":
@@ -316,6 +330,9 @@ func cmdAgentMissionTask(args []string) int {
 	fs := f.set(verb)
 	if err := parseInterspersed(fs, rest); err != nil {
 		return 1
+	}
+	if verb == "attach" || verb == "download" || verb == "detach" {
+		return cmdAgentMissionFiles(verb, fs.Args(), f)
 	}
 	mission, number, extra, ok := missionTaskArgs(verb, fs.Args())
 	if !ok || verb == "run" && len(command) == 0 {
@@ -390,7 +407,9 @@ func missionTaskArgs(verb string, args []string) (mission string, number int, se
 	return mission, number, seq, err == nil && number > 0
 }
 
-func readMissionFile(path string) ([]byte, error) {
+func readMissionFile(path string) ([]byte, error) { return readFileUpTo(path, missionFileMaxBytes) }
+
+func readFileUpTo(path string, limit int64) ([]byte, error) {
 	var in io.Reader = os.Stdin
 	if path != "-" {
 		file, err := openCustomerFile(path)
@@ -400,9 +419,9 @@ func readMissionFile(path string) ([]byte, error) {
 		defer func() { _ = file.Close() }()
 		in = file
 	}
-	raw, err := io.ReadAll(io.LimitReader(in, missionFileMaxBytes+1))
-	if err == nil && len(raw) > missionFileMaxBytes {
-		err = fmt.Errorf("%s is over %d bytes", path, missionFileMaxBytes)
+	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
+	if err == nil && int64(len(raw)) > limit {
+		err = fmt.Errorf("%s is over %d bytes", path, limit)
 	}
 	return raw, err
 }
@@ -438,11 +457,11 @@ func readMissionPlan(path string) ([]api.AgentMissionTaskInput, error) {
 }
 
 func missionTaskCreate(ctx context.Context, client *api.Client, mission string, f missionTaskFlags) int {
-	one := api.AgentMissionTaskInput{Title: f.title, Brief: f.brief, Labels: f.labels, Needs: f.needs, Assignee: f.assignee}
+	one := api.AgentMissionTaskInput{Title: f.title, Brief: f.brief, Labels: f.labels, Needs: f.needs, Assignee: f.assignee, OutputFiles: f.outputFiles}
 	tasks := []api.AgentMissionTaskInput{one}
 	var err error
 	switch {
-	case f.planFile != "" && (f.title != "" || f.brief != "" || f.briefFile != "" || f.schemaFile != "" || f.assignee != "" || len(f.labels)+len(f.needs) > 0):
+	case f.planFile != "" && (f.title != "" || f.brief != "" || f.briefFile != "" || f.schemaFile != "" || f.assignee != "" || len(f.labels)+len(f.needs)+len(f.outputFiles) > 0):
 		err = errors.New("--file holds the whole plan; leave out the flags for a single task")
 	case f.planFile != "":
 		tasks, err = readMissionPlan(f.planFile)
@@ -542,6 +561,12 @@ func printMissionTaskDetail(t api.AgentMissionTaskDetail) {
 	}
 	if len(t.ResultSchema) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  Result must match: %s\n", terminalSafe(string(t.ResultSchema)))
+	}
+	if len(t.OutputFiles) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  Needs these files to complete: %s\n", terminalSafe(strings.Join(t.OutputFiles, ", ")))
+	}
+	for _, f := range t.Files {
+		_, _ = fmt.Fprintf(osStdout, "  File #%d %s  %s  by %s\n", f.Task, terminalSafe(f.Name), api.FileSizeText(f.Bytes), terminalSafe(f.Author))
 	}
 	for _, n := range t.NeedResults {
 		_, _ = fmt.Fprintf(osStdout, "  Needs #%d (%s) %s\n", n.Number, n.State, terminalSafe(string(n.Result)))

@@ -48,6 +48,8 @@ var cliTreeVerbs = []string{
 	"buy",
 	// `agent offer charge waive` takes a run's charge off a customer's bill (ADR-20261222164500).
 	"waive",
+	// `agent offer signup hold` limits a customer to free runs (ADR-20261227203000).
+	"hold",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
@@ -84,6 +86,9 @@ var cliTreeReadNouns = []string{
 	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
 	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
 	"limits", "uptime",
+	// `agent trace settings` shows where agents send their traces and what is
+	// left of the month (ADR-20261228150000).
+	"settings",
 	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
 	"calls", "listings", "earnings", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
@@ -107,6 +112,8 @@ var cliTreeReadNouns = []string{
 	"tests",
 	// `agent mission participants` and `feed` (ADR-20261225073835).
 	"participants", "feed",
+	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
+	"questions",
 }
 
 // Rule 6: hyphens only inside these compound words.

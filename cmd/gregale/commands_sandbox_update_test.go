@@ -45,20 +45,35 @@ func TestSandboxExtraCredentials(t *testing.T) {
 
 func TestSandboxNameProblem(t *testing.T) {
 	for name, tc := range map[string]struct {
-		name, checkpoint string
-		getOrCreate      bool
-		count            int
-		ok               bool
+		name        string
+		getOrCreate bool
+		count       int
+		ok          bool
 	}{
 		"unnamed":           {count: 3, ok: true},
 		"named":             {name: "reviewer", getOrCreate: true, count: 1, ok: true},
 		"reuse needs name":  {getOrCreate: true, count: 1},
 		"bad name":          {name: "Reviewer_1", count: 1},
-		"several":           {name: "reviewer", count: 2},
-		"from a checkpoint": {name: "reviewer", count: 1, checkpoint: "c"},
+		"several":           {name: "reviewer", count: 2, ok: true},
+		"reuse several":     {name: "reviewer", getOrCreate: true, count: 2},
+		"too long to count": {name: strings.Repeat("a", 62), count: 2},
 	} {
-		if got := main.SandboxNameProblem(tc.name, tc.getOrCreate, tc.count, tc.checkpoint); (got == "") != tc.ok {
+		if got := main.SandboxNameProblem(tc.name, tc.getOrCreate, tc.count); (got == "") != tc.ok {
 			t.Errorf("%s: problem = %q, want accepted %v", name, got, tc.ok)
+		}
+	}
+}
+
+// adr: 20261227171500 — --paused-retention takes days, durations and plan.
+func TestSandboxPausedRetentionFlag(t *testing.T) {
+	for raw, want := range map[string]int64{"plan": 0, "1h": 3600, "180d": 180 * 86_400, "36500d": 3_153_600_000} {
+		if got, err := main.SandboxPausedRetentionFlag(raw); err != nil || got != want {
+			t.Errorf("%s = %d %v, want %d", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"59m", "36501d", "0", "-1h", "forever", "30"} {
+		if got, err := main.SandboxPausedRetentionFlag(raw); err == nil {
+			t.Errorf("%s was accepted as %d", raw, got)
 		}
 	}
 }

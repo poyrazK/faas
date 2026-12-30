@@ -10,6 +10,7 @@ package storagegrant
 // adr: 20261117190000
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -111,6 +112,15 @@ func Resolve(key string) Subject {
 	case "sources":
 		if build, ok := strings.CutSuffix(rest, ".tar.gz"); ok && canonicalUUID(build) {
 			return Subject{Class: ClassBuild, ID: build}
+		}
+	case "sandbox-run-files":
+		// <account>/<session>/<action>/<n>: a desktop run's kept files
+		// (ADR-20261215080439 amendment 8).
+		parts := strings.Split(rest, "/")
+		if len(parts) == 4 && canonicalUUID(parts[0]) && canonicalUUID(parts[1]) && canonicalUUID(parts[2]) {
+			if n, err := strconv.Atoi(parts[3]); err == nil && n > 0 && strconv.Itoa(n) == parts[3] {
+				return Subject{Class: ClassSandboxAccount, ID: parts[0]}
+			}
 		}
 	case "sandbox-screenshots", "sandbox-pdfs":
 		// <account>/<session>/<action>.jpg, or .pdf for a pdf action's kept

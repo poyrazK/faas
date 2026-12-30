@@ -125,6 +125,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("workspace_sync_review", j.workspaceSyncReview)
 	s.check("workspace_fork_transfer", j.workspaceForkTransfer)
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
+	s.check("handoff_and_pull", j.keepingMainAlive(j.handoff))
 	s.check("cli_port_forward", j.portForward)
 	s.check("public_tcp_port", j.publicTCP)
 	// These run on their own sessions for ~10 minutes; the main session is
@@ -137,11 +138,14 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
 	s.check("docker_private_image", j.keepingMainAlive(j.dockerPrivateImage))
 	s.check("private_app_calls", j.keepingMainAlive(j.privateApp))
+	s.check("private_app_connects_to_session", j.keepingMainAlive(j.privateCaller))
 	s.check("private_group", j.keepingMainAlive(j.privateGroup))
+	s.check("connector", j.keepingMainAlive(j.connector))
 	s.check("sdk_download", j.sdkDownload)
 	s.check("checkpoint_volume_gating", j.storageGating)
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
 	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
+	s.check("named_volume_files", j.keepingMainAlive(j.namedVolumeFiles))
 	s.check("checkpoints_and_volumes_cli", j.keepingMainAlive(j.checkpointsCLI))
 	s.step("close_session", j.close)
 }
@@ -534,8 +538,9 @@ func (j *sandboxJourney) folderMount(t *testing.T) {
 	if strings.Join(strings.Fields(got), " ") != "saved 750 a" {
 		t.Errorf("the mounted folder reads %q, want its file through the link, mode 750 and nothing else in /workspace", got)
 	}
+	j.mustRunIn(t, second, token, "mkdir /workspace/b")
 	if res := mount("/workspace/b"); res.err != nil || res.status != http.StatusCreated {
-		t.Fatalf("mount the folder again: %s", j.tg.redact(res.String()))
+		t.Fatalf("mount the folder again, on an empty directory: %s", j.tg.redact(res.String()))
 	}
 	if got := j.mustRunIn(t, second, token, "cat /workspace/b/lib.txt"); got != "saved" {
 		t.Errorf("a second mount reads %q after a write in the first, want saved", got)

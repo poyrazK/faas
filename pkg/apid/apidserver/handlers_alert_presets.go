@@ -618,7 +618,13 @@ func unsealAlertRuleWebhookSecret(ctx context.Context, sealed []byte) ([]byte, *
 // rotate-overlap-isolation concern (e.g. refusing to unseal
 // with the previous-previous key) can land here without
 // cross-cutting the MFA path.
+//
+// Without FAAS_HOST_AGE_IDENTITY_PATH there are none, and callers in the
+// background (the realtime reconciler) must get that instead of a panic.
 var hostIdentitiesForUnseal = func(_ context.Context) []*agekey.Identity {
+	if mfaIdentities == nil {
+		return nil
+	}
 	return mfaIdentities()
 }
 

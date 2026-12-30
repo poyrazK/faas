@@ -38,15 +38,27 @@ func (e *Engine) AdmitExecution(ctx context.Context, request ExecutionRestoreReq
 	if err != nil {
 		return nil, fmt.Errorf("sched: admit execution %s: resolve node %s: %w", request.ID, request.NodeID, err)
 	}
-	if err := e.ledger.Admit(Request{
+	admission := Request{
 		Instance: request.ID, Plan: request.Plan, Kind: KindExecution,
 		RAMMB: request.MemSizeMiB, VCPU: request.VcpuCount, CPUMillicores: request.CPUMillicores,
 		NodeID: request.NodeID, NodeCeilingMB: limits.ceilingMB,
 		VCPUBudget: limits.vcpuBudget, CPUBudgetMillicores: limits.cpuBudgetMillicores,
-	}); err != nil {
+	}
+	reserveExecutionCPUBoost(&admission, request, time.Now())
+	if err := e.ledger.Admit(admission); err != nil {
 		return nil, fmt.Errorf("sched: admit execution %s: %w", request.ID, err)
 	}
 	return func() { e.ledger.Release(request.ID) }, nil
+}
+
+// reserveExecutionCPUBoost books the extra CPU a boosted Run may use while it
+// starts (ADR-171 amendment 14).
+func reserveExecutionCPUBoost(admission *Request, request ExecutionRestoreRequest, now time.Time) {
+	if !request.StartupCPUBoost {
+		return
+	}
+	admission.CPUStartupBoostMillicores = startupCPUBoostQuota(request.CPUMillicores)
+	admission.CPUStartupBoostUntil = now.Add(api.ExecutionCPUBoostReservation)
 }
 
 // admitExecution reserves the run's machine, waiting for node memory until ctx
@@ -70,6 +82,31 @@ func (c *ExecutionCoordinator) admitExecution(ctx context.Context, request Execu
 			c.log.Warn("schedd: execution waits for node capacity", "execution_id", request.ID, "memory_mb", request.MemSizeMiB)
 		}
 		if !waitExecutionInterval(ctx, executionCapacityRetryInterval) {
+			return nil, errors.Join(err, ctx.Err())
+		}
+	}
+}
+
+// executionDiskRetryInterval spaces the restore attempts of a Run whose node
+// is short of disk.
+const executionDiskRetryInterval = 2 * time.Second
+
+// restoreExecution starts the Run's VM. A node below its free-disk floor
+// refuses before anything runs, so the Run waits for room until ctx ends, as
+// it does for memory (ADR-171 amendment 15).
+func (c *ExecutionCoordinator) restoreExecution(ctx context.Context, request ExecutionRestoreRequest) (ExecutionSession, error) {
+	waiting := false
+	for {
+		session, err := c.backend.Restore(ctx, request)
+		var problem *api.Problem
+		if err == nil || !errors.As(err, &problem) || problem.Code != api.CodeCapacity {
+			return session, err
+		}
+		if !waiting {
+			waiting = true
+			c.log.Warn("schedd: execution waits for node disk", "execution_id", request.ID, "disk_mb", request.Limits.EphemeralDiskMB)
+		}
+		if !waitExecutionInterval(ctx, executionDiskRetryInterval) {
 			return nil, errors.Join(err, ctx.Err())
 		}
 	}

@@ -274,6 +274,8 @@ type answerStream struct {
 	// heard, when set, gets each piece of text as it arrives, and "" when a
 	// tool call interrupts it.
 	heard func(text string)
+	// called, when set, gets the name of each tool as it is asked for.
+	called func(tool string)
 }
 
 type streamedCall struct {
@@ -296,6 +298,9 @@ func (s *answerStream) call(index int, name, arguments string) {
 	s.flushProse()
 	if s.heard != nil {
 		s.heard("")
+	}
+	if s.called != nil {
+		s.called(name)
 	}
 	c := &streamedCall{index: index, name: name}
 	c.arguments.WriteString(arguments)

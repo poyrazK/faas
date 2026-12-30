@@ -41,7 +41,9 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	var contextVersion *int
 	err := a.pool.QueryRow(ctx, `
 		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, coalesce(offer.model_key = 'customer', false), version.record_content,
-		       context.package, context.version, coalesce(left(message.content, 1000), '')
+		       context.package, context.version, coalesce(left(message.content, 1000), ''),
+		       coalesce(version.loop_limit, 0),
+		       EXISTS (SELECT 1 FROM agent_run_loops loop WHERE loop.run_id = run.id AND loop.stopped_at IS NOT NULL)
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
@@ -71,9 +73,11 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.enabled
 		   AND integration.owner_kind = 'customer'
 		   AND integration.ai_provider IS NOT NULL
-		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
+		   AND version.model_integrations ->> integration.ai_provider = integration.id::text
+		   AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = run.id AND o.test_command IS NOT NULL)`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID, agentcontext.SuiteContextPrefix,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage,
+		&grant.LoopLimit, &grant.LoopStopped)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}
@@ -86,12 +90,37 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	return grant, true, nil
 }
 
+// NoteAgentRunLoop keeps the run's longest loop on tool. The note is written
+// once per run, however many calls the loop's harness retries.
+func (a *PostgresAgentRuns) NoteAgentRunLoop(ctx context.Context, run AgentRunIdentity, tool string, repeats, calls int, stop bool) (AgentRunLoopNote, error) {
+	var note AgentRunLoopNote
+	err := a.pool.QueryRow(ctx, `
+		WITH before AS (
+			SELECT stopped_at IS NOT NULL AS stopped FROM agent_run_loops WHERE run_id = $1::uuid AND tool = $3
+		), noted AS (
+			INSERT INTO agent_run_loops AS l (run_id, account_id, tool, repeats, calls, stopped_at)
+			SELECT id, account_id, $3, $4, $5, CASE WHEN $6 THEN now() END FROM agent_runs WHERE id = $1::uuid AND account_id = $2::uuid
+			ON CONFLICT (run_id, tool) DO UPDATE SET repeats = greatest(l.repeats, excluded.repeats),
+			       calls = CASE WHEN excluded.repeats > l.repeats THEN excluded.calls ELSE l.calls END,
+			       last_at = now(), stopped_at = coalesce(l.stopped_at, excluded.stopped_at)
+			RETURNING l.stopped_at IS NOT NULL AS stopped
+		)
+		SELECT NOT EXISTS (SELECT 1 FROM before), noted.stopped AND NOT coalesce((SELECT stopped FROM before), false) FROM noted`,
+		run.RunID, run.AccountID, tool, repeats, calls, stop).Scan(&note.First, &note.Stopped)
+	if err != nil {
+		return AgentRunLoopNote{}, fmt.Errorf("record agent run loop: %w", err)
+	}
+	return note, nil
+}
+
+var _ AgentRunLoopStore = (*PostgresAgentRuns)(nil)
+
 // noteAgentRunRefusal keeps whether the run's latest call was refused by its
 // cap, which explains a run that then fails (ADR-20261224190100). A call that
 // fits clears it: an earlier one may only have waited for reservations.
 func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused bool) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END
+		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END, mission_refusal = NULL
 		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR $2)`, runID, refused); err != nil {
 		return fmt.Errorf("record agent run refusal: %w", err)
 	}
@@ -113,6 +142,10 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 	}
 	var decision AgentRunSpendDecision
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+		shared, inFanout, err := fanoutRoom(ctx, tx, runID)
+		if err != nil {
+			return err
+		}
 		var spent int64
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO agent_run_ai_spend (run_id, account_id) VALUES ($1::uuid, $2::uuid)
@@ -129,12 +162,17 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 			 WHERE run_id = $1::uuid AND (expires_at > clock_timestamp() OR `+unsettledRunReservation+`)`, runID).Scan(&held); err != nil {
 			return fmt.Errorf("read agent run reservations: %w", err)
 		}
-		fits := spent < budget && spent+held+reserve <= budget
+		left, room := budget-spent, budget-spent-held
+		if inFanout {
+			// Both limits bind the call, so it is told the tighter room.
+			left, room = min(left, shared.left), min(room, shared.room)
+		}
+		fits := left > 0 && reserve <= room
 		if err := noteAgentRunRefusal(ctx, tx, runID, !fits); err != nil {
 			return err
 		}
 		if !fits {
-			decision = AgentRunSpendDecision{LeftMillicents: max(budget-spent, 0), HeldMillicents: held}
+			decision = AgentRunSpendDecision{LeftMillicents: max(left, 0), HeldMillicents: left - room}
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `
@@ -149,6 +187,41 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 		return AgentRunSpendDecision{}, err
 	}
 	return decision, nil
+}
+
+// budgetRoom is a budget less settled spend (left), and less the
+// reservations in flight too (room).
+type budgetRoom struct{ left, room int64 }
+
+// fanoutRoom reads what is left of the budget the members of a fan-out share;
+// ok is false when there is none (ADR-20261224162000). It locks the fan-out,
+// before the caller locks the run, so its members' calls are admitted one at
+// a time. A settlement moves a hold to spend in one statement, and one
+// statement reads both here.
+func fanoutRoom(ctx context.Context, tx pgx.Tx, runID string) (room budgetRoom, ok bool, err error) {
+	var fanout string
+	var budget int64
+	err = tx.QueryRow(ctx, `
+		SELECT f.run_id::text, f.ai_budget_millicents
+		  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id = m.fanout_run_id
+		 WHERE m.run_id = $1::uuid AND f.ai_budget_millicents IS NOT NULL
+		   FOR UPDATE OF f`, runID).Scan(&fanout, &budget)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return budgetRoom{}, false, nil
+	}
+	if err != nil {
+		return budgetRoom{}, false, fmt.Errorf("lock fan-out budget: %w", err)
+	}
+	var spent, held int64
+	if err := tx.QueryRow(ctx, `
+		SELECT coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s
+		                    JOIN agent_run_fanout_members m ON m.run_id = s.run_id WHERE m.fanout_run_id = $1::uuid), 0)::bigint,
+		       coalesce((SELECT sum(r.reserved_millicents) FROM agent_run_ai_reservations r
+		                    JOIN agent_run_fanout_members m ON m.run_id = r.run_id
+		                   WHERE m.fanout_run_id = $1::uuid AND r.expires_at > clock_timestamp()), 0)::bigint`, fanout).Scan(&spent, &held); err != nil {
+		return budgetRoom{}, false, fmt.Errorf("read fan-out spend: %w", err)
+	}
+	return budgetRoom{left: budget - spent, room: budget - spent - held}, true, nil
 }
 
 // SettleAgentRunSpend drops the call's reservation and adds its cost. The

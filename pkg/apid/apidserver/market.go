@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
 	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
@@ -37,7 +38,60 @@ func (s *server) configureMarket(pool *pgxpool.Pool) {
 		Released:       s.marketReleased,
 		Host:           api.MarketHostLabel + "." + s.domain,
 		Try:            s.tryMarketExample,
+		StartJob:       s.startMarketJob,
+		WaitJob:        s.waitMarketJob,
 	}
+	if s.agentAPI != nil {
+		s.agentAPI.Market, s.agentAPI.MarketBuyer = s.market, s.marketBuyer
+	}
+}
+
+// marketBuyer is who an app's hosted agents call services for: the
+// organization the app belongs to.
+func (s *server) marketBuyer(ctx context.Context, acct state.Account, appID string) (market.Buyer, error) {
+	app, err := s.store.AppByID(ctx, appID)
+	if errors.Is(err, state.ErrNotFound) || err == nil && app.AccountID != acct.ID {
+		return market.Buyer{}, &market.Refused{Reason: "The marketplace is not available to this thread."}
+	}
+	return market.Buyer{AccountID: acct.ID, OrgID: app.OrgID}, err
+}
+
+// startMarketJob queues an agent's paid call as the gateway queues a paid
+// call to an async route. It runs once: a call that fails is free, and the
+// agent decides whether to repeat it.
+func (s *server) startMarketJob(ctx context.Context, job market.Job) (string, error) {
+	busy := &market.Refused{Reason: "The service takes no more work now. Nothing was charged; try again later with a new call."}
+	app, err := s.store.AppByID(ctx, job.AppID)
+	if err != nil {
+		return "", err
+	}
+	owner, err := s.store.AccountByID(ctx, job.AccountID)
+	if err != nil {
+		return "", err
+	}
+	limits, ok := api.LimitsFor(owner.Plan)
+	if !ok || !owner.Active() || !app.AcceptsRequestInvocations() {
+		return "", busy
+	}
+	accepted, err := gateway.EnqueueAsyncRoute(ctx, s.store, gateway.AsyncRouteRequest{
+		AppID: app.ID, AccountID: owner.ID, Scope: state.DefaultEnvScope, Method: job.Method, Path: job.Path, Payload: job.Payload,
+		Headers: job.Headers, IdempotencyKey: "market-call:" + job.CallID, BeforeStore: job.Attach, DeadlineAt: &job.Deadline,
+		RetryPolicy: &api.RetryPolicyDTO{MaxAttempts: 1}, MaxPending: limits.MaxQueueDepth, MaxBacklogBytes: limits.MaxQueueBacklogBytesPerAccount,
+	})
+	if errors.Is(err, state.ErrQuotaExceeded) {
+		return "", busy
+	}
+	return accepted.ID, err
+}
+
+func (s *server) waitMarketJob(ctx context.Context, id string) {
+	if s.invocationCompletion == nil {
+		return
+	}
+	_ = s.invocationCompletion.Wait(ctx, id, api.MarketAgentCallWait, func(ctx context.Context) bool {
+		row, err := s.store.InvocationByID(ctx, id)
+		return err == nil && invocationSettled(row.State)
+	})
 }
 
 func (s *server) marketReleased(ctx context.Context, accountID string) bool {

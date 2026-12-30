@@ -1,8 +1,10 @@
 package journeys
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,12 +42,16 @@ const (
 // soldScript is the harness: it holds memory for a few seconds, so usage is
 // measurable, writes a result and exits as its input says.
 const soldScript = `
-import json, sys, time
+import json, os, sys, time
+FILES = "/input/repo/files"
 event = json.load(open(sys.argv[1]))
 held = bytearray(64 << 20)
 time.sleep(5)
+files = {}
+for name in os.listdir(FILES) if os.path.isdir(FILES) else []:
+    files[name] = open(os.path.join(FILES, name)).read()
 with open(sys.argv[2], "w") as f:
-    json.dump({"echo": event["note"]}, f)
+    json.dump({"echo": event["note"], "files": files}, f)
 sys.exit(event["exit"])
 `
 
@@ -76,6 +82,9 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 		fixed: &soldCustomer{agentToolsJourney: &agentToolsJourney{tg: tg, name: tg.slug("sold-fixed")}, ref: soldFixedRef},
 		usage: &soldCustomer{agentToolsJourney: &agentToolsJourney{tg: tg, name: tg.slug("sold-usage")}, ref: soldUsageRef}}
 	j.fixed.released(t, "agent-offers")
+	hidden := hiddenCapabilities(t, tg)
+	skipHidden(t, hidden, "platform-tenants")
+	skipHidden(t, hidden, "api-monetization")
 	j.fixed.available(t)
 	j.usage.key = j.fixed.key
 	if res := tg.run(t, time.Minute, "api", "tenant", "plan", "list"); strings.Contains(res.problem(), "no such API route") {
@@ -110,6 +119,10 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 	s.check("trial_run_is_free", j.trialRun)
 	s.check("schedule_starts_a_run", j.schedule)
 	s.check("page_carries_the_seller", j.sellerPage)
+	s.check("run_reads_a_file", j.runWithFile)
+	s.check("customer_webhook_gets_its_run", j.webhook)
+	s.check("conversation_answers_twice", j.conversation)
+	s.check("stranger_signs_up_and_buys", j.stranger)
 }
 
 func (j *agentsSoldJourney) customers() []*soldCustomer { return []*soldCustomer{j.fixed, j.usage} }
@@ -239,9 +252,14 @@ func (j *agentsSoldJourney) catalogs(t *testing.T) {
 // concurrent runs, so a busy answer is asked again.
 func (c *soldCustomer) startRun(t *testing.T, exit int) string {
 	t.Helper()
+	return c.startRunWith(t, map[string]any{"inputs": map[string]any{"note": c.ref, "exit": exit}})
+}
+
+func (c *soldCustomer) startRunWith(t *testing.T, body map[string]any) string {
+	t.Helper()
 	var id string
 	eventually(t, "the customer's run accepted", agentToolsRunWait, 5*time.Second, func() (bool, string) {
-		r := c.self(http.MethodPost, "/agents/"+c.name+"/runs", map[string]any{"inputs": map[string]any{"note": c.ref, "exit": exit}})
+		r := c.self(http.MethodPost, "/agents/"+c.name+"/runs", body)
 		if r.status == http.StatusTooManyRequests && problemCode(r.body) == "agent_starts_busy" {
 			return false, r.String()
 		}
@@ -598,5 +616,120 @@ func (j *agentsSoldJourney) sellerPage(t *testing.T) {
 	r := send(http.MethodPost, "https://"+link.Host+"/v1/customer-agents/session", map[string]string{"Content-Type": "application/json"}, body)
 	if r.status != http.StatusCreated || str(jsonBody(t, r), "seller_name") != "E2E Page Seller" {
 		t.Fatalf("open the page: status %d", r.status)
+	}
+}
+
+// runWithFile: a file the customer uploads is in its run, and only its own
+// runs can use it.
+func (j *agentsSoldJourney) runWithFile(t *testing.T) {
+	if doc := j.offerCLI(t, "set", j.usage.name, "--files", "optional"); str(doc, "files") != "optional" || field(doc, "customer_start") != true {
+		t.Fatalf("offer: %s", compact(doc))
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "terms.txt")
+	if err == nil {
+		_, err = part.Write([]byte("ninety days"))
+	}
+	if err != nil || form.Close() != nil {
+		t.Fatal("write the upload")
+	}
+	c := j.usage
+	r := send(http.MethodPost, j.tg.api+"/v1/platform-tenant-self/agents/"+c.name+"/files",
+		map[string]string{"Authorization": "Bearer " + c.token, "Content-Type": form.FormDataContentType()}, body.Bytes())
+	files := str(jsonBody(t, r), "id")
+	if r.status != http.StatusCreated || files == "" {
+		t.Fatalf("upload a file: %s", r)
+	}
+	inputs := map[string]any{"note": c.ref, "exit": 0}
+	if r := j.fixed.self(http.MethodPost, "/agents/"+j.fixed.name+"/runs", map[string]any{"inputs": inputs, "files_id": files}); r.status/100 != 4 {
+		t.Fatalf("another customer started a run with the file: %s", r)
+	}
+	id := c.startRunWith(t, map[string]any{"inputs": inputs, "files_id": files})
+	c.finished(t, id, "succeeded")
+	out := c.self(http.MethodGet, "/agent-runs/"+id+"/outputs", nil)
+	if text := compact(field(jsonBody(t, out), "result.files")); out.status != http.StatusOK || !strings.Contains(text, "ninety days") {
+		t.Fatalf("the run did not read the file: %s", out)
+	}
+}
+
+// webhook: the customer sets its own receiver, and the seller sees the
+// delivery of its run. The receiver answers 404; the delivery is what counts.
+func (j *agentsSoldJourney) webhook(t *testing.T) {
+	c := j.usage
+	r := c.self(http.MethodPut, "/agent-webhook", map[string]any{"url": j.tg.api + "/e2e-agents-sold", "events": []string{"platform_tenant.agent_run.finished"}})
+	hook := jsonBody(t, r)
+	if r.status != http.StatusOK || str(hook, "secret") == "" {
+		t.Fatalf("set the webhook: status %d", r.status)
+	}
+	j.tg.addSensitive(str(hook, "secret"))
+	t.Cleanup(func() {
+		if r := c.self(http.MethodDelete, "/agent-webhook", nil); r.status != http.StatusNoContent {
+			t.Errorf("delete the webhook: %s", r)
+		}
+	})
+	if r := c.self(http.MethodGet, "/agent-webhook", nil); r.status != http.StatusOK || strings.Contains(string(r.body), str(hook, "secret")) {
+		t.Fatalf("read the webhook: status %d", r.status)
+	}
+	if r := j.fixed.self(http.MethodGet, "/agent-webhook", nil); r.status != http.StatusNotFound {
+		t.Fatalf("another customer reads the webhook: status %d", r.status)
+	}
+	id := c.startRun(t, 0)
+	c.finished(t, id, "succeeded")
+	hooks := "/v1/account/platform-tenants/" + c.tenant + "/webhooks"
+	hookID := ""
+	for _, h := range asList(jsonBody(t, j.tg.apiCall(http.MethodGet, hooks, nil, j.tg.token))["webhooks"]) {
+		if str(h, "target_url") == str(hook, "url") {
+			hookID = str(h, "id")
+		}
+	}
+	if hookID == "" {
+		t.Fatal("the seller does not see the customer's webhook")
+	}
+	eventually(t, "the run's event was sent", 5*time.Minute, 10*time.Second, func() (bool, string) {
+		r := j.tg.apiCall(http.MethodGet, hooks+"/"+hookID+"/deliveries", nil, j.tg.token)
+		return r.status == http.StatusOK && strings.Contains(string(r.body), "platform_tenant.agent_run.finished"), r.String()
+	})
+}
+
+// conversation: each message is a run of its own, answered from the ones
+// before it. The harness is a script, so its answer is not read.
+func (j *agentsSoldJourney) conversation(t *testing.T) {
+	c := j.usage
+	if doc := j.offerCLI(t, "set", c.name, "--chat"); field(doc, "chat") != true {
+		t.Fatalf("offer: %s", compact(doc))
+	}
+	r := c.self(http.MethodPost, "/agents/"+c.name+"/conversations", map[string]any{"message": "hello", "inputs": map[string]any{"note": c.ref, "exit": 0}})
+	if code := problemCode(r.body); code == "agent_chat_off" {
+		t.Skipf("hosted conversations are not released to this account: %s", code)
+	}
+	id := str(jsonBody(t, r), "id")
+	if r.status != http.StatusCreated || id == "" {
+		t.Fatalf("start a conversation: %s", r)
+	}
+	path := "/agent-conversations/" + id
+	t.Cleanup(func() { c.self(http.MethodDelete, path, nil) })
+	if r := j.fixed.self(http.MethodGet, path, nil); r.status != http.StatusNotFound {
+		t.Fatalf("another customer reads the conversation: status %d", r.status)
+	}
+	idle := func() {
+		eventually(t, "the turn ended", agentToolsRunWait, 5*time.Second, func() (bool, string) {
+			r := c.self(http.MethodGet, path, nil)
+			return str(jsonBody(t, r), "state") == "idle", r.String()
+		})
+	}
+	idle()
+	if r := c.self(http.MethodPost, path+"/messages", map[string]any{"message": "and again"}); r.status != http.StatusAccepted {
+		t.Fatalf("send a second message: %s", r)
+	}
+	idle()
+	asked := 0
+	for _, m := range asList(jsonBody(t, c.self(http.MethodGet, path+"/messages", nil))["items"]) {
+		if str(m, "role") == "user" {
+			asked++
+		}
+	}
+	if asked != 2 {
+		t.Fatalf("the conversation has %d messages of the customer's, want 2", asked)
 	}
 }

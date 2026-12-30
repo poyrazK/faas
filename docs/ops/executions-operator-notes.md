@@ -31,10 +31,19 @@ rollback requirements.
 ## The Free plan
 
 `faas_code_runs_free` (`FAAS_EXECUTION_FREE_PLAN_ENABLED` on apid) opens plain
-runs to Free accounts: one unfinished run, 10 s, 256 MB (ADR-20261224120000). It
-is off by default. Deploy schedd first, because schedd keeps Free runs behind
+runs to Free accounts: one unfinished run, 10 s, 256 MB, 200 runs in any 24
+hours (ADR-20261224120000). It is off by default. Deploy schedd first, because schedd keeps Free runs behind
 paid ones and to 8 live runs across the fleet. Turning it off refuses Free at
 once; admitted runs finish.
+
+## A full CPU at the start of small runs
+
+`faas_code_runs_startup_cpu_boost` (`FAAS_EXECUTION_STARTUP_CPU_BOOST` on schedd,
+compute nodes) lets runs below one CPU use one full CPU while they start and
+shortly after (ADR-171 amendment 14). It is off by default. Release vmmd first;
+an older one ignores the request. vmmd logs `startup CPU boost tail complete`
+with the run's id when it puts the run's own quota back. Runs that end sooner log
+nothing.
 
 ## Runs that reach named hosts
 
@@ -66,7 +75,15 @@ apid and the public/internal API proxies before setting
 writer gate defaults off. Disable it before rollback, drain queued extended
 Runs and retain compatible file readers, keys, storage and GC until all retained
 files expire or are deleted. `extended_admissions` in Runs capabilities reports
-the new admission gate. The feature remains preview.
+the new admission gate. The feature remains preview: only accounts that a rule
+on the `run-extensions` platform flag names can reach its routes, and Runs
+capabilities offers it to those accounts only.
+
+apid and every compute node need the same object store: apid writes input files
+that vmmd reads, and vmmd writes output files that apid serves. Keep
+`FAAS_STORAGE_ACCESS=secretd` off on the nodes while files are on;
+`pkg/storagegrant` does not know the `execution-files/` keys yet and refuses
+them.
 
 ## Dependency profiles
 
@@ -160,3 +177,15 @@ disabled, it verifies that admission fails closed with the documented 501
 problem. When enabled, it submits a bounded Node 24 run and polls its receipt
 until stdout contains the smoke marker. Set `GREGALE_API_URL` for a non-default
 origin and `FAAS_EXECUTION_SMOKE_TIMEOUT_SECONDS` to change the polling limit.
+
+## Run disks (ADR-171 amendment 15)
+
+vmmd extends each Run's own disk to its `ephemeral_disk_mb` plus 24 MB before
+the VM starts; blocks are used only as the Run writes them. Right after a node
+gets this release, vmmd logs `restore failed, falling back to cold boot` with
+`captured with a smaller run disk` until the new base's templates are captured.
+A lasting stream of that line means the node's templates are not being
+recaptured. schedd logs `execution waits for node disk` while a node is
+below `sandbox_node_min_free_disk_gb` plus the disk promised to its live Runs.
+A dependency environment built before this release keeps the 10 MB; create it
+again to fix that.

@@ -189,6 +189,8 @@ type Querier interface {
 	// used within the window, newest use first. A windowed rule lets it cover
 	// the same request again until the window closes.
 	AgentApprovalUsedWithin(ctx context.Context, db DBTX, arg AgentApprovalUsedWithinParams) (pgtype.UUID, error)
+	// Whether an earlier message paid for a conversation that is charged once.
+	AgentConversationCharged(ctx context.Context, db DBTX, conversationID pgtype.UUID) (bool, error)
 	// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 	AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error)
 	AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCallParams) (AgentInboxCall, error)
@@ -224,6 +226,11 @@ type Querier interface {
 	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
 	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
+	// The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
+	// model spend of the runs whose spend last changed in a window, the dearest
+	// runs first, with the total of all of them on each row. Every run counts,
+	// dev and test runs too: they cost the same.
+	AgentRunSpend(ctx context.Context, db DBTX, arg AgentRunSpendParams) ([]AgentRunSpendRow, error)
 	// The runs of the agent the tenant's plan in effect at the given time
 	// includes per UTC month, and how many of that month's runs used them.
 	AgentRunsIncludedAt(ctx context.Context, db DBTX, arg AgentRunsIncludedAtParams) (AgentRunsIncludedAtRow, error)
@@ -1015,6 +1022,8 @@ type Querier interface {
 	// Claims always allow an event to inspect demand and drain surplus workers.
 	// The returned failure deadline gates new admission inside the reconciler.
 	ClaimWorkerRecovery(ctx context.Context, db DBTX, arg ClaimWorkerRecoveryParams) (WorkerRecovery, error)
+	// A person who lowers or cancels the plan ends every mandate of the account.
+	ClearAccountAgentPlanMandates(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// A correct authenticator code clears the account's counted attempts
 	// (ADR 20261110120000).
 	ClearAccountMailSlot(ctx context.Context, db DBTX, arg ClearAccountMailSlotParams) error
@@ -1307,11 +1316,17 @@ type Querier interface {
 	CountActiveWorkflowRunsForRetry(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForRetryParams) (int64, error)
 	// The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 	// that failed, timed out or ran out of memory in a window, whatever started
-	// them; dev and test runs do not count. An app rule counts the agents the
+	// them; dev and test runs do not count, nor do the members of a fan-out
+	// (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 	// app declares and the account's agents that no app declares. The latter are
 	// left out of an organization's app, whose rules its members read: they are
 	// the creator's own.
 	CountAgentRunFailures(ctx context.Context, db DBTX, arg CountAgentRunFailuresParams) (int64, error)
+	// The agent_run_loops alert metric (ADR-20261222121500 amendment 5): hosted
+	// agent runs first seen repeating the same tool calls in a window. It counts
+	// the agents agent_run_failures counts, and no dev or test runs. A member of a
+	// fan-out counts too: it is the run that loops.
+	CountAgentRunLoops(ctx context.Context, db DBTX, arg CountAgentRunLoopsParams) (int64, error)
 	CountAnalyticsSubjectProfiles(ctx context.Context, db DBTX, environmentID pgtype.UUID) (int64, error)
 	// The boot_failures alert metric: the app's failed VM boots in a window.
 	// record_runtime_failed (schedd could not publish runtime state) is a
@@ -1651,6 +1666,7 @@ type Querier interface {
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
 	// Every tenant's finished hosted agent runs, their model spend and their
 	// measured memory-time over the window, for the ranked list (ADR-20261222164500).
+	// A fan-out is one run.
 	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
@@ -1689,7 +1705,9 @@ type Querier interface {
 	// The tenant's hosted agent runs that finished in the window, per agent
 	// (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
 	// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out;
-	// a run on the customer's own model key costs the seller nothing.
+	// a run on the customer's own model key costs the seller nothing. The
+	// members of a fan-out (ADR-20261224162000) cost, but only the run that
+	// fanned out counts as a run.
 	Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error)
 	// The tenant's usage per app over the window.
 	// compute_ms counts unbilled requests' execution time too
@@ -1829,6 +1847,7 @@ type Querier interface {
 	// §5: every cap back to the plan default.
 	DeleteAgentConnectionLimits(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) error
+	DeleteAgentPlanMandate(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentRunChargeQueue(ctx context.Context, db DBTX, runID pgtype.UUID) error
 	DeleteAgentUndoRecordsBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	DeleteAlertChannelResolveRetry(ctx context.Context, db DBTX, arg DeleteAlertChannelResolveRetryParams) error
@@ -1890,6 +1909,7 @@ type Querier interface {
 	DeleteCron(ctx context.Context, db DBTX, arg DeleteCronParams) error
 	DeleteCustomDomain(ctx context.Context, db DBTX, domain interface{}) error
 	DeleteCustomMetric(ctx context.Context, db DBTX, arg DeleteCustomMetricParams) error
+	DeleteCustomerAgentWebhook(ctx context.Context, db DBTX, arg DeleteCustomerAgentWebhookParams) (int64, error)
 	DeleteCustomerAlertObservationChecks(ctx context.Context, db DBTX, id pgtype.UUID) error
 	DeleteCustomerAppSecret(ctx context.Context, db DBTX, arg DeleteCustomerAppSecretParams) (int64, error)
 	DeleteCustomerEmailBinding(ctx context.Context, db DBTX, arg DeleteCustomerEmailBindingParams) (int64, error)
@@ -2684,6 +2704,8 @@ type Querier interface {
 	ExecutionClaimNextForClass(ctx context.Context, db DBTX, arg ExecutionClaimNextForClassParams) (Execution, error)
 	ExecutionCountActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	ExecutionCountExtendedActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+	ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error)
 	ExecutionEnvironmentAdmission(ctx context.Context, db DBTX, arg ExecutionEnvironmentAdmissionParams) (ExecutionEnvironment, error)
 	ExecutionEnvironmentAppendDiagnostic(ctx context.Context, db DBTX, arg ExecutionEnvironmentAppendDiagnosticParams) (int64, error)
 	ExecutionEnvironmentClaim(ctx context.Context, db DBTX, arg ExecutionEnvironmentClaimParams) (ExecutionEnvironmentClaimRow, error)
@@ -3356,6 +3378,8 @@ type Querier interface {
 	GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentGitHubActionsTrustRow, error)
 	// ADR-20261111114059: the key's own budget; no row means the plan default.
 	GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) (pgtype.Int8, error)
+	// ADR-20261225143614 §2: the key's plan mandate, live or expired.
+	GetAgentPlanMandate(ctx context.Context, db DBTX, keyID pgtype.UUID) (AgentPlanMandate, error)
 	// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
 	// with its standing cost against its monthly budget.
 	GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgentSandboxSpendParams) (int64, error)
@@ -3424,6 +3448,10 @@ type Querier interface {
 	GetCurrentDeploymentRegistryRootfs(ctx context.Context, db DBTX, arg GetCurrentDeploymentRegistryRootfsParams) (DeploymentRegistryRootf, error)
 	GetCurrentDeploymentRuntimeScan(ctx context.Context, db DBTX, arg GetCurrentDeploymentRuntimeScanParams) (DeploymentRuntimeScan, error)
 	GetCurrentSourceBuildRootfs(ctx context.Context, db DBTX, arg GetCurrentSourceBuildRootfsParams) (SourceBuildRootf, error)
+	// A tenant's own receiver of its agents' events (ADR-20261222164500
+	// amendment 9). It is an ordinary platform-tenant webhook, so the dispatcher,
+	// its signatures and its retries are the shared ones.
+	GetCustomerAgentWebhook(ctx context.Context, db DBTX, arg GetCustomerAgentWebhookParams) (GetCustomerAgentWebhookRow, error)
 	GetCustomerAppSecretForDeletion(ctx context.Context, db DBTX, arg GetCustomerAppSecretForDeletionParams) (GetCustomerAppSecretForDeletionRow, error)
 	GetCustomerMarginCheck(ctx context.Context, db DBTX, accountID pgtype.UUID) (CustomerMarginCheck, error)
 	GetCustomerOperation(ctx context.Context, db DBTX, arg GetCustomerOperationParams) ([]byte, error)
@@ -3458,6 +3486,8 @@ type Querier interface {
 	// message, an email since recent_since (which an ending trial ignores), or
 	// one of the same trigger since trigger_since. Of a message being sent it is
 	// not yet known whether it arrives, so it counts. message_id is left out.
+	// failed_recent is one of the same trigger that failed since failed_since,
+	// unless its app has a newer key.
 	GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg GetCustomerOutreachBlocksParams) (GetCustomerOutreachBlocksRow, error)
 	GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (CustomerOutreachMessage, error)
 	// Holds the trigger's mode until commit, so turning it off waits for the
@@ -5018,6 +5048,8 @@ type Querier interface {
 	LatestAppConfigRevision(ctx context.Context, db DBTX, arg LatestAppConfigRevisionParams) (AppConfigRevision, error)
 	// ADR-20261026163015: the newest anchor, or no row before the first.
 	LatestAuditLogAnchor(ctx context.Context, db DBTX) ([]AuditLogAnchor, error)
+	LatestBaseImageProducer(ctx context.Context, db DBTX, arg LatestBaseImageProducerParams) (BaseImageProducer, error)
+	LatestBaseImageScanID(ctx context.Context, db DBTX, arg LatestBaseImageScanIDParams) (pgtype.UUID, error)
 	// The newest build-only deployment of an app in a scope
 	// (ADR-20261209221722 amendment 2).
 	LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error)
@@ -5168,6 +5200,9 @@ type Querier interface {
 	// The newest failed runs a firing agent_run_failures rule counted, for the
 	// notification.
 	ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error)
+	// The newest loops a firing agent_run_loops rule counted, for the
+	// notification.
+	ListAgentRunLoops(ctx context.Context, db DBTX, arg ListAgentRunLoopsParams) ([]ListAgentRunLoopsRow, error)
 	// §2: every run token of the keyless CI run this token belongs to: same
 	// agent key, same GitHub Actions run (ADR-20261211105719 amendment 2). A
 	// token with no recorded run is its own run.
@@ -8542,6 +8577,8 @@ type Querier interface {
 	PutAppBasicAuthVerifier(ctx context.Context, db DBTX, arg PutAppBasicAuthVerifierParams) error
 	PutAppEgressCircuits(ctx context.Context, db DBTX, arg PutAppEgressCircuitsParams) (PutAppEgressCircuitsRow, error)
 	PutCustomMetricOfKind(ctx context.Context, db DBTX, arg PutCustomMetricOfKindParams) (bool, error)
+	// A replaced receiver gets a new secret at once: its address may be new too.
+	PutCustomerAgentWebhook(ctx context.Context, db DBTX, arg PutCustomerAgentWebhookParams) (PutCustomerAgentWebhookRow, error)
 	PutCustomerOperationIdempotency(ctx context.Context, db DBTX, arg PutCustomerOperationIdempotencyParams) error
 	PutCustomerOperationWorkflowCustody(ctx context.Context, db DBTX, arg PutCustomerOperationWorkflowCustodyParams) error
 	PutEnvironmentExternalFieldOwner(ctx context.Context, db DBTX, arg PutEnvironmentExternalFieldOwnerParams) (int64, error)
@@ -8697,7 +8734,7 @@ type Querier interface {
 	// One snapshot includes active work and dead letters. A NULL queue selects
 	// every name in this scope; an empty string selects only legacy unnamed work.
 	QueueStateInScope(ctx context.Context, db DBTX, arg QueueStateInScopeParams) (QueueStateInScopeRow, error)
-	QueuedCustomerOperationJobTasks(ctx context.Context, db DBTX, pageLimit int32) ([]JobTask, error)
+	QueuedCustomerOperationJobTasks(ctx context.Context, db DBTX, arg QueuedCustomerOperationJobTasksParams) ([]JobTask, error)
 	// An account's quiet-paused MB-seconds for one UTC month, from the
 	// (account_id, minute) index.
 	QuietPausedMBSecondsByMonth(ctx context.Context, db DBTX, arg QuietPausedMBSecondsByMonthParams) (int64, error)
@@ -9257,7 +9294,8 @@ type Querier interface {
 	// The product whose customer MCP server a public host serves
 	// (ADR-20261223083954): the app named slug, or the owner of the verified
 	// custom domain host, when its current catalog has an mcp block. A domain
-	// bound to one project environment is not the product's own address.
+	// bound to one project environment is not the product's own address. The
+	// owner's account lets the edge decide the product_control flag for it.
 	ReadPublicHostProductMCP(ctx context.Context, db DBTX, arg ReadPublicHostProductMCPParams) (ReadPublicHostProductMCPRow, error)
 	ReadPublicHostProductionDeployment(ctx context.Context, db DBTX, arg ReadPublicHostProductionDeploymentParams) ([][]byte, error)
 	// A routing miss is not a free hostname while customer intent still reserves
@@ -11697,6 +11735,7 @@ type Querier interface {
 	// whether this pause should notify, and stamps it.
 	UpsertAgentConnectionPause(ctx context.Context, db DBTX, arg UpsertAgentConnectionPauseParams) (bool, error)
 	UpsertAgentKeyBudget(ctx context.Context, db DBTX, arg UpsertAgentKeyBudgetParams) error
+	UpsertAgentPlanMandate(ctx context.Context, db DBTX, arg UpsertAgentPlanMandateParams) (AgentPlanMandate, error)
 	// Summarizes one environment's raw events of one UTC day per event name.
 	// Subjects count users with their linked anonymous identifiers resolved
 	// when the day is archived (ADR-20261220100138 §2). Events and value_sum

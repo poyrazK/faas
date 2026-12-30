@@ -67,7 +67,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
+		CREATE TABLE dead_letter_events (source text NOT NULL, source_id uuid NOT NULL, event_payload jsonb NOT NULL);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
@@ -77,7 +79,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
-			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
 		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
@@ -117,7 +119,12 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql"} {
+		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+		"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
+		// ADR-20261227160000.
+		"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
+		// ADR-20261228090000.
+		"20261229101647100_agent_tool_rules.sql", "20261229101647200_agent_tool_rules_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -129,7 +136,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	}
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
-	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20261229073511200_agent_conversation_files_validate.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql",
 		"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
@@ -187,6 +194,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261227150000 §4: private volumes of forks.
+		"20261228004452100_sandbox_fork_volumes.sql", "20261228004452200_sandbox_fork_volumes_index.sql",
+		// ADR-20261228053000: rollback and file uploads.
+		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -239,22 +250,41 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
 		// ADR-20261224185300: filesystem pauses.
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
+		"20261226161953200_sandbox_browser_run_batches.sql",
 		// ADR-20261226103000: OpenTelemetry destinations and their queue.
 		"20261227143748100_sandbox_telemetry_export.sql",
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261224200000: session names and the expiry warning.
 		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
+		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
+		// ADR-20261225075804: apps that connect to sessions.
+		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
+		"20261228010000100_agent_public_page.sql",
+		// ADR-20261225220552, ADR-20261226073706: preview domains, and the private services a claim reads.
+		"20261228030022100_sandbox_preview_domains.sql", "20261228030022200_sandbox_connectors.sql",
+		// ADR-20261227171500: a session's own paused retention.
+		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
+		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
+		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
+		// ADR-20261228185458: the sandbox traffic log.
+		"20261230085523100_sandbox_traffic.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
+		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		// ADR-20261225110748: outcome checks.
+		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

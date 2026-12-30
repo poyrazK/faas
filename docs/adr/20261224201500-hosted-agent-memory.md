@@ -98,7 +98,8 @@ Dark behind the platform flag `agent_memory` (which accounts may ask for it) and
 1. Migration, limits, version field, extraction, summary, `gregale_search_memory` and
    the owner API: `GET` and `DELETE /v1/agents/{agent}/memories`, `PATCH` and `DELETE
    /v1/agents/{agent}/memories/{memory}`. Rejecting a fact is deleting it.
-2. CLI, `gregale.yaml` and `gregale agent pull`.
+2. CLI, `gregale.yaml` and `gregale agent pull` (built 2026-12-28), and a read-only MCP
+   tool. No MCP tool accepts a fact: that stays with a person.
 3. A run with a real model per preset.
 4. A journey: a second run knows what the first was told; a run that read a web page
    leaves a pending fact that no run sees until it is accepted; one tenant's

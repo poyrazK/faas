@@ -28,7 +28,9 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/desktoprun"
+	"github.com/onebox-faas/faas/pkg/sandboxrunfiles"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/workspacearchive"
 )
 
 // addDesktopRunRoutes adds the run eval's routes to the bridge.
@@ -133,6 +135,8 @@ type desktopRunEvalRequest struct {
 	waiting            func(reason string) error
 	// runID is a run that already exists, such as a one-call run.
 	runID string
+	// think stands in for the whole of outboundd's turn (TestMetalBrowserRecipes).
+	think func(c agentstore.ClaimedSandboxDesktopRun) error
 }
 
 type scriptedCall struct {
@@ -168,7 +172,7 @@ type desktopRunEvalResult struct {
 func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequest) (desktopRunEvalResult, error) {
 	res := desktopRunEvalResult{AgentdSteps: os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS") == "1"}
 	key := cmp.Or(req.key, os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY"))
-	if key == "" && req.Script == nil && req.OpenAIScript == nil && req.turn == nil {
+	if key == "" && req.Script == nil && req.OpenAIScript == nil && req.turn == nil && req.think == nil {
 		return res, errors.New("set FAAS_E2E_ANTHROPIC_API_KEY for hosted runs")
 	}
 	if req.Model == "" {
@@ -229,7 +233,9 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			res.ActS = append(res.ActS, time.Since(acting).Seconds())
 		}
 		called := time.Now()
-		if req.OpenAIScript != nil {
+		if req.think != nil {
+			err = req.think(c)
+		} else if req.OpenAIScript != nil {
 			err = scriptedOpenAIDesktopRunTurn(ctx, d.agents, c, req.OpenAIScript)
 		} else if req.turn != nil {
 			err = scriptedBrowserRunTurn(ctx, d.agents, c, req.turn)
@@ -565,27 +571,62 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 
 // runOneCallDesktopRun opens a desktop and its run in one call (amendment
 // 7). The first turn asks for the screen as soon as the session is ready,
-// as a model does, and the session closes with the run.
+// as a model does. Its desktop starts with a file (amendment 9). The run leaves
+// that one, a file it wrote in a terminal and one its
+// browser downloaded (amendment 8), the session closes with the run, and
+// the files can still be read.
 func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 	t.Helper()
+	// Amendment 9: a file the desktop starts with, in /workspace.
+	const orders = "id\n41\n"
+	snap, err := sandboxrunfiles.Upload(ctx, api.NewClient(d.h.APIDURL, d.token), []workspacearchive.File{{Name: "in/orders.csv", Size: int64(len(orders)),
+		Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(orders)), nil }}})
+	if err != nil {
+		t.Fatalf("upload the run's file: %v", err)
+	}
 	raw, err := d.http(ctx, http.MethodPost, "/v1/desktop-runs", map[string]any{"goal": "write a file", "model": "scripted",
+		"snapshot_id": snap.ID, "files": []string{"in/orders.csv"},
 		"integration_id": makeOneCallIntegration(t, ctx, d, "one-call-desktop"), "resolution": "1280x800", "network": map[string]any{"mode": "none"}},
 		http.StatusAccepted)
 	var run api.SandboxDesktopRun
 	if err != nil || json.Unmarshal(raw, &run) != nil || run.SandboxID == "" {
 		t.Fatalf("one-call desktop run: %v %s", err, raw)
 	}
-	in := func(v any) json.RawMessage {
-		raw, _ := json.Marshal(v)
-		return raw
+	call := func(name string, input any) scriptedCall {
+		raw, _ := json.Marshal(input)
+		return scriptedCall{Name: name, Input: raw, Toolset: desktoprun.ToolsetName}
 	}
-	script := [][]scriptedCall{
-		{{Name: "screenshot"}},
-		{{Name: "key", Input: in(map[string]string{"text": "ctrl+alt+t"})}, {Name: "screenshot"}},
+	line := func(command string) []scriptedCall {
+		return []scriptedCall{call("type", map[string]string{"text": command}), call("key", map[string]string{"text": "Return"})}
 	}
-	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: run.SandboxID, runID: run.ID, Script: script, TimeoutS: 420})
+	const turns = 5
+	turn := func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall {
+		look := call("screenshot", struct{}{})
+		switch len(steps) {
+		case 0:
+			return []scriptedCall{look}
+		case 1:
+			return []scriptedCall{call("key", map[string]string{"text": "ctrl+alt+t"}), call("wait", map[string]any{"duration": 4}), look}
+		case 2:
+			return append(append(line("mkdir -p /workspace/outputs/q4 /tmp/site && echo typed > '/workspace/outputs/q4/report 1.txt' && cp /workspace/in/orders.csv /workspace/outputs/ && ln -s /etc/passwd /workspace/outputs/link"),
+				line("cd /tmp/site && echo downloaded > dl.bin && python3 -m http.server 8099 &")...), look)
+		case 3:
+			// The model would start the browser from the desktop; the test does.
+			if res, err := desktopStoreAction(ctx, d, run.SandboxID, "browser", "desktop_launch",
+				agentstore.SandboxActionArgs{App: "chromium", AppArgs: []string{"http://127.0.0.1:8099/dl.bin"}}); err != nil || res.ExitCode == nil || *res.ExitCode != 0 {
+				t.Errorf("start the browser: %v %+v", err, res)
+			}
+			return []scriptedCall{call("wait", map[string]any{"duration": 8}), look}
+		case 4:
+			got, err := d.exec(ctx, run.SandboxID, []string{"sh", "-c", "ls -lA ~/ /workspace/outputs /workspace/outputs/q4 2>&1; readlink ~/Downloads"}, false, false, 20*time.Second)
+			t.Logf("the desktop's folders (%v):\n%s", err, got.Stdout)
+			return []scriptedCall{look}
+		}
+		return nil
+	}
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: run.SandboxID, runID: run.ID, turn: turn, TimeoutS: 420})
 	steps, _ := d.agents.SandboxDesktopRunSteps(ctx, run.ID)
-	if err != nil || res.State != api.SandboxDesktopRunSucceeded || len(steps) != len(script) {
+	if err != nil || res.State != api.SandboxDesktopRunSucceeded || len(steps) != turns {
 		t.Fatalf("one-call desktop run: %v %+v (%d steps)", err, res, len(steps))
 	}
 	for i, st := range steps {
@@ -598,7 +639,27 @@ func runOneCallDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 	if closed := waitSandboxClosed(t, ctx, d, run.SandboxID); closed != "run_ended" {
 		t.Errorf("the desktop closed as %q, want run_ended", closed)
 	}
+	checkDesktopRunFiles(t, ctx, d, run, map[string]string{"dl.bin": "downloaded\n", "q4/report 1.txt": "typed\n", "orders.csv": orders})
 	t.Logf("one-call desktop run: %.1f s with the desktop's start, act per turn %.2v s", res.AgentS, res.ActS)
+}
+
+// checkDesktopRunFiles reads an ended run's files from apid. The link the run
+// left beside them is not one.
+func checkDesktopRunFiles(t *testing.T, ctx context.Context, d *desktopTool, run api.SandboxDesktopRun, want map[string]string) {
+	t.Helper()
+	raw, err := d.http(ctx, http.MethodGet, "/v1/sandboxes/"+run.SandboxID+"/runs/"+run.ID, nil, http.StatusOK)
+	if err != nil || json.Unmarshal(raw, &run) != nil {
+		t.Fatalf("read the ended run: %v %s", err, raw)
+	}
+	if run.FilesError != "" || run.FilesLeftOut != 1 || len(run.Files) != len(want) {
+		t.Errorf("the run kept %+v, left out %d (%s); want %d files and one left out", run.Files, run.FilesLeftOut, run.FilesError, len(want))
+	}
+	for _, f := range run.Files {
+		body, err := d.http(ctx, http.MethodGet, f.URL, nil, http.StatusOK)
+		if err != nil || string(body) != want[f.Name] || f.Size != int64(len(body)) {
+			t.Errorf("%s = %q, %v; want %q", f.Name, body, err, want[f.Name])
+		}
+	}
 }
 
 // desktopStoreAction runs one desktop action the way agentd's runs do: the

@@ -43,6 +43,11 @@ const (
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
+	// CodeAgentRunToolCallNotFound: the run has no such call of a caller
+	// tool; CodeAgentRunToolCallClosed: nothing waits for its answer any
+	// more (ADR-20261227160000 §2).
+	CodeAgentRunToolCallNotFound = "agent_run_tool_call_not_found"
+	CodeAgentRunToolCallClosed   = "agent_run_tool_call_closed"
 	// CodeAgentRunNotFinished: the run has no outputs until it finishes.
 	CodeAgentRunNotFinished = "agent_run_not_finished"
 	// CodeAgentRunWorkspaceUnavailable: the run to continue left no
@@ -112,6 +117,9 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentPromptFixUnavailable: there is no prompt to test, or the fix
+	// cannot be applied (ADR-20261227160000 §3).
+	CodeAgentPromptFixUnavailable = "agent_prompt_fix_unavailable"
 	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
 	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
 	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
@@ -239,6 +247,13 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls with the same
+	// results this many times in a row: its model calls are refused from then
+	// on (ADR-20261222121500 amendment 5). Omitted, a loop is only marked.
+	LoopLimit int `json:"loop_limit,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanout `json:"fanout,omitempty"`
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
@@ -251,11 +266,19 @@ type AgentVersionSpec struct {
 	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
 	// one turn to fix a result that does not.
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed
+	// (ADR-20261225110748). Only gregale.yaml declares them; a request that
+	// sets them is refused.
+	OutcomeChecks []AgentOutcomeCheck `json:"outcome_checks,omitempty"`
 }
 
 // AgentCapabilitySearchMemory is the gateway's tool over what an agent
 // remembers. No policy names it: a version with memory has it.
 const AgentCapabilitySearchMemory = "gregale_search_memory"
+
+// AgentCapabilityAskUser is the gateway's tool with which a conversation's
+// turn asks its user. No policy names it: only turns have it.
+const AgentCapabilityAskUser = "gregale_ask_user"
 
 // AgentMemory names the model that reads a succeeded run's recorded content
 // for facts to keep. Provider is a key of the version's integrations and may
@@ -343,6 +366,9 @@ const (
 // long it may take, the Unix time it is stopped at, and what its model calls
 // may cost.
 const (
+	// AgentRunIDEnv names the run, so the agent can mark what it writes for
+	// an outcome check to find (ADR-20261225110748).
+	AgentRunIDEnv       = "GREGALE_RUN_ID"
 	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
 	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
 	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
@@ -399,6 +425,17 @@ type AgentCapabilityPolicy struct {
 	TaintMode string                  `json:"taint_mode,omitempty"`
 	Web       json.RawMessage         `json:"web,omitempty"`
 	Data      *AgentCapabilityData    `json:"data,omitempty"`
+	// CallerTools are the tools the account's own code runs
+	// (ADR-20261227160000 §2).
+	CallerTools []AgentCallerTool `json:"caller_tools,omitempty"`
+	// Rules decide a call from its arguments, and Limits bound a tool's use
+	// in one run (ADR-20261228090000).
+	Rules  []AgentToolRule  `json:"rules,omitempty"`
+	Limits []AgentToolLimit `json:"limits,omitempty"`
+	// Unattended: nobody can decide, as in a test run, so a call that a rule
+	// or a limit would hold is refused. The platform sets it; a version that
+	// carries it is refused.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -447,6 +484,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		}
 	}
 	if _, t, ok := p.ConnectionTool(tool); ok {
+		return t.EffectiveMode()
+	}
+	if t, ok := p.CallerTool(tool); ok {
 		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny
@@ -534,6 +574,10 @@ const (
 	// run is tainted and the call acts.
 	AgentRunApprovalReasonPolicy = "policy"
 	AgentRunApprovalReasonTaint  = "taint"
+	// A rule on the call's arguments, or the tool's limit for one run
+	// (ADR-20261228090000).
+	AgentRunApprovalReasonRule  = "rule"
+	AgentRunApprovalReasonLimit = "limit"
 )
 
 // What taints a run before any tool does (amendment 5): input the seller
@@ -553,8 +597,10 @@ type AgentRunApproval struct {
 	ArgumentsSummary string `json:"arguments_summary"`
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
-	// Reason is why the call waits: policy or taint.
+	// Reason is why the call waits: policy, taint, rule or limit. Detail is
+	// what the rule or the limit says.
 	Reason    string     `json:"reason,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
 	State     string     `json:"state"`
 	Note      string     `json:"note,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -586,6 +632,7 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
 	Reason              string `json:"reason,omitempty"`
+	Detail              string `json:"detail,omitempty"`
 	// Approver is customer when the run's tenant may decide the call too.
 	Approver  string    `json:"approver,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -643,13 +690,16 @@ type Agent struct {
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
+// IssueFixerAgentPrefix names those that draft fixes for issues.
+const IssueFixerAgentPrefix = "gregale-issue-fixer-"
+
 // FailureExplainerAgentPrefix names those that explain failed agent runs.
 const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
 
 // PlatformAgent reports whether the platform made the agent, not the
 // customer.
 func PlatformAgent(name string) bool {
-	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, IssueFixerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
 }
 
 // AgentList is a page of agents by name; NextAfter continues it.
@@ -682,6 +732,8 @@ type CreateAgentRunRequest struct {
 	// (ADR-20261223080000). Version, tenant, checkout and github come from
 	// that run and must be omitted; so do its inputs unless given.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// Fanout replaces the version's fan-out for this run; count 1 runs once.
+	Fanout *AgentFanout `json:"fanout,omitempty"`
 	// FromStep goes back to a step of that run instead of its end: the new
 	// run starts from the files and the conversation as they were just before
 	// that model call was answered (ADR-20261224211500).
@@ -740,7 +792,10 @@ type AgentRunFinishedWebhookPayload struct {
 	Files         []AgentOutputFile  `json:"files,omitempty"`
 	LogTruncated  bool               `json:"log_truncated,omitempty"`
 	Deliveries    []AgentRunDelivery `json:"deliveries,omitempty"`
-	FinishedAt    time.Time          `json:"finished_at"`
+	// OutcomeChecks are the run's outcome checks. An advisory one may still
+	// be pending.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
+	FinishedAt    time.Time              `json:"finished_at"`
 }
 
 // AgentOutputFile is one output file's manifest entry.
@@ -768,6 +823,12 @@ type AgentRunOutcome struct {
 	Message string `json:"message,omitempty"`
 }
 
+// AgentRunCaller is the W3C trace context a run was started with.
+type AgentRunCaller struct {
+	TraceID string `json:"trace_id"`
+	SpanID  string `json:"span_id"`
+}
+
 // AgentRun is one agent run.
 type AgentRun struct {
 	ID                string             `json:"id"`
@@ -793,6 +854,8 @@ type AgentRun struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	RunningAt  *time.Time `json:"running_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Caller is the trace context of the request that started the run.
+	Caller *AgentRunCaller `json:"caller,omitempty"`
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`
@@ -808,6 +871,21 @@ type AgentRun struct {
 	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
+	// OutcomeCheckStatus sums up the run's required outcome checks: passed,
+	// failed, unavailable, pending, skipped or cancelled. A run without any
+	// has none, so its success says only that the agent finished.
+	OutcomeCheckStatus string `json:"outcome_check_status,omitempty"`
+	// OutcomeChecks are the run's checks; only reading one run sets them.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
+	// Fanout is set on a run that fans out, and FanoutMember on the runs it
+	// started; only reading one run sets them. A run that fans out has no VM:
+	// its usage is its members' and its outputs are the winner's.
+	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
+	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// InputUntrusted: the run started with text an outsider may have written,
+	// or on a pull request or issue, so it was tainted before its first call;
+	// only reading one run sets it.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -837,6 +915,7 @@ const (
 	AgentRunEventApprovalClosed    = "approval_closed"
 	AgentRunEventTainted           = "tainted"
 	AgentRunEventModelCall         = "model_call"
+	AgentRunEventLoopDetected      = "loop_detected"
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never
@@ -938,6 +1017,7 @@ type AgentRunList struct {
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
 	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "IssueFixesPerDay" || limit == "AgentPromptFixesPerDay" ||
 		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
@@ -960,6 +1040,7 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 	"AgentRunsPerDay":              {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
 	"AgentRunRAMMBMax":             {allows: "%d MB of memory for a sandbox or agent run"},
 	"AgentRunTimeoutMaxSec":        {allows: "an agent run of %d seconds"},
+	"AgentPromptFixesPerDay":       {allows: "%d tested prompt fixes a day", feature: "prompt fixes", held: "%d were tested today"},
 	"AgentsPerAccount":             {allows: "%d agents", feature: "agents"},
 	"SandboxMaxLifetimeSec":        {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
 	"SandboxPersistentMax":         {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},

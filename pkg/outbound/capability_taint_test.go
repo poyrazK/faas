@@ -84,7 +84,7 @@ func TestCapabilityGatewayWithholdsAnUnrecordedResult(t *testing.T) {
 		caps: AgentRunCapabilities{Policy: allow("web_fetch"), Plan: api.PlanPro}}
 	srv := serveCapabilities(t, store, &fakeTool{name: "web_fetch", enabled: true})
 	text, isErr := callText(t, connect(t, srv), "web_fetch")
-	if !isErr || strings.Contains(text, "ran for run-1") {
+	if !isErr || strings.Contains(text, "ran for "+capabilityTestRun.RunID) {
 		t.Fatalf("%q error=%v", text, isErr)
 	}
 }

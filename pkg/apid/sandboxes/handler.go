@@ -30,6 +30,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/labels"
+	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -43,6 +44,7 @@ type Store interface {
 	Sandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
 	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (agentstore.Sandbox, error)
+	SetSandboxPausedRetention(ctx context.Context, accountID, id string, seconds int64, planRetention time.Duration) (agentstore.Sandbox, error)
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	OpenSandboxNamed(ctx context.Context, accountID, name string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
@@ -56,8 +58,8 @@ type Store interface {
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
 	CancelSandboxSnapshot(ctx context.Context, accountID, id string) error
-	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool) (agentstore.SandboxPort, error)
-	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int) (agentstore.SandboxPort, error)
+	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool, opts ...agentstore.PortOption) (agentstore.SandboxPort, error)
+	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int, opts ...agentstore.PortOption) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
 	UnexposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int) error
 }
@@ -74,6 +76,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobTriggerSecrets lets triggers with allow_secrets give a definition's
+	// secrets to runs on named branches (ADR-20261223224611 amendment 12).
+	JobTriggerSecrets bool
 	// JobSchedulesAllowed reports whether the account may still use sandbox
 	// jobs when a schedule is due. Nil allows every account.
 	JobSchedulesAllowed func(state.Account) bool
@@ -114,10 +119,13 @@ type Handler struct {
 	// TriggerRepository resolves a repository the account can read to GitHub's
 	// spelling, its installation and GitHub's repository ID.
 	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
-	PublishCheckout   func(context.Context, string, string, string, io.Reader) error
-	Store             Store
-	Tokens            *sandboxtoken.Issuer
-	Audit             func(ctx context.Context, action, accountID string, fields map[string]any)
+	// BranchProtection reports whether GitHub protects a branch of an account's
+	// repository, and whether the branch exists.
+	BranchProtection func(ctx context.Context, account string, installation int64, repository, branch string) (protected, found bool, err error)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
@@ -166,6 +174,20 @@ type Handler struct {
 	// FAAS_SANDBOX_PRIVATE_GROUPS: they admit private.apps and private.group
 	// (ADR-20261223130000 §5).
 	PrivateApps, PrivateGroups bool
+	// Connectors is FAAS_SANDBOX_CONNECTORS: sessions may reach services of the
+	// account's own network through a connector (ADR-20261226073706).
+	// ConnectorStatus asks bridged which connectors run.
+	Connectors      bool
+	ConnectorStatus func(ctx context.Context, accountID string) (map[string]sandboxconnector.Status, error)
+	// PrivateCallers, PrivateOrgApps and PrivateTenants are
+	// FAAS_SANDBOX_PRIVATE_CALLERS, _ORG_APPS and _TENANTS: they admit
+	// private.callers, organizations' apps in private access, and private
+	// access to and from apps in a platform tenant's session
+	// (ADR-20261225075804 §5).
+	PrivateCallers, PrivateOrgApps, PrivateTenants bool
+	// ReadableOrgApp returns the id of the organization app slug names when
+	// the account may read it, empty when there is none.
+	ReadableOrgApp func(ctx context.Context, accountID, slug string) (string, error)
 	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
@@ -177,6 +199,9 @@ type Handler struct {
 	// DesktopRuns is FAAS_SANDBOX_DESKTOP_RUNS: hosted computer-use runs on
 	// desktop sessions (ADR-20261215080439 §10).
 	DesktopRuns bool
+	// DesktopRunFiles is FAAS_SANDBOX_DESKTOP_RUN_FILES: a one-call desktop
+	// run keeps the files in its output folder (amendment 8).
+	DesktopRunFiles bool
 	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
 	// sessions (ADR-20261223230500 §9).
 	BrowserRuns bool
@@ -189,6 +214,12 @@ type Handler struct {
 	// BrowserRunsAllowed reports whether the account may still use browser
 	// runs when one of a batch or schedule is due. Nil allows every account.
 	BrowserRunsAllowed func(state.Account) bool
+	// DesktopBatches is FAAS_SANDBOX_DESKTOP_BATCHES: batches and schedules of
+	// one-call desktop runs (ADR-20261215080439 amendment 10). It needs
+	// DesktopRuns.
+	DesktopBatches bool
+	// DesktopRunsAllowed is BrowserRunsAllowed for desktop runs.
+	DesktopRunsAllowed func(state.Account) bool
 	// BrowserRunCaller is ctx for a request by the stored API key keyID of
 	// keyAccountID, or ErrBrowserRunKeyEnded once the key may not start runs.
 	BrowserRunCaller func(ctx context.Context, keyAccountID, keyID string) (context.Context, error)
@@ -253,14 +284,24 @@ type Handler struct {
 	// non-empty allowed_ips on a port (ADR-20261224140700 §6), once every
 	// gateway enforces it. Off, it is sandbox_unsupported.
 	PreviewAllowlist bool
+	// PreviewDomains wires previews on customers' own domains
+	// (ADR-20261225220552).
+	PreviewDomains PreviewDomainOptions
 	// Persistent is FAAS_SANDBOX_PERSISTENT: it admits kind persistent and
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// KeepAwake is FAAS_SANDBOX_KEEP_AWAKE: session tokens allow keep_awake
+	// commands (ADR-20261227143703 amendment 1).
+	KeepAwake bool
 	// FilesystemPause is FAAS_SANDBOX_FILESYSTEM_PAUSE: a pause may keep the
 	// disk alone (ADR-20261224185300). Off, mode filesystem is
 	// sandbox_unsupported.
 	FilesystemPause bool
+	// PausedRetention is FAAS_SANDBOX_PAUSED_RETENTION: a persistent session
+	// may set how long it stays paused (ADR-20261227171500). Off,
+	// paused_retention_s is sandbox_unsupported.
+	PausedRetention bool
 	// StorageBilling reports whether paused storage is billed now; nil is
 	// not billed (ADR-20261122132055 §8 amendment 2).
 	StorageBilling interface{ Billable() bool }
@@ -273,6 +314,11 @@ type Handler struct {
 	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
 	// them. They need Persistent too. Off, they are sandbox_unsupported.
 	NamedVolumes bool
+	// ForkWrittenVolumes is FAAS_SANDBOX_FORK_WRITTEN_VOLUMES: a session
+	// that writes named volumes can be forked, each fork with private copies
+	// (ADR-20261227150000 §4). Set only after agentd, schedd and every
+	// compute node's vmmd know them.
+	ForkWrittenVolumes bool
 	// Tools is FAAS_SANDBOX_TOOLS: the sandbox tool routes and their
 	// publish worker (ADR-20261218142233), once agentd, schedd and vmmd boot
 	// a checkpoint's disk only. They need Checkpoints too. Off, they are
@@ -328,6 +374,13 @@ type Handler struct {
 	// rules with a port or an address range (ADR-20261211105334 §4), on
 	// once vmmd, schedd and agentd enforce them.
 	EgressAddressRules bool
+	// TrafficLog is FAAS_SANDBOX_TRAFFIC_LOG: sessions' traffic logs can be
+	// read (ADR-20261228185458), on once agentd keeps them.
+	TrafficLog bool
+	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
+	// one UDP port of one address (ADR-20261226104500), once every vmmd
+	// renders them.
+	EgressUDPRules bool
 	// EgressIPv6 is FAAS_SANDBOX_EGRESS_IPV6: IPv6 ranges in those rules
 	// (ADR-20261213134629 §7), on once nodes have IPv6 egress.
 	EgressIPv6 bool
@@ -375,6 +428,14 @@ type Handler struct {
 	// desktops (amendment 27 §1).
 	DesktopHelp bool
 
+	// VolumeFiles is FAAS_SANDBOX_VOLUME_FILES: rolling a named volume back,
+	// and its files without a session (ADR-20261228053000), on with
+	// NamedVolumes once agentd, schedd and vmmd carry them. It needs Files.
+	VolumeFiles bool
+
+	volumeReads volumeReads
+	// volumeReceives counts the uploads being received.
+	volumeReceives   volumeUses
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
 
@@ -435,11 +496,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, prob)
 		return
 	}
-	if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
-		return
-	}
 	if body.Checkpoint != "" {
 		h.createFromCheckpoint(w, r, acct, body)
+		return
+	}
+	if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
@@ -451,7 +512,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
 	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
 		// Another create took the name after the lookup.
-		if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+		if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
 			return
 		}
 		api.WriteProblem(w, api.ErrSandboxNameTaken(body.Name))
@@ -595,7 +656,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
 	if src.Pull == api.ImageRunPullAlways {
-		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps) > 0 {
+		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers)+len(a.Private.Connectors) > 0 {
 			return protectedSandboxPullAlways()
 		}
 		if a.WorkspaceSnapshotID != "" {
@@ -607,7 +668,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 				return h.problem(acct, "sandbox.snapshot.restore", err)
 			}
 			if snapshot.RequiresAppRead {
-				if !a.AppReadAllowed || a.TenantID != "" {
+				if !a.AppReadAllowed || !snapshot.UsableIn(a.TenantID) {
 					return linkedAppAccessDenied()
 				}
 				return protectedSandboxPullAlways()
@@ -774,8 +835,9 @@ func (h *Handler) accessibleSandbox(w http.ResponseWriter, r *http.Request, acct
 }
 
 // Update handles PATCH /v1/sandboxes/{id}: a live session's idle timeout
-// or lifetime, within the plan's limits, or a paused persistent session's
-// volume size (ADR-20261122132055 §4).
+// or lifetime, within the plan's limits, or a persistent session's volume
+// size, while paused (ADR-20261122132055 §4), or paused retention
+// (ADR-20261227171500).
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
 		return
@@ -784,8 +846,8 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if body.IdleTimeoutS == nil && body.LifetimeS == nil && body.VolumeGB == nil {
-		api.WriteProblem(w, api.ErrValidation("give idle_timeout_s, lifetime_s or volume_gb"))
+	if body.IdleTimeoutS == nil && body.LifetimeS == nil && body.VolumeGB == nil && body.PausedRetentionS == nil {
+		api.WriteProblem(w, api.ErrValidation("give idle_timeout_s, lifetime_s, volume_gb or paused_retention_s"))
 		return
 	}
 	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
@@ -806,17 +868,22 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return
 		}
 	}
-	if body.VolumeGB != nil {
-		if sb, err = h.growVolume(r.Context(), acct, sb, *body.VolumeGB); err != nil {
-			api.WriteProblem(w, h.problem(acct, "sandbox.update", err))
-			return
-		}
-		if !timed {
-			httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, false))
+	if body.PausedRetentionS != nil {
+		if prob := h.validPausedRetentionChange(acct, sb, *body.PausedRetentionS); prob != nil {
+			api.WriteProblem(w, prob)
 			return
 		}
 	}
-	if sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, lifetime, expires); err != nil {
+	if body.VolumeGB != nil {
+		sb, err = h.growVolume(r.Context(), acct, sb, *body.VolumeGB)
+	}
+	if err == nil && body.PausedRetentionS != nil {
+		sb, err = h.setPausedRetention(r.Context(), acct, sb, *body.PausedRetentionS)
+	}
+	if err == nil && timed {
+		sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, lifetime, expires)
+	}
+	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.update", err))
 		return
 	}
@@ -996,12 +1063,14 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
+	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
+	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, EgressProxy: sb.EgressProxy, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
+		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, PauseMode: sb.PauseMode, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
+		PausedAt: sb.PausedAt, PausedRetentionS: sb.PausedRetentionSec, Durability: sb.Durability, PauseMode: sb.PauseMode, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
 		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID, Identity: sb.Identity}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
@@ -1038,10 +1107,15 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		expires = notAfter.UTC()
 	}
 	idx := acct.Plan.PlanIndex()
-	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
+	claims := sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
 		NodeID: sb.NodeID, InstanceID: sb.InstanceID, IssuedAt: now, ExpiresAt: expires,
 		ExecTimeoutMaxMillis: int64(api.SandboxExecTimeoutMaxSec[idx]) * 1000, ExecOutputMaxBytes: int64(api.SandboxExecOutputMaxBytes[idx]),
-		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20})
+		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20}
+	if h.KeepAwake {
+		claims.KeepAwakeMaxMillis = int64(api.SandboxKeepAwakeMaxSec(acct.Plan, sb.Kind)) * 1000
+		claims.HourMillicentsMax = api.SandboxHourMillicentsMax(sb.RAMMB)
+	}
+	token, err := h.Tokens.Sign(claims)
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Error("sign sandbox token", "sandbox_id", sb.ID, "err", err)
@@ -1056,9 +1130,12 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var problem *api.Problem
+	var taken *agentstore.SandboxNameTakenError
 	switch {
 	case errors.As(err, &problem):
 		return problem
+	case errors.As(err, &taken):
+		return api.ErrSandboxNameInUse(taken.Name)
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
 	case privateStoreProblem(err) != nil:

@@ -146,7 +146,8 @@ SELECT c.id::text AS cron_id,
 -- name: CountAgentRunFailures :one
 -- The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 -- that failed, timed out or ran out of memory in a window, whatever started
--- them; dev and test runs do not count. An app rule counts the agents the
+-- them; dev and test runs do not count, nor do the members of a fan-out
+-- (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 -- app declares and the account's agents that no app declares. The latter are
 -- left out of an organization's app, whose rules its members read: they are
 -- the creator's own.
@@ -158,6 +159,7 @@ SELECT count(*)::bigint AS total
         SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
    AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
    AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id = r.id)
    AND r.finished_at >= sqlc.arg(since)::timestamptz AND r.finished_at <= sqlc.arg(until)::timestamptz;
 
 -- name: ListAgentRunFailures :many
@@ -172,8 +174,59 @@ SELECT r.id, g.name AS agent_name, r.trigger, r.state, coalesce(r.outcome_code, 
         SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
    AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
    AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id = r.id)
    AND r.finished_at >= sqlc.arg(since)::timestamptz AND r.finished_at <= sqlc.arg(until)::timestamptz
  ORDER BY r.finished_at DESC, r.id
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: CountAgentRunLoops :one
+-- The agent_run_loops alert metric (ADR-20261222121500 amendment 5): hosted
+-- agent runs first seen repeating the same tool calls in a window. It counts
+-- the agents agent_run_failures counts, and no dev or test runs. A member of a
+-- fan-out counts too: it is the run that loops.
+SELECT count(DISTINCT l.run_id)::bigint AS total
+  FROM agent_run_loops l
+  JOIN agent_runs r ON r.id = l.run_id
+  JOIN agents g ON g.id = r.agent_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND l.account_id = sqlc.arg(account_id)::uuid AND r.trigger NOT IN ('dev', 'test')
+   AND l.first_at >= sqlc.arg(since)::timestamptz AND l.first_at <= sqlc.arg(until)::timestamptz;
+
+-- name: ListAgentRunLoops :many
+-- The newest loops a firing agent_run_loops rule counted, for the
+-- notification.
+SELECT r.id, g.name AS agent_name, l.tool, l.repeats, l.calls, (l.stopped_at IS NOT NULL)::boolean AS stopped, l.first_at
+  FROM agent_run_loops l
+  JOIN agent_runs r ON r.id = l.run_id
+  JOIN agents g ON g.id = r.agent_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND l.account_id = sqlc.arg(account_id)::uuid AND r.trigger NOT IN ('dev', 'test')
+   AND l.first_at >= sqlc.arg(since)::timestamptz AND l.first_at <= sqlc.arg(until)::timestamptz
+ ORDER BY l.first_at DESC, r.id, l.tool
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: AgentRunSpend :many
+-- The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
+-- model spend of the runs whose spend last changed in a window, the dearest
+-- runs first, with the total of all of them on each row. Every run counts,
+-- dev and test runs too: they cost the same.
+SELECT r.id, g.name AS agent_name, r.trigger, s.spent_millicents, (sum(s.spent_millicents) OVER ())::bigint AS total_millicents
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id AND r.account_id = g.account_id
+  JOIN agent_run_ai_spend s ON s.run_id = r.id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND r.queued_at <= sqlc.arg(until)::timestamptz AND (r.finished_at IS NULL OR r.finished_at >= sqlc.arg(since)::timestamptz)
+   AND s.spent_millicents > 0 AND s.updated_at >= sqlc.arg(since)::timestamptz AND s.updated_at <= sqlc.arg(until)::timestamptz
+ ORDER BY s.spent_millicents DESC, r.id
  LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: AlertAgentTarget :one
@@ -198,7 +251,11 @@ SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.s
        coalesce(c.trigger_snapshot->>'schedule', '')::text AS schedule,
        coalesce(c.trigger_snapshot->>'timezone', '')::text AS timezone,
        c.schedule_since, c.status, c.scheduled_for,
-       coalesce(v.timeout_sec, 0)::integer AS timeout_sec,
+       -- A run may take its timeout, and its required outcome checks as long
+       -- as the slowest one is given (ADR-20261225110748).
+       (coalesce(v.timeout_sec, 0) + coalesce((SELECT max((o.definition->>'within_sec')::integer)
+          FROM jsonb_array_elements(v.outcome_checks) o(definition)
+         WHERE NOT coalesce((o.definition->>'advisory')::boolean, false)), 0))::integer AS timeout_sec,
        (d.id IS NOT NULL)::boolean AS released, a.maintenance_mode, ac.plan::text AS plan,
        won.created_at::timestamptz AS succeeded_run_at, won.finished_at::timestamptz AS succeeded_at,
        coalesce(ended.id::text, '')::text AS ended_workflow_run_id,

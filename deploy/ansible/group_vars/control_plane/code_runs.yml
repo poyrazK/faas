@@ -11,3 +11,15 @@ faas_code_runs_python_data: true
 # egress through the agent gateway (checked 2026-12-27). These runs cold boot.
 # Rollback: set to false; apid then refuses new ones.
 faas_code_runs_network_allowlist: true
+# Stored input and output files, JSON Schema contracts, v2 workflows and run
+# controls (ADR-20261114030000), on paid plans. apid and both compute nodes run
+# rc.423 on the same object store, which the files need (checked 2026-12-28).
+# Only accounts the run-extensions platform flag names can reach the routes.
+# Rollback: set to false; apid then refuses new ones, and stored files still
+# expire after 24 hours.
+faas_code_runs_files: true
+# Plain code runs on the Free plan (ADR-20261224120000): one unfinished run,
+# 10 s, 256 MB, 200 runs in any 24 hours, out of the plan's 20 GB-hours. schedd
+# keeps them behind paid runs and to 8 live runs across the fleet.
+# Rollback: set to false; apid then refuses Free, and admitted runs finish.
+faas_code_runs_free: true

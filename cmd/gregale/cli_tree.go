@@ -204,6 +204,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
+	// ADR-20261228185458: what a session connected to, and rules from it.
+	{"sandbox session network suggest", "sandbox-sessions network-suggestion"},
+	{"sandbox session traffic list", "sandbox-sessions traffic"},
 	// #8981's session stacks and workspace baselines: tree names for verbs
 	// outside the rules. The old spellings keep working.
 	{"sandbox session stack start", "sandbox-sessions stack up"},
@@ -215,6 +218,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
+	// ADR-20261228053000: a volume's files without a session.
+	{"sandbox volume file list", "sandbox-volumes files"},
+	{"sandbox volume file download", "sandbox-volumes download"},
+	{"sandbox volume file upload", "sandbox-volumes upload"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -251,7 +258,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261226073706: connectors to the account's own network.
+	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview domain", "sandbox-preview-domains"},
 	{"sandbox preview policy", "sandbox-preview-policy"},
 	// ADR-20261226103000: OpenTelemetry destinations for sandbox metrics and events.
 	{"sandbox telemetry", "sandbox-telemetry"},
@@ -261,6 +271,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox sdk", "sandbox-sdk"},
 	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
 	{"sandbox dev", "sandbox-dev"},
+	// ADR-20261227143703: go on with a local Claude Code task in a sandbox.
+	{"sandbox handoff", "sandbox-handoff"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -539,6 +551,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
 	{"agent connect", "web-agents connect"},
+	{"agent questions", "web-agents questions"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -556,6 +569,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent context binding list", "agent-contexts bindings"},
 	{"agent context needs respond", "agent-contexts needs answer"},
 	{"agent context", "agent-contexts"},
+	{"agent run start", "agents runs start"},
+	{"agent run list", "agents runs list"},
+	{"agent run get", "agents runs get"},
+	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
@@ -577,6 +594,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission worker create", "agents missions worker create"},
 	{"agent mission revoke", "agents missions revoke"},
 	{"agent mission feed", "agents missions feed"},
+	{"agent mission watch", "agents missions watch"},
 	{"agent mission task create", "agents missions task create"},
 	{"agent mission task list", "agents missions task list"},
 	{"agent mission task get", "agents missions task get"},
@@ -590,6 +608,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission task release", "agents missions task release"},
 	{"agent mission task reopen", "agents missions task reopen"},
 	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task attach", "agents missions task attach"},
+	{"agent mission task download", "agents missions task download"},
+	{"agent mission task detach", "agents missions task detach"},
 	{"agent mission task redact", "agents missions task redact"},
 	{"agent mission task run", "agents missions task run"},
 	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000
@@ -597,6 +618,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent conversation get", "agents conversations get"},
 	{"agent conversation message list", "agents conversations messages"},
 	{"agent conversation send", "agents conversations send"},
+	{"agent conversation file get", "agents conversations file-get"},
+	{"agent conversation budget", "agents conversations budget"},
 	{"agent conversation watch", "agents conversations watch"},
 	{"agent conversation stop", "agents conversations stop"},
 	{"agent conversation delete", "agents conversations delete"},
@@ -627,6 +650,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
+	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
+	{"agent offer signup approve", "agents offers signup-approve"},
+	{"agent offer signup hold", "agents offers signup-hold"},
 	{"agent offer schedule list", "agents offers schedules"},
 	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},
@@ -647,6 +674,19 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent tests", "agents tests"},
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
+	{"agent stats", "agents stats"},
+	{"agent score list", "agents score list"},
+	{"agent score set", "agents score set"},
+	{"agent score delete", "agents score delete"},
+	{"agent telemetry list", "agents telemetry list"},
+	{"agent telemetry create", "agents telemetry create"},
+	{"agent telemetry update", "agents telemetry update"},
+	{"agent telemetry delete", "agents telemetry delete"},
+	{"agent trace list", "agents trace list"},
+	{"agent trace get", "agents trace get"},
+	{"agent trace delete", "agents trace delete"},
+	{"agent trace stats", "agents trace stats"},
+	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
@@ -656,6 +696,15 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
 	{"agent failure explanation list", "agents failures-explanations"},
+	{"agent failure fix create", "agents failures-fix"}, // ADR-20261227160000
+	{"agent failure fix list", "agents failures-fixes"},
+	{"agent failure fix apply", "agents failures-fix-apply"},
+	{"agent memory list", "agents memories list"}, // ADR-20261224201500
+	{"agent memory accept", "agents memories accept"},
+	{"agent memory update", "agents memories update"},
+	{"agent memory delete", "agents memories delete"},
+	{"agent memory clear", "agents memories clear"},
+	{"agent rule check", "agents rules-check"}, // ADR-20261228090000
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},
@@ -771,6 +820,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue token revoke", "issues revoke-token"},
 	{"debug issue token list", "issues tokens"},
 	{"debug issue explanation list", "issues explanations"},
+	{"debug issue fix start", "issues fix"},
+	{"debug issue fix list", "issues fixes"},
+	{"debug issue fix get", "issues fix-show"},
+	{"debug issue fix open-pr", "issues fix-open-pr"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},
@@ -831,6 +884,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connection approval set", "mcp connections approvals"},
 	{"mcp connection limit get", "mcp connections limits"},
 	{"mcp connection limit set", "mcp connections limits"},
+	{"mcp connection mandate get", "mcp connections plan-mandate"},
+	{"mcp connection mandate set", "mcp connections plan-mandate"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},

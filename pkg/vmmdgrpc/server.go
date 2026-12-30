@@ -318,9 +318,14 @@ type Server struct {
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
 	sandboxVolumes *fcvm.SandboxVolumes
+	// namedBackupEvery is WithSandboxVolumeBackupEvery's.
+	namedBackupEvery time.Duration
 	// namedVolumeReads counts the VMs reading each materialised named
 	// volume version (ADR-20261209094558 §2.4).
-	namedVolumeReads     materialised
+	namedVolumeReads materialised
+	// volumeWrite holds a token while uploaded files are written into a
+	// volume: one at a time on a node.
+	volumeWrite          chan struct{}
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI

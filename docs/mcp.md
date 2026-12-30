@@ -658,7 +658,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_plan_source_deploy` | Connected GitHub source review: exact commit, repository/install identities and target configuration. |
 | `gregale_continue_first_deploy` | Apply, resume, and check the exact first release from a reviewed hosted upload plan with `first_deploy: true`. |
 | `gregale_plan_deploy` | Preview a digest-pinned image release, with advisory PostgreSQL rollout capacity when available. |
-| `gregale_plan_rollback` | Preview rollback to an exact retained release; changes no traffic. |
+| `gregale_plan_rollback` | Preview rollback to the release that served before, or to an exact retained release; changes no traffic. |
 | `gregale_plan_promotion` | Preview sending 100% traffic to a deployment already staged at 0%; changes no traffic. |
 | `gregale_verify_production_promotion` | Resume the canonical production URL check by guarded promotion attempt ID. Can wake the app and requires deploy access. |
 | `gregale_find_tools` | Listed when a catalog exceeds the listing limit. Rank tools by task or name. Use `preview: true` to explore without changing the list. |
@@ -1153,6 +1153,8 @@ gregale mcp serve --transport stdio --tools core,missions --allow-writes
 | `gregale_get_mission_task` | Read a task, its claims and its thread |
 | `gregale_claim_mission_task` | Take a task and get its claim token |
 | `gregale_update_mission_task` | Renew, complete, fail, block, release, comment, answer, reopen or cancel |
+| `gregale_attach_mission_file` | Put a file of up to 64 KiB on a task |
+| `gregale_get_mission_file` | Read a task's file, 64 KiB at a time |
 | `gregale_wait_mission` | Wait up to 25 seconds for something new |
 
 The tools are listed only on account-wide connections. An agent key sees a
@@ -1786,16 +1788,29 @@ gateway `integration_id`, a `model` that takes computer use (such as
 `max_steps` (default 40). Gregale runs the computer-use loop through that
 integration, whose provider bills it, and answers at once with the queued
 run. With `sandbox_id` it works on that session; without, it opens a desktop
-that closes when the run ends, its files with it, shaped by `resolution`, `desktop_profile`,
-`credentials` (stored logins it may type and never sees) and `record`.
+that closes when the run ends, shaped by `resolution`, `desktop_profile`,
+`credentials` (stored logins it may type and never sees) and `record`. `files`
+puts files in that desktop's `/workspace`, each a `name` with its `content` or
+`content_base64`, 1 MB in all; `snapshot_id` starts it from an upload instead.
 `gregale_get_sandbox_desktop_run`, given the run's `sandbox_id` and id, waits up to 25 seconds for the run's
 state to change; call it again while the run is active. A run that needs a
 person is `waiting_for_person`, with the reason and how to open the desktop,
 and goes on once they hand back (or fails after 30 minutes). It ends
 `succeeded` with `answer` (or `data` matching the schema), `failed` with
 `error`, or `cancelled` (`gregale_cancel_sandbox_desktop_run`). `trace: true`
-adds each model turn's note and actions. While a run works, the session's
-other desktop actions are refused.
+adds each model turn's note and actions. `files` lists what a run that opened
+its own desktop saved in `/workspace/outputs`, kept for 7 days: download each
+`url` with an API key, or use `gregale sandbox desktop runs download`. While a
+run works, the session's other desktop actions are refused.
+
+`gregale_start_sandbox_desktop_run_batch` starts one desktop run for each of a
+list of `inputs`, whose values fill `{{name}}` in `goal`, and
+`gregale_set_sandbox_desktop_run_schedule` runs a goal at set times
+(ADR-20261215080439 amendment 10; off until the platform enables it). Read both
+with `gregale_get_sandbox_desktop_run_batch`.
+`gregale_cancel_sandbox_desktop_run_batch`,
+`gregale_list_sandbox_desktop_run_schedules` and
+`gregale_delete_sandbox_desktop_run_schedule` manage them.
 
 `gregale_start_sandbox_browser_run` does the same for a website in one call
 (ADR-20261223230500; off until the platform enables it): give it a `start_url`,
@@ -2072,7 +2087,9 @@ zero traffic, checks the protocol and reviewed fixture suite, and atomically
 promotes only against the reviewed serving release. Changed app identities,
 missing catalog pins or failed verification prevent promotion. Runtime tools
 must exactly match the reviewed tool_scopes before fixtures or promotion;
-management supplies `--require-reviewed-tools` to enforce this gate.
+management supplies `--require-reviewed-tools` to enforce this gate. The account
+tools the gateway adds (`account_usage`, `account_plans`) are Gregale's and are
+left out while they are turned on for the app; don't list them in tool_scopes.
 
 Receipts report `planned`, `running`, `completed`, `failed` or
 `outcome_unknown`, and retain the source digest and verified deployment metadata.
@@ -6423,11 +6440,15 @@ including from a fresh session on the same connection. Gregale verifies which
 release answers at the canonical production URL. If a newer candidate is staged
 while approval is pending, reopen the PR review to plan again.
 
-For rollback, call `gregale_plan_rollback` with the app, exact
-`target_deployment_id`, and reason, then review and apply its `plan_id` through
-`gregale_apply_rollback`. Checked rollback verifies the current release, artifact
-integrity, and bindings. If the result includes `rollback_operation`, follow its
-`id` using `gregale_get_rollback` to observe completion.
+For rollback, call `gregale_plan_rollback` with the app and reason. Without a
+`target_deployment_id` it plans to restore the release that served before the
+current one, which is not always the next-lower revision. Name an exact
+`target_deployment_id` to restore a different retained release; the plan's
+`traffic_effect` warns when that release did not serve just before the current
+one. Review the plan, then apply its `plan_id` through
+`gregale_apply_rollback`. Checked rollback verifies the current release,
+artifact integrity, and bindings. If the result includes `rollback_operation`,
+follow its `id` using `gregale_get_rollback` to observe completion.
 
 To restore the exact predecessor recorded by a promotion, use
 `promotion_attempt_id` in `gregale_plan_rollback` with `app` and `reason`.

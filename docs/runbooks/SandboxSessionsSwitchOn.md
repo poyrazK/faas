@@ -145,6 +145,12 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `faas_sandbox_egress_policy`, which needs web mode on;
 `FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
 policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_UDP_RULES` (UDP to a listed address, needs address rules
+on; only after every vmmd runs a release with ADR-20261226104500 and the
+sessions started before it have ended) from `faas_sandbox_egress_udp_rules`;
+`FAAS_SANDBOX_TRAFFIC_LOG` (sessions' traffic logs, on agentd and apid; only
+after agentproxyd, vmmd, schedd and agentd run a release with
+ADR-20261228185458) from `faas_sandbox_traffic_log`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
@@ -262,6 +268,31 @@ Verify: create a session with `"ports": [3000]`, run
 without its preview token it answers 404; with
 `?gregale_preview_token=<token>` it sets a host-only cookie and redirects
 (303) to the same URL, which then answers the directory listing.
+
+#### Previews on customers' own domains
+
+ADR-20261225220552. Order matters: nothing below is served by an older gateway.
+
+1. Release to gatewayd-public, every gatewayd-internal, edgednsd and apid. The
+   control plane needs `faas_custom_domain_tls` and edgednsd's certificate
+   (`faas_edgednsd_certificate_names`) on already.
+2. Create the `preview-tls` seal domain (docs/runbooks/seal-domain-key-escrow.md
+   §4: mode `init`, domain `preview_tls`, then set
+   `SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT`).
+3. Set `faas_sandbox_preview_challenge_zone` to a name in edgednsd's
+   certificate zone that nothing else uses, such as `acme.gregale.dev`, and
+   roll out. edgednsd logs `sandbox preview certificates on` and
+   gatewayd-public the same. **Never change the name later**: every customer's
+   `_acme-challenge` record points below it.
+4. Set `faas_sandbox_preview_domains: true` and roll out. It opens the API and
+   adds `get_certificate` to Caddy's customer site.
+5. Run `TestSandboxPreviewDomains` with a domain you own.
+
+Turning the switch off refuses new domains and removes the certificate URL
+from Caddy, so custom preview addresses stop completing TLS. Platform
+addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
+"sandbox preview"`; the customer sees the same reason in the domain's
+`certificate_error`.
 
 #### IP allowlists on ports
 
@@ -447,6 +478,53 @@ step: an older vmmd refuses the action, so the turn's first block fails with
 the query above; the same holds for turning it off. Check that a run whose
 model waits between a click and typing shows one `desktop_steps` action whose
 steps include `desktop_wait`.
+
+### Files from a run
+
+`faas_sandbox_desktop_run_files: true` (ADR-20261215080439 amendment 8)
+renders apid's `FAAS_SANDBOX_DESKTOP_RUN_FILES=1`, and only while
+`faas_sandbox_desktop_runs` is on. A run that opens its own desktop
+(`POST /v1/desktop-runs`) then keeps what it saves in `/workspace/outputs`
+for 7 days. Before the switch, agentd, outboundd and every agent-run node's
+vmmd must run a release that has it: an older vmmd refuses the
+`desktop_run_files` action, and the run ends with `files_error`. Runs that
+were recorded before the switch keep no files, so a run may be mid-turn.
+
+The switch also lets a run start with files (`snapshot_id`, amendment 9). An
+older outboundd does not tell the model of them, so outboundd must have that
+release too.
+
+Check that:
+
+- a run told to save a file lists it in `files`, and
+  `gregale sandbox desktop runs download <sandbox-id> <run-id>` saves it after
+  the desktop closed (`TestSandboxDesktopRuns/one_call_run_files` does both);
+- no run stays `acting` with `ending` set:
+  `SELECT id, updated_at FROM sandbox_desktop_runs WHERE ending IS NOT NULL AND finished_at IS NULL;`
+  returns only rows younger than a few minutes.
+
+Off: `faas_sandbox_desktop_run_files: false`; new runs keep no files, and the
+kept ones can still be downloaded until they expire.
+
+### Batches and schedules of desktop runs
+
+`faas_sandbox_desktop_batches: true` (ADR-20261215080439 amendment 10) renders
+apid's `FAAS_SANDBOX_DESKTOP_BATCHES=1`, and only while
+`faas_sandbox_desktop_runs` is on. It serves `/v1/desktop-run-batches` and
+`/v1/desktop-run-schedules`, and has apid start their runs. Before the switch,
+every apid must run a release that has it: an older one would start a desktop
+row as a browser run, which fails. For the same reason, before rolling apid
+back past that release, turn the switch off and check that nothing is left to
+start:
+
+`SELECT count(*) FROM sandbox_browser_run_batch_items i JOIN sandbox_browser_run_batches b ON b.id = i.batch_id WHERE b.kind = 'desktop' AND i.state = 'waiting';`
+is 0, and so is
+`SELECT count(*) FROM sandbox_browser_run_schedules WHERE kind = 'desktop' AND next_at IS NOT NULL;`
+(pause or delete them first).
+
+To check the switch, run `TestSandboxDesktopRuns/batch_with_files`. Turning it
+off starts nothing more; runs that started go on. Customers can still read,
+cancel and delete what they stored, and waiting runs end after a day.
 
 ## 8. Brokered credentials
 
@@ -661,8 +739,36 @@ Verify: `scripts/e2e-journeys.sh --tier full --run '^TestSandboxJobPullRequests$
 see that repository. Re-run needs GitHub's own button: its API refuses a user's
 token.
 
+**Secrets on named branches** (amendment 12) have their own switch,
+`faas_sandbox_job_trigger_secrets` (`FAAS_SANDBOX_JOB_TRIGGER_SECRETS` on apid). It
+needs `faas_sandbox_job_secrets`. Turn it on once every apid runs a release that
+has it. With it off, no trigger can allow secrets, no definition with a workflow
+binding can be saved with them, and a run that needs them ends its Check as "The
+definition uses secrets".
+
 Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
 finish, and open Checks still get their result.
+
+## 15. Sandbox connectors
+
+ADR-20261226073706. Before turning them on, every node's vmmd, schedd, agentd
+and gatewayd-internal run a release that carries them, and the agent base image
+of that release is staged: an older guest refuses the names and the session
+fails with `sandbox_private_unavailable`.
+
+Set `faas_sandbox_connectors: true` in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+apid and faas-bridged get `FAAS_SANDBOX_CONNECTORS=1`, and faas-bridged starts
+if the laptop bridge had it off.
+
+Verify: `systemctl is-active faas-bridged`, then the `connector` step of
+`TestSandboxes`. faas-bridged logs `sandbox connector: connected` and
+`disconnected` with the connector's id. `connector list` answers `unknown` when
+apid cannot reach faas-bridged.
+
+A restart of faas-bridged or apid drops every open connection; connectors
+reconnect within seconds. To turn it off, set the variable to false and
+converge: new sessions cannot name connectors, and running ones lose them.
 
 ## Off switch
 
@@ -845,3 +951,27 @@ registered; without a valid signature the page answers 401 or 400. vmmd logs
 Off: `faas_sandbox_browser_signing: false`. New sessions are refused
 `signed_requests`; open ones keep signing until they close. To stop those too,
 remove the key from the compute nodes and converge `vmmd_service`.
+
+## 15. Commands that keep a sandbox running
+
+`faas_sandbox_keep_awake` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_KEEP_AWAKE` for apid (ADR-20261227143703 amendment 1). It
+lets a background command keep its session running with nobody connected, until
+its spend limit or the plan's run limit. apid puts both in the session's token,
+so the switch needs no change on gatewayd-internal.
+
+Before turning it on: vmmd and gatewayd-internal on every agent-pool node, and
+the agent base image, run a release that carries it. A session started from an
+older image refuses `keep_awake`.
+
+Verify, on a session nobody else uses:
+
+1. `gregale sandbox session exec ID --background --keep-awake --spend-limit 0.05
+   -- sh -c 'while sleep 5; do date >> /workspace/beat; done'` and disconnect.
+2. After 15 minutes the session is still `ready` and `/workspace/beat` has no
+   gap longer than 10 seconds.
+3. Kill the command. The session pauses after its usual idle time.
+
+Off: set `faas_sandbox_keep_awake: false` and converge. New commands are refused
+once the tokens already handed out expire. Running ones go on to their limits;
+pause or delete the session to stop one.

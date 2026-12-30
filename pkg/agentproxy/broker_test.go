@@ -469,7 +469,7 @@ func TestBrokerLeafCacheIsBounded(t *testing.T) {
 func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	now := time.Now()
 	reg := testRegistry(&now)
-	srv := httptest.NewServer(Handler(reg))
+	srv := httptest.NewServer(Handler(reg, nil))
 	defer srv.Close()
 	spec := testBrokerSpec(t)
 	body, _ := json.Marshal(RegistrationRequest{AccountID: "acct", SandboxID: "sb-1", Broker: &spec})
@@ -490,7 +490,7 @@ func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPut, "/v1/registrations/10.78.8.9", strings.NewReader(string(body)))
 	r.RemoteAddr = "10.78.8.1:4000"
-	Handler(reg).ServeHTTP(rec, r)
+	Handler(reg, nil).ServeHTTP(rec, r)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("a bad broker = %d %s", rec.Code, rec.Body)
 	}
@@ -498,7 +498,7 @@ func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPut, "/v1/registrations/10.78.8.9", strings.NewReader(string(body)))
 	r.RemoteAddr = "10.78.8.1:4000"
-	Handler(reg).ServeHTTP(rec, r)
+	Handler(reg, nil).ServeHTTP(rec, r)
 	var got RegistrationResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Brokered != 2 {
 		t.Fatalf("register = %d %s", rec.Code, rec.Body)
@@ -534,7 +534,7 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 // marker: the gateway does not count it as a credential.
 func TestClientRegistersRequestRules(t *testing.T) {
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "10.78.8.1:40000"
 		h.ServeHTTP(w, r)

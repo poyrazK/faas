@@ -39,22 +39,23 @@ func TestAnswersMessage(t *testing.T) {
 }
 
 func TestConversationDraftFollowsTheAnswer(t *testing.T) {
-	saves := make(chan string, 10)
-	d := newConversationDraft(func(text string) { saves <- text })
+	saves := make(chan turnDraft, 10)
+	d := newConversationDraft(func(said turnDraft) { saves <- said })
 	now := time.Unix(100, 0)
 	d.now = func() time.Time { return now }
-	next := func() string {
+	save := func() turnDraft {
 		t.Helper()
 		select {
-		case text := <-saves:
+		case said := <-saves:
 			d.busy <- struct{}{} // wait for the save to end
 			<-d.busy
-			return text
+			return said
 		case <-time.After(5 * time.Second):
 			t.Fatal("nothing was saved")
-			return ""
+			return turnDraft{}
 		}
 	}
+	next := func() string { t.Helper(); return save().text }
 	say := func(text string) {
 		raw, _ := json.Marshal(text)
 		event := fmt.Sprintf("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":%s}}\n\n", raw)
@@ -62,6 +63,12 @@ func TestConversationDraftFollowsTheAnswer(t *testing.T) {
 		d.Write([]byte(event[:len(event)/2]))
 		d.Write([]byte(event[len(event)/2:]))
 	}
+	// A new model call ends what the one before it did.
+	d.Write([]byte("event: message_start\n"))
+	if got := save(); got != (turnDraft{}) {
+		t.Fatalf("start %+v", got)
+	}
+	now = now.Add(draftFlushEvery)
 	say("Looking at the key AKIAQQQQ")
 	if got := next(); got != "Looking at the key " {
 		t.Fatalf("first draft %q", got)
@@ -73,12 +80,16 @@ func TestConversationDraftFollowsTheAnswer(t *testing.T) {
 	if got := next(); strings.Contains(got, "AKIA") || strings.Contains(got, "hidden") || !strings.HasSuffix(got, "now. ") {
 		t.Fatalf("second draft %q", got)
 	}
+	now = now.Add(draftFlushEvery)
 	d.Write([]byte(`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"Bash"}}` + "\n\n"))
+	if got := save(); got.activity != "Bash" || !strings.HasSuffix(got.text, "now. \n\n") {
+		t.Fatalf("a tool %+v", got)
+	}
 	say("Done")
 	d.end()
 	d.Close()
-	if got := next(); !strings.HasSuffix(got, "now. \n\nDone") {
-		t.Fatalf("last draft %q", got)
+	if got := save(); !strings.HasSuffix(got.text, "now. \n\nDone") || got.activity != "" {
+		t.Fatalf("last draft %+v", got)
 	}
 	var none *conversationDraft
 	none.Write([]byte("x"))
@@ -89,11 +100,24 @@ func TestConversationDraftFollowsTheAnswer(t *testing.T) {
 // A stream that breaks off may end in half a secret.
 func TestConversationDraftOfABrokenStream(t *testing.T) {
 	saves := make(chan string, 1)
-	d := newConversationDraft(func(text string) { saves <- text })
+	d := newConversationDraft(func(said turnDraft) { saves <- said.text })
 	d.saved = d.now()
 	d.Write([]byte(`data: {"choices":[{"delta":{"content":"key sk-abc"}}]}` + "\n\n"))
 	d.Close()
 	if got := <-saves; got != "key " {
 		t.Fatalf("saved %q", got)
+	}
+}
+
+// The model writes a tool's name, so it could hold anything.
+func TestToolNameIsPlain(t *testing.T) {
+	for name, want := range map[string]string{
+		"mcp__gregale__gregale_browse": "mcp__gregale__gregale_browse", "Bash": "Bash", "acme.search:v2": "acme.search:v2",
+		"": "", "run <b>": "tool", strings.Repeat("a", draftToolNameMaxBytes+1): "tool",
+		"AKIA" + strings.Repeat("Q", 16): "tool",
+	} {
+		if got := toolName(name); got != want {
+			t.Errorf("%q: %q", name, got)
+		}
 	}
 }

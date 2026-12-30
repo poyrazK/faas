@@ -28,8 +28,33 @@
     <button id="open" type="button" hidden></button>
   </section>
 
+  <div id="public" hidden>
+    <section id="signup-section" class="card">
+      <h2>Sign up or sign in</h2>
+      <p id="signup-text" class="muted"></p>
+      <form id="signup">
+        <label for="signup-email">Your email</label>
+        <input id="signup-email" type="email" autocomplete="email" maxlength="254" required>
+        <p id="signup-problem" class="error" role="alert" hidden></p>
+        <button type="submit">Email me a link</button>
+      </form>
+      <p id="signup-sent" role="status" hidden></p>
+      <p id="signup-auth" hidden></p>
+    </section>
+    <section id="public-list">
+      <h2>Agents</h2>
+      <div id="public-agents"></div>
+    </section>
+  </div>
+
   <div id="home" hidden>
     <p id="notice" class="card" role="status" hidden></p>
+    <section id="payment-section" class="card" hidden>
+      <h2>Payment</h2>
+      <p id="payment-text"></p>
+      <p id="payment-problem" class="error" role="alert" hidden></p>
+      <button id="save-card" type="button" hidden></button>
+    </section>
     <section id="connections-section" class="card" hidden>
       <h2>Your accounts</h2>
       <p class="muted">Your agents work on these accounts. You sign in at the provider; neither the seller nor the agent sees your password.</p>
@@ -43,6 +68,11 @@
       <h2>Agents</h2>
       <div id="agents"></div>
     </section>
+    <section id="chats-section" class="card" hidden>
+      <h2>Conversations</h2>
+      <ul id="chats" class="runs"></ul>
+      <button id="more-chats" type="button" class="quiet" hidden>Show older conversations</button>
+    </section>
     <section id="schedules-section" class="card" hidden>
       <h2>Schedules</h2>
       <ul id="schedules" class="runs"></ul>
@@ -55,6 +85,10 @@
     <section id="email-section" class="card" hidden>
       <h2>Email me when a run finishes</h2>
       <div id="email"></div>
+    </section>
+    <section id="webhook-section" class="card" hidden>
+      <h2>Send events to your system</h2>
+      <div id="webhook"></div>
     </section>
     <section id="keys-section" class="card" hidden>
       <h2>Your model keys</h2>
@@ -83,13 +117,49 @@
       <pre id="result"></pre>
       <ul id="files"></ul>
     </section>
+    <section id="rating-section" class="card" hidden>
+      <h2>Was this result good?</h2>
+      <p><button id="rate-yes" type="button" class="quiet" aria-pressed="false">Yes</button> <button id="rate-no" type="button" class="quiet" aria-pressed="false">No</button></p>
+      <form id="rating-form" hidden>
+        <label>Tell the seller why (optional)
+          <textarea id="rating-comment" maxlength="1000"></textarea>
+        </label>
+        <button class="quiet">Save comment</button>
+      </form>
+      <p id="rating-note" class="muted" role="status"></p>
+    </section>
     <section id="inputs-section" class="card" hidden>
       <h2>What you sent</h2>
       <pre id="inputs"></pre>
+      <ul id="sent-files"></ul>
     </section>
     <section class="card">
       <h2>Progress</h2>
       <ol id="events" class="events"></ol>
+    </section>
+  </div>
+
+  <div id="chat" hidden>
+    <p><a href="#">Back to your agents</a></p>
+    <section class="card">
+      <div class="row">
+        <h2 id="chat-title"></h2>
+        <span id="chat-state" class="state" role="status"></span>
+      </div>
+      <ol id="messages" class="messages" aria-live="polite"></ol>
+      <div id="chat-approvals"></div>
+      <form id="composer" hidden>
+        <label for="message">Your message</label>
+        <textarea id="message" required></textarea>
+        <p class="muted"><span id="chat-price"></span>Press Ctrl or ⌘ and Enter to send.</p>
+        <button type="submit">Send</button>
+      </form>
+      <p id="chat-problem" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button id="chat-stop" type="button" class="quiet" hidden>Stop</button>
+        <button id="chat-delete" type="button" class="quiet" hidden>Delete conversation</button>
+      </div>
+      <p id="chat-ends" class="muted"></p>
     </section>
   </div>
 </main>

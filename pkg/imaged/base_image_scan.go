@@ -271,10 +271,19 @@ func scanResultFromAPI(report api.ScanResult) (*ScanResult, error) {
 // reuse the result instead of failing the deploy with "review inputs are
 // being modified" (#5709); the wait is bounded.
 func (h *Handler) writeProducedBaseScanSidecar(ctx context.Context, r verifiedBaseRequest, base state.BaseImageProducer) error {
+	return waitWhileEvidenceBusy(ctx, func() error {
+		_, err := h.ensureProducedBaseScan(ctx, r.be, base, r.out)
+		return err
+	})
+}
+
+// waitWhileEvidenceBusy runs op again while a concurrent owner holds the
+// review inputs, for up to producedBaseScanBusyWait.
+func waitWhileEvidenceBusy(ctx context.Context, op func() error) error {
 	wait := producedBaseScanBusyFirstWait
 	deadline := time.Now().Add(producedBaseScanBusyWait)
 	for {
-		_, err := h.ensureProducedBaseScan(ctx, r.be, base, r.out)
+		err := op()
 		if err == nil || !producedEvidenceBusy(err) || !time.Now().Add(wait).Before(deadline) {
 			return err
 		}

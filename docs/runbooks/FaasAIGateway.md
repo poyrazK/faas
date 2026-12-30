@@ -413,16 +413,24 @@ provider's and the settlement panel during rollout step 1.
 `pkg/outbound/ai_gateway_hosts_test.go` starts gateway processes that share only
 Postgres. `TestAIGatewayHostLoss` kills one with calls mid-stream and runs
 wherever `DATABASE_URL` is set. What it shows is in ADR-20261223121730,
-Amendments 1 and 2. After a crash of outboundd (not a planned stop):
+Amendments 1 and 2. `TestAIGatewayFailover` shows that new calls wait out a
+restart or move to another gateway (ADR-989 amendment 1). After a crash of
+outboundd (not a planned stop):
 
+- new calls wait up to 10 seconds for it, then get `503
+  outbound_relay_unavailable`. vmmd logs "outbound relay: gateway is not
+  answering" on each compute node;
 - the calls it cut off settle at their reservation one to two minutes after
   their leases expire. outboundd logs "settled AI calls of a lost gateway host",
   and `outbound_ai_usage_record_events_total{event="lost"}` counts them. The
   provider's bill for that hour can be lower than the usage;
 - `event="lost_dropped"` means a call could not be settled for an hour and is
   missing from the usage. The log line before it says why;
-- a running canary whose review says `incomplete_spend` lost a call of a
-  measured task. It cannot be promoted, so stop it and launch a new one.
+- a running canary leaves the measured tasks that lost a call out of its
+  comparison, up to 2% of each half (`control_lost_tasks` and
+  `candidate_lost_tasks` in its review). If the review says `incomplete_spend`
+  while enrollment is open, more tasks can bring the share back under 2%. After
+  that the canary cannot be promoted, so stop it and launch a new one.
 
 `TestAIGatewayLoad` is opt-in. It takes turns between calling the provider
 directly, through the gateway, and as canary tasks (enroll, call, outcome):

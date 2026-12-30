@@ -110,6 +110,7 @@ streaming):
   stop that canary and launch another.
 - **Production has no second host.** outboundd runs on the control plane and
   vmmd takes one relay target, so AI calls fail until outboundd is back.
+  ADR-989 amendment 1 has vmmd wait out a restart and accept several targets.
 
 **Under load** (`TestAIGatewayLoad`, two hosts, 32 callers of one integration):
 no failed call, no lost or double settlement. The gateway added about 10 ms to
@@ -158,3 +159,48 @@ reservation (ADR-1431).
 
 General availability still needs a decision on a second outboundd and the load
 test on production-like hardware.
+
+## Amendment 3 (2026-12-28): a few lost tasks do not end a canary
+
+Amendment 2 left open whether tasks that lost their gateway host may be left out
+of the comparison. One such task blocked a promotion for good, so one gateway
+crash threw away a canary of thousands of tasks.
+
+1. **Up to 2% of each arm's measured tasks is left out**
+   (`api.AITaskMaxLostPercent`). A task counts as lost when the only unknown
+   spend it has is in calls closed with status -1. It is left out whole,
+   whatever outcome the app reported, so the outcome cannot decide which tasks
+   count. The other limits, including 50 tasks per arm, apply to the rest.
+2. **Above 2% in either arm nothing is left out**, and the review says
+   `incomplete_spend` as before. Long tasks are likelier to lose their host, so
+   leaving many out would favor the arm that has them.
+3. **The review shows the counts** as `control_lost_tasks` and
+   `candidate_lost_tasks`, below and above the cap.
+4. **The calls are still charged** at their reservation, and stay in the
+   review's targets and fallback analysis, which describe what was served.
+
+Any other unknown spend (a planned stop, an answer without usage, a settlement
+that failed) still blocks a promotion.
+
+## Amendment 4 (2026-12-29): a refused call costs nothing
+
+A canary call that the gateway refused, for example at a rate limit, had no
+charge, and the review read that as unknown spend. One refusal blocked the
+promotion for good, even if the app retried the call and it succeeded. A call
+whose first target was cooling down and whose second one answered had the same
+effect.
+
+1. **An attempt must settle only if a provider or the cache may have served
+   it.** The gateway counts it just before it calls the provider, no longer at
+   admission. A connection that failed before the request was sent is not
+   counted. If fewer or more attempts settled than were counted, the call is
+   closed with status 599 as before, and its spend is unknown.
+2. **A finished call without charges cost nothing**, unless its status is 599
+   or -1 (amendment 2). An open call is still unknown.
+3. **A task whose calls were all refused counts at zero cost if it did not
+   complete.** If the app reports it completed, something the gateway did not
+   see did the work, so the review still says `incomplete_spend`.
+
+Refused calls still count as failed calls for the automatic stop: three in the
+last ten candidate calls stop the canary. A moderation check that blocks a call
+is charged to its own integration and is not part of the canary's spend.

@@ -202,6 +202,11 @@ service Githubd {
   // Local socket only.
   rpc GetMergeBase(GetMergeBaseRequest) returns (GetMergeBaseResponse);
 
+  // GetBranchProtection says whether a branch protection rule or a ruleset
+  // covers a branch (ADR-20261223224611 amendment 12). It does not say what the
+  // rule allows. NOT_FOUND when the branch does not exist. Local socket only.
+  rpc GetBranchProtection(GetBranchHeadRequest) returns (GetBranchProtectionResponse);
+
   // GetPullRequestDiff reads a pull request's text and its diff at one commit
   // for an agent run (ADR-20261027090010 amendment 2). Served on the local
   // control-plane socket.
@@ -268,6 +273,15 @@ service Githubd {
   // OpenAgentPullRequest commits the files on a new branch and opens a pull
   // request. It never writes to an existing branch.
   rpc OpenAgentPullRequest(OpenAgentPullRequestRequest) returns (AgentGitHubResultResponse);
+  // OpenAgentDraftPullRequest is OpenAgentPullRequest for a draft. It is an RPC
+  // of its own because an older githubd would ignore a field and open a pull
+  // request that is ready for review. The commit must be in the base branch, so
+  // the pull request holds the files' changes and nothing else.
+  rpc OpenAgentDraftPullRequest(OpenAgentPullRequestRequest) returns (AgentGitHubResultResponse);
+  // GetAgentSourceBlobs names the Git objects a commit has at some paths. A
+  // source archive leaves files out and rewrites others (.gitattributes), so
+  // a diff made from one is checked against these.
+  rpc GetAgentSourceBlobs(GetAgentSourceBlobsRequest) returns (GetAgentSourceBlobsResponse);
 
   // PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
   // §9). githubd's delivery worker hands it each pull_request delivery it
@@ -733,6 +747,10 @@ message GetBranchHeadResponse {
   string commit_sha = 1;
 }
 
+message GetBranchProtectionResponse {
+  bool protected = 1;
+}
+
 message GetInstallationRepositoryRequest {
   string account_id = 1;
   int64 installation_id = 2;
@@ -911,6 +929,19 @@ message OpenAgentPullRequestRequest {
   // base_branch is the branch the pull request goes to when target.number is
   // zero. Empty is the default branch.
   string base_branch = 6;
+}
+
+message GetAgentSourceBlobsRequest {
+  // target.commit_sha is the commit to read, and is required.
+  AgentGitHubTarget target = 1;
+  repeated string paths = 2;
+}
+
+message GetAgentSourceBlobsResponse {
+  // objects maps each path that is taken in the commit to the ID of the Git
+  // object there. When a directory of the path is a file, it is that file's.
+  // A path that is free is left out.
+  map<string, string> objects = 1;
 }
 
 message AgentGitHubResultResponse {

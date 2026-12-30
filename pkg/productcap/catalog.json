@@ -116,18 +116,25 @@
       "id": "agent-insights",
       "name": "Agent failure explanations",
       "category": "runtime",
-      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, and suggest a prompt to review.",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, suggest a better prompt, test it on past runs, and open a draft pull request with it.",
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
       "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
       "parent": "agents",
       "routes": [
-        "/v1/agents/{}/failures/{}/explanations"
+        "/v1/agents/{}/failures/{}/explanations",
+        "/v1/agents/{}/failures/{}/fixes",
+        "/v1/agents/{}/fixes",
+        "/v1/agents/{}/fixes/{}",
+        "/v1/agents/{}/fixes/{}/apply"
       ],
       "cli": [
         "agents failures-explain",
-        "agents failures-explanations"
+        "agents failures-explanations",
+        "agents failures-fix",
+        "agents failures-fixes",
+        "agents failures-fix-apply"
       ]
     },
     {
@@ -152,8 +159,12 @@
         "/v1/platform-tenant-self/agent-usage",
         "/v1/platform-tenant-self/agent-runs",
         "/v1/platform-tenant-self/agent-schedules",
+        "/v1/platform-tenant-self/agent-conversations",
+        "/v1/platform-tenant-self/agent-webhook",
         "/v1/account/platform-tenants/{}/agent-schedules",
         "/v1/account/agent-page",
+        "/v1/account/agent-signups",
+        "/v1/account/platform-tenants/{}/agent-standing",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
         "=/v1/customer-agents.js",
@@ -162,6 +173,17 @@
       "cli": [
         "agents offers"
       ]
+    },
+    {
+      "id": "agent-outcome-checks",
+      "name": "Agent outcome checks",
+      "category": "runtime",
+      "description": "Declare what must be true after an agent's run, and let Gregale check it before the run succeeds or delivers.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225110748-agent-outcome-checks",
+      "acceptance_test": "pkg/state/agents/outcome_checks_test.go::TestVerifiedRunDelivers",
+      "parent": "agents-as-code"
     },
     {
       "id": "agent-sdk",
@@ -194,7 +216,13 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-score",
+        "/v1/agent-telemetry",
+        "/v1/agent-tool-calls",
         "/v1/agent-tools",
+        "/v1/agent-trace-settings",
+        "/v1/agent-trace-stats",
+        "/v1/agent-traces",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
@@ -202,6 +230,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-connectors",
         "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
@@ -216,6 +245,7 @@
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
+        "/v1/sandbox-preview-domains",
         "/v1/sandbox-preview-policy",
         "/dashboard/agent-mcp",
         "/v1/a2a",
@@ -235,11 +265,13 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-connector",
         "sandbox-desktop",
         "sandbox-dev",
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-preview-domains",
         "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
@@ -250,7 +282,9 @@
       ],
       "settings": [
         "manifest.agent",
-        "app.sandbox_caller_environments"
+        "app.sandbox_caller_environments",
+        "app.sandbox_target_environments",
+        "app.tenant_sandbox_caller_environments"
       ]
     },
     {
@@ -2158,11 +2192,15 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/desktop-run-batches",
+        "/v1/desktop-run-schedules",
         "=/v1/desktop-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
-        "sandbox-desktop run"
+        "sandbox-desktop batches",
+        "sandbox-desktop run",
+        "sandbox-desktop schedules"
       ]
     },
     {
@@ -2216,6 +2254,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
@@ -3661,6 +3700,26 @@
       ]
     },
     {
+      "id": "issue-fixes",
+      "name": "Issue fixes",
+      "category": "observability",
+      "description": "Ask a hosted agent run to draft a fix from an issue's explanation, review its diff, and open it as a draft pull request.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261226173000-fix-an-issue-with-a-draft-pull-request",
+      "acceptance_test": "pkg/apid/apidserver/issue_fixes_test.go::TestIssueFixesNeedTheirCapability",
+      "parent": "issue-explanations",
+      "routes": [
+        "/v1/apps/{}/issues/{}/fixes"
+      ],
+      "cli": [
+        "issues fix",
+        "issues fixes",
+        "issues fix-show",
+        "issues fix-open-pr"
+      ]
+    },
+    {
       "id": "issue-ingest",
       "name": "Issue ingest",
       "category": "observability",
@@ -4546,6 +4605,7 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_mfa_test.go::TestMFARecover_SendsBurnEmail",
       "core": true,
       "routes": [
+        "/v1/customer-outreach/stop",
         "/v1/webhooks/resend"
       ]
     },
@@ -6716,6 +6776,20 @@
       ],
       "cli": [
         "sandbox-checkpoints"
+      ]
+    },
+    {
+      "id": "sandbox-handoff",
+      "name": "Sandbox handoff",
+      "category": "runtime",
+      "description": "Send a local Claude Code task, with its files, Git history and conversation, to a sandbox session and go on with it there. A client feature: the flag hides the command.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/sandbox-handoff",
+      "acceptance_test": "cmd/gregale/commands_sandbox_handoff_test.go::TestSandboxHandoffSendsTheTask",
+      "parent": "agents",
+      "cli": [
+        "sandbox-handoff"
       ]
     },
     {

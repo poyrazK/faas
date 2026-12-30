@@ -182,12 +182,18 @@ func newTestCache(t *testing.T, dir string) *LocalCacheBackend {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, err := NewLocalCacheBackend(parent, filepath.Join(dir, "cache"), 1<<30)
+	cache, err := NewLocalCacheBackend(remoteParent{parent}, filepath.Join(dir, "cache"), 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reads update an entry's mtime in the background; tests set their own.
+	cache.chtimes = func(string, time.Time, time.Time) error { return nil }
 	return cache
 }
+
+// remoteParent hides that the parent's files are local, as production's
+// object store has none, so the cache keeps and serves its own copy.
+type remoteParent struct{ StorageBackend }
 
 // Pages the image pass shared stay shared with the image; the peer pass shares
 // only what the image pass left. Both counts are reported.

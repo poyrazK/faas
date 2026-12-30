@@ -48,6 +48,42 @@ func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress", nil, &out)
 }
 
+// GetSandboxEgressSuggestion reads an allow list that covers what the session
+// reached.
+func (c *Client) GetSandboxEgressSuggestion(ctx context.Context, id string) (SandboxEgressSuggestion, error) {
+	var out SandboxEgressSuggestion
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress/suggestion", nil, &out)
+}
+
+// GetSandboxTraffic reads a page of what the session connected to, newest
+// minute first (ADR-20261228185458). An empty cursor reads the first page and a zero
+// limit takes the server's.
+func (c *Client) GetSandboxTraffic(ctx context.Context, id, cursor string, limit int) (SandboxTraffic, error) {
+	var out SandboxTraffic
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/traffic"+pageQuery(cursor, limit), nil, &out)
+}
+
+// GetSandboxTrafficRefusals reads a page of the connections and lookups the
+// session was refused, newest first.
+func (c *Client) GetSandboxTrafficRefusals(ctx context.Context, id, cursor string, limit int) (SandboxTrafficRefusals, error) {
+	var out SandboxTrafficRefusals
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/traffic/refusals"+pageQuery(cursor, limit), nil, &out)
+}
+
+func pageQuery(cursor string, limit int) string {
+	v := url.Values{}
+	if cursor != "" {
+		v.Set("cursor", cursor)
+	}
+	if limit > 0 {
+		v.Set("limit", strconv.Itoa(limit))
+	}
+	if len(v) == 0 {
+		return ""
+	}
+	return "?" + v.Encode()
+}
+
 // UpdateSandboxNetwork replaces a session's domain policy and/or its
 // brokered credentials while it runs (ADR-20261210094342), and waits for its
 // VM to apply the change.
@@ -120,6 +156,38 @@ func (c *Client) PutSandboxPreviewPolicy(ctx context.Context, p SandboxPreviewPo
 	}
 	var out SandboxPreviewPolicy
 	return out, c.do(ctx, "PUT", "/v1/sandbox-preview-policy", p, &out)
+}
+
+// SandboxPreviewDomains lists the account's own domains for sandbox previews
+// (ADR-20261225220552).
+func (c *Client) SandboxPreviewDomains(ctx context.Context) (SandboxPreviewDomainList, error) {
+	var out SandboxPreviewDomainList
+	return out, c.do(ctx, "GET", "/v1/sandbox-preview-domains", nil, &out)
+}
+
+// CreateSandboxPreviewDomain registers a domain; its answer lists the DNS
+// records to publish.
+func (c *Client) CreateSandboxPreviewDomain(ctx context.Context, in CreateSandboxPreviewDomainRequest) (SandboxPreviewDomain, error) {
+	var out SandboxPreviewDomain
+	return out, c.do(ctx, "POST", "/v1/sandbox-preview-domains", in, &out)
+}
+
+// SandboxPreviewDomain reads one domain with its last checked state.
+func (c *Client) SandboxPreviewDomain(ctx context.Context, domain string) (SandboxPreviewDomain, error) {
+	var out SandboxPreviewDomain
+	return out, c.do(ctx, "GET", "/v1/sandbox-preview-domains/"+url.PathEscape(domain), nil, &out)
+}
+
+// VerifySandboxPreviewDomain checks a domain's DNS records now.
+func (c *Client) VerifySandboxPreviewDomain(ctx context.Context, domain string) (SandboxPreviewDomain, error) {
+	var out SandboxPreviewDomain
+	return out, c.do(ctx, "POST", "/v1/sandbox-preview-domains/"+url.PathEscape(domain)+"/verify", nil, &out)
+}
+
+// DeleteSandboxPreviewDomain removes a domain; its preview addresses stop
+// answering within seconds.
+func (c *Client) DeleteSandboxPreviewDomain(ctx context.Context, domain string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-preview-domains/"+url.PathEscape(domain), nil, nil)
 }
 
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);

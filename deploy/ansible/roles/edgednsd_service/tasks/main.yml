@@ -89,6 +89,13 @@
       seal_domains role.
   when: faas_edgednsd_enabled | bool and faas_edgednsd_certificate_names | length > 0
 
+# Without it edgednsd orders no sandbox preview certificate.
+- name: edgednsd_service — look for the preview-tls recipient
+  ansible.builtin.stat:
+    path: /etc/faas/secrets/domains/preview-tls.age.pub
+  register: faas_edgednsd_preview_tls_recipient
+  when: faas_edgednsd_enabled | bool and faas_edgednsd_certificate_names | length > 0
+
 # PRIVATE: the ACME account's key, created once and never replaced or
 # removed here: it is the account that ordered, and can revoke, every stored
 # certificate. The directory is root-only.

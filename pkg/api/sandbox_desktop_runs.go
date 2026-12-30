@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 // Hosted computer-use runs on a sandbox desktop (ADR-20261215080439): a
@@ -72,6 +74,14 @@ type SandboxDesktopRunRequest struct {
 	// RecipeRevision the revision they are from. apid sets both.
 	Replay         json.RawMessage `json:"-"`
 	RecipeRevision int             `json:"-"`
+	// FilesMode is where a one-call run leaves files (amendment 8):
+	// SandboxDesktopRunFilesFolder or SandboxDesktopRunFilesDownloads, empty
+	// when it keeps none. apid sets it.
+	FilesMode string `json:"-"`
+	// InputFiles are the names in /workspace a one-call run's model is told
+	// of (amendment 9): nil when its desktop starts with no files, and empty
+	// when they were not named. apid sets it.
+	InputFiles []string `json:"-"`
 }
 
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
@@ -143,6 +153,13 @@ type SandboxDesktopRun struct {
 	ResultURL     string                  `json:"result_url"`
 	Existing      bool                    `json:"existing,omitempty"`
 	Trace         []SandboxDesktopRunStep `json:"trace,omitempty"`
+	// Files are what a one-call run left in its output folder (amendment 8);
+	// FilesLeftOut counts what was there and not kept, and FilesError is why
+	// none could be saved. Contents can be read until FilesExpireAt.
+	Files         []SandboxDesktopRunFile `json:"files,omitempty"`
+	FilesLeftOut  int                     `json:"files_left_out,omitempty"`
+	FilesError    string                  `json:"files_error,omitempty"`
+	FilesExpireAt *time.Time              `json:"files_expire_at,omitempty"`
 	// Recipe is how the repeat of a saved run went.
 	Recipe *SandboxBrowserRunRecipe `json:"recipe,omitempty"`
 }
@@ -158,6 +175,7 @@ const (
 	CodeSandboxDesktopRunUnavailable   = "sandbox_desktop_run_unavailable"
 	CodeSandboxDesktopRunActive        = "sandbox_desktop_run_active"
 	CodeSandboxDesktopRunNotFound      = "sandbox_desktop_run_not_found"
+	CodeSandboxDesktopRunFileNotFound  = "sandbox_desktop_run_file_not_found"
 	CodeSandboxDesktopRunIntegration   = "sandbox_desktop_run_integration_unsupported"
 	CodeSandboxDesktopRunInvalidOutput = "sandbox_desktop_run_invalid_output"
 	CodeSandboxDesktopRunRefused       = "sandbox_desktop_run_refused"
@@ -211,6 +229,12 @@ type SandboxDesktopOneCallRunRequest struct {
 	Record         bool                      `json:"record,omitempty"`
 	LifetimeS      int                       `json:"lifetime_s,omitempty"`
 	Labels         map[string]string         `json:"labels,omitempty"`
+	// SnapshotID is a workspace snapshot the desktop starts with in
+	// /workspace, such as an uploaded archive of the files the goal is about.
+	// Files names those of its files or folders the model is told of
+	// (amendment 9).
+	SnapshotID string   `json:"snapshot_id,omitempty"`
+	Files      []string `json:"files,omitempty"`
 	// Credentials are typed ones only (use type): the run signs in with
 	// them by name and never reads their values.
 	Credentials []SandboxCredential `json:"credentials,omitempty"`
@@ -229,6 +253,9 @@ func ValidateSandboxDesktopOneCallRun(r *SandboxDesktopOneCallRunRequest) string
 	if problem := ValidateSandboxDesktopRunRequest(&r.SandboxDesktopRunRequest); problem != "" {
 		return problem
 	}
+	if problem := validateSandboxDesktopRunInputFiles(r); problem != "" {
+		return problem
+	}
 	if r.Network == nil {
 		r.Network = &SandboxNetwork{}
 	}
@@ -241,6 +268,35 @@ func ValidateSandboxDesktopOneCallRun(r *SandboxDesktopOneCallRunRequest) string
 		}
 	}
 	return ""
+}
+
+// validateSandboxDesktopRunInputFiles says why r's files are not ones a run's
+// desktop starts with, or "".
+func validateSandboxDesktopRunInputFiles(r *SandboxDesktopOneCallRunRequest) string {
+	switch {
+	case r.SnapshotID == "" && len(r.Files) > 0:
+		return "files names what snapshot_id has: upload the files and give their snapshot_id"
+	case r.SnapshotID != "" && uuid.Validate(r.SnapshotID) != nil:
+		return "snapshot_id must be a sandbox snapshot ID"
+	case len(r.Files) > SandboxDesktopRunInputFilesMax:
+		return "files names at most " + strconv.Itoa(SandboxDesktopRunInputFilesMax) + " files; name their folder"
+	}
+	for _, name := range r.Files {
+		if !ValidSandboxDesktopRunFileName(name) {
+			return "files must be paths in /workspace, such as orders.csv or invoices"
+		}
+		if name == SandboxDesktopRunFilesDir || strings.HasPrefix(name, SandboxDesktopRunFilesDir+"/") {
+			return "/workspace/" + SandboxDesktopRunFilesDir + " is where the run leaves its own files; give the file another folder"
+		}
+	}
+	return ""
+}
+
+// ErrSandboxDesktopRunFilesUnavailable refuses a run's input files while run
+// files are switched off on this installation (amendment 9).
+func ErrSandboxDesktopRunFilesUnavailable() *Problem {
+	return NewProblem(http.StatusServiceUnavailable, CodeSandboxDesktopRunUnavailable, "Run files are not available",
+		"files for desktop runs are not switched on for this installation yet; leave out snapshot_id and files").WithDocs(SandboxDesktopRunsDocsURL)
 }
 
 // ErrSandboxDesktopRunUnavailable refuses runs while they are switched off
@@ -262,6 +318,16 @@ func ErrSandboxDesktopRunActive(runID string) *Problem {
 func ErrSandboxDesktopRunNotFound() *Problem {
 	return NewProblem(http.StatusNotFound, CodeSandboxDesktopRunNotFound, "Run not found",
 		"no run with this ID on this session").WithDocs(SandboxDesktopRunsDocsURL)
+}
+
+// ErrSandboxDesktopRunFileNotFound is a file the run did not keep, or no
+// longer has (amendment 8).
+func ErrSandboxDesktopRunFileNotFound(expired bool) *Problem {
+	detail := "the run kept no file of that name"
+	if expired {
+		detail = "the run's files are deleted " + strconv.Itoa(SandboxDesktopRunFilesRetentionDays) + " days after it ends"
+	}
+	return NewProblem(http.StatusNotFound, CodeSandboxDesktopRunFileNotFound, "File not found", detail).WithDocs(SandboxDesktopRunsDocsURL)
 }
 
 // ErrSandboxDesktopRunIntegration refuses an integration a run cannot use:

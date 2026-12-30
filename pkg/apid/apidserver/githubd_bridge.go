@@ -1233,7 +1233,7 @@ func (g *githubdBridge) prepareDeliveryCrons(ctx context.Context, req *githubdpb
 	}
 	ctx, intent, err := deploystaging.PrepareDeliveryCrons(ctx, store, resource, app, manifest, req.DeliveryId)
 	if err != nil {
-		return ctx, nil, sourceRefManifestStoreProblem(err, resource.Plan, true)
+		return ctx, nil, sourceRefManifestStoreProblem(err, resource, true)
 	}
 	return ctx, intent, nil
 }

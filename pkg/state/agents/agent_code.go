@@ -109,7 +109,7 @@ func (s *Store) DefineCodeVersion(ctx context.Context, v CodeVersion, d Deployed
 			HarnessRun: p.HarnessRun, HarnessModels: p.HarnessModels, PromptTemplate: p.PromptTemplate, RamMb: p.RamMb, TimeoutSec: p.TimeoutSec,
 			ModelIntegrations: p.ModelIntegrations, AiBudgetMillicents: p.AiBudgetMillicents, Deliveries: p.Deliveries,
 			PauseDuringModelCalls: p.PauseDuringModelCalls, CapabilityPolicy: p.CapabilityPolicy, RecordContent: p.RecordContent, KeepWorkspace: p.KeepWorkspace,
-			Checkpoints: p.Checkpoints, Memory: p.Memory, Triggers: p.Triggers, Tests: p.Tests, ResultSchema: p.ResultSchema, Rollout: p.Rollout}); err != nil {
+			Checkpoints: p.Checkpoints, LoopLimit: p.LoopLimit, Memory: p.Memory, Fanout: p.Fanout, OutcomeChecks: p.OutcomeChecks, Triggers: p.Triggers, Tests: p.Tests, ResultSchema: p.ResultSchema, Rollout: p.Rollout}); err != nil {
 			return fmt.Errorf("write version settings: %w", err)
 		}
 		if err := s.q.SetAgentDescription(ctx, tx, sqlc.SetAgentDescriptionParams{AgentID: v.AgentID, AccountID: v.AccountID, Description: d.Description}); err != nil {

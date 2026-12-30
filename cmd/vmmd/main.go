@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/builderslots"
@@ -2090,7 +2091,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// relay. An unset target, or one whose mTLS material is missing (for
 	// example before the outboundd-client leaf is issued), leaves the relay
 	// closed instead of failing VM hosting; plaintext TCP is never used.
-	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv)
+	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv, log)
 	if relayTargetErr != nil {
 		log.Log(ctx, outboundRelayDisabledLevel(relayTargetErr), "vmmd: outbound relay disabled", "err", relayTargetErr)
 		relayDial = nil
@@ -2293,7 +2294,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.ChainUnaryInterceptor(vmmdgrpc.CallerPolicyUnaryInterceptor()),
 		grpc.ChainStreamInterceptor(vmmdgrpc.CallerPolicyStreamInterceptor()),
 		vmmdgrpc.StreamWorkers(),
+		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
+	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
+	sandboxVolumes.EnableFileWrites(jailer)
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,
@@ -2319,14 +2323,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithExecutionFileStorage(storageBackend).
 		WithSandboxWorkspaces(storageBackend).
 		// ADR-20261122132055 §4: persistent sessions' workspace volumes.
-		WithSandboxVolumes(fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot))
+		WithSandboxVolumes(sandboxVolumes).
+		// ADR-20261227150000 §2: how often a named volume writer is backed up.
+		WithSandboxVolumeBackupEvery(cfg.SandboxVolumeBackupEvery)
 	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
-	// ADR-20261209094558 §2.4: named volume read copies the last process
-	// left are removed before any session can take one.
-	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2382,6 +2385,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// reattach, which its first stream to this vmmd is.
 		impl.AdoptSandboxes(ctx)
 	}
+	// After the adoption, which keeps no VM whose volume still loads, and
+	// before the first session is served (ADR-20261227150000).
+	startSandboxVolumeLoads(sandboxVolumes, storageBackend, fdStore, cfg.SandboxVolumeLazyLoad, ops, log)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one, and after the VMs of
+	// those still loading ended: their load records go with them.
+	impl.RemoveStaleNamedVolumeReads()
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.

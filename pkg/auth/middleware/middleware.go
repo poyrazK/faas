@@ -924,9 +924,16 @@ func platformTenantAgentPath(method, suffix string) (allowed, known bool) {
 	read := method == http.MethodGet
 	switch parts[0] {
 	case "agents":
-		return len(parts) == 1 && read || len(parts) == 3 && parts[1] != "" && parts[2] == "runs" && method == http.MethodPost, true
+		return len(parts) == 1 && read || len(parts) == 3 && parts[1] != "" && method == http.MethodPost &&
+			slices.Contains([]string{"runs", "schedules", "files", "conversations"}, parts[2]), true
 	case "agent-usage":
 		return len(parts) == 1 && read, true
+	case "agent-webhook":
+		return len(parts) == 1 && (read || method == http.MethodPut || method == http.MethodDelete), true
+	case "agent-schedules":
+		return len(parts) == 1 && read || len(parts) == 2 && parts[1] != "" && (method == http.MethodPut || method == http.MethodDelete), true
+	case "agent-conversations":
+		return platformTenantConversationPath(method, parts[1:]), true
 	case "agent-runs":
 	default:
 		return false, false
@@ -944,6 +951,23 @@ func platformTenantAgentPath(method, suffix string) (allowed, known bool) {
 		return len(parts) == 4 && parts[3] != "" && method == http.MethodPost, true
 	}
 	return read && parts[2] == "outputs" && parts[3] == "files" && len(parts) > 4, true
+}
+
+// platformTenantConversationPath decides the routes below agent-conversations
+// (ADR-20261222164500 amendment 9).
+func platformTenantConversationPath(method string, parts []string) bool {
+	read := method == http.MethodGet
+	switch {
+	case len(parts) == 0:
+		return read
+	case parts[0] == "":
+		return false
+	case len(parts) == 1:
+		return read || method == http.MethodDelete
+	case len(parts) == 2 && parts[1] == "messages":
+		return read || method == http.MethodPost
+	}
+	return len(parts) == 2 && parts[1] == "stop" && method == http.MethodPost
 }
 
 func platformTenantSelfPathAllowed(method, path string) bool {

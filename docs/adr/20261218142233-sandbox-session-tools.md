@@ -277,3 +277,20 @@ A publish took 26 to 31 s in production, with one example that runs for 50 ms. T
 - **Ready still means uploaded.** A version becomes `ready` only once its ready checkpoint is in the shared store, because a call may start on any node. An upload that never completes fails the version with `ready_checkpoint_failed`.
 - **What still waits.** A checkpoint with a workspace volume or named volumes waits for ready as before. So does every start from an account's own checkpoint.
 - **Pauses.** The worker goes straight from one step to the next, and looks at a capture or boot every 300 ms in a version's first minute, then every 2 s.
+
+## Amendment: a run's output bound fits every plan (2026-12-29)
+
+On production, no Hobby account could publish: 6 of 6 versions failed their first example with "could not start the command in the sandbox", while the same publish passed on Scale. A run asked for `max_output_bytes` of the result bound, the stderr tail and one byte (1,052,673), and the gateway refuses a command above its plan's `SandboxExecOutputMaxBytes`, which is 1,048,576 on Hobby.
+
+A run now asks for `SandboxToolOutputMaxBytes`. The guest applies that bound to stdout and stderr separately, so stderr needs no room of its own. A result over the bound is still refused: either the worker reads the extra bytes, or the guest dropped older ones and the read's offset shows the gap. A plan that offers tools must allow a command that much output; `TestToolRunsFitEveryPlansCommandLimits` publishes on each such plan against the limits in its session token. The worker also logs why a sandbox refused a command.
+
+## Amendment: a version ships no credentials (2026-12-29)
+
+Every file on the session's disk reaches every call, a grantee's included, and until now only the docs warned about it.
+
+- **When.** In `clean_boot`, once the disk-only boot is confirmed and before the ready checkpoint: that session's disk is exactly what ships, and nothing of the publisher's runs in it.
+- **How.** A shell command in the session, as root, lists the text files under `/workspace`, `/home` and `/root` that hold a known credential format. The worker reads only those and decides with `secretscan.ScanCredentials`. On production this added about 0.05 s to a session with few files; 20,000 files (240 MB) took 13 s from a cold disk.
+- **What counts.** The formats that refuse a deploy (high severity: provider keys and private keys), but whatever is around them. The deploy scan reports a provider's key only under a name that mentions the provider, so it passes `Client(api_key="…")`, a comment or a CLI's login file; here such a file goes to other people. The `gregale:allow-secret` marker on a line excuses it. Entropy guesses are not used.
+- **Not searched.** Files of `SandboxToolSecretFileMaxBytes` or more, binary files, git objects, and dependency trees (`node_modules`, `site-packages`, caches), whose test keys the publisher cannot fix. Files outside those three directories. The check is a safety net, and the docs still say to delete secrets first.
+- **Outcomes.** `secret_found` names up to three files, lines and providers, never a value. `secret_check_failed` means the check could not finish: a search that runs out of `SandboxToolSecretScanSec` is tried again for `SandboxToolSecretRetrySec` after the publish, an image needs `find`, `grep`, `tr` and `wc`, and at most `SandboxToolSecretFilesMax` files may seem to hold a credential. A version is never published unchecked. When the session refuses the command, the metric's outcome is `dispatch_failed`, which alerts.
+- **Existing versions** are not checked again.
