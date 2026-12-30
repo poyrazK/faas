@@ -41,6 +41,9 @@ type Host interface {
 	// UpgradeSignalsEnabled reports whether upgrade signals are on for the
 	// account (ADR-20261223121500 §7).
 	UpgradeSignalsEnabled(r *http.Request, acct state.Account) bool
+	// OutreachEnabled reports whether outreach emails are on for the account
+	// (ADR-20261224150000 §8).
+	OutreachEnabled(r *http.Request, acct state.Account) bool
 	// SuggestPlan is the smallest self-serve plan that would have allowed
 	// what the tenant was refused; nil when none would.
 	SuggestPlan(ctx context.Context, acct state.Account, tenantID string, reasons []api.CustomerUpgradeReason) (*api.CustomerUpgradePlan, error)
@@ -91,6 +94,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	g.flags()
 	g.healthScore()
 	g.upgradeSignal()
+	g.outreach()
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpkit.WriteJSON(w, http.StatusOK, Build(in))
 }
