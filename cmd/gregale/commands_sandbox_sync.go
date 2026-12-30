@@ -262,8 +262,9 @@ type sandboxSyncOptions struct {
 	// Hashes are the local hashes --watch keeps between its syncs; without
 	// them a sync opens and saves the directory's own.
 	Hashes *wsync.FileCache
-	// Git allows the git fast path (--git, on by default).
-	Git bool
+	// Git allows the git fast path (--git, on by default). GitSnapshot sends
+	// the local HEAD where the sandbox cannot fetch origin (handoff).
+	Git, GitSnapshot bool
 	// Merge joins edits of one text file made on both sides (--merge, on by
 	// default), in a two-way sync that is not told which side wins.
 	Merge bool
@@ -356,6 +357,16 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	var gitReport *sandboxSyncGit
 	if isRepo && len(base) == 0 && len(listed.entries) == 0 && direction != wsync.DirectionPull {
 		commit, note, ran := sandboxGitFastPath(ctx, client, session, rel, repo)
+		sent := ""
+		if commit == "" && o.GitSnapshot {
+			var why string
+			var sentAny bool
+			sent, why, sentAny = sendSandboxGitSnapshot(ctx, client, session, rel, repo, matcher)
+			commit, ran = sent, ran || sentAny
+			if note = why; why != "" {
+				note += "; commits made in the sandbox will not come back, only files"
+			}
+		}
 		if commit == "" && ran {
 			// The fetch started and stopped (a timeout, a dropped connection):
 			// plan on what the directory holds now, not on the empty one read
@@ -375,15 +386,22 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			}
 			base, gitHead = wsync.NewIndex(listed.entries), commit
 			gitReport = &sandboxSyncGit{Fetched: commit, Head: commit}
+			if sent != "" {
+				gitReport.Fetched, gitReport.Sent = "", sent
+			}
 			// Keep that base now: a sync that stops after this point would
 			// otherwise leave a sandbox full of origin's files and no base,
 			// and the next one would report every local edit as a conflict.
 			if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
 				Entries: listed.entries, GitHead: commit}); err != nil {
-				_, _ = fmt.Fprintf(osStderr, "The sandbox fetched origin, but the sync's record could not be saved (%v).\n", err)
+				_, _ = fmt.Fprintf(osStderr, "The sandbox has the repository, but the sync's record could not be saved (%v).\n", err)
 			}
 		case note != "":
-			_, _ = fmt.Fprintf(osStderr, "Git fast path skipped: %s.\n", note)
+			if o.GitSnapshot {
+				_, _ = fmt.Fprintf(osStderr, "Sending the files without Git: %s.\n", note)
+			} else {
+				_, _ = fmt.Fprintf(osStderr, "Git fast path skipped: %s.\n", note)
+			}
 			gitReport = &sandboxSyncGit{Note: note}
 		}
 	}
@@ -523,7 +541,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if isRepo && gitHead != "" && direction != wsync.DirectionPull && len(plan.LeftLocal) == 0 && len(held) == 0 {
 		moved := moveSandboxGitHead(ctx, client, session, rel, repo, gitHead)
 		if gitReport != nil {
-			moved.Fetched = gitReport.Fetched
+			moved.Fetched, moved.Sent = gitReport.Fetched, gitReport.Sent
 		}
 		gitHead, gitReport = moved.Head, &moved
 	}
@@ -547,7 +565,7 @@ func (r *sandboxSyncReport) addLocalConflicts(conflicts []wsync.Conflict) {
 }
 
 // heldSandboxSyncDeletes answers the plan's deletes over the bulk-delete
-// limit. A sandbox that just fetched origin holds nothing but origin's
+// limit. A sandbox that just got the repository's commit holds nothing but its
 // files, so what the local commits delete there is not held.
 func heldSandboxSyncDeletes(plan wsync.SyncPlan, base wsync.Index, o sandboxSyncOptions, git *sandboxSyncGit) []wsync.BulkDelete {
 	if o.AllowDeletes {
@@ -555,7 +573,7 @@ func heldSandboxSyncDeletes(plan wsync.SyncPlan, base wsync.Index, o sandboxSync
 	}
 	var held []wsync.BulkDelete
 	for _, b := range plan.BulkDeletes(base) {
-		if b.Side != wsync.DirectionPush || git == nil || git.Fetched == "" {
+		if b.Side != wsync.DirectionPush || git == nil || git.Fetched+git.Sent == "" {
 			held = append(held, b)
 		}
 	}
@@ -999,6 +1017,8 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 		switch {
 		case g.Fetched != "":
 			_, _ = fmt.Fprintf(osStdout, "  The sandbox fetched %s from origin; only local changes were sent.\n", g.Fetched[:12])
+		case g.Sent != "":
+			_, _ = fmt.Fprintf(osStdout, "  The sandbox could not fetch from origin, so it got commit %s from here, without older history.\n", g.Sent[:12])
 		}
 		if g.Note != "" {
 			_, _ = fmt.Fprintf(osStdout, "  Git: %s.\n", g.Note)
