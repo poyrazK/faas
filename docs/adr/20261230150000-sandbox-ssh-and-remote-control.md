@@ -84,7 +84,14 @@ the agent's own commands cannot read it.
 - SSH works on today's platform with a new CLI. Remote Control waits for
   `FAAS_SANDBOX_KEEP_AWAKE`. Until then its required `--spend-limit` is hidden
   and refused with the `sandbox-handoff` capability.
+- `--editor code` and `--editor cursor` wait for `faas_sandbox_ubuntu`, which is
+  off in production, because they need the `ubuntu` preset.
 - At most `SandboxTCPConnsPerSession` (32) SSH connections per session.
+- **Checked on production (rc.425, 2026-12-31)** with a `claude-code` session
+  whose image has no sshd: first login in 4 s including the install, exit
+  codes, `scp`, port forwarding, parallel logins, refusal of an unknown host key
+  and of another client key, and a silent connection held for 13 minutes, past
+  the 10-minute idle timeout.
 - **Rejected:** an SSH server inside the CLI that maps channels to `exec` (no
   port forwarding, and editors depend on details of a real shell); a public SSH
   gateway (a new listener open to the internet, for the phone case alone).
