@@ -39,6 +39,9 @@ const (
 	gatewayHostEnv    = "FAAS_AI_GATEWAY_HOST"
 	gatewayHostListen = "gateway-host listening "
 	gatewayHostPool   = 2 // outboundd's production pool (pkg/db)
+	// gatewayHostCaller names another caller than the fixture's app, as
+	// "account/app".
+	gatewayHostCaller = "X-Test-Gateway-Caller"
 )
 
 // gatewayHost is what one gateway process needs to serve the fixture's app.
@@ -49,6 +52,8 @@ type gatewayHost struct {
 	ProviderCA string        `json:"provider_ca"`
 	RenewMin   time.Duration `json:"renew_min"`
 	Listen     string        `json:"listen"`
+	// ProviderAddress, when set, is where calls to every origin go.
+	ProviderAddress string `json:"provider_address"`
 }
 
 // TestAIGatewayHostProcess is not a test: startGatewayHost runs this binary
@@ -78,8 +83,16 @@ func TestAIGatewayHostProcess(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(host.ProviderCA))
-	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 256,
-		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
+	transport := &http.Transport{MaxIdleConnsPerHost: 256, TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	if host.ProviderAddress != "" {
+		// The provider answers for every origin; example.com is the name in
+		// httptest's certificate.
+		transport.TLSClientConfig.ServerName = "example.com"
+		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, host.ProviderAddress)
+		}
+	}
+	client := &http.Client{Transport: transport}
 	handler := newPreviewHandler(t, pool, client, nil, nil)
 	if handler.Prompts, err = NewPostgresPromptResolver(pool); err != nil {
 		t.Fatal(err)
@@ -89,7 +102,7 @@ func TestAIGatewayHostProcess(t *testing.T) {
 	}
 	on := platformflags.Definition{Enabled: true, Default: true}
 	handler.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{
-		platformflags.AIGateway: on, platformflags.AIGatewayTaskCanaries: on})
+		platformflags.AIGateway: on, platformflags.AIGatewayTaskCanaries: on, platformflags.AIGatewayFreeAgents: on})
 	identity := WorkloadIdentity{AccountID: host.Identity[0], AppID: host.Identity[1], InstanceID: host.Identity[2],
 		Environment: workloadidentity.DefaultEnvironment}
 	listener, err := net.Listen("tcp", host.Listen)
@@ -102,7 +115,12 @@ func TestAIGatewayHostProcess(t *testing.T) {
 	}()
 	fmt.Printf("%shttp://%s\n", gatewayHostListen, listener.Addr())
 	t.Fatal(http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { //nolint:gosec // loopback test server.
-		handler.ServeHTTP(w, r.WithContext(withRelayIdentity(r.Context(), identity)))
+		caller := identity
+		if account, app, ok := strings.Cut(r.Header.Get(gatewayHostCaller), "/"); ok {
+			caller.AccountID, caller.AppID = account, app
+			r.Header.Del(gatewayHostCaller)
+		}
+		handler.ServeHTTP(w, r.WithContext(withRelayIdentity(r.Context(), caller)))
 	})))
 }
 
@@ -118,7 +136,8 @@ func (f *aiPreviewFixture) startGatewayHostAt(listen, instance string, renewMin 
 	config := f.pool.Config().ConnConfig
 	raw, err := json.Marshal(gatewayHost{Database: config.Database, SearchPath: config.RuntimeParams["search_path"],
 		Identity:   [3]string{f.account.ID, f.app.ID, instance},
-		ProviderCA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.upstream.Certificate().Raw})), RenewMin: renewMin, Listen: listen})
+		ProviderCA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.upstream.Certificate().Raw})), RenewMin: renewMin, Listen: listen,
+		ProviderAddress: f.providerAddress})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -136,6 +155,7 @@ func (f *aiPreviewFixture) startGatewayHostAt(listen, instance string, renewMin 
 	if err := cmd.Start(); err != nil {
 		f.t.Fatal(err)
 	}
+	f.hostPID = cmd.Process.Pid
 	var once sync.Once
 	kill := func() {
 		once.Do(func() {
