@@ -113,7 +113,8 @@ commits over and keeps your files as they are. After that the next sync moves
 the sandbox on with you. If you rebase or cherry-pick the commits instead, the
 sandbox keeps its own.
 
-Sync the top directory of the repository, and pass `--commits` from the first
+`--commits` needs the top directory of the repository: in a folder inside it,
+the command stops and names the directory to sync. Pass `--commits` from the first
 sync on: a sandbox that already has your files without Git does not get it
 later. `sandbox dev` does not close a sandbox that holds commits it could not
 bring, for example on another branch.
@@ -129,6 +130,9 @@ Choose a rule up front with `--on-conflict local`, `remote` or `keep-both`.
 
 If the last sync cannot finish, because of a conflict or a lost connection,
 the session is left running and the command prints how to sync and close it.
+
+A file that cannot be synced does not stop the others: one you may not read, or
+one with a line break in its name. The command names it.
 
 A delete of many files on one side is held until you confirm it, so an emptied
 directory does not empty the other one.

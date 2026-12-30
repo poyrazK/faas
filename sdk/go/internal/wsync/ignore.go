@@ -97,6 +97,9 @@ type Matcher struct {
 	patterns []pattern
 	raw      []string
 	reserved string
+	// own are the patterns of .gregaleignore files, which hold for tracked
+	// files too (KeepTracked).
+	own []pattern
 	// fold: ignore files the scan finds match in any letter case, as Git's
 	// core.ignorecase makes them.
 	fold bool
@@ -135,7 +138,7 @@ func NewMatcher(lines []string) (*Matcher, error) {
 
 // clone copies m, so patterns added to the copy leave m as it is.
 func (m *Matcher) clone() *Matcher {
-	return &Matcher{patterns: append([]pattern(nil), m.patterns...), raw: append([]string(nil), m.raw...), reserved: m.reserved, fold: m.fold}
+	return &Matcher{patterns: append([]pattern(nil), m.patterns...), raw: append([]string(nil), m.raw...), own: append([]pattern(nil), m.own...), reserved: m.reserved, fold: m.fold}
 }
 
 // Patterns are the matcher's lines, without blanks and comments, in the

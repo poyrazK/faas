@@ -2,6 +2,8 @@ package wsync
 
 import (
 	"net/http"
+	"os"
+	"strconv"
 	"time"
 )
 
@@ -75,4 +77,35 @@ func ClockOffset(sent, received time.Time, date string) time.Duration {
 		return ahead
 	}
 	return min(0, at.Add(time.Second).Sub(sent))
+}
+
+// DirID identifies the directory open as root wherever it is moved on its
+// file system, or is "" where the platform does not say.
+func DirID(root *os.Root) string {
+	info, err := root.Stat(".")
+	if err != nil {
+		return ""
+	}
+	if ino := statKey(".", info).Ino; ino != 0 {
+		return strconv.FormatUint(ino, 10)
+	}
+	return ""
+}
+
+// MovedBase is what a directory may take from the record of one that is gone
+// and had its DirID. A file system may give a new directory the ID of a
+// deleted one, so the record holds only when most of its files are here as
+// recorded, and a file missing here has no base: the sync brings it back
+// rather than deleting it on the other side.
+func MovedBase(base, local Index) (Index, bool) {
+	out, same := Index{}, 0
+	for p, e := range base {
+		if l, ok := local[p]; ok {
+			out[p] = e
+			if l.Version() == e.Version() {
+				same++
+			}
+		}
+	}
+	return out, len(base) > 0 && 2*same > len(base)
 }

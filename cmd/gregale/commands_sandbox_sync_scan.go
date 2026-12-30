@@ -20,7 +20,7 @@ import (
 // commit made there would delete it here. note says why such files stay out.
 func scanSandboxSyncLocal(ctx context.Context, root *os.Root, dir string, matcher *wsync.Matcher, hashes *wsync.FileCache) (res wsync.ScanResult, note string, err error) {
 	hashes.Begin()
-	opts := wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true,
+	opts := wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true, SkipUnreadable: true,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}}
 	res, err = wsync.Scan(ctx, root, ".", opts)
 	if err != nil {
@@ -39,6 +39,26 @@ func scanSandboxSyncLocal(ctx context.Context, root *os.Root, dir string, matche
 	opts.Matcher, opts.ReadIgnoreFiles = kept, false
 	res, err = wsync.Scan(ctx, root, ".", opts)
 	return res, "", err
+}
+
+// saySkipped names the files that stay here although no rule skips them.
+func (o sandboxSyncOptions) saySkipped(skipped []wsync.Skipped) {
+	const most = 5
+	var said strings.Builder
+	for i, s := range skipped {
+		if i == most {
+			_, _ = fmt.Fprintf(&said, "Not synced: %d more path(s) like these.\n", len(skipped)-most)
+			break
+		}
+		_, _ = fmt.Fprintf(&said, "Not synced: %q, because %s.\n", s.Path, s.Reason)
+	}
+	if o.Told != nil {
+		if *o.Told == said.String() {
+			return
+		}
+		*o.Told = said.String()
+	}
+	_, _ = fmt.Fprint(osStderr, said.String())
 }
 
 // trackedButIgnored lists the tracked files under r.dir that m skips; none

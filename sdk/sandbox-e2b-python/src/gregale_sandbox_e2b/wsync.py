@@ -1101,6 +1101,27 @@ class ApplyResult:
     conflicts: List[Conflict] = field(default_factory=list)
 
 
+def _held_name(root: str, rel: str) -> str:
+    """The name the filesystem holds the existing rel under, which is another
+    one where letter case or the way an accent is written does not tell names
+    apart (macOS and Windows by default)."""
+    held = ""
+    for part in rel.split("/"):
+        d = os.path.join(root, held)
+        names = os.listdir(d)
+        name = part
+        if part not in names:
+            want = os.lstat(os.path.join(d, part))
+            for other in names:
+                try:
+                    if os.path.samestat(os.lstat(os.path.join(d, other)), want):
+                        name = other
+                except FileNotFoundError:
+                    pass
+        held = posixpath.join(held, name)
+    return held
+
+
 def _case_insensitive(d: str) -> bool:
     """Whether the filesystem holding d opens a name in another letter case
     as the same file."""
@@ -1207,6 +1228,14 @@ def apply_pull(
         for dest, _, op in staged:
             refuse_linked_parents(root, dest, deleted)
             held = _current_entry(os.path.join(root, *dest.split("/")), dest)
+            if isinstance(held, Entry) and not force and expect.get(dest, ABSENT) == ABSENT:
+                name = _held_name(root, dest)
+                if name != dest and name not in deleted:
+                    raise ValueError(f"{name} and {dest} have names this filesystem cannot hold apart (letter case or accents); rename one")
+                if name != dest:
+                    # A rename to another letter case: the file found here is
+                    # the one this pull deletes under its old name.
+                    held = None
             cur = held if isinstance(held, str) else version(held)
             now = stream_op_version(op)
             if isinstance(held, Entry) and cur != now:

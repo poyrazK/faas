@@ -729,6 +729,22 @@ repository reads the same files as before.
   instead, as it is outside a repository. Without it the report says that the
   sandbox has no history.
 
+### Syncs that could not finish (amendment 25, owner 2026-12-30)
+
+- **A rename to the same name.** `Foo.txt` to `foo.txt` in the sandbox, or the
+  same accent written another way, met its own old file on macOS and was a
+  conflict no policy could clear. An apply now sees that the file it finds is
+  the one it deletes under the old name (all SDKs). Two files the local file
+  system cannot hold apart are named in an error.
+- **A moved directory.** The record is keyed by the local path. A sync without
+  one now takes the record of the same session and sandbox directory whose own
+  directory is gone and had this one's inode (`local_id`), if most of its files
+  are here as recorded. A file missing here gets no base, so it comes back
+  instead of being deleted there. CLI only.
+- **Unreadable files** are left out on both sides and named, instead of failing
+  the sync (`skipped` in `--json`; CLI only). Files whose name holds a line
+  break or is not UTF-8 were already left out; they are named now too.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

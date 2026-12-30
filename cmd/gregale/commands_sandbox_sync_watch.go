@@ -123,7 +123,7 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		hashes: openSandboxSyncHashes(opts.Local), echoes: map[string]time.Time{},
 		kick: make(chan struct{}, 1), opened: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
 	w.matcher.Store(matcher)
-	w.opts.Resume, w.opts.HoldDeletes, w.opts.Hashes = true, true, w.hashes
+	w.opts.Resume, w.opts.HoldDeletes, w.opts.Hashes, w.opts.Told = true, true, w.hashes, new(string)
 	defer saveSandboxSyncHashes(opts.Local, w.hashes)
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.

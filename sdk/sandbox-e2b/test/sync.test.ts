@@ -131,6 +131,27 @@ test('a directory in a Git repository skips what Git skips there', async () => {
   }
 });
 
+test('a rename that changes only letter case or an accent applies', async () => {
+  for (const [from, to] of [['Foo.txt', 'foo.txt'], ['Src/a', 'src/a'], ['caf\u00e9', 'cafe\u0301']]) {
+    const dir = await tmpdir();
+    try {
+      await fsp.mkdir(path.dirname(path.join(dir, from!)), { recursive: true });
+      await fsp.writeFile(path.join(dir, from!), 'one');
+      const [was] = (await w.scan(dir, new w.Matcher([]))).entries;
+      const data = Buffer.from('two');
+      const op: w.StreamOp = { kind: 'put', path: to!, type: 'file', mode: 0o644, size: 3, force: false, hash: createHash('sha256').update(data).digest('hex'), data };
+      const want = new Map([[to!, `f:${op.hash}`]]);
+      const pull = (deletes: w.Op[]) => w.applyPull(dir, [op], { want, expect: new Map([[to!, w.ABSENT]]), rename: new Map(), deletes });
+      if (existsSync(path.join(dir, to!))) await assert.rejects(pull([]), /cannot hold apart/);
+      const res = await pull([{ kind: 'delete', path: from!, base: w.version(was) }]);
+      assert.equal(res.applied, true, JSON.stringify(res));
+      assert.deepEqual((await w.scan(dir, new w.Matcher([]))).entries.map((e) => [e.path, e.hash]), [[to, op.hash]]);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test('a fetch stream pkg/wsync wrote reads as its ops', () => {
   const ops = w.readStream(Buffer.from(V.fetch.stream, 'base64'));
   assert.deepEqual(ops.map(streamOpJSON), V.fetch.ops);

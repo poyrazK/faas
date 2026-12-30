@@ -31,6 +31,14 @@ func LocalMatcher(dir string) (*Matcher, error) {
 	lines := slices.Clone(DefaultIgnore)
 	repo, inside := findRepo(dir)
 	fold := false
+	var ownLines []string // those of .gregaleignore files
+	read := func(at, name string, below []string) (err error) {
+		had := len(lines)
+		if lines, err = appendIgnoreFile(lines, filepath.Join(at, name), below, fold); err == nil && name == OwnIgnoreFile {
+			ownLines = append(ownLines, lines[had:]...)
+		}
+		return err
+	}
 	if repo.top != "" {
 		fold = gitConfig(dir, "bool", "core.ignorecase") == "true"
 		for _, file := range []string{gitExcludesFile(dir, repo.top), filepath.Join(repo.gitDir, "info", "exclude")} {
@@ -41,14 +49,14 @@ func LocalMatcher(dir string) (*Matcher, error) {
 		for i := range inside {
 			at := filepath.Join(append([]string{repo.top}, inside[:i]...)...)
 			for _, name := range RootIgnoreFiles {
-				if lines, err = appendIgnoreFile(lines, filepath.Join(at, name), inside[i:], fold); err != nil {
+				if err := read(at, name, inside[i:]); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
 	for _, name := range RootIgnoreFiles {
-		if lines, err = appendIgnoreFile(lines, filepath.Join(dir, name), nil, fold); err != nil {
+		if err := read(dir, name, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -57,6 +65,11 @@ func LocalMatcher(dir string) (*Matcher, error) {
 		return nil, err
 	}
 	m.fold = fold
+	own, err := NewMatcher(ownLines)
+	if err != nil {
+		return nil, err
+	}
+	m.own = own.patterns
 	return m, nil
 }
 

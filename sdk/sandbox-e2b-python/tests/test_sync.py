@@ -149,6 +149,24 @@ class VectorsTest(unittest.TestCase):
                 got, _ = w.scan(d, w.local_matcher(d))
                 self.assertEqual([e.path for e in got], c["synced"], c["name"])
 
+    def test_rename_to_an_alias(self) -> None:
+        """A rename that changes only letter case or an accent applies."""
+        for old, new in (("Foo.txt", "foo.txt"), ("Src/a", "src/a"), ("caf\u00e9", "cafe\u0301")):
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d)
+            os.makedirs(os.path.dirname(os.path.join(d, old)), exist_ok=True)
+            with open(os.path.join(d, old), "w") as fh:
+                fh.write("one")
+            was = w.scan(d, w.Matcher([]))[0][0]
+            op = w.StreamOp(kind="put", path=new, type="file", mode=0o644, size=3, hash=hashlib.sha256(b"two").hexdigest(), data=b"two")
+            want, expect = {new: f"f:{op.hash}"}, {new: w.ABSENT}
+            if os.path.lexists(os.path.join(d, new)):
+                with self.assertRaisesRegex(ValueError, "cannot hold apart"):
+                    w.apply_pull(d, [op], want, expect, {})
+            res = w.apply_pull(d, [op], want, expect, {}, [w.Op("delete", old, w.version(was))])
+            self.assertTrue(res.applied, res)
+            self.assertEqual([(e.path, e.hash) for e in w.scan(d, w.Matcher([]))[0]], [(new, op.hash)])
+
     def test_fetch_stream(self) -> None:
         ops = w.read_stream(base64.b64decode(V["fetch"]["stream"]))
         self.assertEqual([stream_op_json(o) for o in ops], V["fetch"]["ops"])

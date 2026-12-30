@@ -198,6 +198,20 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 				return ApplyResult{}, err
 			}
 			cur = entryVersion(e)
+			if e != nil && op.Kind == OpPut && op.Base == Absent && !op.Force {
+				held, err := heldName(root, target)
+				if err != nil {
+					return ApplyResult{}, err
+				}
+				if held != target && !deleted[held] {
+					return ApplyResult{}, applyErr(ApplyCodeInvalid, "%s and %s have names this filesystem cannot hold apart (letter case or accents); rename one", strings.TrimPrefix(held, dir+"/"), op.Path)
+				}
+				if held != target {
+					// A rename to another letter case: the file found here is
+					// the one this stream deletes under its old name.
+					e, cur = nil, Absent
+				}
+			}
 			if e != nil && (e.Type == TypeFile || e.Type == TypeSymlink) && cur != op.Version() {
 				e.Path = op.Path
 				replaced = append(replaced, Replaced{Entry: *e, Now: op.Version()})
@@ -319,6 +333,47 @@ func caseInsensitive(root *os.Root, dir string) bool {
 	defer func() { _ = root.Remove(probe) }()
 	_, err = root.Lstat(path.Join(dir, "CASE-PROBE"))
 	return err == nil
+}
+
+// heldName is the name the filesystem holds the existing target under, which
+// is another one than target where letter case or the way an accent is written
+// does not tell names apart (macOS and Windows by default).
+func heldName(root *os.Root, target string) (string, error) {
+	held := "."
+	for _, part := range strings.Split(target, "/") {
+		want, err := root.Lstat(path.Join(held, part))
+		if err != nil {
+			return "", applyErr(ApplyCodeFilesystem, "read %s: %v", target, err)
+		}
+		entries, err := fs.ReadDir(root.FS(), held)
+		if err != nil {
+			return "", applyErr(ApplyCodeFilesystem, "read %s: %v", held, err)
+		}
+		name := ""
+		for _, e := range entries {
+			if e.Name() == part {
+				name = part
+				break
+			}
+			if !e.IsDir() && want.IsDir() {
+				continue
+			}
+			if strings.EqualFold(e.Name(), part) || !isASCII(e.Name()) {
+				if info, err := e.Info(); err == nil && os.SameFile(info, want) {
+					name = e.Name()
+				}
+			}
+		}
+		if name == "" {
+			name = part // gone since: the commit finds out
+		}
+		held = path.Join(held, name)
+	}
+	return held, nil
+}
+
+func isASCII(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r > 127 }) < 0
 }
 
 // removeEmptyTree removes a directory the deletes emptied of files,

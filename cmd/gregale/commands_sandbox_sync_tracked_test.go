@@ -55,24 +55,29 @@ func TestSandboxSyncFollowsAReset(t *testing.T) {
 // TestSandboxSyncCommitsNeedsTheWholeRepository: --commits says what to sync
 // instead, and a sync without it says that the history stays here.
 func TestSandboxSyncCommitsNeedsTheWholeRepository(t *testing.T) {
-	r := newSyncedRepo(t, false)
-	sub, plain := filepath.Join(r.local, "src"), t.TempDir()
+	f := newHandoffFixture(t)
+	top, _ := gitSyncRepos(t)
+	top, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, plain := filepath.Join(top, "src"), t.TempDir()
 	for _, c := range []struct {
 		args []string
 		says string
 	}{
-		{[]string{"sandbox", "session", "sync", commandSandboxID, sub, "--commits"}, "sync " + r.local + " instead"},
+		{[]string{"sandbox", "session", "sync", commandSandboxID, sub, "--commits"}, "sync " + top + " instead"},
 		{[]string{"sandbox", "session", "sync", commandSandboxID, plain, "--commits"}, "needs a Git repository"},
-		{[]string{"sandbox", "dev", sub, "--commits"}, "sync " + r.local + " instead"},
+		{[]string{"sandbox", "dev", sub, "--commits"}, "sync " + top + " instead"},
 	} {
-		r.stderr.Reset()
-		before := r.requests
-		if code := main.Run(c.args); code == 0 || r.requests != before || !strings.Contains(r.stderr.String(), c.says) {
-			t.Errorf("%q: exit %d, %d requests: %s", c.args, code, r.requests-before, r.stderr)
+		f.stderr.Reset()
+		before := f.requests
+		if code := main.Run(c.args); code == 0 || f.requests != before || !strings.Contains(f.stderr.String(), c.says) {
+			t.Errorf("%q: exit %d, %d requests: %s", c.args, code, f.requests-before, f.stderr)
 		}
 	}
-	r.stdout.Reset()
-	if code := main.Run([]string{"sandbox", "session", "sync", commandSandboxID, sub, "--to", "/workspace/src"}); code != 0 || !strings.Contains(r.stdout.String(), "only a part of the repository") {
-		t.Errorf("exit %d: %s%s", code, r.stdout, r.stderr)
+	f.stdout.Reset()
+	if code := main.Run([]string{"sandbox", "session", "sync", commandSandboxID, sub, "--to", "/workspace/app"}); code != 0 || !strings.Contains(f.stdout.String(), "only a part of the repository") {
+		t.Errorf("exit %d: %s%s", code, f.stdout, f.stderr)
 	}
 }

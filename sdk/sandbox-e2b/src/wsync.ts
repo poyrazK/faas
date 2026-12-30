@@ -1096,6 +1096,29 @@ async function linkClimbsThroughLink(root: string, rel: string, target: string, 
   return false;
 }
 
+/**
+ * The name the filesystem holds the existing rel under, which is another one
+ * where letter case or the way an accent is written does not tell names apart
+ * (macOS and Windows by default).
+ */
+async function heldName(root: string, rel: string): Promise<string> {
+  let held = '';
+  for (const part of rel.split('/')) {
+    const dir = path.join(root, held);
+    const names = await fsp.readdir(dir);
+    let name = part;
+    if (!names.includes(part)) {
+      const want = await fsp.lstat(path.join(dir, part));
+      for (const other of names) {
+        const st = await fsp.lstat(path.join(dir, other)).catch(() => undefined);
+        if (st && st.ino === want.ino && st.dev === want.dev) name = other;
+      }
+    }
+    held = held ? `${held}/${name}` : name;
+  }
+  return held;
+}
+
 /** Whether the filesystem holding dir opens a name in another letter case as the same file. */
 async function caseInsensitive(dir: string): Promise<boolean> {
   const probe = path.join(dir, 'case-probe');
@@ -1208,7 +1231,16 @@ export async function applyPull(
     const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
-      const held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      let held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      if (held && held !== 'dir' && !args.force && (args.expect.get(s.dest) ?? ABSENT) === ABSENT) {
+        const name = await heldName(root, s.dest);
+        if (name !== s.dest && !deleted.has(name)) {
+          throw new Error(`${name} and ${s.dest} have names this filesystem cannot hold apart (letter case or accents); rename one`);
+        }
+        // A rename to another letter case: the file found here is the one
+        // this pull deletes under its old name.
+        if (name !== s.dest) held = undefined;
+      }
       let cur = held === 'dir' ? held : version(held);
       const now = streamOpVersion(s.op);
       if (held && held !== 'dir' && cur !== now) replaced.push({ ...held, now });
