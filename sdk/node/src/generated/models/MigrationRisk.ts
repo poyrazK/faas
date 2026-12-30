@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One statement of a new SQL migration that can break or slow the serving release.
+ */
 export type MigrationRisk = {
   /**
    * What the statement does, such as column_dropped or index_build_blocks_writes.

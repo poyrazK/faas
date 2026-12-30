@@ -120,7 +120,7 @@ class SourceRefDeployRequest:
     """Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted
     handler versions."""
     accept_migration_risks: bool | Unset = UNSET
-    """Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."""
+    """Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."""
     override_freeze: str | Unset = UNSET
     """Release this source ref to production while a deploy freeze is active; the reason is audited."""
     release_at: datetime.datetime | Unset = UNSET

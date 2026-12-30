@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { MigrationRisk } from './MigrationRisk.js';
+/**
+ * The new SQL migrations of a source and the risks found in them.
+ */
 export type MigrationCheck = {
   deployment_id: string;
   status: 'clear' | 'risky' | 'first_release' | 'no_baseline' | 'no_migrations' | 'unavailable' | 'not_checked';

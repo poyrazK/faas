@@ -114,7 +114,7 @@ export type SourceRefDeployRequest = {
    */
   mcp_task_migration_override?: boolean;
   /**
-   * Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations.
+   * Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block.
    */
   accept_migration_risks?: boolean;
   /**

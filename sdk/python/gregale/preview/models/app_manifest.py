@@ -226,8 +226,8 @@ class AppManifest:
     """Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for
     revision_pin_ttl_seconds."""
     migration_check: AppManifestMigrationCheck | Unset = UNSET
-    """Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables:
-    warn, or block to refuse it."""
+    """Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or
+    lock its tables, block refuses them."""
     release_policy: AppManifestReleasePolicy | Unset = UNSET
     """Effective default rollout for production releases."""
     release_probe_paths: list[str] | Unset = UNSET

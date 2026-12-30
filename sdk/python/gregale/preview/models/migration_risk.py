@@ -14,6 +14,8 @@ T = TypeVar("T", bound="MigrationRisk")
 
 @_attrs_define
 class MigrationRisk:
+    """One statement of a new SQL migration that can break or slow the serving release."""
+
     code: str
     """What the statement does, such as column_dropped or index_build_blocks_writes."""
     effect: MigrationRiskEffect

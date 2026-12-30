@@ -21,6 +21,8 @@ T = TypeVar("T", bound="MigrationCheck")
 
 @_attrs_define
 class MigrationCheck:
+    """The new SQL migrations of a source and the risks found in them."""
+
     deployment_id: UUID
     status: MigrationCheckStatus
     migrations: int

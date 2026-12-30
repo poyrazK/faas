@@ -167,7 +167,7 @@ export type AppManifest = {
    */
   old_tab_protection?: boolean;
   /**
-   * Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it.
+   * Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them.
    */
   migration_check?: 'warn' | 'block';
   /**
