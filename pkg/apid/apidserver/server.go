@@ -4606,6 +4606,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}/screenshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionScreenshot)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}/pdf", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionPDF)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/egress", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgress)))))
+	// ADR-20261228185458: what the session connected to and what it was refused.
+	mux.HandleFunc("GET /v1/sandboxes/{id}/egress/suggestion", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressSuggestion)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/traffic", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTraffic)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/traffic/refusals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTrafficRefusals)))))
 	mux.HandleFunc("PATCH /v1/sandboxes/{id}/network", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).UpdateNetwork)))))
 	// ADR-20261214102716 §3: a browser session's request rules.
 	mux.HandleFunc("GET /v1/sandboxes/{id}/browser/request-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRequestRules)))))

@@ -944,10 +944,12 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
+| `gregale sandbox-sessions network-suggestion` | `gregale sandbox session network suggest` |
 | `gregale sandbox-sessions network` | `gregale sandbox session network update` |
 | `gregale sandbox-sessions preview-token` | `gregale sandbox session token create` |
 | `gregale sandbox-sessions stack down` | `gregale sandbox session stack stop` |
 | `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
+| `gregale sandbox-sessions traffic` | `gregale sandbox session traffic list` |
 | `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale sandbox-tools billing-policy-delete` | `gregale sandbox tool billing-policy delete` |
