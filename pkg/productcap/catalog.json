@@ -287,7 +287,8 @@
       "parent": "agents",
       "settings": [
         "manifest.agents",
-        "manifest.agents_only"
+        "manifest.agents_only",
+        "manifest.teams"
       ],
       "routes": [
         "/v1/agent-runs/{}/inputs",
@@ -295,7 +296,8 @@
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
         "/v1/agents/{}/dev-sources",
-        "/v1/agents/{}/rollout"
+        "/v1/agents/{}/rollout",
+        "/v1/apps/{}/agent-teams"
       ],
       "cli": [
         "agents adopt",
@@ -307,6 +309,7 @@
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
+        "agents team",
         "agents test",
         "agents tests",
         "agents validate"
