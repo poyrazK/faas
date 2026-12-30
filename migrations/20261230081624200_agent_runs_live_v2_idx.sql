@@ -1,4 +1,4 @@
--- filename: 20261230070000200_agent_runs_live_v2_idx.sql
+-- filename: 20261230081624200_agent_runs_live_v2_idx.sql
 -- migration-compat: expand
 -- ADR-20261225110748 step 2: verifying runs count as live, so the partial
 -- index of live runs covers them. The previous release's queries name fewer
