@@ -70649,6 +70649,18 @@ CREATE TABLE public.outbound_ai_access_tokens (
 
 
 --
+-- Name: outbound_ai_agent_allowance_leases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_agent_allowance_leases (
+    lease_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: outbound_ai_agent_allowance_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -101744,6 +101756,14 @@ ALTER TABLE ONLY public.outbound_ai_access_tokens
 
 
 --
+-- Name: outbound_ai_agent_allowance_leases outbound_ai_agent_allowance_leases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_allowance_leases
+    ADD CONSTRAINT outbound_ai_agent_allowance_leases_pkey PRIMARY KEY (lease_id);
+
+
+--
 -- Name: outbound_ai_agent_allowance_usage outbound_ai_agent_allowance_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -121102,6 +121122,13 @@ CREATE UNIQUE INDEX outbound_ai_access_tokens_hash_idx ON public.outbound_ai_acc
 --
 
 CREATE UNIQUE INDEX outbound_ai_access_tokens_name_idx ON public.outbound_ai_access_tokens USING btree (app_id, name) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: outbound_ai_agent_allowance_leases_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_agent_allowance_leases_account_idx ON public.outbound_ai_agent_allowance_leases USING btree (account_id);
 
 
 --
@@ -152192,6 +152219,14 @@ ALTER TABLE ONLY public.outbound_ai_access_tokens
 
 ALTER TABLE ONLY public.outbound_ai_access_tokens
     ADD CONSTRAINT outbound_ai_access_tokens_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_agent_allowance_leases outbound_ai_agent_allowance_leases_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_allowance_leases
+    ADD CONSTRAINT outbound_ai_agent_allowance_leases_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
