@@ -83600,6 +83600,8 @@ CREATE TABLE public.sandbox_sessions (
     expiring_at timestamp with time zone,
     expiring_reason text,
     paused_retention_sec bigint,
+    egress_report_allow text[],
+    egress_report_deny text[],
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84301,6 +84303,81 @@ COMMENT ON TABLE public.sandbox_tools IS 'ADR-20261218142233 §1: an account-own
 --
 
 COMMENT ON COLUMN public.sandbox_tools.spend_cap_millicents IS 'ADR-20261218142233 amendment 4: the most grantees'' calls may cost the owner in a UTC month (USD millicents); null for no cap.';
+
+
+--
+-- Name: sandbox_traffic; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_traffic (
+    sandbox_id uuid NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    host text NOT NULL,
+    port integer NOT NULL,
+    protocol text NOT NULL,
+    result text NOT NULL,
+    connections bigint NOT NULL,
+    bytes_up bigint NOT NULL,
+    bytes_down bigint NOT NULL,
+    addresses text[] DEFAULT '{}'::text[] NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_traffic_addresses_check CHECK ((cardinality(addresses) <= 64)),
+    CONSTRAINT sandbox_traffic_bytes_down_check CHECK ((bytes_down >= 0)),
+    CONSTRAINT sandbox_traffic_bytes_up_check CHECK ((bytes_up >= 0)),
+    CONSTRAINT sandbox_traffic_connections_check CHECK ((connections >= 0)),
+    CONSTRAINT sandbox_traffic_host_check CHECK ((char_length(host) <= 253)),
+    CONSTRAINT sandbox_traffic_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_traffic_protocol_check CHECK ((protocol = ANY (ARRAY['tcp'::text, 'udp'::text]))),
+    CONSTRAINT sandbox_traffic_result_check CHECK ((result = ANY (ARRAY['allowed'::text, 'failed'::text, 'refused'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_traffic; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_traffic IS 'Sandbox sessions'' connections and bytes by minute, host and port, written by agentd from vmmd''s traffic frames. A refused row with an empty host counts refusals past the kept ones.';
+
+
+--
+-- Name: sandbox_traffic_refusals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_traffic_refusals (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    refused_at timestamp with time zone NOT NULL,
+    host text NOT NULL,
+    port integer NOT NULL,
+    protocol text DEFAULT ''::text NOT NULL,
+    reason text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_traffic_refusals_host_check CHECK ((char_length(host) <= 253)),
+    CONSTRAINT sandbox_traffic_refusals_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_traffic_refusals_protocol_check CHECK ((protocol = ANY (ARRAY[''::text, 'tcp'::text, 'udp'::text]))),
+    CONSTRAINT sandbox_traffic_refusals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'budget'::text, 'platform'::text, 'no_hostname'::text, 'connection_limit'::text, 'request_rule'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_traffic_refusals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_traffic_refusals IS 'Connections and lookups sandbox sessions were refused, one row each, written by agentd.';
+
+
+--
+-- Name: sandbox_traffic_refusals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_traffic_refusals ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_traffic_refusals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -107460,6 +107537,22 @@ ALTER TABLE public.sandbox_tools
 
 
 --
+-- Name: sandbox_traffic sandbox_traffic_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic
+    ADD CONSTRAINT sandbox_traffic_pkey PRIMARY KEY (sandbox_id, minute, host, port, protocol, result);
+
+
+--
+-- Name: sandbox_traffic_refusals sandbox_traffic_refusals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic_refusals
+    ADD CONSTRAINT sandbox_traffic_refusals_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_volume_backups sandbox_volume_backups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -125372,6 +125465,27 @@ CREATE INDEX sandbox_tool_versions_work ON public.sandbox_tool_versions USING bt
 --
 
 CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_traffic_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_traffic_expires_idx ON public.sandbox_traffic USING btree (expires_at);
+
+
+--
+-- Name: sandbox_traffic_refusals_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_traffic_refusals_expires_idx ON public.sandbox_traffic_refusals USING btree (expires_at);
+
+
+--
+-- Name: sandbox_traffic_refusals_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_traffic_refusals_sandbox_idx ON public.sandbox_traffic_refusals USING btree (sandbox_id, id);
 
 
 --
@@ -159230,6 +159344,22 @@ ALTER TABLE ONLY public.sandbox_tool_versions
 
 ALTER TABLE ONLY public.sandbox_tools
     ADD CONSTRAINT sandbox_tools_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_traffic_refusals sandbox_traffic_refusals_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic_refusals
+    ADD CONSTRAINT sandbox_traffic_refusals_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_traffic sandbox_traffic_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_traffic
+    ADD CONSTRAINT sandbox_traffic_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

@@ -29,9 +29,13 @@ var ErrSandboxNetworkConflict = errors.New("agents: sandbox network changed conc
 // only with ReplaceCredentials; then nil sealed credentials remove them.
 // ExpectedRevision is the revision the change was built from.
 type SandboxNetworkChange struct {
-	ExpectedRevision   int64
-	EgressAllow        []string
-	EgressDeny         []string
+	ExpectedRevision int64
+	EgressAllow      []string
+	EgressDeny       []string
+	// EgressReportAllow and EgressReportDeny are rules only reported
+	// (ADR-20261228185458 §6).
+	EgressReportAllow  []string
+	EgressReportDeny   []string
 	ReplaceCredentials bool
 	CredentialsSealed  []byte
 	CredentialsSet     string
@@ -76,6 +80,7 @@ type SandboxNetworkPolicy struct {
 // and the session's state, then nudges the agentd replica that holds it.
 func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, c SandboxNetworkChange) (int64, string, error) {
 	params := sqlc.UpdateSandboxSessionNetworkParams{EgressAllow: optRules(c.EgressAllow), EgressDeny: optRules(c.EgressDeny),
+		EgressReportAllow: optRules(c.EgressReportAllow), EgressReportDeny: optRules(c.EgressReportDeny),
 		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID,
 		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0}
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {

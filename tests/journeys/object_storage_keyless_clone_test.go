@@ -43,6 +43,9 @@ func TestKeylessBucketClone(t *testing.T) {
 	web := tg.app(t, "kcweb")
 	key := tg.scopedKey(t, "keyless-clone-store")
 	bucket := &journeyBucket{app: web}
+	// A full clone copies versions, so the bucket is versioned, and it goes
+	// only once every version is gone.
+	versions := &versionedJourney{tg: tg, key: key, bucket: bucket}
 	t.Cleanup(func() {
 		if tg.keep && t.Failed() {
 			return
@@ -54,7 +57,13 @@ func TestKeylessBucketClone(t *testing.T) {
 	})
 	// Gregale refuses to delete an app that still has buckets, so the
 	// production bucket goes before the project and app.
-	t.Cleanup(func() { tg.removeBucket(t, key, bucket) })
+	t.Cleanup(func() {
+		if bucket.id != "" && !(tg.keep && t.Failed()) {
+			versions.client = s3Client(tg.mintS3Credential(t, key, bucket))
+			versions.deleteVersions(t)
+		}
+		tg.removeBucket(t, key, bucket)
+	})
 	// The clone environment goes first: it owns the clone's bucket copy.
 	t.Cleanup(func() {
 		if tg.keep && t.Failed() {
@@ -102,9 +111,12 @@ func TestKeylessBucketClone(t *testing.T) {
 
 	unavailable := ""
 	s.step("bind_keyless_in_production", func(t *testing.T) {
-		res := tg.run(t, 6*time.Minute, "add", "bucket", objectBucket, "--app", web, "--env", "production", "--keyless")
+		res := tg.run(t, 6*time.Minute, "add", "bucket", objectBucket, "--app", web, "--env", "production", "--keyless", "--versioning")
 		if res.exit != 0 {
-			if code := res.problemCode(); code == "object_storage_keyless_unavailable" || code == "capability_not_released" {
+			if code := res.problemCode(); code == "object_storage_versioning_unavailable" {
+				unavailable = res.problem()
+				t.Skipf("the target's storage region has no versioned storage: %s", res.problem())
+			} else if code == "object_storage_keyless_unavailable" || code == "capability_not_released" {
 				unavailable = res.problem()
 				t.Skipf("keyless bindings are not released to this account: %s", res.problem())
 			}
