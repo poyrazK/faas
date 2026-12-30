@@ -3550,6 +3550,8 @@ from .issue_action_request import IssueActionRequest
 from .issue_action_request_action import IssueActionRequestAction
 from .issue_activity import IssueActivity
 from .issue_activity_details import IssueActivityDetails
+from .issue_automatic_capture import IssueAutomaticCapture
+from .issue_automatic_capture_setting import IssueAutomaticCaptureSetting
 from .issue_breadcrumb import IssueBreadcrumb
 from .issue_breadcrumb_category import IssueBreadcrumbCategory
 from .issue_breadcrumb_level import IssueBreadcrumbLevel
@@ -13036,6 +13038,8 @@ __all__ = (
     "IssueActionRequestAction",
     "IssueActivity",
     "IssueActivityDetails",
+    "IssueAutomaticCapture",
+    "IssueAutomaticCaptureSetting",
     "IssueBreadcrumb",
     "IssueBreadcrumbCategory",
     "IssueBreadcrumbLevel",

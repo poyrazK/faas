@@ -225,3 +225,51 @@ func TestSidecarEnvFromRuntimeOpener(t *testing.T) {
 		t.Fatalf("no sidecar opener, no identity = %v, want ErrNoHostKey", err)
 	}
 }
+
+type fakeBuildOpener struct {
+	fakeOpener
+	builds []string
+}
+
+func (f *fakeBuildOpener) OpenBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (map[string]string, error) {
+	f.builds = append(f.builds, buildID)
+	return f.fakeOpener.OpenAppSecrets(ctx, "", entries)
+}
+
+// A builder VM's secrets open by the build it runs, never by an app id.
+func TestRuntimeOpenerOpensBuildSecretsByBuild(t *testing.T) {
+	entries := []SealedEnvEntry{{Key: "NPM_TOKEN", Ciphertext: []byte("c1")}}
+	builder := func(buildID string) WakeRequest {
+		return WakeRequest{ExportDir: "/export", BuildID: buildID, SealedEnvEntries: entries}
+	}
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	opener := &fakeBuildOpener{fakeOpener: fakeOpener{values: map[string]string{"NPM_TOKEN": "npm-1"}}}
+	m.SetRuntimeSecretOpener(opener)
+	files, _, err := m.prepareWakeFiles(context.Background(), builder("b-1"))
+	if err != nil || !strings.Contains(string(files), "npm-1") || strings.Join(opener.builds, ",") != "b-1" {
+		t.Fatalf("prepareWakeFiles = %s, %v; builds %v", files, err, opener.builds)
+	}
+	if files, _, err := m.prepareWakeFiles(context.Background(), builder("")); err == nil || files != nil {
+		t.Fatalf("a builder without a build id = %s, %v", files, err)
+	}
+	opener.values = nil
+	if files, _, err := m.prepareWakeFiles(context.Background(), builder("b-1")); err == nil || files != nil {
+		t.Fatalf("a partial answer = %s, %v", files, err)
+	}
+	m.SetRuntimeSecretOpener(&fakeOpener{values: map[string]string{"NPM_TOKEN": "npm-1"}})
+	if files, _, err := m.prepareWakeFiles(context.Background(), builder("b-1")); err == nil || files != nil {
+		t.Fatalf("an opener without build secrets = %s, %v", files, err)
+	}
+}
+
+// A job's secrets open for the app they belong to.
+func TestBootJobOpensSecretsForTheirApp(t *testing.T) {
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	opener := &fakeOpener{err: errors.New("stop here")}
+	m.SetRuntimeSecretOpener(opener)
+	_, err := m.BootJob(context.Background(), JobBootRequest{Instance: "job-1", AccountID: "acct", SecretsAppID: "app-1",
+		SealedEnvEntries: []SealedEnvEntry{{Key: "DB_URL", Ciphertext: []byte("c1")}}})
+	if err == nil || !strings.Contains(err.Error(), "stop here") || strings.Join(opener.calls, ",") != "app-1" {
+		t.Fatalf("BootJob = %v; opener calls %v", err, opener.calls)
+	}
+}
