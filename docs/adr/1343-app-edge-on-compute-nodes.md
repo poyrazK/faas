@@ -94,9 +94,10 @@ On every compute node with the edge enabled:
   the two cannot drift. A separate unit leaves the core registry,
   `role_convergence` and release activation untouched; the
   `gatewayd_public_edge_service` role installs it, or removes it when the
-  edge is off. `PartOf=` and `Wants=` tie it to gatewayd-internal, so every
-  compute release and node join restarts it on the active binary. The binary
-  accepts the compute role only in edge mode.
+  edge is off. `Wants=` on gatewayd-internal starts it with that daemon.
+  (Amended 2026-12-29: `PartOf=` also stopped it with that daemon; a release
+  now hands it over, see the amendment below.) The binary accepts the compute
+  role only in edge mode.
 - The control plane's gatewayd-public gains a second listener on its private
   address, port 8090, for the routes an edge forwards (§2). nftables admits
   the compute nodes there, and on each compute node admits its peers on 8080
@@ -278,6 +279,44 @@ draining one compute node fails no request.
 - Requests stay node-local unless the local gateway is down. The node that
   receives a request is chosen by Cloudflare, not by app placement; app
   affinity remains a scaling-roadmap topic.
+
+## Amendment 2026-12-29: a release hands the edge over
+
+Since ADR-20261102081618 the edge owns its node's ports 443 and 80. `PartOf=`
+still restarted it with gatewayd-internal in every compute release, in the
+worst order: the edge stopped first, gatewayd-internal restarted, then the
+edge started. Clients of that node were refused meanwhile. On production-us
+the 14 edge restarts from 2026-12-23 to 2026-12-29 closed the ports for a
+median of 0.9 s, and for 15.9 s on 2026-12-26 while the old edge finished one
+slow request. (Two drained installs took 82 s, but `edgednsd` had withdrawn
+those nodes from DNS first.)
+
+- The edge has no `PartOf=`. While its own gatewayd-internal restarts, it
+  sends requests to the other compute nodes (§2), so it has no reason to stop.
+  The converge removes the old drop-in.
+- A no-drain `node_join` runs `faas-reload-or-restart` on the edge before it
+  restarts the other daemons. That is ADR-1736's two-generation hand-off: the
+  successor takes the same sockets, and the old generation finishes its
+  requests. The successor must reach a gateway to become ready, so it starts
+  while this node's old one still runs. A successor that fails its
+  pre-traffic check fails the release before those daemons restart, and the
+  old edge keeps serving.
+- `node_join` checks that the edge's process runs the installed release, as
+  it does for the daemons it restarts.
+- The old generation finishes the TLS handshakes it has accepted, and the
+  port 80 redirects. Closing the listener used to reset clients that were
+  still connecting. The old generation does this, so it applies from the
+  release after the one that adds it.
+
+Some restarts still refuse connections briefly: a changed unit, drop-in,
+environment file or database login, which a running process cannot adopt, and
+a crash. A drained install still stops the edge on purpose, after DNS has
+dropped the node.
+
+**Rejected:** systemd holding ports 443 and 80 in a socket unit. Connections
+would then wait in the backlog for as long as the old edge drains instead of
+failing over to the other address, and a rollback to a release that does not
+know those sockets would not start.
 
 ## Rejected alternatives
 

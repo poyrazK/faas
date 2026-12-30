@@ -163,20 +163,20 @@ func TestAgentRunDiskHoldsEveryPlansCheckout(t *testing.T) {
 	}
 }
 
-func TestCheckRestoredAgentDisk(t *testing.T) {
+func TestCheckRestoredRunDisk(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, layerImageName), []byte("ext4"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkRestoredAgentDisk(root, false, 1); err != nil {
+	if err := checkRestoredRunDisk(root, false, 1); err != nil {
 		t.Fatalf("a full-size drive above the floor: %v", err)
 	}
-	if err := checkRestoredAgentDisk(root, false, 1<<60); !errors.Is(err, ErrSandboxDiskLow) {
+	if err := checkRestoredRunDisk(root, false, 1<<60); !errors.Is(err, ErrSandboxDiskLow) {
 		t.Fatalf("below the floor = %v, want ErrSandboxDiskLow", err)
 	}
 	// Not ErrSandboxDiskLow: this one falls back to a cold boot.
-	if err := checkRestoredAgentDisk(root, true, 1); !errors.Is(err, errAgentDiskOutdated) || errors.Is(err, ErrSandboxDiskLow) {
-		t.Fatalf("a drive staging grew = %v, want errAgentDiskOutdated", err)
+	if err := checkRestoredRunDisk(root, true, 1); !errors.Is(err, errRunDiskOutdated) || errors.Is(err, ErrSandboxDiskLow) {
+		t.Fatalf("a drive staging grew = %v, want errRunDiskOutdated", err)
 	}
 }
 

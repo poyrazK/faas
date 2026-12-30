@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -118,6 +121,40 @@ func TestSourceFilesContractsMetal(t *testing.T) {
 			if json.Unmarshal(row.Result, &value) != nil || value.Original != len(data) || value.Prefix != string(data[:15]) {
 				t.Fatal("clones shared or changed immutable input data")
 			}
+		}
+	}) {
+		return
+	}
+	// adr: 171 — amendment 15: the admitted disk is usable, restored and cold,
+	// and a Run that needs more is told so.
+	if !t.Run("admitted_disk_is_writable_and_a_full_one_is_named", func(t *testing.T) {
+		fill := func(mb int) api.CreateExecutionRequest {
+			return runRequest(fmt.Sprintf(`import fs from 'node:fs'; export default (_,c)=>{const b=Buffer.alloc(1<<20,1);const f=fs.openSync(c.output_dir+'/fill','w');for(let i=0;i<%d;i++){let n=0;while(n<b.length)n+=fs.writeSync(f,b,n);}fs.fsyncSync(f);return fs.fstatSync(f).size;}`, mb))
+		}
+		check := func(key string, req api.CreateExecutionRequest, mb int, method string) {
+			t.Helper()
+			row := f.wait(t, f.submit(t, key, req).ID, api.ExecutionStatusSucceeded)
+			f.requireWakeMethod(t, row.ID, method)
+			if string(row.Result) != strconv.Itoa(mb<<20) {
+				t.Fatalf("%s wrote %s bytes, want %d MiB", key, row.Result, mb)
+			}
+		}
+		check("disk-restored", fill(64), 64, "restore")
+		large := fill(256)
+		large.Limits.EphemeralDiskMB = 256
+		check("disk-cold", large, 256, "cold_boot")
+		// The largest shape has the least to spare; read it, not fill it.
+		largest := runRequest(`import fs from 'node:fs'; export default (_,c)=>{const s=fs.statfsSync(c.output_dir);return s.bavail*s.bsize;}`)
+		largest.Limits.EphemeralDiskMB = 2048
+		row := f.wait(t, f.submit(t, "disk-largest", largest).ID, api.ExecutionStatusSucceeded)
+		free, err := strconv.ParseInt(string(row.Result), 10, 64)
+		t.Logf("the 2048 MB shape has %d bytes free for the Run", free)
+		if err != nil || free < 2048<<20 {
+			t.Fatalf("the 2048 MB shape has %s bytes free, %v", row.Result, err)
+		}
+		full := f.wait(t, f.submit(t, "disk-full", fill(100)).ID, api.ExecutionStatusFailed)
+		if full.Failure == nil || full.Failure.Code != "disk_full" || !strings.Contains(full.Failure.Message, "ephemeral_disk_mb") {
+			t.Fatalf("a full disk was reported as %+v", full.Failure)
 		}
 	}) {
 		return
