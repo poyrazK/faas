@@ -161,6 +161,10 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 
 var errNetworkedTemplateNativeRecovery = errors.New("fcvm: networked execution templates are not supported under native process recovery")
 
+// errExecutionDiskNotGrown fails a capture whose guest could not grow its
+// disk; the next template tick captures again.
+var errExecutionDiskNotGrown = errors.New("fcvm: the execution guest could not grow its disk")
+
 var errExecutionImportFailed = errors.New("the guest could not import its profile")
 
 // awaitExecutionTemplateWarm waits until a data guest has imported NumPy and
@@ -201,7 +205,17 @@ func validBackingDigest(s string) bool {
 }
 
 func (v *JailerVMM) WaitExecutionTemplateReady(ctx context.Context, instance string, timeout time.Duration) error {
-	return v.waitConsoleMarker(ctx, instance, "guest-init: stage execution-ready", timeout)
+	if err := v.waitConsoleMarker(ctx, instance, "guest-init: stage execution-ready", timeout); err != nil {
+		return err
+	}
+	// guest-init reports a failed grow before it is ready.
+	v.mu.Lock()
+	rec := v.recs[instance]
+	v.mu.Unlock()
+	if rec != nil && consoleContains(rec.consolePath, "guest-init: stage execution-disk-not-grown") {
+		return errExecutionDiskNotGrown
+	}
+	return nil
 }
 
 // WaitExecutionTemplateWarm waits for guest-init's report that the profile's

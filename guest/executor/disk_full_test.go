@@ -85,16 +85,22 @@ func TestAFailedRunWithAFullDiskSaysSo(t *testing.T) {
 	for name, tc := range map[string]struct {
 		free   uint64
 		source string
+		output []string
 		want   string
 	}{
-		"full, throws":       {0, `export default () => { throw new Error("ENOSPC"); }`, executionproto.FailureDiskFull},
-		"room left, throws":  {1 << 20, `export default () => { throw new Error("no"); }`, "guest_error"},
-		"full, still worked": {0, `export default () => 1`, ""},
+		"full, throws":             {0, `export default () => { throw new Error("ENOSPC"); }`, nil, executionproto.FailureDiskFull},
+		"room left, throws":        {1 << 20, `export default () => { throw new Error("no"); }`, nil, "guest_error"},
+		"full, still worked":       {0, `export default () => 1`, nil, ""},
+		"full, output not written": {0, `export default () => 1`, []string{"missing.txt"}, "artifact_invalid"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			freeBytes = func(string) (uint64, error) { return tc.free, nil }
-			result, err := New().Handle(t.Context(), executionproto.Request{Version: executionproto.Version, ExecutionID: "full", Runtime: api.ExecutionRuntimeNode22,
-				Source: tc.source, Input: []byte("null"), TimeoutMS: nodeExecutionTestTimeoutMS, MaxOutput: 4096, NetworkMode: api.ExecutionNetworkNone}, nil, nil)
+			version := executionproto.Version
+			if tc.output != nil {
+				version = executionproto.ArtifactVersion
+			}
+			result, err := New().Handle(t.Context(), executionproto.Request{Version: version, ExecutionID: "full", Runtime: api.ExecutionRuntimeNode22,
+				Source: tc.source, OutputFiles: tc.output, Input: []byte("null"), TimeoutMS: nodeExecutionTestTimeoutMS, MaxOutput: 4096, NetworkMode: api.ExecutionNetworkNone}, nil, nil)
 			if err != nil || result.FailureCode != tc.want {
 				t.Fatalf("Handle = %+v, %v; want code %q", result, err, tc.want)
 			}

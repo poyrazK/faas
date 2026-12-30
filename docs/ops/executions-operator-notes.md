@@ -185,5 +185,7 @@ the VM starts; blocks are used only as the Run writes them. Right after a node
 gets this release, vmmd logs `restore failed, falling back to cold boot` with
 `captured with a smaller run disk` until the new base's templates are captured.
 A lasting stream of that line means the node's templates are not being
-recaptured. Runs failing with `capacity_unavailable` mean the node is below
-`sandbox_node_min_free_disk_gb`.
+recaptured. schedd logs `execution waits for node disk` while a node is
+below `sandbox_node_min_free_disk_gb` plus the disk promised to its live Runs.
+A dependency environment built before this release keeps the 10 MB; create it
+again to fix that.

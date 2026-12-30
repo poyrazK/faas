@@ -32,17 +32,24 @@ var ErrSandboxDiskLow = errors.New("fcvm: the node's sandbox disk is below its f
 
 // sandboxDiskFloor holds sandbox_node_min_free_disk_gb in bytes. Its zero
 // value is the default floor, so a vmmd that never read the setting still
-// keeps it.
+// keeps it. Whatever live code runs may still write comes on top.
 type sandboxDiskFloor struct {
 	set   atomic.Bool
 	value atomic.Int64
+	// reserved is the disk promised to live code runs, which their sparse
+	// drives do not take from the filesystem until they write (run_disk.go).
+	reserved func() int64
 }
 
 func (f *sandboxDiskFloor) bytes() int64 {
-	if !f.set.Load() {
-		return int64(api.SandboxNodeMinFreeDiskGBDefault) << 30
+	floor := int64(api.SandboxNodeMinFreeDiskGBDefault) << 30
+	if f.set.Load() {
+		floor = f.value.Load()
 	}
-	return f.value.Load()
+	if floor > 0 && f.reserved != nil {
+		floor += f.reserved()
+	}
+	return floor
 }
 
 // SandboxMinFreeDiskBytes is sandbox_node_min_free_disk_gb in bytes (0: no

@@ -45,3 +45,49 @@ func TestWakeExecutionAsksForItsDisk(t *testing.T) {
 		})
 	}
 }
+
+// The disk of live Runs is kept on top of the free-disk floor until they end.
+func TestLiveRunsKeepTheirDiskReserved(t *testing.T) {
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	floor := &sandboxDiskFloor{reserved: m.reservedRunDisk}
+	floor.set.Store(true)
+	floor.value.Store(1)
+	want := func(when string, bytes int64) {
+		t.Helper()
+		if got := floor.bytes(); got != bytes {
+			t.Fatalf("floor %s = %d, want %d", when, got, bytes)
+		}
+	}
+	for _, id := range []string{"run-a", "run-b"} {
+		req := allowlistRunWake(id)
+		req.EphemeralDiskMB = 256
+		if _, err := m.WakeExecution(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("with two live runs", 1+2*api.ExecutionDriveBytes(256))
+	woken := m.runDisks.reserve("run-c", 100)
+	want("while a third wakes", 1+2*api.ExecutionDriveBytes(256)+100)
+	woken()
+	want("after its wake failed", 1+2*api.ExecutionDriveBytes(256))
+	for _, id := range []string{"run-a", "run-b"} {
+		if err := m.Destroy(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("after both ended", 1)
+
+	m.runDisks.reserve("run-d", 100)
+	floor.value.Store(0)
+	want("switched off", 0)
+}
+
+func TestManagerCountsRunDiskOnItsJailer(t *testing.T) {
+	v := &JailerVMM{}
+	m := newTestManager(&fakeRunner{}, v)
+	before := v.sandboxMinFreeDisk.bytes()
+	m.runDisks.reserve("run", 100)
+	if got := v.sandboxMinFreeDisk.bytes(); got != before+100 {
+		t.Fatalf("floor = %d, want %d", got, before+100)
+	}
+}

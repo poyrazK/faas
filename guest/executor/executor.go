@@ -333,7 +333,7 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 		if errors.Is(err, executionproto.ErrOutputLimitExceeded) {
 			return failedResultWithUsage(started, e.now(), "output_limit", true, budget.Used()), nil
 		}
-		return failedResultWithUsage(started, e.now(), scratchFailure(outputDir, "artifact_invalid"), false, budget.Used()), nil
+		return failedResultWithUsage(started, e.now(), "artifact_invalid", false, budget.Used()), nil
 	}
 	return executionproto.Result{
 		Artifacts: artifacts,

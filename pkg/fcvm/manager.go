@@ -1007,6 +1007,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
 	executionTemplateCaptureActive  atomic.Int32
+	runDisks                        runDiskReservations
 	financialEgressRead             func(string) (uint64, error)
 	computeAuthority                FinancialComputeAuthority
 	computeNode, computeIncarnation string
@@ -1677,7 +1678,7 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}
-	return &Manager{
+	m := &Manager{
 		alloc:                             NewAllocator(),
 		run:                               run,
 		vmm:                               vmm,
@@ -1713,6 +1714,10 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 		conntrackCap:                 api.ConntrackCapProbe(),
 		characterizationWait:         api.CharacterizationHostDeadline,
 	}
+	if jailer, ok := vmm.(*JailerVMM); ok {
+		jailer.countRunDisk(m.reservedRunDisk)
+	}
+	return m
 }
 
 // SetHostRenderer attaches the host renderer seam. The vmmd main
@@ -4706,6 +4711,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		}
 		network = api.SandboxNetworkWeb
 	}
+	defer m.runDisks.reserve(req.Instance, api.ExecutionDriveBytes(req.EphemeralDiskMB))()
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, AccountID: req.AccountID,
 		sandboxNetwork: network, sandboxEgressAllow: req.EgressAllow,

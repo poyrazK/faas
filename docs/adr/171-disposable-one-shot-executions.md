@@ -546,12 +546,18 @@ missed it because their own marker layer was 64 MB.
    template's identity, so new templates follow the base; until a node has them
    its Runs start cold.
 4. Extending a drive keeps the node's free-disk floor
-   (`sandbox_node_min_free_disk_gb`). A Run refused by it fails with
-   `capacity_unavailable`, not `restore_failed`.
+   (`sandbox_node_min_free_disk_gb`), and vmmd adds the full disk of every live
+   Run to that floor, because a sparse drive does not show what its Run may
+   still write. The sum also applies to sandboxes and agent runs starting on the
+   node. A Run refused by the floor waits for room until its deadline, as it does
+   for node memory.
 5. A Run that fills its disk fails with `disk_full` and is told to ask for a
-   larger `ephemeral_disk_mb`: when its files do not fit, or when it fails with
-   under 64 KB left. The guest still reads every input frame, because the host
+   larger `ephemeral_disk_mb`: when its files do not fit, or when the program
+   fails with under 64 KB left. A missing or invalid output file stays
+   `artifact_invalid`. The guest still reads every input frame, because the host
    reads the result only after it has sent them all.
+6. A template is not published when its guest could not grow the disk; the next
+   template tick captures again.
 
 The marker layer stays as it is: a published layer is never replaced, and
 extending the copy costs only the blocks a Run writes. The number of files does
@@ -560,4 +566,7 @@ not grow in step with the size: ext4 adds about 2,500 inodes per 128 MB.
 **Release skew.** A vmmd without the field, or a guest-init from before this
 amendment, leaves the 10 MB as before. A host from before `disk_full` reports
 `guest_error`. A schedd from before it refuses the larger template drive, so
-schedd is released first, as always. Between the vmmd and the base release, Runs start cold.
+schedd is released first, as always. Between the vmmd and the base release, Runs
+start cold. A dependency environment carries the guest-init it was built with, so
+one built before this amendment keeps the 10 MB until it is created again;
+production had none on 2026-12-30.

@@ -106,6 +106,9 @@ func runExecutionGuest(log *slog.Logger) error {
 	growCtx, cancel := context.WithTimeout(context.Background(), executionGrowTimeout)
 	if _, err := growSandboxLayer(growCtx, log, 0); err != nil {
 		log.Warn("execution disk not grown", "err", err)
+		// A template capture refuses a guest that says this: its Runs would
+		// all keep the small disk.
+		guestStage("execution-disk-not-grown")
 	}
 	cancel()
 	ln, err := listenExecutionHook()
