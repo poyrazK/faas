@@ -44,8 +44,10 @@ func (b SandboxJobWorkflowBinding) validate(spec CreateSandboxJobRequest) *Probl
 	if err != nil || id == uuid.Nil || id.String() != b.AppID {
 		return ErrValidation("workflow.app_id must be a canonical application UUID")
 	}
-	if len(spec.Secrets) > 0 {
-		return ErrValidation("workflow definitions cannot use job secrets")
+	// Changing an earlier stage takes no right to read secrets, so a stage that
+	// gets them runs only the repository's own files.
+	if len(spec.Secrets) > 0 && (b.Repository == "" || b.PreviousOutputs) {
+		return ErrValidation("a workflow definition with secrets needs workflow.repository, and takes no artifact, snapshot or outputs of another stage")
 	}
 	if b.Artifact != "" {
 		if !validJobArtifact(b.Artifact) || b.Source() != (SandboxJobDefinitionRun{}) {
