@@ -170,6 +170,45 @@ func TestAgentRelayResumesBeforeBytesReachTheGuest(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §2 — a private connection's bytes count and resume as the
+// model's do, and so does its end; one that is only open neither pauses the
+// run nor keeps it running.
+func TestAgentPrivateConnectionAndTheModelWait(t *testing.T) {
+	f := newAgentWaitFixture(t, nil, true)
+	private := f.m.agentPrivateOpened(agentWaitID)
+	idle := func() {
+		f.m.agentWaitMu.Lock()
+		f.m.agentWaits[agentWaitID].lastActivity = time.Now().Add(-3 * time.Second)
+		f.m.agentWaitMu.Unlock()
+	}
+	relay := f.waitedOnModel(t, time.Now(), 5)
+	relay.Close()
+	idle()
+	f.m.quietPausePass(t.Context(), time.Now())
+	if f.paused() {
+		t.Fatal("paused while it waits on an app only")
+	}
+	relay = f.m.AgentRelayOpened(agentWaitID)
+	defer relay.Close()
+	idle()
+	f.m.quietPausePass(t.Context(), time.Now())
+	if !f.paused() {
+		t.Fatal("an idle private connection kept the run from pausing")
+	}
+	if _, err := io.Copy(io.Discard, private.Reader(t.Context(), bytes.NewReader([]byte("an app's answer")), true)); err != nil || f.paused() {
+		t.Fatalf("paused %v after an app answered, %v", f.paused(), err)
+	}
+	idle()
+	f.m.quietPausePass(t.Context(), time.Now())
+	if !f.paused() {
+		t.Fatal("not paused again")
+	}
+	if _, err := io.Copy(io.Discard, private.Reader(t.Context(), bytes.NewReader(nil), true)); err != nil || f.paused() {
+		t.Fatalf("paused %v after the app closed the connection, %v", f.paused(), err)
+	}
+	private.Close()
+}
+
 // A cancel resumes the guest before the cancel frame is written, and the run
 // is never paused again; so does the run's deadline.
 func TestAgentWaitCancelAndDeadlineResume(t *testing.T) {

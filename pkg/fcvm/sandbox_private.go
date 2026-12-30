@@ -129,7 +129,13 @@ func (m *Manager) relaySandboxPrivate(ctx context.Context, nodeID string, dial S
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return "read", err
 	}
-	sandboxprivate.Splice(&bufferedConn{Conn: conn, r: r}, up)
+	guest, host := &bufferedConn{Conn: conn, r: r}, &bufferedConn{Conn: up, r: up}
+	if relay := m.agentPrivateOpened(lease.Instance); relay != nil {
+		// A run paused while it waits on the model resumes for an answer.
+		defer relay.Close()
+		guest.r, host.r = relay.Reader(ctx, guest.r, false), relay.Reader(ctx, host.r, true)
+	}
+	sandboxprivate.Splice(guest, host)
 	return "", nil
 }
 

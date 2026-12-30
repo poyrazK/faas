@@ -112,7 +112,7 @@ func TestMarkRunPrivateAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		var sources []string
-		for _, e := range events.Events {
+		for _, e := range events.Items {
 			var data struct{ Tool string }
 			if e.Type == "tainted" {
 				if err := json.Unmarshal(e.Data, &data); err != nil {

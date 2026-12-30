@@ -175,6 +175,10 @@ func (m *Manager) agentWaitStop(ctx context.Context, instance string) {
 type AgentRelay struct {
 	m        *Manager
 	instance string
+	// private is a connection to an app or a connector's service
+	// (ADR-20261230130000): its bytes count as the model's do, but waiting on
+	// it is not waiting on the model.
+	private bool
 }
 
 // AgentRelayOpened counts an open relay connection of an agent run whose
@@ -195,6 +199,21 @@ func (m *Manager) AgentRelayOpened(instance string) *AgentRelay {
 	return &AgentRelay{m: m, instance: instance}
 }
 
+// agentPrivateOpened is AgentRelayOpened for a private connection.
+func (m *Manager) agentPrivateOpened(instance string) *AgentRelay {
+	if !m.agentWaitOn() {
+		return nil
+	}
+	m.agentWaitMu.Lock()
+	defer m.agentWaitMu.Unlock()
+	st := m.agentWaits[instance]
+	if st == nil {
+		return nil
+	}
+	st.lastActivity = time.Now()
+	return &AgentRelay{m: m, instance: instance, private: true}
+}
+
 // ToGuest is called with bytes from outboundd, before they are written to
 // the guest. It marks activity first and then resumes a paused VM (ADR-1151
 // ordering), so the bytes never reach a stopped guest.
@@ -209,8 +228,10 @@ func (r *AgentRelay) FromGuest() { r.m.agentWaitMark(r.instance) }
 // Close ends the relay connection's count.
 func (r *AgentRelay) Close() {
 	r.m.agentWaitMu.Lock()
-	if st := r.m.agentWaits[r.instance]; st != nil && st.relays > 0 {
-		st.relays--
+	if st := r.m.agentWaits[r.instance]; st != nil && (r.private || st.relays > 0) {
+		if !r.private {
+			st.relays--
+		}
 		st.lastActivity = time.Now()
 	}
 	r.m.agentWaitMu.Unlock()
@@ -238,6 +259,9 @@ func (r agentRelayReader) Read(p []byte) (int, error) {
 		} else if rerr := r.relay.ToGuest(r.ctx); rerr != nil {
 			return 0, rerr
 		}
+	} else if err != nil && r.toGuest {
+		// The guest may wait for the end of the stream.
+		_ = r.relay.ToGuest(r.ctx)
 	}
 	return n, err
 }

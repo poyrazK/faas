@@ -38,6 +38,10 @@ cancelled or finished run loses it at once. Nothing the guest sends identifies i
 A connector's service is reached with a one-use ticket, as a session's is.
 `sandbox_connector_dials` holds either a session or a run.
 
+A run's VM may be paused while it waits on the model (ADR-20261027090012). Its private
+connections' bytes count as activity and resume it, as the model's do. Waiting on an app
+alone never pauses it.
+
 The app sees `X-Faas-Caller-Agent-Run` and `X-Faas-Caller-Agent`. The gateway sets them
 and removes any a guest or a client sent.
 
