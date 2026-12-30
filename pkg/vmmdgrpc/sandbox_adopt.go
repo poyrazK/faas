@@ -180,7 +180,7 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 		unfence()
 		return false
 	}
-	if act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
+	if act.askedToLeave.Load() || act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
 		unfence()
 		return false
 	}

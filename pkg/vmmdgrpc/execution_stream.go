@@ -24,7 +24,8 @@ type executionEventStream interface {
 }
 
 func (s *Server) executeExecutionStream(req *vmmdpb.ExecuteExecutionRequest, stream executionEventStream, files bool) error {
-	defer s.trackExecution()()
+	defer s.executions.begin()()
+	s.executions.settled(req.GetInstance())
 	const op = "ExecuteExecutionStream"
 	start := time.Now()
 	var sendErr error

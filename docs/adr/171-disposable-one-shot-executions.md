@@ -535,15 +535,24 @@ owns a query, vmmd had closed its listener, and the Run was reported as
 
 1. After it sets the planned-restart notice, a stopping vmmd serves until its
    Runs have ended, for at most the longest standard Run plus 5 s
-   (`ExecutionDrainWait`, 35 s). This passes beside the sandbox evacuation, so
-   the stop stays inside systemd's 90 s.
-2. schedd claims no Run for a node while its notice is active. The other node
-   takes queued Runs; with one node they wait, within their deadline.
-3. A restore refused because vmmd is down is repeated while the notice is
-   active. No customer code has reached the VM by then. A Run whose code started
-   is still never replayed.
+   (`ExecutionDrainWait`, 35 s). A restored VM counts before its code arrives.
+   Meanwhile it takes only a Run whose deadline falls within that wait, and none
+   afterwards: it answers `Unavailable` before it starts a VM.
+2. Sandbox sessions are served through that wait. One a successor can adopt is
+   handed off only after it, as a handed-off session serves nobody until the
+   successor does. One that cannot be adopted is asked to leave at the start, so
+   its capture runs beside the wait. Together they stay within the 75 s the
+   evacuation had, inside systemd's 90 s, and the notice is renewed until the end.
+3. schedd claims no Run for a node while its notice is active and another active
+   node has none; that node takes the queued Runs. A lone node keeps claiming,
+   because a Run's deadline also passes in the queue.
+4. A restore refused because vmmd is stopping or down is repeated while the
+   notice is active. No customer code has reached the VM by then. A Run whose
+   code started is still never replayed.
 
 A crash sets no notice and still ends its Runs. A Run of the extended class
-(five minutes, off) can outlast the wait. During a rollout from an older release
+(five minutes, off) can outlast the wait. On a lone node a Run submitted during
+the restart can still run out of time. During a rollout from an older release
 either half may be missing: an old vmmd stops after two seconds as before, and
-an old schedd keeps claiming, so the wait runs to its bound.
+an old schedd does not repeat a refused restore, so that Run fails with
+`restore_failed`, where it was cut before.

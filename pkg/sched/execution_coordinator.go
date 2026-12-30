@@ -155,6 +155,7 @@ type ExecutionCoordinator struct {
 	admitter         ExecutionAdmitter
 	restartNotices   *RestartNotices
 	restartNodeID    string
+	restartNodes     activeNodeLister
 }
 
 // ExecutionClaimRequestResolver supplies the trusted machine envelope for a

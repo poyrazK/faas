@@ -2872,7 +2872,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			MaxConcurrent:      executionDispatchConcurrency,
 			ExtendedConcurrent: api.ExecutionExtendedDispatchWorkers,
 			Metrics:            ops,
-		}, log).WithClaimResolver(resolver).WithAdmission(engine).WithRestartNotices(engine.RestartNotices(), executionNodeID)
+		}, log).WithClaimResolver(resolver).WithAdmission(engine).WithRestartNotices(engine.RestartNotices(), executionNodeID, store)
 		log.Info("schedd: execution dispatch enabled", "node_id", executionNodeID, "snapshot_verifier", "storage-digest-pair")
 	}
 	var appTaskCoordinator *sched.AppTaskCoordinator
