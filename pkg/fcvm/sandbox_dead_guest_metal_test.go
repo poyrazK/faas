@@ -1,17 +1,20 @@
 //go:build metal && linux
 
-// A session whose guest crashed while its Firecracker process runs on (seen
-// on production, 2026-12-26), on real VMs through vmmd's own RunSandbox and
-// SandboxCall: vmmd notices, logs what the host sees and, with
-// WithSandboxDeadGuestKill, ends the VM and the session with nothing left on
-// the host. Without it the VM stays until the session is closed. A guest that
-// is only busy must keep its VM.
+// Sessions whose guest crashed, on real VMs through vmmd's own RunSandbox and
+// SandboxCall. A guest that panics and reboots ends its Firecracker, and the
+// session with it. One that goes silent leaves Firecracker running: vmmd
+// notices, logs what the host sees and, with WithSandboxDeadGuestKill, ends
+// the VM and the session. Either way nothing is left on the host. Without
+// the switch the VM stays until the session is closed. A guest that is only
+// busy must keep its VM.
 package fcvm_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -118,6 +121,10 @@ func (n *deadGuestNode) open(t *testing.T, instance, base string, resumed bool) 
 		t.Fatalf("boot %s = %v %v", instance, ev, err)
 	}
 	t.Cleanup(func() { _ = n.m.Destroy(context.Background(), instance) })
+	// What wantNothingLeft looks for is there while the VM runs.
+	if _, err := fcvm.VMCgroupIntForTest(api.PlanPro, instance, "memory.current"); err != nil || len(vmProcesses(t, instance)) == 0 {
+		t.Fatalf("%s runs without a cgroup or a process to be seen: %v", instance, err)
+	}
 	go func() {
 		for {
 			if _, err := stream.Recv(); err != nil {
@@ -192,7 +199,7 @@ func wantNothingLeft(t *testing.T, instance string) {
 	}
 	left := func() []string {
 		out := vmProcesses(t, instance)
-		if _, err := fcvm.VMCgroupIntForTest(api.PlanPro, instance, "memory.current"); !os.IsNotExist(err) {
+		if _, err := fcvm.VMCgroupIntForTest(api.PlanPro, instance, "memory.current"); !errors.Is(err, fs.ErrNotExist) {
 			out = append(out, "its cgroup")
 		}
 		dirs, _ := filepath.Glob(filepath.Join(jails, "*", instance))
@@ -291,9 +298,12 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 				case <-time.After(30 * time.Second):
 					t.Fatal("the session did not end")
 				}
-				t.Logf("dead guest lines: %d", len(on.log.lines(t, deadGuestLine, s.instance)))
 				if tc.script == silentPanic {
 					s.wantEvidence(t, true)
+				} else if took := time.Since(begun); took > 30*time.Second || len(on.log.lines(t, deadGuestLine, s.instance)) != 0 {
+					// The guest's reset ends Firecracker (reboot=k panic=1),
+					// and vmmd sees the exit: no need to wait for silence.
+					t.Errorf("a guest that rebooted ended its session after %s, want at once", took)
 				}
 				wantNothingLeft(t, s.instance)
 			})
