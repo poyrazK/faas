@@ -202,7 +202,7 @@ func waitFor(t *testing.T, logs *lockedBuffer, want string) {
 // the client fails closed and drops the registration it made.
 func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	var deletes int
 	older := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
