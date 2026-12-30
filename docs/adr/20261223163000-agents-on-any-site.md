@@ -333,8 +333,13 @@ pauses, the chat shows the card, and a second request brings the decision.
      under the same account lock.
    - The daily count belongs to the account (owner, 2026-12-30), in
      `outbound_ai_agent_allowance_usage`, so deleting and creating the
-     integration does not start a new one. A lower daily limit the developer
-     sets on the integration still counts per integration.
+     integration does not start a new one. The 2 calls at the same time are
+     counted per account too, in `outbound_ai_agent_allowance_leases`, because
+     streams outlive a deleted integration. A call that never reaches Claude
+     (a cooldown, an open breaker, no credential, a cached answer) is given
+     back. A lower daily limit the developer sets on the integration still
+     counts per integration, and the usage API reports whichever limit is
+     closer.
    - Postgres admission applies both limits itself. It decides from the stored
      policy, so until 2026-12-30 it ignored the caps the resolver set and held
      a Free account only to the plan's ordinary outbound ceilings (100,000

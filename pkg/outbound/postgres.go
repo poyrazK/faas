@@ -481,7 +481,7 @@ type lockedAdmission struct {
 	tags                                                []aiTagState
 	trace                                               aiTraceState
 	supplied                                            suppliedState
-	allowanceRequestCount                               int64
+	allowance                                           aiAgentAllowanceState
 }
 
 // lockAdmissionState creates the state row on first use, locks it, and reads
@@ -572,7 +572,7 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 		queueSuppliedState(batch, lock.integrationID, lock.supplierID, lock.accountID, lock.plan)
 	}
 	if lock.aiAgentAllowance {
-		queueAIAgentAllowanceState(batch, lock.accountID, lock.today)
+		queueAIAgentAllowanceState(batch, lock.accountID, lock.today, lock.now)
 	}
 	results := tx.SendBatch(ctx, batch)
 	state, err := scanLockedAdmission(results, lock)
@@ -640,7 +640,7 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 		}
 	}
 	if lock.aiAgentAllowance {
-		if err := results.QueryRow().Scan(&state.allowanceRequestCount); err != nil {
+		if err := scanAIAgentAllowanceState(results, &state.allowance); err != nil {
 			return state, err
 		}
 	}
@@ -662,7 +662,7 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 	limits admissionLimits, userLimited bool, policy admissionPolicy, reserve aiReservation, bound bool) (string, time.Duration, *AIBudgetLeft, *AICustomerLimitRefusal) {
 	untilTomorrow := max(today.Add(24*time.Hour).Sub(utcNow), time.Millisecond)
 	switch {
-	case state.inFlight >= spec.MaxInFlight:
+	case max(state.inFlight, state.allowance.inFlight) >= spec.MaxInFlight:
 		retry := ttl
 		if now := utcNow; state.earliestExpiry.After(now) && state.earliestExpiry.Sub(now) < retry {
 			retry = state.earliestExpiry.Sub(now)
@@ -674,7 +674,7 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		return ReasonDailyLimit, untilTomorrow, nil, nil
 	case limits.bindingDaily != nil && state.bindingDailyRequestCount >= *limits.bindingDaily:
 		return ReasonDailyLimit, untilTomorrow, nil, nil
-	case limits.aiAgentAllowance != nil && state.allowanceRequestCount >= *limits.aiAgentAllowance:
+	case limits.aiAgentAllowance != nil && state.allowance.requests >= *limits.aiAgentAllowance:
 		return ReasonDailyLimit, untilTomorrow, nil, nil
 	}
 	if spec.SupplierID != "" && !state.supplied.open {
@@ -789,8 +789,7 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 				WHERE integration_id = $1 AND app_id = $2 AND daily_usage_date = $3`, write.integrationID, lease.bindingAppID, write.today)
 		}
 		if lease.allowanceAccount != uuid.Nil {
-			batch.Queue(`UPDATE outbound_ai_agent_allowance_usage SET request_count = request_count + 1 WHERE account_id = $1`,
-				lease.allowanceAccount)
+			queueAIAgentAllowanceCall(batch, lease)
 		}
 	}
 	results := tx.SendBatch(ctx, batch)
@@ -1181,7 +1180,9 @@ func (b *PostgresBackend) Release(ctx context.Context, integrationID, leaseID st
 	if err != nil {
 		return fmt.Errorf("invalid outbound lease id: %w", err)
 	}
-	_, err = b.pool.Exec(ctx, `DELETE FROM outbound_admission_leases WHERE integration_id = $1 AND lease_id = $2`, integrationUUID, leaseUUID)
+	_, err = b.pool.Exec(ctx, `
+		WITH allowance AS (DELETE FROM outbound_ai_agent_allowance_leases WHERE lease_id = $2)
+		DELETE FROM outbound_admission_leases WHERE integration_id = $1 AND lease_id = $2`, integrationUUID, leaseUUID)
 	return err
 }
 
@@ -1199,6 +1200,8 @@ func (b *PostgresBackend) RenewLease(ctx context.Context, integrationID, leaseID
 		return fmt.Errorf("invalid outbound lease id: %w", err)
 	}
 	_, err = b.pool.Exec(ctx, `
+		WITH allowance AS (
+		    UPDATE outbound_ai_agent_allowance_leases SET expires_at = now() + make_interval(secs => $3) WHERE lease_id = $2)
 		UPDATE outbound_admission_leases SET expires_at = now() + make_interval(secs => $3)
 		 WHERE integration_id = $1 AND ((lease_id = $2 AND (expires_at > now() OR ai_call IS NOT NULL))
 		                              OR ai_call->>'session' = $2::uuid::text)`,

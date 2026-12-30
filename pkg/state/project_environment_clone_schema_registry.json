@@ -593,6 +593,16 @@
     "kind": "operational"
   },
   {
+    "table": "outbound_ai_agent_allowance_leases",
+    "columns": [
+      "account_id",
+      "expires_at",
+      "lease_id",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "outbound_ai_agent_allowance_usage",
     "columns": [
       "account_id",
