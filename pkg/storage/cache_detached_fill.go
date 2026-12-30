@@ -48,7 +48,7 @@ func detachedFillKey(key string) bool {
 // the entry, and the caller's retry joins the same fill or hits the cache
 // instead of starting the download again.
 func (c *LocalCacheBackend) fetchDetached(ctx context.Context, key, parentKey string) (io.ReadCloser, error) {
-	fill := c.joinDetachedFill(ctx, key, parentKey)
+	fill := c.joinFill(ctx, key, func(ctx context.Context) error { return c.fillFromParent(ctx, key, parentKey) })
 	select {
 	case <-fill.done:
 	case <-ctx.Done():
@@ -74,9 +74,9 @@ func (c *LocalCacheBackend) fetchDetached(ctx context.Context, key, parentKey st
 	return c.fetchFromParent(ctx, key, parentKey, false)
 }
 
-// joinDetachedFill returns key's in-flight fill, starting one if there is
-// none.
-func (c *LocalCacheBackend) joinDetachedFill(ctx context.Context, key, parentKey string) *detachedFill {
+// joinFill returns key's in-flight fill, starting run in the background if
+// there is none.
+func (c *LocalCacheBackend) joinFill(ctx context.Context, key string, run func(context.Context) error) *detachedFill {
 	c.fillsMu.Lock()
 	defer c.fillsMu.Unlock()
 	if fill, ok := c.fills[key]; ok {
@@ -98,7 +98,7 @@ func (c *LocalCacheBackend) joinDetachedFill(ctx context.Context, key, parentKey
 	go func() {
 		defer c.publishes.Done()
 		defer cancel()
-		err := c.fillFromParent(fillCtx, key, parentKey)
+		err := run(fillCtx)
 		c.fillsMu.Lock()
 		delete(c.fills, key)
 		fill.err = err

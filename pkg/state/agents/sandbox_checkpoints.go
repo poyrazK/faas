@@ -455,6 +455,19 @@ func (s *Store) OpenSandboxByLabel(ctx context.Context, accountID, key, value st
 	return id, true, nil
 }
 
+// SandboxCaptureServesTool reports whether captureID is the ready
+// checkpoint of a live tool version (ADR-20261218142233 §8).
+func (s *Store) SandboxCaptureServesTool(ctx context.Context, captureID string) (bool, error) {
+	if !isUUID(captureID) {
+		return false, nil
+	}
+	serves, err := s.q.SandboxCaptureServesTool(ctx, s.pool, captureID)
+	if err != nil {
+		return false, fmt.Errorf("read capture's tool: %w", err)
+	}
+	return serves, nil
+}
+
 // SandboxCheckpointWarmth is what a session started from a checkpoint
 // prefers besides the capture's node (ADR-20261218142233 §8): the nodes
 // that most recently started other sessions from it, newest first, and

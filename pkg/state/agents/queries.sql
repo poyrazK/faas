@@ -9599,6 +9599,15 @@ SELECT w.node_id::text AS node_id FROM (
  ORDER BY w.last DESC
  LIMIT sqlc.arg(max_nodes)::integer;
 
+-- name: SandboxCaptureServesTool :one
+-- Whether a capture is the ready checkpoint of a live tool version, the one
+-- every call of it starts from (ADR-20261218142233 §8).
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_checkpoints k JOIN sandbox_tool_versions v ON v.id = k.tool_version_id
+   WHERE k.capture_id = sqlc.arg(capture_id)::text::uuid AND k.deleted_at IS NULL
+     AND v.deleted_at IS NULL AND v.state <> 'failed' AND v.progress->>'ready_checkpoint_id' = k.id::text
+)::boolean;
+
 -- name: SandboxCheckpointIsTool :one
 SELECT (tool_version_id IS NOT NULL)::boolean FROM sandbox_checkpoints WHERE id = sqlc.arg(checkpoint_id)::text::uuid;
 

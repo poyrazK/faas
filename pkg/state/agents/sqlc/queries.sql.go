@@ -41739,6 +41739,23 @@ func (q *Queries) SandboxCacheSettings(ctx context.Context, db DBTX, accountID s
 	return i, err
 }
 
+const sandboxCaptureServesTool = `-- name: SandboxCaptureServesTool :one
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_checkpoints k JOIN sandbox_tool_versions v ON v.id = k.tool_version_id
+   WHERE k.capture_id = $1::text::uuid AND k.deleted_at IS NULL
+     AND v.deleted_at IS NULL AND v.state <> 'failed' AND v.progress->>'ready_checkpoint_id' = k.id::text
+)::boolean
+`
+
+// Whether a capture is the ready checkpoint of a live tool version, the one
+// every call of it starts from (ADR-20261218142233 §8).
+func (q *Queries) SandboxCaptureServesTool(ctx context.Context, db DBTX, captureID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxCaptureServesTool, captureID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const sandboxCheckpointIsTool = `-- name: SandboxCheckpointIsTool :one
 SELECT (tool_version_id IS NOT NULL)::boolean FROM sandbox_checkpoints WHERE id = $1::text::uuid
 `

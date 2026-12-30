@@ -63,6 +63,21 @@ type fakeSandboxSchedd struct {
 	// volumeAnswer; without one no node takes them.
 	volumeWrites []*scheddpb.WriteSandboxVolumeFilesRequest
 	volumeAnswer func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse
+	// captureCopies are the captures agentd asked to copy to other nodes.
+	captureCopies []*scheddpb.CopySandboxCaptureRequest
+}
+
+func (f *fakeSandboxSchedd) CopySandboxCapture(_ context.Context, req *scheddpb.CopySandboxCaptureRequest) (*scheddpb.CopySandboxCaptureResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.captureCopies = append(f.captureCopies, req)
+	return &scheddpb.CopySandboxCaptureResponse{Copied: 1}, nil
+}
+
+func (f *fakeSandboxSchedd) copiedCaptures() []*scheddpb.CopySandboxCaptureRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*scheddpb.CopySandboxCaptureRequest(nil), f.captureCopies...)
 }
 
 // sendNamedVersions reports a version of each named volume the session

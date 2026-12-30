@@ -325,7 +325,9 @@ type Server struct {
 	namedVolumeReads materialised
 	// volumeWrite holds a token while uploaded files are written into a
 	// volume: one at a time on a node.
-	volumeWrite          chan struct{}
+	volumeWrite chan struct{}
+	// captureCopies holds a token per CopySandboxCapture that runs.
+	captureCopies        chan struct{}
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
@@ -516,7 +518,8 @@ func NewWithCPUAndNetAndActivity(vmm VmmdAPI, ops *wire.OpsMetrics, fcVer string
 		// never exported. Tests that don't assert metrics use this path.
 		ops = wire.NewOpsMetrics("vmmd_test")
 	}
-	s := &Server{vmm: vmm, ops: ops, fcVer: fcVer, log: log, cpuCache: cpu, netCache: net, activity: act, migrations: newMigrationTracker(), streamBridges: newStreamBridgeManager(log)}
+	s := &Server{vmm: vmm, ops: ops, fcVer: fcVer, log: log, cpuCache: cpu, netCache: net, activity: act, migrations: newMigrationTracker(), streamBridges: newStreamBridgeManager(log),
+		captureCopies: make(chan struct{}, api.SandboxCaptureCopiesMax)}
 	if j, ok := vmm.(instanceBridgeJournal); ok {
 		s.streamBridges.journal = j
 	}

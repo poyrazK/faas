@@ -41,6 +41,13 @@ type fakeSandboxRunner struct {
 	volumeDeletes []string
 	volumeWrite   sched.SandboxVolumeWrite
 	volumeAnswer  *vmmdpb.WriteSandboxVolumeFilesResponse
+	captureCopy   sched.SandboxCaptureCopy
+}
+
+// CopySandboxCapture answers one node of each outcome.
+func (f *fakeSandboxRunner) CopySandboxCapture(_ context.Context, c sched.SandboxCaptureCopy) (sched.SandboxCaptureCopied, error) {
+	f.captureCopy = c
+	return sched.SandboxCaptureCopied{Copied: 1, Held: 2, Failed: 3}, f.err
 }
 
 // WriteSandboxVolumeFiles answers volumeAnswer from agents-1.
