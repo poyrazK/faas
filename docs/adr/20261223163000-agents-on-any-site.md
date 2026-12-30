@@ -396,9 +396,20 @@ picks them up within seconds. `gregale agent settings` and
      on Free for policies without moderation, so the developer can turn it off.
    - Turning AI on for an ordinary integration counts as creating an AI one,
      under the same account lock.
-   - The daily count belongs to the integration, so deleting and creating it
-     again starts a new one. The provider bills the developer's own key, so
-     this costs Gregale only the proxying.
+   - The daily count belongs to the account (owner, 2026-12-30), in
+     `outbound_ai_agent_allowance_usage`, so deleting and creating the
+     integration does not start a new one. The 2 calls at the same time are
+     counted per account too, in `outbound_ai_agent_allowance_leases`, because
+     streams outlive a deleted integration. A call that never reaches Claude
+     (a cooldown, an open breaker, no credential, a cached answer) is given
+     back. A lower daily limit the developer sets on the integration still
+     counts per integration, and the usage API reports whichever limit is
+     closer.
+   - Postgres admission applies both limits itself. It decides from the stored
+     policy, so until 2026-12-30 it ignored the caps the resolver set and held
+     a Free account only to the plan's ordinary outbound ceilings (100,000
+     requests a day, 10 at the same time). The switch was still off, so no
+     customer was affected.
 4. **In-page tools and signed-in users** (built, decisions 5 and 6). Server
    tools that the visitor approves came later (decision 12).
 5. **Gateway in previews,** so an agent in a pull request is capped too.
