@@ -157,7 +157,9 @@ func (h *sandboxHost) failures(t *testing.T, refused func(*testing.T), works fun
 				t.Fatalf("nft: %v %s", err, out)
 			}
 		}
-		nft("table inet faas_test_unreachable { chain out { type filter hook output priority -300; ip daddr " + host + " drop; }\nchain in { type filter hook prerouting priority -300; ip saddr " + host + " drop; } }")
+		nft("table inet faas_test_unreachable {\n" +
+			"chain out { type filter hook output priority -300; ip daddr " + host + " drop\n}\n" +
+			"chain in { type filter hook prerouting priority -300; ip saddr " + host + " drop\n}\n}\n")
 		restored := false
 		restore := func() {
 			if !restored {
