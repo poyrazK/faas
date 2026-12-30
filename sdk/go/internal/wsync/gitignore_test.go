@@ -61,7 +61,7 @@ func putFiles(t *testing.T, top string, files map[string]string) {
 // localTree lists what a sync of dir sends.
 func localTree(t *testing.T, dir string) []string {
 	t.Helper()
-	m, err := LocalMatcher(dir)
+	m, err := LocalMatcher(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestLocalMatcherUnreadable(t *testing.T) {
 	if _, err := os.ReadFile(file); err == nil {
 		t.Skip("this user reads every file")
 	}
-	if _, err := LocalMatcher(filepath.Join(top, "sub")); err == nil {
+	if _, err := LocalMatcher(context.Background(), filepath.Join(top, "sub")); err == nil {
 		t.Fatal("no error")
 	}
 }

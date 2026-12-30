@@ -226,7 +226,7 @@ func (w *watcher) localChanged(ctx context.Context) bool {
 		return true
 	}
 	defer func() { _ = root.Close() }()
-	matcher, err := wsync.LocalMatcher(w.local)
+	matcher, err := wsync.LocalMatcher(ctx, w.local)
 	if err != nil {
 		return true
 	}

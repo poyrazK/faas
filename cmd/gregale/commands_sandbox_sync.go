@@ -303,7 +303,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	matcher, err := wsync.LocalMatcher(localDir)
+	matcher, err := wsync.LocalMatcher(ctx, localDir)
 	if err != nil {
 		return printErr("Could not read the ignore files", err)
 	}
