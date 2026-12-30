@@ -2949,7 +2949,8 @@ CREATE TABLE agent_run_fanouts (
  created_at timestamptz NOT NULL DEFAULT now(),
  decided_at timestamptz,
  workflow_event text,
- chosen_run_id uuid
+ chosen_run_id uuid,
+ chosen_at timestamptz
 );
 CREATE TABLE agent_run_fanout_members (
  run_id uuid PRIMARY KEY,

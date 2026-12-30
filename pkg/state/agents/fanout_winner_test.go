@@ -199,3 +199,126 @@ func TestCancelledFanoutHasNoWinnerToChoose(t *testing.T) {
 		t.Errorf("chosen in a cancelled run: %v", err)
 	}
 }
+
+// lateSuccess is a fan-out that picked its first candidate while the other
+// was ending: that one succeeded although it had been asked to stop.
+func (r fanoutRig) lateSuccess() (run agents.Run, winner, late string) {
+	r.t.Helper()
+	keeper := spec()
+	keeper.KeepWorkspace = true
+	keeper.Deliveries = []agents.Delivery{{Type: api.AgentDeliveryGitHubComment}}
+	version := r.addVersion("triage", keeper)
+	run = admit(r.t, r.s, agents.Admission{Version: version.Version, GitHub: pr7, Fanout: &api.AgentFanout{Count: 2, Pick: "first"}})
+	first, second := r.claim(), r.claim()
+	r.finish(first, 0, `{"comment":"first"}`)
+	r.advance()
+	r.finish(second, 0, `{"comment":"late"}`)
+	r.deliverAll()
+	return runState(r.t, r.s, run.ID), first.RunID, second.RunID
+}
+
+func TestChooseACandidateThatEndedLate(t *testing.T) {
+	r := newFanoutRig(t)
+	run, _, late := r.lateSuccess()
+	if d := r.workspaceLasts(late); d > 24*time.Hour || d < 23*time.Hour {
+		t.Errorf("the late candidate's files last %v, want a day", d)
+	}
+	if _, err := r.s.ChooseFanoutWinner(context.Background(), account, run.ID, late, true); err != nil {
+		t.Fatal(err)
+	}
+	if sent := r.deliverAll(); len(sent) != 1 || sent[0] != late+" late" {
+		t.Errorf("delivered %v, want the late candidate's comment", sent)
+	}
+	if from := r.continuedBy(run.ID); from != late {
+		t.Errorf("a follow-up continues %s, want %s", from, late)
+	}
+}
+
+// Another choice stops what waits of the earlier one, and is refused while
+// that is being sent.
+func TestChoosingAgainStopsTheEarlierDelivery(t *testing.T) {
+	r := newFanoutRig(t)
+	ctx := context.Background()
+	run, winner, loser := r.endedFanout()
+	choose := func(id string, deliver bool) error {
+		_, err := r.s.ChooseFanoutWinner(ctx, account, run.ID, id, deliver)
+		return err
+	}
+	if err := choose(loser, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := choose(winner, false); err != nil {
+		t.Fatal(err)
+	}
+	if sent := r.deliverAll(); len(sent) != 0 {
+		t.Errorf("delivered %v of the replaced choice", sent)
+	}
+	if err := choose(loser, true); err != nil {
+		t.Fatal(err)
+	}
+	claims, _, err := r.s.ClaimDeliveries(ctx, uuid.NewString(), time.Minute, 10)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claimed %v %v", claims, err)
+	}
+	if err := choose(winner, false); !errors.Is(err, agents.ErrDelivering) {
+		t.Errorf("chosen while the other is being sent: %v", err)
+	}
+	if got := runState(t, r.s, run.ID); got.Fanout.ChosenRunID != loser {
+		t.Errorf("a refused choice stuck: %+v", got.Fanout)
+	}
+}
+
+// A chosen candidate's files are as new as the choice, so newer runs' files
+// do not push them out.
+func TestChosenFilesOutliveNewerRuns(t *testing.T) {
+	r := newFanoutRig(t)
+	run, _, loser := r.endedFanout()
+	r.exec(`UPDATE agent_run_workspaces SET created_at = created_at - interval '1 hour'`)
+	keeper := spec()
+	keeper.KeepWorkspace = true
+	version := r.addVersion("triage", keeper)
+	limit := api.AgentRunWorkspacesKept[api.PlanPro.PlanIndex()]
+	for range limit {
+		admit(t, r.s, agents.Admission{Version: version.Version})
+		r.finish(r.claim(), 0, `{}`)
+	}
+	if _, err := r.s.ChooseFanoutWinner(context.Background(), account, run.ID, loser, false); err != nil {
+		t.Fatal(err)
+	}
+	if kept := r.kept(); !kept[loser] {
+		t.Errorf("choosing the candidate deleted its files; %d kept", len(kept))
+	}
+	if from := r.continuedBy(run.ID); from != loser {
+		t.Errorf("a follow-up continues %s, want %s", from, loser)
+	}
+}
+
+// The checkpoints of the winner that a person replaced still count toward the
+// plan's limit, so newer runs' push them out.
+func TestReplacedWinnersCheckpointsStillCount(t *testing.T) {
+	r := newFanoutRig(t)
+	ctx := context.Background()
+	run, winner, loser := r.endedFanout()
+	r.checkpoint(winner, time.Hour)
+	if _, err := r.s.ChooseFanoutWinner(ctx, account, run.ID, loser, false); err != nil {
+		t.Fatal(err)
+	}
+	for range api.AgentRunWorkspacesKept[api.PlanPro.PlanIndex()] - 1 {
+		r.checkpoint(uuid.NewString(), time.Minute)
+	}
+	admit(t, r.s, agents.Admission{GitHub: pr7})
+	c := r.claim()
+	if err := r.s.ReserveCheckpoint(ctx, account, c.RunID, c.LeaseToken, agents.SavedCheckpoint{Key: "k/new", SHA256: strings.Repeat("ab", 32), Bytes: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var live bool
+	if err := r.pool.QueryRow(ctx, `SELECT expires_at > now() FROM agent_run_checkpoints WHERE run_id = $1`, winner).Scan(&live); err != nil || live {
+		t.Errorf("the replaced winner's checkpoints stay beyond the plan's limit: %v", err)
+	}
+}
+
+func (r fanoutRig) checkpoint(runID string, age time.Duration) {
+	r.t.Helper()
+	r.exec(`INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, created_at, expires_at)
+		VALUES ($1, 1, 0, $2, 'kept', 'k', repeat('ab', 32), 1, now() - $3::interval, now() + interval '7 days')`, runID, account, age)
+}

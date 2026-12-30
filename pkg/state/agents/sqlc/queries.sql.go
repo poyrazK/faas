@@ -7413,7 +7413,7 @@ func (q *Queries) CheckSandboxWorkflowStage(ctx context.Context, db DBTX, arg Ch
 }
 
 const chooseAgentRunFanoutWinner = `-- name: ChooseAgentRunFanoutWinner :exec
-UPDATE agent_run_fanouts SET chosen_run_id=nullif($1::text::uuid, winner_run_id)
+UPDATE agent_run_fanouts SET chosen_run_id=nullif($1::text::uuid, winner_run_id), chosen_at=now()
  WHERE run_id=$2::text::uuid
 `
 
@@ -10061,6 +10061,17 @@ type ClearAgentMissionTaskAssigneeParams struct {
 // Tasks held for a removed participant are open to the others.
 func (q *Queries) ClearAgentMissionTaskAssignee(ctx context.Context, db DBTX, arg ClearAgentMissionTaskAssigneeParams) error {
 	_, err := db.Exec(ctx, clearAgentMissionTaskAssignee, arg.MissionID, arg.ParticipantID)
+	return err
+}
+
+const clearAgentRunCancel = `-- name: ClearAgentRunCancel :exec
+UPDATE agent_runs SET cancel_requested_at=NULL, updated_at=now() WHERE id=$1::text::uuid AND state='succeeded'
+`
+
+// A candidate may succeed although its fan-out asked it to stop. Deliveries
+// never start for a run with a cancel request.
+func (q *Queries) ClearAgentRunCancel(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, clearAgentRunCancel, runID)
 	return err
 }
 
@@ -14910,7 +14921,7 @@ UPDATE agent_run_checkpoints c SET expires_at=now()
   SELECT k.run_id FROM agent_run_checkpoints k
    WHERE k.account_id=$1::text::uuid AND k.step=0 AND k.expires_at > now()
     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE m.run_id=k.run_id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM k.run_id)
+      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
 `
 
@@ -14920,7 +14931,8 @@ type ExpireExtraAgentRunCheckpointsParams struct {
 }
 
 // Expires the checkpoints of all but the account's newest runs that have any.
-// Those of a fan-out's candidates count as their workspaces do.
+// Of a fan-out's candidates those of the winner it picked count: the others'
+// expired with the decision, also when a person chose one of them since.
 func (q *Queries) ExpireExtraAgentRunCheckpoints(ctx context.Context, db DBTX, arg ExpireExtraAgentRunCheckpointsParams) error {
 	_, err := db.Exec(ctx, expireExtraAgentRunCheckpoints, arg.AccountID, arg.Kept)
 	return err
@@ -14934,7 +14946,8 @@ UPDATE agent_run_workspaces w SET expires_at=now()
     AND k.conversation_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
       WHERE m.run_id=k.run_id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM k.run_id)
-   ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
+   ORDER BY greatest(k.created_at, (SELECT f.chosen_at FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id)) DESC, k.run_id DESC OFFSET $2::integer)
 `
 
 type ExpireExtraAgentRunWorkspacesParams struct {
@@ -14944,7 +14957,7 @@ type ExpireExtraAgentRunWorkspacesParams struct {
 
 // Expires the account's oldest kept workspaces past what its plan holds.
 // Of a fan-out's candidates only the winner's files count: a follow-up may
-// continue those.
+// continue those. One a person chose is as new as the choice.
 func (q *Queries) ExpireExtraAgentRunWorkspaces(ctx context.Context, db DBTX, arg ExpireExtraAgentRunWorkspacesParams) error {
 	_, err := db.Exec(ctx, expireExtraAgentRunWorkspaces, arg.AccountID, arg.Kept)
 	return err
@@ -15003,14 +15016,23 @@ func (q *Queries) ExpireFanoutWorkspaces(ctx context.Context, db DBTX, arg Expir
 }
 
 const expireLateFanoutWorkspace = `-- name: ExpireLateFanoutWorkspace :exec
-UPDATE agent_run_workspaces w SET expires_at=now()
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND $1::boolean AND p.state<>'cancelled'
+    THEN least(w.expires_at, now()+make_interval(hours=>$2::integer)) ELSE now() END
  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
- WHERE m.run_id=$1::text::uuid AND w.run_id=m.run_id AND w.expires_at > now()
+  JOIN agent_runs p ON p.id=f.run_id
+ WHERE m.run_id=$3::text::uuid AND w.run_id=m.run_id AND w.expires_at > now()
 `
 
-// The same for a candidate that ended after the decision.
-func (q *Queries) ExpireLateFanoutWorkspace(ctx context.Context, db DBTX, runID string) error {
-	_, err := db.Exec(ctx, expireLateFanoutWorkspace, runID)
+type ExpireLateFanoutWorkspaceParams struct {
+	Succeeded  bool
+	LoserHours int32
+	RunID      string
+}
+
+// The same for a candidate that ends after the decision, in the transaction
+// that ends it: its row does not say yet how.
+func (q *Queries) ExpireLateFanoutWorkspace(ctx context.Context, db DBTX, arg ExpireLateFanoutWorkspaceParams) error {
+	_, err := db.Exec(ctx, expireLateFanoutWorkspace, arg.Succeeded, arg.LoserHours, arg.RunID)
 	return err
 }
 
@@ -40289,6 +40311,24 @@ func (q *Queries) ReplaceSandboxToolGrant(ctx context.Context, db DBTX, arg Repl
 	return result.RowsAffected(), nil
 }
 
+const replacedFanoutDeliverySending = `-- name: ReplacedFanoutDeliverySending :one
+SELECT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_deliveries d ON d.run_id=m.run_id
+ WHERE m.fanout_run_id=$1::text::uuid AND m.role='candidate' AND m.run_id<>$2::text::uuid
+  AND d.state='sending')::boolean
+`
+
+type ReplacedFanoutDeliverySendingParams struct {
+	FanoutRunID string
+	ChosenRunID string
+}
+
+func (q *Queries) ReplacedFanoutDeliverySending(ctx context.Context, db DBTX, arg ReplacedFanoutDeliverySendingParams) (bool, error) {
+	row := db.QueryRow(ctx, replacedFanoutDeliverySending, arg.FanoutRunID, arg.ChosenRunID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const replayableRuns = `-- name: ReplayableRuns :many
 SELECT r.id::text AS id FROM agent_runs r
  WHERE r.account_id=$1::text::uuid AND r.agent_id=$2::text::uuid
@@ -46945,6 +46985,24 @@ type SupersedeAgentRolloutParams struct {
 // Ends the running rollout of a version that is no longer released.
 func (q *Queries) SupersedeAgentRollout(ctx context.Context, db DBTX, arg SupersedeAgentRolloutParams) error {
 	_, err := db.Exec(ctx, supersedeAgentRollout, arg.AgentID, arg.Released)
+	return err
+}
+
+const supersedeReplacedFanoutDeliveries = `-- name: SupersedeReplacedFanoutDeliveries :exec
+UPDATE agent_deliveries d SET state='superseded', outcome_code='superseded', outcome_message='another winner was chosen', finished_at=now(), updated_at=now()
+ FROM agent_run_fanout_members m
+ WHERE m.fanout_run_id=$1::text::uuid AND m.role='candidate' AND m.run_id<>$2::text::uuid
+  AND d.run_id=m.run_id AND d.state IN ('pending','reconciling')
+`
+
+type SupersedeReplacedFanoutDeliveriesParams struct {
+	FanoutRunID string
+	ChosenRunID string
+}
+
+// What still waits of the candidates that are not the winner any more.
+func (q *Queries) SupersedeReplacedFanoutDeliveries(ctx context.Context, db DBTX, arg SupersedeReplacedFanoutDeliveriesParams) error {
+	_, err := db.Exec(ctx, supersedeReplacedFanoutDeliveries, arg.FanoutRunID, arg.ChosenRunID)
 	return err
 }
 

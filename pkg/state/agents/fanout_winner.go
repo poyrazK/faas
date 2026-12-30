@@ -25,8 +25,8 @@ var (
 	ErrNotCandidate = errors.New("agents: not a finished candidate of the fan-out")
 	// ErrNoDeliveries means the run's agent version delivers nothing.
 	ErrNoDeliveries = errors.New("agents: the agent version has no deliveries")
-	// ErrDelivering means the candidate's result is being delivered already.
-	ErrDelivering = errors.New("agents: the candidate is being delivered")
+	// ErrDelivering means a candidate's result is being delivered right now.
+	ErrDelivering = errors.New("agents: a candidate is being delivered")
 )
 
 // ChooseFanoutWinner makes a candidate the winner of a fan-out that ended:
@@ -67,6 +67,9 @@ func (s *Store) chooseWinner(ctx context.Context, tx pgx.Tx, accountID, runID, c
 	}) {
 		return ErrNotCandidate
 	}
+	if err := s.stopReplaced(ctx, tx, runID, candidateID); err != nil {
+		return err
+	}
 	n, err := s.q.CopyAgentRunOutputs(ctx, tx, sqlc.CopyAgentRunOutputsParams{RunID: runID, FromRunID: candidateID})
 	if err != nil {
 		return fmt.Errorf("take over the outputs: %w", err)
@@ -81,6 +84,22 @@ func (s *Store) chooseWinner(ctx context.Context, tx pgx.Tx, accountID, runID, c
 		return err
 	}
 	return s.deliverChosen(ctx, tx, accountID, runID, candidateID)
+}
+
+// stopReplaced ends the deliveries that still wait for the candidates an
+// earlier choice made the winner. One being sent cannot be stopped.
+func (s *Store) stopReplaced(ctx context.Context, tx pgx.Tx, runID, candidateID string) error {
+	if err := s.q.SupersedeReplacedFanoutDeliveries(ctx, tx, sqlc.SupersedeReplacedFanoutDeliveriesParams{FanoutRunID: runID, ChosenRunID: candidateID}); err != nil {
+		return fmt.Errorf("supersede the replaced winner's deliveries: %w", err)
+	}
+	sending, err := s.q.ReplacedFanoutDeliverySending(ctx, tx, sqlc.ReplacedFanoutDeliverySendingParams{FanoutRunID: runID, ChosenRunID: candidateID})
+	if err != nil {
+		return fmt.Errorf("read the replaced winner's deliveries: %w", err)
+	}
+	if sending {
+		return ErrDelivering
+	}
+	return nil
 }
 
 // keepChosenWorkspace gives the chosen candidate's files the winner's time,
@@ -118,6 +137,9 @@ func (s *Store) deliverChosen(ctx context.Context, tx pgx.Tx, accountID, runID, 
 	}
 	if sum.Open > 0 {
 		return ErrDelivering
+	}
+	if err := s.q.ClearAgentRunCancel(ctx, tx, candidateID); err != nil {
+		return fmt.Errorf("clear the cancel request: %w", err)
 	}
 	if err := s.q.DeleteAgentRunDeliveries(ctx, tx, candidateID); err != nil {
 		return fmt.Errorf("forget earlier deliveries: %w", err)

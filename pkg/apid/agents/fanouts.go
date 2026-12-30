@@ -92,7 +92,7 @@ func winnerProblem(err error) *api.Problem {
 	case errors.Is(err, agentstore.ErrNoDeliveries):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunNoDeliveries, "Nothing to deliver", "the run's agent version has no deliveries; leave out deliver")
 	case errors.Is(err, agentstore.ErrDelivering):
-		return api.NewProblem(http.StatusConflict, api.CodeAgentRunDelivering, "Already delivering", "the candidate's result is being delivered; wait for that to end")
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunDelivering, "Already delivering", "a candidate's result is being delivered; wait for that to end")
 	}
 	return nil
 }

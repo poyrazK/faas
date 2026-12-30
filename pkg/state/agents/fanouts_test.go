@@ -719,8 +719,8 @@ func TestFanoutTestFilesDoNotCount(t *testing.T) {
 		t.Fatalf("ended %+v", got.Fanout)
 	}
 	r.finish(late, 0, `{}`)
-	if kept := r.kept(); kept[late.RunID] || !kept[tested.RunID] {
-		t.Error("after the decision only the winner's files are kept")
+	if d := r.workspaceLasts(late.RunID); d > 24*time.Hour || !r.kept()[tested.RunID] {
+		t.Errorf("the late candidate's files last %v, want at most a day, and the winner's %v", d, r.kept()[tested.RunID])
 	}
 	mine("after the decision", limit-1) // the winner's takes one place, the losers' none
 }
