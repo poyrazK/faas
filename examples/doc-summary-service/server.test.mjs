@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
 
+import { claude } from "./model.mjs";
 import { app } from "./server.mjs";
 import { extract, pages, split, summarize } from "./summarize.mjs";
 
@@ -45,5 +46,31 @@ test("the service reports pages only for a summary", async (t) => {
     const refused = await post(body);
     assert.equal(refused.status, status, body.slice(0, 40));
     assert.equal(refused.headers.get("gregale-usage"), null);
+  }
+});
+
+test("a stalled or refused model call is sent once more", async () => {
+  const env = { GREGALE_AI_INTEGRATION_ID: "ai", GREGALE_OUTBOUND_URL: "http://outbound" };
+  const good = () => Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: "Short." }] });
+  const stall = () => {
+    throw new DOMException("timed out", "TimeoutError");
+  };
+  const busy = () => new Response("busy", { status: 529, headers: { "retry-after": "0.01" } });
+  for (const [answers, calls, want] of [
+    [[good], 1, /^Short\.$/],
+    [[stall, good], 2, /^Short\.$/],
+    [[busy, good], 2, /^Short\.$/],
+    [[busy, busy], 2, null],
+    [[() => new Response("bad", { status: 400 })], 1, null],
+  ]) {
+    const sent = [];
+    const ask = claude(env, async (url, init) => {
+      sent.push(init);
+      return answers[sent.length - 1]();
+    });
+    if (want) assert.match(await ask("text", 50), want);
+    else await assert.rejects(ask("text", 50), /the model answered/);
+    assert.equal(sent.length, calls);
+    assert.equal(sent[0].headers["x-gregale-ai-tags"], "market-service=doc-summary");
   }
 });

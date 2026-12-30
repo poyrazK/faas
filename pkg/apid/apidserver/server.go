@@ -4863,6 +4863,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/market/listings/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Publish)))))
 	mux.HandleFunc("DELETE /v1/market/listings/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Unpublish)))))
 	mux.HandleFunc("GET /v1/market/earnings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).Earnings)))))
+	mux.HandleFunc("GET /v1/market/profit", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).Profit)))))
 	mux.HandleFunc("POST /v1/market/calls/{id}/refund", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Refund)))))
 	mux.HandleFunc("GET /v1/market/listings/{name}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).ListingCalls)))))
 	mux.HandleFunc("GET /v1/market/services", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).SearchServices)))))
