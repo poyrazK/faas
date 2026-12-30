@@ -346,6 +346,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
 
+`TestMCPGatewaySignIn` (full tier, same flag) covers MCP servers that check no
+token themselves, so the gateway is their only access control. It uses
+`TestMCPSeller`'s issuer, plan and sign-up, then covers: a deploy refused until
+the gateway policy is stored (`deploy_needs_policy`), the first
+`mcp server deploy --require-reviewed-tools` of an `oauth-proxy` server promoted
+(`server_deployed`), calls without a token, with a broken signature or with a
+forged gateway header refused with 401 and the issuer named in the resource
+metadata (`strangers_refused`), a strict redeploy promoted while the gateway
+adds the account tools (`redeployed_with_reviewed_tools`), and an `api-key`
+server deployed and called with a consumer key only (`key_server_deployed`,
+`key_callers_only`). Not covered: sign-in through a Gregale Auth app.
+
 The service marketplace is internal. `TestServiceMarketplace` (full tier) skips
 without `GREGALE_E2E_OTHER_TOKEN`, the `service-marketplace` capability on both
 accounts, or $1 of test money for the buyer. It covers: our document summary
