@@ -48,7 +48,7 @@ func protectedPromotionAPI(t *testing.T, pending int) (requests *[]string, bodie
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("FAAS_APID_URL", server.URL)
+	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "test-token")
 	return requests, bodies
