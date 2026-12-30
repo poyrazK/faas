@@ -71,6 +71,17 @@ func (r fanoutRig) workspaceLasts(runID string) time.Duration {
 	return time.Until(run.Workspace.ExpiresAt)
 }
 
+// continuedBy is the run whose files a follow-up of runID goes on from.
+func (r fanoutRig) continuedBy(runID string) string {
+	r.t.Helper()
+	prompt := "go on"
+	next := admit(r.t, r.s, agents.Admission{ContinueFrom: runID, Prompt: &prompt})
+	if _, err := r.s.CancelRun(context.Background(), account, next.ID); err != nil {
+		r.t.Fatal(err)
+	}
+	return next.ContinuedFrom
+}
+
 // The run takes over the chosen candidate's outputs, a follow-up its files,
 // and nothing is delivered or announced until that is asked for.
 func TestChooseAnotherWinner(t *testing.T) {
@@ -81,15 +92,6 @@ func TestChooseAnotherWinner(t *testing.T) {
 	if d := r.workspaceLasts(loser); d > day || d < 23*time.Hour {
 		t.Errorf("the loser's files last %v, want a day", d)
 	}
-	follow := func() string {
-		t.Helper()
-		prompt := "go on"
-		next := admit(t, r.s, agents.Admission{ContinueFrom: run.ID, Prompt: &prompt})
-		if _, err := r.s.CancelRun(ctx, account, next.ID); err != nil {
-			t.Fatal(err)
-		}
-		return next.ContinuedFrom
-	}
 
 	got, err := r.s.ChooseFanoutWinner(ctx, account, run.ID, loser, false)
 	if err != nil || got.Fanout.ChosenRunID != loser || got.Fanout.WinnerRunID != winner || got.State != run.State || !got.FinishedAt.Equal(*run.FinishedAt) {
@@ -98,7 +100,7 @@ func TestChooseAnotherWinner(t *testing.T) {
 	if result := r.result(run.ID); !strings.Contains(result, "dear") {
 		t.Errorf("the run's result is %s", result)
 	}
-	if from := follow(); from != loser {
+	if from := r.continuedBy(run.ID); from != loser {
 		t.Errorf("a follow-up continues %s, want the chosen %s", from, loser)
 	}
 	if d := r.workspaceLasts(loser); d < 6*day {
@@ -128,7 +130,7 @@ func TestChooseAnotherWinner(t *testing.T) {
 
 	// The first winner again: the choice is taken back.
 	got, err = r.s.ChooseFanoutWinner(ctx, account, run.ID, winner, false)
-	if err != nil || got.Fanout.ChosenRunID != "" || !strings.Contains(r.result(run.ID), "cheap") || follow() != winner {
+	if err != nil || got.Fanout.ChosenRunID != "" || !strings.Contains(r.result(run.ID), "cheap") || r.continuedBy(run.ID) != winner {
 		t.Errorf("taken back: %v %+v", err, got.Fanout)
 	}
 	if after := runState(t, r.s, run.ID); after.State != run.State || after.OutcomeCode != run.OutcomeCode {
