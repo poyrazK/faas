@@ -1457,6 +1457,18 @@ $$;
 
 
 --
+-- Name: app_released_agent_teams(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_released_agent_teams(p_app uuid, p_scope text) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT coalesce((SELECT d.agent_teams FROM deployments d WHERE d.id = app_released_deployment(p_app, p_scope)), '{}'::jsonb)
+$$;
+
+
+--
 -- Name: app_released_agents(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2554,6 +2566,7 @@ CREATE TABLE public.deployments (
     release_config_capture boolean DEFAULT true NOT NULL,
     history_insert_xid xid8 DEFAULT pg_current_xact_id(),
     agents jsonb,
+    agent_teams jsonb,
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -10329,6 +10342,38 @@ CREATE FUNCTION public.deployment_waits_for_agents(p_deployment uuid) RETURNS bo
                     WHERE d.id = p_deployment
                       AND b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting'))
 $$;
+
+
+--
+-- Name: deployments_agent_teams_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.deployments_agent_teams_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+DECLARE
+    node text;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.agent_teams IS DISTINCT FROM OLD.agent_teams THEN
+            RAISE EXCEPTION 'a deployment''s agent teams are recorded when it is created and never change'
+                USING ERRCODE = '42501', DETAIL = format('login=%s deployment=%s', session_user, OLD.id);
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.agent_teams IS NOT NULL THEN
+        EXECUTE format('SELECT node_name FROM %I.compute_node_db_logins WHERE login = $1', TG_TABLE_SCHEMA)
+            INTO node USING session_user::text;
+        IF node IS NULL THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    EXECUTE format('SELECT %I.app_released_agent_teams($1, $2)', TG_TABLE_SCHEMA)
+        INTO NEW.agent_teams USING NEW.app_id, coalesce(nullif(NEW.scope, ''), 'default');
+    RETURN NEW;
+END;
+$_$;
 
 
 --
@@ -43266,6 +43311,13 @@ CREATE TABLE public.agent_mission_tasks (
     result jsonb,
     finished_at timestamp with time zone,
     output_files text[] DEFAULT '{}'::text[] NOT NULL,
+    added_by_task integer,
+    needs_plans integer[] DEFAULT '{}'::integer[] NOT NULL,
+    plan jsonb,
+    reviews integer,
+    approve jsonb,
+    max_rounds integer DEFAULT 0 NOT NULL,
+    round integer DEFAULT 0 NOT NULL,
     CONSTRAINT agent_mission_tasks_attempts_check CHECK (((attempts >= 0) AND (attempts <= 5))),
     CONSTRAINT agent_mission_tasks_brief_check CHECK ((octet_length(brief) <= 16384)),
     CONSTRAINT agent_mission_tasks_check CHECK (((state = 'claimed'::text) = ((claimed_by IS NOT NULL) AND (claim_hash IS NOT NULL) AND (lease_until IS NOT NULL)))),
@@ -43279,6 +43331,55 @@ CREATE TABLE public.agent_mission_tasks (
     CONSTRAINT agent_mission_tasks_result_schema_check CHECK ((octet_length((result_schema)::text) <= 65536)),
     CONSTRAINT agent_mission_tasks_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'ready'::text, 'claimed'::text, 'blocked'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT agent_mission_tasks_title_check CHECK (((octet_length(title) >= 1) AND (octet_length(title) <= 200)))
+);
+
+
+--
+-- Name: agent_mission_team_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_team_notices (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    reason text NOT NULL,
+    number integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    available_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    channels_notified_at timestamp with time zone,
+    last_error text,
+    review_url text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_mission_team_notices_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
+    CONSTRAINT agent_mission_team_notices_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT agent_mission_team_notices_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
+    CONSTRAINT agent_mission_team_notices_reason_check CHECK ((reason = ANY (ARRAY['question'::text, 'stopped'::text, 'stuck'::text]))),
+    CONSTRAINT agent_mission_team_notices_review_url_check CHECK (((char_length(review_url) >= 1) AND (char_length(review_url) <= 2048))),
+    CONSTRAINT agent_mission_team_notices_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: agent_mission_teams; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_teams (
+    mission_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    app text NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL,
+    result_task integer NOT NULL,
+    inputs jsonb,
+    idempotency_key text,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_mission_teams_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255)))),
+    CONSTRAINT agent_mission_teams_inputs_check CHECK (((inputs IS NULL) OR (jsonb_typeof(inputs) = 'object'::text))),
+    CONSTRAINT agent_mission_teams_result_task_check CHECK (((result_task >= 1) AND (result_task <= 4096))),
+    CONSTRAINT agent_mission_teams_version_check CHECK ((version >= 1))
 );
 
 
@@ -43374,6 +43475,8 @@ CREATE TABLE public.agent_mission_workers (
     next_attempt_at timestamp with time zone NOT NULL,
     stopped_reason text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone NOT NULL,
+    agent_version integer DEFAULT 0 NOT NULL,
+    assigned_only boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_mission_workers_agent_check CHECK (((char_length(agent) >= 1) AND (char_length(agent) <= 100))),
     CONSTRAINT agent_mission_workers_labels_check CHECK ((cardinality(labels) <= 8)),
     CONSTRAINT agent_mission_workers_max_runs_check CHECK (((max_runs >= 1) AND (max_runs <= 16))),
@@ -45165,6 +45268,24 @@ CREATE TABLE public.agent_task_charges (
     CONSTRAINT agent_task_charges_check1 CHECK (((allowance_id IS NULL) OR (caller_account_id IS NOT NULL))),
     CONSTRAINT agent_task_charges_price_cents_check CHECK (((price_cents >= 1) AND (price_cents <= 100000))),
     CONSTRAINT agent_task_charges_skill_check CHECK (((char_length(skill) >= 1) AND (char_length(skill) <= 64)))
+);
+
+
+--
+-- Name: agent_team_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_team_versions (
+    app_id uuid NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL,
+    digest text NOT NULL,
+    definition jsonb NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_team_versions_definition_check CHECK ((jsonb_typeof(definition) = 'object'::text)),
+    CONSTRAINT agent_team_versions_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_team_versions_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT agent_team_versions_version_check CHECK ((version >= 1))
 );
 
 
@@ -89458,6 +89579,22 @@ ALTER TABLE ONLY public.agent_mission_tasks
 
 
 --
+-- Name: agent_mission_team_notices agent_mission_team_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_team_notices
+    ADD CONSTRAINT agent_mission_team_notices_pkey PRIMARY KEY (mission_id, seq);
+
+
+--
+-- Name: agent_mission_teams agent_mission_teams_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_teams
+    ADD CONSTRAINT agent_mission_teams_pkey PRIMARY KEY (mission_id);
+
+
+--
 -- Name: agent_mission_threads agent_mission_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90151,6 +90288,22 @@ ALTER TABLE ONLY public.agent_signup_links
 
 ALTER TABLE ONLY public.agent_task_charges
     ADD CONSTRAINT agent_task_charges_pkey PRIMARY KEY (handoff_id);
+
+
+--
+-- Name: agent_team_versions agent_team_versions_app_id_name_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_team_versions
+    ADD CONSTRAINT agent_team_versions_app_id_name_digest_key UNIQUE (app_id, name, digest);
+
+
+--
+-- Name: agent_team_versions agent_team_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_team_versions
+    ADD CONSTRAINT agent_team_versions_pkey PRIMARY KEY (app_id, name, version);
 
 
 --
@@ -94951,6 +95104,14 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deployments deployments_agent_teams_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.deployments
+    ADD CONSTRAINT deployments_agent_teams_check CHECK (((agent_teams IS NULL) OR (jsonb_typeof(agent_teams) = 'object'::text))) NOT VALID;
 
 
 --
@@ -110528,6 +110689,20 @@ CREATE INDEX agent_mission_task_subscriptions_due_idx ON public.agent_mission_ta
 --
 
 CREATE INDEX agent_mission_tasks_lease_idx ON public.agent_mission_tasks USING btree (lease_until) WHERE (state = 'claimed'::text);
+
+
+--
+-- Name: agent_mission_team_notices_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_team_notices_due_idx ON public.agent_mission_team_notices USING btree (available_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_mission_teams_idempotency_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_teams_idempotency_key ON public.agent_mission_teams USING btree (app_id, name, idempotency_key) WHERE (idempotency_key IS NOT NULL);
 
 
 --
@@ -130597,6 +130772,13 @@ CREATE TRIGGER deployments_accept_mcp_contract_check AFTER INSERT OR UPDATE OF s
 
 
 --
+-- Name: deployments deployments_agent_teams_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_agent_teams_guard BEFORE INSERT OR UPDATE OF agent_teams ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.deployments_agent_teams_guard();
+
+
+--
 -- Name: deployments deployments_agents_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -137989,6 +138171,22 @@ ALTER TABLE ONLY public.agent_mission_tasks
 
 
 --
+-- Name: agent_mission_team_notices agent_mission_team_notices_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_team_notices
+    ADD CONSTRAINT agent_mission_team_notices_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_teams agent_mission_teams_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_teams
+    ADD CONSTRAINT agent_mission_teams_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_mission_threads agent_mission_threads_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -139026,6 +139224,14 @@ ALTER TABLE ONLY public.agent_task_charges
 
 ALTER TABLE ONLY public.agent_task_charges
     ADD CONSTRAINT agent_task_charges_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_team_versions agent_team_versions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_team_versions
+    ADD CONSTRAINT agent_team_versions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
