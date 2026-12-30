@@ -61,7 +61,7 @@ func inheritSandboxSyncBase(ctx context.Context, client *Client, session api.San
 // movedSandboxSyncBase answers the record of localDir from before it was
 // moved or renamed, and that record's path: one of the same session and
 // sandbox directory whose own directory is gone and was this one.
-func movedSandboxSyncBase(sandboxID, localDir, localID, rel string, local []wsync.Entry) (sandboxSyncBase, string) {
+func movedSandboxSyncBase(sandboxID, localDir, localID string, sureID bool, rel string, local []wsync.Entry) (sandboxSyncBase, string) {
 	dir, err := sandboxSyncStateDir()
 	if err != nil || localID == "" {
 		return sandboxSyncBase{}, ""
@@ -84,7 +84,7 @@ func movedSandboxSyncBase(sandboxID, localDir, localID, rel string, local []wsyn
 		}
 		found, at = base, record
 	}
-	entries, ok := wsync.MovedBase(wsync.NewIndex(found.Entries), wsync.NewIndex(local))
+	entries, ok := wsync.MovedBase(wsync.NewIndex(found.Entries), wsync.NewIndex(local), sureID)
 	if !ok {
 		return sandboxSyncBase{}, ""
 	}

@@ -155,14 +155,17 @@ func TestMovedBase(t *testing.T) {
 		return out
 	}
 	base := index("a=1", "b=1", "c=1")
-	got, ok := MovedBase(base, index("a=1", "b=1", "d=1"))
+	got, ok := MovedBase(base, index("a=1", "b=1", "d=1"), false)
 	if _, gone := got["c"]; !ok || len(got) != 2 || gone {
 		t.Errorf("moved: %v %v; a file missing here must have no base", got, ok)
 	}
-	if _, ok := MovedBase(base, index("a=1", "b=2", "c=2")); ok {
+	if _, ok := MovedBase(base, index("a=1", "b=2", "c=2"), false); ok {
 		t.Error("another tree under the same ID was taken for the moved one")
 	}
-	if _, ok := MovedBase(Index{}, index("a=1")); ok {
+	if got, ok := MovedBase(base, index("a=1", "b=2", "c=2"), true); !ok || len(got) != 3 {
+		t.Errorf("edited after the move: %v %v", got, ok)
+	}
+	if _, ok := MovedBase(Index{}, index("a=1"), true); ok {
 		t.Error("an empty record says nothing")
 	}
 }

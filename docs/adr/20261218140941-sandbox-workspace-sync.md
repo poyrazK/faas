@@ -738,8 +738,9 @@ repository reads the same files as before.
   system cannot hold apart are named in an error.
 - **A moved directory.** The record is keyed by the local path. A sync without
   one now takes the record of the same session and sandbox directory whose own
-  directory is gone and had this one's inode (`local_id`), if most of its files
-  are here as recorded. A file missing here gets no base, so it comes back
+  directory is gone and was this one: `local_id` holds the inode and, on macOS,
+  the creation time. Linux can reuse an inode, so there most of the files must
+  be here as recorded. A file missing here gets no base, so it comes back
   instead of being deleted there. CLI only.
 - **Unreadable files** are left out on both sides and named, instead of failing
   the sync (`skipped` in `--json`; CLI only). Files whose name holds a line

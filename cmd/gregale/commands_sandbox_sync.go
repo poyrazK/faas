@@ -365,9 +365,10 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not read the sandbox directory", err)
 	}
 	statePath, kept := loadSandboxSyncBase(session.ID, localDir, rel)
-	localID, inherited, movedFrom := wsync.DirID(root), "", ""
+	localID, sureID := wsync.DirID(root)
+	inherited, movedFrom := "", ""
 	if kept.SandboxID == "" && len(listed.entries) > 0 {
-		kept, movedFrom = movedSandboxSyncBase(session.ID, localDir, localID, rel, scanned.Entries)
+		kept, movedFrom = movedSandboxSyncBase(session.ID, localDir, localID, sureID, rel, scanned.Entries)
 	}
 	if kept.SandboxID == "" && len(listed.entries) > 0 {
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)

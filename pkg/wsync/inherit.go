@@ -3,7 +3,6 @@ package wsync
 import (
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 )
 
@@ -80,24 +79,21 @@ func ClockOffset(sent, received time.Time, date string) time.Duration {
 }
 
 // DirID identifies the directory open as root wherever it is moved on its
-// file system, or is "" where the platform does not say.
-func DirID(root *os.Root) string {
+// file system, or is "" where the platform does not say. sure is false where
+// the file system may give a new directory the ID of a deleted one.
+func DirID(root *os.Root) (id string, sure bool) {
 	info, err := root.Stat(".")
 	if err != nil {
-		return ""
+		return "", false
 	}
-	if ino := statKey(".", info).Ino; ino != 0 {
-		return strconv.FormatUint(ino, 10)
-	}
-	return ""
+	return dirID(info)
 }
 
 // MovedBase is what a directory may take from the record of one that is gone
-// and had its DirID. A file system may give a new directory the ID of a
-// deleted one, so the record holds only when most of its files are here as
-// recorded, and a file missing here has no base: the sync brings it back
-// rather than deleting it on the other side.
-func MovedBase(base, local Index) (Index, bool) {
+// and had its DirID. Where that is not sure, most of the recorded files must
+// be here as recorded. A file missing here has no base: the sync brings it
+// back rather than deleting it on the other side.
+func MovedBase(base, local Index, sure bool) (Index, bool) {
 	out, same := Index{}, 0
 	for p, e := range base {
 		if l, ok := local[p]; ok {
@@ -107,5 +103,5 @@ func MovedBase(base, local Index) (Index, bool) {
 			}
 		}
 	}
-	return out, len(base) > 0 && 2*same > len(base)
+	return out, len(out) > 0 && (sure || 2*same > len(base))
 }
