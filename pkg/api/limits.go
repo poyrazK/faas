@@ -634,6 +634,10 @@ const (
 	// notices to one account. They have no minimum gap, so each of several
 	// keys minted together gets its own mail (ADR-20261114120000).
 	CredentialNoticeMailsPerHour = 20
+	// AgentPlanUpgradeMailsPerHour caps the notices of upgrades a plan mandate
+	// let an agent make. They have no minimum gap, so each charge gets its own
+	// mail (ADR-20261225143614).
+	AgentPlanUpgradeMailsPerHour = 20
 	// OrgInvitationMailsPerHour caps the invitation mails one inviter sends;
 	// past it the invitation is still created and its link printed
 	// (ADR-20261129120000).
@@ -13993,7 +13997,9 @@ var (
 	// ADR-20261226110000 §5: an account keeps at most
 	// SandboxBrowserRunSchedulesMax schedules of browser runs, and at most
 	// SandboxBrowserRunItemsWaitingMax runs of batches waiting for a place
-	// among its active runs. That also bounds one batch.
+	// among its active runs. That also bounds one batch. Desktop runs'
+	// schedules and batches count toward both (ADR-20261215080439 amendment
+	// 10).
 	SandboxBrowserRunSchedulesMax    = [4]int{0, 2, 20, 100}
 	SandboxBrowserRunItemsWaitingMax = [4]int{0, 50, 500, 2000}
 	// ADR-20261201081510 §4: a browser session started with record: true
@@ -14061,6 +14067,11 @@ var (
 	SandboxDesktopRunFileNameMaxBytes   = 512
 	SandboxDesktopRunFilesRetentionDays = 7
 	SandboxDesktopRunFilesTimeoutSec    = 120
+	// Amendment 9: a run's model is told of at most
+	// SandboxDesktopRunInputFilesMax of the files its desktop starts with. An
+	// MCP call carries at most SandboxDesktopRunInlineFilesMaxBytes of them.
+	SandboxDesktopRunInputFilesMax       = 50
+	SandboxDesktopRunInlineFilesMaxBytes = 1 << 20
 	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
 	SandboxBrowserRecipeInputsMax     = 20
 	SandboxBrowserRecipeInputMaxChars = 2_000
@@ -14348,6 +14359,9 @@ var (
 	// SandboxHandoffConversationMaxBytes caps the Claude Code conversation
 	// `gregale sandbox handoff` sends (ADR-20261227143703).
 	SandboxHandoffConversationMaxBytes int64 = 256 << 20
+	// SandboxHandoffSnapshotMaxBytes caps the last commit, packed, that
+	// `gregale sandbox handoff` sends when the sandbox cannot fetch origin.
+	SandboxHandoffSnapshotMaxBytes int64 = 256 << 20
 	// SandboxSnapshotPendingSec is how long agentd waits for a reserved
 	// workspace archive before its sweep drops the reservation and deletes
 	// the archive; it outlasts SandboxPersistTimeoutSec.
@@ -14431,7 +14445,8 @@ var (
 	// SandboxToolExamplesMax bounds a version's examples, each run at
 	// publish. SandboxToolSchemaMaxBytes bounds an input or output schema,
 	// SandboxToolInputMaxBytes one input and SandboxToolOutputMaxBytes one
-	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
+	// result, at most SandboxExecOutputMaxBytes of every plan with tools.
+	// SandboxToolExampleLogMaxBytes is the stderr a failed example
 	// keeps. A version without a timeout_sec runs for
 	// SandboxToolTimeoutDefaultSec, and one not ready within
 	// SandboxToolPublishSec fails. Its examples must fit in that window:
@@ -14449,6 +14464,17 @@ var (
 	SandboxToolPublishSec         = 1800
 	SandboxToolPublishSetupSec    = 600
 	SandboxToolExampleStartSec    = 60
+	// SandboxToolSecretScanSec bounds the search for credentials in a
+	// version's files; one that runs out is tried again for
+	// SandboxToolSecretRetrySec after the publish, as each try finds more in
+	// the page cache. Files of SandboxToolSecretFileMaxBytes or more are
+	// skipped (about what deploys skip; at most SandboxExecOutputMaxBytes of
+	// every plan with tools), and at most SandboxToolSecretFilesMax that seem
+	// to hold a credential are read.
+	SandboxToolSecretScanSec      = 30
+	SandboxToolSecretRetrySec     = 180
+	SandboxToolSecretFileMaxBytes = 1 << 20
+	SandboxToolSecretFilesMax     = 50
 	// SandboxToolCallsActiveMax bounds an account's queued and running
 	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
 	// session, which the session limits bound as well. A finished call is
@@ -14714,8 +14740,9 @@ var (
 	// Traces of agents that run outside Gregale (ADR-20261228150000).
 	// AgentTraceSpansPerMonth is how many spans an account may send in a UTC
 	// month: past it the spans of new traces are refused, and traces already
-	// begun are finished. AgentTraceContentMonthMaxBytes is how much recorded
-	// text it may add in that month; past it steps are kept without text.
+	// begun are finished with at most AgentTraceFinishPercent of it more.
+	// AgentTraceContentMonthMaxBytes is how much recorded text it may add in
+	// that month; past it steps are kept without text.
 	// Traces are kept as long as run outputs (AgentOutputRetentionDays) and
 	// text as long as a run's (AgentRunContentRetentionDays).
 	AgentTraceSpansPerMonth        = [4]int64{0, 50_000, 300_000, 1_000_000}
@@ -15027,13 +15054,18 @@ const (
 	AgentRunScoreTokensMax      = 20
 	// One outside trace holds AgentTraceSpansMax spans. An export is at most
 	// AgentTraceExportMaxBytes, compressed or not, with AgentTraceExportSpansMax
-	// spans, and apid reads AgentTraceExportsActive at a time. Expired traces
-	// are deleted AgentTracePruneBatch at a time.
-	AgentTraceSpansMax       = 5_000
-	AgentTraceExportMaxBytes = 4 << 20
-	AgentTraceExportSpansMax = 5_000
-	AgentTraceExportsActive  = 4
-	AgentTracePruneBatch     = 50
+	// spans. apid stores AgentTraceExportsActive at a time, one of each account.
+	// An account may have AgentTraceExportsPerAccount open, uploads included, and
+	// each waits AgentTraceExportWait for its turn. Expired traces are deleted
+	// AgentTracePruneBatch at a time.
+	AgentTraceSpansMax          = 5_000
+	AgentTraceExportMaxBytes    = 4 << 20
+	AgentTraceExportSpansMax    = 5_000
+	AgentTraceExportsActive     = 4
+	AgentTraceExportsPerAccount = 8
+	AgentTraceExportWait        = 5 * time.Second
+	AgentTraceFinishPercent     = 10
+	AgentTracePruneBatch        = 50
 	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
 	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
@@ -16675,6 +16707,14 @@ func (p Plan) AgentBudgetDefaultCents() int64 {
 // MaxAgentBudgetCents bounds a budget a key or an organization sets
 // (ADR-20261111114059): $1,000,000 a month, the column CHECK.
 const MaxAgentBudgetCents int64 = 100_000_000
+
+// A plan mandate lets one agent upgrade the plan without asking, for
+// AgentPlanMandateDefaultDays unless the person chooses another lifetime up
+// to AgentPlanMandateMaxDays (ADR-20261225143614 §2).
+const (
+	AgentPlanMandateDefaultDays = 90
+	AgentPlanMandateMaxDays     = 365
+)
 
 // AgentBudgetHoursPerMonth prices committed cost over an average month
 // (8,760 h / 12).

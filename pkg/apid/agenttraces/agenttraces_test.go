@@ -7,10 +7,13 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -165,24 +168,74 @@ func TestIngestReadsTextOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+func ingest(h *agenttraces.Handler, accountID string, body io.Reader) int {
+	r := httptest.NewRequest(http.MethodPost, "/v1/agent-traces/v1/traces", body)
+	r.Header.Set("Content-Type", "application/x-protobuf")
+	rec := httptest.NewRecorder()
+	h.Ingest(rec, r, state.Account{ID: accountID, Plan: api.PlanPro})
+	return rec.Code
+}
+
 func TestIngestIsBounded(t *testing.T) {
-	s := &fakeStore{hold: make(chan struct{})}
-	h := newHandler(s, true)
-	codes := make(chan int, api.AgentTraceExportsActive+1)
-	for range api.AgentTraceExportsActive + 1 {
-		go func() {
-			codes <- call(h, (*agenttraces.Handler).Ingest, api.PlanPro, export("application/x-protobuf", "", nil)).Code
-		}()
-	}
-	if got := <-codes; got != http.StatusServiceUnavailable {
-		t.Errorf("one export too many answered %d", got)
-	}
-	close(s.hold)
-	for range api.AgentTraceExportsActive {
-		if got := <-codes; got != 200 {
-			t.Errorf("an admitted export answered %d", got)
+	synctest.Test(t, func(t *testing.T) {
+		s := &fakeStore{hold: make(chan struct{})}
+		h := newHandler(s, true)
+		codes := make(chan int, api.AgentTraceExportsActive)
+		for i := range api.AgentTraceExportsActive {
+			go func() { codes <- ingest(h, fmt.Sprint("busy", i), http.NoBody) }()
 		}
-	}
+		synctest.Wait()
+		if got := ingest(h, "late", http.NoBody); got != http.StatusServiceUnavailable {
+			t.Errorf("one export too many answered %d", got)
+		}
+		close(s.hold)
+		for range api.AgentTraceExportsActive {
+			if got := <-codes; got != 200 {
+				t.Errorf("an admitted export answered %d", got)
+			}
+		}
+		if got := ingest(h, "late", http.NoBody); got != 200 {
+			t.Errorf("sent again: %d", got)
+		}
+	})
+}
+
+// An account's slow uploads, or its exports in progress, hold up no other's.
+func TestIngestIsFair(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &fakeStore{}
+		h := newHandler(s, true)
+		codes := make(chan int, api.AgentTraceExportsPerAccount)
+		var uploads []*io.PipeWriter
+		for range api.AgentTraceExportsPerAccount {
+			body, upload := io.Pipe()
+			uploads = append(uploads, upload)
+			go func() { codes <- ingest(h, "slow", body) }()
+		}
+		synctest.Wait()
+		if got := ingest(h, "slow", http.NoBody); got != http.StatusServiceUnavailable {
+			t.Errorf("the slow account's next export answered %d", got)
+		}
+		if got := ingest(h, "other", http.NoBody); got != 200 {
+			t.Errorf("another account's export answered %d", got)
+		}
+		s.hold = make(chan struct{})
+		for _, upload := range uploads {
+			_ = upload.Close()
+		}
+		synctest.Wait() // one is being stored, the others wait for their turn
+		go func() { codes <- ingest(h, "other", http.NoBody) }()
+		synctest.Wait()
+		close(s.hold)
+		for range api.AgentTraceExportsPerAccount + 1 {
+			if got := <-codes; got != 200 {
+				t.Errorf("an export answered %d", got)
+			}
+		}
+		if got := ingest(h, "slow", http.NoBody); got != 200 {
+			t.Errorf("after the uploads: %d", got)
+		}
+	})
 }
 
 func TestReading(t *testing.T) {

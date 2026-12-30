@@ -61,16 +61,36 @@ func linkGitHubEvent(link agentstore.SandboxJobPullRequestLink, name string, mer
 		Ref: "refs/pull/" + strconv.FormatInt(link.Number, 10) + "/" + kind}
 }
 
+// stageGitHubEvent describes the event that started a pipeline to the last of
+// stages, or returns nil if that stage must not depend on it (amendment 11):
+// its files come from other code than the event's commit, or other runs may
+// reuse its result, and they can stand for another event.
+func stageGitHubEvent(source *agentstore.SandboxPipelineSource, stages []api.SandboxPipelineStage) *agentstore.SandboxJobGitHubEvent {
+	files := len(stages) - 1
+	if files < 0 || stages[files].ReuseTTLSeconds > 0 {
+		return nil
+	}
+	for files > 0 && stages[files].Artifact != "" {
+		files-- // An artifact comes from the stage before.
+	}
+	if from := stages[files]; from.CommitSHA != source.HeadSHA || !strings.EqualFold(from.Repository, source.Repository) {
+		return nil
+	}
+	event := linkGitHubEvent(source.SandboxJobPullRequestLink, source.Event, false)
+	event.Repository, event.SHA = source.Repository, source.HeadSHA // A later stage has no checkout.
+	return event
+}
+
 // jobGitHubEvent returns the job's event as far as it is known. A short ref
 // does not tell a branch from a tag or a commit.
 func jobGitHubEvent(job *agentstore.SandboxJob) agentstore.SandboxJobGitHubEvent {
 	switch {
 	case job.Request.GitHubEvent != nil:
 		return *job.Request.GitHubEvent
+	case job.Request.WorkflowStage != nil: // See stageGitHubEvent. The link of a stage only names its cache.
+		return agentstore.SandboxJobGitHubEvent{}
 	case job.Request.PullRequest != nil: // Started before the event was kept.
 		return *linkGitHubEvent(*job.Request.PullRequest, "", false)
-	case job.Request.WorkflowStage != nil: // A pipeline does not pass its event on.
-		return agentstore.SandboxJobGitHubEvent{}
 	}
 	event := agentstore.SandboxJobGitHubEvent{Name: "workflow_dispatch"}
 	if strings.HasPrefix(job.Request.Ref, "refs/") {

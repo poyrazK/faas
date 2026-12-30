@@ -51,6 +51,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -74,6 +75,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/oauthmetadata"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/ratelimit/peraccount"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/role"
@@ -348,13 +350,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	s3Flag := runtimeconfig.NewBoolFlag(false)
 	tenantSurfacesFlag := runtimeconfig.NewBoolFlag(api.TenantSurfacesEnabled())
 	productMCPFlag := runtimeconfig.NewBoolFlag(false)
+	// The product_control flag, per app owner (ADR-20261223083954 am. 1).
+	platformFlagSet := platformflags.NewSet(nil)
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// gatewayd-public owns the outer response headers, so it must consume the
 	// same durable HSTS flag as apid and gatewayd-internal. This keeps a hot
 	// operator change from producing different security headers at the edge.
 	runtimeCtx, runtimeCancel := context.WithCancel(ctx)
 	defer runtimeCancel()
-	watcher := runtimeconfig.New(pgStore, pool, []string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyProductControlCustomerMCP},
+	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags([]string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyProductControlCustomerMCP},
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
 			enabled, err := runtimeconfig.Bool(value)
 			if err != nil {
@@ -374,7 +378,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 				productMCPFlag.Store(enabled)
 			}
 			return nil
-		}, log)
+		}, platformFlagSet)
+	// A product_control value this edge cannot apply leaves the previous one
+	// in the set; the edge then lets the API decide (ADR-20261223083954 am. 1).
+	var productControlStale atomic.Bool
+	applyRuntime := func(ctx context.Context, key string, value json.RawMessage, version int64) error {
+		err := runtimeApply(ctx, key, value, version)
+		if key == platformflags.ConfigKey(platformflags.ProductControl) {
+			productControlStale.Store(err != nil)
+		}
+		return err
+	}
+	watcher := runtimeconfig.New(pgStore, pool, runtimeKeys, applyRuntime, log)
 	watcher.Daemon = "gatewayd-public" // ADR-1700 apply receipts
 	if err := watcher.Reconcile(runtimeCtx); err != nil {
 		log.Warn("gatewayd-public: initial runtime config reconcile failed", "err", err)
@@ -661,6 +676,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// MCP server at the path its catalog names.
 		if cp.productMCP = newProductMCPRoutes(pgStore, log); cp.productMCP != nil {
 			cp.productMCP.enabled = productMCPFlag.Load
+			cp.productMCP.released = productControlReleased(platformFlagSet, productControlStale.Load)
 		}
 		// ADR-20261222164500 amendment 8: hosts that serve only a seller's
 		// agents page.

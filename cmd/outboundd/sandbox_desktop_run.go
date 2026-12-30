@@ -43,7 +43,7 @@ func (s sandboxDesktopRunStore) ClaimSandboxDesktopRun(ctx context.Context) (out
 	}
 	job := outbound.SandboxDesktopRunJob{ID: c.ID, SessionID: c.SessionID, AccountID: c.AccountID, Goal: c.Goal,
 		IntegrationID: c.IntegrationID, Model: c.Model, Schema: c.Schema, MaxSteps: c.MaxSteps,
-		View: c.View, Confirm: c.Confirm, StartURL: c.StartURL, SkipAnswer: c.SkipAnswer, FilesMode: c.FilesMode, Claim: c}
+		View: c.View, Confirm: c.Confirm, StartURL: c.StartURL, SkipAnswer: c.SkipAnswer, FilesMode: c.FilesMode, InputFiles: c.InputFiles, Claim: c}
 	if len(c.Replay) > 0 {
 		if err := json.Unmarshal(c.Replay, &job.Replay); err != nil {
 			return outbound.SandboxDesktopRunJob{}, false, fmt.Errorf("read run %s's recipe: %w", c.ID, err)

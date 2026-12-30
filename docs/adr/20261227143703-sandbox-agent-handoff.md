@@ -326,7 +326,30 @@ real conversation files, each cut at 30 random places.
    (`fetch.fsckObjects`) and that their history is complete. They are fetched to
    a temporary ref first.
 5. **No shared history.** A sandbox whose repository did not start from this one
-   (no reachable origin, or `git init` there) keeps its commits, and the CLI says
+   (no reachable origin until amendment 4, or `git init` there) keeps its commits, and the CLI says
    so. The files come back.
 6. **Failures** do not stop the files or the conversation, but the command exits
    with an error.
+
+## Amendment 4 (2026-12-29): repositories the sandbox cannot fetch
+
+The sandbox fetches origin without credentials, so a private repository, or one
+without an origin, arrived as plain files and its commits could not come back
+(amendment 3, item 5).
+
+1. **What is sent.** When the fetch is not possible, the CLI packs the local
+   HEAD, without its parents, and the sandbox checks it out as a shallow
+   repository. The sync then sends only what differs. Commits made there
+   continue a commit this repository has, so amendment 3 applies unchanged.
+2. **No older history.** It can hold secrets that were removed since, and it can
+   be large. The agent sees one commit, as it does after a fetch from origin.
+3. **Ignored files stay here.** If the commit holds a file the sync would skip,
+   the commit is not sent, only the files, and the CLI names the file. Leaving
+   the file out of the pack would make it look deleted in the sandbox.
+4. **Limits.** 256 MB packed (`SandboxHandoffSnapshotMaxBytes`). Over it, only
+   the files are sent, and the CLI says that commits will not come back.
+5. **Handoff only.** `session sync` behaves as before.
+6. **Rejected:** sending a Git credential to the sandbox. The agent there would
+   hold access to the repository, and perhaps to others.
+
+Not covered: a directory inside a repository, and `--git=false`.

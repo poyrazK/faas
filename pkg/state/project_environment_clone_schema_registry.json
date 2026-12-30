@@ -565,6 +565,17 @@
     "kind": "operational"
   },
   {
+    "table": "agent_plan_mandates",
+    "columns": [
+      "created_at",
+      "created_by",
+      "expires_at",
+      "key_id",
+      "max_plan"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "agent_key_budgets",
     "columns": [
       "key_id",
@@ -21337,6 +21348,7 @@
       "id",
       "key_account_id",
       "key_id",
+      "kind",
       "next_at",
       "request",
       "schedule"
@@ -21351,6 +21363,7 @@
       "cron",
       "key_account_id",
       "key_id",
+      "kind",
       "last_error",
       "name",
       "next_at",
@@ -27673,6 +27686,7 @@
       "help_reason",
       "id",
       "idempotency_key",
+      "input_files",
       "input_tokens",
       "integration_id",
       "max_steps",

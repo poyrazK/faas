@@ -396,6 +396,45 @@ type sandboxGuestKiller interface {
 	KillSandboxVM(instance string) bool
 }
 
+// sandboxHostEvidence reads what the host sees of a session's VM.
+// *fcvm.Manager implements it.
+type sandboxHostEvidence interface {
+	SandboxHostEvidence(instance string) (fcvm.VMHostEvidence, bool)
+}
+
+// A silent guest's VM is read sandboxEvidenceReadings times,
+// sandboxEvidenceEvery apart: the counters show what still moves, and a
+// thread held up for seconds shows the same stack in each.
+const sandboxEvidenceReadings = 4
+
+var sandboxEvidenceEvery = 500 * time.Millisecond
+
+// logSilentGuestEvidence logs the host's view of a VM whose guest stopped
+// answering, one line a reading, so the next hang can be explained after
+// the VM is gone. It holds up the caller, and so the VM's end, for about
+// two seconds, and stops when the session ends.
+func (s *Server) logSilentGuestEvidence(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity) {
+	reader, ok := vmm.(sandboxHostEvidence)
+	if !ok {
+		return
+	}
+	for n := 1; n <= sandboxEvidenceReadings; n++ {
+		if n > 1 {
+			select {
+			case <-act.done:
+				return
+			case <-time.After(sandboxEvidenceEvery):
+			}
+		}
+		ev, live := reader.SandboxHostEvidence(wake.Instance)
+		if !live {
+			return
+		}
+		s.log.Warn("sandbox: silent guest, host view", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
+			"reading", n, "of", sandboxEvidenceReadings, "threads", ev.Threads, "cgroup", ev.Cgroup)
+	}
+}
+
 // sandboxGuestMissed counts a reading the awake guest did not answer. A
 // guest whose kernel panicked or halted can leave its VM process running:
 // the session then stays ready, every call answers "unavailable", and it
@@ -415,6 +454,7 @@ func (s *Server) sandboxGuestMissed(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 	kill := s.sandboxDeadGuestKill && ok
 	s.log.Warn("sandbox: the guest stopped answering", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
 		"misses", misses, "since", since, "ends_vm", kill, "err", cause)
+	s.logSilentGuestEvidence(vmm, wake, act)
 	if kill && !killer.KillSandboxVM(wake.Instance) {
 		s.log.Warn("sandbox: the dead guest's VM process was not ended", "instance", wake.Instance, "sandbox_id", wake.SandboxID)
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|judge] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
+	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|escalate|judge] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
 )
 
 type agentRunStartOptions struct {
@@ -77,7 +77,7 @@ func parseAgentRunStart(args []string) (agentRunStartOptions, bool) {
 	fs.IntVar(&o.count, "fanout", 0, "try the task N times and keep the best result; 1 turns off the agent's own fan-out")
 	fs.StringVar(&o.variants, "variants", "", "comma-separated harness presets the tries take turns on")
 	fs.StringVar(&o.test, "test", "", "shell command that must pass on a try's files")
-	fs.StringVar(&o.pick, "pick", "", "how to pick among tries that passed: cheapest, first or judge")
+	fs.StringVar(&o.pick, "pick", "", "how to pick among tries that passed: cheapest, first or judge; escalate makes one try at a time until one passes")
 	fs.StringVar(&o.instructions, "judge-instructions", "", "what the judge should look for (with --pick judge)")
 	fs.StringVar(&o.budget, "fanout-budget", "", "model spend cap in US dollars for all tries together")
 	fs.BoolVar(&o.noWait, "no-wait", false, "return once the run is queued")
@@ -135,6 +135,9 @@ func (o agentRunStartOptions) fanout() (*api.AgentFanout, error) {
 func printAgentRunFanout(w io.Writer, f *api.AgentRunFanout) {
 	if f == nil {
 		return
+	}
+	if f.Pick == api.AgentFanoutPickEscalate {
+		_, _ = fmt.Fprintf(w, "  %d of up to %d tries started\n", len(f.Candidates), f.Count)
 	}
 	for i, c := range f.Candidates {
 		mark, preset := " ", ""
