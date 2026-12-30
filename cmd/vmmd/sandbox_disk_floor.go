@@ -26,7 +26,7 @@ type sandboxVolumeBudgetSetter interface {
 // startSandboxDiskWatcher keeps sandbox_node_min_free_disk_gb applied to
 // vmmd's sandbox drive1 staging (ADR-20261027090013 amendment "workspace
 // disk"), and sandbox_volume_node_budget_gb to the sessions' volumes
-// (ADR-20261230090000). Until it reads them, their defaults hold.
+// (ADR-20261230101742). Until it reads them, their defaults hold.
 func startSandboxDiskWatcher(ctx context.Context, store state.Store, pool *pgxpool.Pool, floor sandboxDiskFloorSetter, budget sandboxVolumeBudgetSetter, log *slog.Logger) {
 	watcher := runtimeconfig.New(store, pool, []string{runtimeconfig.KeySandboxNodeMinFreeDiskGB, runtimeconfig.KeySandboxVolumeNodeBudgetGB},
 		func(_ context.Context, key string, value json.RawMessage, _ int64) error {

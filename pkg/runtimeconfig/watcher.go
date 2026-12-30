@@ -114,7 +114,7 @@ const (
 	// The default and bounds are api.SandboxNodeMinFreeDiskGB*.
 	KeySandboxNodeMinFreeDiskGB = "sandbox_node_min_free_disk_gb"
 	// KeySandboxVolumeNodeBudgetGB is the volume disk, in GB, a compute node
-	// promises to live sandbox sessions (ADR-20261230090000); 0 lifts it.
+	// promises to live sandbox sessions (ADR-20261230101742); 0 lifts it.
 	// The default and bounds are api.SandboxVolumeNodeBudgetGB*.
 	KeySandboxVolumeNodeBudgetGB = "sandbox_volume_node_budget_gb"
 	// KeyObjectInventoryQuiet is object_inventory_quiet: off, shadow or on

@@ -3,7 +3,7 @@
 ## Meaning
 
 A compute node has refused sandbox sessions for volume disk for 30 minutes
-(`vmmd_sandbox_volume_refusals_total`, ADR-20261230090000). The sessions wait
+(`vmmd_sandbox_volume_refusals_total`, ADR-20261230101742). The sessions wait
 in the queue and are tried again; a writer of a volume's files is sent
 elsewhere. One waiting session counts once per try.
 

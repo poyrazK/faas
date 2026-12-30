@@ -2674,7 +2674,7 @@ WITH RECURSIVE picked AS (
   SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
-SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
+SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.node_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
@@ -9828,6 +9828,16 @@ SELECT w.node_id::text AS node_id FROM (
    GROUP BY s.node_id) w
  ORDER BY w.last DESC
  LIMIT sqlc.arg(max_nodes)::integer;
+
+-- name: SandboxToolCaptureShape :one
+-- The shape a tool version's calls start with, when a capture is a live
+-- version's ready checkpoint; no row for any other capture
+-- (ADR-20261218142233 §8).
+SELECT k.ram_mb, coalesce(k.vcpu, 0)::integer AS vcpu, k.preset, coalesce(k.image_ref, '')::text AS image_ref
+  FROM sandbox_checkpoints k JOIN sandbox_tool_versions v ON v.id = k.tool_version_id
+ WHERE k.capture_id = sqlc.arg(capture_id)::text::uuid AND k.deleted_at IS NULL
+   AND v.deleted_at IS NULL AND v.state <> 'failed' AND v.progress->>'ready_checkpoint_id' = k.id::text
+ LIMIT 1;
 
 -- name: SandboxCheckpointIsTool :one
 SELECT (tool_version_id IS NOT NULL)::boolean FROM sandbox_checkpoints WHERE id = sqlc.arg(checkpoint_id)::text::uuid;

@@ -11,7 +11,7 @@ import (
 )
 
 // ErrSandboxVolumeDiskFull refuses a session whose volumes the node has no
-// disk to promise (ADR-20261230090000); vmmd answers it as a capacity refusal,
+// disk to promise (ADR-20261230101742); vmmd answers it as a capacity refusal,
 // so the session waits and is tried again.
 var ErrSandboxVolumeDiskFull = errors.New("fcvm: the node has no disk left for the session's volumes")
 

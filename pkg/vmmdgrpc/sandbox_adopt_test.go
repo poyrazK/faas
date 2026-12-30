@@ -301,7 +301,7 @@ func TestSuccessorDestroysSandboxWithALoadingNamedVolume(t *testing.T) {
 	}
 }
 
-// adr: 20261230090000 — an adopted VM's volumes count against the node's
+// adr: 20261230101742 — an adopted VM's volumes count against the node's
 // budget until the VM is gone.
 func TestAdoptedSandboxHoldsItsVolumeDisk(t *testing.T) {
 	vmm := newAdoptingVMM()

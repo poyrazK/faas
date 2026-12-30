@@ -167,8 +167,11 @@ A transfer writes or deletes only files the fork changed. A small text file edit
 in both sessions is merged when the edits are on different lines. Any other
 file both changed stops the transfer, and nothing changes until you pick a
 side with `--on-conflict from` or `--on-conflict to`. Files that merge are still
-merged then, unless you add `--merge=false`. The files pass through
-your computer and are not kept on it.
+merged then, unless you add `--merge=false`.
+
+Gregale copies the files from one sandbox to the other directly. A transfer of
+more than 50,000 files or 256 MiB of changes, or one that takes too long, passes
+through your computer instead and is not kept on it.
 
 ## Options
 

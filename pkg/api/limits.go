@@ -14387,7 +14387,7 @@ var (
 	SandboxNodeMinFreeDiskGBMax     = 10_000
 	// SandboxVolumeNodeBudgetGBDefault is the volume disk, in GB, one compute
 	// node promises to live sessions: each counts its workspace volume and
-	// named volumes at full size, whatever they hold yet (ADR-20261230090000).
+	// named volumes at full size, whatever they hold yet (ADR-20261230101742).
 	// The operator's sandbox_volume_node_budget_gb changes it without a
 	// restart, 0 lifts it, and any other value leaves room for the largest
 	// session a plan allows (LargestSandboxVolumeSessionGB).
@@ -14575,11 +14575,19 @@ var (
 	// node caches likely still hold the capture (ADR-20261218142233 §8).
 	SandboxCheckpointWarmNodesMax  = 3
 	SandboxCheckpointWarmWindowSec = 3600
+	// A new sandbox tool version's ready checkpoint is copied to at most
+	// SandboxCaptureCopyNodesMax other agent nodes once the shared store
+	// holds it, so a first burst of calls finds it on each. A node takes
+	// SandboxCaptureCopiesMax copies at a time, and one gets
+	// SandboxCaptureCopySec (ADR-20261218142233 §8).
+	SandboxCaptureCopyNodesMax = 3
+	SandboxCaptureCopiesMax    = 2
+	SandboxCaptureCopySec      = 300
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). SandboxNamedVolumeMaxGB bounds a named
 	// volume's size. All three are sized to the compute nodes' disk
-	// (ADR-20261230090000). Versions younger than
+	// (ADR-20261230101742). Versions younger than
 	// SandboxVolumeVersionKeepHours are kept beside the newest one and those
 	// a session or checkpoint names.
 	SandboxNamedVolumesMax        = [4]int{0, 2, 3, 5}

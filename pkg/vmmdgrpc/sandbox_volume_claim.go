@@ -6,7 +6,7 @@ import (
 )
 
 // claimVolumes has the node promise a session its workspace volume of gb and
-// its named volumes at full size (ADR-20261230090000). release gives them
+// its named volumes at full size (ADR-20261230101742). release gives them
 // back.
 func (s *Server) claimVolumes(accountID, sandboxID string, gb int, named []*vmmdpb.RunSandboxNamedVolume) (release func(), err error) {
 	if s.sandboxVolumes == nil {

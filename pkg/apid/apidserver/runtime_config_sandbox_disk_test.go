@@ -39,7 +39,7 @@ func TestRuntimeConfigSandboxNodeDiskFloor(t *testing.T) {
 	}
 }
 
-// adr: 20261230090000
+// adr: 20261230101742
 func TestRuntimeConfigSandboxVolumeNodeBudget(t *testing.T) {
 	m := apidserver.NewRuntimeConfigManager(func(string) string { return "" })
 	key := runtimeconfig.KeySandboxVolumeNodeBudgetGB

@@ -167,7 +167,7 @@ Required before any account other than the owner's gets the flags.
 ## Volume disk on the nodes
 
 Each compute node promises live sessions at most `sandbox_volume_node_budget_gb`
-of volume disk (default 80, ADR-20261230090000), counted at the volumes' full
+of volume disk (default 80, ADR-20261230101742), counted at the volumes' full
 size, and only what stays above `sandbox_node_min_free_disk_gb`. A session that
 does not fit waits and is tried again.
 

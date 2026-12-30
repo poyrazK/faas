@@ -532,7 +532,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// grace timer would otherwise destroy the new one.
 	s.dropDetachedSandbox(ctx, wake.Instance)
 	// The node promises the volumes' full size before any of them is restored
-	// (ADR-20261230090000), and takes it back once no VM has them open.
+	// (ADR-20261230101742), and takes it back once no VM has them open.
 	releaseClaims, err := s.claimVolumes(wake.AccountID, wake.SandboxID, volumeGB, namedVolumes)
 	if err != nil {
 		opErr = err

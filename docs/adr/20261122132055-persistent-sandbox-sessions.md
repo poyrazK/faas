@@ -95,7 +95,7 @@ Proposed values; the owner confirms them with the prices (§8).
 | `SandboxCaptureUploadSec` (a node uploads a capture this long, then leaves its copy to eviction) | 86,400 |
 | `SandboxResumeRetrySec` (a resume refused for want of its capture's node is claimed again after) | 30 |
 | `SandboxForkMax` (per request) | 0 / 1 / 10 / 100 |
-| `SandboxVolumeMaxGB` | — / 5 / 10 / 20 (ADR-20261230090000; — / 10 / 50 / 200 before) |
+| `SandboxVolumeMaxGB` | — / 5 / 10 / 20 (ADR-20261230101742; — / 10 / 50 / 200 before) |
 | `SandboxVolumeBackupSec` | 600 |
 | `SandboxPersistentRAMMBMax` | — / 2,048 / 8,192 / 16,384 (32,768 by contract) |
 | `SandboxPersistentVCPUMax` | — / 2 / 4 / 8 (16 by contract) |
