@@ -50,7 +50,7 @@ func (g *CapabilityGateway) admitCodeTool(cr capabilityRun) mcp.ToolHandler {
 			Input json.RawMessage `json:"input"`
 		}
 		if json.Unmarshal(req.Params.Arguments, &in) != nil {
-			return errorResult(api.AgentAdmitTool + " takes tool and input"), nil
+			return errorResult(api.AgentAdmitTool + " takes tool and input"), nil //nolint:nilerr // the refusal is the tool's answer.
 		}
 		tool, known := cr.caps.Policy.CodeTool(in.Tool)
 		if !known || !cr.caps.Policy.Lists(tool.Name) {
@@ -144,7 +144,7 @@ func (g *CapabilityGateway) reportCodeTool(cr capabilityRun) mcp.ToolHandler {
 		_, known := cr.caps.Policy.CodeTool(in.Tool)
 		callID, idErr := uuid.Parse(in.CallID)
 		if err != nil || !known || idErr != nil || (in.Status != toolCallOK && in.Status != toolCallError) {
-			return errorResult(api.AgentReportTool + " takes the tool and call_id of an admitted call, and status ok or error"), nil
+			return errorResult(api.AgentReportTool + " takes the tool and call_id of an admitted call, and status ok or error"), nil //nolint:nilerr // the refusal is the tool's answer.
 		}
 		g.noteToolFinished(ctx, cr, in.Tool, callID.String(), in.Status, in.Result, max(in.DurationMS, 0))
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
