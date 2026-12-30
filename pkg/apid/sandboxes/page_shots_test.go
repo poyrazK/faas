@@ -29,7 +29,7 @@ func (f *pageShotStore) CreateSandboxAPIAction(ctx context.Context, accountID, s
 	f.kinds = append(f.kinds, kind)
 	exit := 0
 	res := agentstore.SandboxActionResult{Kind: kind, Args: args, State: agentstore.SandboxActionDone, ExitCode: &exit,
-		Output: []byte(`{"url":"https://shop.example/home","status":200}`)}
+		Output: []byte(`{"url":"https://shop.example.com/home","status":200}`)}
 	if strings.Contains(args.URL, "broken") {
 		exit = 1
 	}
@@ -59,12 +59,12 @@ func TestShootPages(t *testing.T) {
 	store := &pageShotStore{fakeStore: f.store, files: files}
 	f.h.Store, f.h.Files = store, files
 	ctx := context.Background()
-	if _, p := f.h.ShootPages(ctx, pro(), 1280, []string{"https://shop.example/"}); p == nil || p.Status != http.StatusServiceUnavailable || f.h.PageShotsReady() {
+	if _, p := f.h.ShootPages(ctx, pro(), 1280, []string{"https://shop.example.com/"}); p == nil || p.Status != http.StatusServiceUnavailable || f.h.PageShotsReady() {
 		t.Fatalf("without browsers = %+v", p)
 	}
 	f.h.Browser, f.h.WebNetwork, f.h.BrowserActions = true, true, true
-	shots, p := f.h.ShootPages(ctx, pro(), 390, []string{"https://shop.example/", "https://shop.example/broken"})
-	if p != nil || len(shots) != 2 || shots[0].Status != 200 || shots[0].URL != "https://shop.example/home" || string(shots[0].Picture) != "jpeg 2" ||
+	shots, p := f.h.ShootPages(ctx, pro(), 390, []string{"https://shop.example.com/", "https://shop.example.com/broken"})
+	if p != nil || len(shots) != 2 || shots[0].Status != 200 || shots[0].URL != "https://shop.example.com/home" || string(shots[0].Picture) != "jpeg 2" ||
 		shots[1].Problem == "" || shots[1].Picture != nil {
 		t.Fatalf("shots = %+v, %+v", shots, p)
 	}
@@ -80,7 +80,7 @@ func TestShootPages(t *testing.T) {
 	}
 	// The account's spend cap applies, as it pays for the browser.
 	f.h.BudgetExhausted = func(context.Context, state.Account) *api.Problem { return api.ErrValidation("over budget") }
-	if _, p := f.h.ShootPages(ctx, pro(), 1280, []string{"https://shop.example/"}); p == nil || p.Detail != "over budget" || len(f.store.sessions) != 1 {
+	if _, p := f.h.ShootPages(ctx, pro(), 1280, []string{"https://shop.example.com/"}); p == nil || p.Detail != "over budget" || len(f.store.sessions) != 1 {
 		t.Fatalf("over budget = %+v, %d sessions", p, len(f.store.sessions))
 	}
 }

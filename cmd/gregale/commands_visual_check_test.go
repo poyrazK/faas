@@ -51,7 +51,7 @@ func TestReleaseVisual(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("FAAS_API", server.URL)
-	t.Setenv("FAAS_TOKEN", "t")
+	t.Setenv("FAAS_TOKEN", "token-for-tests")
 	dir := filepath.Join(t.TempDir(), "pictures")
 	settings, visual := []string{"release", "visual-check", "--app", "shop"}, []string{"release", "visual", visualDeployment}
 	for _, tc := range []struct {

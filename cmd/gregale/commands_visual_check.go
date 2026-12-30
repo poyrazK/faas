@@ -33,7 +33,7 @@ func cmdDeploymentVisualCheck(args []string) int {
 	}
 	change := *width != 0 || *allow != "" || *hold
 	if fs.NArg() != 0 || *off && (change || *pages != "") || change && *pages == "" {
-		PrintUsage(os.Stderr, visualCheckUsage, "deployment")
+		PrintUsage(osStderr, visualCheckUsage, "deployment")
 		return 1
 	}
 	slug, ok := approvalsApp(*app, visualCheckUsage)
@@ -107,7 +107,7 @@ func cmdDeploymentVisual(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || *comment != "" && !*accept {
-		PrintUsage(os.Stderr, "usage: gregale release visual <id|vN> [--app <slug>] [--save <folder>] [--accept [--comment <text>]]", "deployment")
+		PrintUsage(osStderr, "usage: gregale release visual <id|vN> [--app <slug>] [--save <folder>] [--accept [--comment <text>]]", "deployment")
 		return 1
 	}
 	client, err := authedClient()
@@ -159,7 +159,7 @@ func saveVisualPictures(ctx context.Context, client *api.Client, check api.Visua
 			saved++
 		}
 	}
-	_, _ = fmt.Fprintf(os.Stderr, "Saved %d pictures in %s\n", saved, dir)
+	_, _ = fmt.Fprintf(osStderr, "Saved %d pictures in %s\n", saved, dir)
 	return nil
 }
 

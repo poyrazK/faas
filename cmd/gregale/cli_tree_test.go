@@ -114,6 +114,11 @@ var cliTreeReadNouns = []string{
 	"participants", "feed",
 	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
 	"questions",
+	// `release notes` lists what a release brought (ADR-20261225190000).
+	"notes",
+	// `release visual` and `release visual-check` show what looks different and
+	// what is compared (ADR-20261229210000).
+	"visual", "visual-check",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -128,6 +133,7 @@ var cliTreeCompoundWords = []string{
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
+	"visual-check",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's

@@ -88,13 +88,22 @@ type pageOutput struct {
 	Withheld bool   `json:"screenshot_withheld"`
 }
 
+// readPageOutput is what an action that finished says about its page.
+func readPageOutput(done agentstore.SandboxActionResult) (pageOutput, bool) {
+	var page pageOutput
+	if done.ExitCode == nil || *done.ExitCode != 0 {
+		return page, false
+	}
+	return page, json.Unmarshal(done.Output, &page) == nil
+}
+
 func (h *Handler) shootPage(ctx context.Context, store ActionStore, acct state.Account, id, url string) (PageShot, *api.Problem) {
 	opened, p := h.runPageAction(ctx, store, acct, id, "navigate", agentstore.SandboxActionArgs{URL: url})
 	if p != nil {
 		return PageShot{}, p
 	}
-	var page pageOutput
-	if opened.ExitCode == nil || *opened.ExitCode != 0 || json.Unmarshal(opened.Output, &page) != nil {
+	page, ok := readPageOutput(opened)
+	if !ok {
 		return PageShot{Problem: "the page did not open"}, nil
 	}
 	shot := PageShot{Status: page.Status}
@@ -103,8 +112,7 @@ func (h *Handler) shootPage(ctx context.Context, store ActionStore, acct state.A
 	if p != nil {
 		return PageShot{}, p
 	}
-	page = pageOutput{}
-	if drawn.ExitCode == nil || *drawn.ExitCode != 0 || json.Unmarshal(drawn.Output, &page) != nil {
+	if page, ok = readPageOutput(drawn); !ok {
 		shot.Problem = "the page did not finish loading"
 		return shot, nil
 	}
