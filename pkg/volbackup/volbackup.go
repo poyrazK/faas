@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -183,7 +184,7 @@ func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID,
 				return nil
 			}
 			packed := enc.EncodeAll(chunk, nil)
-			if err := store.Put(gctx, key, bytes.NewReader(packed)); err != nil {
+			if err := putChunk(gctx, store, key, packed); err != nil {
 				return fmt.Errorf("volbackup: put chunk %d: %w", i, err)
 			}
 			mu.Lock()
@@ -204,13 +205,39 @@ func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID,
 		return Manifest{}, st, err
 	}
 	if err := store.Put(ctx, ManifestKey(accountID, sandboxID, id), bytes.NewReader(raw)); err != nil {
-		return Manifest{}, st, fmt.Errorf("volbackup: put manifest: %w", err)
+		// A try before this one may have stored it, and a node whose store
+		// access is granted (ADR-20261117190000) replaces no manifest.
+		stored, readErr := ReadManifest(ctx, store, accountID, sandboxID, id)
+		if readErr != nil || stored.SizeBytes != m.SizeBytes || !slices.Equal(stored.Chunks, m.Chunks) {
+			return Manifest{}, st, fmt.Errorf("volbackup: put manifest: %w", err)
+		}
+		m = stored
 	}
 	st.BytesUploaded += int64(len(raw))
 	if err := confirmChunks(ctx, store, accountID, sandboxID, f, m, prev, missing, enc); err != nil {
 		return Manifest{}, st, err
 	}
 	return m, st, nil
+}
+
+// putChunk stores a chunk under its content's hash. Another node may have
+// stored it since the caller looked, and a granted store refuses the second
+// writer of a key: the chunk is there all the same.
+func putChunk(ctx context.Context, store storage.StorageBackend, key string, packed []byte) error {
+	err := store.Put(ctx, key, bytes.NewReader(packed))
+	if err != nil {
+		exists, supported, probeErr := storage.Exists(ctx, store, key)
+		if !supported && probeErr == nil { // GCS has no cheap probe
+			if rc, getErr := store.Get(ctx, key); getErr == nil {
+				exists = true
+				_ = rc.Close()
+			}
+		}
+		if probeErr == nil && exists {
+			return nil
+		}
+	}
+	return err
 }
 
 // confirmChunks checks, now that m names them, that m's chunks are stored,
@@ -268,7 +295,7 @@ func confirmChunks(ctx context.Context, store storage.StorageBackend, accountID,
 			if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
 				return fmt.Errorf("volbackup: read chunk %d: %w", i, err)
 			}
-			if err := store.Put(gctx, key, bytes.NewReader(enc.EncodeAll(chunk, nil))); err != nil {
+			if err := putChunk(gctx, store, key, enc.EncodeAll(chunk, nil)); err != nil {
 				return fmt.Errorf("volbackup: put chunk %d again: %w", i, err)
 			}
 			return nil

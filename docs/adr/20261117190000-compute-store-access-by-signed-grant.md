@@ -1,6 +1,6 @@
 # ADR-20261117190000: Compute reaches the shared store only through per-object signed grants
 
-- Status: Accepted (slices 1–4 implemented, off by default; amendment 1, 2026-11-21)
+- Status: Accepted (slices 1–4 implemented, off by default; amendment 3, 2026-12-29)
 - Date: 2026-11-17
 - Amends: ADR-054 (compute nodes read and write the shared artifact store
   with bucket-wide credentials)
@@ -200,6 +200,34 @@ Build outputs stay create-only, and every grant is still recorded in
 under the build's app. A node preparing no image of the account gets
 nothing, so a compromised node still reads only SBOMs of tenants it was
 asked to serve.
+
+## Amendment 3 (2026-12-29): sandbox volumes
+
+Named volumes, attached disks and checkpoints store their data under keys the
+resolver did not know, so a granted node could neither attach nor back up a
+volume. Now:
+
+| key | subject | a node may |
+|---|---|---|
+| a volume's chunks and manifests | sandbox account | read and create, never replace |
+| uploaded files waiting for a node, the volume GC fence | sandbox account | read |
+| a named session's captures | sandbox account | as other captures |
+
+- **Never replaced.** Chunks are named by their content and manifests by their
+  version. A node that finds one there uses it, so a compromised node cannot
+  change a version that is stored.
+- **Placement.** The node runs a session of the account, also one that is
+  pausing, resuming or was paused less than 24 hours ago, because its backup may
+  still be on its way. Or it is one of the nodes schedd named for the account's
+  claimed uploads (`sandbox_volume_uploads.writer_node_ids`); a new claim clears
+  them.
+- Grants are audited as `sandbox_account` and count once per account against the
+  node's budget.
+
+**Still refused on a granted node:** browser profiles and recordings, workspace
+archives, and agent artifacts and contexts. A node pool that serves those keeps
+its store key. A volume's chunks are granted one key at a time; batching them
+is a follow-up if attach times show it.
 
 ## Slices
 
