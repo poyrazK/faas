@@ -18,6 +18,7 @@ func TestSandboxJobTrigger(t *testing.T) {
 		}
 	}
 	trigger := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release/1.x"}, PushBranches: []string{"main"}, MergeResult: true, SkipFailureEmail: true}
+	deploy := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{}, PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true}
 	put := func(owner, name string, tr api.SandboxJobTrigger) error {
 		return s.PutSandboxJobTrigger(ctx, owner, name, 42, tr, 2)
 	}
@@ -46,6 +47,13 @@ func TestSandboxJobTrigger(t *testing.T) {
 	}
 	_, err = s.SandboxJobTrigger(ctx, other, "ci")
 	wantErr("read from another account", err, agents.ErrNotFound)
+
+	if err := put(account, "ci", deploy); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SandboxJobTrigger(ctx, account, "ci"); err != nil || !reflect.DeepEqual(got, deploy) {
+		t.Fatalf("read %+v %v, want %+v", got, err, deploy)
+	}
 
 	// The cap counts new triggers, not replacements.
 	if err := put(account, "lint", api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7}); err != nil {
