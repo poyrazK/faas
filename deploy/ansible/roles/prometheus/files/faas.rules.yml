@@ -11772,6 +11772,22 @@ groups:
           description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
 
+      # ADR-20261224160000 amendment 1: the same for the templates of runs that
+      # name hosts, which plain runs cannot use. Without one those runs cold
+      # boot. Only configured networked shapes export the gauge.
+      - alert: FaasExecutionNetworkedTemplateNotReady
+        expr: schedd_execution_networked_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready networked code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready networked {{ $labels.runtime }} template on this node for 30 minutes, so runs that name hosts cold boot. Check schedd's journal for execution template publication failed with networked=true."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutionnetworkedtemplatenotready"
+
       # ADR-171 amendments 5 and 6: a ready template that no run restores
       # from. A template serves a run only on an exact runtime, memory and
       # ephemeral disk match, so a template captured for a shape nobody

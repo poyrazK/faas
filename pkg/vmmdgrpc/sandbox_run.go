@@ -90,6 +90,9 @@ type sandboxActivity struct {
 	// node is above the watermark.
 	compressPassesLeft atomic.Int32
 	brokerLive         atomic.Bool
+	// askedToLeave is set once a stopping vmmd asked the owner to move the
+	// session; it is not handed off then.
+	askedToLeave atomic.Bool
 
 	mu       sync.Mutex
 	inFlight int

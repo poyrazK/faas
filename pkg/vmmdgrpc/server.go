@@ -284,6 +284,8 @@ type Server struct {
 	// hostCPU is the host CPU busy window Stats reports (ADR 20261030100950).
 	// The zero value is ready to use.
 	hostCPU hostCPUSampler
+	// executions counts the code runs a stopping vmmd waits for.
+	executions executionDrain
 	// sandboxRuns tracks the calls of each sandbox session VM RunSandbox
 	// keeps (ADR-20261027090013 §5), keyed by instance. The zero value is
 	// ready to use.
@@ -1063,6 +1065,8 @@ func (s *Server) ReleaseJobStart(ctx context.Context, req *vmmdpb.ReleaseJobStar
 // disposable VM. Manager owns the final teardown, including netns, cgroup,
 // lease, and live-map cleanup, before this handler returns.
 func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecutionRequest) (*vmmdpb.ExecuteExecutionResponse, error) {
+	defer s.executions.begin()()
+	s.executions.settled(req.GetInstance())
 	const op = "ExecuteExecution"
 	start := time.Now()
 	executionVMM, ok := s.vmm.(ExecutionVMMAPI)
@@ -1099,6 +1103,11 @@ func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecut
 // payload-free; source and input are delivered only by ExecuteExecution after
 // this handler returns successfully.
 func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecutionRequest) (*vmmdpb.RestoreExecutionResponse, error) {
+	restored, refused := s.executions.admit(ctx)
+	if refused != nil {
+		return nil, refused
+	}
+	defer restored()
 	const op = "RestoreExecution"
 	start := time.Now()
 	executionVMM, ok := s.vmm.(ExecutionRestoreVMMAPI)
@@ -1126,6 +1135,7 @@ func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecut
 			"Execution restore failed", "vmmd returned an empty instance")
 		return nil, grpcerr.ToStatus(err)
 	}
+	s.executions.ready(inst.Lease.Instance)
 	return &vmmdpb.RestoreExecutionResponse{
 		Instance:        inst.Lease.Instance,
 		LeaseUid:        int32(inst.Lease.UID),
@@ -1630,6 +1640,7 @@ func (s *Server) Destroy(ctx context.Context, req *vmmdpb.DestroyRequest) (*vmmd
 		s.ops.Observe(op, time.Since(start), err)
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
+	s.executions.settled(req.GetInstance())
 	s.forgetForwarding(ctx, req.GetInstance())
 	s.ForgetCPU(req.GetInstance())
 	s.ForgetNet(req.GetInstance())

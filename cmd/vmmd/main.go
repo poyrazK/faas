@@ -2826,24 +2826,17 @@ heartbeat:
 	// are evacuated: their owners pause persistent ones (kept on this node)
 	// and end the others while vmmd still serves their streams. With
 	// adopt_sandbox_sessions, adoptable ones are handed off first (below).
-	// The planned-restart notice goes out before the wait, so wakes during
-	// it are retried, and again after it, since the wait can outlast the
-	// notice.
+	// Code runs end first: no successor adopts them, and a guest's lookups
+	// need this vmmd (ADR-171 amendment 16). The planned-restart notice goes
+	// out before all of it and is kept up until the stop, so wakes meanwhile
+	// are retried.
+	var announce func()
 	if cfg.AdoptRunningVMs && adoptionReport != nil {
-		// The caller ctx is already done; the notice is shutdown work.
-		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
-	}
-	// Adoptable sessions go to the successor; only the others are evacuated
-	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
-	//nolint:contextcheck // the caller ctx is already done; the handoff is shutdown work.
-	impl.HandOffSandboxes(context.WithoutCancel(ctx))
-	evacuateStarted := time.Now()
-	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
-	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
-	if cfg.AdoptRunningVMs && adoptionReport != nil && time.Since(evacuateStarted) > time.Second {
 		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
-		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
+		announce = func() { announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log) }
 	}
+	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
+	impl.SettleBeforeStop(context.WithoutCancel(ctx), announce, log)
 	// Streams the stop cuts from here on end their VMs, and VMs kept for a
 	// reattach are destroyed: the successor adopts only the sessions handed
 	// off above, which this must therefore follow (HandOffSandboxes takes
