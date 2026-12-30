@@ -315,8 +315,12 @@ func (j *sandboxToolJourney) mcpDelete(ctx context.Context, t *testing.T, sessio
 		}
 		return
 	}
-	if res := j.tg.run(t, time.Minute, "sandbox", "tool", "get", tool, "--json"); res.exit == 0 || res.problemCode() != "sandbox_tool_not_found" {
-		t.Errorf("get after a delete over MCP: exit %d, code %q; want sandbox_tool_not_found", res.exit, res.problemCode())
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_describe_sandbox_tool", Arguments: map[string]any{"name": tool}})
+	if err != nil {
+		t.Fatalf("gregale_describe_sandbox_tool: %v", err)
+	}
+	if raw, _ := json.Marshal(result.Content); !result.IsError || !strings.Contains(string(raw), "sandbox_tool_not_found") {
+		t.Errorf("describe after the delete answered %s, want sandbox_tool_not_found", j.tg.redact(tail(string(raw), 500)))
 	}
 }
 
