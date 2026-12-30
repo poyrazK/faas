@@ -35,7 +35,7 @@
       changed_when: false
       failed_when: false
 
-    - name: database release — find the enabled daemons
+    - name: database release — find the enabled daemons  # noqa: command-instead-of-module (read-only query / no module equivalent)
       ansible.builtin.command: "systemctl is-enabled faas-{{ item }}.service"
       loop: [dbbackupd, vmmd, pgproxyd]
       register: database_node_enabled

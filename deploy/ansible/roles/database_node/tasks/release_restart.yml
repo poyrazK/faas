@@ -15,7 +15,7 @@
   delay: "{{ database_node_ready_delay }}"
   until: database_node_daemon_ready.status == 200
 
-- name: "database_node — require {{ database_node_daemon.name }} to run from the release"
+- name: "database_node — require the release's binary for {{ database_node_daemon.name }}"
   ansible.builtin.shell:
     cmd: >-
       set -euo pipefail;
