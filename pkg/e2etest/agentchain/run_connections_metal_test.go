@@ -31,6 +31,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
 const (
@@ -147,6 +148,7 @@ func TestMetalAgentRunConnections(t *testing.T) {
 	billing := &billingServer{}
 	origin, caFile := startBillingServer(t, billing)
 	c := startWorkspaceChain(t, nil, "FAAS_OUTBOUND_AGENT_CONNECTIONS=1", "SSL_CERT_FILE="+caFile)
+	releaseFlag(t, context.Background(), c.pool, platformflags.CapabilityFlagKey("platform-tenants"))
 
 	var integration api.OutboundIntegrationOffer
 	c.client.do(http.MethodPost, "/v1/outbound/integrations", api.CreateOutboundIntegrationRequest{Name: "billing", Origin: origin,
