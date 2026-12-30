@@ -171,7 +171,7 @@ class BenchmarkTest(unittest.TestCase):
     def command(self, *args, fake=None):
         """main() with one fake service in place of gregale."""
         fake = fake or Fake("gregale")
-        adapter = mock.Mock(return_value=fake, package="pip", key="GREGALE_API_KEY")
+        adapter = mock.Mock(return_value=fake, package="pip", key="GREGALE_API_KEY", settings=())
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(providers.PROVIDERS, {"gregale": adapter}), mock.patch.dict(os.environ, {"GREGALE_API_KEY": "k"}), \
                 mock.patch.object(benchmark.metadata, "version", return_value="1.0"), \
@@ -205,6 +205,7 @@ class BenchmarkTest(unittest.TestCase):
     def test_missing_setup_is_named(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(providers.missing(providers.E2B), "set E2B_API_KEY")
+            self.assertEqual(providers.missing(providers.Vercel), "set VERCEL_TOKEN and VERCEL_TEAM_ID and VERCEL_PROJECT_ID")
 
 
 if __name__ == "__main__":

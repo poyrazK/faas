@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare how sandbox services start, resume and take a burst.
 
-  benchmark.py run --providers gregale,e2b,daytona --location "AWS us-east-1" --out result.json --yes
+  benchmark.py run --providers gregale,vercel --location "AWS us-east-1" --out result.json --yes
   benchmark.py report result.json
 
 Every time is wall-clock time in this process, from the SDK call until a

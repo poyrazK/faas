@@ -15,6 +15,7 @@ COMMAND_TIMEOUT_SEC = 60
 
 class Gregale:
     name, package, key = "gregale", "gregale-sandbox-e2b", "GREGALE_API_KEY"
+    settings = ()  # what else must be in the environment
 
     def __init__(self, memory_mb=None):
         from gregale_sandbox_e2b import Sandbox
@@ -64,6 +65,7 @@ class E2B(Gregale):
 
 class Daytona:
     name, package, key = "daytona", "daytona", "DAYTONA_API_KEY"
+    settings = ()
 
     def __init__(self, memory_mb=None):
         import daytona
@@ -94,13 +96,45 @@ class Daytona:
         return box.id
 
 
-PROVIDERS = {p.name: p for p in (Gregale, E2B, Daytona)}
+class Vercel:
+    """A pause here is stop(): it saves the files, not the running processes."""
+    name, package, key = "vercel", "vercel", "VERCEL_TOKEN"
+    settings = ("VERCEL_TEAM_ID", "VERCEL_PROJECT_ID")
+
+    def __init__(self, memory_mb=None):
+        from vercel.sandbox import SandboxResources, sync
+        self.sdk = sync
+        self.resources = SandboxResources(memory=memory_mb) if memory_mb else None
+
+    def create(self, persistent=False):
+        # Its sandboxes are persistent unless told otherwise, so both kinds are.
+        return self.sdk.create_sandbox(execution_time_limit=LIFETIME_SEC, resources=self.resources)
+
+    def run(self, box, command):
+        done = box.run_command("sh", ["-c", command], kill_after=COMMAND_TIMEOUT_SEC, capture_output=True)
+        return done.stdout.decode()
+
+    def pause(self, box):
+        return box.stop()
+
+    def resume(self, box):
+        return self.sdk.resume_sandbox(name=box.name)
+
+    def delete(self, box):
+        box.destroy(delete_orphan_snapshots=True)
+
+    def box_id(self, box):
+        return box.name
+
+
+PROVIDERS = {p.name: p for p in (Gregale, E2B, Daytona, Vercel)}
 
 
 def missing(provider):
     """What must be set up before provider can run, or None."""
-    if not os.environ.get(provider.key):
-        return f"set {provider.key}"
+    unset = [k for k in (provider.key, *provider.settings) if not os.environ.get(k)]
+    if unset:
+        return f"set {' and '.join(unset)}"
     try:
         metadata.version(provider.package)
     except metadata.PackageNotFoundError:
