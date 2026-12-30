@@ -471,7 +471,7 @@ func projectsCLICompletionPositions() []cliCompletionPosition {
 	for _, path := range []string{
 		"environments list", "environments create", "environments preflight",
 		"environments diff", "environments preview", "environments writer-evidence", "environments promote",
-		"environments status", "environments rollback", "environments abort", "environments recover",
+		"environments status", "environments resume", "environments rollback", "environments abort", "environments recover",
 	} {
 		project(path)
 	}
@@ -12028,8 +12028,12 @@ var cliCommands = []cliCommand{
 					{Name: "wait", Short: "wait for the promotion to reach a terminal status"},
 					{Name: "progress", Short: "print promotion transitions while waiting (human output only)"},
 					{Name: "timeout", Short: "maximum wait for promotion completion (seconds, or a duration such as 10m)", Value: "SECONDS|DURATION"},
+					{Name: "approval-timeout", Short: "with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h)", Value: "SECONDS|DURATION"},
 				}},
 				{Name: "status", Short: "Inspect a promotion"},
+				{Name: "resume", Short: "Finish a promotion that stopped part way", Positionals: []string{"<project>", "<promotion-id>"}, Notes: []string{"The releases and configuration it started with must be unchanged; otherwise roll it back and promote again."}, Examples: []string{"gregale environment resume shop PROMOTION_ID --to production"}, Flags: []cliFlag{
+					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
+				}},
 				{Name: "rollback", Short: "Roll back a promotion", Positionals: []string{"<project>", "<promotion-id>"}, Flags: []cliFlag{
 					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
 					{Name: "yes", Short: "confirm the rollback", Bool: true},
