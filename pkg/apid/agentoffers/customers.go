@@ -304,7 +304,9 @@ func runPage(r *http.Request) (int, *api.Problem) {
 func (s *Service) GetSelfRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if c, ok := s.customer(w, r, acct); ok {
 		if run, ok := c.run(r.Context()); ok {
-			c.write(http.StatusOK, customerRunJSON(run))
+			out := customerRunJSON(run)
+			c.addRating(r.Context(), &out)
+			c.write(http.StatusOK, out)
 		}
 	}
 }
