@@ -113,6 +113,9 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		if len(allow)+len(deny) > 0 {
 			return api.ErrValidation("network.allow and network.deny apply to network.mode web only")
 		}
+		if n != nil && n.Policy != "" {
+			return api.ErrValidation("network.policy applies to network.mode web only")
+		}
 		return h.validEnforcement(n, 0)
 	}
 	allow, prob := validRules("network.allow", allow, false, h.EgressIPv6)
@@ -126,6 +129,11 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	if prob != nil {
 		return prob
 	}
+	if n != nil {
+		if a.NetworkPolicy, prob = h.namedPolicy(ctx, acct, n.Policy); prob != nil {
+			return prob
+		}
+	}
 	if len(allow) > 0 && len(account.Allow) > 0 {
 		for _, r := range allow {
 			if !api.SandboxEgressRuleCovered(r, account.Allow) {
@@ -133,6 +141,9 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 					"can narrow but not widen", r))
 			}
 		}
+	}
+	if prob := withinPolicy(a.NetworkPolicy, allow, deny); prob != nil {
+		return prob
 	}
 	report := n != nil && n.Enforcement == api.SandboxEnforcementReport
 	if prob := h.validEnforcement(n, len(allow)+len(deny)); prob != nil {
@@ -146,6 +157,18 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		if prob := h.addressRules(acct, allow, deny, n.EgressProxy != ""); prob != nil {
 			return prob
 		}
+	}
+	a.OwnEgress = agentstore.SandboxOwnEgress{}
+	if a.NetworkPolicy != nil {
+		a.OwnEgress = agentstore.SandboxOwnEgress{Allow: allow, Deny: deny, Report: report}
+		e := effectiveEgress(account, *a.NetworkPolicy, a.OwnEgress, nil, false)
+		if prob := h.addressRules(acct, e.allow, e.deny, n.EgressProxy != ""); prob != nil {
+			return prob
+		}
+		a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = e.allow, e.deny, e.reportAllow, e.reportDeny
+		return nil
+	}
+	if report {
 		a.EgressReportAllow, a.EgressReportDeny = allow, deny
 		allow, deny = nil, nil
 	}
@@ -290,7 +313,7 @@ func (h *Handler) GetEgress(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, h.problem(acct, "sandbox.egress", err))
 		return
 	}
-	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode,
+	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode, Policy: sb.NetworkPolicy,
 		SandboxEgressPolicy: policyView(agentstore.SandboxEgressPolicy{Allow: sb.EgressAllow, Deny: sb.EgressDeny}),
 		Reported:            reportedView(sb.EgressReportAllow, sb.EgressReportDeny),
 		Domains:             []api.SandboxEgressDomain{}}

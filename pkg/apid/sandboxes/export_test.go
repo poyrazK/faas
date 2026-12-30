@@ -62,3 +62,15 @@ const (
 	ToolSecretNoTools = toolSecretNoTools
 	ToolSecretScript  = toolSecretScript
 )
+
+// SweepNetworkPolicies makes one pass of the network policy sweep.
+func (h *Handler) SweepNetworkPolicies(ctx context.Context) {
+	h.sweepNetworkPolicies(ctx, h.Store.(NetworkPolicyStore))
+}
+
+// EffectiveEgress computes a session's rules on a named policy.
+func EffectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.NetworkPolicy, own agentstore.SandboxOwnEgress,
+	creds []api.SandboxCredentialView, proxied bool) (allow, deny, reportAllow, reportDeny []string) {
+	e := effectiveEgress(account, p, own, creds, proxied)
+	return e.allow, e.deny, e.reportAllow, e.reportDeny
+}

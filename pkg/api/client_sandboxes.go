@@ -141,6 +141,32 @@ func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxLi
 	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
 }
 
+// SandboxNetworkPolicies lists the account's named network policies
+// (ADR-20261230143000).
+func (c *Client) SandboxNetworkPolicies(ctx context.Context) (SandboxNetworkPolicyList, error) {
+	var out SandboxNetworkPolicyList
+	return out, c.do(ctx, "GET", "/v1/sandbox-network-policies", nil, &out)
+}
+
+// SandboxNetworkPolicy reads the network policy called name.
+func (c *Client) SandboxNetworkPolicy(ctx context.Context, name string) (SandboxNetworkPolicy, error) {
+	var out SandboxNetworkPolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-network-policies/"+url.PathEscape(name), nil, &out)
+}
+
+// PutSandboxNetworkPolicy creates the network policy called name or replaces
+// its rules. Sessions already on it take the new rules within seconds.
+func (c *Client) PutSandboxNetworkPolicy(ctx context.Context, name string, p PutSandboxNetworkPolicyRequest) (SandboxNetworkPolicy, error) {
+	var out SandboxNetworkPolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-network-policies/"+url.PathEscape(name), p, &out)
+}
+
+// DeleteSandboxNetworkPolicy deletes a network policy; it is refused while a
+// session that has not ended uses it.
+func (c *Client) DeleteSandboxNetworkPolicy(ctx context.Context, name string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-network-policies/"+url.PathEscape(name), nil, nil)
+}
+
 // SandboxPreviewPolicy reads the account's default IP allowlist of sandbox
 // ports (ADR-20261224140700 §2).
 func (c *Client) SandboxPreviewPolicy(ctx context.Context) (SandboxPreviewPolicy, error) {

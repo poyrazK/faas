@@ -22,6 +22,9 @@ faas_sandbox_egress_address_rules: true
 # ADR-20261226104500: allow rules that open one UDP port of one address. On
 # only once every vmmd renders them.
 faas_sandbox_egress_udp_rules: false
+# ADR-20261230143000 §4: named network policies (apid only). On only after every
+# apid runs the release that carries them.
+faas_sandbox_network_policies: false
 # ADR-20261228185458: keep and serve each web-mode session's connections by minute
 # and its refusals (agentd and apid). On only after agentproxyd, vmmd, schedd
 # and agentd run the release that carries it.

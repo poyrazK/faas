@@ -112,6 +112,9 @@ func (h *Handler) forwardsAllowed(ctx context.Context, acct state.Account, urls 
 		if len(account.Allow) > 0 && !api.SandboxCredentialHostAllowed(host, account.Allow) {
 			return api.ErrValidation(fmt.Sprintf("forward host %q is outside the account's egress policy", host))
 		}
+		if named := policyCeiling(*account, a.NetworkPolicy).Allow; len(named) > 0 && !api.SandboxCredentialHostAllowed(host, named) {
+			return api.ErrValidation(fmt.Sprintf("forward host %q is outside the session's network policy %q", host, a.NetworkPolicy.Name))
+		}
 	}
 	return nil
 }

@@ -359,11 +359,16 @@ func (h *Handler) credentialHostsAllowed(ctx context.Context, acct state.Account
 		}
 	}
 	allow := slices.Clone(a.EgressAllow)
+	named := policyCeiling(account, a.NetworkPolicy).Allow
 	for _, host := range hosts {
 		rule := api.SandboxCredentialHostRule(host)
 		if len(account.Allow) > 0 && !api.SandboxCredentialHostAllowed(host, account.Allow) {
 			return api.ErrValidation(fmt.Sprintf("credential host %q is outside the account's egress policy, which a session "+
 				"can narrow but not widen", host))
+		}
+		if len(named) > 0 && !api.SandboxCredentialHostAllowed(host, named) {
+			return api.ErrValidation(fmt.Sprintf("credential host %q is outside the session's network policy %q, which a session "+
+				"can narrow but not widen", host, a.NetworkPolicy.Name))
 		}
 		if !api.SandboxEgressRuleCovered(rule, allow) {
 			allow = append(allow, rule)
