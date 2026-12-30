@@ -1274,7 +1274,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
-		manifest, manifestProblem := loadProjectSourceManifest(staged, sourceApp, acct.Plan, s.manifestAgents(acct))
+		manifest, manifestProblem := loadProjectSourceManifest(staged, sourceApp, acct.Plan, s.manifestAgents(acct, sourceApp.OrgID))
 		if manifestProblem != nil {
 			_ = os.Remove(staged)
 			res.Error = "operation or release declaration invalid"
@@ -1436,10 +1436,10 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		buildDependencies = append(buildDependencies, pins...)
 		settled, agentProblem := settleAgentsOnlyApp(ctx, s.store, app, manifest)
-		var agentVersions json.RawMessage
+		var agents agentPins
 		if agentProblem == nil {
 			app = settled
-			agentVersions, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
+			agents, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
 		}
 		if agentProblem != nil {
 			_ = os.Remove(staged)
@@ -1496,7 +1496,8 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			ReleaseCommandShell: releaseCommand.shell,
 			ServiceRollout:      !safe && app.Manifest.ExecutionMode == api.ExecutionModeService,
 			Workflows:           marshalWorkflowDefinitions(workflowDefinitions),
-			AgentVersions:       agentVersions,
+			AgentVersions:       agents.versions,
+			AgentTeams:          agents.teams,
 		}
 		// A project apply into production gets the same default canary and
 		// first-wake rollback as a single-app deploy (ADR-1446 amendment 1).

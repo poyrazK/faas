@@ -34,6 +34,8 @@ type fakeSandboxes struct {
 	indexes map[string]*wsync.ChunkIndex
 	// sent counts the chunks put; dropPuts fails that many puts.
 	sent, dropPuts int
+	// transfer answers files:transfer.
+	transfer func(http.ResponseWriter, api.SandboxTransferRequest)
 }
 
 func (f *fakeSandboxes) index(id string, chunked bool) *wsync.ChunkIndex {
@@ -152,6 +154,12 @@ func (f *fakeSandboxes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "files:chunks-missing", "files:chunks-put", "files:chunks-get":
 		f.chunkOp(w, r, id, op, dir, root)
+	case "files:transfer":
+		var req api.SandboxTransferRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			f.t.Error(err)
+		}
+		f.transfer(w, req)
 	case "files:sync":
 		f.syncs++
 		if f.beforeSync != nil {

@@ -29,6 +29,10 @@ type RegistrationRequest struct {
 	// (ADR-20261220090000 §5). A gateway from before it ignores the field
 	// and answers without it, so vmmd fails the boot closed.
 	Egress string `json:"egress,omitempty"`
+	// Edge is how the VM's calls to the platform's own edge leave a
+	// node-placed gateway (ADR-20261230090000). A gateway from before it
+	// ignores the field and sends them from its shared address.
+	Edge *EdgeRoute `json:"edge,omitempty"`
 }
 
 // registrationBodyMax is api.AgentEgressRegistrationMaxBytes.
@@ -109,9 +113,13 @@ func Handler(reg *Registry, traffic *Traffic) http.Handler {
 				return
 			}
 		}
+		var edge EdgeRoute
+		if body.Edge != nil {
+			edge = *body.Edge
+		}
 		var stored Registration
 		if err := settled(r.Context(), func() (err error) {
-			stored, err = reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress)
+			stored, err = reg.RegisterEdge(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress, edge)
 			return err
 		}); err != nil {
 			registrationError(w, err)
