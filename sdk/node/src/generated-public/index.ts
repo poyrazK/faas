@@ -1221,6 +1221,7 @@ export type { InvokeWork } from './models/InvokeWork.js';
 export type { Issue } from './models/Issue.js';
 export type { IssueActionRequest } from './models/IssueActionRequest.js';
 export type { IssueActivity } from './models/IssueActivity.js';
+export type { IssueAutomaticCapture } from './models/IssueAutomaticCapture.js';
 export type { IssueBreadcrumb } from './models/IssueBreadcrumb.js';
 export type { IssueCause } from './models/IssueCause.js';
 export type { IssueCompoundAlertPolicy } from './models/IssueCompoundAlertPolicy.js';

@@ -26,6 +26,11 @@ func listIssuePages(ctx context.Context, c *api.Client, app string, opts api.Iss
 		}
 		out.Items = append(out.Items, page.Items...)
 		out.NextCursor = page.NextCursor
+		if out.AutomaticCapture == nil {
+			out.AutomaticCapture = page.AutomaticCapture
+		} else if page.AutomaticCapture != nil {
+			out.AutomaticCapture.Suggested = out.AutomaticCapture.Suggested || page.AutomaticCapture.Suggested
+		}
 		if limit > 0 && len(out.Items) >= limit {
 			if len(out.Items) > limit {
 				// The page's cursor points past items cut here; resuming
