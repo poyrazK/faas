@@ -307,6 +307,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
 | `gregale agents offers plan-set` | `gregale agent offer plan set` |
 | `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers ratings` | `gregale agent offer rating list` |
 | `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
 | `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |

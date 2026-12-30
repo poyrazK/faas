@@ -32,7 +32,8 @@ keeps nothing for a trace without one.
 4. **A monthly quota, and no new billing** (owner decision): 50,000, 300,000 and
    1,000,000 steps. A step takes about 0.5 KB with its indexes, so a full Scale
    account holds about 1.5 GB at 90 days. Past the quota a new trace is refused
-   and one already begun is completed. A refusal is 403 and not 429, because
+   and one already begun is completed, with at most a tenth of the quota more:
+   otherwise begun traces could grow without a bound. A refusal is 403 and not 429, because
    exporters send a 429 again until it is taken. An export that is refused in part
    says so in OTLP's partial success.
 5. **Text only when the account asks** (owner decision). Prompts, answers, arguments,

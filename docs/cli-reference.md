@@ -26591,6 +26591,8 @@ gregale agent stats pr-triage --days 30
 
 SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.
 
+Runs that try their task several times also compare their presets. PASSED and SPEND PER PASS leave out tries that were stopped, cancelled or ended by Gregale. With --pick escalate a later preset only gets the tasks the ones before it failed.
+
 Tools come from the latest 100 runs. A harness tool ran inside the agent&#39;s own machine; only the Anthropic and Bedrock formats report its failures.
 
 ### agent score
