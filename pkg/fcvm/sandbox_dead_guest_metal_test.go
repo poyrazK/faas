@@ -52,17 +52,6 @@ const (
 // silentPanic panics a guest that does not reboot, so its Firecracker runs on.
 const silentPanic = "echo 0 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger; sleep 600"
 
-// starveGuest is a real-time loop that leaves a one-vCPU guest's kernel
-// threads and guest-init no CPU for 108 s, then exits. A disk reading is
-// due 30 to 35 s after the last one, so one started right after a reading is
-// taken for dead 90 to 105 s in, and ends within the last check.
-const starveGuest = `exec python3 -c '
-import os, time
-open("/proc/sys/kernel/sched_rt_runtime_us", "w").write("-1")
-os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(99))
-end = time.monotonic() + 108
-while time.monotonic() < end: pass'`
-
 // jsonLog keeps a server's log lines.
 type jsonLog struct {
 	mu  sync.Mutex
@@ -197,19 +186,16 @@ func (s *deadGuestSession) call(script string, timeout time.Duration) error {
 	}
 }
 
-// awaitReading waits for a disk reading newer than after and returns its time.
-func (s *deadGuestSession) awaitReading(t *testing.T, after time.Time) time.Time {
+// awaitLines waits until n logged msg lines about the session.
+func (s *deadGuestSession) awaitLines(t *testing.T, msg string, n int, within time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(3 * api.SandboxStatsDiskSec * time.Second)
-	for time.Now().Before(deadline) {
-		res, err := s.node.cli.SandboxStats(context.Background(), &vmmdpb.SandboxStatsRequest{Instance: s.instance, SandboxId: s.id})
-		if err == nil && res.GetDiskAt() != nil && res.GetDiskAt().AsTime().After(after) {
-			return res.GetDiskAt().AsTime()
+	deadline := time.Now().Add(within)
+	for len(s.node.log.lines(t, msg, s.instance)) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("not logged within %s: %q %d times", within, msg, n)
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("no disk reading of %s after %v", s.instance, after)
-	return time.Time{}
 }
 
 // vmProcesses returns the host processes whose command line names instance.
@@ -360,13 +346,7 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 			t.Parallel()
 			s := off.open(t, "dg-off", base, false)
 			go func() { _ = s.call(silentPanic, 10*time.Second) }()
-			deadline := time.Now().Add(deadGuestWithin)
-			for len(off.log.lines(t, guestIsDeadLine, s.instance)) == 0 {
-				if time.Now().After(deadline) {
-					t.Fatal("the dead guest was not noticed")
-				}
-				time.Sleep(time.Second)
-			}
+			s.awaitLines(t, guestIsDeadLine, 1, deadGuestWithin)
 			s.wantEvidence(t, false)
 			// Past another disk reading: still there, still logged once.
 			time.Sleep((api.SandboxStatsDiskSec + 10) * time.Second)
@@ -390,23 +370,16 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 			if err := s.call("true", 30*time.Second); err != nil {
 				t.Fatalf("a call before the load: %v", err)
 			}
-			// Start right after a reading that is not the call's own.
-			first := s.awaitReading(t, time.Time{})
-			s.awaitReading(t, first.Add(api.SandboxStatsDiskSec/2*time.Second))
-			if err := s.call(starveGuest, 5*time.Minute); err != nil {
-				t.Fatalf("the call that starved the guest: %v", err)
-			}
-			if n := len(on.log.lines(t, deadGuestLine, s.instance)); n != 1 {
-				t.Fatalf("the starved guest was taken for dead %d times, want 1: the last check was not tested", n)
-			}
-			deadline := time.Now().Add(api.SandboxGuestLastCheckSec * time.Second)
-			for len(on.log.lines(t, guestIsAliveLine, s.instance)) == 0 {
-				if time.Now().After(deadline) {
-					t.Fatal("the last check did not find the guest alive")
-				}
-				time.Sleep(time.Second)
-			}
+			// 1 ms of CPU a second for the VM, until vmmd took the guest for
+			// dead and logged its evidence: then the last check begins.
+			full := fcvm.SwapVMCgroupForTest(t, api.PlanPro, s.instance, "cpu.max", "1000 1000000")
+			s.awaitLines(t, deadGuestHostLine, 4, deadGuestWithin)
+			fcvm.SwapVMCgroupForTest(t, api.PlanPro, s.instance, "cpu.max", full)
+			s.awaitLines(t, guestIsAliveLine, 1, 2*api.SandboxGuestLastCheckSec*time.Second)
 			t.Logf("the last check: %v", on.log.lines(t, guestIsAliveLine, s.instance)[0])
+			if n := len(on.log.lines(t, guestIsDeadLine, s.instance)); n != 0 {
+				t.Fatal("a live guest was found dead")
+			}
 			if err := s.call("true", 30*time.Second); err != nil {
 				t.Fatalf("a call after the load: %v", err)
 			}
