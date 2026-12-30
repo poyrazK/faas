@@ -26181,6 +26181,9 @@ const (
 	CustomerOutreachLinkTTL         = 7 * 24 * time.Hour
 	CustomerOutreachStopsPerMinute  = 30 // page requests from one address
 	CustomerOutreachMaxKeyBytes     = 512
+	CustomerOutreachPageDefault     = 50  // messages in one page of the list
+	CustomerOutreachPageMax         = 200 // most a page may ask for
+	Customer360OutreachMessages     = 10  // newest shown in the overview
 	CustomerOutreachMaxTitleChars   = 150
 	CustomerOutreachMaxBodyBytes    = 3000
 	// The Auth app's notify limit for a body, stop link included, and what
