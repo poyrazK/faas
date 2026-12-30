@@ -180,7 +180,9 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		return OutcomeBrokerReplaced
 	}
 	defer untrack()
-	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain, reg.Edge.reaches(dst.Addr()))
+	// A customer's proxy connects by name, wherever the VM dialed.
+	ownEdge := reg.Upstream == nil && reg.Edge.reaches(dst.Addr())
+	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain, ownEdge)
 	if refused != "" {
 		return refused
 	}

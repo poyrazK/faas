@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"slices"
 	"syscall"
+	"time"
 )
 
 // EdgeSources holds the addresses calls to the local edge leave from, one per
@@ -23,6 +24,23 @@ var EdgeSources = netip.MustParsePrefix("10.79.248.0/22")
 // edgeAddrsMax bounds the edge addresses one registration names: a fleet's
 // entry addresses.
 const edgeAddrsMax = 256
+
+// edgeDialTimeout bounds the first dial from a VM's edge source. The edge is
+// one local hop away, so this leaves room for a repeated SYN and little more.
+const edgeDialTimeout = 2 * time.Second
+
+// EdgeAddrs are the addresses of addrs a registration may name: the public
+// IPv4 ones. The proxy never dials another, and one would refuse the whole
+// registration.
+func EdgeAddrs(addrs []netip.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range addrs {
+		if publicV4(a) && len(out) < edgeAddrsMax {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // EdgeRoute is how one VM's calls to the platform's own edge leave the
 // gateway. The zero value sends them out like any other call.
@@ -74,13 +92,19 @@ func (reg Registration) sourceFor(egress, dst netip.Addr) netip.Addr {
 }
 
 // dialDirect connects reg's VM to dst from local. When local is the VM's edge
-// source and the namespace does not hold it (vmmd restores the route within a
-// renewal), the call leaves from the VM's usual address, whose edge limits it
-// then shares with the node's other sandboxes.
+// source and a route is missing (vmmd restores them within a renewal), the
+// call leaves from the VM's usual address, whose edge limits it then shares
+// with the node's other sandboxes: at once when the namespace does not hold
+// the source, after edgeDialTimeout when the host does not route it back.
 func (p *Proxy) dialDirect(ctx context.Context, reg Registration, local netip.Addr, dst netip.AddrPort) (net.Conn, error) {
-	c, err := p.Dial(ctx, local, dst)
-	if errors.Is(err, syscall.EADDRNOTAVAIL) && local == reg.Edge.Source {
-		return p.Dial(ctx, p.addressFor(reg.Addr), dst)
+	if local != reg.Edge.Source {
+		return p.Dial(ctx, local, dst)
 	}
-	return c, err
+	edgeCtx, cancel := context.WithTimeout(ctx, edgeDialTimeout)
+	defer cancel()
+	c, err := p.Dial(edgeCtx, local, dst)
+	if err == nil || ctx.Err() != nil || (edgeCtx.Err() == nil && !errors.Is(err, syscall.EADDRNOTAVAIL)) {
+		return c, err
+	}
+	return p.Dial(ctx, p.addressFor(reg.Addr), dst)
 }
