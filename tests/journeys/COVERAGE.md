@@ -114,14 +114,16 @@ the runs with their own tokens; the runs are scripts, so no model is used:
 `usage_run_costs_its_memory` (exact amount), `failed_run_follows_its_offer`,
 `customers_are_isolated` (runs, events, outputs, cancel, start and the seller's
 charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
-spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
+spend), `statement_bills_the_runs`, `customer_disputes_a_charge`
+(ADR-20261230092924: the seller rejects it with a reply), `waived_run_leaves_the_bill`,
 `margin_counts_memory`, `page_opens_once`, `trial_run_is_free`,
 `schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
 with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
-plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
+plan's included run, and pays; skips while `application-auth` is hidden). Not covered: what a
+run costs whose outcome checks failed, a sign-up link
 that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost
 and its markup, a customer's own model key, an approval the customer decides, a

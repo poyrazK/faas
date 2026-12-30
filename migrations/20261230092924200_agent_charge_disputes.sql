@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS agent_run_charge_disputes (
     created_at  timestamptz NOT NULL DEFAULT now(),
     decided_at  timestamptz,
     CONSTRAINT agent_run_charge_disputes_decided_check CHECK ((state = 'open') = (decided_at IS NULL)),
-    CONSTRAINT agent_run_charge_disputes_reply_check CHECK (state <> 'rejected' OR reply <> '')
+    CONSTRAINT agent_run_charge_disputes_rejected_check CHECK (state <> 'rejected' OR reply <> '')
 );
 -- A seller's disputes in one state, newest first.
 CREATE INDEX IF NOT EXISTS agent_run_charge_disputes_account_idx ON agent_run_charge_disputes (account_id, state, created_at, run_id);

@@ -1806,7 +1806,6 @@ type AgentOfferRevision struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
-	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -1817,6 +1816,7 @@ type AgentOfferRevision struct {
 	Chat                       bool
 	ChatPricing                string
 	ChatMessagesMax            pgtype.Int4
+	ChargeFailedChecks         pgtype.Bool
 }
 
 type AgentPageSession struct {
