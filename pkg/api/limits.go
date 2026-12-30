@@ -13566,6 +13566,12 @@ const (
 	// AgentSignupsPerDay...: new customers a page takes in one UTC day.
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
+
+	// ADR-20261228160000: a public page shows an agent's ratings once
+	// AgentRatingPublicMinCustomers charged customers rated it in the last
+	// AgentRatingWindowDays.
+	AgentRatingPublicMinCustomers = 5
+	AgentRatingWindowDays         = 365
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers

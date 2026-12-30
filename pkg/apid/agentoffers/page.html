@@ -117,6 +117,17 @@
       <pre id="result"></pre>
       <ul id="files"></ul>
     </section>
+    <section id="rating-section" class="card" hidden>
+      <h2>Was this result good?</h2>
+      <p><button id="rate-yes" type="button" class="quiet" aria-pressed="false">Yes</button> <button id="rate-no" type="button" class="quiet" aria-pressed="false">No</button></p>
+      <form id="rating-form" hidden>
+        <label>Tell the seller why (optional)
+          <textarea id="rating-comment" maxlength="1000"></textarea>
+        </label>
+        <button class="quiet">Save comment</button>
+      </form>
+      <p id="rating-note" class="muted" role="status"></p>
+    </section>
     <section id="inputs-section" class="card" hidden>
       <h2>What you sent</h2>
       <pre id="inputs"></pre>
