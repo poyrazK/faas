@@ -739,8 +739,9 @@ token.
 **Secrets on named branches** (amendment 12) have their own switch,
 `faas_sandbox_job_trigger_secrets` (`FAAS_SANDBOX_JOB_TRIGGER_SECRETS` on apid). It
 needs `faas_sandbox_job_secrets`. Turn it on once every apid runs a release that
-has it. With it off, no trigger can allow secrets, and a run that needs them ends
-its Check as "The definition uses secrets".
+has it. With it off, no trigger can allow secrets, no definition with a workflow
+binding can be saved with them, and a run that needs them ends its Check as "The
+definition uses secrets".
 
 Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
 finish, and open Checks still get their result.
