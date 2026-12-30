@@ -1,4 +1,4 @@
--- filename: 20261230085322100_app_volumes.sql
+-- filename: 20261230105946100_app_volumes.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -201,8 +201,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261228053000: rollback and file uploads.
 		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
 		// ADR-20261228093500: volumes of apps, deployments and jobs.
-		"20261230085322100_app_volumes.sql", "20261230085322200_deployment_volumes.sql",
-		"20261230085322300_job_volumes.sql", "20261230085322400_job_run_volumes.sql",
+		"20261230105946100_app_volumes.sql", "20261230105946200_deployment_volumes.sql",
+		"20261230105946300_job_volumes.sql", "20261230105946400_job_run_volumes.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
