@@ -13,6 +13,7 @@ import {
   UnsupportedError,
   VolumeVersionBehindError,
 } from './errors.js';
+import { defaultFetch } from './http1.js';
 
 export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 
@@ -110,7 +111,7 @@ export class Api {
     if (!apiKey) throw new AuthenticationError('a Gregale API key is needed: pass apiKey or set GREGALE_API_KEY');
     this.#apiKey = apiKey;
     this.apiBase = (options.apiBase ?? process.env.GREGALE_API_BASE ?? DEFAULT_API_BASE).replace(/\/+$/, '');
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = options.fetch ?? defaultFetch();
   }
 
   async control<T>(method: string, path: string, args: RequestArgs = {}): Promise<T> {

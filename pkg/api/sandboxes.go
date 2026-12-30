@@ -308,6 +308,9 @@ const (
 	CodeSandboxPreviewHostnameTaken = "sandbox_preview_hostname_taken"
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
+	// CodeSandboxPreviewTimeout: the server behind the port accepted the
+	// request and sent no response headers within the preview's wait.
+	CodeSandboxPreviewTimeout = "sandbox_preview_timeout"
 	// CodeSandboxPreviewsOff: this installation has no preview domain.
 	CodeSandboxPreviewsOff = "sandbox_previews_off"
 
