@@ -31,8 +31,14 @@ func TestPg_Jobs_ClaimBatchForNodeLeavesManagedJobsToTheAppOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `insert into app_environment_workload_intents (account_id, app_id, environment_id, job_id) values ($1, $2, $3, $4)`,
-		managed.AccountID, app.ID, environment.ID, managed.ID); err != nil {
+	// A binding must match its Job: recurring, same image, command and schedule.
+	if _, err := pool.Exec(ctx, `update jobs set kind = 'recurring', cron_schedule = '0 3 * * *' where id = $1`, managed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into app_environment_workload_intents (account_id, app_id, environment_id, job_id, source, runtime, schedule, variables)
+		select account_id, $2, $3, id, jsonb_build_object('kind', 'image', 'image', image_ref), jsonb_build_object('entrypoint', to_jsonb(command)),
+			jsonb_build_object('cron', cron_schedule, 'timezone', cron_timezone), env_overrides from jobs where id = $1`,
+		managed.ID, app.ID, environment.ID); err != nil {
 		t.Fatal(err)
 	}
 	owner, peer := completionNode(t, s, state.NodeLifecycleActive), completionNode(t, s, state.NodeLifecycleActive)
