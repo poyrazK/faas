@@ -57,6 +57,68 @@ func TestPinnedForInjection(t *testing.T) {
 	}
 }
 
+// adr: 20261218233807 — an injected run's pinned files reached the model; only
+// the ones it had to read itself can be unread.
+func TestInjectedFilesAreNotUnread(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "base", map[string]string{
+		"instructions/style.md": "Short sentences.\n", "knowledge/go.md": "go\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "frontend", map[string]string{
+		"context.yaml": "requires: [base@live]\n", "instructions/ui.md": "Use Dialog.\n", "knowledge/nav.md": "drawer\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Resolve(ctx, acct, "frontend", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.Resolve(ctx, acct, "base", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "base", map[string]string{
+		"instructions/style.md": "Long sentences.\n", "knowledge/go.md": "go\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	newer, err := s.Resolve(ctx, acct, "base", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inject := func(r api.AgentContextResolution) agentcontexts.ReadEvent {
+		return agentcontexts.ReadEvent{Kind: api.AgentContextEventInject, Resolution: r, Package: r.Root.Name, Version: r.Root.Version}
+	}
+	read := agentcontexts.ReadEvent{Kind: api.AgentContextEventRead, Resolution: res, Package: "frontend", Version: 1, Path: "knowledge/nav.md"}
+	all := "base@1/instructions/style.md base@1/knowledge/go.md frontend@1/instructions/ui.md"
+	for _, tc := range []struct {
+		name   string
+		events []agentcontexts.ReadEvent
+		want   string
+	}{
+		{"injected", []agentcontexts.ReadEvent{inject(res), inject(res)}, "base@1/knowledge/go.md frontend@1/knowledge/nav.md"},
+		{"injected-and-read", []agentcontexts.ReadEvent{inject(res), read}, "base@1/knowledge/go.md"},
+		{"read-only", []agentcontexts.ReadEvent{read}, all},
+		{"dependency-injected", []agentcontexts.ReadEvent{read, inject(other)}, "base@1/knowledge/go.md frontend@1/instructions/ui.md"},
+		{"newer-dependency-injected", []agentcontexts.ReadEvent{read, inject(newer)}, all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, ev := range tc.events {
+				if err := s.RecordRead(ctx, acct, tc.name, ev); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d, err := s.RunDetail(ctx, acct, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(d.Unread, " "); got != tc.want {
+				t.Fatalf("unread = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestContextBindings(t *testing.T) {
 	s, pool := open(t)
 	ctx := context.Background()

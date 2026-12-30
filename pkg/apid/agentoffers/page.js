@@ -816,12 +816,13 @@
     fail("");
     $("events").replaceChildren();
     $("approvals").replaceChildren();
-    for (const part of ["result-section", "approvals-section", "inputs-section", "cancel"]) $(part).hidden = true;
+    for (const part of ["result-section", "approvals-section", "inputs-section", "rating-section", "cancel"]) $(part).hidden = true;
     let after = 0;
     let waiting = "";
     let drawn = false;
     let busy = false;
     let again = false;
+    let rated = false; // the rating is drawn once, so a reload keeps what is being typed
 
     // One load at a time: two at once would draw the same events twice and
     // each leave a timer. A call during a load makes it load once more.
@@ -884,6 +885,36 @@
       if (run.inputs) $("inputs").textContent = text(run.inputs);
       $("sent-files").replaceChildren(...(run.files || []).map((f) => el("li", { textContent: f.name + " (" + f.size.toLocaleString() + " bytes)" })));
       $("inputs-section").hidden = !run.inputs;
+      if (run.can_rate && !rated) drawRating(run.rating);
+    }
+
+    function drawRating(rating) {
+      rated = true;
+      const mark = () => {
+        $("rate-yes").setAttribute("aria-pressed", String(Boolean(rating) && rating.positive));
+        $("rate-no").setAttribute("aria-pressed", String(Boolean(rating) && !rating.positive));
+        $("rating-form").hidden = !rating || !may("run");
+      };
+      const save = async (positive, note) => {
+        for (const id of ["rate-yes", "rate-no"]) $(id).disabled = true;
+        const res = await self("PUT", runPath(id) + "/rating", { positive: positive, comment: $("rating-comment").value.trim() });
+        for (const id of ["rate-yes", "rate-no"]) $(id).disabled = !may("run");
+        if (view !== shown) return;
+        if (res.ok) rating = res.data;
+        mark();
+        $("rating-note").textContent = res.ok ? note : res.error;
+      };
+      $("rating-comment").value = rating ? rating.comment || "" : "";
+      $("rating-note").textContent = "The seller sees your rating and comment.";
+      $("rate-yes").disabled = $("rate-no").disabled = !may("run");
+      $("rate-yes").onclick = () => save(true, "Thank you. The seller sees your rating.");
+      $("rate-no").onclick = () => save(false, "Thank you. Tell the seller what was wrong, if you like.");
+      $("rating-form").onsubmit = (event) => {
+        event.preventDefault();
+        save(rating.positive, "Your comment is saved.");
+      };
+      mark();
+      $("rating-section").hidden = !rating && !may("run");
     }
 
     async function drawApprovals() {
@@ -1178,6 +1209,7 @@
     if (agent.model_key === "customer") lines.push("Runs on your own model key");
     if ((agent.connections || []).length) lines.push("Works on your " + agent.connections.map((id) => names[id] || id).join(" and ") + " account");
     if (agent.files !== "none") lines.push(agent.files === "required" ? "Needs files from you" : "Takes files");
+    if (agent.rating) lines.unshift(agent.rating.positive_percent + "% of " + agent.rating.customers + " charged customers were happy");
     const card = el("section", { className: "card" }, el("h3", {}, el("a", { href: "#agent=" + encodeURIComponent(agent.agent), textContent: agent.title })),
       agent.description ? el("p", { className: "text", textContent: agent.description }) : null, el("p", { className: "muted", textContent: lines.join(" · ") }));
     card.dataset.agent = agent.agent;
