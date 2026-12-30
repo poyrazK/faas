@@ -565,6 +565,15 @@
     "kind": "operational"
   },
   {
+    "table": "outbound_ai_agent_allowance_usage",
+    "columns": [
+      "account_id",
+      "request_count",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_plan_mandates",
     "columns": [
       "created_at",

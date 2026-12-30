@@ -70579,6 +70579,18 @@ CREATE TABLE public.outbound_ai_access_tokens (
 
 
 --
+-- Name: outbound_ai_agent_allowance_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_agent_allowance_usage (
+    account_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    request_count bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT outbound_ai_agent_allowance_usage_request_count_check CHECK ((request_count >= 0))
+);
+
+
+--
 -- Name: outbound_ai_agent_trials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -101565,6 +101577,14 @@ ALTER TABLE ONLY public.outbound_admission_state
 
 ALTER TABLE ONLY public.outbound_ai_access_tokens
     ADD CONSTRAINT outbound_ai_access_tokens_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_agent_allowance_usage outbound_ai_agent_allowance_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_allowance_usage
+    ADD CONSTRAINT outbound_ai_agent_allowance_usage_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -151949,6 +151969,14 @@ ALTER TABLE ONLY public.outbound_ai_access_tokens
 
 ALTER TABLE ONLY public.outbound_ai_access_tokens
     ADD CONSTRAINT outbound_ai_access_tokens_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_agent_allowance_usage outbound_ai_agent_allowance_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_allowance_usage
+    ADD CONSTRAINT outbound_ai_agent_allowance_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

@@ -3,8 +3,10 @@ package outbound
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -55,6 +57,33 @@ func capAIAgentAllowance(i *Integration, limits api.Limits) {
 	// safety setting, so calls stay blocked until the developer turns it off,
 	// which the allowance lets them do.
 	i.AIRequestLogContent, i.AILogExport, i.AIOnlineEvalPercent = false, false, 0
+}
+
+// aiAgentAllowance returns the limits of an account whose calls count against
+// its plan's agent allowance.
+func (p admissionPolicy) aiAgentAllowance() (api.Limits, bool) {
+	if p.ownerKind != IntegrationOwnerCustomer || p.aiProvider == "" {
+		return api.Limits{}, false
+	}
+	limits, ok := api.OutboundAIAgentAllowanceForPlan(api.Plan(p.plan))
+	if !ok {
+		return api.Limits{}, false
+	}
+	return limits, true
+}
+
+// queueAIAgentAllowanceState locks the account's allowance row and reads how
+// many calls it made today. The row belongs to the account, not to the
+// integration, so deleting and creating the integration does not reset it. An
+// admission with an earlier clock never rolls the day back.
+func queueAIAgentAllowanceState(batch *pgx.Batch, accountID uuid.UUID, today time.Time) {
+	batch.Queue(`
+		INSERT INTO outbound_ai_agent_allowance_usage AS usage (account_id, usage_date)
+		VALUES ($1, $2::date)
+		ON CONFLICT (account_id) DO UPDATE
+		   SET usage_date = GREATEST(usage.usage_date, EXCLUDED.usage_date),
+		       request_count = CASE WHEN EXCLUDED.usage_date > usage.usage_date THEN 0 ELSE usage.request_count END
+		RETURNING request_count`, accountID, today)
 }
 
 // aiAgentAllowed admits an app's own call to Claude on a plan that has only
