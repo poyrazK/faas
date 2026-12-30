@@ -38,3 +38,22 @@ func TestRuntimeConfigSandboxNodeDiskFloor(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261230101742
+func TestRuntimeConfigSandboxVolumeNodeBudget(t *testing.T) {
+	m := apidserver.NewRuntimeConfigManager(func(string) string { return "" })
+	key := runtimeconfig.KeySandboxVolumeNodeBudgetGB
+	def, ok := m.Definition(key)
+	if !ok || !def.Mutable || string(def.Default) != strconv.Itoa(api.SandboxVolumeNodeBudgetGBDefault) {
+		t.Fatalf("%s: defined %v, mutable %v, default %s", key, ok, def.Mutable, def.Default)
+	}
+	least := api.LargestSandboxVolumeSessionGB()
+	for value, valid := range map[string]bool{
+		"0": true, strconv.Itoa(least): true, strconv.Itoa(least - 1): false, "-1": false, `"80"`: false,
+		strconv.Itoa(api.SandboxVolumeNodeBudgetGBMax): true, strconv.Itoa(api.SandboxVolumeNodeBudgetGBMax + 1): false,
+	} {
+		if err := m.Apply(key, json.RawMessage(value)); (err == nil) != valid {
+			t.Errorf("%s = %s: err %v, want valid %v", key, value, err, valid)
+		}
+	}
+}
