@@ -66,6 +66,7 @@ func NewToolMetrics(registry prometheus.Registerer) *ToolMetrics {
 	registry.MustRegister(m.publishes, m.publishSeconds, m.calls, m.callSeconds, m.callStart, m.workerErrors)
 	// Every series starts at zero, so increase() sees the first event.
 	for _, outcome := range []string{api.SandboxToolReady, api.SandboxToolErrSourceCheckpoint, api.SandboxToolErrCleanBoot,
+		api.SandboxToolErrSecretFound, api.SandboxToolErrSecretCheck,
 		api.SandboxToolErrReadyCheckpoint, api.SandboxToolErrExample, api.SandboxToolErrTimeout, api.SandboxToolErrDeleted,
 		api.SandboxToolCallErrStart, api.SandboxToolCallErrDispatch, toolOutcomePlanLimit} {
 		m.publishes.WithLabelValues(outcome)
