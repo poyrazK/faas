@@ -72,10 +72,13 @@ func (s *Store) BeginCall(ctx context.Context, k Scope, task string) (Dispatch, 
 // Record completion separately from provider charges. A crash between
 // admission and settlement leaves an explicit blocker, never free traffic,
 // until CloseLostCalls closes the call with its spend marked uncertain.
-func (s *Store) FinishCall(ctx context.Context, k Scope, d Dispatch, status, admitted int) error {
+// charges is how many attempts must have settled; status 599 says that they
+// did not. A finished call without charges therefore cost nothing: it was
+// refused before a provider saw it.
+func (s *Store) FinishCall(ctx context.Context, k Scope, d Dispatch, status, charges int) error {
 	return s.withRollout(ctx, k, measured(d.Arm), func(tx pgx.Tx, r Rollout) error {
 		cmd, err := tx.Exec(ctx, `UPDATE outbound_ai_rollout_calls SET status=CASE WHEN $4::int<>(SELECT count(*) FROM outbound_ai_rollout_charges WHERE call_id=$2) THEN 599 ELSE $3::int END,finished_at=clock_timestamp()
- WHERE rollout_id=$1 AND id=$2 AND (finished_at IS NULL OR status=$5)`, k.ID, d.ID, status, admitted, statusHostLost)
+ WHERE rollout_id=$1 AND id=$2 AND (finished_at IS NULL OR status=$5)`, k.ID, d.ID, status, charges, statusHostLost)
 		if err != nil || cmd.RowsAffected() == 0 {
 			return err
 		}
@@ -138,7 +141,7 @@ func measuredTasks(ctx context.Context, tx pgx.Tx, id string, out *Review) ([]Ta
  SELECT c.id,c.task_id, c.finished_at IS NULL AS pending,count(b.lease_id) AS charges,
  coalesce(sum(b.attempts),0) AS attempts,count(*) FILTER(WHERE b.failed) AS failed,
  coalesce(sum(b.cost_millicents),0) AS spend, coalesce(c.status=$2,false) AS lost,
- (coalesce(bool_or(b.uncertain),true) OR c.status=599) AS uncertain,
+ (coalesce(bool_or(b.uncertain),c.finished_at IS NULL) OR c.status=599) AS uncertain,
  bool_or(b.target_position>1) AS fallback
  FROM outbound_ai_rollout_calls c LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id
  WHERE c.rollout_id=$1 GROUP BY c.id)
@@ -160,6 +163,7 @@ func measuredTasks(ctx context.Context, tx pgx.Tx, id string, out *Review) ([]Ta
 		if err != nil {
 			return nil, err
 		}
+		t.Refused = n > 0 && pending == 0 && t.Calls == 0 && !t.Uncertain
 		idx := 0
 		if t.Candidate {
 			idx = 1

@@ -577,7 +577,7 @@ func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 // are not the server's doing and stay a plain proxy failure.
 func answerTimedOut(r *http.Request, err error) bool {
 	var ne net.Error
-	if !errors.As(err, &ne) || !ne.Timeout() || errors.Is(err, context.DeadlineExceeded) || r.Context().Err() != nil {
+	if !errors.As(err, &ne) || !ne.Timeout() || r.Context().Err() != nil {
 		return false
 	}
 	t, ok := r.Context().Value(targetKey{}).(target)
