@@ -42,7 +42,9 @@ gregale market publisher acme --name "Acme"
 gregale market publish doc-extract --file service.json
 ```
 
-The listed price is $0.01 a page. Before raising `EXTRACT_MODEL` to a larger
+The listed price is $0.01 a page. Measured on 2026-12-30 with the default model,
+a page costs up to $0.0015, and up to $0.002 in a document of more than 100,000
+tokens (about 30 dense pages), where the model's price is higher. Before raising `EXTRACT_MODEL` to a larger
 model, check that the price still covers it.
 
 See what it earns after compute and AI with `gregale market profit`. The app

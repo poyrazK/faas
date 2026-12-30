@@ -15,6 +15,9 @@ POST /summarize
 A page is 3,000 characters. One call takes up to 200 pages and 4 MB. An answer
 that is not 2xx costs the buyer nothing.
 
+Measured on 2026-12-30 with the default model: 200 pages take about 30 seconds,
+and the model costs about $0.0002 a page.
+
 ## Run it
 
 It asks Claude through an AI integration bound to the app, or with
