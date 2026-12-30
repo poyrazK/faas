@@ -18,6 +18,7 @@ package sandboxpreview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -28,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -113,6 +115,9 @@ type Handler struct {
 	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
+	// AnswerTimeout is how long the guest's server has to send its response
+	// headers; zero means answerTimeout. Tests shorten it.
+	AnswerTimeout time.Duration
 
 	once    sync.Once
 	proxy   *httputil.ReverseProxy
@@ -144,6 +149,9 @@ type target struct {
 	// already sent again after the session was found elsewhere.
 	token   string
 	retried bool
+	// connected is set once the guest's server has accepted the connection,
+	// so a timeout after it is the server's and one before it is not.
+	connected *atomic.Bool
 }
 
 type targetKey struct{}
@@ -241,7 +249,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if userData != "" {
 		r.Header.Set(sandboxtoken.PreviewUserDataHeader, userData)
 	}
-	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
+	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token, connected: new(atomic.Bool)})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 
@@ -413,11 +421,26 @@ func stripPlatform(r *http.Request) {
 	}
 	for name := range r.Header {
 		lower := strings.ToLower(name)
+		if deliveryHeaders[lower] {
+			continue
+		}
 		if strings.HasPrefix(lower, "x-faas-") || strings.HasPrefix(lower, "x-gregale-") || strings.HasPrefix(lower, "faas-") ||
 			strings.HasPrefix(lower, "gregale-") {
 			r.Header.Del(name)
 		}
 	}
+}
+
+// deliveryHeaders are the headers Gregale's own webhook and alert deliveries
+// carry (pkg/webhookout). A receiver in a sandbox needs them to verify a
+// delivery: stripped with the rest of the platform's headers, every account
+// webhook sent to a preview URL arrived unsigned. They are safe to pass from
+// any caller, because the receiver trusts none of them without checking the
+// HMAC against its own secret, and the gateway sets none of them itself.
+var deliveryHeaders = map[string]bool{
+	"x-faas-webhook-signature": true, "x-faas-webhook-signature-previous": true, "x-faas-delivery-id": true,
+	"x-faas-webhook-timestamp": true, "x-faas-webhook-attempt": true,
+	"x-faas-alert-signature": true, "x-faas-alert-id": true, "x-faas-alert-timestamp": true, "x-faas-alert-attempt": true,
 }
 
 // clientAddrHeaders are the headers web frameworks read a client address
@@ -441,13 +464,24 @@ func setClientAddr(out http.Header, client netip.Addr) {
 	}
 }
 
+// answerTimeout is how long a preview waits for the guest's server to start
+// its response. A stream is not cut once its headers are sent.
+const answerTimeout = 60 * time.Second
+
+func (h *Handler) answerTimeout() time.Duration {
+	if h.AnswerTimeout > 0 {
+		return h.AnswerTimeout
+	}
+	return answerTimeout
+}
+
 func (h *Handler) init() {
 	transport := &http.Transport{
 		DialContext: h.dial,
 		// Every request is its own guest connection: an idle pooled
 		// connection would hold the session busy and keep it from freezing.
 		DisableKeepAlives:     true,
-		ResponseHeaderTimeout: 60 * time.Second,
+		ResponseHeaderTimeout: h.answerTimeout(),
 		ForceAttemptHTTP2:     false,
 	}
 	h.proxy = &httputil.ReverseProxy{
@@ -496,6 +530,9 @@ func (h *Handler) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		release()
 		return nil, err
 	}
+	if t.connected != nil {
+		t.connected.Store(true)
+	}
 	return conn, nil
 }
 
@@ -518,11 +555,33 @@ func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)).WithDocs(api.PlansDocsURL))
 	case errors.Is(err, context.Canceled):
 		// The client went away.
+	case answerTimedOut(r, err):
+		// The guest's server took the request and sent no headers in time.
+		// It answered like any failure, "Preview unavailable" with the code
+		// internal_error, which read as the platform's fault. The public edge
+		// sends this 504 as 503 (gateway.PlatformErrorStatus), so the code is
+		// what a client tells it by.
+		secs := int(h.answerTimeout() / time.Second)
+		api.WriteProblem(w, api.NewProblem(http.StatusGatewayTimeout, api.CodeSandboxPreviewTimeout, "The sandbox's server took too long",
+			fmt.Sprintf("the server behind this port did not start its response within %d seconds; answer sooner, or stream the response (server-sent events, WebSocket), which is not cut once it has started", secs)))
 	default:
 		h.log().Warn("sandbox preview: proxy", "host", r.Host, "err", err)
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Preview unavailable",
 			"the sandbox session did not answer the preview request"))
 	}
+}
+
+// answerTimedOut reports the transport's wait for response headers running
+// out on a connection the guest's server had accepted. A timeout before that
+// (reaching the node, opening the port) and a deadline on the request itself
+// are not the server's doing and stay a plain proxy failure.
+func answerTimedOut(r *http.Request, err error) bool {
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() || r.Context().Err() != nil {
+		return false
+	}
+	t, ok := r.Context().Value(targetKey{}).(target)
+	return ok && t.connected != nil && t.connected.Load()
 }
 
 // route returns a session's cached route, reading it once per miss.

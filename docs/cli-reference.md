@@ -6341,13 +6341,14 @@ Ctrl+] detaches. The command prints the expiry, how to reattach, and how to end 
 
 Run a command in a sandbox and return its exit status
 
-`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
+`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--no-resume] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--workdir <PATH>` | working directory inside /workspace |  |
 | `--background` | return the handle immediately for use with logs |  |
 | `--idempotency-key <KEY>` | reuse the original handle when retrying the same background start |  |
+| `--no-resume` | fail on a paused session instead of resuming it (a resumed session is billed) |  |
 | `--timeout <DURATION>` | command timeout (30s by default in foreground, plan limit in background) |  |
 | `--max-output-bytes <N>` | foreground output limit in bytes (1024 to 98304, default 32768) |  |
 | `--cpu-millicores <N>` | CPU quota for the command and its children (1000 per CPU) |  |

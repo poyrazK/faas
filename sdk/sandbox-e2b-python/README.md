@@ -52,6 +52,6 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 - `Template()` writes an image in code: `Sandbox.create(Template().from_python_image("3.13").apt_install("ffmpeg"))` builds it the first time and reuses it after that. `Template.build(template, name)`, `list`, `exists` and `delete` manage templates (`AsyncTemplate` for asyncio). Building needs a key with `deploy:write`.
 - Unsupported calls (`pause` on an ephemeral session, MCP) raise `UnsupportedException` naming the call and the alternative.
 
-Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `folders` ([share a folder between sessions](https://gregale.dev/docs/sandbox-folders)), `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `folders` ([share a folder between sessions](https://github.com/poyrazK/faas/blob/main/docs/sandbox-folders.md)), `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
 
 Tests: `make test-sandbox-e2b-python` (Python 3.12+).
