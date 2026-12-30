@@ -393,7 +393,7 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 		catalogIntegrity["pin"] = pin[0]
 		pinErr = validateMCPDeploymentCatalogFleetPin(pin[0], catalogHealth)
 		if pin[0].requireReviewedTools {
-			pinErr = errors.Join(pinErr, validateMCPReviewedToolCatalog(cfg, report))
+			pinErr = errors.Join(pinErr, validateMCPReviewedServerTools(ctx, c, slug, cfg, report))
 		}
 	}
 	receipt := map[string]any{
