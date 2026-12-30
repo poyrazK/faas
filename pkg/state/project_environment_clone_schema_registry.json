@@ -26738,6 +26738,7 @@
     "columns": [
       "account_id",
       "auth_app",
+      "show_ratings",
       "signup_plan_id",
       "signups_per_day",
       "slug",

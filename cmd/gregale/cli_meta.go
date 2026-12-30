@@ -7766,6 +7766,7 @@ var cliCommands = []cliCommand{
 			{Name: "stats", Short: "Compare an agent's versions: success, cost per success, time and tools", Positionals: []string{"<name>"},
 				Notes: []string{
 					"SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.",
+					"Runs that try their task several times also compare their presets. PASSED and SPEND PER PASS leave out tries that were stopped, cancelled or ended by Gregale. With --pick escalate a later preset only gets the tasks the ones before it failed.",
 					"Tools come from the latest 100 runs. A harness tool ran inside the agent's own machine; only the Anthropic and Bedrock formats report its failures.",
 				},
 				Flags: []cliFlag{
@@ -8018,10 +8019,12 @@ var cliCommands = []cliCommand{
 						{Name: "public-name", Short: "name of the public page where strangers sign up", Value: "NAME"},
 						{Name: "signup-plan", Short: "tenant plan new customers start on; the page lists its agents", Value: "PLAN"},
 						{Name: "auth-app", Short: "Gregale Auth app people may sign in with too; its --redirect-urls must allow the public page", Value: "NAME"},
+						{Name: "show-ratings", Short: "show how many charged customers were happy with each agent, once 5 rated it", Bool: true},
 						{Name: "signups-per-day", Short: "new customers the page takes in one UTC day (default 50)", Value: "N"},
 						{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent offer page set --seller-name Acme --accent-color '#1a73e8' --logo logo.png", "gregale agent offer page set --domain agents.example.com",
 						"gregale agent offer page set --public-name acme --signup-plan starter"}},
+				{Name: "ratings", Short: "Show what customers think of an offered agent", Positionals: []string{"<agent>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signups", Short: "List the customers who signed up on your public page", Flags: []cliFlag{{Name: "standing", Short: "only trial, card, approved or held", Value: "STANDING"}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signup-approve", Short: "Let a customer who signed up start paid runs", Positionals: []string{"<tenant-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signup-hold", Short: "Hold a customer to free runs, even with a card", Positionals: []string{"<tenant-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},

@@ -75,6 +75,7 @@ func TestPutScore(t *testing.T) {
 		{"accuracy", `{"value":1,"rater":"` + strings.Repeat("a", 129) + `"}`, 400},
 		{"accuracy", `{"value":1,"comment":"` + strings.Repeat("a", 2001) + `"}`, 400},
 		{"Accuracy", `{"value":1}`, 400},
+		{api.AgentRatingScoreName, `{"value":1}`, 400}, // only a customer rates
 	} {
 		store := &fakeScores{}
 		path["name"] = tc.name

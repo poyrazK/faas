@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -927,4 +928,93 @@ func TestWorkflowRunFansOut(t *testing.T) {
 			t.Errorf("%s waits long: %v %v", event, long, err)
 		}
 	}
+}
+
+// adr: 20261224162000 amendment 2 — presets are compared by the tries that say
+// something about them.
+func TestPresetStats(t *testing.T) {
+	r := newFanoutRig(t)
+	ctx := context.Background()
+	stats := func() map[string]api.AgentPresetStats {
+		t.Helper()
+		got, err := r.s.Stats(ctx, account, "triage", time.Now().Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]api.AgentPresetStats{}
+		for _, p := range got.Presets {
+			p.P50MS = 0
+			out[p.Preset] = p
+		}
+		return out
+	}
+	own := agentVersionPreset(t, r)
+	other := map[string]string{"codex": "claude-code", "claude-code": "codex"}[own]
+	both := api.AgentFanout{Count: 2, Pick: "cheapest", Variants: []string{own, other}}
+	pair := func(f api.AgentFanout) (mine, others agents.Claim) {
+		admit(t, r.s, agents.Admission{Fanout: &f})
+		mine, others = r.claim(), r.claim()
+		if mine.Override.Preset != "" {
+			mine, others = others, mine
+		}
+		return mine, others
+	}
+
+	// The cheaper one wins; both passed.
+	mine, others := pair(both)
+	r.finish(mine, 100, `{}`)
+	r.finish(others, 300, `{}`)
+	r.advance()
+	// The other one fails; what it spent counts.
+	mine, others = pair(both)
+	r.finish(mine, 200, `{}`)
+	r.finish(others, 50, "")
+	r.advance()
+	// Gregale ended one: it is a try and nothing more, and neither is its spend counted.
+	mine, others = pair(both)
+	r.finish(mine, 0, `{}`)
+	r.finish(others, 9000, "")
+	r.exec(`UPDATE agent_runs SET outcome_code='transport_failed' WHERE id=$1`, others.RunID)
+	r.advance()
+	want := map[string]api.AgentPresetStats{
+		own:   {Preset: own, Runs: 3, Tries: 3, Passed: 3, Won: 3, ModelSpendMillicents: 300},
+		other: {Preset: other, Runs: 3, Tries: 3, Passed: 1, Failed: 1, ModelSpendMillicents: 350},
+	}
+	if got := stats(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stats %+v, want %+v", got, want)
+	}
+
+	// A test that failed counts, one that Gregale ended does not.
+	tested := both
+	tested.Test = "npm test"
+	mine, others = pair(tested)
+	r.finish(mine, 0, `{}`)
+	r.finish(others, 0, `{}`)
+	r.advance()
+	for range 2 {
+		test := r.claim()
+		r.finish(test, 0, "")
+		if test.Continue.FromRunID == mine.RunID {
+			r.exec(`UPDATE agent_runs SET outcome_code='transport_failed', exit_code=NULL WHERE id=$1`, test.RunID)
+		}
+	}
+	r.advance()
+	got := stats()
+	if m, o := got[own], got[other]; m.Tries != 4 || m.Failed != 0 || o.Tries != 4 || o.Failed != 2 {
+		t.Errorf("after the tests %+v", got)
+	}
+
+	// Runs without a fan-out compare no presets.
+	if plain, err := r.s.Stats(ctx, account, "reviewer", time.Now().Add(-time.Hour)); err != nil || plain.Presets != nil {
+		t.Errorf("presets %+v %v", plain.Presets, err)
+	}
+}
+
+func agentVersionPreset(t *testing.T, r fanoutRig) string {
+	t.Helper()
+	_, latest, err := r.s.Agent(context.Background(), account, "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return latest.Harness.Preset
 }

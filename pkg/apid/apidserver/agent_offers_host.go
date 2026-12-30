@@ -164,6 +164,10 @@ func (h agentOffersHost) ChatOn(acct state.Account) bool {
 	return h.s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 }
 
+func (h agentOffersHost) RatingsOn(acct state.Account) bool {
+	return h.s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+}
+
 func (h agentOffersHost) StoreRunFiles(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error {
 	return h.s.agentAPI.StoreInputArchive(ctx, accountID, source, archive)
 }
