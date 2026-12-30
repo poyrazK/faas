@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -29,6 +30,38 @@ func (c *ExecutionCoordinator) WithAdmission(admitter ExecutionAdmitter) *Execut
 		c.admitter = admitter
 	}
 	return c
+}
+
+// activeNodeLister lists the nodes that may claim a queued run.
+type activeNodeLister interface {
+	ActiveComputeNodes(ctx context.Context) ([]state.ComputeNode, error)
+}
+
+// WithRestartNotices stops claims while nodeID's vmmd restarts under a notice
+// and another node can take the queued runs: the stopping vmmd finishes the
+// ones it has (ADR-171 amendment 16).
+func (c *ExecutionCoordinator) WithRestartNotices(notices *RestartNotices, nodeID string, nodes activeNodeLister) *ExecutionCoordinator {
+	if c != nil {
+		c.restartNotices, c.restartNodeID, c.restartNodes = notices, nodeID, nodes
+	}
+	return c
+}
+
+// leaveRunsToOthers reports whether this node should claim nothing now. The
+// only node left keeps claiming: a run's deadline passes in the queue too, and
+// its stopping vmmd still takes the runs that end before it does.
+func (c *ExecutionCoordinator) leaveRunsToOthers(ctx context.Context) bool {
+	if c.restartNodes == nil || !c.restartNotices.Active(ctx, c.restartNodeID) {
+		return false
+	}
+	nodes, err := c.restartNodes.ActiveComputeNodes(ctx)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(nodes, func(n state.ComputeNode) bool {
+		return n.ID != c.restartNodeID && n.Active && (n.Lifecycle == "" || n.Lifecycle.IsAdmitting()) &&
+			!c.restartNotices.Active(ctx, n.ID)
+	})
 }
 
 // AdmitExecution books a code run VM in the node ledger: its memory plus the
@@ -87,6 +120,31 @@ func (c *ExecutionCoordinator) admitExecution(ctx context.Context, request Execu
 	}
 }
 
+// executionDiskRetryInterval spaces the restore attempts of a Run whose node
+// is short of disk.
+const executionDiskRetryInterval = 2 * time.Second
+
+// restoreExecution starts the Run's VM. A node below its free-disk floor
+// refuses before anything runs, so the Run waits for room until ctx ends, as
+// it does for memory (ADR-171 amendment 15).
+func (c *ExecutionCoordinator) restoreExecution(ctx context.Context, request ExecutionRestoreRequest) (ExecutionSession, error) {
+	waiting := false
+	for {
+		session, err := c.backend.Restore(ctx, request)
+		var problem *api.Problem
+		if err == nil || !errors.As(err, &problem) || problem.Code != api.CodeCapacity {
+			return session, err
+		}
+		if !waiting {
+			waiting = true
+			c.log.Warn("schedd: execution waits for node disk", "execution_id", request.ID, "disk_mb", request.Limits.EphemeralDiskMB)
+		}
+		if !waitExecutionInterval(ctx, executionDiskRetryInterval) {
+			return nil, errors.Join(err, ctx.Err())
+		}
+	}
+}
+
 // claimTurn lets one idle worker per class poll the queue at a time. Without
 // it every idle worker polls, so the pool's size would multiply the store's
 // idle query rate.
@@ -128,6 +186,12 @@ func (c *ExecutionCoordinator) nextClaim(ctx context.Context, class api.Executio
 	}
 	defer turn.pass()
 	for ctx.Err() == nil {
+		if c.leaveRunsToOthers(ctx) {
+			if !waitExecutionInterval(ctx, max(c.config.PollInterval, restartNoticeRetryEvery)) {
+				break
+			}
+			continue
+		}
 		claim, claimed, err := c.claimForClass(ctx, class)
 		if err == nil && claimed {
 			return claim, true

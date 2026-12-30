@@ -3973,7 +3973,7 @@ Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] 
 
 Promote workloads or choose environments interactively
 
-`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--approval-timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3987,6 +3987,7 @@ Promote workloads or choose environments interactively
 | `--wait` | wait for the promotion to reach a terminal status |  |
 | `--progress` | print promotion transitions while waiting (human output only) |  |
 | `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--approval-timeout <SECONDS|DURATION>` | with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h) |  |
 | `--dry-run` | plan the promotion without running it |  |
 
 Examples:
@@ -3998,6 +3999,24 @@ gregale environment promote my-project --interactive
 ### environment status
 
 Inspect a promotion
+
+### environment resume
+
+Finish a promotion that stopped part way
+
+`gregale environment resume --to <ENV> <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+
+Examples:
+
+```sh
+gregale environment resume shop PROMOTION_ID --to production
+```
+
+The releases and configuration it started with must be unchanged; otherwise roll it back and promote again.
 
 ### environment rollback
 
@@ -5932,39 +5951,19 @@ Prints the resolved commit SHA and the new workspace directory. The imported arc
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
-| `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
-| `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
-| `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
-| `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
-| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
-| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
-| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
-| `--clear-credentials` | remove every brokered credential |  |
-
-Examples:
-
-```sh
-gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org
-gregale sandbox session network update $SANDBOX_ID --clear-credentials
-```
-
-A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account&#39;s policy still bounds every rule.
+`gregale sandbox session network <update|suggest>`
 
 ##### sandbox session network update
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--report-only] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
 | `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
+| `--report-only` | do not enforce --allow and --deny: the traffic log marks what they would have refused; the account&#39;s policy stays enforced |  |
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
@@ -5977,10 +5976,67 @@ Examples:
 
 ```sh
 gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network update $SANDBOX_ID --allow github.com --report-only
 gregale sandbox session network update $SANDBOX_ID --clear-credentials
 ```
 
 A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account&#39;s policy still bounds every rule.
+
+##### sandbox session network suggest
+
+Suggest allow rules that cover what a session reached
+
+`gregale sandbox session network suggest <id>`
+
+Examples:
+
+```sh
+gregale sandbox session network suggest $SANDBOX_ID
+```
+
+The hosts are the names the session&#39;s own code gave, so read the list before you use it. It is never applied for you.
+
+#### sandbox session traffic
+
+List what a session connected to by minute, or each connection it was refused
+
+`gregale sandbox session traffic [list] [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused connection and lookup with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session traffic list $SANDBOX_ID
+gregale sandbox session traffic list $SANDBOX_ID --refusals
+```
+
+Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan&#39;s days.
+
+##### sandbox session traffic list
+
+List what a session connected to by minute, or each connection it was refused
+
+`gregale sandbox session traffic list [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused connection and lookup with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session traffic list $SANDBOX_ID
+gregale sandbox session traffic list $SANDBOX_ID --refusals
+```
+
+Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan&#39;s days.
 
 #### sandbox session stack
 
@@ -6285,13 +6341,14 @@ Ctrl+] detaches. The command prints the expiry, how to reattach, and how to end 
 
 Run a command in a sandbox and return its exit status
 
-`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
+`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--no-resume] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--workdir <PATH>` | working directory inside /workspace |  |
 | `--background` | return the handle immediately for use with logs |  |
 | `--idempotency-key <KEY>` | reuse the original handle when retrying the same background start |  |
+| `--no-resume` | fail on a paused session instead of resuming it (a resumed session is billed) |  |
 | `--timeout <DURATION>` | command timeout (30s by default in foreground, plan limit in background) |  |
 | `--max-output-bytes <N>` | foreground output limit in bytes (1024 to 98304, default 32768) |  |
 | `--cpu-millicores <N>` | CPU quota for the command and its children (1000 per CPU) |  |
@@ -6728,7 +6785,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--diff] [--only <[VERSION=]PATH>] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] [--timeout <DURATION>] <id> [local-directory] [-- <program> [args...]]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--diff] [--only <[VERSION=]PATH>] [--git] [--commits] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] [--timeout <DURATION>] <id> [local-directory] [-- <program> [args...]]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6740,6 +6797,7 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--diff` | review: print what the sandbox would change here, as a diff, without changing anything |  |
 | `--only <[VERSION=]PATH>` | sync only this file or directory (repeatable); every other change stays on its side for a later sync. With the VERSION that --diff --json reports, the sync stops if the sandbox changed the file since |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
+| `--commits` | bring commits made in the sandbox to a branch here, gregale/&lt;id&gt;, and send your last commit, without older history, when the sandbox cannot fetch origin (a private repository) |  |
 | `--merge` | merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict) |  |
 | `--show-conflicts` | print the conflicting lines of each path both sides changed, without changing anything |  |
 | `--resolved <VERSION=PATH>` | the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict |  |
@@ -6754,6 +6812,7 @@ gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
 gregale sandbox session sync $SANDBOX_ID . --diff
 gregale sandbox session sync $SANDBOX_ID . --only src --only README.md
 gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
+gregale sandbox session sync $SANDBOX_ID . --commits
 ```
 
 Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
@@ -7165,7 +7224,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--no-failure-email] [--allow-secrets] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7178,6 +7237,7 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--no-pull-requests` | do not run on pull requests |  |
 | `--merge-result` | test pull requests as merged into their base branch |  |
 | `--no-failure-email` | send no email when a push branch or the schedule starts to fail |  |
+| `--allow-secrets` | give the job&#39;s secrets to its runs; needs --no-pull-requests, and whoever can push to the branches can read them |  |
 | `--paths <PATTERN>` | run only when a pull request or push changes a file that matches |  |
 | `--paths-ignore <PATTERN>` | do not count changes to files that match |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
@@ -8325,7 +8385,7 @@ No NAME downloads every file. Install an adapter together with the E2B client of
 
 Work on a local directory while it runs in a sandbox
 
-`gregale sandbox dev [--session <ID>] [--preset <PRESET>] [--template <TEMPLATE>] [--ram-mb <N>] [--network <MODE>] [--docker] [--lifetime <DURATION>] [--to <WORKSPACE_DIRECTORY>] [--port <N>] [--on-conflict <POLICY>] [--git] [--keep] [--sync-only] [local-directory]`
+`gregale sandbox dev [--session <ID>] [--preset <PRESET>] [--template <TEMPLATE>] [--ram-mb <N>] [--network <MODE>] [--docker] [--lifetime <DURATION>] [--to <WORKSPACE_DIRECTORY>] [--port <N>] [--on-conflict <POLICY>] [--git] [--commits] [--keep] [--sync-only] [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8340,6 +8400,7 @@ Work on a local directory while it runs in a sandbox
 | `--port <N>` | forward this local port to the same port in the sandbox (repeatable) |  |
 | `--on-conflict <POLICY>` | what a path changed on both sides does: fail (default), local, remote or keep-both | one of `fail` · `local` · `remote` · `keep-both` |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin and send only local changes (default true; --git=false sends the whole tree) |  |
+| `--commits` | bring commits made in the sandbox to a branch here, gregale/&lt;id&gt;, and send your last commit, without older history, when the sandbox cannot fetch origin (a private repository) |  |
 | `--keep` | leave the session this command starts running |  |
 | `--sync-only` | run no program, not even the one gregale.yaml names |  |
 
@@ -19981,7 +20042,7 @@ An x-faas-request-id works too: request ids have the same 32-hex shape, so when 
 
 Group failures into issues and track ownership and resolution
 
-`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
+`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|capture|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20558,6 +20619,52 @@ Manage and apply shared saved issue inbox filters
 | `--min-customers <N>` |  |  |
 | `--tag <KEY=VALUE>` |  |  |
 | `--cursor <CURSOR>` |  |  |
+
+#### debug issue capture
+
+Show or change automatic capture of unhandled errors
+
+`gregale debug issue capture [get|enable|disable] --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+Examples:
+
+```sh
+gregale debug issue capture enable --app my-api
+```
+
+##### debug issue capture get
+
+Show whether automatic capture is on
+
+`gregale debug issue capture get --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue capture enable
+
+Capture unhandled errors from the next deployment
+
+`gregale debug issue capture enable --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue capture disable
+
+Stop capturing errors now
+
+`gregale debug issue capture disable --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
 
 #### debug issue delete
 
@@ -25742,9 +25849,9 @@ Exit status 0 means the mission finished, and 1 that it was cancelled or ran out
 
 #### agent mission task
 
-create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · attach · download · detach · redact · run
+create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · accept · attach · download · detach · redact · run
 
-`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|attach|download|detach|redact|run>`
+`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|accept|attach|download|detach|redact|run>`
 
 ##### agent mission task create
 
@@ -25937,6 +26044,20 @@ Call off a task
 | `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
 | `--message <TEXT>` | text for the task&#39;s thread |  |
 | `--json` | Print JSON |  |
+
+##### agent mission task accept
+
+Accept work a team&#39;s check still rejects after its last round
+
+`gregale agent mission task accept [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+The number is the check&#39;s. To send the work back once more instead, answer the check. Only a person can do either, so a profile (--as) is refused.
 
 ##### agent mission task attach
 
@@ -26784,6 +26905,45 @@ gregale agent trace settings --record-content on
 ```
 
 Prompts, answers and tool results are dropped on arrival unless --record-content is on. Recorded text is redacted and deleted after 7 days.
+
+### agent team
+
+list · run
+
+#### agent team list
+
+List the teams of the app&#39;s live release
+
+`gregale agent team list --app <SLUG> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app whose gregale.yaml declares the teams | required |
+| `--json` | Print JSON |  |
+
+#### agent team run
+
+Start a team: a mission with its agents and tasks
+
+`gregale agent team run --app <SLUG> [--input <JSON>] [--title <TEXT>] [--budget <USD>] [--json] <team>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app whose gregale.yaml declares the team | required |
+| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
+| `--title <TEXT>` | what the mission is for (default: the team&#39;s name) |  |
+| `--budget <USD>` | spend at most this many US dollars, below the team&#39;s own budget |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent team run release-notes --app shop --input '{"version":"1.4"}'
+```
+
+The mission finishes by itself once every task is done. If the team needs a person, the people who may decide get an email.
+
+The agents&#39; runs and model calls are billed to the app&#39;s account, up to the team&#39;s budget.
 
 ### agent failure
 

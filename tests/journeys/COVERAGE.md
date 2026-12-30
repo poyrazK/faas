@@ -120,7 +120,7 @@ spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
-with an Auth app, uses its free run, is refused another, is approved, uses the
+with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
 plan's included run, and pays; skips while `application-auth` is hidden). Not covered: a sign-up link
 that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the paused-schedule and limit events,
 what a model answers in a conversation, files in a conversation, model cost
@@ -343,6 +343,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 `TestPaidAPISeller`), the URL elicitation form of the plan
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
+
+`TestMCPGatewaySignIn` (full tier, same flag) covers MCP servers that check no
+token themselves, so the gateway is their only access control. It uses
+`TestMCPSeller`'s issuer, plan and sign-up, then covers: a deploy refused until
+the gateway policy is stored (`deploy_needs_policy`), the first
+`mcp server deploy --require-reviewed-tools` of an `oauth-proxy` server promoted
+(`server_deployed`), calls without a token, with a broken signature or with a
+forged gateway header refused with 401 and the issuer named in the resource
+metadata (`strangers_refused`), a strict redeploy promoted while the gateway
+adds the account tools (`redeployed_with_reviewed_tools`), and an `api-key`
+server deployed and called with a consumer key only (`key_server_deployed`,
+`key_callers_only`). Not covered: sign-in through a Gregale Auth app.
 
 The service marketplace is internal. `TestServiceMarketplace` (full tier) skips
 without `GREGALE_E2E_OTHER_TOKEN`, the `service-marketplace` capability on both
@@ -573,6 +585,14 @@ the session has IPv6 (`GREGALE_E2E_IP6_ECHO_URL`). It also has the API refuse st
 session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
+
+`TestSandboxTraffic` (ADR-20261228185458, full tier) gives a web session rules
+with `gregale sandbox session network update --report-only`, reaches a host
+inside and one outside them, and waits for `gregale sandbox session traffic
+list` to mark only the second. It reads `network suggest`, enforces the rules,
+sees the second host refused, and finds that refusal with its reason. It skips
+while the log is off. Not covered: ports other than 443, UDP and expiry (unit
+and kernel tests cover them).
 
 `TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
 with `gregale sandbox session create --name --get-or-create` twice and gets the
@@ -842,12 +862,24 @@ keyless in production, and makes a full environment clone
 keyless binding with no stored key and reads and writes its own bucket with a
 `GRGW` credential, and that `audit` lists no stored-key binding. It skips while
 full environment clones are not admitted on the target (ADR-590), or keyless
-bindings are not released to the account. A full clone also refuses an
-unversioned bucket (`object_versioning_required`), and the production storage
-region has no versioning, so on production it skips. It is a GA check, not a
-beta gate step (ADR-20261210085843 amendment 3); until then
-`TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy against Postgres,
-up to the bucket publication proof that full clones still lack.
+bindings are not released to the account. The bucket is created with
+`--versioning`, because a full clone refuses an unversioned one
+(`object_versioning_required`). It is a GA check, not a beta gate step
+(ADR-20261210085843 amendment 3); `TestPGFullCloneCopiesKeylessBindingKeyless`
+covers the copy against Postgres. It needs a release with the bucket copy proof
+(ADR-20261103160000 amendment 2026-12-30).
+
+`TestFullEnvironmentClone` (full tier) is the beta gate for full environment
+clones. Production holds two services: one with a managed database and a
+secret, one with a versioned keyless bucket. After `env create --full --wait`
+it checks that the receipt names every kind of resource (`full_clone`), that
+both services answer at their own addresses with the secret
+(`clone_has_its_own_services`), that rows and objects are copies a write on
+either side does not cross (`rows_are_a_copy`, `objects_are_a_copy`), and that
+deleting the clone leaves production's data (`delete_clone_keeps_production`).
+It needs two databases, so it skips on Hobby. Not covered: crons, event
+subscriptions and stored workflows copied paused (apid tests), refused sources,
+company projects.
 gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
 expiry are not run either.
 
@@ -1028,7 +1060,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | 169c | Product Control per-key monthly cap (internal; `product_control` flag and Application Auth; ADR-20261216185411) | `TestProductControlKeyCaps` (full tier; setup and skips as `TestProductControlKeys`). Steps: `reserve_app`, `create_database`, `create_auth_app`, `publish_catalog`, `owner_webhook` (names `product.cap_reached`), `sign_up`, `link_customer`, `customer_session`, `create_capped_key` (`monthly_starts: 1`), `key_list_shows_cap`, `deploy_operation`, `first_start_is_accepted`, `second_start_is_refused` (two more starts under new idempotency keys: 429 naming `product_key_monthly_starts`), `retry_of_first_start_returns_it` (the first idempotency key: the same run, not a refusal), `charged_once` (customer and owner key lists: one start, one success, €0.25), `owner_webhook_cap_reached_once` (one `product.cap_reached` naming the key, the cap and its limit, after two refusals) | `monthly_units` on a usage-priced feature, the plan-level `product_monthly_starts` and `product_usage_limit` caps, the cap's reset at the month's turn |
 | — | Jobs over a bucket prefix (preview, `job-object-prefix-runs`) | `TestJobOverBucketPrefix`: `bucket_with_inputs` (S3 SDK puts `in/a.txt`, `in/b.txt`, `in/c.bin` and an existing `out/b.txt`), `create_job` (`amazon/aws-cli`, reads and writes through the run-scoped container credential), `run_over_prefix` (`job run --prefix --match '*.txt' --skip-if-exists 'out/{stem}.txt' --output-prefix out/ --wait`: one object selected, one skipped, one task), `task_wrote_its_output`, `credential_writes_only_under_output_prefix` (a write to `escaped/` is refused), `rerun_skips_done_outputs` (listing `empty`, no task) | `--per-task` batches, `--presign`, size and time filters, version pinning, incremental scheduled runs and checkpoints, cancelling while listing. It skips while the preview is not released to the account (`job_prefix_unavailable`) |
 | 181 | Environment branches (beta; ADR-20261031193635) | `TestEnvironmentBranches`: `deploy_project`, `branch_production`, `branch_lists_under_parent`, `first_request_starts_the_branch`, `status_names_the_branch`, `extend_moves_the_expiry`, `reset_keeps_the_url` (the workload serves at the same URL after a reset), `delete_branch`, `production_unchanged`. `TestEnvironmentBranchData` (needs managed PostgreSQL and release commands): `attach_and_migrate`, `write_in_production`, `branch_production` (database copy ready), `branch_reads_production_rows`, `writes_stay_on_their_side` (a branch write stays out of production; a later production write stays out of the branch), `reset_copies_production_again`, `delete_branch`, `production_rows_unchanged`. `TestEnvironmentBranchPRPreviews` (needs `--github-repo`; ADR-20261113121342): `base_branch` (a two-service project branch of the fixture: web depends on api, each in its own directory), `deploy_project_from_base`, `branch_previews_on` (`github setup --preview-mode branch`), `open_pull_request`, `branch_serves_the_pull_request` (the GitHub App makes `pr-<N>`; production keeps the base), `push_rebuilds_only_the_changed_service` (a web-only push reaches the same branch URL and leaves api's branch deployment in place), `close_starts_the_grace`. All skip while branches are off | object-storage overlays, contained and simulated egress, private networks, capture restore, company projects, branch-preview fallback to app previews at the branch limit (would fill the plan's branch allowance), branch deletion when previews are turned off |
-| — | Environments and promotions (beta; ADR-20261225141924) | `TestEnvironmentPromotion` (full tier): `deploy_production`, `create_database` (plans with two databases and release commands), `copy_production_to_staging` (`environment create --from`; nothing shared), `release_to_staging` (own URL and variables; production unchanged), `staging_has_its_own_rows`, `promote` (production runs staging's build with its own variables and rows), `skipped_release_command` (refused until `--skip-release-command`), `roll_back` (also in `environment history`), `api_key_cannot_unprotect`, `delete_staging` (the preview names the database copy), `production_unchanged` (a fresh boot after staging is gone). With an API key, which cannot promote into protected production, it checks that refusal (`api_key_cannot_promote_to_production`) and promotes into an unprotected copy (`copy_production_to_live`). Run it on a Hobby fixture too: the owner's account has every preview on | resuming an interrupted promotion and concurrent promotions (apid tests), approval of a promotion into a protected environment (needs a signed-in person), bucket copies, company projects, promotion across several services |
+| — | Environments and promotions (beta; ADR-20261225141924) | `TestEnvironmentPromotion` (full tier): `deploy_production`, `create_database` (plans with two databases and release commands), `copy_production_to_staging` (`environment create --from`; nothing shared), `release_to_staging` (own URL and variables; production unchanged), `staging_has_its_own_rows`, `promote` (production runs staging's build with its own variables and rows), `skipped_release_command` (refused until `--skip-release-command`), `roll_back` (also in `environment history`), `api_key_cannot_unprotect`, `delete_staging` (the preview names the database copy), `production_unchanged` (a fresh boot after staging is gone). With an API key, which cannot promote into protected production, it checks that refusal (`api_key_cannot_promote_to_production`), that the key can ask a person and gets nothing when nobody answers (`api_key_asks_a_person_to_approve`), and promotes into an unprotected copy (`copy_production_to_live`). Run it on a Hobby fixture too: the owner's account has every preview on | resuming an interrupted promotion and concurrent promotions (apid tests), approval of a promotion into a protected environment (needs a signed-in person), bucket copies, company projects, promotion across several services |
 | 182 | Unfinished deploy work: `gregale resume` without a URL, `GET /v1/unfinished` (ADR-20261219224215) | `TestUnfinishedDeployWork`: `review_first_deploy` (an unsubmitted first deploy saved locally), `resume_lists_it` (`--json resume` lists it with `start --resume RUN_ID`; every item names a next step), `plain_list_prints_commands`. `TestUnfinishedWaitingWork` (full tier): `stage_v2_without_traffic`, `resume_lists_staged_release` (the promote command), `schedule_it`, `resume_lists_schedule_instead` (a `scheduled_release` item with `wait` replaces the staged one), `cancel_schedule`, `resume_lists_staged_release_again` | first Git previews, split/rolling releases, release approvals, environment promotions, agent approvals and `gregale_context` `unfinished` (covered by apid, CLI and MCP unit tests) |
 | 183 | Web agents: `gregale agent create`, `gregale agent update`, `gregale agent knowledge import`, `gregale agent connect` and `gregale agent questions` (ADR-20261223163000) | `TestWebAgent` (full tier): `ai_gateway_enabled`, `create` (stand-in key, never printed; both caps in the receipt), `only_the_site_may_show_it`, `visitor_sees_a_plain_error`, `signed_in_visitor` (`env set AGENT_USER_SECRET`; a token signed with another secret gets 401), `update_finds_nothing`, `learns_a_site` (five pages of the public docs, then a refresh), `slack_setup_link` (the link without secrets), `other_ai_apps_search_it` (`connect mcp` deploys; `search` over MCP finds a learned page), `hands_over_and_saves_questions` (`connect handoff` and `connect questions`; the chat says it is saved; an empty list); with `GREGALE_E2E_WEB_AGENT_INTEGRATION`, `real_model_uses_a_page_tool` | the chat page and script tag in a browser, the Free plan (`ai_gateway_free_agents` is off), updating an agent from an older release, answers in a real Slack workspace or Discord server, a chat that reaches a person, a saved question, the daily cleanup |
 | — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `typescript_file` (`--file job.ts` in both Node runtimes), `runs_execute_concurrently` (4 runs overlap; skips on plans allowing fewer), `timed_out_run_is_billed` (nonzero `usage.wall_time_ms`), `usage_reports_cpu_and_memory` (`usage.cpu_time_ms` and `usage.peak_memory_mb` of a succeeded and a failed run), `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestRunExtensions` (full tier; each check skips while `runs capabilities` does not offer the feature): `numpy_and_pandas` (profile `python-data-v1`), `stored_files_and_schemas` (2 MiB input file, stored output, input refused by its schema), `five_minute_class` (a run outlives the standard class), `named_hosts` (`--allow-host example.com` reaches that host's web ports and no other host, port, raw address or outside DNS answer; without the flag nothing is reachable), `own_packages` (builds a hash-pinned environment and imports from it). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlan` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `plain_code_run` (a node24 run succeeds; skips until `runs capabilities` entitles Free), `named_hosts_refused`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, inline artifacts, npm and system-package environments |

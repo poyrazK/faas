@@ -1,4 +1,4 @@
--- filename: 20261229183105200_agent_rollout_scores.sql
+-- filename: 20261230175317200_agent_rollout_scores.sql
 -- migration-compat: expand
 -- ADR-20261222121500 amendment 8, ADR-20261223120000 §11: a model's grades are
 -- scores with source auto, and a rollout may go back because of them. Each
@@ -27,12 +27,13 @@ ALTER TABLE agent_rollouts DROP CONSTRAINT IF EXISTS agent_rollouts_reason_check
 -- +goose StatementBegin
 DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_run_scores'::regclass AND conname = 'agent_run_scores_by_check') THEN
-  ALTER TABLE agent_run_scores ADD CONSTRAINT agent_run_scores_by_check CHECK (source IN ('api', 'user', 'auto')) NOT VALID;
+  ALTER TABLE agent_run_scores ADD CONSTRAINT agent_run_scores_by_check CHECK (source IN ('api', 'user', 'customer', 'auto')) NOT VALID;
  END IF;
 END $$;
 -- +goose StatementEnd
 ALTER TABLE agent_run_scores VALIDATE CONSTRAINT agent_run_scores_by_check;
 ALTER TABLE agent_run_scores DROP CONSTRAINT IF EXISTS agent_run_scores_source_check;
+ALTER TABLE agent_run_scores DROP CONSTRAINT IF EXISTS agent_run_scores_source_v2_check;
 RESET lock_timeout;
 
 -- +goose Down

@@ -58464,6 +58464,57 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug owning the promotion to resume.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Target environment of the promotion to resume.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: promotion
+        in: path
+        required: true
+        description: Durable promotion operation identifier to resume.
+        schema: { type: string, minLength: 1 }
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Stable key that makes this resume replayable without repeating cutover.
+        schema: { type: string, minLength: 1, maxLength: 255 }
+    post:
+      tags: [projects]
+      operationId: resumeProjectEnvironmentPromotion
+      summary: Finish a project environment promotion that stopped part way.
+      description: |
+        Continues a failed promotion, or a running one without progress for
+        two minutes, from its stored record: no promotion token is needed.
+        Services that already serve the promoted build are left as they are.
+        The releases and configuration it was started with must be unchanged.
+        A rolled back promotion, and one with health checks, is refused. A
+        promotion that already succeeded is returned as it is.
+      responses:
+        '200':
+          description: Promotion result with its per-workload status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '202':
+          description: Promotion accepted and still running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/projects/{slug}/delete-preview:
     parameters:
       - name: slug
@@ -74402,7 +74453,7 @@ paths:
       parameters:
         - { name: agent, in: query, schema: { type: string }, description: Only runs of this agent. }
         - { name: tenant, in: query, schema: { type: string, format: uuid }, description: Only runs for this tenant ID. }
-        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
+        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
         - { name: before, in: query, schema: { type: string, format: uuid }, description: Return runs older than this run ID (the previous page's cursor). }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Runs per page. }
       responses:
@@ -91391,6 +91442,36 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionStatusResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - $ref: '#/components/parameters/OrgProjectPromotion'
+      - $ref: '#/components/parameters/OrgProjectIdempotencyKey'
+    post:
+      tags: [projects]
+      operationId: resumeOrgProjectEnvironmentPromotion
+      summary: "Finish a company promotion that stopped part way."
+      description: "Continues an interrupted company promotion from its stored record, with the same rules as the personal resume route. Requires deployment permission in the organization."
+      responses:
+        '200':
+          description: "Company promotion result with its per-workload status."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '202':
+          description: "Company promotion accepted and still running."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -156830,9 +156911,10 @@ components:
       properties:
         promotion_token: { type: string, minLength: 1, maxLength: 16384 }
         reason: { type: string, minLength: 1, maxLength: 280 }
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 86400, description: How long the review link works. Five minutes when omitted. }
 
     BrowserPromotionApprovalResponse:
-      description: Five-minute human review link with separate private polling material. Only review_url and expires_at may be exposed to agents.
+      description: Human review link with separate private polling material. Only review_url and expires_at may be exposed to agents.
       type: object
       required: [review_url, ticket, exchange_code, expires_at]
       properties:
@@ -163845,7 +163927,7 @@ components:
         context:
           type: string
           description: The agent context whose drives the run's VM gets, as name or name@version.
-        state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
+        state: { type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory], description: "`verifying`: the agent finished, and Gregale waits for its outcome checks." }
         ram_mb: { type: integer }
         timeout_sec: { type: integer }
         attempt: { type: integer }
@@ -163866,6 +163948,11 @@ components:
             span_id: { type: string, pattern: '^[a-f0-9]{16}$' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        outcome_check_status: { type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled], description: "What the run's required outcome checks say together. Absent when its agent version declares none, so its success says only that the agent finished." }
+        outcome_checks:
+          type: array
+          items: { $ref: '#/components/schemas/HostedAgentRunOutcomeCheck' }
+          description: The run's outcome checks. Only reading one run returns them.
         fanout: { $ref: '#/components/schemas/HostedAgentRunFanout' }
         fanout_member:
           type: object
@@ -163878,6 +163965,18 @@ components:
         tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
         checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
         input_untrusted: { type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it. }
+
+    HostedAgentRunOutcomeCheck:
+      description: One outcome check of a hosted run, declared in the agent's gregale.yaml.
+      type: object
+      required: [name, state, attempts]
+      properties:
+        name: { type: string }
+        state: { type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled] }
+        advisory: { type: boolean, description: "True when the check is only reported and never changes how the run ends. Absent otherwise." }
+        attempts: { type: integer, description: How often the check was tried. }
+        outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        finished_at: { type: string, format: date-time }
 
     HostedAgentRunFanout:
       description: The candidates of a run that tries its task several times, and which one won.
@@ -183604,6 +183703,15 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Issue' } }
         next_cursor: { type: string }
+        automatic_capture: { $ref: '#/components/schemas/IssueAutomaticCapture' }
+
+    IssueAutomaticCapture:
+      description: "The app's automatic issue capture setting. Absent from an issue list when the account cannot use automatic capture."
+      type: object
+      required: [suggested]
+      properties:
+        setting: { type: string, enum: [auto, "off"], description: "Absent when the owner never chose, which means off." }
+        suggested: { type: boolean, description: "True when nobody chose a setting and this page has an open HTTP 5xx issue, whose exception and stack trace automatic capture could have recorded." }
 
     IssueEventResponse:
       description: "Receipt acknowledging an accepted or exact duplicate occurrence."

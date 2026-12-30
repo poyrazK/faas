@@ -175,6 +175,17 @@
       ]
     },
     {
+      "id": "agent-outcome-checks",
+      "name": "Agent outcome checks",
+      "category": "runtime",
+      "description": "Declare what must be true after an agent's run, and let Gregale check it before the run succeeds or delivers.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225110748-agent-outcome-checks",
+      "acceptance_test": "pkg/state/agents/outcome_checks_test.go::TestVerifiedRunDelivers",
+      "parent": "agents-as-code"
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -274,7 +285,8 @@
       "parent": "agents",
       "settings": [
         "manifest.agents",
-        "manifest.agents_only"
+        "manifest.agents_only",
+        "manifest.teams"
       ],
       "routes": [
         "/v1/agent-runs/{}/inputs",
@@ -282,7 +294,8 @@
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
         "/v1/agents/{}/dev-sources",
-        "/v1/agents/{}/rollout"
+        "/v1/agents/{}/rollout",
+        "/v1/apps/{}/agent-teams"
       ],
       "cli": [
         "agents adopt",
@@ -295,6 +308,7 @@
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
+        "agents team",
         "agents test",
         "agents tests",
         "agents validate"
@@ -2839,6 +2853,7 @@
         "projects environments history",
         "projects environments preview",
         "projects environments promote",
+        "projects environments resume",
         "projects environments rollback",
         "projects environments status"
       ]

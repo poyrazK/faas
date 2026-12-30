@@ -233,6 +233,36 @@ signs in through an organization's SSO. The app must have `--autoconfirm off`.
 If it was ever on, anyone may have registered with someone else's address:
 delete those users first.
 
+### Ratings
+
+> Ratings are off until Gregale turns them on for your account.
+
+After a run finishes, the page asks your customer whether the result was good,
+with room for a comment. Read the answers, or find the runs that disappointed:
+
+```sh
+gregale agent offer rating list contract-review
+gregale agent run list --score-below 0.5
+```
+
+`gregale agent stats` shows the average of each version as `customer_rating`. You
+cannot change or delete a customer's rating.
+
+To show strangers how many customers were happy with each agent, turn it on for
+your public page:
+
+```sh
+gregale agent offer page set --show-ratings
+```
+
+An agent's number appears once 5 customers rated it in the last year. Only
+customers who were charged for that agent count, each with its newest rating.
+Comments are never public.
+
+On a page of your own, send the rating with the customer's token:
+`PUT /v1/platform-tenant-self/agent-runs/{id}/rating` with
+`{"positive": true, "comment": "..."}`.
+
 ### Make the page yours
 
 ```sh

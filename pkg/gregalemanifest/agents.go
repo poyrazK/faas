@@ -73,6 +73,8 @@ type AgentConfig struct {
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed.
+	OutcomeChecks []AgentOutcomeCheckConfig `yaml:"outcome_checks,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
@@ -239,6 +241,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	if _, err := a.ResultSchemaJSON(); err != nil {
+		return err
+	}
+	if err := a.validateOutcomeChecks(plan); err != nil {
 		return err
 	}
 	if _, err = a.AgentTriggers(); err != nil {
@@ -509,10 +514,17 @@ func (m *Manifest) AgentFiles() []string {
 			}
 		}
 	}
+	for _, t := range m.Teams {
+		for _, c := range t.Tasks {
+			if !slices.Contains(files, c.Brief) {
+				files = append(files, c.Brief)
+			}
+		}
+	}
 	return files
 }
 
-// ResolveAgents loads every prompt through read, which returns nil for a
+// ResolveAgents loads every prompt, and every team's briefs, through read, which returns nil for a
 // file that is missing or is not a regular file. The section must have
 // passed validation.
 func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, error)) error {
@@ -540,7 +552,7 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 			return fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
 	}
-	return nil
+	return m.resolveTeams(read)
 }
 
 // AgentSource is the source archive the agents section was read from, for the

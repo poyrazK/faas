@@ -223,7 +223,8 @@ func (h *Handler) prepareJobPlan(r *http.Request, acct state.Account, req *agent
 			}
 		}
 	}
-	req.EffectiveNetwork = &api.SandboxNetwork{Mode: admission.NetworkMode, Allow: admission.EgressAllow, Deny: admission.EgressDeny}
+	network := networkView(admission.NetworkMode, admission.EgressAllow, admission.EgressDeny, admission.EgressReportAllow, admission.EgressReportDeny)
+	req.EffectiveNetwork = &network
 	if admission.EgressProxyID != "" {
 		req.EffectiveNetwork.EgressProxy = req.Network.EgressProxy
 	}

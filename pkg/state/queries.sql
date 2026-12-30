@@ -23825,6 +23825,9 @@ SELECT t.* FROM job_tasks t JOIN customer_operations o ON o.job_run_id=t.run_id
  -- ADR-20261018210500: an Operation held by a per-customer concurrency
  -- policy waits until apid's releaser removes its queue row.
  AND NOT EXISTS (SELECT 1 FROM customer_operation_queue q WHERE q.operation_id=o.id)
+ AND (sqlc.narg(node_id)::uuid IS NULL OR NOT EXISTS (
+   SELECT 1 FROM app_environment_workload_intents w JOIN apps a ON a.id=w.app_id
+    WHERE w.job_id=j.id AND a.node_id IS NOT NULL AND a.node_id<>sqlc.narg(node_id)::uuid))
  ORDER BY t.created_at LIMIT sqlc.arg(page_limit)::integer;
 
 -- name: CustomerOperationJobHasOrdinaryActiveTasks :one
