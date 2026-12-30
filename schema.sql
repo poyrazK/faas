@@ -82661,6 +82661,7 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     changes jsonb DEFAULT '{}'::jsonb NOT NULL,
     merge_result boolean DEFAULT false NOT NULL,
     skip_failure_email boolean DEFAULT false NOT NULL,
+    allow_secrets boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_changes_check CHECK ((jsonb_typeof(changes) = 'object'::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),

@@ -265,7 +265,14 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 	if unchanged {
 		return finish(agentstore.SandboxJobPullRequestSuccess, agentstore.SandboxJobPullRequestPathsUnchanged)
 	}
-	return h.startPullRequestJob(ctx, store, run)
+	return h.startPullRequestJob(ctx, store, run, h.runMayUseSecrets(run, trigger))
+}
+
+// runMayUseSecrets reports whether the run stands for a branch whose secrets the
+// owner allowed. An older release that replaces a trigger keeps AllowSecrets and
+// may turn pull requests on, so both are checked here again.
+func (h *Handler) runMayUseSecrets(run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) bool {
+	return h.JobTriggerSecrets && trigger.AllowSecrets && trigger.SkipPullRequests && run.Branch != "" && run.Number == 0 && run.MergeSHA == ""
 }
 
 // checkRunSource reads the run's pull request or branch from GitHub. It returns
@@ -276,6 +283,9 @@ func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJob
 		// would test the branch before the next slot.
 		if trigger.Schedule == nil || trigger.Schedule.Branch != run.Branch {
 			return agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
+		}
+		if trigger.AllowSecrets { // A commit removed from the branch must not get them.
+			return h.checkBranchHead(ctx, *run)
 		}
 		return "", "", nil
 	}
@@ -295,10 +305,14 @@ func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJob
 }
 
 func (h *Handler) checkPushedBranch(ctx context.Context, run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) (string, string, error) {
-	cancelled := agentstore.SandboxJobPullRequestCancelled
 	if !slices.Contains(trigger.PushBranches, run.Branch) {
-		return cancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
+		return agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
 	}
+	return h.checkBranchHead(ctx, run)
+}
+
+func (h *Handler) checkBranchHead(ctx context.Context, run agentstore.SandboxJobPullRequestRun) (string, string, error) {
+	cancelled := agentstore.SandboxJobPullRequestCancelled
 	if h.PipelineHead == nil {
 		return "", "", ci.ErrGitHubUnavailable
 	}
@@ -335,7 +349,7 @@ func checkPullRequest(run agentstore.SandboxJobPullRequestRun, trigger api.Sandb
 	return "", ""
 }
 
-func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun) error {
+func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun, secrets bool) error {
 	fail := func(reason string) error {
 		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestFailure, reason)
 	}
@@ -350,7 +364,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	if err != nil {
 		return err
 	}
-	if def.Spec.ValidateTrigger() != nil {
+	if def.Spec.ValidateTrigger(secrets) != nil {
 		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestDefinitionSecrets)
 	}
 	source := api.SandboxJobDefinitionRun{SandboxCheckoutRequest: api.SandboxCheckoutRequest{
@@ -360,7 +374,11 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 		return fail("definition_invalid")
 	}
 	req.Concurrency = pullRequestConcurrency(req.Concurrency, run)
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/sandbox-jobs", nil)
+	admission := ctx
+	if secrets {
+		admission = allowTriggerSecrets(ctx)
+	}
+	r, err := http.NewRequestWithContext(admission, http.MethodPost, "/v1/sandbox-jobs", nil)
 	if err != nil {
 		return err
 	}
@@ -415,6 +433,9 @@ func pullRequestAdmissionFailure(err error) (string, bool) {
 		return api.CodeSandboxJobGroupBusy, true
 	}
 	if prob := api.AsProblem(err); prob != nil {
+		if prob.Code == api.CodeSandboxJobSecretUnavailable {
+			return prob.Code, false // Waiting does not bring back a revoked secret.
+		}
 		return prob.Code, prob.Status >= http.StatusInternalServerError || prob.Status == http.StatusConflict || prob.Status == http.StatusTooManyRequests
 	}
 	return agentstore.SandboxJobPullRequestNoCapacity, true
